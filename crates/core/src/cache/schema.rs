@@ -2655,6 +2655,15 @@ ALTER TABLE issues ADD COLUMN status_json TEXT CHECK (status_json IS NULL OR (
     AND json_type(status_json, '$.category') IS 'text'
     AND length(json_extract(status_json, '$.category')) > 0))));
 "#,
+    // Step 96 (#676): a person reviewed a landed commit's PR, read with
+    // its other facts. 1: a review by a person who is not the author; 0:
+    // every review is a bot's or the author's own, all of them read. NULL:
+    // not known (a row stored before this step, or more reviews than one
+    // read holds), never "no".
+    r#"
+ALTER TABLE landed_commits ADD COLUMN pr_person_reviewed INTEGER CHECK (pr_person_reviewed IS NULL
+  OR (pr_person_reviewed IN (0, 1) AND pr_title IS NOT NULL));
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

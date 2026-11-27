@@ -4404,8 +4404,8 @@ pub(super) fn record_landed(
             .prepare_cached(
                 "INSERT INTO landed_commits (repo_db_id, oid, event_key, position, headline,
                    author_login, pr_state, pr_number, reverts_known, reverts_oid, pr_title,
-                   pr_author, pr_author_kind, mapped_seq)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9, ?10, ?11, ?12, ?13)
+                   pr_author, pr_author_kind, mapped_seq, pr_person_reviewed)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9, ?10, ?11, ?12, ?13, ?14)
                  ON CONFLICT (repo_db_id, oid) DO UPDATE SET
                    event_key = excluded.event_key, position = excluded.position,
                    headline = excluded.headline, author_login = excluded.author_login,
@@ -4413,6 +4413,7 @@ pub(super) fn record_landed(
                    reverts_known = 1, reverts_oid = excluded.reverts_oid,
                    pr_title = excluded.pr_title, pr_author = excluded.pr_author,
                    pr_author_kind = excluded.pr_author_kind,
+                   pr_person_reviewed = excluded.pr_person_reviewed,
                    -- A size read stays with its PR.
                    pr_size_at_ms = CASE WHEN excluded.pr_number IS landed_commits.pr_number
                                    THEN landed_commits.pr_size_at_ms END,
@@ -4448,7 +4449,8 @@ pub(super) fn record_landed(
                         facts.map(|f| f.title.as_str()),
                         facts.and_then(|f| f.author_login.as_deref()),
                         facts.and_then(|f| kind_param(f.author_login.as_deref(), f.author_kind)),
-                        mapped + 1
+                        mapped + 1,
+                        facts.and_then(|f| f.person_reviewed)
                     ],
                     |r| r.get(0),
                 )

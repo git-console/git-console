@@ -4430,6 +4430,7 @@ fn a_keystroke_in_a_full_ci_board_repaints_within_budget() {
             title: "Rewrite the session cache to keep tokens per account".into(),
             author_login: Some("sam".into()),
             author_kind: ngt_proto::AuthorKind::User,
+            person_reviewed: None,
         }),
         size: None,
         ci_on: None,

@@ -1915,6 +1915,7 @@ fn landed_row(now: Time, landing: usize) -> LandedRow {
             title: p.title.into(),
             author_login: Some(p.author.into()),
             author_kind: kind(p.author),
+            person_reviewed: None,
         }),
         size: Some(size_of(p)),
         ci_on: None,

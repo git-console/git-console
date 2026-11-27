@@ -31,16 +31,19 @@ impl Drop for Dir {
     }
 }
 
-/// Undoes step 95 (#676): no issue status. Run it first in a test that
-/// sets `user_version` to the step before it. The other `UNDO_` texts
-/// undo it too.
+/// Undoes steps 96 and 95 (#676): no person review of a landed PR, no
+/// issue status. Run it first in a test that sets `user_version` to 94.
+/// The other `UNDO_` texts undo them too.
 const UNDO_95: &str = "
+ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
 ALTER TABLE issues DROP COLUMN status_json;
 ";
 
-/// Undoes step 94 (#766): no head of a closing PR. Run it first in a test
-/// that sets `user_version` to 93. The other `UNDO_` texts undo it too.
+/// Undoes steps 96 to 94 (#676, #766): no head of a closing PR. Run it
+/// first in a test that sets `user_version` to 93. The other `UNDO_` texts
+/// undo it too.
 const UNDO_94: &str = "
+ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
 ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
 ";
@@ -49,6 +52,7 @@ ALTER TABLE issue_fixes DROP COLUMN head_oid;
 /// a test that sets `user_version` to 92. The other `UNDO_` texts undo
 /// them too.
 const UNDO_93: &str = "
+ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
 ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
 ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
@@ -59,6 +63,7 @@ ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 /// other `UNDO_` texts undo step 93 too, as for `UNDO_85`; step 92 needs
 /// no undo: it runs again (`IF NOT EXISTS`).
 const UNDO_91: &str = "
+ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
 ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
 ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
@@ -70,6 +75,7 @@ ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP C
 /// that sets `user_version` to 89. The other `UNDO_` texts undo it too, as
 /// for `UNDO_85`.
 const UNDO_90: &str = "
+ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
 ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
 ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
@@ -83,6 +89,7 @@ ALTER TABLE main_chain DROP COLUMN reverts_oid; ALTER TABLE main_chain DROP COLU
 /// first in a test that sets `user_version` to 88. The other `UNDO_` texts
 /// undo it too, as for `UNDO_85`.
 const UNDO_89: &str = "
+ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
 ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
 ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
@@ -97,6 +104,7 @@ ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
 /// first in a test that sets `user_version` to 87. The other `UNDO_` texts
 /// undo it too, as for `UNDO_85`.
 const UNDO_88: &str = "
+ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
 ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
 ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
@@ -115,6 +123,7 @@ ALTER TABLE pull_requests DROP COLUMN state_read_ms;
 /// Run it first in a test that sets `user_version` to 86. The other
 /// `UNDO_` texts undo it too, as for `UNDO_85`.
 const UNDO_87: &str = "
+ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
 ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
 ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
@@ -134,6 +143,7 @@ DROP TABLE issue_state_reads; ALTER TABLE issue_triage_facts DROP COLUMN updated
 /// check. Run it first in a test that sets `user_version` to 85. The other
 /// `UNDO_` texts undo it too, as for `UNDO_85`.
 const UNDO_86: &str = "
+ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
 ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
 ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
@@ -158,6 +168,7 @@ ALTER TABLE pr_checks DROP COLUMN is_required;
 /// Step 92's index holds `app_id`: each text that drops the column drops
 /// the index first, and the step makes it again.
 const UNDO_85: &str = "
+ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
 ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
 ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
@@ -179,6 +190,7 @@ ALTER TABLE pr_checks DROP COLUMN app_id; DROP INDEX IF EXISTS check_history_ok;
 /// digest of a PR's words. Run it first in a test that sets
 /// `user_version` to 82. The other `UNDO_` texts undo it too.
 const UNDO_83: &str = "
+ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
 ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
 ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
@@ -202,6 +214,7 @@ ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 /// a PR at a base change. Run it first in a test that sets
 /// `user_version` to 81. The other `UNDO_` texts undo it too.
 const UNDO_82: &str = "
+ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
 ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
 ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
@@ -227,6 +240,7 @@ DROP TABLE pr_base_change_left; DROP TABLE pr_base_change_reads;
 /// of landed PRs. Run it first in a test that sets `user_version` to 80.
 /// The other `UNDO_` texts undo it too.
 const UNDO_81: &str = "
+ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
 ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
 ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
@@ -253,6 +267,7 @@ DROP TABLE landed_pr_closes; DROP TABLE landed_pr_closes_failed;
 /// and no update time with an issue's detail. Run it first in a test
 /// that sets `user_version` to 79. The other `UNDO_` texts undo it too.
 const UNDO_80: &str = "
+ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
 ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
 ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
@@ -279,6 +294,7 @@ ALTER TABLE issues DROP COLUMN fields_json; ALTER TABLE issue_details DROP COLUM
 /// fix titles. Run it first in a test that sets `user_version` to 78.
 /// The other `UNDO_` texts undo it too.
 const UNDO_79: &str = "
+ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
 ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
 ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
@@ -307,6 +323,7 @@ DROP TABLE issue_related; ALTER TABLE issue_fixes DROP COLUMN title;
 /// sets `user_version` to 77. The other `UNDO_` texts drop these tables
 /// too.
 const UNDO_78: &str = "
+ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
 ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
 ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
@@ -336,6 +353,7 @@ DROP TABLE issue_triage_asked; DROP TABLE issue_triage_facts; DROP TABLE triage_
 /// first in a test that sets `user_version` below 77 and does not run
 /// `UNDO_76`, `UNDO_70` or `UNDO_58` (they hold it).
 const UNDO_77: &str = "
+ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
 ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
 ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
@@ -369,6 +387,7 @@ ALTER TABLE pr_checks DROP COLUMN attempt;
 /// and does not run `UNDO_70` or `UNDO_58` (they hold it), before
 /// `UNDO_75`.
 const UNDO_76: &str = "
+ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
 ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
 ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
@@ -428,6 +447,7 @@ DROP TABLE issue_bodies; DROP TABLE issue_fixes; DROP TABLE issues;
 /// NEX-384), no base commit with a detail (step 70, NEX-382). Run it
 /// first in a test that sets `user_version` below 70.
 const UNDO_70: &str = "
+ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
 ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
 ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
@@ -495,6 +515,7 @@ DELETE FROM meta WHERE key = 'landed_seq';
 /// the body in the PR row (here last), and the search indexes read it
 /// there.
 const UNDO_58: &str = "
+ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
 ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
 ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
@@ -14603,6 +14624,7 @@ mod flow_rows {
                 title: t.into(),
                 author_login: Some("sam".into()),
                 author_kind: ngt_proto::AuthorKind::User,
+                person_reviewed: None,
             }),
             reverts: None,
         }
@@ -20559,6 +20581,7 @@ mod flow_rows {
                 title: "T".into(),
                 author_login: login.map(Into::into),
                 author_kind: kind,
+                person_reviewed: None,
             })
         };
         let mut commits = vec![
@@ -21828,6 +21851,7 @@ mod flow_rows {
                 title: "Fix the race".into(),
                 author_login: Some("sam".into()),
                 author_kind: ngt_proto::AuthorKind::User,
+                person_reviewed: None,
             })
         );
         assert_eq!(
@@ -21860,6 +21884,108 @@ mod flow_rows {
         assert!(by('e').no_pr(), "a direct push");
         assert_eq!(by('e').pr_facts, None);
         assert!(by('f').no_pr(), "a force push");
+    }
+
+    /// #676, step 96: whether a person reviewed a landed PR is stored with
+    /// its facts and read back: yes, no and not known. A row stored before
+    /// the step is not known, never "no", until the next landed sync reads
+    /// it. Facts from a stored PR (no landed read) know nothing of it.
+    #[tokio::test]
+    async fn a_landed_prs_person_review_is_stored_and_old_rows_are_not_known() {
+        let main = "refs/heads/main";
+        let (dir, cache) = setup(
+            "landed-person-review",
+            vec![
+                ev(1, "pr_merge", main, 'd'),
+                ev(2, "pr_merge", main, 'e'),
+                ev(3, "pr_merge", main, 'f'),
+                ev(4, "pr_merge", main, 'b'),
+            ],
+        )
+        .await;
+        let commits = |reviewed: [Option<bool>; 3]| {
+            let mut commits = vec![
+                commit(1, 'd', 0, PrLink::Pr(42), Some("Reviewed")),
+                commit(2, 'e', 0, PrLink::Pr(44), Some("Bots only")),
+                commit(3, 'f', 0, PrLink::Pr(45), Some("Too many")),
+                // PR 43 is stored; the landing read no facts.
+                commit(4, 'b', 0, PrLink::Pr(43), None),
+            ];
+            for (c, r) in commits.iter_mut().zip(reviewed) {
+                c.pr_facts.as_mut().unwrap().person_reviewed = r;
+            }
+            commits
+        };
+        let store = async |cache: &Cache, reviewed, at| {
+            let l = landed(commits(reviewed), &[1, 2, 3, 4], vec![]);
+            cache
+                .record_landed(listed(l, T - 86_400_000), at, at)
+                .await
+                .unwrap();
+        };
+        let read = async |cache: &Cache| -> Vec<Option<Option<bool>>> {
+            let filter = crate::landed::Filter {
+                limit: crate::landed::FEED_LIMIT,
+                repo: None,
+                since: crate::events::Since::Ago(crate::landed::REACH),
+            };
+            let rows = cache
+                .landed_feed(filter, T - 86_400_000, T + 10, vec![1], true)
+                .await
+                .unwrap()
+                .rows;
+            ['d', 'e', 'f', 'b']
+                .iter()
+                .map(|c| {
+                    let row = rows.iter().find(|r| r.oid == oid(*c)).unwrap();
+                    row.pr_facts.as_ref().map(|f| f.person_reviewed)
+                })
+                .collect()
+        };
+        store(&cache, [Some(true), Some(false), None], T).await;
+        assert_eq!(
+            read(&cache).await,
+            [Some(Some(true)), Some(Some(false)), Some(None), Some(None)]
+        );
+        // A cache from before step 96: the column is not there.
+        let path = cache.path().to_owned();
+        drop(cache);
+        wait_until_closed(&path);
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch("ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;")
+            .unwrap();
+        conn.pragma_update(
+            None,
+            "user_version",
+            crate::cache::schema::STEPS.len() as i64 - 1,
+        )
+        .unwrap();
+        drop(conn);
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        assert_eq!(
+            read(&cache).await,
+            [Some(None), Some(None), Some(None), Some(None)],
+            "rows stored before the step are not known"
+        );
+        store(&cache, [Some(true), Some(false), None], T + 1).await;
+        assert_eq!(
+            read(&cache).await,
+            [Some(Some(true)), Some(Some(false)), Some(None), Some(None)]
+        );
+        // The schema takes 0 and 1 only, and only with a PR's facts.
+        let path = cache.path().to_owned();
+        drop(cache);
+        wait_until_closed(&path);
+        let conn = Connection::open(&path).unwrap();
+        let set = |value: i64, c: char| {
+            conn.execute(
+                "UPDATE landed_commits SET pr_person_reviewed = ?1 WHERE oid = ?2",
+                rusqlite::params![value, oid(c)],
+            )
+        };
+        set(0, 'd').unwrap();
+        assert!(set(2, 'd').is_err(), "only 0 or 1");
+        assert!(set(1, 'b').is_err(), "no facts read");
     }
 
     /// A merged PR's size from the landed sync goes on each of
@@ -27894,9 +28020,9 @@ mod issues {
         };
         wait_until_closed(&path);
         let conn = Connection::open(&path).unwrap();
+        // Undoes step 96 too: back to step 94.
         conn.execute_batch(UNDO_95).unwrap();
-        conn.pragma_update(None, "user_version", schema::STEPS.len() as i64 - 1)
-            .unwrap();
+        conn.pragma_update(None, "user_version", 94).unwrap();
         drop(conn);
         let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
         let stored = cache.issue(id(1, 5)).await.unwrap().unwrap();

@@ -6343,7 +6343,9 @@ fn landed_rows<P: rusqlite::Params>(
                     -- NEX-356: the failed push workflows of each.
                     c.rollup_failed_push, t0.rollup_failed_push,
                     -- NEX-380: when it was mapped.
-                    c.mapped_seq
+                    c.mapped_seq,
+                    -- #676: a person reviewed its PR, read with its facts.
+                    CASE WHEN c.pr_title IS NOT NULL THEN c.pr_person_reviewed END
              FROM landed_commits c
              JOIN events e ON e.event_key = c.event_key
              LEFT JOIN landed_commits t0
@@ -6390,7 +6392,8 @@ fn landed_rows<P: rusqlite::Params>(
     );
     // Read, state, failed checks, failed push workflows.
     type StoredRollup = (bool, Option<String>, Option<String>, Option<String>);
-    // The PR's title, author and size (NEX-162).
+    // The PR's title, author and size (NEX-162), and whether a person
+    // reviewed it (#676).
     type PrPart = (
         Option<String>,
         Option<String>,
@@ -6398,6 +6401,7 @@ fn landed_rows<P: rusqlite::Params>(
         Option<i64>,
         Option<i64>,
         Option<String>,
+        Option<bool>,
     );
     // What the commit reverts: read, its target, the target's PR, and
     // whether the target is on the branch.
@@ -6431,6 +6435,7 @@ fn landed_rows<P: rusqlite::Params>(
                     r.get(18)?,
                     r.get(19)?,
                     r.get(25)?,
+                    r.get(37)?,
                 ),
                 (r.get(20)?, r.get(21)?, r.get(22)?, r.get(23)?, r.get(24)?),
                 (
@@ -6519,7 +6524,7 @@ fn landed_rows<P: rusqlite::Params>(
         (repo, oid, headline, author, at, kind),
         (actor, pos, state, number, repo_id, push, queue, seq),
         (retention_days, fetched, tip, mapped_seq),
-        (pr_title, pr_author, additions, deletions, changed_files, author_kind),
+        (pr_title, pr_author, additions, deletions, changed_files, author_kind, person_reviewed),
         (known, target, t_state, t_number, on_branch),
         (own_rollup, tip_rollup),
     ) in raw
@@ -6704,6 +6709,7 @@ fn landed_rows<P: rusqlite::Params>(
                     title,
                     author_login: pr_author,
                     author_kind: stored_kind(author_kind.as_deref())?,
+                    person_reviewed,
                 }),
                 _ => None,
             },

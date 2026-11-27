@@ -17728,6 +17728,7 @@ mod landed_view {
             title: "Fix the lock in refresh".into(),
             author_login: Some("sam-k".into()),
             author_kind: ngt_proto::AuthorKind::User,
+            person_reviewed: None,
         });
         f.rows[0].size = Some(ngt_core::cache::Size {
             additions: 120,
@@ -17750,6 +17751,7 @@ mod landed_view {
             title: "Bump the TLS crate to 0.24".into(),
             author_login: Some("renovate".into()),
             author_kind: ngt_proto::AuthorKind::Bot,
+            person_reviewed: None,
         });
         f.rows[0].reverted_by = ngt_core::landed::RevertLink::Commit {
             oid: "f".repeat(40),
@@ -23169,6 +23171,7 @@ mod ci_board {
                 title: title.into(),
                 author_login: Some("sam-k".into()),
                 author_kind: ngt_proto::AuthorKind::User,
+                person_reviewed: None,
             }),
             size: None,
             ci_on: None,

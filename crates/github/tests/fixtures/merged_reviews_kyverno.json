@@ -1,0 +1,381 @@
+{
+  "data": {
+    "node": {
+      "__typename": "Repository",
+      "pullRequests": {
+        "pageInfo": {
+          "hasNextPage": true,
+          "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0xMS0xNFQxNDo1NDoyNlrPAAAAATyJTDc="
+        },
+        "nodes": [
+          {
+            "number": 18896,
+            "updatedAt": "2026-11-26T11:24:36Z",
+            "mergeCommit": {
+              "oid": "c0f2d1725cfbc6e020cfa8453f8998254783e58d"
+            },
+            "title": "Document the NamespacedGeneratingPolicy CLI panic fix",
+            "author": {
+              "__typename": "Bot",
+              "login": "coderabbitai"
+            },
+            "reviews": {
+              "totalCount": 1,
+              "nodes": [
+                {
+                  "author": {
+                    "__typename": "Bot",
+                    "login": "copilot-pull-request-reviewer"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "number": 18820,
+            "updatedAt": "2026-11-26T11:14:28Z",
+            "mergeCommit": {
+              "oid": "c1dbbe4ac87a1ed94bf3bf2083d72cafbbc688e6"
+            },
+            "title": "fix(cli): support NamespacedGeneratingPolicy in apply and test",
+            "author": {
+              "__typename": "User",
+              "login": "Sakshamlabs"
+            },
+            "reviews": {
+              "totalCount": 9,
+              "nodes": [
+                {
+                  "author": {
+                    "__typename": "Bot",
+                    "login": "copilot-pull-request-reviewer"
+                  }
+                },
+                {
+                  "author": {
+                    "__typename": "Bot",
+                    "login": "coderabbitai"
+                  }
+                },
+                {
+                  "author": {
+                    "__typename": "Bot",
+                    "login": "copilot-pull-request-reviewer"
+                  }
+                },
+                {
+                  "author": {
+                    "__typename": "Bot",
+                    "login": "coderabbitai"
+                  }
+                },
+                {
+                  "author": {
+                    "__typename": "Bot",
+                    "login": "copilot-pull-request-reviewer"
+                  }
+                },
+                {
+                  "author": {
+                    "__typename": "Bot",
+                    "login": "coderabbitai"
+                  }
+                },
+                {
+                  "author": {
+                    "__typename": "User",
+                    "login": "Kevindua26"
+                  }
+                },
+                {
+                  "author": {
+                    "__typename": "User",
+                    "login": "Sakshamlabs"
+                  }
+                },
+                {
+                  "author": {
+                    "__typename": "User",
+                    "login": "fjogeleit"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "number": 18886,
+            "updatedAt": "2026-11-25T17:30:15Z",
+            "mergeCommit": {
+              "oid": "84f8c5df17089a267eca78a36146af39e4d0ea0a"
+            },
+            "title": "test(cel): unit test the request cost budget and the bounded gzip library",
+            "author": {
+              "__typename": "User",
+              "login": "akshayapabbaraju"
+            },
+            "reviews": {
+              "totalCount": 3,
+              "nodes": [
+                {
+                  "author": {
+                    "__typename": "Bot",
+                    "login": "coderabbitai"
+                  }
+                },
+                {
+                  "author": {
+                    "__typename": "Bot",
+                    "login": "copilot-pull-request-reviewer"
+                  }
+                },
+                {
+                  "author": {
+                    "__typename": "Bot",
+                    "login": "coderabbitai"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "number": 18697,
+            "updatedAt": "2026-11-25T10:28:37Z",
+            "mergeCommit": {
+              "oid": "278c17b544ec7148eb6a7d2d5a4d7aeea28b8ffe"
+            },
+            "title": "fix(cel): scope PolicyExceptions to the policy namespace",
+            "author": {
+              "__typename": "User",
+              "login": "raunak-nirmata"
+            },
+            "reviews": {
+              "totalCount": 43,
+              "nodes": [
+                {
+                  "author": {
+                    "__typename": "User",
+                    "login": "aerosouund"
+                  }
+                },
+                {
+                  "author": {
+                    "__typename": "User",
+                    "login": "aerosouund"
+                  }
+                },
+                {
+                  "author": {
+                    "__typename": "User",
+                    "login": "aerosouund"
+                  }
+                },
+                {
+                  "author": {
+                    "__typename": "User",
+                    "login": "raunak-nirmata"
+                  }
+                },
+                {
+                  "author": {
+                    "__typename": "User",
+                    "login": "raunak-nirmata"
+                  }
+                },
+                {
+                  "author": {
+                    "__typename": "Bot",
+                    "login": "copilot-pull-request-reviewer"
+                  }
+                },
+                {
+                  "author": {
+                    "__typename": "User",
+                    "login": "raunak-nirmata"
+                  }
+                },
+                {
+                  "author": {
+                    "__typename": "Bot",
+                    "login": "copilot-pull-request-reviewer"
+                  }
+                },
+                {
+                  "author": {
+                    "__typename": "Bot",
+                    "login": "copilot-pull-request-reviewer"
+                  }
+                },
+                {
+                  "author": {
+                    "__typename": "User",
+                    "login": "aerosouund"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "number": 18856,
+            "updatedAt": "2026-11-24T19:30:19Z",
+            "mergeCommit": {
+              "oid": "6aaec0cfcafe3fd29e3eb691e6948f9128ec06fb"
+            },
+            "title": "ci: pass secrets to pr-branch-updater so it can read the environment",
+            "author": {
+              "__typename": "User",
+              "login": "JimBugwadia"
+            },
+            "reviews": {
+              "totalCount": 2,
+              "nodes": [
+                {
+                  "author": {
+                    "__typename": "Bot",
+                    "login": "copilot-pull-request-reviewer"
+                  }
+                },
+                {
+                  "author": {
+                    "__typename": "User",
+                    "login": "JimBugwadia"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "number": 18694,
+            "updatedAt": "2026-11-16T18:00:34Z",
+            "mergeCommit": {
+              "oid": "101fa71d5c7cd876936fb5dcb522e2f4ae1ed74b"
+            },
+            "title": "ci: upload E2E reports, summarize failures, and add local E2E runs",
+            "author": {
+              "__typename": "User",
+              "login": "JimBugwadia"
+            },
+            "reviews": {
+              "totalCount": 14,
+              "nodes": [
+                {
+                  "author": {
+                    "__typename": "User",
+                    "login": "JimBugwadia"
+                  }
+                },
+                {
+                  "author": {
+                    "__typename": "User",
+                    "login": "JimBugwadia"
+                  }
+                },
+                {
+                  "author": {
+                    "__typename": "User",
+                    "login": "JimBugwadia"
+                  }
+                },
+                {
+                  "author": {
+                    "__typename": "User",
+                    "login": "JimBugwadia"
+                  }
+                },
+                {
+                  "author": {
+                    "__typename": "User",
+                    "login": "JimBugwadia"
+                  }
+                },
+                {
+                  "author": {
+                    "__typename": "Bot",
+                    "login": "copilot-pull-request-reviewer"
+                  }
+                },
+                {
+                  "author": {
+                    "__typename": "Bot",
+                    "login": "copilot-pull-request-reviewer"
+                  }
+                },
+                {
+                  "author": {
+                    "__typename": "Bot",
+                    "login": "copilot-pull-request-reviewer"
+                  }
+                },
+                {
+                  "author": {
+                    "__typename": "Bot",
+                    "login": "copilot-pull-request-reviewer"
+                  }
+                },
+                {
+                  "author": {
+                    "__typename": "Bot",
+                    "login": "coderabbitai"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "number": 18659,
+            "updatedAt": "2026-11-14T14:54:26Z",
+            "mergeCommit": {
+              "oid": "fa1728a6e4617c65d51386f1a4e821acbb581da0"
+            },
+            "title": "fix(webhook): guard against empty namespace in vpol and ivpol namespaced routes (#18657)",
+            "author": {
+              "__typename": "User",
+              "login": "anushkagupta200615-jpg"
+            },
+            "reviews": {
+              "totalCount": 4,
+              "nodes": [
+                {
+                  "author": {
+                    "__typename": "Bot",
+                    "login": "coderabbitai"
+                  }
+                },
+                {
+                  "author": {
+                    "__typename": "Bot",
+                    "login": "coderabbitai"
+                  }
+                },
+                {
+                  "author": {
+                    "__typename": "Bot",
+                    "login": "copilot-pull-request-reviewer"
+                  }
+                },
+                {
+                  "author": {
+                    "__typename": "User",
+                    "login": "liuxu623"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "extensions": {
+    "warnings": [
+      {
+        "type": "DEPRECATION",
+        "message": "The id MDEwOlJlcG9zaXRvcnkxNjkxMDg4NTg= is deprecated. Update your cache to use the next_global_id from the data payload.",
+        "data": {
+          "legacy_global_id": "MDEwOlJlcG9zaXRvcnkxNjkxMDg4NTg=",
+          "next_global_id": "R_kgDOChRleg"
+        },
+        "link": "https://docs.github.com"
+      }
+    ]
+  }
+}

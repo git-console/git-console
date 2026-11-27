@@ -396,6 +396,13 @@ pub struct PrFacts {
     /// As GitHub types the account (NEX-237, NEX-262): a bot, a person,
     /// or not known (stored before ngt read it).
     pub author_kind: ngt_proto::AuthorKind,
+    /// A person reviewed the PR (#676): a review by a person's account
+    /// that is not the PR's author, in any state (approved, changes
+    /// asked, commented, dismissed). `Some(false)`: the host listed every
+    /// review, and each is a bot's or the author's own. `None`: not known
+    /// (stored before ngt read it, not read with these facts, or more
+    /// reviews than one read holds).
+    pub person_reviewed: Option<bool>,
 }
 
 /// A merged PR and the commit its merge put on the base branch.
@@ -1663,6 +1670,21 @@ impl LandedRow {
     /// a supply-chain attack was once found only so (community #197873).
     pub fn no_pr(&self) -> bool {
         self.pr == PrLink::None || self.kind == "force_push"
+    }
+
+    /// No person reviewed it (#676): a change with no PR had no review,
+    /// and a PR whose reviews are each a bot's or its author's own.
+    /// `None`: not known (a PR link not known, or its reviews not read).
+    pub fn unreviewed(&self) -> Option<bool> {
+        match self.pr {
+            _ if self.no_pr() => Some(true),
+            PrLink::Pr(_) => self
+                .pr_facts
+                .as_ref()
+                .and_then(|f| f.person_reviewed)
+                .map(|reviewed| !reviewed),
+            _ => None,
+        }
     }
 
     /// Its CI as of `now_ms`: "no runs" on a commit older than its repo

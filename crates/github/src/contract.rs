@@ -999,6 +999,16 @@ fn cases() -> Vec<Case> {
                 json!({ "id": CLI_REPO, "branch": "trunk", "after": null }),
             ),
         },
+        // #676: merged PRs with their last reviews (bots, the author's
+        // own, people, more than the page), cut to 7. The two fixtures
+        // above are older than the reviews in the queries.
+        Case {
+            fixtures: &["merged_reviews_kyverno.json"],
+            replay: Replay::Graphql(
+                crate::landed::MERGED.into(),
+                json!({ "id": "MDEwOlJlcG9zaXRvcnkxNjkxMDg4NTg=", "branch": "main", "after": null }),
+            ),
+        },
         // NEX-234 part 2: a blame at a fixed commit (with an author GitHub
         // links no account to), a submodule's (no range), and the PRs of
         // a commit inside a merged PR.

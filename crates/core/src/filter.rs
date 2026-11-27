@@ -1041,6 +1041,9 @@ const LANDED_FIELDS: &[Field] = &[
             "unreleased",
             // NEX-380: mapped since I last looked, as activity's.
             "new",
+            // #676: no person reviewed it. A filter, not a mark: in some
+            // repos every row has it.
+            "unreviewed",
         ],
     ),
 ];
@@ -1174,6 +1177,8 @@ impl Fields for crate::landed::LandedRow {
                 PrLink::Pr(_) => Some(false),
                 _ => None,
             },
+            // #676: a direct push matches; reviews not known: no side.
+            ("is", "unreviewed") => self.unreviewed(),
             _ => None,
         }
     }
@@ -3005,6 +3010,7 @@ mod tests {
             title: "Fix the race".into(),
             author_login: Some("mkoenig".into()),
             author_kind: ngt_proto::AuthorKind::User,
+            person_reviewed: None,
         });
         rows[2].kind = "merge_queue_merge".into();
         let ids = |line: &str| {
@@ -3085,6 +3091,43 @@ mod tests {
         assert_eq!(ids("-is:bot"), [1], "unknown kinds on no side");
         assert_eq!(ids("author-kind:user"), [1]);
         assert_eq!(ids("author-kind:bot|user"), [1, 4]);
+    }
+
+    /// #676: `is:unreviewed` keeps a PR no person reviewed, and a change
+    /// with no PR (a direct push, a force push). A PR whose reviews were
+    /// not read, or not read whole, and a PR link not known are on
+    /// neither side.
+    #[test]
+    fn landed_rows_filter_by_whether_a_person_reviewed_them() {
+        let facts = |person_reviewed| crate::landed::PrFacts {
+            title: "Fix the race".into(),
+            author_login: Some("mkoenig".into()),
+            author_kind: ngt_proto::AuthorKind::User,
+            person_reviewed,
+        };
+        let mut rows = vec![
+            landed(1, "org/api", PrLink::Pr(1), LandedCi::Pass),
+            landed(2, "org/api", PrLink::Pr(2), LandedCi::Pass),
+            landed(3, "org/api", PrLink::Pr(3), LandedCi::Pass),
+            landed(4, "org/api", PrLink::Pr(4), LandedCi::Pass),
+            landed(5, "org/api", PrLink::None, LandedCi::Pass),
+            landed(6, "org/api", PrLink::Unknown, LandedCi::Pass),
+            landed(7, "org/api", PrLink::Pr(7), LandedCi::Pass),
+        ];
+        rows[0].pr_facts = Some(facts(Some(true)));
+        rows[1].pr_facts = Some(facts(Some(false)));
+        rows[2].pr_facts = Some(facts(None));
+        // Row 4 has no facts: they come from a stored PR, or none.
+        // A force push skipped review, also with a PR link.
+        rows[6].kind = "force_push".into();
+        rows[6].pr_facts = Some(facts(Some(true)));
+        let ids = |line: &str| {
+            query(&rows, line, |r: &LandedRow| {
+                r.oid.trim_start_matches('0').parse().unwrap()
+            })
+        };
+        assert_eq!(ids("is:unreviewed"), [2, 5, 7]);
+        assert_eq!(ids("-is:unreviewed"), [1], "not known on no side");
     }
 
     /// NEX-316: `check:` takes a check's whole name, as Health's Enter

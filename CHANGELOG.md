@@ -7,6 +7,13 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- Landed filters by `is:unreviewed` (#676): no person reviewed the
+  change. Its PR's reviews are each a bot's or the PR author's own, or
+  it has no PR (a direct push or a force push). It is a filter only, and
+  no row shows a mark: in some repos every change merges this way. ngt
+  reads the reviews with the PR's other facts, in the same query. A row
+  stored before, or a PR with more reviews than one read holds and no
+  person among them, is not known and on neither side of the filter.
 - Where a PR stands (NEX-438): `ngt pr status` gives `standing` (stage,
   on or off its path and why, CI on main, release, and how old its facts
   are), and the PR view's Path shows it. `ngt demo` follows its PRs: the

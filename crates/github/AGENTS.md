@@ -697,3 +697,14 @@ actionable.
   cannot be told apart. `category.key` is a String, and GitHub says new
   keys can come. On 2026-11-26 about half of the recent issues of
   cli/cli, uv and vscode had a status.
+- A person reviewed a merged PR (#676, 8 public repos, 2026-11-26):
+  `latestReviews` leaves out some people's reviews (cli/cli#15141 lost
+  an APPROVED, kyverno/kyverno#18707 a DISMISSED): ask `reviews` with
+  `states` (no PENDING) and compare the nodes with `totalCount`. The PR
+  author's replies in a thread are reviews too (99 of 300 PRs): leave
+  the author out. `last: 10` holds a person more often than `first`
+  (bots review first). GitHub counts a nested connection once per
+  parent node and rounds the sum / 100 to the nearest point:
+  `associatedPullRequests(first: 5)` with `reviews` is 6 connections a
+  commit, so 24 commits cost 1 point and 25 cost 2. Check with
+  `rateLimit(dryRun: true) { cost }` before you change a page size.

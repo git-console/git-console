@@ -2073,6 +2073,7 @@ mod tests {
                 title: "Fix\u{202e} the race".into(),
                 author_login: Some("sam".into()),
                 author_kind: ngt_proto::AuthorKind::User,
+                person_reviewed: None,
             }),
             size: Some(crate::cache::Size {
                 additions: 10,

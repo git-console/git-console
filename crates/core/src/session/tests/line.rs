@@ -516,6 +516,7 @@ async fn land(cache: &Cache, oid: &str, link: crate::landed::PrLink, now: i64) {
                 title: "Stored title".into(),
                 author_login: Some("sam".into()),
                 author_kind: ngt_proto::AuthorKind::User,
+                person_reviewed: None,
             }),
             reverts: None,
         }],

@@ -3199,8 +3199,11 @@ mod landed {
     #[tokio::test]
     async fn merged_prs_in_a_window_come_from_a_search() {
         let (server, gh) = setup().await;
-        let answer: Value =
+        let mut answer: Value =
             serde_json::from_str(include_str!("fixtures/merged_search_cli.json")).unwrap();
+        // #676: the search asks for the reviews too (the fixture is older).
+        answer["data"]["search"]["nodes"][0]["reviews"] = json!({ "totalCount": 1, "nodes": [
+            { "author": { "__typename": "Bot", "login": "copilot-pull-request-reviewer" } } ] });
         let q = "repo:cli/cli is:pr is:merged base:trunk \
                  merged:2026-09-29T12:00:00Z..2026-09-30T18:00:00Z";
         let mock = server
@@ -3227,6 +3230,11 @@ mod landed {
         );
         assert!(got.complete);
         assert_eq!(got.prs[0].facts.author_login.as_deref(), Some("BagToad"));
+        assert_eq!(got.prs[0].facts.person_reviewed, Some(false));
+        assert_eq!(
+            got.prs[1].facts.person_reviewed, None,
+            "no reviews in the answer"
+        );
 
         for (repo, branch) in [
             ("cli/cli", "main base:x"),
@@ -3323,6 +3331,52 @@ mod landed {
         mock.assert_async().await;
     }
 
+    /// #676, a real answer (kyverno/kyverno, 2026-11-26): a person
+    /// reviewed a merged PR when one review is a person's who is not its
+    /// author. Bots and the author's own replies are no person's review.
+    /// More reviews than the page holds, with no person in it, is not
+    /// known, never "no".
+    #[tokio::test]
+    async fn merged_prs_say_whether_a_person_reviewed_them() {
+        let (server, gh) = setup().await;
+        let answer: Value =
+            serde_json::from_str(include_str!("fixtures/merged_reviews_kyverno.json")).unwrap();
+        let mock = server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.status(200).json_body(answer);
+            })
+            .await;
+        // 2026-11-15T00:00:00Z: the last PR is older, so one page.
+        let got = gh
+            .merged_prs("R_1", "main", 1_794_700_800_000)
+            .await
+            .unwrap();
+        let reviewed: Vec<(u64, Option<bool>)> = got
+            .prs
+            .iter()
+            .map(|p| (p.number, p.facts.person_reviewed))
+            .collect();
+        assert_eq!(
+            reviewed,
+            [
+                // A bot's PR, one bot review.
+                (18896, Some(false)),
+                // Six bot reviews, then people: the author too.
+                (18820, Some(true)),
+                // Three bot reviews.
+                (18886, Some(false)),
+                // 43 reviews, 10 read: a person among them.
+                (18697, Some(true)),
+                // A bot and the author's reply.
+                (18856, Some(false)),
+                // 14 reviews, 10 read: bots and the author only.
+                (18694, None),
+            ]
+        );
+        mock.assert_async().await;
+    }
+
     /// NEX-162: a run's start and last change come with the runs list
     /// (cli/cli, 2026-10-04): what landed rows time CI with.
     #[tokio::test]
@@ -3370,7 +3424,10 @@ mod landed {
                           "title": "Draft idea", "author": { "login": "bob" } },
                         { "number": 14516, "merged": true, "baseRefName": "trunk",
                           "title": "Fix the pager",
-                          "author": { "__typename": "Bot", "login": "renovate" } } ] } },
+                          "author": { "__typename": "Bot", "login": "renovate" },
+                          "reviews": { "totalCount": 2, "nodes": [
+                            { "author": { "__typename": "Bot", "login": "copilot-pull-request-reviewer" } },
+                            { "author": { "__typename": "User", "login": "babakks" } } ] } } ] } },
                     "c1": { "associatedPullRequests": { "nodes": [] } },
                     "c2": null,
                     "c3": { "associatedPullRequests": { "nodes": [
@@ -3386,13 +3443,15 @@ mod landed {
             .collect();
         let got = gh.commit_prs("R_1", "trunk", &oids).await.unwrap();
         // NEX-162: the merged PR's title and author come with its link;
-        // NEX-262: with the author's kind as GitHub types it.
+        // NEX-262: with the author's kind as GitHub types it; #676: with
+        // whether a person reviewed it.
         assert_eq!(
             got[0].facts,
             Some(ngt_core::landed::PrFacts {
                 title: "Fix the pager".into(),
                 author_login: Some("renovate".into()),
                 author_kind: ngt_proto::AuthorKind::Bot,
+                person_reviewed: Some(true),
             })
         );
         assert!(got[1..].iter().all(|c| c.facts.is_none()));

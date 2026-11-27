@@ -90,34 +90,58 @@ pub const ANCESTORS: &str = "query ($id: ID!, $oid: GitObjectID!) {
   }
 }";
 
+/// A merged PR's last reviews by state, for "a person reviewed it"
+/// (#676): `states` leaves out a pending review. `last`: a bot reviews
+/// first and a person approves last, so the last page holds a person most
+/// often (8 public repos, 400 merged PRs, 2026-11-26: 4 of them more
+/// reviews than the page and no person in it, against 14 with `first`).
+/// `latestReviews` is cheaper but leaves out some people's reviews
+/// (cli/cli#15141, kyverno/kyverno#18707). It costs no point; a page of
+/// 50 PRs took about 0.6 s more (cli/cli, median of 6).
+macro_rules! reviews {
+    () => {
+        "reviews(last: 10, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) { totalCount nodes { author { __typename login } } }"
+    };
+}
+
 /// PRs merged in a time window (NEX-175): 1 point and about 0.8 s per
 /// page of 50 on microsoft/vscode, where `merged_prs` (newest updated
 /// first) does not reach landings two weeks old.
-pub const MERGED_SEARCH: &str = "query ($q: String!, $after: String) {
+pub const MERGED_SEARCH: &str = concat!(
+    "query ($q: String!, $after: String) {
   search(type: ISSUE, query: $q, first: 50, after: $after) {
     pageInfo { hasNextPage endCursor }
     nodes {
       __typename
-      ... on PullRequest { number baseRefName mergeCommit { oid } title author { __typename login } }
+      ... on PullRequest { number baseRefName mergeCommit { oid } title author { __typename login }
+        ",
+    reviews!(),
+    " }
     }
   }
-}";
+}"
+);
 
 /// 1 point per page. Title and author cost no point and no time
 /// (NEX-162, cli/cli, 2026-10-06); the size fields cost no point but up
 /// to 2 s a page, so `merged_pr_sizes` reads them after the landings.
-pub const MERGED: &str = "query ($id: ID!, $branch: String!, $after: String) {
+pub const MERGED: &str = concat!(
+    "query ($id: ID!, $branch: String!, $after: String) {
   node(id: $id) {
     __typename
     ... on Repository {
       pullRequests(states: MERGED, baseRefName: $branch, first: 50, after: $after,
                    orderBy: { field: UPDATED_AT, direction: DESC }) {
         pageInfo { hasNextPage endCursor }
-        nodes { number updatedAt mergeCommit { oid } title author { __typename login } }
+        nodes { number updatedAt mergeCommit { oid } title author { __typename login }
+          ",
+    reviews!(),
+    " }
       }
     }
   }
-}";
+}"
+);
 
 /// 1 point per page. `refs … first: 0` only counts the tags.
 pub const RELEASES: &str = "query ($id: ID!, $after: String) {
@@ -163,8 +187,11 @@ const MERGED_PAGES: usize = 10;
 /// fall back to `commit_prs`.
 const SEARCH_PAGES: usize = 10;
 /// Commits asked in one `commit_prs` query: `associatedPullRequests` is
-/// the slow field (about 4 s for 50 commits on next.js).
-pub const COMMITS_PER_QUERY: usize = 25;
+/// the slow field (about 4 s for 50 commits on next.js). GitHub counts
+/// one connection per commit and one per PR for its reviews (#676): 24
+/// commits are 144, which costs 1 point; 25 are 150, which costs 2
+/// (cli/cli, `rateLimit(dryRun: true)`, 2026-11-26).
+pub const COMMITS_PER_QUERY: usize = 24;
 /// Runs per page. GitHub builds the whole page before it compares the
 /// ETag: a 304 of 100 runs took 2.4 to 2.9 s, of 1 run 0.6 s (bun, uv,
 /// 2026-11-11). `exclude_pull_requests=true` makes it about 0.6 s
@@ -270,15 +297,57 @@ struct Login {
     typename: Option<String>,
 }
 
-/// A PR's facts from the merged reads (NEX-162, NEX-262).
-fn facts(title: String, author: Option<Login>) -> PrFacts {
+/// A PR's facts from the merged reads (NEX-162, NEX-262, #676).
+fn facts(title: String, author: Option<Login>, reviews: Option<Reviews>) -> PrFacts {
     let author_kind =
         crate::search::author_kind(author.as_ref().and_then(|a| a.typename.as_deref()));
+    let person_reviewed = person_reviewed(author.as_ref(), reviews.as_ref());
     PrFacts {
         title,
         author_login: author.map(|a| a.login),
         author_kind,
+        person_reviewed,
     }
+}
+
+/// A PR's last reviews (`reviews!`).
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Reviews {
+    total_count: u64,
+    nodes: Vec<Option<Review>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Review {
+    author: Option<Login>,
+}
+
+/// A person reviewed the PR (#676): a person's review (`User`, as
+/// `search::author_kind` types it) whose login is not the PR author's.
+/// `Some(false)` only when the page holds every review and each one is a
+/// bot's or the author's own. A page with fewer reviews than the total, a
+/// review with no account or of another type, or a PR with no author
+/// (no login to compare) is not known: never "no".
+fn person_reviewed(author: Option<&Login>, reviews: Option<&Reviews>) -> Option<bool> {
+    let reviews = reviews?;
+    let mut known = u64::try_from(reviews.nodes.len()).ok()? == reviews.total_count;
+    for review in &reviews.nodes {
+        let Some(by) = review.as_ref().and_then(|r| r.author.as_ref()) else {
+            known = false;
+            continue;
+        };
+        match crate::search::author_kind(by.typename.as_deref()) {
+            ngt_proto::AuthorKind::Bot => {}
+            ngt_proto::AuthorKind::User => match author {
+                Some(a) if a.login == by.login => {}
+                Some(_) => return Some(true),
+                None => known = false,
+            },
+            ngt_proto::AuthorKind::Unknown => known = false,
+        }
+    }
+    known.then_some(false)
 }
 
 #[derive(Debug, Deserialize)]
@@ -463,6 +532,7 @@ struct PrNode {
     merge_commit: Option<Oid>,
     title: String,
     author: Option<Login>,
+    reviews: Option<Reviews>,
 }
 
 /// Merged PRs, newest updated first, until one was last updated before
@@ -499,7 +569,7 @@ pub async fn merged(
                 prs.push(MergedPr {
                     number: pr.number,
                     merge_oid: m.oid,
-                    facts: facts(pr.title, pr.author),
+                    facts: facts(pr.title, pr.author, pr.reviews),
                 });
             }
         }
@@ -543,6 +613,7 @@ struct SearchNode {
     merge_commit: Option<Oid>,
     title: Option<String>,
     author: Option<Login>,
+    reviews: Option<Reviews>,
 }
 
 /// A name the search query can hold as it is: a repo `owner/name` or a
@@ -594,7 +665,7 @@ pub async fn merged_between(
             prs.push(MergedPr {
                 number,
                 merge_oid: m.oid,
-                facts: facts(title, pr.author),
+                facts: facts(title, pr.author, pr.reviews),
             });
         }
         if !page.page_info.has_next_page {
@@ -630,6 +701,7 @@ struct AssocPr {
     merge_commit: Option<Oid>,
     title: String,
     author: Option<Login>,
+    reviews: Option<Reviews>,
 }
 
 /// The query for the PRs of `commits` commits: commit `i` is `c{i}`.
@@ -639,7 +711,8 @@ pub(crate) fn commit_prs_query(commits: usize) -> String {
     for i in 0..commits {
         vars.push(format!("$o{i}: GitObjectID!"));
         fields.push_str(&format!(
-            "c{i}: object(oid: $o{i}) {{ ... on Commit {{ associatedPullRequests(first: 5) {{ nodes {{ number merged baseRefName mergeCommit {{ oid }} title author {{ __typename login }} }} }} }} }}\n"
+            "c{i}: object(oid: $o{i}) {{ ... on Commit {{ associatedPullRequests(first: 5) {{ nodes {{ number merged baseRefName mergeCommit {{ oid }} title author {{ __typename login }} {} }} }} }} }}\n",
+            reviews!()
         ));
     }
     format!(
@@ -706,7 +779,10 @@ pub async fn commit_prs(
                         .or_else(landed_here)
                         .map(|i| merged.swap_remove(i))
                         .map_or((PrLink::None, None), |p| {
-                            (PrLink::Pr(p.number), Some(facts(p.title, p.author)))
+                            (
+                                PrLink::Pr(p.number),
+                                Some(facts(p.title, p.author, p.reviews)),
+                            )
                         })
                 }
             };
@@ -1828,6 +1904,83 @@ mod tests {
     fn branch_names_are_encoded() {
         assert_eq!(encode("main"), "main");
         assert_eq!(encode("release/1.0+x&y=z"), "release%2F1.0%2Bx%26y%3Dz");
+    }
+
+    /// #676: a person's review that is not the author's says yes. "No"
+    /// needs every review read, each a bot's or the author's own. A page
+    /// short of the total, a review with no account or of another type,
+    /// a PR with no author, or no reviews in the answer is not known.
+    #[test]
+    fn a_person_reviewed_only_on_a_person_review_by_another_account() {
+        let login =
+            |kind: &str, login: &str| serde_json::json!({ "__typename": kind, "login": login });
+        let pr_author = || {
+            Some(Login {
+                login: "sam".into(),
+                typename: Some("User".into()),
+            })
+        };
+        let reviewed = |author: Option<Login>, total: u64, by: Vec<serde_json::Value>| {
+            let nodes: Vec<serde_json::Value> = by
+                .into_iter()
+                .map(|a| serde_json::json!({ "author": a }))
+                .collect();
+            let reviews: Reviews =
+                serde_json::from_value(serde_json::json!({ "totalCount": total, "nodes": nodes }))
+                    .unwrap();
+            person_reviewed(author.as_ref(), Some(&reviews))
+        };
+        let (bot, me, lena) = (
+            login("Bot", "coderabbitai"),
+            login("User", "sam"),
+            login("User", "lena"),
+        );
+        assert_eq!(reviewed(pr_author(), 1, vec![lena.clone()]), Some(true));
+        assert_eq!(
+            reviewed(pr_author(), 3, vec![bot.clone(), me.clone(), lena.clone()]),
+            Some(true)
+        );
+        // An imported account (`Mannequin`) is a person's.
+        assert_eq!(
+            reviewed(pr_author(), 1, vec![login("Mannequin", "old")]),
+            Some(true)
+        );
+        // A person in a page short of the total still says yes.
+        assert_eq!(
+            reviewed(pr_author(), 40, vec![bot.clone(), lena]),
+            Some(true)
+        );
+        assert_eq!(reviewed(pr_author(), 0, vec![]), Some(false), "no review");
+        assert_eq!(
+            reviewed(pr_author(), 2, vec![bot.clone(), bot.clone()]),
+            Some(false)
+        );
+        assert_eq!(
+            reviewed(pr_author(), 2, vec![me.clone(), me.clone()]),
+            Some(false),
+            "the author's own replies"
+        );
+        assert_eq!(
+            reviewed(pr_author(), 2, vec![bot.clone(), me.clone()]),
+            Some(false)
+        );
+        // Not known.
+        assert_eq!(
+            reviewed(pr_author(), 12, vec![bot.clone(), me.clone()]),
+            None,
+            "more reviews than the page"
+        );
+        assert_eq!(
+            reviewed(pr_author(), 1, vec![serde_json::Value::Null]),
+            None
+        );
+        assert_eq!(
+            reviewed(pr_author(), 1, vec![login("Organization", "o")]),
+            None
+        );
+        assert_eq!(reviewed(None, 1, vec![me]), None, "no author to compare");
+        assert_eq!(reviewed(None, 1, vec![bot]), Some(false));
+        assert_eq!(person_reviewed(pr_author().as_ref(), None), None);
     }
 
     /// NEX-319, a real answer (astral-sh/uv, 2026-11-11): #22506 closed at

@@ -3520,6 +3520,27 @@ No CLI or MCP command starts this optional work.
       keeps its name, and only the category reads as not known.
     - A CHECK takes only JSON `null`, or an object whose `name` and
       `category` are non-empty text.
+96. A person reviewed a landed PR (schema step 96, #676).
+    `landed_commits.pr_person_reviewed`, read with the PR's other facts
+    (rule 38) in the same query: `reviews(last: 10, states: [APPROVED,
+    CHANGES_REQUESTED, COMMENTED, DISMISSED])` with `totalCount` and each
+    review's `author { __typename login }`.
+    - 1: a review by a person's account (`User`, or an imported
+      `Mannequin`) that is not the PR author's, in any of those states.
+    - 0: the answer holds every review, and each is a bot's or the PR
+      author's own (a reply in a thread is a review too).
+    - NULL: not known. A row stored before this step, a row whose facts
+      come from a stored PR and not from the landed sync, more reviews
+      than the page with no person in it, a review with no account or of
+      another type, or a PR with no author. Never "no".
+    - A CHECK takes 0 or 1 only, and only with a stored title (rule 38).
+    - Landed's `is:unreviewed` reads it (`LandedRow::unreviewed`). A
+      change with no PR (a direct push, a force push) matches: it had no
+      review. A filter only: no row shows a mark for it.
+    - It costs no point in the merged lists (50 PRs a page); a page took
+      about 0.6 s more on cli/cli (2026-11-26). In the commit's PRs query
+      it adds one connection per PR, so that query asks 24 commits (144
+      connections: 1 point) where it asked 25 (150 would cost 2).
 
 ## Tests the implementation must have
 
