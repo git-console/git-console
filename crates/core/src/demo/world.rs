@@ -1908,6 +1908,7 @@ fn landed_row(now: Time, landing: usize) -> LandedRow {
             vec![]
         },
         reverts: RevertLink::None,
+        reverts_also: Vec::new(),
         reverted_by: RevertLink::None,
         revert: crate::landed::RevertState::None,
         retention: crate::ci::Retention { days: Some(90) },

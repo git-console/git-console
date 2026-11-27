@@ -4427,6 +4427,17 @@ pub(super) fn record_landed(
                  RETURNING mapped_seq",
             )
             .map_err(|e| Error::cache("prepare landed commits", e))?;
+        // The commits of a squash of several reverts (#831, rule 97): the
+        // read replaces what the row held.
+        let mut clear_targets = tx
+            .prepare_cached("DELETE FROM landed_revert_targets WHERE repo_db_id = ?1 AND oid = ?2")
+            .map_err(|e| Error::cache("prepare landed revert targets", e))?;
+        let mut target = tx
+            .prepare_cached(
+                "INSERT INTO landed_revert_targets (repo_db_id, oid, target_oid)
+                 VALUES (?1, ?2, ?3) ON CONFLICT DO NOTHING",
+            )
+            .map_err(|e| Error::cache("prepare landed revert targets", e))?;
         for c in &l.commits {
             let (state, number) = match c.pr {
                 PrLink::Pr(n) => ("pr", Some(to_i64(n, "PR number")?)),
@@ -4459,6 +4470,14 @@ pub(super) fn record_landed(
                     |r| r.get(0),
                 )
                 .map_err(|e| Error::cache(format!("store landed commit {}", c.oid), e))?;
+            clear_targets
+                .execute(params![repo, c.oid])
+                .map_err(|e| Error::cache(format!("clear what {} reverts", c.oid), e))?;
+            for t in c.reverts.several() {
+                target
+                    .execute(params![repo, c.oid, t])
+                    .map_err(|e| Error::cache(format!("store what {} reverts", c.oid), e))?;
+            }
             if seq == mapped + 1 {
                 mapped = seq;
             }
@@ -5081,7 +5100,8 @@ fn record_chain_below(
 /// messages the sync read, then from stored landings (a chain row can come
 /// after its landing, and a landing after its row). A message that names
 /// a revert ngt cannot read (#726) leaves its row not known, and not
-/// asked again: its message does not change.
+/// asked again: its message does not change. One that names several
+/// commits (#831) keeps each in `chain_revert_targets` (rule 97).
 fn record_chain_reverts(
     tx: &rusqlite::Transaction<'_>,
     repo: i64,
@@ -5104,12 +5124,26 @@ fn record_chain_reverts(
             .execute(params![repo, gone])
             .map_err(|e| Error::cache("store a chain commit that is gone", e))?;
     }
+    // Only under a row this read set: a row read before keeps its list.
+    let mut target = tx
+        .prepare_cached(
+            "INSERT INTO chain_revert_targets (repo_db_id, oid, target_oid)
+             VALUES (?1, ?2, ?3) ON CONFLICT DO NOTHING",
+        )
+        .map_err(|e| Error::cache("prepare the chain's revert targets", e))?;
     for (oid, reverts) in &reverts.read {
-        match reverts {
+        let set = match reverts {
             RevertRead::NotKnown => not_known.execute(params![repo, oid]),
             r => set.execute(params![repo, oid, r.oid()]),
         }
         .map_err(|e| Error::cache(format!("store what chain commit {oid} reverts"), e))?;
+        if set == 1 {
+            for t in reverts.several() {
+                target.execute(params![repo, oid, t]).map_err(|e| {
+                    Error::cache(format!("store what chain commit {oid} reverts"), e)
+                })?;
+            }
+        }
     }
     tx.execute(
         "UPDATE main_chain SET reverts_known = 1, reverts_oid = c.reverts_oid
@@ -5120,6 +5154,17 @@ fn record_chain_reverts(
         [repo],
     )
     .map_err(|e| Error::cache("store the reverts of landed chain commits", e))?;
+    // A landing's list goes with it (#831). A chain row read before holds
+    // the same list: the same commit's message.
+    tx.execute(
+        "INSERT INTO chain_revert_targets (repo_db_id, oid, target_oid)
+         SELECT t.repo_db_id, t.oid, t.target_oid FROM landed_revert_targets t
+         JOIN main_chain m ON m.repo_db_id = t.repo_db_id AND m.oid = t.oid
+         WHERE t.repo_db_id = ?1 AND m.reverts_known = 1 AND m.reverts_oid IS NULL
+         ON CONFLICT DO NOTHING",
+        [repo],
+    )
+    .map_err(|e| Error::cache("store the revert targets of landed chain commits", e))?;
     Ok(())
 }
 

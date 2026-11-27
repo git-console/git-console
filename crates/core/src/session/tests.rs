@@ -16021,6 +16021,90 @@ mod landed {
         drop(dir);
     }
 
+    /// #831: the merge `c` (PR #42) is a squash of two reverts, of `b` and
+    /// `a`, with whole IDs. A sync stores both, on the landing and on the
+    /// chain row: `c` links `b`, the stored one, and `b` is reverted, not
+    /// "not known".
+    /// The next sync asks no history for it.
+    #[tokio::test(start_paused = true)]
+    async fn a_squash_of_several_reverts_is_stored_whole() {
+        use crate::landed::{RevertLink, RevertRead, RevertState};
+        fresh_clock();
+        let (dir, cache, state) = setup("landed-revert-squash").await;
+        first_sync(&state);
+        {
+            let mut h = state.history.lock().unwrap();
+            let page = h.front_mut().unwrap().as_mut().unwrap();
+            assert_eq!(page.commits[0].oid, o('c'));
+            page.commits[0].reverts = RevertRead::Commits(vec![o('b'), o('a')]);
+        }
+        let v1 = releases(vec![tag("v1.0.0", 'c', 30 * MIN)]);
+        state.tags.lock().unwrap().push_back(v1);
+        let sync = async || {
+            crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+                .await
+                .unwrap();
+        };
+        sync().await;
+        let stored = async || {
+            let path = cache.path().to_owned();
+            tokio::task::spawn_blocking(move || {
+                let conn = rusqlite::Connection::open(path).unwrap();
+                let q = |table: &str, list: &str| -> (i64, bool, i64) {
+                    conn.query_row(
+                        &format!(
+                            "SELECT reverts_known, reverts_oid IS NULL,
+                                    (SELECT count(*) FROM {list} WHERE oid = ?1)
+                             FROM {table} WHERE oid = ?1"
+                        ),
+                        [o('c')],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    )
+                    .unwrap()
+                };
+                (
+                    q("landed_commits", "landed_revert_targets"),
+                    q("main_chain", "chain_revert_targets"),
+                )
+            })
+            .await
+            .unwrap()
+        };
+        assert_eq!(stored().await, ((1, true, 2), (1, true, 2)));
+        let f = feed(&cache).await;
+        let c = &f.rows[0];
+        assert_eq!(c.oid, o('c'));
+        assert_eq!(
+            c.reverts,
+            RevertLink::Commit {
+                oid: o('b'),
+                pr: PrLink::None,
+            }
+        );
+        // `a` is below the stored chain (no landing in reach is older):
+        // no link, until a commit of that ID is stored.
+        assert!(c.reverts_also.is_empty());
+        let b = &f.rows[1];
+        assert_eq!(b.oid, o('b'));
+        assert_eq!(
+            b.reverted_by,
+            RevertLink::Commit {
+                oid: o('c'),
+                pr: PrLink::Pr(42),
+            }
+        );
+        assert_eq!(b.revert, RevertState::Reverted);
+        // The next sync asks no history for it.
+        tokio::time::sleep(HOUR_AGO).await;
+        let same = Ok(ActivityPage::NotModified);
+        state.activity.lock().unwrap().push_back(same);
+        quiet_runs(&state);
+        sync().await;
+        assert_eq!(state.below_calls.lock().unwrap().len(), 0);
+        assert_eq!(stored().await, ((1, true, 2), (1, true, 2)));
+        drop(dir);
+    }
+
     /// NEX-75: each world repo's CI retention is read once a day and kept
     /// with its rows; "no runs" past it reads unknown.
     #[tokio::test(start_paused = true)]

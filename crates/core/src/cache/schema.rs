@@ -2664,6 +2664,53 @@ ALTER TABLE issues ADD COLUMN status_json TEXT CHECK (status_json IS NULL OR (
 ALTER TABLE landed_commits ADD COLUMN pr_person_reviewed INTEGER CHECK (pr_person_reviewed IS NULL
   OR (pr_person_reviewed IN (0, 1) AND pr_title IS NOT NULL));
 "#,
+    // Step 97 (#831): the commits that one commit reverts, when its
+    // message names two or more whole IDs (a squash of several reverts).
+    // Its own row then says `reverts_known = 1` and `reverts_oid` NULL,
+    // and each ID is a row here: one table for landings, one for the
+    // chain, as the two `reverts_oid` columns. A row of one ID keeps it
+    // in `reverts_oid`, as before. Rows stored before this step stay as
+    // they are: such a commit was stored not known (0, or 2 on the
+    // chain), and a not-known row stays not known. The triggers keep
+    // the rows here only under a parent that says "read, see the list".
+    r#"
+CREATE TABLE landed_revert_targets (
+  repo_db_id INTEGER NOT NULL,
+  oid        TEXT NOT NULL,
+  target_oid TEXT NOT NULL CHECK (length(target_oid) IN (40, 64)
+                                  AND target_oid NOT GLOB '*[^0-9a-f]*'),
+  PRIMARY KEY (repo_db_id, oid, target_oid),
+  FOREIGN KEY (repo_db_id, oid) REFERENCES landed_commits ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+CREATE TABLE chain_revert_targets (
+  repo_db_id INTEGER NOT NULL,
+  oid        TEXT NOT NULL,
+  target_oid TEXT NOT NULL CHECK (length(target_oid) IN (40, 64)
+                                  AND target_oid NOT GLOB '*[^0-9a-f]*'),
+  PRIMARY KEY (repo_db_id, oid, target_oid),
+  FOREIGN KEY (repo_db_id, oid) REFERENCES main_chain ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+CREATE TRIGGER landed_revert_targets_read BEFORE INSERT ON landed_revert_targets
+WHEN NOT EXISTS (SELECT 1 FROM landed_commits
+                 WHERE repo_db_id = new.repo_db_id AND oid = new.oid
+                   AND reverts_known = 1 AND reverts_oid IS NULL)
+BEGIN SELECT RAISE(ABORT, 'revert targets need a read landing with no single target'); END;
+CREATE TRIGGER chain_revert_targets_read BEFORE INSERT ON chain_revert_targets
+WHEN NOT EXISTS (SELECT 1 FROM main_chain
+                 WHERE repo_db_id = new.repo_db_id AND oid = new.oid
+                   AND reverts_known = 1 AND reverts_oid IS NULL)
+BEGIN SELECT RAISE(ABORT, 'revert targets need a read chain row with no single target'); END;
+CREATE TRIGGER landed_revert_targets_go AFTER UPDATE OF reverts_known, reverts_oid ON landed_commits
+WHEN new.reverts_known <> 1 OR new.reverts_oid IS NOT NULL
+BEGIN
+  DELETE FROM landed_revert_targets WHERE repo_db_id = new.repo_db_id AND oid = new.oid;
+END;
+CREATE TRIGGER chain_revert_targets_go AFTER UPDATE OF reverts_known, reverts_oid ON main_chain
+WHEN new.reverts_known <> 1 OR new.reverts_oid IS NOT NULL
+BEGIN
+  DELETE FROM chain_revert_targets WHERE repo_db_id = new.repo_db_id AND oid = new.oid;
+END;
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

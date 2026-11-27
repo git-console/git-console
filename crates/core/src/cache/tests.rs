@@ -31,10 +31,20 @@ impl Drop for Dir {
     }
 }
 
-/// Undoes steps 96 and 95 (#676): no person review of a landed PR, no
-/// issue status. Run it first in a test that sets `user_version` to 94.
-/// The other `UNDO_` texts undo them too.
+/// Undoes step 97 (#831): no lists of the commits a squash of several
+/// reverts reverts. Run it first in a test that sets `user_version` to
+/// 96. The other `UNDO_` texts undo it too.
+const UNDO_96: &str = "
+DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
+DROP TABLE landed_revert_targets; DROP TABLE chain_revert_targets;
+";
+
+/// Undoes steps 97 to 95 (#831, #676): no lists of reverted commits, no
+/// person review of a landed PR, no issue status. Run it first in a test
+/// that sets `user_version` to 94. The other `UNDO_` texts undo them too.
 const UNDO_95: &str = "
+DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
+DROP TABLE landed_revert_targets; DROP TABLE chain_revert_targets;
 ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
 ALTER TABLE issues DROP COLUMN status_json;
 ";
@@ -43,6 +53,8 @@ ALTER TABLE issues DROP COLUMN status_json;
 /// first in a test that sets `user_version` to 93. The other `UNDO_` texts
 /// undo it too.
 const UNDO_94: &str = "
+DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
+DROP TABLE landed_revert_targets; DROP TABLE chain_revert_targets;
 ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
 ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
@@ -52,6 +64,8 @@ ALTER TABLE issue_fixes DROP COLUMN head_oid;
 /// a test that sets `user_version` to 92. The other `UNDO_` texts undo
 /// them too.
 const UNDO_93: &str = "
+DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
+DROP TABLE landed_revert_targets; DROP TABLE chain_revert_targets;
 ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
 ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
@@ -63,6 +77,8 @@ ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 /// other `UNDO_` texts undo step 93 too, as for `UNDO_85`; step 92 needs
 /// no undo: it runs again (`IF NOT EXISTS`).
 const UNDO_91: &str = "
+DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
+DROP TABLE landed_revert_targets; DROP TABLE chain_revert_targets;
 ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
 ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
@@ -75,6 +91,8 @@ ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP C
 /// that sets `user_version` to 89. The other `UNDO_` texts undo it too, as
 /// for `UNDO_85`.
 const UNDO_90: &str = "
+DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
+DROP TABLE landed_revert_targets; DROP TABLE chain_revert_targets;
 ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
 ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
@@ -89,6 +107,8 @@ ALTER TABLE main_chain DROP COLUMN reverts_oid; ALTER TABLE main_chain DROP COLU
 /// first in a test that sets `user_version` to 88. The other `UNDO_` texts
 /// undo it too, as for `UNDO_85`.
 const UNDO_89: &str = "
+DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
+DROP TABLE landed_revert_targets; DROP TABLE chain_revert_targets;
 ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
 ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
@@ -104,6 +124,8 @@ ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
 /// first in a test that sets `user_version` to 87. The other `UNDO_` texts
 /// undo it too, as for `UNDO_85`.
 const UNDO_88: &str = "
+DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
+DROP TABLE landed_revert_targets; DROP TABLE chain_revert_targets;
 ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
 ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
@@ -123,6 +145,8 @@ ALTER TABLE pull_requests DROP COLUMN state_read_ms;
 /// Run it first in a test that sets `user_version` to 86. The other
 /// `UNDO_` texts undo it too, as for `UNDO_85`.
 const UNDO_87: &str = "
+DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
+DROP TABLE landed_revert_targets; DROP TABLE chain_revert_targets;
 ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
 ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
@@ -143,6 +167,8 @@ DROP TABLE issue_state_reads; ALTER TABLE issue_triage_facts DROP COLUMN updated
 /// check. Run it first in a test that sets `user_version` to 85. The other
 /// `UNDO_` texts undo it too, as for `UNDO_85`.
 const UNDO_86: &str = "
+DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
+DROP TABLE landed_revert_targets; DROP TABLE chain_revert_targets;
 ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
 ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
@@ -168,6 +194,8 @@ ALTER TABLE pr_checks DROP COLUMN is_required;
 /// Step 92's index holds `app_id`: each text that drops the column drops
 /// the index first, and the step makes it again.
 const UNDO_85: &str = "
+DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
+DROP TABLE landed_revert_targets; DROP TABLE chain_revert_targets;
 ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
 ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
@@ -190,6 +218,8 @@ ALTER TABLE pr_checks DROP COLUMN app_id; DROP INDEX IF EXISTS check_history_ok;
 /// digest of a PR's words. Run it first in a test that sets
 /// `user_version` to 82. The other `UNDO_` texts undo it too.
 const UNDO_83: &str = "
+DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
+DROP TABLE landed_revert_targets; DROP TABLE chain_revert_targets;
 ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
 ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
@@ -214,6 +244,8 @@ ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 /// a PR at a base change. Run it first in a test that sets
 /// `user_version` to 81. The other `UNDO_` texts undo it too.
 const UNDO_82: &str = "
+DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
+DROP TABLE landed_revert_targets; DROP TABLE chain_revert_targets;
 ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
 ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
@@ -240,6 +272,8 @@ DROP TABLE pr_base_change_left; DROP TABLE pr_base_change_reads;
 /// of landed PRs. Run it first in a test that sets `user_version` to 80.
 /// The other `UNDO_` texts undo it too.
 const UNDO_81: &str = "
+DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
+DROP TABLE landed_revert_targets; DROP TABLE chain_revert_targets;
 ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
 ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
@@ -267,6 +301,8 @@ DROP TABLE landed_pr_closes; DROP TABLE landed_pr_closes_failed;
 /// and no update time with an issue's detail. Run it first in a test
 /// that sets `user_version` to 79. The other `UNDO_` texts undo it too.
 const UNDO_80: &str = "
+DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
+DROP TABLE landed_revert_targets; DROP TABLE chain_revert_targets;
 ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
 ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
@@ -294,6 +330,8 @@ ALTER TABLE issues DROP COLUMN fields_json; ALTER TABLE issue_details DROP COLUM
 /// fix titles. Run it first in a test that sets `user_version` to 78.
 /// The other `UNDO_` texts undo it too.
 const UNDO_79: &str = "
+DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
+DROP TABLE landed_revert_targets; DROP TABLE chain_revert_targets;
 ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
 ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
@@ -323,6 +361,8 @@ DROP TABLE issue_related; ALTER TABLE issue_fixes DROP COLUMN title;
 /// sets `user_version` to 77. The other `UNDO_` texts drop these tables
 /// too.
 const UNDO_78: &str = "
+DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
+DROP TABLE landed_revert_targets; DROP TABLE chain_revert_targets;
 ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
 ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
@@ -353,6 +393,8 @@ DROP TABLE issue_triage_asked; DROP TABLE issue_triage_facts; DROP TABLE triage_
 /// first in a test that sets `user_version` below 77 and does not run
 /// `UNDO_76`, `UNDO_70` or `UNDO_58` (they hold it).
 const UNDO_77: &str = "
+DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
+DROP TABLE landed_revert_targets; DROP TABLE chain_revert_targets;
 ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
 ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
@@ -387,6 +429,8 @@ ALTER TABLE pr_checks DROP COLUMN attempt;
 /// and does not run `UNDO_70` or `UNDO_58` (they hold it), before
 /// `UNDO_75`.
 const UNDO_76: &str = "
+DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
+DROP TABLE landed_revert_targets; DROP TABLE chain_revert_targets;
 ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
 ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
@@ -447,6 +491,8 @@ DROP TABLE issue_bodies; DROP TABLE issue_fixes; DROP TABLE issues;
 /// NEX-384), no base commit with a detail (step 70, NEX-382). Run it
 /// first in a test that sets `user_version` below 70.
 const UNDO_70: &str = "
+DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
+DROP TABLE landed_revert_targets; DROP TABLE chain_revert_targets;
 ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
 ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
@@ -515,6 +561,8 @@ DELETE FROM meta WHERE key = 'landed_seq';
 /// the body in the PR row (here last), and the search indexes read it
 /// there.
 const UNDO_58: &str = "
+DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
+DROP TABLE landed_revert_targets; DROP TABLE chain_revert_targets;
 ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
 ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
@@ -16805,6 +16853,406 @@ mod flow_rows {
         assert_eq!(said.journey, "v1.1.0 false");
     }
 
+    /// A chain of `rows` (oldest first, numbered from 1) and release
+    /// v1.0.0 at `tag`'s place, for the #831 tests.
+    fn chain_and_v1(read: &mut RepoLanded, rows: &[char], tag: char) {
+        use crate::landed::{ChainUpdate, ReleasesRead, StoredTag, Tag, TagSource};
+        read.chain = Some(ChainUpdate {
+            reset: false,
+            cut_above: None,
+            rows: rows.iter().zip(1..).map(|(c, n)| (oid(*c), n)).collect(),
+        });
+        let place = rows.iter().position(|c| *c == tag).unwrap() as i64 + 1;
+        read.releases = Some(ReleasesRead::Read {
+            source: TagSource::Releases,
+            tags: vec![StoredTag {
+                tag: Tag {
+                    name: "v1.0.0".into(),
+                    commit_oid: oid(tag),
+                    at_ms: T - 60_000,
+                    prerelease: false,
+                },
+                moving: false,
+                base_seq: Some(place),
+            }],
+            complete_from_ms: 0,
+        });
+    }
+
+    /// The landed feed's rows, by the first letter of each commit.
+    async fn feed_of(cache: &Cache) -> crate::landed::Feed {
+        let filter = crate::landed::Filter {
+            since: crate::events::Since::Ago(crate::landed::REACH),
+            ..Default::default()
+        };
+        cache
+            .landed_feed(filter, T - 30 * 86_400_000, T, vec![1], true)
+            .await
+            .unwrap()
+    }
+
+    /// The stored revert columns of commit `c` (landing, chain), and the
+    /// number of listed targets of each (#831).
+    async fn stored_reverts(cache: &Cache, c: char) -> ((i64, bool, i64), (i64, bool, i64)) {
+        let path = cache.path().to_owned();
+        let oid = oid(c);
+        tokio::task::spawn_blocking(move || {
+            let conn = Connection::open(path).unwrap();
+            let q = |table: &str, list: &str| -> (i64, bool, i64) {
+                conn.query_row(
+                    &format!(
+                        "SELECT reverts_known, reverts_oid IS NULL,
+                                (SELECT count(*) FROM {list} WHERE oid = ?1)
+                         FROM {table} WHERE oid = ?1"
+                    ),
+                    [&oid],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .unwrap()
+            };
+            (
+                q("landed_commits", "landed_revert_targets"),
+                q("main_chain", "chain_revert_targets"),
+            )
+        })
+        .await
+        .unwrap()
+    }
+
+    /// #831: the squash `c` (PR #7) names two whole IDs, `a` (#5) and `b`
+    /// (#6) on main. It reverts both: each is reverted, `c` names both,
+    /// the window counts both, and `z` below them is in v1.0.0. Before,
+    /// `c` was not known, a gap, and `z` read "not known" up to v1.0.0.
+    #[tokio::test]
+    async fn a_squash_of_several_reverts_reverts_each_commit() {
+        use crate::landed::{Placement, Release, RevertLink, RevertRead, RevertState};
+        let main = "refs/heads/main";
+        let (_dir, cache) = setup(
+            "landed-revert-squash",
+            vec![
+                ev(23, "push", main, 'z'),
+                ev(22, "push", main, 'a'),
+                ev(21, "push", main, 'b'),
+                ev(20, "push", main, 'c'),
+            ],
+        )
+        .await;
+        let squash = RevertRead::Commits(vec![oid('a'), oid('b')]);
+        let mut read = landed(
+            vec![
+                commit(23, 'z', 0, PrLink::Pr(4), Some("Four")),
+                commit(22, 'a', 0, PrLink::Pr(5), Some("Five")),
+                commit(21, 'b', 0, PrLink::Pr(6), Some("Six")),
+                LandedCommit {
+                    reverts: squash.clone(),
+                    ..commit(20, 'c', 0, PrLink::Pr(7), Some("Revert both"))
+                },
+            ],
+            &[23, 22, 21, 20],
+            vec![],
+        );
+        chain_and_v1(&mut read, &['z', 'a', 'b', 'c'], 'c');
+        // The chain walk read `c` too.
+        read.reverts.read = vec![(oid('c'), squash)];
+        cache.record_landed(read, T, T).await.unwrap();
+        assert_eq!(
+            stored_reverts(&cache, 'c').await,
+            ((1, true, 2), (1, true, 2))
+        );
+        let feed = feed_of(&cache).await;
+        let row = |c: char| feed.rows.iter().find(|r| r.oid == oid(c)).unwrap();
+        let v1 = Release::Tag {
+            name: "v1.0.0".into(),
+            prerelease: false,
+        };
+        let by_c = RevertLink::Commit {
+            oid: oid('c'),
+            pr: PrLink::Pr(7),
+        };
+        for c in ['a', 'b'] {
+            assert_eq!(row(c).revert, RevertState::Reverted, "{c}");
+            assert_eq!(row(c).placement(), Placement::Reverted, "{c}");
+            assert_eq!(row(c).reverted_by, by_c, "{c}");
+        }
+        assert_eq!(
+            (row('z').revert, &row('z').reverted_by),
+            (RevertState::None, &RevertLink::None)
+        );
+        assert_eq!(row('z').placement(), Placement::Release(v1));
+        // `c` names the newest on the chain first.
+        assert_eq!(
+            row('c').reverts,
+            RevertLink::Commit {
+                oid: oid('b'),
+                pr: PrLink::Pr(6),
+            }
+        );
+        assert_eq!(row('c').reverts_also, [(oid('a'), PrLink::Pr(5))]);
+        assert_eq!(feed.facts.as_ref().unwrap().reverted, 2);
+        // The filters and the agents' record say the same.
+        let matching = |q: &str| -> Vec<char> {
+            let q = crate::filter::Query::parse(q).unwrap();
+            let mut m: Vec<char> = feed
+                .rows
+                .iter()
+                .filter(|r| q.matches(*r, T))
+                .map(|r| r.oid.chars().next().unwrap())
+                .collect();
+            m.sort_unstable();
+            m
+        };
+        assert_eq!(matching("is:revert"), ['c']);
+        assert_eq!(matching("is:reverted"), ['a', 'b']);
+        assert_eq!(matching("-is:reverted"), ['c', 'z']);
+        let record = crate::agent::landed(row('c'), T, &Default::default());
+        assert_eq!(record["reverts"]["oid"], oid('b'));
+        assert_eq!(
+            record["reverts_also"],
+            serde_json::json!([{"oid": oid('a'), "pr": 5}])
+        );
+        let record = crate::agent::landed(row('a'), T, &Default::default());
+        assert_eq!(record["ship"], "reverted");
+        assert_eq!(record["reverts_also"], serde_json::json!([]));
+    }
+
+    /// #831: a squash names two whole IDs, and only the commits stored on
+    /// the branch are linked. `c` reverts two commits of its PR's own
+    /// branch (`e`, `f`): it reverts nothing on main, and `z` below it is
+    /// in v1.0.0, never "not known". In a mix, `c` reverts `a` on main and
+    /// a commit of its branch: it reverts `a` alone, and `b` below it is
+    /// in v1.0.0. A commit stored later (`e`, an older
+    /// push) is linked from then on: the IDs are matched when read.
+    #[tokio::test]
+    async fn a_squash_reverts_only_the_commits_on_the_branch() {
+        use crate::landed::{Placement, Release, RevertLink, RevertRead, RevertState};
+        let main = "refs/heads/main";
+        let v1 = Release::Tag {
+            name: "v1.0.0".into(),
+            prerelease: false,
+        };
+        // Off main: each landing and chain row comes from the landings.
+        {
+            // Event 30 (`e`, older) lands in a later write.
+            let (_dir, cache) = setup(
+                "landed-revert-squash-off",
+                vec![
+                    ev(30, "push", main, 'e'),
+                    ev(22, "push", main, 'z'),
+                    ev(21, "push", main, 'c'),
+                ],
+            )
+            .await;
+            let mut read = landed(
+                vec![
+                    commit(22, 'z', 0, PrLink::Pr(4), Some("Four")),
+                    LandedCommit {
+                        reverts: RevertRead::Commits(vec![oid('e'), oid('f')]),
+                        ..commit(21, 'c', 0, PrLink::Pr(7), Some("Squash"))
+                    },
+                ],
+                &[22, 21],
+                vec![],
+            );
+            chain_and_v1(&mut read, &['z', 'c'], 'c');
+            cache.record_landed(read, T, T).await.unwrap();
+            assert_eq!(
+                stored_reverts(&cache, 'c').await,
+                ((1, true, 2), (1, true, 2))
+            );
+            let feed = feed_of(&cache).await;
+            let row = |c: char| feed.rows.iter().find(|r| r.oid == oid(c)).unwrap().clone();
+            assert_eq!(
+                (row('c').reverts, row('c').reverts_also),
+                (RevertLink::None, vec![])
+            );
+            let z = row('z');
+            assert_eq!(
+                (z.revert, z.reverted_by.clone()),
+                (RevertState::None, RevertLink::None)
+            );
+            assert_eq!(z.placement(), Placement::Release(v1.clone()));
+            assert_eq!(feed.facts.as_ref().unwrap().reverted, 0);
+            let q = crate::filter::Query::parse("is:revert").unwrap();
+            assert!(!q.matches(&row('c'), T));
+            // `e` lands later, from an older push: `c` reverts it.
+            let later = landed(
+                vec![commit(30, 'e', 0, PrLink::Pr(3), Some("Three"))],
+                &[30],
+                vec![],
+            );
+            cache.record_landed(later, T + 1, T + 1).await.unwrap();
+            let feed = feed_of(&cache).await;
+            let row = |c: char| feed.rows.iter().find(|r| r.oid == oid(c)).unwrap().clone();
+            assert_eq!(
+                row('e').reverted_by,
+                RevertLink::Commit {
+                    oid: oid('c'),
+                    pr: PrLink::Pr(7),
+                }
+            );
+            assert_eq!(
+                row('c').reverts,
+                RevertLink::Commit {
+                    oid: oid('e'),
+                    pr: PrLink::Pr(3),
+                }
+            );
+        }
+        // A mix: `c` reverts `a` on main and `f` of its branch.
+        let (_dir, cache) = setup(
+            "landed-revert-squash-mix",
+            vec![
+                ev(23, "push", main, 'b'),
+                ev(22, "push", main, 'a'),
+                ev(21, "push", main, 'c'),
+            ],
+        )
+        .await;
+        let mut read = landed(
+            vec![
+                commit(23, 'b', 0, PrLink::Pr(2), Some("Two")),
+                commit(22, 'a', 0, PrLink::Pr(4), Some("Four")),
+                LandedCommit {
+                    reverts: RevertRead::Commits(vec![oid('f'), oid('a')]),
+                    ..commit(21, 'c', 0, PrLink::Pr(7), Some("Squash"))
+                },
+            ],
+            &[23, 22, 21],
+            vec![],
+        );
+        chain_and_v1(&mut read, &['b', 'a', 'c'], 'c');
+        cache.record_landed(read, T, T).await.unwrap();
+        let feed = feed_of(&cache).await;
+        let row = |c: char| feed.rows.iter().find(|r| r.oid == oid(c)).unwrap();
+        assert_eq!(
+            (&row('c').reverts, &row('c').reverts_also),
+            (
+                &RevertLink::Commit {
+                    oid: oid('a'),
+                    pr: PrLink::Pr(4),
+                },
+                &vec![]
+            )
+        );
+        assert_eq!(row('a').placement(), Placement::Reverted);
+        assert_eq!(row('b').placement(), Placement::Release(v1));
+        assert_eq!(row('b').revert, RevertState::None);
+        assert_eq!(feed.facts.as_ref().unwrap().reverted, 1);
+    }
+
+    /// #831, step 97: a cache from before keeps its not-known rows (a
+    /// squash was stored not known: 0 on its landing, 2 on its chain
+    /// row), and stores a new squash's list. The schema keeps each list
+    /// under a row that says "read, see the list" only, and drops it with
+    /// its row.
+    #[tokio::test]
+    async fn a_cache_from_before_step_97_keeps_its_not_known_squash() {
+        use crate::landed::{RevertRead, RevertState};
+        let main = "refs/heads/main";
+        let (dir, cache) = setup(
+            "landed-revert-squash-upgrade",
+            vec![ev(22, "push", main, 'z'), ev(21, "push", main, 'c')],
+        )
+        .await;
+        let mut read = landed(
+            vec![
+                commit(22, 'z', 0, PrLink::Pr(4), Some("Four")),
+                LandedCommit {
+                    reverts: RevertRead::NotKnown,
+                    ..commit(21, 'c', 0, PrLink::Pr(7), Some("Squash"))
+                },
+            ],
+            &[22, 21],
+            vec![],
+        );
+        chain_and_v1(&mut read, &['z', 'c'], 'c');
+        read.reverts.read = vec![(oid('c'), RevertRead::NotKnown)];
+        cache.record_landed(read, T, T).await.unwrap();
+        let path = cache.path().to_owned();
+        drop(cache);
+        wait_until_closed(&path);
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(UNDO_96).unwrap();
+        conn.pragma_update(None, "user_version", 96).unwrap();
+        drop(conn);
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        assert_eq!(
+            stored_reverts(&cache, 'c').await,
+            ((0, true, 0), (2, true, 0))
+        );
+        let feed = feed_of(&cache).await;
+        let z = feed.rows.iter().find(|r| r.oid == oid('z')).unwrap();
+        assert_eq!(z.revert, RevertState::NotKnown, "not known stays not known");
+        // A new squash stores its list.
+        let mut again = landed(
+            vec![
+                commit(22, 'z', 0, PrLink::Pr(4), Some("Four")),
+                LandedCommit {
+                    reverts: RevertRead::Commits(vec![oid('e'), oid('f')]),
+                    ..commit(21, 'c', 0, PrLink::Pr(7), Some("Squash"))
+                },
+            ],
+            &[22, 21],
+            vec![],
+        );
+        again.reverts.read = vec![(oid('c'), RevertRead::Commits(vec![oid('e'), oid('f')]))];
+        cache.record_landed(again, T + 1, T + 1).await.unwrap();
+        assert_eq!(
+            stored_reverts(&cache, 'c').await,
+            ((1, true, 2), (1, true, 2))
+        );
+        let path = cache.path().to_owned();
+        drop(cache);
+        wait_until_closed(&path);
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch("PRAGMA foreign_keys = ON").unwrap();
+        let add = |table: &str, c: char| {
+            conn.execute(
+                &format!("INSERT INTO {table} (repo_db_id, oid, target_oid) VALUES (1, ?1, ?2)"),
+                [oid(c), oid('9')],
+            )
+        };
+        // Only under a row read with no single target: not under one not
+        // read, nor under no row.
+        conn.execute(
+            "UPDATE landed_commits SET reverts_known = 0 WHERE oid = ?1",
+            [oid('z')],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE main_chain SET reverts_known = 2 WHERE oid = ?1",
+            [oid('z')],
+        )
+        .unwrap();
+        assert!(add("landed_revert_targets", 'z').is_err());
+        assert!(add("chain_revert_targets", 'z').is_err());
+        assert!(add("landed_revert_targets", '8').is_err());
+        add("landed_revert_targets", 'c').unwrap();
+        assert!(
+            conn.execute(
+                "INSERT INTO landed_revert_targets VALUES (1, ?1, 'abc')",
+                [oid('c')],
+            )
+            .is_err(),
+            "a whole ID only"
+        );
+        let count = |table: &str| -> i64 {
+            conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+                .unwrap()
+        };
+        // A row that is no longer "read, see the list" drops its list.
+        conn.execute(
+            "UPDATE main_chain SET reverts_known = 2 WHERE oid = ?1",
+            [oid('c')],
+        )
+        .unwrap();
+        assert_eq!(count("chain_revert_targets"), 0);
+        // The list goes with its row.
+        conn.execute("DELETE FROM landed_commits WHERE oid = ?1", [oid('c')])
+            .unwrap();
+        assert_eq!(count("landed_revert_targets"), 0);
+    }
+
     /// Second review of NEX-422: a release claimed for a fix holds only
     /// when every commit after its merge on the stored chain, up to the
     /// release's base (or the tip, for "not released"), has a landing
@@ -22017,14 +22465,10 @@ mod flow_rows {
         drop(cache);
         wait_until_closed(&path);
         let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(UNDO_96).unwrap();
         conn.execute_batch("ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;")
             .unwrap();
-        conn.pragma_update(
-            None,
-            "user_version",
-            crate::cache::schema::STEPS.len() as i64 - 1,
-        )
-        .unwrap();
+        conn.pragma_update(None, "user_version", 95).unwrap();
         drop(conn);
         let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
         assert_eq!(

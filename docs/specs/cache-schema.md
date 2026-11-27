@@ -1189,10 +1189,12 @@ only when the stored field of its own direction is 0.
       not known: an ID that is not whole (`This reverts commit 85d0447.`,
       cli/cli 5a46c1c; also one in backticks), "Reverts owner/repo#12" or
       "Reverts #12" (GitHub's revert button writes it in the PR body, and
-      a squash can take only that, microsoft/vscode 503e5dc), and two or
-      more IDs (a squash of several reverts, vscode 9269826): a row keeps
-      one link. A line elsewhere (`- `, `> `, a deeper indent, a tab, or
-      the words inside a sentence) names no revert.
+      a squash can take only that, microsoft/vscode 503e5dc). One of these
+      makes the whole message not known, also beside whole IDs: it can be
+      one more revert. Two or more whole IDs (a squash of several reverts,
+      vscode 9269826) revert each of their commits (rule 97, #831). A line
+      elsewhere (`- `, `> `, a deeper indent, a tab, or the words inside a
+      sentence) names no revert.
     - For a merge, its own message and its merged branch tip's count as
       one. A revert-button PR merged with a merge commit whose message
       holds the PR description ("Reverts o/r#11" in the merge, the whole
@@ -3467,6 +3469,7 @@ No CLI or MCP command starts this optional work.
       row stays unread until a walk passes it; each sync also reads one
       page of history from the highest unread commit
       (`LandedWork::chain_unread`; 1 point), and a failure fails no sync.
+    - A message that names several commits keeps each (rule 97).
     - A message that names a revert ngt cannot read (rule 23) makes its
       row 2: a gap, so a change below it up to the claim's end is not
       known, never released or not released (#726). Its landing's row is
@@ -3565,6 +3568,32 @@ No CLI or MCP command starts this optional work.
       about 0.6 s more on cli/cli (2026-11-26). In the commit's PRs query
       it adds one connection per PR, so that query asks 24 commits (144
       connections: 1 point) where it asked 25 (150 would cost 2).
+97. The commits that a squash of several reverts reverts (schema step 97,
+    #831). A message with two or more distinct whole IDs (rule 23) stores
+    each one: `landed_revert_targets` for a landing, `chain_revert_targets`
+    for a chain row (rule 90), each `(repo_db_id, oid, target_oid)`. The
+    commit's own row then says `reverts_known = 1` and `reverts_oid`
+    NULL. A message with one ID keeps it in `reverts_oid`, as before.
+    - Each ID is a link, as one in `reverts_oid` is: `all_reverts` reads
+      both, so each target reads reverted (or in a release, rule 23), and
+      the row is no gap. Before, such a row was not known (#726), and every
+      change below it up to its release read "not known".
+    - An ID that is not a stored commit links nothing: a squash of two
+      reverts of the PR's own commits reverts nothing on the branch. The
+      IDs are matched when read, not when stored: a commit stored later
+      (an older page below the chain) is linked from then on, as for one
+      ID.
+    - A landed row names the newest target on the branch in `reverts`,
+      the others in `reverts_also` (newest on the chain first). `is:revert`
+      matches it.
+    - A foreign key to the commit's row deletes the list with the row.
+      A trigger refuses a list under a row that is not `reverts_known = 1`
+      with `reverts_oid` NULL, and one deletes the list when the row
+      leaves that state. A landing write replaces its list; a chain row
+      takes its landing's list, as it takes `reverts_oid`.
+    - Rows stored before this step stay as they were: such a commit was
+      stored not known (0 on a landing, 2 on the chain), and stays not
+      known until it leaves the store.
 
 ## Tests the implementation must have
 

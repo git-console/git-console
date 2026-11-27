@@ -557,6 +557,7 @@ mod tests {
                 release,
                 red: vec![],
                 reverts: crate::landed::RevertLink::None,
+                reverts_also: Vec::new(),
                 reverted_by: crate::landed::RevertLink::None,
                 revert: crate::landed::RevertState::None,
                 retention: crate::ci::Retention { days: Some(90) },

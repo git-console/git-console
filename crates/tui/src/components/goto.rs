@@ -168,6 +168,9 @@ pub fn leads(s: &Subject<'_>, view: &str) -> bool {
         view != LANDED
             || has_runs(r)
             || !r.closes.is_empty()
+            || r.reverts_also
+                .iter()
+                .any(|(_, pr)| matches!(pr, PrLink::Pr(_)))
             || [&r.reverts, &r.reverted_by].into_iter().any(|l| {
                 matches!(
                     l,
@@ -289,19 +292,30 @@ fn entries(s: &Subject<'_>, view: &str, viewer: Option<&str>) -> (Vec<Entry>, Cu
         } else {
             (Kind::Reverts, Kind::RevertedBy)
         };
-        for (kind, link) in [(reverts, &r.reverts), (reverted, &r.reverted_by)] {
-            if let RevertLink::Commit {
-                oid,
-                pr: PrLink::Pr(n),
-            } = link
-            {
-                let what = format!("{} in {}", reference(&r.repo, *n, here), short(oid));
+        fn link(kind: Kind, l: &RevertLink) -> Option<(Kind, &str, PrLink)> {
+            match l {
+                RevertLink::Commit { oid, pr } => Some((kind, oid, *pr)),
+                RevertLink::None | RevertLink::Unknown => None,
+            }
+        }
+        // A squash of several reverts leads to each (#831).
+        let also = r
+            .reverts_also
+            .iter()
+            .map(|(oid, pr)| Some((reverts, oid.as_str(), *pr)));
+        let links = std::iter::once(link(reverts, &r.reverts))
+            .chain(also)
+            .chain([link(reverted, &r.reverted_by)])
+            .flatten();
+        for (kind, oid, pr) in links {
+            if let PrLink::Pr(n) = pr {
+                let what = format!("{} in {}", reference(&r.repo, n, here), short(oid));
                 add(
                     kind,
                     what,
                     None,
                     None,
-                    Open::Pr(r.repo.clone(), *n, Goal::Pr),
+                    Open::Pr(r.repo.clone(), n, Goal::Pr),
                 );
             }
         }

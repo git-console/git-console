@@ -982,7 +982,8 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   release, and the size in its tones; then the CI state in its tone,
   its Actions time against its repo's median (#663), the wait, a retry, and the revert links
   in the notable tone (`reverted by #14462 at 10:15, 1h 36m later` when
-  the revert is among the rows read); then why a red commit is red;
+  the revert is among the rows read; a squash of several reverts names
+  each, `reverts #14 · reverts #12`, #831); then why a red commit is red;
   the title last, as the row shows it too. From 120x30 the preview
   takes the detail's place (founder, 2026-11-05): its top block is the
   landing. The title (the PR's, else the headline), the ref line

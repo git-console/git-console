@@ -821,6 +821,7 @@ mod board_tests {
             release: Release::Unknown,
             red: vec![],
             reverts: RevertLink::None,
+            reverts_also: Vec::new(),
             reverted_by: RevertLink::None,
             revert: crate::landed::RevertState::None,
             retention: Retention { days: Some(90) },

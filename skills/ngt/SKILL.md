@@ -131,7 +131,8 @@ ngt issue comment|label|assign|close|reopen|transfer OWNER/NAME#N ... --ndjson [
 - **What landed?** `ngt landed --ndjson --since 1d`. Each `landed` row has
   its PR (`pr`: a number, `"direct"` or `"unknown"`), its CI (`ci`), and the
   first release that holds it (`release`). `reverts` and `reverted_by` link
-  a revert and the commit it undoes (`"unknown"` for older rows). It prints
+  a revert and the commit it undoes (`"unknown"` for older rows); a squash
+  of several reverts lists the others in `reverts_also`. It prints
   at most 500 rows; if
   `end.more` is true, narrow it with `--repo` or a shorter `--since`.
 - **Can this PR merge, and if not, why?** `ngt pr status OWNER/NAME#N

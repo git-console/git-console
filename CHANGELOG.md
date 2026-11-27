@@ -2434,6 +2434,16 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- A squash of several reverts now reverts each commit it names (#831).
+  A message with two or more whole IDs (`This reverts commit <oid>.`
+  once for each) links every one: each reverted change reads
+  "reverted", and the changes below the squash read their release
+  again, not "not known". Before, such a commit was not known, and every
+  change below it up to its release read "not known". Landed names each
+  reverted commit (`reverts #14 · reverts #12`), and `ngt landed` and
+  `ngt xray path` add `reverts_also` beside `reverts`. An abbreviated ID
+  or `Reverts owner/repo#12` in the message still makes it not known.
+  Commits stored before stay not known until they leave the store.
 - A revert that ngt cannot read from a commit message no longer makes a
   reverted change read as released or not released (#726). A message
   with an abbreviated ID (`This reverts commit 85d0447.`), with only

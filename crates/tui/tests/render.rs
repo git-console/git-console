@@ -1838,6 +1838,7 @@ mod merged_pr {
             release,
             red: vec![],
             reverts: ngt_core::landed::RevertLink::None,
+            reverts_also: Vec::new(),
             reverted_by: ngt_core::landed::RevertLink::None,
             revert: ngt_core::landed::RevertState::None,
             retention: ngt_core::ci::Retention::default(),
@@ -17673,6 +17674,7 @@ mod landed_view {
             red: if ci == Ci::Fail { red() } else { vec![] },
             release,
             reverts: ngt_core::landed::RevertLink::None,
+            reverts_also: Vec::new(),
             reverted_by: ngt_core::landed::RevertLink::None,
             revert: ngt_core::landed::RevertState::None,
             retention: ngt_core::ci::Retention::default(),
@@ -18227,6 +18229,31 @@ mod landed_view {
         );
         h.app.update(&Update::Landed(Box::new(feed())));
         h
+    }
+
+    /// #831: a squash of several reverts names each reverted commit, in
+    /// its row and in its detail.
+    #[test]
+    fn a_squash_of_several_reverts_names_each() {
+        let mut h = opened(IconSet::Unicode);
+        let mut f = feed();
+        let short: String = f.rows[2].oid.chars().take(7).collect();
+        f.rows[3].reverts_also = vec![("e".repeat(40), PrLink::Pr(4999))];
+        h.app.update(&Update::Landed(Box::new(f)));
+        for _ in 0..3 {
+            h.press(KeyCode::Down);
+        }
+        // The preview names each on its own line.
+        let screen = h.screen(200, 50);
+        assert!(screen.contains(&format!("Reverts {short}")), "{screen}");
+        assert!(screen.contains("Reverts #4999"), "{screen}");
+        // Without it, the row's detail line names each.
+        let h = h.no_preview();
+        let screen = h.screen(200, 50);
+        assert!(
+            screen.contains(&format!("reverts {short} · reverts #4999")),
+            "{screen}"
+        );
     }
 
     /// NEX-381: Landed asks to prefetch the chosen landing's PR and the
@@ -23214,6 +23241,7 @@ mod ci_board {
             release: Release::Unknown,
             red: vec![],
             reverts: RevertLink::None,
+            reverts_also: Vec::new(),
             reverted_by: RevertLink::None,
             revert: ngt_core::landed::RevertState::None,
             retention: ngt_core::ci::Retention::default(),
@@ -24806,6 +24834,7 @@ mod search_view {
             release: Release::Unknown,
             red: vec![],
             reverts: RevertLink::None,
+            reverts_also: Vec::new(),
             reverted_by: RevertLink::None,
             revert: ngt_core::landed::RevertState::None,
             retention: ngt_core::ci::Retention::default(),
@@ -36043,6 +36072,7 @@ mod xray_path_view {
             red: vec![],
             release,
             reverts: RevertLink::None,
+            reverts_also: Vec::new(),
             reverted_by: if reverted {
                 RevertLink::Commit {
                     oid: "f".repeat(40),
@@ -51353,6 +51383,7 @@ with 50 workers.\n2. Wait for the token to expire.\n3. Count the 401s.\n\n</deta
             release,
             red: vec![],
             reverts: RevertLink::None,
+            reverts_also: Vec::new(),
             reverted_by: RevertLink::None,
             revert: ngt_core::landed::RevertState::None,
             retention: ngt_core::ci::Retention { days: Some(90) },

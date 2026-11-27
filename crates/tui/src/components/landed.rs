@@ -1903,12 +1903,15 @@ impl LandedView {
             ));
         }
         lines.extend(fact("Release", release, cols, t));
-        for words in [
-            revert_words("Reverts", &row.reverts),
-            self.reverted_words(row, "Reverted by"),
-        ]
-        .into_iter()
-        .flatten()
+        // A squash of several reverts names each (#831).
+        let also = row
+            .reverts_also
+            .iter()
+            .map(|(oid, pr)| Some(commit_words("Reverts", oid, *pr)));
+        for words in std::iter::once(revert_words("Reverts", &row.reverts))
+            .chain(also)
+            .chain([self.reverted_words(row, "Reverted by")])
+            .flatten()
         {
             lines.extend(padded(&Line::styled(words, t.notable), cols));
         }
@@ -2168,6 +2171,10 @@ impl LandedView {
         if let Some(words) = revert_words("reverts", &row.reverts) {
             second.push(Span::styled(" · ", t.muted));
             second.push(Span::styled(words, t.notable));
+            for (oid, pr) in &row.reverts_also {
+                second.push(Span::styled(" · ", t.muted));
+                second.push(Span::styled(commit_words("reverts", oid, *pr), t.notable));
+            }
         }
         // When the revert landed, if it is among the rows read.
         if let Some(words) = self.reverted_words(row, "reverted by") {

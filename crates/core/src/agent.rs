@@ -217,6 +217,7 @@ pub fn row_fields(command: &str) -> &'static [&'static str] {
             "release",
             "red",
             "reverts",
+            "reverts_also",
             "reverted_by",
             "ship",
             "ship_unknown",
@@ -523,6 +524,7 @@ pub fn landed(row: &LandedRow, now_ms: i64, vis: &Visibility) -> Value {
         release: release(&row.release),
         red: row.red.iter().map(red).collect(),
         reverts: revert(&row.reverts),
+        reverts_also: reverts_also(row),
         reverted_by: revert(&row.reverted_by),
         ship: row.placement().key(),
         ship_unknown: row.placement().unknown().map(|w| w.key()),
@@ -574,6 +576,11 @@ fn revert(link: &crate::landed::RevertLink) -> Option<OrUnknown<r::CommitLink>> 
             Some(OrUnknown::Known(commit_link((oid.clone(), *p))))
         }
     }
+}
+
+/// The other commits a landed commit reverts (#831).
+fn reverts_also(row: &crate::landed::LandedRow) -> Vec<r::CommitLink> {
+    row.reverts_also.iter().cloned().map(commit_link).collect()
 }
 
 /// A commit and its PR.
@@ -2066,6 +2073,7 @@ mod tests {
                 oid: "b".repeat(40),
                 pr: PrLink::Pr(41),
             },
+            reverts_also: vec![("d".repeat(40), PrLink::None)],
             reverted_by: crate::landed::RevertLink::Unknown,
             revert: crate::landed::RevertState::NotKnown,
             retention: crate::ci::Retention::default(),
@@ -2117,7 +2125,9 @@ mod tests {
                     "still_red": true,
                     "red_since_ms": null,
                 }],
-                "reverts": { "oid": "b".repeat(40), "pr": 41 }, "reverted_by": "unknown",
+                "reverts": { "oid": "b".repeat(40), "pr": 41 },
+                "reverts_also": [{ "oid": "d".repeat(40), "pr": "direct" }],
+                "reverted_by": "unknown",
                 "ship": "unknown", "ship_unknown": "revert_not_known",
                 "pr_title": "Fix  the race", "pr_author": "sam", "pr_author_kind": "user",
                 "size": { "additions": 10, "deletions": 2, "changed_files": 3 },
@@ -3286,6 +3296,7 @@ pub fn xray_path_records(
                 OrUnknown::Known(release(&l.release))
             }),
             reverts: l.map_or(Some(OrUnknown::UNKNOWN), |l| revert(&l.reverts)),
+            reverts_also: l.map(reverts_also).unwrap_or_default(),
             reverted_by: l.map_or(Some(OrUnknown::UNKNOWN), |l| revert(&l.reverted_by)),
             ship: placement.as_ref().map_or("unknown", Placement::key),
             ship_unknown: match &placement {
@@ -5631,6 +5642,7 @@ mod golden {
             release,
             red: vec![],
             reverts,
+            reverts_also: Vec::new(),
             reverted_by: crate::landed::RevertLink::None,
             revert: crate::landed::RevertState::None,
             retention: crate::ci::Retention::default(),

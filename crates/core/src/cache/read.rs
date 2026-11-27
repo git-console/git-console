@@ -6521,6 +6521,7 @@ fn landed_rows<P: rusqlite::Params>(
         }
     }
     let reverts_now = facts.reverts(conn)?;
+    let mut several = several_reverted(conn)?;
     // Each repo's two runs lists.
     let mut lists: std::collections::HashMap<i64, RunLists> = Default::default();
     let mut rows = Vec::with_capacity(raw.len());
@@ -6660,13 +6661,24 @@ fn landed_rows<P: rusqlite::Params>(
                 });
             }
         }
-        let reverts = match (known, target) {
-            (false, _) => RevertLink::Unknown,
-            (true, Some(t)) if on_branch => RevertLink::Commit {
-                oid: t,
-                pr: pr_link(t_state, t_number)?,
-            },
-            (true, _) => RevertLink::None,
+        let (reverts, reverts_also) = match (known, target) {
+            (false, _) => (RevertLink::Unknown, Vec::new()),
+            (true, Some(t)) if on_branch => (
+                RevertLink::Commit {
+                    oid: t,
+                    pr: pr_link(t_state, t_number)?,
+                },
+                Vec::new(),
+            ),
+            (true, Some(_)) => (RevertLink::None, Vec::new()),
+            // None, or several (#831): the list's commits on the branch.
+            (true, None) => {
+                let mut on = several.remove(&key).unwrap_or_default().into_iter();
+                match on.next() {
+                    Some((oid, pr)) => (RevertLink::Commit { oid, pr }, on.collect()),
+                    None => (RevertLink::None, Vec::new()),
+                }
+            }
         };
         let of_repo = reverts_now.of(repo_id);
         let (tags, held) = match facts.releases.entry(repo_id) {
@@ -6692,6 +6704,7 @@ fn landed_rows<P: rusqlite::Params>(
                     .transpose()?,
             },
             reverts,
+            reverts_also,
             reverted_by,
             repo,
             oid,
@@ -7136,11 +7149,53 @@ impl Reach {
     }
 }
 
+/// The commits on the branch that each landed commit reverts, by repo and
+/// commit (#831).
+type SeveralReverted =
+    std::collections::HashMap<(i64, String), Vec<(String, crate::landed::PrLink)>>;
+
+/// The commits on the branch that each landed commit reverts, when its
+/// message names several (#831, rule 97), by repo and commit: newest on
+/// the chain first, then the ones off it. The table holds only such
+/// commits, a few for each repo, so one read takes them all.
+fn several_reverted(conn: &Connection) -> Result<SeveralReverted> {
+    use crate::landed::PrLink;
+    let mut out: std::collections::HashMap<_, Vec<_>> = Default::default();
+    type Row = (i64, String, String, Option<String>, Option<i64>);
+    let rows: Vec<Row> = conn
+        .prepare_cached(
+            "SELECT t.repo_db_id, t.oid, t.target_oid, tl.pr_state, tl.pr_number
+             FROM landed_revert_targets t
+             LEFT JOIN landed_commits tl
+               ON tl.repo_db_id = t.repo_db_id AND tl.oid = t.target_oid
+             LEFT JOIN main_chain tm ON tm.repo_db_id = t.repo_db_id AND tm.oid = t.target_oid
+             WHERE tl.oid IS NOT NULL OR tm.oid IS NOT NULL
+             ORDER BY t.repo_db_id, t.oid, tm.seq DESC NULLS LAST, t.target_oid",
+        )
+        .and_then(|mut s| {
+            s.query_map([], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            })?
+            .collect()
+        })
+        .map_err(|e| Error::cache("read the commits a revert reverts", e))?;
+    for (repo, oid, target, state, number) in rows {
+        let pr = match (state.as_deref(), number) {
+            (Some("pr"), Some(n)) => PrLink::Pr(positive(n, "PR number")?),
+            (Some("none"), _) => PrLink::None,
+            _ => PrLink::Unknown,
+        };
+        out.entry((repo, oid)).or_default().push((target, pr));
+    }
+    Ok(out)
+}
+
 /// Each repo's reverts (#662): every stored landing and chain commit that
 /// reverts a commit, and the chain commits whose message was not read. The
 /// one read of both for `RepoReverts::state`. Each part comes from a
-/// partial index that holds only those rows (rule 90): a few for each
-/// repo, so one read takes them all.
+/// partial index that holds only those rows (rule 90), or from a table of
+/// its own (the commits of a squash of several reverts, rule 97): a few
+/// for each repo, so one read takes them all.
 pub(super) fn all_reverts(conn: &Connection) -> Result<crate::landed::AllReverts> {
     use crate::landed::{PrLink, Reverts};
     let mut out = crate::landed::AllReverts::default();
@@ -7170,6 +7225,20 @@ pub(super) fn all_reverts(conn: &Connection) -> Result<crate::landed::AllReverts
                AND NOT EXISTS (SELECT 1 FROM landed_commits c
                                WHERE c.repo_db_id = m.repo_db_id AND c.oid = m.oid
                                  AND c.reverts_oid IS NOT NULL)
+             -- #831: each commit of a squash of several reverts.
+             UNION ALL
+             SELECT r.repo_db_id, t.target_oid, r.oid, m.seq, r.pr_state, r.pr_number,
+                    e.occurred_at_ms
+             FROM landed_revert_targets t
+             JOIN landed_commits r ON r.repo_db_id = t.repo_db_id AND r.oid = t.oid
+             JOIN events e ON e.event_key = r.event_key
+             LEFT JOIN main_chain m ON m.repo_db_id = r.repo_db_id AND m.oid = r.oid
+             UNION ALL
+             SELECT m.repo_db_id, t.target_oid, m.oid, m.seq, NULL, NULL, NULL
+             FROM chain_revert_targets t
+             JOIN main_chain m ON m.repo_db_id = t.repo_db_id AND m.oid = t.oid
+             WHERE NOT EXISTS (SELECT 1 FROM landed_revert_targets c
+                               WHERE c.repo_db_id = t.repo_db_id AND c.oid = t.oid)
              ORDER BY at DESC NULLS LAST, 4 DESC, 3",
         )
         .and_then(|mut s| {
@@ -8850,7 +8919,11 @@ fn window_facts(
                    WHERE reverts_oid IS NOT NULL
                    UNION
                    SELECT repo_db_id, reverts_oid FROM main_chain
-                   WHERE reverts_oid IS NOT NULL)
+                   WHERE reverts_oid IS NOT NULL
+                   UNION
+                   SELECT repo_db_id, target_oid FROM landed_revert_targets
+                   UNION
+                   SELECT repo_db_id, target_oid FROM chain_revert_targets)
                  SELECT count(*) FROM v
                  CROSS JOIN landed_commits c
                    ON c.repo_db_id = v.repo_db_id AND c.oid = v.reverts_oid

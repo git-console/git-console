@@ -67,18 +67,31 @@ pub enum RevertRead {
     None,
     /// It reverts this commit: one whole object ID, lowercase.
     Commit(String),
+    /// It reverts each of these commits (#831): two or more distinct whole
+    /// object IDs, lowercase, in the order the message names them. A
+    /// squash of several reverts writes this.
+    Commits(Vec<String>),
     /// It names a revert that ngt cannot read for sure: an abbreviated
-    /// ID, a PR ("Reverts owner/repo#12"), or more than one commit. Not
-    /// known, never "reverts nothing".
+    /// ID, or a PR ("Reverts owner/repo#12"). Not known, never "reverts
+    /// nothing".
     NotKnown,
 }
 
 impl RevertRead {
-    /// The commit it reverts, when that is known.
+    /// The one commit it reverts, when it names only one.
     pub fn oid(&self) -> Option<&str> {
         match self {
             Self::Commit(oid) => Some(oid),
-            Self::None | Self::NotKnown => None,
+            Self::None | Self::Commits(_) | Self::NotKnown => None,
+        }
+    }
+
+    /// The commits it reverts, when it names two or more (#831). Empty
+    /// for each other read.
+    pub fn several(&self) -> &[String] {
+        match self {
+            Self::Commits(oids) => oids,
+            Self::None | Self::Commit(_) | Self::NotKnown => &[],
         }
     }
 }
@@ -89,11 +102,12 @@ impl RevertRead {
 /// indent 0, after the squash body's `* ` bullet, or at the bullet's
 /// indent of 2 spaces. There a line that starts with "This reverts
 /// commit " (git's words, also GitHub's revert button's) and one whole
-/// 40- or 64-hex ID reverts that commit. Each other revert at such a place
-/// is not known (#726): an ID that is not whole, "Reverts owner/repo#12"
-/// (the revert button's PR body, when a squash or a merge takes it), and
-/// two IDs (a squash of several reverts): one commit keeps one link. A
-/// line elsewhere (quoted, in a list, deeper, or the words inside a
+/// 40- or 64-hex ID reverts that commit. Two or more such lines (a squash
+/// of several reverts) revert each of their commits (#831). Each other
+/// revert at such a place is not known (#726): an ID that is not whole,
+/// and "Reverts owner/repo#12" (the revert button's PR body, when a squash
+/// or a merge takes it). One of these makes the whole message not known,
+/// also beside whole IDs: it can be one more revert. A line elsewhere (quoted, in a list, deeper, or the words inside a
 /// sentence) names no revert.
 pub fn revert_read(messages: &[&str]) -> RevertRead {
     const MARK: &str = "This reverts commit ";
@@ -122,7 +136,7 @@ pub fn revert_read(messages: &[&str]) -> RevertRead {
     match <[String; 1]>::try_from(oids) {
         Ok([oid]) => RevertRead::Commit(oid),
         Err(oids) if oids.is_empty() => RevertRead::None,
-        Err(_) => RevertRead::NotKnown,
+        Err(oids) => RevertRead::Commits(oids),
     }
 }
 
@@ -1239,7 +1253,12 @@ pub struct LandedRow {
     /// Its red workflows and what changed since each was green (NEX-68).
     pub red: Vec<RedWorkflow>,
     /// The landed commit it reverts, and the one that reverts it (NEX-69).
+    /// A commit that reverts several (#831) names the newest of them on
+    /// the branch here, and the others in `reverts_also`.
     pub reverts: RevertLink,
+    /// The other commits on the branch it reverts, newest first, with
+    /// their PRs as stored (#831). Empty unless `reverts` names a commit.
+    pub reverts_also: Vec<(String, PrLink)>,
     pub reverted_by: RevertLink,
     /// How long its repo keeps CI history (NEX-75).
     pub retention: crate::ci::Retention,
@@ -4335,7 +4354,7 @@ mod tests {
     }
 
     /// #726: a message that names a revert ngt cannot read for sure makes
-    /// the commit not known, never "reverts nothing" or only one of them.
+    /// the commit not known, never "reverts nothing" or only some of them.
     #[test]
     fn a_revert_that_is_not_one_whole_id_is_not_known() {
         let oid = "38316c1c4f275030e3df6666382922e75410d68b";
@@ -4350,10 +4369,6 @@ mod tests {
             "Reverts microsoft/vscode#332904.".to_owned(),
             "Reverts #12".to_owned(),
             "* Revert \"x\"\n\n  Reverts cli/cli#14437".to_owned(),
-            // A squash of several reverts (vscode 9269826).
-            format!(
-                "* Revert \"a\"\n\nThis reverts commit {oid}.\n\n* Revert \"b\"\n\nThis reverts commit {other}."
-            ),
             // One read and one not: the other may be a second revert.
             format!("This reverts commit abc.\nThis reverts commit {oid}."),
             format!("This reverts commit {oid}.\n\nReverts cli/cli#14437"),
@@ -4371,9 +4386,50 @@ mod tests {
             RevertRead::NotKnown
         );
         assert_eq!(
-            revert_read(&[&format!("This reverts commit {other}."), &tip]),
+            revert_read(&[
+                "Reverts cli/cli#14437",
+                &format!("This reverts commit {other}.")
+            ]),
             RevertRead::NotKnown
         );
+    }
+
+    /// #831: a squash of several reverts names two or more whole IDs: it
+    /// reverts each, in the order the message names them. One ID that
+    /// ngt cannot read beside them still makes the whole message not known.
+    #[test]
+    fn a_squash_of_several_reverts_reverts_each_commit() {
+        let oid = "38316c1c4f275030e3df6666382922e75410d68b";
+        let other = "5928613aa161553aa4a1beb17a3850da89d17169";
+        let both = RevertRead::Commits(vec![oid.into(), other.into()]);
+        // vscode 9269826's form: each revert after its `* ` bullet.
+        let squash = format!(
+            "* Revert \"a\"\n\nThis reverts commit {oid}.\n\n* Revert \"b\"\n\nThis reverts commit {other}."
+        );
+        assert_eq!(revert_read(&[&squash]), both);
+        assert_eq!(both.oid(), None);
+        assert_eq!(both.several(), [oid, other]);
+        // The same ID again counts once; the case does not matter.
+        let again = format!(
+            "{squash}\n\nThis reverts commit {}.",
+            oid.to_ascii_uppercase()
+        );
+        assert_eq!(revert_read(&[&again]), both);
+        // A merge: its own message and its merged branch tip's are one.
+        let tip = format!("This reverts commit {other}.");
+        assert_eq!(
+            revert_read(&[&format!("This reverts commit {oid}."), &tip]),
+            both
+        );
+        // An abbreviated ID or a PR beside them: one more revert, not
+        // known.
+        for bad in [
+            format!("{squash}\n\nThis reverts commit 85d0447."),
+            format!("This reverts commit 85d0447.\n{squash}"),
+            format!("{squash}\n\nReverts cli/cli#14437"),
+        ] {
+            assert_eq!(revert_read(&[&bad]), RevertRead::NotKnown, "{bad}");
+        }
     }
 
     fn c(oid: &str, parent: Option<&str>) -> MainCommit {

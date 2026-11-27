@@ -1165,6 +1165,12 @@ actionable.
   "has no landing": GitHub lists no event for some merges; 2 is also a
   message that names a revert ngt cannot read, #726) up to the claim's
   end, and compares each revert's number with the release's place. A
+  squash of several reverts (#831, step 97) keeps each target in
+  `landed_revert_targets` / `chain_revert_targets`, under a row with
+  `reverts_known = 1` and `reverts_oid` NULL: a reader of
+  `reverts_oid` reads those tables too (`all_reverts`,
+  `several_reverted`, the window's count), or it takes such a commit
+  for "reverts nothing". A
   revert above it leaves the change in that release. A not-known landing
   stops
   `ship_placed`'s loop; only a clean `Reverted` lets the next PR decide.

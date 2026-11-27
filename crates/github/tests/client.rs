@@ -3081,22 +3081,32 @@ mod landed {
     /// with `object(expression:)` on 2026-11-26, each alone on a page:
     /// cli/cli 5a46c1c names an abbreviated ID, microsoft/vscode 503e5dc
     /// only "Reverts microsoft/vscode#332904." (the revert button's PR
-    /// body), and vscode 9269826 is a squash of three reverts.
+    /// body). vscode 9269826 is a squash of three reverts with whole IDs:
+    /// it reverts each (#831).
     #[tokio::test]
     async fn a_revert_ngt_cannot_read_is_not_known() {
         use ngt_core::landed::RevertRead;
-        for (fixture, oid) in [
+        // #831: the squash names three whole IDs, and reverts each.
+        let squash = RevertRead::Commits(vec![
+            "5928613aa161553aa4a1beb17a3850da89d17169".into(),
+            "89bc3825bd604f9afb1215bd1ae66990b0463bca".into(),
+            "c9dda3b36af0c2ccd7e7692500910421dc683c67".into(),
+        ]);
+        for (fixture, oid, want) in [
             (
                 include_str!("fixtures/history_revert_short_id.json"),
                 "5a46c1cab601a3394caa8de85adb14f909b811e9",
+                RevertRead::NotKnown,
             ),
             (
                 include_str!("fixtures/history_revert_pr_body.json"),
                 "503e5dc624989121ba1328cc055ae6d360ef7bc8",
+                RevertRead::NotKnown,
             ),
             (
                 include_str!("fixtures/history_revert_squash.json"),
                 "926982696e5076805ed790713fe2417a6eb2c7c2",
+                squash,
             ),
         ] {
             let (server, gh) = setup().await;
@@ -3113,7 +3123,7 @@ mod landed {
                 .iter()
                 .map(|c| (c.oid.as_str(), &c.reverts))
                 .collect();
-            assert_eq!(read, [(oid, &RevertRead::NotKnown)]);
+            assert_eq!(read, [(oid, &want)]);
         }
     }
 

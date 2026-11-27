@@ -6852,6 +6852,7 @@ mod tests {
             release: Release::Unknown,
             red: vec![],
             reverts: ngt_core::landed::RevertLink::None,
+            reverts_also: Vec::new(),
             reverted_by: ngt_core::landed::RevertLink::None,
             revert: ngt_core::landed::RevertState::None,
             retention: ngt_core::ci::Retention::default(),

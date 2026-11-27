@@ -392,8 +392,13 @@ pub struct Landed {
     pub release: Release,
     pub red: Vec<Red>,
     /// The commit this one reverts: `null` for none, `"unknown"` for a row
-    /// stored before ngt read commit messages.
+    /// stored before ngt read commit messages. A commit that reverts
+    /// several (a squash of several reverts, #831) names the newest on
+    /// the branch here, and the others in `reverts_also`.
     pub reverts: Option<OrUnknown<CommitLink>>,
+    /// The other landed commits this one reverts, newest first (#831).
+    /// Empty unless `reverts` names a commit.
+    pub reverts_also: Vec<CommitLink>,
     pub reverted_by: Option<OrUnknown<CommitLink>>,
     /// Whether its change is in a release (#662), as an issue's `ship`:
     /// `released`, `unreleased`, `no_releases`, `reverted` or `unknown`.
@@ -3534,6 +3539,8 @@ pub struct XrayPathMergedPr {
     pub ci_on_branch: OrUnknown<&'static str>,
     pub release: OrUnknown<Release>,
     pub reverts: Option<OrUnknown<CommitLink>>,
+    /// As in `landed` (#831).
+    pub reverts_also: Vec<CommitLink>,
     pub reverted_by: Option<OrUnknown<CommitLink>>,
     /// Whether its change is in a release (#662), as an issue's `ship`:
     /// `released`, `unreleased`, `no_releases`, `reverted` or `unknown`.

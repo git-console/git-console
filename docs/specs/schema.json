@@ -8126,7 +8126,14 @@
                   "type": "null"
                 }
               ],
-              "description": "The commit this one reverts: `null` for none, `\"unknown\"` for a row\nstored before ngt read commit messages."
+              "description": "The commit this one reverts: `null` for none, `\"unknown\"` for a row\nstored before ngt read commit messages. A commit that reverts\nseveral (a squash of several reverts, #831) names the newest on\nthe branch here, and the others in `reverts_also`."
+            },
+            "reverts_also": {
+              "description": "The other landed commits this one reverts, newest first (#831).\nEmpty unless `reverts` names a commit.",
+              "items": {
+                "$ref": "#/$defs/CommitLink"
+              },
+              "type": "array"
             },
             "ship": {
               "description": "Whether its change is in a release (#662), as an issue's `ship`:\n`released`, `unreleased`, `no_releases`, `reverted` or `unknown`.\n`release` says which release ships the change; with another `ship`,\nthe first that holds the commit.",
@@ -8172,6 +8179,7 @@
             "release",
             "red",
             "reverts",
+            "reverts_also",
             "reverted_by",
             "ship",
             "ship_unknown",
@@ -15845,6 +15853,13 @@
                 }
               ]
             },
+            "reverts_also": {
+              "description": "As in `landed` (#831).",
+              "items": {
+                "$ref": "#/$defs/CommitLink"
+              },
+              "type": "array"
+            },
             "ship": {
               "description": "Whether its change is in a release (#662), as an issue's `ship`:\n`released`, `unreleased`, `no_releases`, `reverted` or `unknown`.\n`release` says which release ships the change; with another `ship`,\nthe first that holds the commit.",
               "type": "string"
@@ -15878,6 +15893,7 @@
             "ci_on_branch",
             "release",
             "reverts",
+            "reverts_also",
             "reverted_by",
             "ship",
             "ship_unknown",
