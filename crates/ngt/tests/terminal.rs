@@ -1670,6 +1670,44 @@ fn an_agent_in_a_terminal_gets_json_and_no_tui() {
     assert!(text.trim_start().starts_with("ngt "), "human: {text}");
 }
 
+/// #822: `ngt next` for a person says in one line when the snooze file
+/// cannot be read, with no path, and marks no PR snoozed.
+#[test]
+fn next_says_on_the_terminal_when_the_snooze_file_cannot_be_read() {
+    let _one_at_a_time = serial();
+    let sb = Sandbox::bare("next-snooze-unread");
+    fixture::write(&sb.root.join("cache"), &sb.root.join("state"), 2);
+    let file = ngt_core::next::snooze::file(&sb.root.join("state"), &fixture::owner().account);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "{\"pr:gh:1000:10000\": \"x\"}}").unwrap();
+    let mut pty = Pty::spawn_args(&sb, &["next"], &[]);
+    let end = Instant::now() + Duration::from_secs(10);
+    let status = loop {
+        if let Some(status) = pty.child.try_wait().unwrap() {
+            break status.code();
+        }
+        assert!(Instant::now() < end, "ngt next did not exit");
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    while let Ok(chunk) = pty.output.recv_timeout(Duration::from_millis(200)) {
+        pty.bytes.extend_from_slice(&chunk);
+    }
+    let text = String::from_utf8_lossy(&pty.bytes).into_owned();
+    assert_eq!(status, Some(0), "{text}");
+    let said: Vec<&str> = text
+        .lines()
+        .map(str::trim_end)
+        .filter(|l| l.contains("snooze file"))
+        .collect();
+    assert_eq!(
+        said,
+        ["cannot read the snooze file: trailing characters at line 1 column 26"],
+        "{text}"
+    );
+    assert!(text.contains("wait on you"), "{text}");
+    assert!(!text.contains("(snoozed)"), "{text}");
+}
+
 /// NEX-245: an unknown config key shows where a person looks: one line
 /// on a terminal's stderr for a command, and the header in the TUI. An
 /// agent gets no such line: its stderr holds only the JSON error.

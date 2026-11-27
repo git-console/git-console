@@ -405,8 +405,13 @@ pub async fn next(limit: Option<usize>, out: OutputMode, src: &Source) -> Result
         .collect();
     let shown = limit.unwrap_or(usize::MAX).min(items.len());
     // The TUI's snoozes (NEX-120): read, never changed here. A file that
-    // cannot be read counts as none: every PR shows as awake.
-    let snoozes = snooze::read(snooze::file(&src.state_dir, src.cache.account())).await;
+    // cannot be read counts as none: every PR shows as awake, and the
+    // output says why (#822).
+    let (snoozes, snoozes_error) =
+        match snooze::read(snooze::file(&src.state_dir, src.cache.account())).await {
+            Ok(snoozes) => (snoozes, None),
+            Err(e) => (snooze::Snoozes::new(), Some(e.to_string())),
+        };
     if out == OutputMode::Human {
         let issue_line = |r: &ngt_core::next::IssueRow| {
             let i = &r.issue.record;
@@ -544,6 +549,9 @@ pub async fn next(limit: Option<usize>, out: OutputMode, src: &Source) -> Result
                 count(n as u64, "issue", "issues")
             ),
         };
+        if let Some(e) = &snoozes_error {
+            lines.push(clean(e));
+        }
         let searches = q.sources.iter().map(|(_, s)| s.as_ref());
         lines.push(next_footer(
             &waits,
@@ -564,7 +572,14 @@ pub async fn next(limit: Option<usize>, out: OutputMode, src: &Source) -> Result
         .collect();
     Ok(render(
         out,
-        agent::next_meta(&src.account, &q, src.now_ms, &vis, &snoozes),
+        agent::next_meta(
+            &src.account,
+            &q,
+            src.now_ms,
+            &vis,
+            &snoozes,
+            snoozes_error.as_deref(),
+        ),
         rows,
         agent::next_end(shown, shown < items.len()),
         None,

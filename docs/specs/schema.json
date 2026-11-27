@@ -9397,6 +9397,13 @@
               "minimum": 0,
               "type": "integer"
             },
+            "snoozes_error": {
+              "description": "Why the snooze file could not be read (#822), with no path: every\nrow is then `snoozed: false`. `null`: the file was read, or there\nis none (no snoozes).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "sources": {
               "description": "Each built-in search's freshness.",
               "items": {
@@ -9429,6 +9436,7 @@
             "issue_unknown",
             "old_facts",
             "snoozed",
+            "snoozes_error",
             "untrusted_fields",
             "trust"
           ],

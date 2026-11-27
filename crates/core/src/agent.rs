@@ -1154,13 +1154,15 @@ pub const UNTRUSTED_NEXT: &[&str] = &[
 ];
 
 /// The `meta` record of `next`: each built-in search's freshness, and
-/// what ngt could not tell.
+/// what ngt could not tell. `snoozes_error`: why the snooze file could
+/// not be read (#822).
 pub fn next_meta(
     account: &str,
     q: &crate::next::NextQueue,
     now_ms: i64,
     vis: &Visibility,
     snoozes: &crate::next::snooze::Snoozes,
+    snoozes_error: Option<&str>,
 ) -> Value {
     use crate::next::{IssueSource, Source};
     // As each row's label: a row can name other repos (#621).
@@ -1244,6 +1246,7 @@ pub fn next_meta(
                 .iter()
                 .filter(|r| crate::next::issues::holds(snoozes, r))
                 .count(),
+        snoozes_error: snoozes_error.map(clean),
         untrusted_fields: UNTRUSTED_NEXT,
         trust,
     }))
@@ -5311,7 +5314,7 @@ mod golden {
                 ..NextQueue::default()
             };
             assert_eq!(
-                next_meta("me", &q, 10, &vis, &snoozes)["trust"],
+                next_meta("me", &q, 10, &vis, &snoozes, None)["trust"],
                 label(c),
                 "{repo}"
             );
@@ -5368,7 +5371,7 @@ mod golden {
                 ..NextQueue::default()
             };
             assert_eq!(
-                next_meta("me", &q, 10, &vis, &snoozes)["trust"],
+                next_meta("me", &q, 10, &vis, &snoozes, None)["trust"],
                 label(c),
                 "{repo}"
             );
@@ -6969,7 +6972,7 @@ mod golden {
             crate::next::fingerprint(&queue.rows[0].pr),
         )]
         .into();
-        out.push(next_meta("me@github.com", &queue, 10, &vis, &snoozes));
+        out.push(next_meta("me@github.com", &queue, 10, &vis, &snoozes, None));
         out.push(next_row(&queue.rows[0], 10, &vis, &snoozes));
         // NEX-426: a YOUR ISSUES row with every reason, and the meta of
         // a queue with issue searches and unknowns.
@@ -7008,7 +7011,16 @@ mod golden {
                 queue.sources[1].1.clone(),
             ),
         ];
-        out.push(next_meta("me@github.com", &with_issues, 10, &vis, &snoozes));
+        // #822: the snooze file's error, cleaned.
+        let unread = "cannot read the snooze file: Permission denied\u{1b}[2J";
+        out.push(next_meta(
+            "me@github.com",
+            &with_issues,
+            10,
+            &vis,
+            &snoozes,
+            Some(unread),
+        ));
         out.push(next_issue(&issue_row, &vis, &snoozes));
         // NEX-345: what the TUI row shows: CI, review, how long it waits.
         let mut asked = queue.rows[0].clone();

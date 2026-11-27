@@ -410,6 +410,11 @@ actionable.
   `schema.json` back first (`git show origin/main:docs/specs/schema.json`),
   then record it (NEX-425). Never enable schemars' `preserve_order`: it
   reorders every record's keys.
+- A local file that a command reads for its records and cannot read is
+  said, never taken for "none": its error goes in `meta` as
+  `<name>_error`, cleaned, `null` when read or missing (`next`'s
+  `snoozes_error`, #822). Use `Error::io(context, e)`: its text holds no
+  path. Log the path; never print it.
 - CI logs (NEX-81): about 60 failed public Rust jobs held no rustc
   `error[E…]`; CI fails mostly on tests and lints. The runner ends a
   failing step with "Process completed with exit code N." and then logs

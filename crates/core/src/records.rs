@@ -1196,6 +1196,10 @@ pub struct NextMeta {
     /// Rows the user snoozed in the TUI (NEX-120), issue rows too
     /// (NEX-426).
     pub snoozed: usize,
+    /// Why the snooze file could not be read (#822), with no path: every
+    /// row is then `snoozed: false`. `null`: the file was read, or there
+    /// is none (no snoozes).
+    pub snoozes_error: Option<String>,
     pub untrusted_fields: Untrusted,
     pub trust: Trust,
 }

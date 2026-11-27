@@ -1409,6 +1409,68 @@ mod agent {
         assert_eq!(std::fs::read(&file).unwrap(), before, "reads are inert");
     }
 
+    /// #822: a snooze file that cannot be read is said, never taken for
+    /// "no snoozes": every PR is awake and `meta.snoozes_error` says why,
+    /// with no path. A missing file is no snoozes, with no error. Human
+    /// output: `terminal.rs`.
+    #[test]
+    fn next_says_when_the_snooze_file_cannot_be_read() {
+        let sb = Sandbox::new("agent-next-snooze-unread");
+        fixture::write(&sb.root.join("cache"), &sb.root.join("state"), 2);
+        let owner = fixture::owner();
+        let file = ngt_core::next::snooze::file(&sb.root.join("state"), &owner.account);
+        assert!(!file.exists());
+        let rows = records(&sb.run(&["next", "--ndjson"], &[]));
+        assert_eq!(rows[0].get("snoozes_error"), Some(&serde_json::Value::Null));
+
+        // A file that held a snooze of each PR, then broke.
+        let cache = ngt_core::cache::Cache::open(&sb.root.join("cache"), &owner).unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let prs = rt
+            .block_on(cache.next_inputs(1000))
+            .unwrap()
+            .review_requested;
+        drop(cache);
+        assert_eq!(prs.len(), 2);
+        let snoozes: ngt_core::next::snooze::Snoozes = prs
+            .iter()
+            .map(|p| (p.id.to_string(), ngt_core::next::fingerprint(p)))
+            .collect();
+        ngt_core::next::snooze::save(&file, &snoozes).unwrap();
+        let rows = records(&sb.run(&["next", "--ndjson"], &[]));
+        assert_eq!(rows[0]["snoozed"], 2, "the file reads");
+        let mut text = std::fs::read_to_string(&file).unwrap();
+        text.push('}');
+        std::fs::write(&file, &text).unwrap();
+
+        let out = sb.run(&["next", "--ndjson"], &[]);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        let rows = records(&out);
+        let error = rows[0]["snoozes_error"].as_str().unwrap_or_default();
+        assert!(
+            error.starts_with("cannot read the snooze file: "),
+            "{}",
+            rows[0]
+        );
+        let root = sb.root.to_string_lossy();
+        assert!(
+            !error.contains(&*root) && !error.contains(".json"),
+            "{error}"
+        );
+        assert_eq!(rows[0]["snoozed"], 0);
+        let prs: Vec<_> = rows.iter().filter(|r| r["type"] == "pr").collect();
+        assert_eq!(prs.len(), 2);
+        assert!(prs.iter().all(|r| r["snoozed"] == false), "{prs:?}");
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            text,
+            "reads are inert"
+        );
+    }
+
     /// NEX-261: `next` says whether a PR that waits on my review moved
     /// since I opened its diff in the TUI, from the seen file, which it
     /// never changes.

@@ -1363,17 +1363,16 @@ pub mod snooze {
     }
 
     /// `load` on the blocking pool, for async callers (the CLI). A file
-    /// that cannot be read is logged and read as none: every PR shows,
-    /// none is hidden.
-    pub async fn read(path: PathBuf) -> Snoozes {
+    /// that cannot be read is logged with its path, and its error comes
+    /// back with no path (#822): the caller shows every PR, and says why.
+    pub async fn read(path: PathBuf) -> Result<Snoozes> {
         tokio::task::spawn_blocking(move || {
-            load(&path).unwrap_or_else(|e| {
+            load(&path).inspect_err(|e| {
                 tracing::warn!("{} ({})", e.log_text(), path.display());
-                Snoozes::new()
             })
         })
         .await
-        .unwrap_or_default()
+        .unwrap_or_else(|_| Ok(Snoozes::new()))
     }
 
     /// Save the snoozes. Blocks on disk I/O: call it from a worker.

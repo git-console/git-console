@@ -139,6 +139,7 @@ expression: v
     "read_at_ms": "[time]",
     "schema": 1,
     "snoozed": 0,
+    "snoozes_error": null,
     "sources": [
       {
         "complete": true,

@@ -2387,6 +2387,12 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- `ngt next` and MCP `next` say when the snooze file cannot be read
+  (#822): `meta.snoozes_error` gives the reason, with no path, and human
+  output has a line `cannot read the snooze file: …`. Every PR is
+  `snoozed: false`, as before. Before, an agent could not tell such a
+  file from no snoozes. A missing file is still no snoozes, with no
+  error.
 - `:next` says when the snooze file cannot be read (#816): its problem
   line says `cannot read the snooze file: …`, and every PR shows. Before,
   such a file looked like no snoozes.
