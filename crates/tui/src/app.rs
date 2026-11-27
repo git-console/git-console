@@ -6472,6 +6472,7 @@ mod tests {
                                     stale: false,
                                     reply_mark: None,
                                     ask_mark: None,
+                                    unsent_mark: None,
                                     move_since_ms: None,
                                 }],
                                 unknown: ngt_core::next::Unknown::default(),

@@ -1477,7 +1477,11 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   YOUR ISSUES (issues: assigned to me with a fix that needs me, or
   where someone asked me since my last reply; NEX-426, its rules in
   `docs/specs/issues.md`, "The `:next` issue lane"),
-  YOUR MOVE (changes requested, CI failed, or a blocker you can fix),
+  YOUR MOVE (changes requested, CI failed, or a blocker you can fix;
+  or your unsent review on any PR that does not ask your review, #676:
+  WHY says `your unsent review · 3 comments`, from the stored detail,
+  as the PR view says it; with no stored detail, or one read before
+  ngt asked, ngt does not know and says nothing),
   RETURNED TO YOU (review threads wait on your reply, NEX-343, or a
   comment asks you since your last word, NEX-372),
   WORKING (a draft that nothing else blocks: founder, 2026-11-01),
@@ -1510,7 +1514,7 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   | --- | --- | --- |
   | WAITING ON ME | when my review was asked | a re-review, or the time of the request is not known (cache rule 51) |
   | YOUR ISSUES | the oldest of: the first word that asked me, and what the row of each closing PR that needs me counts from | one of them is not known, or the PR has no row |
-  | YOUR MOVE | the oldest of its causes: the oldest change request whose reviewer is not asked again, the end of the first check that failed, the oldest reply or word that waits on me | one cause has no known time; a blocker (conflicts, behind the base, unresolved threads, ...) never has one |
+  | YOUR MOVE | the oldest of its causes: the oldest change request whose reviewer is not asked again, the end of the first check that failed, when I started my unsent review (#676), the oldest reply or word that waits on me | one cause has no known time; a blocker (conflicts, behind the base, unresolved threads, ...) never has one |
   | RETURNED TO YOU | the oldest reply, or the first word that asks me, the older of the two (NEX-343, NEX-372) | never |
   | READY TO MERGE | the newest of: the newest approval by a person, the end of its last check, when it left draft, when a review was dismissed | one of them is not read, or its list is cut |
   | WORKING, MERGING | blank: nobody waits on me | never |

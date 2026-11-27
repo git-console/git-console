@@ -12360,6 +12360,99 @@ mod next {
         assert_eq!(q.unknown.asks_not_known, 1);
     }
 
+    /// #676: my unsent review, as the stored detail saw it, is a reason
+    /// on any PR of the queue: a PR that asks my review keeps WAITING ON
+    /// ME; another's PR I reviewed, or mine, goes to YOUR MOVE and waits
+    /// since I started the review. No stored detail, or a detail read
+    /// before ngt asked, is not known: no reason, and no part in the
+    /// snooze fingerprint. A sync reads a reviewed PR with a stored
+    /// review again: a dropped review moves no update.
+    #[tokio::test]
+    async fn my_unsent_review_is_a_reason_where_its_detail_knows_it() {
+        use crate::next::Lane;
+        let dir = Dir::new("next-unsent");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let head = "a".repeat(40);
+        let requested = |n| row(n, 10, Some(CiState::Success), None);
+        let review = |comments| PendingReviewRecord {
+            id: "PRR_1".into(),
+            comments,
+            created_at_ms: 7,
+            updated_at_ms: 8,
+        };
+        // 31: asks my review, with my unsent review. 32: asks my review,
+        // no detail stored.
+        store(
+            &cache,
+            Source::ReviewRequested,
+            vec![requested(31), requested(32)],
+        )
+        .await;
+        // 33: reviewed, with my unsent review. 34: reviewed, none. 35:
+        // reviewed, detail read before ngt asked.
+        let reviewed = [33, 34, 35].map(|n| reviewed_row(n, 10, Some(&head)));
+        store(&cache, Source::Reviewed, reviewed.to_vec()).await;
+        // 36: mine, with my own unsent review.
+        let mine = row(36, 10, Some(CiState::Success), None);
+        store(&cache, Source::Mine, vec![mine.clone()]).await;
+        let pending = [
+            (requested(31), Some(Some(review(3)))),
+            (reviewed[0].clone(), Some(Some(review(0)))),
+            (reviewed[1].clone(), Some(None)),
+            (reviewed[2].clone(), None),
+            (mine, Some(Some(review(2)))),
+        ];
+        for (p, pending) in pending {
+            let mut d = detail(vec![], vec![]);
+            d.pr = p;
+            d.conversation = Some(said(vec![], vec![]));
+            d.pending_review = pending;
+            cache.record_pr_detail(200, d).await.unwrap();
+        }
+        let inputs = cache.next_inputs(100).await.unwrap();
+        let mut reads: Vec<u64> = crate::next::replies_to_read(&inputs, "user1")
+            .iter()
+            .map(|p| p.id.number)
+            .collect();
+        reads.sort_unstable();
+        assert_eq!(reads, [33]);
+        let q = derive(inputs, NOW);
+        let mut got = codes(&q);
+        got.sort_unstable();
+        assert_eq!(
+            got,
+            [
+                (31, vec!["review_requested", "unsent_review"]),
+                (32, vec!["review_requested"]),
+                (33, vec!["unsent_review"]),
+                (36, vec!["unsent_review"]),
+            ]
+        );
+        let at = |n: u64| q.rows.iter().find(|r| r.pr.id.number == n).unwrap();
+        assert_eq!(at(31).lane(), Lane::WaitingOnMe);
+        assert_eq!(at(31).unsent().map(|p| p.comments), Some(3));
+        assert_eq!(at(32).unsent_mark, None, "no detail: not known");
+        assert!(!at(32).fingerprint().contains("pending="));
+        for n in [33, 36] {
+            assert_eq!(at(n).lane(), Lane::YourMove, "#{n}");
+            assert_eq!(at(n).waits_since_ms(), Some(7), "#{n}");
+            assert_eq!(at(n).facts_at_ms, Some(200), "#{n}");
+        }
+        assert!(at(33).fingerprint().ends_with("|pending=PRR_1"));
+        // A stronger lane keeps the row; a weaker one gives way.
+        let unsent = Reason::Unsent(review(1));
+        assert_eq!(
+            Lane::of(&[Reason::ReReview, unsent.clone()]),
+            Lane::WaitingOnMe
+        );
+        assert_eq!(
+            Lane::of(&[Reason::ReadyToMerge, unsent.clone()]),
+            Lane::YourMove
+        );
+        let draft = Reason::Blocked(vec![crate::merge::Blocker::Draft]);
+        assert_eq!(Lane::of(&[draft, unsent]), Lane::YourMove);
+    }
+
     fn codes(q: &crate::next::NextQueue) -> Vec<(u64, Vec<&'static str>)> {
         q.rows
             .iter()

@@ -7,6 +7,13 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `:next` says when you have an unsent review on a PR (#676):
+  `your unsent review · 3 comments`, from the PR's stored detail, in
+  YOUR MOVE (a PR that asks your review stays in WAITING ON ME), and
+  `unsent_review` in `ngt next`. With no stored detail ngt does not
+  know and says nothing. A snooze wakes when you start a new review,
+  not when you add a comment to the same one. ngt never sends or drops
+  the review.
 - The issues preview and the issue view show an issue's status (#676),
   such as `Status  In review`: GitHub's new issue statuses (a preview),
   on github.com and GHE.com. `issue show` and `issue status` give

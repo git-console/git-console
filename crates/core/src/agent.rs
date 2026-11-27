@@ -1254,7 +1254,7 @@ pub fn next_meta(
 
 /// One PR that waits on me: its reasons in order, the first decides its
 /// `group` (1 review requested … 5 ready to merge, 6 threads that wait
-/// on me).
+/// on me; my unsent review is 3).
 pub fn next_row(
     row: &crate::next::NextRow,
     now_ms: i64,
@@ -1303,6 +1303,11 @@ pub fn next_row(
                         .collect(),
                     asked_by_bots: a.bots(),
                     since_ms: a.first_ms,
+                },
+                Reason::Unsent(p) => r::Reason::Unsent {
+                    code: reason.code(),
+                    comments: p.comments,
+                    started_at_ms: p.created_at_ms,
                 },
                 _ => r::Reason::Code {
                     code: reason.code(),
@@ -5360,6 +5365,7 @@ mod golden {
                 stale: false,
                 reply_mark: None,
                 ask_mark: None,
+                unsent_mark: None,
                 move_since_ms: None,
             };
             assert_eq!(
@@ -6919,6 +6925,13 @@ mod golden {
                             (None, ngt_proto::AuthorKind::Unknown),
                         ],
                     }),
+                    // #676: my unsent review.
+                    Reason::Unsent(crate::cache::PendingReviewRecord {
+                        id: "PRR_1".into(),
+                        comments: 3,
+                        created_at_ms: 2,
+                        updated_at_ms: 4,
+                    }),
                 ],
                 facts_at_ms: Some(5),
                 not_seen_since_ms: Some(4),
@@ -6926,6 +6939,7 @@ mod golden {
                 stale: false,
                 reply_mark: None,
                 ask_mark: None,
+                unsent_mark: None,
                 move_since_ms: None,
             }],
             unknown: Unknown {

@@ -929,6 +929,15 @@ actionable.
   `snooze::holds_row` compares a part only when the snooze and the row
   both have it. `mentions` looks for `@login` with no copy first (150
   PRs of 100 words: 69 ms without it, 5 ms with it, release).
+- `:next`'s unsent review (#676, `Reason::Unsent`) comes from the stored
+  detail's `pending_review`; `next_inputs` reads the details of the
+  review-requested PRs too for it. Not asked (outer `None`) is not
+  known: no reason and no fingerprint part. The part is
+  `|pending=<review node ID>` (`-` for none): only a review ID that
+  differs from the snooze's wakes it, so a new comment in the same
+  review, or a sent review, wakes nothing. An update of the PR does not
+  change my pending review, so the reason does not need a detail read
+  since the update; the row's `facts_at_ms` gives its age.
 - Core's test build starts each new cache file as a copy of one cache
   the test process migrated once (`cache/seed.rs`, NEX-360). A
   migration from empty takes 86 ms (each `ALTER TABLE` parses the whole

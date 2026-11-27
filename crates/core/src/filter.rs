@@ -1200,6 +1200,8 @@ const NEXT_FIELDS: &[Field] = &[
             "queue",
             "ready",
             "replies",
+            // My unsent review (#676).
+            "unsent",
             // YOUR ISSUES (NEX-426).
             "fix-ci-failed",
             "fix-changes",
@@ -1291,6 +1293,7 @@ impl Fields for crate::next::NextRow {
                     Reason::ReadyToMerge => "ready",
                     Reason::Replies(_) => "replies",
                     Reason::Asked(_) => "asked",
+                    Reason::Unsent(_) => "unsent",
                 }
             })),
             _ => self.pr.value(field, value, now_ms),
@@ -3142,6 +3145,7 @@ mod tests {
                 stale: false,
                 reply_mark: None,
                 ask_mark: None,
+                unsent_mark: None,
                 move_since_ms: None,
             }
         };
@@ -3150,14 +3154,26 @@ mod tests {
             row(2, vec![Reason::ReReview], Some(Some(true))),
             row(3, vec![Reason::CiFailedOnMine], Some(None)),
             row(4, vec![Reason::ReadyToMerge], None),
+            // #676.
+            row(
+                5,
+                vec![Reason::Unsent(crate::cache::PendingReviewRecord {
+                    id: "PRR_1".into(),
+                    comments: 1,
+                    created_at_ms: 1,
+                    updated_at_ms: 1,
+                })],
+                None,
+            ),
         ];
         let ids = |line: &str| query(&rows, line, |r: &NextRow| r.pr.id.number);
+        assert_eq!(ids("reason:unsent"), [5]);
         assert_eq!(ids("reason:review-requested|re-review"), [1, 2]);
-        assert_eq!(ids("-reason:ready"), [1, 2, 3]);
+        assert_eq!(ids("-reason:ready"), [1, 2, 3, 5]);
         assert_eq!(ids("is:new"), [1]);
         assert_eq!(ids("-is:new"), [2], "not read: no side");
         assert_eq!(ids("ci:fail"), [1, 2, 3]);
-        assert_eq!(ids("ci:unknown"), [4]);
+        assert_eq!(ids("ci:unknown"), [4, 5]);
         assert_eq!(ids("@lena #3"), [3]);
     }
 

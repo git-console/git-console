@@ -2132,8 +2132,10 @@ pub(super) fn next_inputs(
     let mut pk_of = tx
         .prepare_cached("SELECT pk FROM pull_requests WHERE repo_db_id = ?1 AND number = ?2")
         .map_err(|e| Error::cache("prepare a PR's key", e))?;
-    // Others' PRs I reviewed too: their threads (NEX-343).
-    for pr in inputs.mine.iter().chain(&inputs.reviewed) {
+    // Others' PRs I reviewed too: their threads (NEX-343). And the PRs
+    // that ask my review: my unsent review there (#676).
+    let all = inputs.mine.iter().chain(&inputs.reviewed);
+    for pr in all.chain(&inputs.review_requested) {
         if inputs.details.contains_key(&pr.id) {
             continue;
         }

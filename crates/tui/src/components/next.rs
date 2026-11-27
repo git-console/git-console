@@ -1525,7 +1525,7 @@ impl NextView {
             lines.extend(fact(
                 "Snoozed",
                 vec![Span::styled(
-                    "until head, CI or review change, or a new reply or ask · z wakes it",
+                    "until head, CI or review change, a new reply, ask or unsent review · z wakes it",
                     t.muted,
                 )],
                 cols,
@@ -1550,15 +1550,17 @@ impl NextView {
         // Merge facts older than a refresh (NEX-126), or threads
         // (NEX-343).
         if let Some(at) = row.old_facts(now) {
-            // Only threads or words behind it: no merge reason, and
-            // replies or a word that asks me (NEX-372).
-            let merge = (row.replies().is_none() && row.asked().is_none())
-                || row.reasons.iter().any(|r| {
-                    matches!(
-                        r,
-                        Reason::Blocked(_) | Reason::InMergeQueue(_) | Reason::ReadyToMerge
-                    )
-                });
+            // Only threads, words or my unsent review behind it: no merge
+            // reason, and replies, a word that asks me (NEX-372) or the
+            // review (#676).
+            let merge =
+                (row.replies().is_none() && row.asked().is_none() && row.unsent().is_none())
+                    || row.reasons.iter().any(|r| {
+                        matches!(
+                            r,
+                            Reason::Blocked(_) | Reason::InMergeQueue(_) | Reason::ReadyToMerge
+                        )
+                    });
             lines.extend(fact(
                 "Facts",
                 vec![Span::styled(
@@ -1567,10 +1569,12 @@ impl NextView {
                         crate::format::ago(now, at),
                         if merge {
                             "the merge state"
-                        } else if row.replies().is_none() {
+                        } else if row.replies().is_some() {
+                            "its threads"
+                        } else if row.asked().is_some() {
                             "its comments"
                         } else {
-                            "its threads"
+                            "your unsent review"
                         }
                     ),
                     t.warn,
@@ -1642,6 +1646,14 @@ impl NextView {
                 Reason::ReadyToMerge => "ready to merge".to_owned(),
                 Reason::Replies(w) => replies_words(*w),
                 Reason::Asked(a) => asked_words(a),
+                // As the PR view says it (#676).
+                Reason::Unsent(p) => format!(
+                    "your unsent review · {}",
+                    match p.comments {
+                        0 => "no comments".to_owned(),
+                        n => crate::components::status::count(n, "comment", "comments"),
+                    }
+                ),
             })
             .collect::<Vec<_>>()
             .join(" · ")

@@ -9602,7 +9602,7 @@
               "description": "Each issue the PR closes that other open PRs close too (NEX-261),\nin GitHub's order; `[]`: none. `unknown`: not read since the PR's\nlast update."
             },
             "facts_read_at_ms": {
-              "description": "When the PR's detail behind a merge reason (`blocked`,\n`in_merge_queue`, `ready_to_merge`), `threads_wait_on_me`\n(NEX-343) or `asked` (NEX-372) was read; `null` without such a\nreason (NEX-126).",
+              "description": "When the PR's detail behind a merge reason (`blocked`,\n`in_merge_queue`, `ready_to_merge`), `threads_wait_on_me`\n(NEX-343), `asked` (NEX-372) or `unsent_review` (#676) was read;\n`null` without such a reason (NEX-126).",
               "format": "int64",
               "type": [
                 "integer",
@@ -9617,7 +9617,7 @@
               "type": "array"
             },
             "group": {
-              "description": "1 review requested … 5 ready to merge, 6 threads that wait on me\n(NEX-343) or a word that asks me (`asked`, NEX-372); the first\nreason decides.",
+              "description": "1 review requested … 5 ready to merge, 6 threads that wait on me\n(NEX-343) or a word that asks me (`asked`, NEX-372); the first\nreason decides. My unsent review (`unsent_review`, #676) is 3.",
               "format": "uint8",
               "maximum": 255,
               "minimum": 0,
@@ -9627,7 +9627,7 @@
               "type": "string"
             },
             "lane": {
-              "description": "The TUI's lane (NEX-341): `waiting_on_me`, `your_move`,\n`returned_to_you` (review threads wait on my reply, or a comment or\na review's text asks me since my last word, and no reason of the\nlanes before holds; NEX-343, NEX-372), `working` (a draft only being\na draft blocks), `merging` (in the merge queue), `ready_to_merge`.\nThe rows come in lane order.",
+              "description": "The TUI's lane (NEX-341): `waiting_on_me`, `your_move` (also my\nunsent review, when no review is asked of me; #676),\n`returned_to_you` (review threads wait on my reply, or a comment or\na review's text asks me since my last word, and no reason of the\nlanes before holds; NEX-343, NEX-372), `working` (a draft only being\na draft blocks), `merging` (in the merge queue), `ready_to_merge`.\nThe rows come in lane order.",
               "type": "string"
             },
             "mergeable": {
@@ -9705,7 +9705,7 @@
               ]
             },
             "waits_since_ms": {
-              "description": "Since when the row waits on me, the TUI's WAIT (NEX-345): when\nmy review was asked; in `returned_to_you` when GitHub sent the\noldest reply that waits on me or the first word that asks me was\nwritten, the older of the two (NEX-372); in `your_move` and\n`ready_to_merge` when the fact that made it my move came to be:\nthe oldest change request whose reviewer is not asked again, the\nend of the first check that failed, the last of approval, checks,\nleaving draft and a dismissed review, or that reply or word, the\noldest (NEX-441). `null`: one of them is not known (a re-review, a\nblocker, a time not read), and always in `working` and `merging`.",
+              "description": "Since when the row waits on me, the TUI's WAIT (NEX-345): when\nmy review was asked; in `returned_to_you` when GitHub sent the\noldest reply that waits on me or the first word that asks me was\nwritten, the older of the two (NEX-372); in `your_move` and\n`ready_to_merge` when the fact that made it my move came to be:\nthe oldest change request whose reviewer is not asked again, the\nend of the first check that failed, when I started my unsent\nreview (#676), the last of approval, checks,\nleaving draft and a dismissed review, or that reply or word, the\noldest (NEX-441). `null`: one of them is not known (a re-review, a\nblocker, a time not read), and always in `working` and `merging`.",
               "format": "int64",
               "type": [
                 "integer",
@@ -10049,6 +10049,31 @@
                 "asked_by",
                 "asked_by_bots",
                 "since_ms"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "`unsent_review` (#676): my own review on the PR is not sent yet,\nas the stored detail read at `facts_read_at_ms` saw it. GitHub\nshows it to its writer alone. ngt never sends or drops it. No\nreason when ngt does not know (no detail, or one read before ngt\nasked).",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "comments": {
+                  "description": "The comments in it, as GitHub counts them.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "started_at_ms": {
+                  "description": "When I started it (GitHub's `createdAt`).",
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "code",
+                "comments",
+                "started_at_ms"
               ],
               "type": "object"
             },

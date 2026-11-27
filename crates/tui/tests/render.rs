@@ -24837,6 +24837,7 @@ mod next_view {
             stale: false,
             reply_mark: None,
             ask_mark: None,
+            unsent_mark: None,
             move_since_ms: None,
         }
     }
@@ -26204,6 +26205,83 @@ mod next_view {
     #[test]
     fn next_returned_ascii_80x24() {
         insta::assert_snapshot!(with_returned(IconSet::Ascii).screen(80, 24));
+    }
+
+    /// #676: my unsent review, as core gives it: on another's PR in YOUR
+    /// MOVE, after my PR with red CI, waiting since I started it; on a PR
+    /// that asks my review as a second reason. Old facts say what may
+    /// have changed: the review, not the merge state.
+    fn unsent_shown() -> Shown {
+        let review = |comments| ngt_core::cache::PendingReviewRecord {
+            id: "PRR_1".into(),
+            comments,
+            created_at_ms: NOW - 26 * HOUR,
+            updated_at_ms: NOW - 3 * HOUR,
+        };
+        let mut s = shown();
+        let mut r = row(
+            pr(
+                "org/api-gateway",
+                4833,
+                "Stream audit events to the archive",
+                Some("jdoe"),
+                HOUR,
+                Some((Some(CiState::Success), Some(ReviewDecision::ReviewRequired))),
+            ),
+            vec![Reason::Unsent(review(3))],
+        );
+        r.facts_at_ms = Some(NOW - 2 * HOUR);
+        r.move_since_ms = Some(NOW - 26 * HOUR);
+        r.unsent_mark = Some(Some("PRR_1".into()));
+        s.queue.rows.insert(3, r);
+        s.queue.rows[0].reasons.push(Reason::Unsent(review(0)));
+        s
+    }
+
+    #[test]
+    fn next_unsent_review_80x24() {
+        let mut h = opened(IconSet::Unicode);
+        answered(&mut h, unsent_shown(), false, None);
+        insta::assert_snapshot!(h.screen(80, 24));
+    }
+
+    #[test]
+    fn the_queue_says_your_unsent_review() {
+        let mut h = opened(IconSet::Unicode).no_preview();
+        answered(&mut h, unsent_shown(), false, None);
+        let screen = h.screen(200, 50);
+        let row = screen.lines().find(|l| l.contains("#4833")).unwrap();
+        assert!(row.contains("your unsent review · 3 comments"), "{row}");
+        // Old facts warn in WAIT, as for my PR's merge facts.
+        assert!(row.contains("facts 2h"), "{row}");
+        let first = screen.lines().find(|l| l.contains("#4812")).unwrap();
+        // A second reason after the gates; WHY stops at 80 cells.
+        assert!(
+            first.contains("re-review asked · your unsent review"),
+            "{first}"
+        );
+        let mut h = opened(IconSet::Unicode);
+        answered(&mut h, unsent_shown(), false, None);
+        for _ in 0..3 {
+            h.press(KeyCode::Char('j'));
+        }
+        let screen = h.screen(200, 50);
+        let row = screen.lines().find(|l| l.starts_with("\"›")).unwrap();
+        assert!(row.contains("api-gateway#4833"), "{screen}");
+        assert!(
+            screen.contains("Facts   read 2h ago: your unsent review may have changed"),
+            "{screen}"
+        );
+        // ngt never sends it: nothing offers to.
+        assert!(!screen.to_lowercase().contains("submit"), "{screen}");
+        // Fresh facts: WAIT counts from when I started the review.
+        let mut fresh = unsent_shown();
+        fresh.queue.rows[3].facts_at_ms = Some(NOW - MIN);
+        answered(&mut h, fresh, false, None);
+        let screen = h.screen(200, 50);
+        let row = screen.lines().find(|l| l.starts_with("\"›")).unwrap();
+        assert!(row.contains("#4833"), "{screen}");
+        assert!(row.contains("  1d │"), "waits since started: {row}");
     }
 
     /// NEX-372: a comment that asks me since my last word returns a PR:
@@ -40573,12 +40651,13 @@ mod row_preview {
         }
         h.press(KeyCode::Tab);
         let p = pane(&h.screen(200, 50));
-        assert!(
-            p.contains(
-                " Snoozed until head, CI or review change, or a new reply or ask · z wakes it"
-            ),
-            "{p}"
-        );
+        // It wraps in the pane (#676 added the unsent review).
+        for text in [
+            " Snoozed until head, CI or review change, a new reply, ask or unsent review · z",
+            "         wakes it",
+        ] {
+            assert!(p.contains(text), "{text}\n{p}");
+        }
     }
 
     #[test]

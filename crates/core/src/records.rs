@@ -1285,6 +1285,18 @@ pub enum Reason {
         /// When the first word that asks me was written.
         since_ms: i64,
     },
+    /// `unsent_review` (#676): my own review on the PR is not sent yet,
+    /// as the stored detail read at `facts_read_at_ms` saw it. GitHub
+    /// shows it to its writer alone. ngt never sends or drops it. No
+    /// reason when ngt does not know (no detail, or one read before ngt
+    /// asked).
+    Unsent {
+        code: &'static str,
+        /// The comments in it, as GitHub counts them.
+        comments: u64,
+        /// When I started it (GitHub's `createdAt`).
+        started_at_ms: i64,
+    },
     Code {
         code: &'static str,
     },
@@ -1323,9 +1335,10 @@ pub struct NextPr {
     pub draft: bool,
     /// 1 review requested … 5 ready to merge, 6 threads that wait on me
     /// (NEX-343) or a word that asks me (`asked`, NEX-372); the first
-    /// reason decides.
+    /// reason decides. My unsent review (`unsent_review`, #676) is 3.
     pub group: u8,
-    /// The TUI's lane (NEX-341): `waiting_on_me`, `your_move`,
+    /// The TUI's lane (NEX-341): `waiting_on_me`, `your_move` (also my
+    /// unsent review, when no review is asked of me; #676),
     /// `returned_to_you` (review threads wait on my reply, or a comment or
     /// a review's text asks me since my last word, and no reason of the
     /// lanes before holds; NEX-343, NEX-372), `working` (a draft only being
@@ -1379,7 +1392,8 @@ pub struct NextPr {
     /// written, the older of the two (NEX-372); in `your_move` and
     /// `ready_to_merge` when the fact that made it my move came to be:
     /// the oldest change request whose reviewer is not asked again, the
-    /// end of the first check that failed, the last of approval, checks,
+    /// end of the first check that failed, when I started my unsent
+    /// review (#676), the last of approval, checks,
     /// leaving draft and a dismissed review, or that reply or word, the
     /// oldest (NEX-441). `null`: one of them is not known (a re-review, a
     /// blocker, a time not read), and always in `working` and `merging`.
@@ -1388,8 +1402,8 @@ pub struct NextPr {
     pub read_at_ms: i64,
     /// When the PR's detail behind a merge reason (`blocked`,
     /// `in_merge_queue`, `ready_to_merge`), `threads_wait_on_me`
-    /// (NEX-343) or `asked` (NEX-372) was read; `null` without such a
-    /// reason (NEX-126).
+    /// (NEX-343), `asked` (NEX-372) or `unsent_review` (#676) was read;
+    /// `null` without such a reason (NEX-126).
     pub facts_read_at_ms: Option<i64>,
     /// Those facts are more than 5 minutes old: a refresh failed, or the
     /// PR is past the 30 details a sync reads. Merge state, queue, checks
