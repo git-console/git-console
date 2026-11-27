@@ -1565,6 +1565,13 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- The `f` picker counts its values faster in every list (#845), most
+  of all where a field has many distinct values. With Activity at its
+  limit of 5,000 events and 5,000 branches, the count took 4.8 ms and
+  now takes 2.8 ms; with long branch names it took 12 ms and now takes
+  4.3 ms. The first `f` after a change of the feed took 5.8 ms to its
+  frame and now takes 3.6 ms.
+  The values, counts, order and PR titles are the same as before.
 - Activity and Landed under a scope with many people read faster (#757):
   from 3 login terms (Landed: 16), ngt decides the scope's people once
   per person, not once per row and term. 10,000 events: the counts, rows

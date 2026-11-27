@@ -1579,7 +1579,10 @@ const NOT_OFFERED: &[(&str, &str)] = &[("is", "bot")];
 /// Each field's notes by value (NEX-339): the distinct notes of the
 /// rows with that value, joined. A PR number can name a PR in each of
 /// several repos, so one value can have several titles.
-type Notes = std::collections::HashMap<&'static str, std::collections::HashMap<String, String>>;
+type Notes = std::collections::HashMap<&'static str, ValueNotes>;
+
+/// One field's notes by value.
+type ValueNotes = std::collections::HashMap<String, String>;
 
 impl Facets {
     /// Values of the rows shown, counted with the same rules as `/`.
@@ -1589,35 +1592,34 @@ impl Facets {
         now_ms: i64,
     ) -> Self {
         let rows: Vec<_> = rows.into_iter().collect();
-        Self(
-            R::FIELDS
-                .iter()
-                .map(|field| {
-                    let counts = match field.kind {
-                        Kind::Text => text_facets(&rows, field.name),
-                        Kind::Values(values) => values
-                            .iter()
-                            .filter(|value| !NOT_OFFERED.contains(&(field.name, **value)))
-                            .filter_map(|value| {
-                                let count = rows
-                                    .iter()
-                                    .filter(|r| r.value(field.name, value, now_ms) == Some(true))
-                                    .count();
-                                (count > 0).then(|| ((*value).to_owned(), count))
-                            })
-                            .collect(),
-                    };
-                    (field.name, counts)
-                })
-                .collect(),
-            R::FIELDS
-                .iter()
-                .filter(|field| field.kind == Kind::Text)
-                .map(|field| (field.name, text_notes(&rows, field.name)))
-                .filter(|(_, notes)| !notes.is_empty())
-                .collect(),
-            rows.len(),
-        )
+        let mut notes = Notes::new();
+        let counts = R::FIELDS
+            .iter()
+            .map(|field| {
+                let counts = match field.kind {
+                    Kind::Text => {
+                        let (counts, these) = text_field(&rows, field.name);
+                        if !these.is_empty() {
+                            notes.insert(field.name, these);
+                        }
+                        counts
+                    }
+                    Kind::Values(values) => values
+                        .iter()
+                        .filter(|value| !NOT_OFFERED.contains(&(field.name, **value)))
+                        .filter_map(|value| {
+                            let count = rows
+                                .iter()
+                                .filter(|r| r.value(field.name, value, now_ms) == Some(true))
+                                .count();
+                            (count > 0).then(|| ((*value).to_owned(), count))
+                        })
+                        .collect(),
+                };
+                (field.name, counts)
+            })
+            .collect();
+        Self(counts, notes, rows.len())
     }
 
     /// Only the values that narrow the rows (NEX-399): a value every row
@@ -1657,75 +1659,116 @@ impl Facets {
     }
 }
 
-/// The distinct notes of the rows with each value of `field`, joined,
-/// for rows with one value of it.
-fn text_notes<R: Fields>(rows: &[&R], field: &str) -> std::collections::HashMap<String, String> {
-    let mut notes: std::collections::HashMap<String, Vec<&str>> = Default::default();
-    let mut texts = Vec::new();
-    for r in rows {
-        let Some(note) = r.facet_note(field).filter(|n| !n.is_empty()) else {
-            continue;
-        };
-        r.facet_texts(field, &mut texts);
-        // A group gives its value once per event.
-        if let Some(value) = texts.first().filter(|v| texts.iter().all(|t| t == *v)) {
-            let seen = notes.entry(value.to_string()).or_default();
-            if !seen.contains(&note) {
-                seen.push(note);
-            }
-        }
-        texts.clear();
-    }
-    notes
-        .into_iter()
-        .map(|(value, seen)| (value, seen.join(" · ")))
-        .collect()
-}
-
-/// Count each row once, including when several labels match one word.
-/// Reuse the substring index so many distinct authors stay fast.
-fn text_facets<R: Fields>(rows: &[&R], field: &str) -> Vec<(String, usize)> {
-    let mut exact: std::collections::HashMap<Cow<'_, str>, Vec<usize>> = Default::default();
+/// One text field's facets: each writable value with how many rows its
+/// word keeps, the most first, then by name. Also each value's notes:
+/// the distinct notes of the rows with that value alone, joined, in the
+/// order of the rows (NEX-339). A row counts once for a value, also when
+/// several of its texts match the value's word.
+/// A section of 1,000 PRs can have 1,000 authors, and a feed 5,000
+/// branches; the popup opens on a key (NEX-159, #845). So the count
+/// keeps its lists in flat buffers, not in one list per value.
+fn text_field<R: Fields>(rows: &[&R], field: &str) -> (Vec<(String, usize)>, ValueNotes) {
+    // Each distinct value once, numbered in the order the rows give them,
+    // each (value, row) pair in the order of the rows, and each row's note
+    // with its value.
+    let mut index: std::collections::HashMap<Cow<'_, str>, usize> = Default::default();
+    let mut rows_of = Vec::new();
+    let mut noted = Vec::new();
     let mut texts = Vec::new();
     for (row, r) in rows.iter().enumerate() {
         r.facet_texts(field, &mut texts);
+        // A group gives its value once per event: a note goes with a
+        // row that has one value only.
+        let note = r
+            .facet_note(field)
+            .filter(|n| !n.is_empty() && texts.iter().all(|t| *t == texts[0]));
         for value in texts.drain(..) {
-            exact.entry(value).or_default().push(row);
+            let next = index.len();
+            let i = *index.entry(value).or_insert(next);
+            rows_of.push((i, row));
+            if let Some(note) = note {
+                noted.push((i, note));
+            }
         }
     }
-    let (values, rows_of): (Vec<_>, Vec<_>) = exact.into_iter().unzip();
-    let distinct: Vec<_> = values
-        .iter()
-        .map(|v| (v.as_ref(), v.to_lowercase()))
-        .collect();
-    let mut counted = vec![usize::MAX; rows.len()];
+    let mut values = vec![""; index.len()];
+    for (value, &i) in &index {
+        values[i] = value.as_ref();
+    }
+    let rows_of = Lists::new(values.len(), &rows_of);
     let held = match field {
         // Unlike other text fields, `pr:` matches the whole number
-        // (`pr_is`).
-        "pr" => (0..distinct.len()).map(|i| vec![i]).collect(),
+        // (`pr_is`): each value holds itself only.
+        "pr" => None,
         // A stored repo is a full name, and `org:` takes the owner whole
         // (NEX-269), as `check:` takes a check's name (NEX-316): the word
         // written keeps only rows with that value.
-        "repo" | "org" | "check" => whole_holders(&distinct),
-        _ => holders(&distinct),
+        "repo" | "org" | "check" => Some(whole_holders(&values)),
+        _ => Some(holders(&values)),
     };
-    let mut out = held
-        .into_iter()
-        .enumerate()
-        .filter(|(i, _)| writable(distinct[*i].0))
-        .map(|(i, held)| {
-            let mut count = 0;
-            for row in held.iter().flat_map(|&j| &rows_of[j]) {
-                if counted[*row] != i {
-                    counted[*row] = i;
-                    count += 1;
+    let mut counted = vec![usize::MAX; rows.len()];
+    let mut out = Vec::new();
+    for (i, value) in values.iter().enumerate() {
+        if !writable(value) {
+            continue;
+        }
+        let held = held.as_ref().map_or(std::slice::from_ref(&i), |h| h.of(i));
+        let mut count = 0;
+        for row in held.iter().flat_map(|&j| rows_of.of(j)) {
+            if counted[*row] != i {
+                counted[*row] = i;
+                count += 1;
+            }
+        }
+        out.push(((*value).to_owned(), count));
+    }
+    // Values are distinct, so no two entries are equal.
+    out.sort_unstable_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let noted = Lists::new(values.len(), &noted);
+    let notes = (0..values.len())
+        .filter(|&i| !noted.of(i).is_empty())
+        .map(|i| {
+            let mut seen: Vec<&str> = Vec::new();
+            for note in noted.of(i) {
+                if !seen.contains(note) {
+                    seen.push(note);
                 }
             }
-            (distinct[i].0.to_owned(), count)
+            (values[i].to_owned(), seen.join(" · "))
         })
-        .collect::<Vec<_>>();
-    order(&mut out);
-    out
+        .collect();
+    (out, notes)
+}
+
+/// Lists of items by key, in one buffer: no allocation per key.
+struct Lists<T> {
+    /// Key `k`'s items are `items[starts[k]..starts[k + 1]]`.
+    starts: Vec<usize>,
+    items: Vec<T>,
+}
+
+impl<T: Copy + Default> Lists<T> {
+    /// From (key, item) pairs; each key's items keep their order.
+    fn new(keys: usize, pairs: &[(usize, T)]) -> Self {
+        let mut starts = vec![0; keys + 1];
+        for (k, _) in pairs {
+            starts[k + 1] += 1;
+        }
+        for k in 0..keys {
+            starts[k + 1] += starts[k];
+        }
+        let mut next = starts.clone();
+        let mut items = vec![T::default(); pairs.len()];
+        for &(k, item) in pairs {
+            items[next[k]] = item;
+            next[k] += 1;
+        }
+        Self { starts, items }
+    }
+
+    fn of(&self, k: usize) -> &[T] {
+        &self.items[self.starts[k]..self.starts[k + 1]]
+    }
 }
 
 /// A facet value the grammar can write as one word.
@@ -1733,118 +1776,169 @@ pub fn writable(v: &str) -> bool {
     !v.is_empty() && !v.contains(['|', '"'])
 }
 
-/// The needle that `field:v` parses to.
-fn needle(v: &str) -> Needle {
-    needles(v).pop().expect("a writable value has one choice")
+/// `v` in lower case; borrowed when it is ASCII with no upper-case
+/// letter, as most logins and branches are.
+fn lower(v: &str) -> Cow<'_, str> {
+    if v.is_ascii() && !v.bytes().any(|b| b.is_ascii_uppercase()) {
+        Cow::Borrowed(v)
+    } else {
+        Cow::Owned(v.to_lowercase())
+    }
 }
 
-/// The most rows first, then by name.
-fn order(v: &mut [(String, usize)]) {
-    v.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+/// The text of the needle that `field:v` parses to, for a writable `v`,
+/// and whether it matches case (`needles`): `v`, or `v` in lower case.
+fn needle_text<'a>(v: &'a str, low: &'a str) -> (&'a str, bool) {
+    if case_matters(v) {
+        (v, true)
+    } else {
+        (low, false)
+    }
 }
 
-/// For each value (as typed, and in lower case), the values whose text
-/// holds its word's needle, itself too: what the filter would match.
-/// Each pair is tried, or, when that is more work, each part of each
-/// value is looked up among the needles: a section of 1,000 PRs can have
-/// 1,000 authors, and the popup opens on a key (NEX-159).
 /// For each value, the values its word matches whole (`repo:`, `org:`;
 /// NEX-269), with the same smart case as `/`.
-fn whole_holders(values: &[(&str, String)]) -> Vec<Vec<usize>> {
-    use std::collections::HashMap;
-    let needles: Vec<Option<Needle>> = values
-        .iter()
-        .map(|(v, _)| writable(v).then(|| needle(v)))
-        .collect();
-    let mut by_text: HashMap<(&str, bool), Vec<usize>> = HashMap::new();
-    for (i, n) in needles.iter().enumerate() {
-        if let Some(n) = n {
-            by_text
-                .entry((n.text.as_str(), n.case_sensitive))
-                .or_default()
-                .push(i);
+fn whole_holders(values: &[&str]) -> Lists<usize> {
+    let low: Vec<_> = values.iter().map(|v| lower(v)).collect();
+    let mut by_text: std::collections::HashMap<(&str, bool), Vec<usize>> = Default::default();
+    for (i, v) in values.iter().enumerate() {
+        if writable(v) {
+            by_text.entry(needle_text(v, &low[i])).or_default().push(i);
         }
     }
-    let mut out = vec![Vec::new(); values.len()];
-    for (j, (w, low)) in values.iter().enumerate() {
-        for key in [(*w, true), (low.as_str(), false)] {
+    let mut pairs = Vec::new();
+    for (j, v) in values.iter().enumerate() {
+        for key in [(*v, true), (low[j].as_ref(), false)] {
             for &i in by_text.get(&key).into_iter().flatten() {
-                out[i].push(j);
+                pairs.push((i, j));
             }
         }
     }
-    out
+    Lists::new(values.len(), &pairs)
 }
 
-fn holders(values: &[(&str, String)]) -> Vec<Vec<usize>> {
-    use std::collections::HashMap;
-    let needles: Vec<Option<Needle>> = values
-        .iter()
-        .map(|(v, _)| writable(v).then(|| needle(v)))
-        .collect();
-    let d = values.len();
-    let parts: usize = values
-        .iter()
-        .map(|(v, _)| {
-            let l = v.chars().count();
-            l * (l + 1)
-        })
-        .sum();
-    if d.saturating_mul(d) <= parts {
-        return needles
-            .iter()
-            .map(|n| match n {
-                None => Vec::new(),
-                Some(n) => (0..d)
-                    .filter(|&j| n.has_lower(values[j].0, &values[j].1))
-                    .collect(),
-            })
-            .collect();
-    }
-    let mut by_text: HashMap<(&str, bool), Vec<usize>> = HashMap::new();
-    let mut lengths: [Vec<usize>; 2] = Default::default();
-    for (i, n) in needles.iter().enumerate() {
-        if let Some(n) = n {
-            lengths[usize::from(n.case_sensitive)].push(n.text.len());
-            by_text
-                .entry((n.text.as_str(), n.case_sensitive))
-                .or_default()
-                .push(i);
+/// For each value, the values whose text holds its word's needle, itself
+/// too: what the filter would match. A needle with an upper-case letter
+/// matches case; others match the lower-case text. The needles are in a
+/// tree of their bytes, one tree for each case rule, and each value's
+/// text walks the tree from each byte: the walk stops where no needle
+/// goes on, so a text costs about its length, not its length squared.
+fn holders(values: &[&str]) -> Lists<usize> {
+    let low: Vec<_> = values.iter().map(|v| lower(v)).collect();
+    // [ignore case, match case]
+    let mut trees = [Tree::default(), Tree::default()];
+    let mut same = vec![NONE; values.len()];
+    for (i, v) in values.iter().enumerate() {
+        if writable(v) {
+            let (text, case_sensitive) = needle_text(v, &low[i]);
+            trees[usize::from(case_sensitive)].add(text.as_bytes(), i, &mut same);
         }
     }
-    for sizes in &mut lengths {
-        sizes.sort_unstable();
-        sizes.dedup();
+    let mut pairs = Vec::new();
+    let mut last = vec![usize::MAX; values.len()];
+    for (j, v) in values.iter().enumerate() {
+        for (text, tree) in [(low[j].as_ref(), &trees[0]), (*v, &trees[1])] {
+            tree.find(text.as_bytes(), |i| {
+                let mut i = i;
+                while i != NONE {
+                    if last[i] != j {
+                        last[i] = j;
+                        pairs.push((i, j));
+                    }
+                    i = same[i];
+                }
+            });
+        }
     }
-    let mut out = vec![Vec::new(); d];
-    for (j, (w, low)) in values.iter().enumerate() {
-        let mut seen: Vec<usize> = Vec::new();
-        // A needle with an upper-case letter matches case; others match
-        // the lower-case text. Try only the byte lengths held by needles:
-        // other parts cannot match. `get` keeps UTF-8 boundaries intact.
-        for (text, case_sensitive) in [(*w, true), (low.as_str(), false)] {
-            let sizes = &lengths[usize::from(case_sensitive)];
-            for (from, _) in text.char_indices() {
-                for &size in sizes {
-                    let to = from + size;
-                    if to > text.len() {
-                        break;
-                    }
-                    if let Some(part) = text.get(from..to)
-                        && let Some(found) = by_text.get(&(part, case_sensitive))
-                    {
-                        for &i in found {
-                            if !seen.contains(&i) {
-                                seen.push(i);
-                                out[i].push(j);
-                            }
-                        }
-                    }
+    Lists::new(values.len(), &pairs)
+}
+
+/// No node, no value.
+const NONE: usize = usize::MAX;
+
+/// A tree of needles by their bytes (a trie). A node's children are a
+/// list through `sibling`; the first byte has a table.
+struct Tree {
+    first: Box<[usize; 256]>,
+    nodes: Vec<Node>,
+}
+
+struct Node {
+    byte: u8,
+    child: usize,
+    sibling: usize,
+    /// The first value whose needle ends here; the next ones follow
+    /// `same`.
+    end: usize,
+}
+
+impl Default for Tree {
+    fn default() -> Self {
+        Self {
+            first: Box::new([NONE; 256]),
+            nodes: Vec::new(),
+        }
+    }
+}
+
+impl Tree {
+    /// The child of `node` (the root for `NONE`) for `byte`.
+    fn child(&self, node: usize, byte: u8) -> usize {
+        if node == NONE {
+            return self.first[usize::from(byte)];
+        }
+        let mut at = self.nodes[node].child;
+        while at != NONE && self.nodes[at].byte != byte {
+            at = self.nodes[at].sibling;
+        }
+        at
+    }
+
+    /// Add value `i`'s needle, which is not empty.
+    fn add(&mut self, needle: &[u8], i: usize, same: &mut [usize]) {
+        let mut node = NONE;
+        for &byte in needle {
+            let mut next = self.child(node, byte);
+            if next == NONE {
+                next = self.nodes.len();
+                let sibling = if node == NONE {
+                    self.first[usize::from(byte)] = next;
+                    NONE
+                } else {
+                    std::mem::replace(&mut self.nodes[node].child, next)
+                };
+                self.nodes.push(Node {
+                    byte,
+                    child: NONE,
+                    sibling,
+                    end: NONE,
+                });
+            }
+            node = next;
+        }
+        same[i] = std::mem::replace(&mut self.nodes[node].end, i);
+    }
+
+    /// Call `found` with the first value of each needle that `text`
+    /// holds, once for each place it starts.
+    fn find(&self, text: &[u8], mut found: impl FnMut(usize)) {
+        if self.nodes.is_empty() {
+            return;
+        }
+        for from in 0..text.len() {
+            let mut node = NONE;
+            for &byte in &text[from..] {
+                node = self.child(node, byte);
+                if node == NONE {
+                    break;
+                }
+                let end = self.nodes[node].end;
+                if end != NONE {
+                    found(end);
                 }
             }
         }
     }
-    out
 }
 
 /// The word a facet writes: `repo:cli/cli`, `label:"good first issue"`.
@@ -1978,6 +2072,9 @@ pub fn complete<R: Fields + ?Sized>(line: &str, values: &crate::complete::Values
         paths_of: None,
     }
 }
+
+#[cfg(test)]
+mod reference;
 
 #[cfg(test)]
 mod tests {
@@ -2783,6 +2880,106 @@ mod tests {
         assert_eq!(offered(&f, "author-kind"), ["bot", "user"]);
         assert!(!offered(&f, "is").contains(&"bot".to_owned()));
         assert!(Filter::parse("is:bot").is_ok(), "the grammar keeps it");
+    }
+
+    /// #845: the facet count gives the same values, counts, order and
+    /// notes as the count before it (`reference`), on many generated rows
+    /// of each kind: few and many distinct values, values inside other
+    /// values, mixed case, letters that change length in lower case, and
+    /// values the grammar cannot write.
+    #[test]
+    fn facets_count_as_the_reference_does() {
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut next = move |n: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % n as u64) as usize
+        };
+        const PARTS: &[&str] = &[
+            "a", "ab", "fix", "Fix", "FIX", "x", "-", "/", "1", "12", "ü", "Ü", "İ", "ǅ", "ß", "é",
+            " ", "|", "\"", "feature-", "main", "Main", "bot[bot]",
+        ];
+        let word = |next: &mut dyn FnMut(usize) -> usize, kinds: usize| -> String {
+            let len = next(4);
+            (0..len)
+                .map(|_| PARTS[next(PARTS.len())])
+                .collect::<String>()
+                + &next(kinds).to_string()
+        };
+        for round in 0..60 {
+            // Few distinct values (each pair tried, in the old count) and
+            // many (each part looked up).
+            let rows_n = [1, 3, 20, 200, 1500][round % 5];
+            let kinds = [2, 10, 50, 5000][round % 4];
+            let prs: Vec<PrSummary> = (0..rows_n)
+                .map(|i| {
+                    let repo = ["org/api", "Org/api", "org/api-v2", "o/ü", "x/Y"][next(5)];
+                    let author = word(&mut next, kinds);
+                    let labels: Vec<String> =
+                        (0..next(4)).map(|_| word(&mut next, kinds)).collect();
+                    let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+                    let mut p = pr(repo, i as u64, "t", &author, &labels);
+                    if next(9) == 0 {
+                        p.author_login = None;
+                    }
+                    p
+                })
+                .collect();
+            assert_eq!(
+                Facets::for_rows(&prs, NOW),
+                reference::for_rows(&prs, NOW),
+                "PRs, round {round}"
+            );
+            let mut feed: Vec<FeedRow> = (0..rows_n)
+                .map(|i| {
+                    let git_ref = format!("refs/heads/{}", word(&mut next, kinds));
+                    let actor = (next(5) > 0).then(|| word(&mut next, kinds));
+                    let repo = ["org/api", "Org/web", "other/web"][next(3)];
+                    let mut e = event(i as u64, repo, "push", &git_ref, actor.as_deref());
+                    e.pr = (next(4) > 0).then(|| next(kinds.min(300)) as u64);
+                    e.pr_title = match next(4) {
+                        0 => None,
+                        1 => Some(String::new()),
+                        n => Some(format!("title {}", n + next(3))),
+                    };
+                    e
+                })
+                .collect();
+            feed.sort_by_key(|e| e.pr);
+            assert_eq!(
+                Facets::for_rows(&feed, NOW),
+                reference::for_rows(&feed, NOW),
+                "feed, round {round}"
+            );
+            let groups = crate::events::by_pr::group(&feed, 0..feed.len());
+            let views: Vec<_> = groups
+                .iter()
+                .map(|group| InGroup { group, rows: &feed })
+                .collect();
+            assert_eq!(
+                Facets::for_rows(&views, NOW),
+                reference::for_rows(&views, NOW),
+                "groups, round {round}"
+            );
+            let landed: Vec<LandedRow> = (0..rows_n)
+                .map(|i| {
+                    let link = match next(3) {
+                        0 => PrLink::Unknown,
+                        _ => PrLink::Pr(next(kinds.min(300)) as u64),
+                    };
+                    let mut l = landed(i as u64, "org/api", link, LandedCi::Unknown);
+                    l.checks = (0..next(3)).map(|_| word(&mut next, kinds)).collect();
+                    l.actor_login = Some(word(&mut next, kinds));
+                    l
+                })
+                .collect();
+            assert_eq!(
+                Facets::for_rows(&landed, NOW),
+                reference::for_rows(&landed, NOW),
+                "landed, round {round}"
+            );
+        }
     }
 
     /// NEX-159: many values take the other way of counting (each part of

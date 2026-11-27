@@ -558,6 +558,14 @@ actionable.
   borrows (`BoardItem<'a>`) keeps `Query<…<'static>>` and `cast`s it.
   `:search` qualifiers are SQL with three-valued logic: an unknown value
   is `NULL`, so `NOT` keeps it out too.
+- `Facets::for_rows` (the `f` picker's counts) runs on a key over up
+  to 5,000 rows with 5,000 distinct branches (#845). Each text field
+  numbers its values once, keeps rows and holders in flat lists
+  (`Lists`), not one list per value, and finds the values that hold a
+  needle with a byte tree of the needles (`holders`).
+  `filter/reference.rs` keeps the count from before #845 for tests
+  only: `facets_count_as_the_reference_does` compares the two on
+  generated rows. A change of what a count means changes both.
 - A claim renewed while a long sync runs goes back to its first end when
   the sync ends (`sync_claim_first`): else the schedule moves with the
   last renewal and the section syncs less often (NEX-149 review).
