@@ -5,6 +5,8 @@ Status: Accepted 2026-09-24. One binary by the founder (NEX-16); dependencies
 after vetting (`docs/research/engineering/13-dependency-vetting.md`).
 Amended 2026-10-26: versions name the major only, see the note at the end.
 Amended 2026-11-08 (#419): the test server is httpmock, not wiremock (ADR 0032).
+Amended 2026-11-27 (#811): rusqlite 0.43, which bundles SQLite 3.54.1; see the
+note at the end.
 
 ## Context
 The skeleton has two binaries (`ngt`, `ngt-cli`). The brief wants one command
@@ -59,7 +61,7 @@ crossterm = { version = "0.29.0", features = ["event-stream"] }
 tokio = { version = "1.53", features = ["rt", "rt-multi-thread", "macros", "sync", "time", "signal"] }
 
 # Storage (ADR 0002, 0010)
-rusqlite = { version = "0.40.2", features = ["bundled"] }
+rusqlite = { version = "0.43", features = ["bundled"] }  # 0.43.0 vetted 2026-11-27 (#811); bundles SQLite 3.54.1
 
 # GitHub client (ADR 0008)
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "http2", "gzip", "json", "system-proxy"] }
@@ -120,3 +122,16 @@ A patch floor stays only with a comment that says why: an advisory (rustls
 ≥ 0.23.46, tracing-subscriber ≥ 0.3.20) or an API that a point release added.
 The versions in the approved lists of the ADRs are the versions that were
 vetted. Copy their features; write the version in the form above.
+
+## Amended 2026-11-27 (#811): rusqlite 0.43
+The approved list said rusqlite 0.40.2 (SQLite 3.53.2). Dependabot moved the
+workspace to 0.41 (#405) and 0.42 (#628) and did not change this ADR. The
+list now names 0.43, the version vetted in #811. rusqlite 0.43.0 keeps
+libsqlite3-sys 0.40.0, so the bundled SQLite is 3.54.1, as with 0.42. The
+features do not change (`bundled`). Its one change that ngt can see:
+`prepare`, `prepare_cached`, `execute` and `query_row` refuse SQL that is
+empty or only a comment (`Error::Empty`); 0.42 prepared it as a statement
+that does nothing. ngt never sends such SQL, and `execute_batch` still
+skips it. When a bump changes the bundled SQLite, check the SQLite release
+log for planner, JSON, FTS5 and WAL changes, and run the plan tests and
+`an_old_busy_cache_reads_fast` before and after.

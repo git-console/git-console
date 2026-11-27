@@ -1560,6 +1560,10 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- rusqlite, the SQLite library, is now 0.43 (#811). The bundled SQLite
+  stays 3.54.1, and the cache, its reads and their speed do not change.
+  The update fixes three use-after-free bugs in parts of rusqlite that
+  ngt does not build (sessions, column metadata, virtual tables).
 - Update jiff, the time library, to 1.0.1 (#810). Local times, days and
   dates show as before: a comparison of 112 million times in 22 time
   zones found no difference. On Windows the bundled time-zone rules
