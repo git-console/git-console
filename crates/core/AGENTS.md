@@ -706,6 +706,10 @@ actionable.
   `clean` alone would refuse 👩‍💻: it makes the joiner a space. `clean`
   itself still keeps VS1–16 in host text (NEX-240).
 
+- `R`'s proposal (#676, `read::path_history`) joins the PR's files to
+  `merged_pr_files` by exact path. With plain JOINs SQLite walked every
+  merged PR of the window by `merged_prs_time` first; `CROSS JOIN` keeps
+  the path index first. `the_read_uses_the_path_index` checks the plan.
 - `:xray path` (NEX-234): merged PRs are read in merge-time slices. GitHub search caps a query at 1,000 results, so large windows are split and each complete slice is stored. A path view uses `view_key` and opens as a top-level view; `T` and co-change Enter push it so Back returns to its source.
 
 - Line to PR (NEX-234 part 2, `xray::line`): `step` reads one part per

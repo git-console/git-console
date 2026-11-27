@@ -246,6 +246,8 @@ pub fn to_context(host: &Host, stacks: bool, data: ContextData) -> Result<WriteC
         line: None,
         candidates,
         candidates_more,
+        // Core reads it from the cache (#676).
+        path_reviewers: None,
     })
 }
 

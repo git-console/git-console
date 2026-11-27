@@ -225,7 +225,7 @@ each one.
 | `r` | overlap | sync every section, the one on screen first, each once; a failure ends the round (founder, 2026-11-02, NEX-278) |
 | `r` | path | reads the path's facts and new merged PRs from GitHub |
 | `r` | doctor | run again |
-| `R` | PR | request a review |
+| `R` | PR | request a review: a list of the PR's past reviewers, marked; then the people who reviewed its files in merged PRs the cache holds (`reviewed 3 of its files`: of its first 100 files, by exact path; most files first, then the latest review, then the login, never by speed; #676); then the others the repo can assign. Its first row says the window of merged PRs it read and how many it left out because they cannot be asked. With no stored merged PRs (the path x-ray stores them) or no stored files for the PR's head, it says who reviewed them is not known. It reads only the cache for this |
 | `R` | checks | re-run failed jobs |
 | `s` | list | sort |
 | `s` | PR | resolve or unresolve the chosen thread |

@@ -4430,13 +4430,27 @@ impl<P: Provider + Send + Sync> Session<P> {
             } else {
                 None
             };
-            let result = provider
-                .write_context(&target.node_id, None)
-                .await
-                .map(|mut ctx| {
-                    ctx.line = pr.as_deref().map(review::MergeLine::of);
-                    ctx
-                });
+            // `R` proposes who reviewed the PR's files before (#676):
+            // from the cache only, read while the host answers.
+            let history = async {
+                if kind == WriteKind::RequestReview {
+                    Some(cache.path_history(target.pr.clone()).await)
+                } else {
+                    None
+                }
+            };
+            let (result, history) =
+                tokio::join!(provider.write_context(&target.node_id, None), history);
+            let result = result.map(|mut ctx| {
+                ctx.line = pr.as_deref().map(review::MergeLine::of);
+                if let Some(read) = history {
+                    if let Err(e) = &read {
+                        logged("cannot read who reviewed the PR's files", e);
+                    }
+                    review::propose(&mut ctx, read, cache.login());
+                }
+                ctx
+            });
             Done::Prepared(target, kind, path, result, pr)
         })))
     }

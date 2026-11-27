@@ -31432,6 +31432,65 @@ mod merge_writes {
         assert_eq!(w.kind, WriteKind::RequestReview);
         assert_eq!(w.reviewer.map(|r| r.id).as_deref(), Some("U_mona"));
     }
+
+    /// #676: `R` proposes who reviewed the PR's files in stored merged
+    /// PRs, with the count, after the PR's own past reviewers and before
+    /// the others; it says the window and who it left out. With no
+    /// stored history it says that is not known, never "nobody".
+    #[test]
+    fn r_proposes_who_reviewed_its_files() {
+        use ngt_core::review::{PathHistory, PathReviewer, propose};
+        let r = |login: &str| Reviewer {
+            login: login.into(),
+            id: format!("U_{login}"),
+        };
+        let p = |login: &str, files: u64| PathReviewer {
+            login: login.into(),
+            files,
+            last_at_ms: Some(1_790_000_000_000),
+        };
+        let open = |history: PathHistory| {
+            let mut h = loaded();
+            h.press(KeyCode::Char('R'));
+            let mut ctx = WriteContext {
+                candidates: vec![r("amy"), r("mona"), r("octo")],
+                ..context(vec![r("lena")])
+            };
+            propose(&mut ctx, Ok(history), "me");
+            prepared(&mut h, ctx);
+            h
+        };
+        let mut h = open(PathHistory::Read {
+            // 2026-09-15 UTC.
+            from_ms: 1_789_430_400_000,
+            files: 100,
+            files_total: 140,
+            author: None,
+            people: vec![p("octo", 3), p("lena", 2), p("gone", 1)],
+        });
+        let screen = h.screen(80, 24);
+        let at = |s: &str| screen.find(s).unwrap_or_else(|| panic!("{s}: {screen}"));
+        assert!(at("lena (reviewed, and 2 of its files)") < at("octo (reviewed 3 of its files)"));
+        assert!(at("octo (reviewed 3 of its files)") < at(" amy"));
+        assert!(screen.contains("since 15 Sep 2026"), "{screen}");
+        assert!(
+            screen.contains("1 more who cannot be asked here"),
+            "{screen}"
+        );
+        insta::assert_snapshot!("pick_path_reviewers_80x24", screen);
+        insta::assert_snapshot!("pick_path_reviewers_200x50", h.screen(200, 50));
+        h.press(KeyCode::Down);
+        h.press(KeyCode::Enter);
+        h.screen(80, 24);
+        h.press(KeyCode::Char('y'));
+        let w = sent(&mut h).pop().expect("sent");
+        assert_eq!(w.reviewer.map(|r| r.id).as_deref(), Some("U_octo"));
+
+        let screen = open(PathHistory::NoHistory).screen(80, 24);
+        assert!(screen.contains("not known"), "{screen}");
+        assert!(!screen.contains("nobody"), "{screen}");
+        insta::assert_snapshot!("pick_path_reviewers_not_known_80x24", screen);
+    }
 }
 
 /// NEX-159: `/` in the feeds, with each feed's own fields. The row at the

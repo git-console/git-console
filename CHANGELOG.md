@@ -7,6 +7,15 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `R` in the PR view proposes people who reviewed the PR's files before
+  (#676): after the PR's past reviewers, the people who reviewed merged
+  PRs that touched its files, each with a count (`reviewed 3 of its
+  files`). The list comes from the merged PRs the cache holds (the path
+  x-ray stores them), so `R` opens as fast as before. It counts people,
+  not bots, never the PR's author nor you; it orders by files, then the
+  latest review, then the login, never by speed. It says the window it
+  read and how many it left out because the repo cannot assign them.
+  With no stored merged PRs it says who reviewed the files is not known.
 - Landed filters by `is:unreviewed` (#676): no person reviewed the
   change. Its PR's reviews are each a bot's or the PR author's own, or
   it has no PR (a direct push or a force push). It is a filter only, and

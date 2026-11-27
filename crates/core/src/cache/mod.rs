@@ -1487,6 +1487,14 @@ impl Cache {
             .await
     }
 
+    /// Who reviewed merged PRs that touched the PR's files, from stored
+    /// history (#676). No host read.
+    pub async fn path_history(&self, id: PrId) -> Result<crate::review::PathHistory> {
+        let host = self.account.host.clone();
+        self.read(move |conn| read::path_history(conn, &host, &id))
+            .await
+    }
+
     /// Store the viewer's Viewed marks on a PR's files, replacing the old
     /// set (NEX-156). `started_ms` orders the writes.
     pub async fn record_pr_viewed(

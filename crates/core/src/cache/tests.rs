@@ -30650,3 +30650,336 @@ mod triage {
         assert_eq!(prs, 1, "the rows stay");
     }
 }
+
+/// `R` proposes who reviewed the PR's files before (#676): from the
+/// stored merged PRs only.
+mod path_reviewers {
+    use super::*;
+    use crate::review::{PathHistory, PathReviewer};
+    use crate::xray::path::{MergedPr, Review, Slice};
+    use ngt_proto::AuthorKind::{Bot, User};
+
+    const T: i64 = 1_800_000_000_000;
+    const D: i64 = 86_400_000;
+
+    fn review(login: Option<&str>, kind: ngt_proto::AuthorKind, at: i64) -> Review {
+        Review {
+            login: login.map(Into::into),
+            kind,
+            state: "APPROVED".into(),
+            at_ms: Some(at),
+        }
+    }
+
+    fn merged(
+        number: u64,
+        author: &str,
+        files: &[&str],
+        total: u64,
+        reviews: Vec<Review>,
+    ) -> MergedPr {
+        MergedPr {
+            number,
+            title: "t".into(),
+            author: Some(author.into()),
+            author_kind: User,
+            merged_at_ms: T - D,
+            merge_oid: None,
+            files: files.iter().map(|f| (*f).into()).collect(),
+            files_total: total,
+            reviews_total: reviews.len() as u64,
+            reviews,
+        }
+    }
+
+    /// Repo 1 with PR #10 open at `HEAD_A`, its files stored when `files`.
+    async fn with_pr(name: &str, files: Option<&[&str]>) -> (Dir, Cache) {
+        let dir = Dir::new(name);
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        cache
+            .record_section_fetch(fetch(
+                "s",
+                100,
+                true,
+                vec![on_base(1, 10, HEAD_A, "main", 10)],
+            ))
+            .await
+            .unwrap();
+        if let Some(files) = files {
+            let list = file_list(HEAD_A, "main", files, files.len() as u64, 200);
+            assert_eq!(
+                cache
+                    .record_pr_files(vec![("PR_1_10".into(), list)])
+                    .await
+                    .unwrap(),
+                1
+            );
+        }
+        (dir, cache)
+    }
+
+    fn slice(prs: Vec<MergedPr>) -> Slice {
+        Slice {
+            branch: "main".into(),
+            from_ms: T - 30 * D,
+            to_ms: T,
+            prs,
+            fetched_at_ms: T,
+        }
+    }
+
+    fn people(h: PathHistory) -> Vec<PathReviewer> {
+        match h {
+            PathHistory::Read { people, .. } => people,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn who(login: &str, files: u64, at: i64) -> PathReviewer {
+        PathReviewer {
+            login: login.into(),
+            files,
+            last_at_ms: Some(at),
+        }
+    }
+
+    /// People count by the PR's files their reviews covered: not bots,
+    /// not a merged PR's author on their own PR, not a review with no
+    /// account, not a PR that did not touch the files, not a PR merged
+    /// before the stored window. A cut list counts for what it lists.
+    /// The order is files, then the latest review, then the login.
+    #[tokio::test]
+    async fn people_count_by_the_files_they_reviewed() {
+        let (_dir, cache) = with_pr("path-reviewers-count", Some(&["a.rs", "b.rs", "c.rs"])).await;
+        let mut old = merged(
+            49,
+            "lena",
+            &["a.rs"],
+            1,
+            vec![review(Some("dora"), User, T - 40 * D)],
+        );
+        old.merged_at_ms = T - 40 * D;
+        let prs = vec![
+            merged(
+                50,
+                "lena",
+                &["a.rs", "b.rs", "z.rs"],
+                3,
+                vec![
+                    review(Some("Ana"), User, T - 9 * D),
+                    review(Some("dependabot"), Bot, T - 8 * D),
+                    review(Some("lena"), User, T - 7 * D),
+                    review(None, User, T - 7 * D),
+                ],
+            ),
+            // A cut list: what it lists counts; what it leaves out is
+            // not known.
+            merged(
+                51,
+                "sam",
+                &["a.rs"],
+                40,
+                vec![
+                    review(Some("ana"), User, T - 20 * D),
+                    review(Some("ben"), User, T - 3 * D),
+                ],
+            ),
+            merged(
+                52,
+                "sam",
+                &["c.rs"],
+                1,
+                vec![review(Some("zed"), User, T - 3 * D)],
+            ),
+            merged(
+                53,
+                "sam",
+                &["b.rs"],
+                1,
+                vec![review(Some("cal"), User, T - 5 * D)],
+            ),
+            merged(
+                54,
+                "sam",
+                &["other.rs"],
+                1,
+                vec![review(Some("eve"), User, T)],
+            ),
+            old,
+        ];
+        // The old PR is stored, but before the window that is.
+        assert!(
+            cache
+                .record_merged_slice(
+                    1,
+                    Slice {
+                        from_ms: T - 50 * D,
+                        to_ms: T - 30 * D,
+                        ..slice(vec![])
+                    }
+                )
+                .await
+                .unwrap()
+        );
+        assert!(cache.record_merged_slice(1, slice(prs)).await.unwrap());
+        // The window is from T - 50 days now: move it to 30 days.
+        cache
+            .call(|conn| {
+                conn.execute("UPDATE merged_windows SET from_ms = ?1", [T - 30 * D])
+                    .map_err(|e| crate::Error::cache("move the window", e))
+            })
+            .await
+            .unwrap();
+        let read = cache.path_history(id(1, 10)).await.unwrap();
+        let PathHistory::Read {
+            from_ms,
+            files,
+            files_total,
+            ref author,
+            ..
+        } = read
+        else {
+            panic!("{read:?}");
+        };
+        assert_eq!((from_ms, files, files_total), (T - 30 * D, 3, 3));
+        assert_eq!(author.as_deref(), Some("octocat"));
+        assert_eq!(
+            people(read),
+            vec![
+                who("Ana", 2, T - 9 * D),
+                who("ben", 1, T - 3 * D),
+                who("zed", 1, T - 3 * D),
+                who("cal", 1, T - 5 * D),
+            ]
+        );
+    }
+
+    /// No stored merged PRs, or no stored files of the PR's head: not
+    /// known, never "nobody".
+    #[tokio::test]
+    async fn no_history_or_no_files_is_not_known() {
+        let (_dir, cache) = with_pr("path-reviewers-none", None).await;
+        assert_eq!(
+            cache.path_history(id(1, 10)).await.unwrap(),
+            PathHistory::NoHistory
+        );
+        assert!(cache.record_merged_slice(1, slice(vec![])).await.unwrap());
+        assert_eq!(
+            cache.path_history(id(1, 10)).await.unwrap(),
+            PathHistory::NoFiles
+        );
+        // A list for another head is not the PR's files now.
+        let list = file_list(&"b".repeat(40), "main", &["a.rs"], 1, 200);
+        cache
+            .record_pr_files(vec![("PR_1_10".into(), list)])
+            .await
+            .unwrap();
+        assert_eq!(
+            cache.path_history(id(1, 10)).await.unwrap(),
+            PathHistory::NoFiles
+        );
+    }
+
+    /// The read finds each file's merged PRs by the index on (repo, path),
+    /// on a busy history with its statistics.
+    #[tokio::test]
+    async fn the_read_uses_the_path_index() {
+        let (_dir, cache) = with_pr("path-reviewers-plan", Some(&["a.rs"])).await;
+        assert!(cache.record_merged_slice(1, slice(vec![])).await.unwrap());
+        busy(&cache, 2_000).await;
+        let plan = cache
+            .read(|conn| {
+                let mut stmt = conn
+                    .prepare(&format!("EXPLAIN QUERY PLAN {}", read::PATH_REVIEWERS_SQL))
+                    .unwrap();
+                Ok(stmt
+                    .query_map(
+                        rusqlite::params![1, "main", r#"["src/f1.rs"]"#, 0, 10],
+                        |r| r.get::<_, String>(3),
+                    )
+                    .unwrap()
+                    .map(Result::unwrap)
+                    .collect::<Vec<_>>())
+            })
+            .await
+            .unwrap();
+        assert!(
+            plan.iter().any(|l| l
+                == "SEARCH f USING COVERING INDEX merged_pr_files_path (repo_db_id=? AND path=?)"),
+            "{plan:?}"
+        );
+        assert!(
+            plan.iter()
+                .any(|l| l == "SEARCH m USING PRIMARY KEY (repo_db_id=? AND number=?)"
+                    || l == "SEARCH m USING INDEX sqlite_autoindex_merged_prs_1 (repo_db_id=? AND number=?)"),
+            "{plan:?}"
+        );
+    }
+
+    /// `prs` merged PRs of 20 files each, three people's reviews on
+    /// each; file `src/f{i}.rs` for i under 1,000. Then ANALYZE.
+    async fn busy(cache: &Cache, prs: u32) {
+        cache
+            .call(move |conn| {
+                conn.execute_batch(&format!(
+                    "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {prs})
+                     INSERT INTO merged_prs (repo_db_id, number, branch, title, author_login,
+                       author_kind, merged_at_ms, listed, total, reviews_json, reviews_total,
+                       fetched_at_ms)
+                     SELECT 1, 1000 + i, 'main', 't', 'a' || (i % 50), 'user', {T} - i * 1000,
+                       20, 20,
+                       json_array(
+                         json_object('login', 'r' || (i % 40), 'kind', 'user',
+                                     'state', 'APPROVED', 'at_ms', {T} - i),
+                         json_object('login', 'r' || ((i + 7) % 40), 'kind', 'user',
+                                     'state', 'COMMENTED', 'at_ms', {T} - i),
+                         json_object('login', 'bot' || (i % 3), 'kind', 'bot',
+                                     'state', 'COMMENTED', 'at_ms', {T} - i)),
+                       3, {T}
+                     FROM n;
+                     WITH RECURSIVE k(j) AS (SELECT 0 UNION ALL SELECT j + 1 FROM k WHERE j < 19)
+                     INSERT INTO merged_pr_files (repo_db_id, number, path)
+                     SELECT 1, m.number, 'src/f' || ((m.number * 20 + k.j) % 1000) || '.rs'
+                     FROM merged_prs m, k WHERE m.number >= 1000;
+                     ANALYZE;"
+                ))
+                .map_err(|e| crate::Error::cache("busy history", e))
+            })
+            .await
+            .unwrap();
+    }
+
+    /// The read on a large stored history: 5,000 merged PRs of 20 files,
+    /// and a PR of 100 files that each of them touched about 100 times.
+    /// A wall-clock check: run it alone, in release.
+    #[tokio::test]
+    #[ignore = "wall clock; run alone"]
+    async fn the_read_is_fast_on_a_large_history() {
+        let files: Vec<String> = (0..100).map(|i| format!("src/f{}.rs", i * 10)).collect();
+        let refs: Vec<&str> = files.iter().map(String::as_str).collect();
+        let (_dir, cache) = with_pr("path-reviewers-large", Some(&refs)).await;
+        assert!(cache.record_merged_slice(1, slice(vec![])).await.unwrap());
+        cache
+            .call(|conn| {
+                conn.execute("UPDATE merged_windows SET from_ms = 0", [])
+                    .map_err(|e| crate::Error::cache("move the window", e))
+            })
+            .await
+            .unwrap();
+        busy(&cache, 5_000).await;
+        let mut times = Vec::new();
+        let mut found = 0;
+        for _ in 0..20 {
+            let started = Instant::now();
+            found = people(cache.path_history(id(1, 10)).await.unwrap()).len();
+            times.push(started.elapsed());
+        }
+        times.sort();
+        println!(
+            "path reviewers: {found} people; median {:?}, max {:?}",
+            times[10], times[19]
+        );
+        assert_eq!(found, 40);
+        assert!(times[10].as_millis() < 100, "{times:?}");
+    }
+}

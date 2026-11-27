@@ -10711,6 +10711,127 @@ fn merged_on_path(
     Ok((on, cut))
 }
 
+/// Who reviewed merged PRs that touched the PR's files (#676), from the
+/// stored path x-ray history, in one read. The files are the PR's first
+/// `PATH_FILES`, from its diff or its file list, only as stored for its
+/// head. A file matches by its exact path. A merged PR whose list is cut
+/// counts only for the files it lists: what it leaves out is not known.
+/// People only: a bot's review and a review by the merged PR's author do
+/// not count.
+pub(super) fn path_history(
+    conn: &Connection,
+    host: &Host,
+    id: &PrId,
+) -> Result<crate::review::PathHistory> {
+    use crate::review::{PATH_FILES, PathHistory, PathReviewer, path_order};
+    if &id.host != host {
+        return Ok(PathHistory::NoFiles);
+    }
+    let repo = to_i64(id.repo_db_id, "repo ID")?;
+    let number = to_i64(id.number, "PR number")?;
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| Error::cache("begin read", e))?;
+    let window = tx
+        .query_row(
+            "SELECT branch, from_ms FROM merged_windows WHERE repo_db_id = ?1",
+            [repo],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
+        )
+        .optional()
+        .map_err(|e| Error::cache("read the merged window", e))?;
+    let Some((branch, from_ms)) = window else {
+        return Ok(PathHistory::NoHistory);
+    };
+    let pr = tx
+        .query_row(
+            "SELECT p.pk, p.author_login,
+               (SELECT d.files_total FROM pr_diffs d
+                WHERE d.pr_pk = p.pk AND d.head_oid = p.head_sha),
+               (SELECT l.total FROM pr_file_lists l
+                WHERE l.pr_pk = p.pk AND l.head_oid = p.head_sha AND l.base_ref = p.base_ref)
+             FROM pull_requests p WHERE p.repo_db_id = ?1 AND p.number = ?2",
+            params![repo, number],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, Option<i64>>(2)?,
+                    r.get::<_, Option<i64>>(3)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(|e| Error::cache("read the PR", e))?;
+    let Some((pk, author, diff_total, list_total)) = pr else {
+        return Ok(PathHistory::NoFiles);
+    };
+    let limit = i64::try_from(PATH_FILES).unwrap_or(i64::MAX);
+    let (sql, total) = match (diff_total, list_total) {
+        (Some(t), _) => (
+            "SELECT path FROM pr_diff_files WHERE pr_pk = ?1 ORDER BY position LIMIT ?2",
+            t,
+        ),
+        (None, Some(t)) => (
+            "SELECT path FROM pr_file_list_files WHERE pr_pk = ?1 ORDER BY path LIMIT ?2",
+            t,
+        ),
+        (None, None) => return Ok(PathHistory::NoFiles),
+    };
+    let paths: Vec<String> = tx
+        .prepare_cached(sql)
+        .and_then(|mut s| {
+            s.query_map(params![pk, limit], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()
+        })
+        .map_err(|e| Error::cache("read the PR's files", e))?;
+    let json = serde_json::to_string(&paths).map_err(|e| Error::Internal(e.to_string()))?;
+    let mut stmt = tx
+        .prepare_cached(PATH_REVIEWERS_SQL)
+        .map_err(|e| Error::cache("prepare path reviewers", e))?;
+    let mut people: Vec<PathReviewer> = stmt
+        .query_map(params![repo, branch, json, from_ms, number], |r| {
+            Ok(PathReviewer {
+                login: r.get(0)?,
+                files: u64::try_from(r.get::<_, i64>(1)?).unwrap_or(0),
+                last_at_ms: r.get(2)?,
+            })
+        })
+        .and_then(|rows| rows.collect::<rusqlite::Result<_>>())
+        .map_err(|e| Error::cache("read path reviewers", e))?;
+    drop(stmt);
+    tx.commit().map_err(|e| Error::cache("end read", e))?;
+    path_order(&mut people);
+    Ok(PathHistory::Read {
+        from_ms,
+        files: paths.len() as u64,
+        files_total: u64::try_from(total).unwrap_or(0),
+        author,
+        people,
+    })
+}
+
+/// Each person who reviewed a merged PR that lists one of the files in
+/// `?3` (a JSON list): the files, the latest review. `?1` repo, `?2` the
+/// window's branch, `?4` its start, `?5` the PR itself. The index on
+/// (repo, path) finds the merged PRs of each file. `CROSS JOIN` keeps
+/// that order: else SQLite can walk every merged PR of the window first.
+pub(super) const PATH_REVIEWERS_SQL: &str = "
+WITH asked(path) AS (SELECT DISTINCT value FROM json_each(?3)),
+rev(path, login, at_ms) AS (
+  SELECT f.path, json_extract(j.value, '$.login'), json_extract(j.value, '$.at_ms')
+  FROM asked a
+  CROSS JOIN merged_pr_files f ON f.repo_db_id = ?1 AND f.path = a.path
+  CROSS JOIN merged_prs m ON m.repo_db_id = f.repo_db_id AND m.number = f.number
+  CROSS JOIN json_each(m.reviews_json) j
+  WHERE m.branch = ?2 AND m.merged_at_ms >= ?4 AND m.number <> ?5
+    AND json_extract(j.value, '$.kind') = 'user'
+    AND json_extract(j.value, '$.login') IS NOT NULL
+    AND (m.author_login IS NULL
+         OR lower(m.author_login) <> lower(json_extract(j.value, '$.login'))))
+SELECT min(login), count(DISTINCT path), max(at_ms)
+FROM rev GROUP BY lower(login)";
+
 /// A PR's base drift as stored (NEX-387), for an open PR with a head and
 /// base: `None` for any other PR. Facts read for another head or base
 /// are not shown: the merge base may have moved with them.

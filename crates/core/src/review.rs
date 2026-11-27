@@ -626,10 +626,15 @@ pub struct WriteContext {
     pub line: Option<MergeLine>,
     /// Other people who can be asked for a review: users the repo can
     /// assign, except the viewer, the author and `reviewers` (NEX-167).
+    /// `propose` puts the people of `path_reviewers` first, in its order;
+    /// the others keep the host's order.
     pub candidates: Vec<Reviewer>,
     /// Users the repo can assign that ngt did not read: the host cut the
     /// list (100 a page). 0 when it read them all.
     pub candidates_more: u64,
+    /// Who reviewed merged PRs that touched the PR's files, from stored
+    /// history (#676). `None`: not read (only `R` reads it).
+    pub path_reviewers: Option<PathReviewers>,
 }
 
 impl WriteContext {
@@ -637,6 +642,139 @@ impl WriteContext {
     pub fn askable(&self) -> impl Iterator<Item = &Reviewer> {
         self.reviewers.iter().chain(&self.candidates)
     }
+
+    /// How many of the PR's files `r` reviewed in stored merged PRs, when
+    /// `path_reviewers` proposes them.
+    pub fn path_files(&self, r: &Reviewer) -> Option<u64> {
+        match &self.path_reviewers {
+            Some(PathReviewers::Known { people, .. }) => people
+                .iter()
+                .find(|p| p.login.eq_ignore_ascii_case(&r.login))
+                .map(|p| p.files),
+            _ => None,
+        }
+    }
+}
+
+/// What the cache holds on who reviewed a PR's files before (#676): the
+/// reviews of merged PRs that touched them, as the path x-ray stored them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PathHistory {
+    /// No merged PRs of the repo are stored: who reviewed the files is
+    /// not known.
+    NoHistory,
+    /// The PR's files are not stored for its head: not known.
+    NoFiles,
+    Read {
+        /// The stored window starts here: only PRs merged since count.
+        from_ms: i64,
+        /// The PR's files asked about (its first `PATH_FILES`).
+        files: u64,
+        /// The PR's files as the host counts them.
+        files_total: u64,
+        /// The PR's author, as stored.
+        author: Option<String>,
+        /// Each person, in `propose`'s order.
+        people: Vec<PathReviewer>,
+    },
+}
+
+/// The PR's files a proposal asks about at most: one bounded read.
+pub const PATH_FILES: usize = 100;
+
+/// One person who reviewed merged PRs that touched the PR's files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PathReviewer {
+    pub login: String,
+    /// The PR's files that such a merged PR listed. A count, not a score.
+    pub files: u64,
+    /// Their latest review of such a PR; `None`: no time stored.
+    pub last_at_ms: Option<i64>,
+}
+
+/// The proposal the `R` picker shows (#676).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PathReviewers {
+    NoHistory,
+    NoFiles,
+    /// The stored history could not be read: why.
+    Unreadable(String),
+    Known {
+        from_ms: i64,
+        files: u64,
+        files_total: u64,
+        /// The askable people who reviewed its files, past reviewers of
+        /// the PR too: most files first, then the latest review, then
+        /// the login. Never by how fast they reviewed.
+        people: Vec<PathReviewer>,
+        /// People who reviewed its files but cannot be asked: the repo
+        /// cannot assign them, or ngt did not read them.
+        left_out: u64,
+    },
+}
+
+/// The order of a proposal: most of the PR's files first, then the latest
+/// review, then the login. Speed never counts.
+pub fn path_order(people: &mut [PathReviewer]) {
+    people.sort_by(|a, b| {
+        b.files
+            .cmp(&a.files)
+            .then_with(|| b.last_at_ms.cmp(&a.last_at_ms))
+            .then_with(|| {
+                a.login
+                    .to_ascii_lowercase()
+                    .cmp(&b.login.to_ascii_lowercase())
+            })
+    });
+}
+
+/// Put the stored history into `ctx` (#676): the askable people who
+/// reviewed the PR's files, first among the candidates. The viewer and
+/// the PR's author are never proposed nor counted as left out. Past
+/// reviewers of the PR stay first.
+pub fn propose(ctx: &mut WriteContext, read: crate::Result<PathHistory>, viewer: &str) {
+    let proposal = match read {
+        Err(e) => PathReviewers::Unreadable(e.to_string()),
+        Ok(PathHistory::NoHistory) => PathReviewers::NoHistory,
+        Ok(PathHistory::NoFiles) => PathReviewers::NoFiles,
+        Ok(PathHistory::Read {
+            from_ms,
+            files,
+            files_total,
+            author,
+            people,
+        }) => {
+            let is = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
+            let mut proposed = Vec::new();
+            let mut left_out = 0;
+            for p in people {
+                if is(&p.login, viewer) || author.as_deref().is_some_and(|a| is(a, &p.login)) {
+                    continue;
+                }
+                if ctx.askable().any(|r| is(&r.login, &p.login)) {
+                    proposed.push(p);
+                } else {
+                    left_out += 1;
+                }
+            }
+            // A stable sort: the others keep the host's order.
+            let rank = |r: &Reviewer| {
+                proposed
+                    .iter()
+                    .position(|p| is(&p.login, &r.login))
+                    .unwrap_or(usize::MAX)
+            };
+            ctx.candidates.sort_by_key(rank);
+            PathReviewers::Known {
+                from_ms,
+                files,
+                files_total,
+                people: proposed,
+                left_out,
+            }
+        }
+    };
+    ctx.path_reviewers = Some(proposal);
 }
 
 /// One write, ready to send after the user confirms.
@@ -1540,5 +1678,86 @@ mod tests {
         );
         moved.target.seen_head = Some("0123456789abcdef".into());
         assert_eq!(describe(&moved).len(), 2, "not moved: no warning");
+    }
+
+    /// `R`'s proposal (#676): only askable people; never the viewer nor
+    /// the PR's author, who are not counted as left out either; the
+    /// others are counted. Proposed candidates come first, in the
+    /// history's order; the rest keep the host's order.
+    #[test]
+    fn propose_keeps_askable_people_in_the_historys_order() {
+        let person = |login: &str| Reviewer {
+            login: login.into(),
+            id: format!("U_{login}"),
+        };
+        let mut c = WriteContext {
+            reviewers: vec![person("pat")],
+            candidates: vec![person("amy"), person("Ben"), person("cal"), person("dan")],
+            ..ctx()
+        };
+        let p = |login: &str, files: u64| PathReviewer {
+            login: login.into(),
+            files,
+            last_at_ms: Some(5),
+        };
+        let history = PathHistory::Read {
+            from_ms: 1,
+            files: 4,
+            files_total: 9,
+            author: Some("Auth".into()),
+            people: vec![
+                p("me", 4),
+                p("auth", 4),
+                p("cal", 3),
+                p("gone", 3),
+                p("pat", 2),
+                p("ben", 1),
+            ],
+        };
+        propose(&mut c, Ok(history), "ME");
+        let logins: Vec<&str> = c.askable().map(|r| r.login.as_str()).collect();
+        assert_eq!(logins, ["pat", "cal", "Ben", "amy", "dan"]);
+        assert_eq!(
+            c.path_reviewers,
+            Some(PathReviewers::Known {
+                from_ms: 1,
+                files: 4,
+                files_total: 9,
+                people: vec![p("cal", 3), p("pat", 2), p("ben", 1)],
+                left_out: 1,
+            })
+        );
+        assert_eq!(c.path_files(&person("pat")), Some(2));
+        assert_eq!(c.path_files(&person("amy")), None);
+
+        // Not known stays not known.
+        let mut c = ctx();
+        propose(&mut c, Ok(PathHistory::NoHistory), "me");
+        assert_eq!(c.path_reviewers, Some(PathReviewers::NoHistory));
+        propose(&mut c, Err(crate::Error::Internal("x".into())), "me");
+        assert!(matches!(
+            c.path_reviewers,
+            Some(PathReviewers::Unreadable(_))
+        ));
+    }
+
+    /// Most files first, then the latest review, then the login: never
+    /// by how fast someone reviewed.
+    #[test]
+    fn path_order_is_files_then_latest_then_login() {
+        let p = |login: &str, files: u64, at: Option<i64>| PathReviewer {
+            login: login.into(),
+            files,
+            last_at_ms: at,
+        };
+        let mut v = vec![
+            p("zed", 1, Some(9)),
+            p("amy", 1, None),
+            p("Bo", 1, Some(9)),
+            p("cat", 2, Some(1)),
+        ];
+        path_order(&mut v);
+        let logins: Vec<&str> = v.iter().map(|p| p.login.as_str()).collect();
+        assert_eq!(logins, ["cat", "Bo", "zed", "amy"]);
     }
 }

@@ -1616,6 +1616,55 @@ impl App {
     /// The Viewed marks an approve's dialog names (doc 73): those of its
     /// PR that wait, for the head the user saw. They stay as they are now
     /// until the answer (`ngt_core::viewed::goes_with` may take them out).
+    fn path_reviewers_text(&self, said: &review::PathReviewers) -> String {
+        use review::PathReviewers;
+        const UNKNOWN: &str = "who reviewed its files before: not known";
+        match said {
+            PathReviewers::NoHistory => {
+                format!("{UNKNOWN}; no merged PRs of this repo are stored (:xray path reads them)")
+            }
+            PathReviewers::NoFiles => format!("{UNKNOWN}; its files are not stored"),
+            PathReviewers::Unreadable(why) => format!("{UNKNOWN}; {}", clean(why)),
+            PathReviewers::Known {
+                from_ms,
+                files,
+                files_total,
+                people,
+                left_out,
+            } => {
+                let since = jiff::Timestamp::from_millisecond(*from_ms).map_or_else(
+                    |_| "a time not known".to_owned(),
+                    |t| {
+                        t.to_zoned(self.tz.clone())
+                            .strftime("%-d %b %Y")
+                            .to_string()
+                    },
+                );
+                let cut = if files < files_total {
+                    format!(" (its first {files} of {files_total} files)")
+                } else {
+                    String::new()
+                };
+                match (people.is_empty(), *left_out) {
+                    (true, 0) => {
+                        format!("no stored review of its files in PRs merged since {since}{cut}")
+                    }
+                    (true, n) => format!(
+                        "{n} reviewed its files in stored PRs merged since {since}{cut}; \
+                         none of them can be asked here"
+                    ),
+                    (false, 0) => {
+                        format!("reviewed its files: in stored PRs merged since {since}{cut}")
+                    }
+                    (false, n) => format!(
+                        "reviewed its files: in stored PRs merged since {since}{cut}; \
+                         {n} more who cannot be asked here"
+                    ),
+                }
+            }
+        }
+    }
+
     fn marks_with(
         &self,
         target: &WriteTarget,
@@ -4938,36 +4987,48 @@ impl App {
             // The chosen reviewer stays in view (NEX-135): one row per
             // login, cut to the box (NEX-138).
             Some(Flow::Picking(w, choice)) => {
-                let skip = skip_to(choice.get(), usize::from(area.height.saturating_sub(2)));
-                chosen_row = choice.get().checked_sub(skip);
-                // Past reviewers first, marked; then others the repo can
-                // assign (NEX-167). A cut list says so in its last row.
-                let past = w.context.reviewers.len();
-                let mark = " (reviewed)";
-                let mut rows: Vec<Line<'static>> = w
+                // What the stored history says comes first (#676): a long
+                // list never hides it.
+                let head: Vec<Line<'static>> = w
                     .context
-                    .askable()
-                    .enumerate()
-                    .skip(skip)
-                    .map(|(i, r)| {
-                        let room = if i < past {
-                            login_room.saturating_sub(mark.len())
-                        } else {
-                            login_room
-                        };
-                        let login = fit(&clean(&r.login), room, t.icons.ellipsis);
-                        let mut spans = vec![Span::raw(format!(" {}", login.trim_end()))];
-                        if i < past {
-                            spans.push(Span::styled(mark, t.muted));
-                        }
-                        let row = Line::from(spans);
-                        if i == choice.get() {
-                            crate::components::popup::with_cursor(row, t).style(t.selected)
-                        } else {
-                            row
-                        }
+                    .path_reviewers
+                    .as_ref()
+                    .map(|said| {
+                        wrap(&self.path_reviewers_text(said), room)
+                            .into_iter()
+                            .map(|part| Line::styled(format!(" {}", part.trim_start()), t.muted))
+                            .collect()
                     })
-                    .collect();
+                    .unwrap_or_default();
+                let free = usize::from(area.height.saturating_sub(2)).saturating_sub(head.len());
+                let skip = skip_to(choice.get(), free);
+                chosen_row = choice.get().checked_sub(skip).map(|r| r + head.len());
+                // Past reviewers first, marked; then the people who
+                // reviewed the PR's files in stored merged PRs, with the
+                // count (#676); then others the repo can assign (NEX-167).
+                // A cut list says so in its last row.
+                let past = w.context.reviewers.len();
+                let mut rows = head;
+                rows.extend(w.context.askable().enumerate().skip(skip).map(|(i, r)| {
+                    let mark = match (i < past, w.context.path_files(r)) {
+                        (true, None) => " (reviewed)".to_owned(),
+                        (true, Some(n)) => format!(" (reviewed, and {n} of its files)"),
+                        (false, Some(n)) => format!(" (reviewed {n} of its files)"),
+                        (false, None) => String::new(),
+                    };
+                    let room = login_room.saturating_sub(mark.len());
+                    let login = fit(&clean(&r.login), room, t.icons.ellipsis);
+                    let mut spans = vec![Span::raw(format!(" {}", login.trim_end()))];
+                    if !mark.is_empty() {
+                        spans.push(Span::styled(mark, t.muted));
+                    }
+                    let row = Line::from(spans);
+                    if i == choice.get() {
+                        crate::components::popup::with_cursor(row, t).style(t.selected)
+                    } else {
+                        row
+                    }
+                }));
                 if w.context.candidates_more > 0 {
                     rows.push(Line::styled(
                         format!(

@@ -7813,6 +7813,37 @@ mod writes {
         );
     }
 
+    /// #676: `R` reads who reviewed the PR's files from the cache with
+    /// the host's context; here the cache holds no merged PRs, so it is
+    /// not known. Other writes do not read it.
+    #[tokio::test(start_paused = true)]
+    async fn a_review_request_reads_who_reviewed_the_files() {
+        use crate::review::{PathReviewers, Reviewer};
+        fresh_clock();
+        let (mut run, state, _dir) = open_session("path-reviewers-prepare").await;
+        for kind in [WriteKind::RequestReview, WriteKind::Close] {
+            state.contexts.lock().unwrap().push_back(Ok(WriteContext {
+                state: Some(PrState::Open),
+                candidates: vec![Reviewer {
+                    login: "mona".into(),
+                    id: "U_mona".into(),
+                }],
+                ..context(false)
+            }));
+            run.send(Command::Prepare {
+                target: target(),
+                kind,
+            })
+            .await;
+            let u = run.until(is_write_answer).await;
+            let Update::Prepared { context, .. } = u else {
+                panic!("{u:?}");
+            };
+            let want = (kind == WriteKind::RequestReview).then_some(PathReviewers::NoHistory);
+            assert_eq!(context.path_reviewers, want, "{kind:?}");
+        }
+    }
+
     /// NEX-200 review: the open PR's detail read changes its row too
     /// (another reviewer closed it): the section follows it at once.
     #[tokio::test(start_paused = true)]
