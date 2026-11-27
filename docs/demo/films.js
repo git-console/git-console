@@ -20,7 +20,7 @@ var FILMS = {
     take: "hero",
     poster: "next",
     beats: [
-      { at: "start", hold: 2.4, cap: "Your PR sections, drawn in milliseconds from the local cache" },
+      { at: "start", hold: 2.8, cap: "Your PR sections, drawn in milliseconds from the local cache  ·  <em>b</em> marks a bot" },
       { at: "next", hold: 3.4, cap: "<em>:next</em>  what waits on you, and why" },
       { at: "pr", hold: 3.0, cap: "One PR: checks, reviews, threads, what is new" },
       { at: "diff", hold: 3.0, cap: "The diff, with each thread under its line" },
@@ -37,7 +37,7 @@ var FILMS = {
     take: "next",
     poster: "next",
     beats: [
-      { at: "start", hold: 1.4, cap: "Your PR sections" },
+      { at: "start", hold: 1.8, cap: "Your PR sections  ·  <em>b</em> marks a bot" },
       { at: "next", hold: 3.4, cap: "<em>:next</em>  every PR that needs you, with the reason" },
       { at: "pr", hold: 3.0, cap: "Open one: CI, reviews, threads, what is new since you looked" },
       { at: "xray", hold: 2.2, cap: "<em>T</em>  the x-ray: every version of the PR" },
@@ -81,7 +81,7 @@ var FILMS = {
     beats: [
       { card: ["Agents open more pull requests", "than people can <em>review</em>."], hold: 2.8 },
       { card: ["<em>Follow</em> a change,", "from review to release."], hold: 2.6 },
-      { take: "hero_wide", at: "start", hold: 2.8, cap: "Your PR sections, drawn in milliseconds from a local cache" },
+      { take: "hero_wide", at: "start", hold: 3.2, cap: "Your PR sections, drawn in milliseconds from a local cache  ·  <em>b</em> marks a bot" },
       { take: "hero_wide", at: "next", hold: 3.6, focus: [9, 29, 0, 94], cap: "<em>:next</em>  what waits on you, and why" },
       { take: "hero_wide", at: "pr", hold: 3.2, focus: [8, 25, 0, 124], cap: "Checks, reviews, threads, and what is new since you looked" },
       { take: "next_wide", from: "pr", at: "xray2", hold: 3.2, focus: [8, 24, 0, 124], cap: "<em>T</em>  the author force pushed: the versions of the PR" },
