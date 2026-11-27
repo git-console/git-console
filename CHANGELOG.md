@@ -1565,6 +1565,12 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- `f` in Activity opens faster (#837): the view counts the values once
+  when its rows change, and each `f` after that reuses the count. With
+  the feed at its limit of 5,000 events, `f` took 5 to 7 ms to its
+  frame and now takes about 1 ms. The first `f` after a new feed, a tab
+  or a `/` change still counts every row shown (5 to 7 ms). The counts
+  are the same as before.
 - rusqlite, the SQLite library, is now 0.43 (#811). The bundled SQLite
   stays 3.54.1, and the cache, its reads and their speed do not change.
   The update fixes three use-after-free bugs in parts of rusqlite that

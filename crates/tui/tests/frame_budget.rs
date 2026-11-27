@@ -2739,6 +2739,21 @@ fn a_keystroke_in_a_full_activity_feed_repaints_within_budget() {
         .collect();
     within_budget("activity: key to frame", times);
     facet_budget(&mut app, &mut term);
+    // #837: `f` reuses its count until the rows change. The first `f`
+    // after a change counts over every row shown, and must fit too.
+    let times = (0..RUNS)
+        .map(|_| {
+            app.update(&arrival);
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            let start = Instant::now();
+            app.handle_key(KeyEvent::from(KeyCode::Char('f')));
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            let took = start.elapsed();
+            app.handle_key(KeyEvent::from(KeyCode::Esc));
+            took
+        })
+        .collect();
+    within_budget("feed facet first opening after a change", times);
     // Reopening on a remembered value far down the picker must also
     // fit, and the selected value must remain visible after scrolling.
     let last_ref = format!("feature-{}", ngt_core::events::MAX_FEED_LIMIT - 1);

@@ -251,6 +251,12 @@ pub struct ActivityView {
     /// The `/` filter over the events read (NEX-159), and how many pass.
     query: Option<FilterLine<FeedRow>>,
     facets: facets::Picker,
+    /// The `f` picker's values for the rows built (#837). Counting reads
+    /// every row shown (5,000 at the limit): the first `f` after a build
+    /// counts, and each `f` after it until the next build reuses the
+    /// count. `build` clears it, and every change of the feed, the tab
+    /// or `/` goes through `build`, so a count is never of other rows.
+    facet_counts: std::cell::RefCell<Option<ngt_core::filter::Facets>>,
     /// The values the session sent, for the filter's popup (NEX-179).
     values: std::sync::Arc<ngt_core::complete::Values>,
     /// The scope (NEX-321): the session reads the feed under it.
@@ -537,6 +543,7 @@ impl ActivityView {
             pinned: None,
             query: None,
             facets: facets::Picker::default(),
+            facet_counts: std::cell::RefCell::default(),
             values: std::sync::Arc::default(),
             scope: ngt_core::scope::Active::Off,
             me: None,
@@ -674,6 +681,13 @@ impl ActivityView {
     /// the groups shown, each counted once (NEX-314): the count is what
     /// the term then keeps in the tab.
     fn facet_data(&self) -> ngt_core::filter::Facets {
+        self.facet_counts
+            .borrow_mut()
+            .get_or_insert_with(|| self.count_facets())
+            .clone()
+    }
+
+    fn count_facets(&self) -> ngt_core::filter::Facets {
         let facets = self.all_facets();
         if self.one_repo() {
             facets.without(&["repo", "org"])
@@ -841,6 +855,7 @@ impl ActivityView {
     /// Day headers between the events that pass the filter. The cursor
     /// keeps its event, or its group, while it shows, else `gone` says.
     fn build(&mut self, gone: Gone) {
+        self.facet_counts = std::cell::RefCell::default();
         let tz = &self.tz;
         let me = self.me.as_deref();
         let Some(feed) = &self.feed else {
@@ -2806,5 +2821,77 @@ impl Component for ActivityView {
             })
             .collect();
         frame.render_widget(Paragraph::new(lines), body);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crossterm::event::KeyEvent;
+
+    fn feed() -> Feed {
+        let row = |i: u64| FeedRow {
+            event: EventRecord {
+                key: format!("activity:{i}"),
+                repo_db_id: 1,
+                kind: "push".into(),
+                git_ref: format!("refs/heads/b{i}"),
+                before_oid: Some("a".repeat(40)),
+                after_oid: Some("b".repeat(40)),
+                actor_login: Some(format!("user{}", i % 2)),
+                actor_db_id: Some(1),
+                actor_kind: AuthorKind::Unknown,
+                occurred_at: String::new(),
+                occurred_at_ms: 1_000_000 - i as i64,
+            },
+            repo: "org/app".into(),
+            seq: i as i64,
+            new: false,
+            pr: None,
+            commits: None,
+            pr_size: None,
+            pr_size_later: false,
+            pr_title: None,
+            pr_branch: false,
+            on_default: false,
+            pr_merged: false,
+        };
+        Feed {
+            rows: (0..4).map(row).collect(),
+            total: 4,
+            ..Feed::default()
+        }
+    }
+
+    /// #837: `f` counts the values over every row shown once per build.
+    /// `f` again reuses the count; a new feed, a tab and `/` count again.
+    #[test]
+    fn f_counts_the_values_once_per_build() {
+        let mut view = ActivityView::new(Filter::default(), TimeZone::UTC);
+        view.update(&Update::Activity(Box::new(feed())));
+        let counted = |v: &ActivityView| v.facet_counts.borrow().is_some();
+        let key = |v: &mut ActivityView, code| {
+            v.handle_key(KeyEvent::from(code));
+        };
+        assert!(!counted(&view));
+        for _ in 0..2 {
+            key(&mut view, KeyCode::Char('f'));
+            assert!(view.facets.is_open());
+            assert!(counted(&view));
+            key(&mut view, KeyCode::Esc);
+            assert!(!view.facets.is_open());
+            assert!(counted(&view), "Esc keeps the count");
+        }
+        view.update(&Update::Activity(Box::new(feed())));
+        assert!(!counted(&view), "a new feed counts again");
+        key(&mut view, KeyCode::Char('f'));
+        key(&mut view, KeyCode::Esc);
+        key(&mut view, KeyCode::Char('2'));
+        assert!(!counted(&view), "a tab counts again");
+        key(&mut view, KeyCode::Char('f'));
+        key(&mut view, KeyCode::Esc);
+        key(&mut view, KeyCode::Char('/'));
+        key(&mut view, KeyCode::Char('x'));
+        assert!(!counted(&view), "`/` counts again");
     }
 }

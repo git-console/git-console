@@ -751,7 +751,10 @@ actionable.
   once per group, so its count is what the term keeps. A test of a
   facet count must also try values no group has: a broken count drops
   the value from the picker, and a test that only walks the picker's
-  values passes. An `Entry`'s words are
+  values passes. Activity keeps the picker's counts in `facet_counts`
+  until the next `build` (#837): counting 5,000 rows took 5 to 6 ms of
+  each `f`. Change the feed, the tab or `/` only through `build`, or the
+  picker shows counts of rows that are gone. An `Entry`'s words are
   static: a view whose key means another thing on one row returns a
   second table from `keymap` (landed's `NO_PR_KEYS`), with a label of the
   same width, spaces too, or the footer moves the keys after it.

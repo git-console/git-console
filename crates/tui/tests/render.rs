@@ -15231,6 +15231,44 @@ mod activity_view {
         assert_eq!(checked, 10);
     }
 
+    /// #837: `f` keeps its counts while the rows stay, and counts again
+    /// after each change of them: a new feed, a tab, `/`. A count is
+    /// never of rows the view no longer shows.
+    #[test]
+    fn facet_counts_follow_each_change_of_the_rows() {
+        // The count the picker gives `word`, typed in it.
+        let count = |h: &mut Harness, word: &str| -> usize {
+            h.press(KeyCode::Char('f'));
+            type_text(h, word);
+            let screen = h.screen(200, 50);
+            h.press(KeyCode::Esc);
+            assert!(!h.screen(200, 50).contains("filter by value"));
+            screen
+                .lines()
+                .find_map(|l| {
+                    let inner = l.split('│').nth(1)?;
+                    let mut parts = inner.split_whitespace().filter(|p| *p != "›");
+                    (parts.next()? == word).then(|| parts.next()?.parse().ok())?
+                })
+                .unwrap_or_else(|| panic!("no {word} in\n{screen}"))
+        };
+        let mut h = opened(IconSet::Unicode).no_preview();
+        // A force push and a push.
+        assert_eq!(count(&mut h, "lena-s"), 2);
+        assert_eq!(count(&mut h, "lena-s"), 2);
+        h.app
+            .update(&Update::Activity(Box::new(feed_with_pushes())));
+        assert_eq!(count(&mut h, "lena-s"), 3, "the new feed's");
+        h.press(KeyCode::Char('2'));
+        assert_eq!(count(&mut h, "lena-s"), 2, "By PR's groups");
+        h.press(KeyCode::Char('1'));
+        assert_eq!(count(&mut h, "lena-s"), 3);
+        h.press(KeyCode::Char('/'));
+        h.app.handle_paste("kind:push");
+        h.press(KeyCode::Enter);
+        assert_eq!(count(&mut h, "lena-s"), 2, "without the force push");
+    }
+
     /// NEX-314: By PR's counts say what they cover: the window, that a
     /// repo's history is still being read, and that only the newest
     /// events were read. Events keeps its own notes.
