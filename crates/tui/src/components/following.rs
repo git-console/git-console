@@ -910,6 +910,7 @@ mod tests {
             state_reason: closed,
             state_reason_known: true,
             issue_type: None,
+            status: None,
             fields: None,
             author_login: Some("lena".into()),
             author_kind: AuthorKind::User,

@@ -2640,6 +2640,21 @@ ALTER TABLE pr_detail_state ADD COLUMN pending_review_json TEXT CHECK (
 ALTER TABLE issue_fixes ADD COLUMN head_oid TEXT CHECK (head_oid IS NULL
   OR (length(head_oid) IN (40, 64) AND head_oid NOT GLOB '*[^0-9a-f]*'));
 "#,
+    // Step 95 (#676): an issue's status (GitHub's `Issue.status`, a
+    // preview on github.com and GHE.com), as one read gave it.
+    // `status_json`: `{"name", "category"}`, host text: the status's name
+    // and its category's key, verbatim. JSON `null`: GitHub names none.
+    // NULL: not read (a GitHub Enterprise Server, a status ngt could not
+    // read, or a row stored before this step), which is not "none".
+    r#"
+ALTER TABLE issues ADD COLUMN status_json TEXT CHECK (status_json IS NULL OR (
+  json_valid(status_json) AND (json_type(status_json) IS 'null' OR (
+    json_type(status_json) IS 'object'
+    AND json_type(status_json, '$.name') IS 'text'
+    AND length(json_extract(status_json, '$.name')) > 0
+    AND json_type(status_json, '$.category') IS 'text'
+    AND length(json_extract(status_json, '$.category')) > 0))));
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

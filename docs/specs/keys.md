@@ -119,7 +119,7 @@ and short label in its table (`Entry::group`, `Entry::short`).
 | `y` `Y` | copy menu, copy the ref |
 | `r` | sync the tab on screen (it reads from GitHub) |
 | Tab, Shift-Tab, `1`-`9` | the next, the last, or that tab |
-| `/` | filter: text, `author:`, `author-kind:`, `repo:`, `org:`, `label:`, `assignee:`, `type:`, `is:` (`open`, `closed`, `done`, `not-planned`, `duplicate`, `blocked`, `moved`), `fix:` (the FIX column: `merged`, `failing`, `approved`, `open`, `draft`, `closed`, `none`, `unknown`) and `ship:` (`released`, `unreleased`). A value ngt does not know passes neither a term nor its negation |
+| `/` | filter: text, `author:`, `author-kind:`, `repo:`, `org:`, `label:`, `assignee:`, `type:`, `status:` (the issue's status by its name, #676), `is:` (`open`, `closed`, `done`, `not-planned`, `duplicate`, `blocked`, `moved`), `fix:` (the FIX column: `merged`, `failing`, `approved`, `open`, `draft`, `closed`, `none`, `unknown`) and `ship:` (`released`, `unreleased`). A value ngt does not know passes neither a term nor its negation |
 | `f` | filter by value: the values of the rows shown, with their counts |
 | Esc | clear the filter, then back |
 | `p`, `J` `K` | the preview on or off, scroll it |

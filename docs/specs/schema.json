@@ -5978,6 +5978,28 @@
                 "null"
               ]
             },
+            "status": {
+              "$ref": "#/$defs/OrUnknown2",
+              "description": "The issue's status (#676): its name, the repo's own word (`In\nprogress`); `null`: GitHub names none (the issue has none, or its\nrepo has no issue statuses); `unknown`: not known."
+            },
+            "status_category": {
+              "$ref": "#/$defs/OrUnknown2",
+              "description": "The status's category, which decides whether the issue is open\nor closed: `backlog`, `planned`, `started`, `completed`,\n`not_planned` or `duplicate`; `null` when `status` is `null`;\n`unknown` with `status_category_unknown`."
+            },
+            "status_category_unknown": {
+              "description": "Why `status_category` is `unknown`: `not_read` (as\n`status_unknown`) or `not_known_value` (a category new to ngt).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "status_unknown": {
+              "description": "Why `status` is `unknown`: `not_read` (a GitHub Enterprise Server,\nwhich has no issue statuses; an issue stored before ngt read them;\na status ngt could not read; or a later read of the state alone).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "title": {
               "type": "string"
             },
@@ -6003,6 +6025,10 @@
             "state_read_at_ms",
             "state_reason",
             "state_reason_unknown",
+            "status",
+            "status_unknown",
+            "status_category",
+            "status_category_unknown",
             "author",
             "author_kind",
             "author_association",
@@ -6300,7 +6326,7 @@
               "type": "string"
             },
             "ci": {
-              "$ref": "#/$defs/OrUnknown2",
+              "$ref": "#/$defs/OrUnknown3",
               "description": "The PR's CI: `success`, `failure`, `pending`, `error`, `expected`,\nor `none` (no checks); `unknown` with `ci_unknown`. GitHub's rollup\nat the read, or the CI of the PR's own stored row when that is\nnewer. `success` and `none` come only from that row, with its check\nfor workflows that wait for approval (#714)."
             },
             "ci_unknown": {
@@ -6331,7 +6357,7 @@
               "type": "string"
             },
             "review": {
-              "$ref": "#/$defs/OrUnknown2",
+              "$ref": "#/$defs/OrUnknown3",
               "description": "GitHub's review decision: `approved`, `changes_requested` or\n`review_required`; `unknown` with `review_unknown`."
             },
             "review_unknown": {
@@ -6411,7 +6437,7 @@
               ]
             },
             "duplicate_of": {
-              "$ref": "#/$defs/OrUnknown3",
+              "$ref": "#/$defs/OrUnknown",
               "description": "The issue this one duplicates (`owner/repo#n`); `null`: none;\n`unknown`: not read."
             },
             "duplicate_of_unknown": {
@@ -6445,7 +6471,7 @@
               "type": "array"
             },
             "fixes_total": {
-              "$ref": "#/$defs/OrUnknown",
+              "$ref": "#/$defs/OrUnknown2",
               "description": "GitHub's count of PRs that link the issue as closing it;\n`unknown`: not read."
             },
             "fixes_total_unknown": {
@@ -6551,6 +6577,28 @@
                 "null"
               ]
             },
+            "status": {
+              "$ref": "#/$defs/OrUnknown",
+              "description": "The issue's status (#676): its name, the repo's own word (`In\nprogress`); `null`: GitHub names none (the issue has none, or its\nrepo has no issue statuses); `unknown`: not known."
+            },
+            "status_category": {
+              "$ref": "#/$defs/OrUnknown",
+              "description": "The status's category, which decides whether the issue is open\nor closed: `backlog`, `planned`, `started`, `completed`,\n`not_planned` or `duplicate`; `null` when `status` is `null`;\n`unknown` with `status_category_unknown`."
+            },
+            "status_category_unknown": {
+              "description": "Why `status_category` is `unknown`: `not_read` (as\n`status_unknown`) or `not_known_value` (a category new to ngt).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "status_unknown": {
+              "description": "Why `status` is `unknown`: `not_read` (a GitHub Enterprise Server,\nwhich has no issue statuses; an issue stored before ngt read them;\na status ngt could not read; or a later read of the state alone).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "title": {
               "type": "string"
             },
@@ -6576,6 +6624,10 @@
             "state_read_at_ms",
             "state_reason",
             "state_reason_unknown",
+            "status",
+            "status_unknown",
+            "status_category",
+            "status_category_unknown",
             "closed_at_ms",
             "closed_by",
             "closed_by_unknown",
@@ -6697,9 +6749,10 @@
         "OrUnknown": {
           "anyOf": [
             {
-              "format": "uint64",
-              "minimum": 0,
-              "type": "integer"
+              "type": [
+                "string",
+                "null"
+              ]
             },
             {
               "$ref": "#/$defs/UnknownWord"
@@ -6710,7 +6763,9 @@
         "OrUnknown2": {
           "anyOf": [
             {
-              "type": "string"
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
             },
             {
               "$ref": "#/$defs/UnknownWord"
@@ -6721,10 +6776,7 @@
         "OrUnknown3": {
           "anyOf": [
             {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             },
             {
               "$ref": "#/$defs/UnknownWord"

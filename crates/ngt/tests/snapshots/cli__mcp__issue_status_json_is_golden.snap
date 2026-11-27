@@ -59,6 +59,10 @@ expression: status
       "state_reason": "completed",
       "state_reason_unknown": null,
       "state_unknown": null,
+      "status": "unknown",
+      "status_category": "unknown",
+      "status_category_unknown": "not_read",
+      "status_unknown": "not_read",
       "title": "license-file globs find non-license files and complain about encoding",
       "trust": {
         "confidentiality": "private",
@@ -88,6 +92,7 @@ expression: status
       "repo",
       "title",
       "url",
+      "status",
       "closed_by_pr",
       "closed_by_commit",
       "closed_by_actor",

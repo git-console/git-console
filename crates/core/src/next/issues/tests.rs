@@ -32,6 +32,7 @@ fn issue(number: u64, updated: i64) -> StoredIssue {
             state_reason: None,
             state_reason_known: true,
             issue_type: Some(None),
+            status: None,
             fields: None,
             author_login: Some("reporter".into()),
             author_kind: AuthorKind::User,

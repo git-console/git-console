@@ -34,6 +34,7 @@ pub const UNTRUSTED_ISSUE_STATUS: &[&str] = &[
     "repo",
     "title",
     "url",
+    "status",
     "closed_by_pr",
     "closed_by_commit",
     "closed_by_actor",
@@ -55,6 +56,7 @@ pub const UNTRUSTED_ISSUE_SHOW: &[&str] = &[
     "author",
     "author_association",
     "issue_type",
+    "status",
     "fields",
     "labels",
     "assignees",
@@ -506,6 +508,35 @@ fn state_reason(stored: &StoredIssue) -> (Option<String>, Option<&'static str>) 
     }
 }
 
+/// The issue's status (#676) as `issue show` and `issue status` give
+/// it: its name, why it is `unknown`, its category, and why that is
+/// `unknown`.
+type StatusWords = (
+    OrUnknown<Option<String>>,
+    Option<&'static str>,
+    OrUnknown<Option<&'static str>>,
+    Option<&'static str>,
+);
+
+fn status_words(stored: &StoredIssue) -> StatusWords {
+    match stored.status() {
+        None => (
+            OrUnknown::UNKNOWN,
+            Some("not_read"),
+            OrUnknown::UNKNOWN,
+            Some("not_read"),
+        ),
+        Some(None) => (OrUnknown::Known(None), None, OrUnknown::Known(None), None),
+        Some(Some(s)) => {
+            let name = OrUnknown::Known(Some(clean(&s.name)));
+            match s.category() {
+                Some(c) => (name, None, OrUnknown::Known(Some(c.as_str())), None),
+                None => (name, None, OrUnknown::UNKNOWN, Some("not_known_value")),
+            }
+        }
+    }
+}
+
 /// `not_read` when `value` is `unknown`.
 fn not_read<T>(value: &OrUnknown<T>) -> Option<&'static str> {
     matches!(value, OrUnknown::Unknown(_)).then_some("not_read")
@@ -825,6 +856,7 @@ pub fn issue_status_records(
     use crate::records::IssueStatusRecord as S;
     let i = &stored.record;
     let (reason, reason_unknown) = state_reason(stored);
+    let status = status_words(stored);
     let (state, state_unknown, state_read_at_ms) = state_of(stored);
     let (fix, fix_unknown, fix_pr) = fix_of(i);
     let link = |l: &crate::issues::IssueLink| format!("{}#{}", clean(&l.full_name), l.number);
@@ -886,6 +918,10 @@ pub fn issue_status_records(
         state_read_at_ms,
         state_reason: reason,
         state_reason_unknown: reason_unknown,
+        status: status.0,
+        status_unknown: status.1,
+        status_category: status.2,
+        status_category_unknown: status.3,
         closed_at_ms: i.closed_at_ms,
         closed_by,
         closed_by_unknown,
@@ -949,6 +985,7 @@ pub fn issue_show_records(
     // The issue, its body and comments name no item of another repo.
     let trust = own_trust(i);
     let (reason, reason_unknown) = state_reason(stored);
+    let status = status_words(stored);
     let (state, state_unknown, state_read_at_ms) = state_of(stored);
     let comments_total = detail
         .map(|d| d.comments_total)
@@ -984,6 +1021,10 @@ pub fn issue_show_records(
         state_read_at_ms,
         state_reason: reason,
         state_reason_unknown: reason_unknown,
+        status: status.0,
+        status_unknown: status.1,
+        status_category: status.2,
+        status_category_unknown: status.3,
         author: i.author_login.as_deref().map(clean),
         author_kind: kind_word(i.author_kind),
         author_association: clean(&i.author_association),
@@ -1241,6 +1282,7 @@ mod tests {
             state_reason: None,
             state_reason_known: true,
             issue_type: None,
+            status: None,
             fields: None,
             author_login: None,
             author_kind: AuthorKind::Unknown,
@@ -1623,5 +1665,115 @@ mod tests {
             fix_of(&issue(Closed, fixes(two, 5), commit())),
             ("merged", None, Some("o/r#3".into()))
         );
+    }
+
+    /// #676: `issue status` and `issue show` give the issue's status: its
+    /// name and category; `null` when GitHub names none; `unknown` with
+    /// `not_read` when not read (a GitHub Enterprise Server, a row from
+    /// before the status, or a later read of the state alone), never a
+    /// guess; a category new to ngt keeps the name. The name is host text.
+    /// The `status:` filter takes the name; not read matches neither it
+    /// nor its negation.
+    #[test]
+    fn records_give_the_issue_status_or_why_not_known() {
+        use crate::cache::{SaidNow, StateRead};
+        use crate::issues::PlanningStatus;
+        use serde_json::json;
+        let status = |name: &str, key: &str| {
+            Some(Some(PlanningStatus {
+                name: name.into(),
+                category: key.into(),
+            }))
+        };
+        let late = |mut s: StoredIssue| {
+            s.state_read = Some(StateRead {
+                at_ms: 9,
+                said: SaidNow::Gone,
+            });
+            s
+        };
+        let with = |st: Option<Option<PlanningStatus>>| {
+            let mut s = stored(issue(IssueState::Open, None, None));
+            s.record.status = st;
+            s
+        };
+        let cases = [
+            (
+                with(status("In review\u{1b}[31m", "started")),
+                [
+                    json!("In review [31m"),
+                    json!(null),
+                    json!("started"),
+                    json!(null),
+                ],
+            ),
+            (
+                with(status("Waiting", "blocked")),
+                [
+                    json!("Waiting"),
+                    json!(null),
+                    json!("unknown"),
+                    json!("not_known_value"),
+                ],
+            ),
+            (
+                with(Some(None)),
+                [json!(null), json!(null), json!(null), json!(null)],
+            ),
+            (
+                with(None),
+                [
+                    json!("unknown"),
+                    json!("not_read"),
+                    json!("unknown"),
+                    json!("not_read"),
+                ],
+            ),
+            (
+                late(with(status("Backlog", "backlog"))),
+                [
+                    json!("unknown"),
+                    json!("not_read"),
+                    json!("unknown"),
+                    json!("not_read"),
+                ],
+            ),
+        ];
+        let host = Host::github_com();
+        let vis = Visibility::default();
+        for (s, want) in &cases {
+            for r in [
+                issue_status_records("me", s, 10, &host, &vis),
+                issue_show_records("me", s, None, (1000, false), 10, &host),
+            ] {
+                let i = &r[1];
+                let got = [
+                    &i["status"],
+                    &i["status_unknown"],
+                    &i["status_category"],
+                    &i["status_category_unknown"],
+                ];
+                assert_eq!(got, want.each_ref(), "{i}");
+                let untrusted = &r[0]["untrusted_fields"];
+                assert!(
+                    untrusted.as_array().unwrap().contains(&json!("status")),
+                    "{untrusted}"
+                );
+            }
+        }
+        let matches = |s: &StoredIssue, f: &str| {
+            crate::filter::Query::<StoredIssue>::parse(f)
+                .unwrap()
+                .matches(s, 10)
+        };
+        let review = &cases[0].0;
+        assert!(matches(review, "status:review") && !matches(review, "-status:review"));
+        assert!(!matches(review, "status:backlog") && matches(review, "-status:backlog"));
+        let none = &cases[2].0;
+        assert!(!matches(none, "status:review") && matches(none, "-status:review"));
+        for not_known in [&cases[3].0, &cases[4].0] {
+            assert!(!matches(not_known, "status:backlog"));
+            assert!(!matches(not_known, "-status:backlog"));
+        }
     }
 }

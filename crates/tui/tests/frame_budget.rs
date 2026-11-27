@@ -6387,6 +6387,7 @@ fn full_issue(i: usize) -> ngt_core::cache::StoredIssue {
             }),
             state_reason_known: true,
             issue_type: Some(Some("Bug".into())),
+            status: None,
             // NEX-426: the read's limit of 20 fields, every kind, three
             // single selects for the row's tags, and more than read.
             fields: Some(ngt_core::issues::IssueFields {

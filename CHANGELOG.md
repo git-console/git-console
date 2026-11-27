@@ -7,6 +7,13 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- The issues preview and the issue view show an issue's status (#676),
+  such as `Status  In review`: GitHub's new issue statuses (a preview),
+  on github.com and GHE.com. `issue show` and `issue status` give
+  `status` and `status_category`, and `/` takes `status:`. No GitHub
+  Enterprise Server has statuses: there ngt shows no line, and the
+  records say `unknown`, never a guess. If GitHub refuses the status (it
+  is a preview), ngt reads issues without it, and it is not known.
 - The log names GitHub's notices of API changes (NEX-277): the
   `Deprecation`, `Sunset` and `Warning` headers and GraphQL warnings,
   each once a run, at warn level. A change GitHub announces then shows

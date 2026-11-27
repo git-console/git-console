@@ -3907,6 +3907,22 @@ pub struct IssueStatus {
     /// As in `issue list`.
     pub state_reason: Option<String>,
     pub state_reason_unknown: Option<&'static str>,
+    /// The issue's status (#676): its name, the repo's own word (`In
+    /// progress`); `null`: GitHub names none (the issue has none, or its
+    /// repo has no issue statuses); `unknown`: not known.
+    pub status: OrUnknown<Option<String>>,
+    /// Why `status` is `unknown`: `not_read` (a GitHub Enterprise Server,
+    /// which has no issue statuses; an issue stored before ngt read them;
+    /// a status ngt could not read; or a later read of the state alone).
+    pub status_unknown: Option<&'static str>,
+    /// The status's category, which decides whether the issue is open
+    /// or closed: `backlog`, `planned`, `started`, `completed`,
+    /// `not_planned` or `duplicate`; `null` when `status` is `null`;
+    /// `unknown` with `status_category_unknown`.
+    pub status_category: OrUnknown<Option<&'static str>>,
+    /// Why `status_category` is `unknown`: `not_read` (as
+    /// `status_unknown`) or `not_known_value` (a category new to ngt).
+    pub status_category_unknown: Option<&'static str>,
     pub closed_at_ms: Option<i64>,
     /// How it closed, from its last close event: `pr` (a PR's merge),
     /// `commit` (a commit's message), `no_closer` (GitHub names no PR or
@@ -4094,6 +4110,22 @@ pub struct IssueShowIssue {
     pub state_read_at_ms: Option<i64>,
     pub state_reason: Option<String>,
     pub state_reason_unknown: Option<&'static str>,
+    /// The issue's status (#676): its name, the repo's own word (`In
+    /// progress`); `null`: GitHub names none (the issue has none, or its
+    /// repo has no issue statuses); `unknown`: not known.
+    pub status: OrUnknown<Option<String>>,
+    /// Why `status` is `unknown`: `not_read` (a GitHub Enterprise Server,
+    /// which has no issue statuses; an issue stored before ngt read them;
+    /// a status ngt could not read; or a later read of the state alone).
+    pub status_unknown: Option<&'static str>,
+    /// The status's category, which decides whether the issue is open
+    /// or closed: `backlog`, `planned`, `started`, `completed`,
+    /// `not_planned` or `duplicate`; `null` when `status` is `null`;
+    /// `unknown` with `status_category_unknown`.
+    pub status_category: OrUnknown<Option<&'static str>>,
+    /// Why `status_category` is `unknown`: `not_read` (as
+    /// `status_unknown`) or `not_known_value` (a category new to ngt).
+    pub status_category_unknown: Option<&'static str>,
     pub author: Option<String>,
     pub author_kind: &'static str,
     /// GitHub's `authorAssociation`, verbatim.

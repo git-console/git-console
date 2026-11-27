@@ -803,7 +803,7 @@ impl Fields for crate::events::FeedRow {
 }
 
 /// The issues view's fields (NEX-422), in help order: the issue's own
-/// texts, how it stands (`is:`), its fix as the FIX column shows it
+/// texts (with its status, #676), how it stands (`is:`), its fix as the FIX column shows it
 /// (`fix:`), and whether that fix shipped (`ship:`).
 const ISSUE_FIELDS: &[Field] = &[
     text("author"),
@@ -813,6 +813,7 @@ const ISSUE_FIELDS: &[Field] = &[
     text("label"),
     text("assignee"),
     text("type"),
+    text("status"),
     values(
         "is",
         &[
@@ -852,6 +853,11 @@ impl Fields for crate::cache::StoredIssue {
                     .and_then(|t| t.as_deref())
                     .map(Cow::Borrowed),
             ),
+            "status" => out.extend(
+                self.status()
+                    .flatten()
+                    .map(|s| Cow::Borrowed(s.name.as_str())),
+            ),
             _ => {}
         }
     }
@@ -885,6 +891,8 @@ impl Fields for crate::cache::StoredIssue {
             },
             // Not read (an older GitHub Enterprise Server): not known.
             "type" => r.issue_type.as_ref()?.as_deref().is_some_and(|t| n.has(t)),
+            // Not read (a GitHub Enterprise Server, #676): not known.
+            "status" => self.status()?.is_some_and(|s| n.has(&s.name)),
             _ => return None,
         })
     }

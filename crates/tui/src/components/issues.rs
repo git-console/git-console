@@ -1337,6 +1337,15 @@ pub(super) fn fields_words(f: &ngt_core::issues::IssueFields) -> Option<String> 
     (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
+/// The Status fact (#676): the issue's status by its name, as GitHub
+/// gives it. Nothing when GitHub names none, and nothing when it is not
+/// known: no GitHub Enterprise Server has issue statuses, so a line
+/// there would only ever say "not known".
+pub(super) fn status_fact(issue: &StoredIssue) -> Option<Vec<Span<'static>>> {
+    let s = issue.status().flatten()?;
+    Some(vec![Span::raw(clean(&s.name))])
+}
+
 /// The Fields fact (NEX-426): the fields set, `? not known` when not
 /// read, and nothing when none is set.
 pub(super) fn fields_fact(
@@ -1498,6 +1507,9 @@ fn pane_facts(
         out.extend(padded(&Line::styled(words, t.notable), widths.whole));
     }
     out.push(Line::raw(""));
+    if let Some(words) = status_fact(issue) {
+        out.extend(fact("Status", words, cols, t));
+    }
     out.extend(fix_facts(issue, ctx, cols));
     if let Some(ship) = ship_words(issue, t) {
         out.extend(fact("Ship", ship, cols, t));
@@ -2461,6 +2473,7 @@ mod tests {
                 state_reason: None,
                 state_reason_known: true,
                 issue_type: Some(None),
+                status: None,
                 fields: Some(ngt_core::issues::IssueFields::default()),
                 author_login: Some("me".into()),
                 author_kind: AuthorKind::User,

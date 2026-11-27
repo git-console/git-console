@@ -10,7 +10,7 @@ use ngt_core::cache::{Label, RepoRecord};
 use ngt_core::issues::{
     Actor, ClosedBy, Closer, Dependencies, FieldKind, FixPr, Fixes, IssueComment,
     IssueDetailRecord, IssueField, IssueFields, IssueLink, IssueLinkRepo, IssueRecord, IssueSearch,
-    StateReason, SubIssues, Timeline, TimelineItem,
+    PlanningStatus, StateReason, SubIssues, Timeline, TimelineItem,
 };
 use ngt_core::{Error, Result};
 use ngt_proto::{Host, IssueState, PrState, ReviewDecision};
@@ -33,11 +33,12 @@ pub const SEARCH: &str = concat!(
     "  search(query: $q, type: ISSUE_ADVANCED, first: $first, after: $after) {\n",
     "    issueCount\n",
     "    pageInfo { hasNextPage endCursor }\n",
-    "    nodes { __typename ...IssueRow ...IssueDependencies ...IssueFields }\n",
+    "    nodes { __typename ...IssueRow ...IssueDependencies ...IssueStatus ...IssueFields }\n",
     "  }\n",
     "}\n",
     include_str!("issue_row.graphql"),
     include_str!("issue_dependencies.graphql"),
+    include_str!("issue_status.graphql"),
     include_str!("issue_fields.graphql")
 );
 
@@ -73,10 +74,11 @@ pub const SEARCH_GHES_3_22: &str = search_server!(" ...IssueFields", "issue_fiel
 /// One issue with its conversation and timeline, by node ID.
 pub const DETAIL: &str = concat!(
     "query ($id: ID!) {\n",
-    "  node(id: $id) { __typename ...IssueRow ...IssueDependencies ...IssueFields ...IssueDetail }\n",
+    "  node(id: $id) { __typename ...IssueRow ...IssueDependencies ...IssueStatus ...IssueFields ...IssueDetail }\n",
     "}\n",
     include_str!("issue_row.graphql"),
     include_str!("issue_dependencies.graphql"),
+    include_str!("issue_status.graphql"),
     include_str!("issue_fields.graphql"),
     include_str!("issue_detail.graphql"),
     include_str!("issue_comments.graphql")
@@ -109,11 +111,12 @@ pub const DETAIL_GHES_3_22: &str = detail_server!(" ...IssueFields", "issue_fiel
 pub const BY_NUMBER: &str = concat!(
     "query ($owner: String!, $name: String!, $number: Int!) {\n",
     "  repository(owner: $owner, name: $name) {\n",
-    "    issue(number: $number) { __typename ...IssueRow ...IssueDependencies ...IssueFields ...IssueDetail }\n",
+    "    issue(number: $number) { __typename ...IssueRow ...IssueDependencies ...IssueStatus ...IssueFields ...IssueDetail }\n",
     "  }\n",
     "}\n",
     include_str!("issue_row.graphql"),
     include_str!("issue_dependencies.graphql"),
+    include_str!("issue_status.graphql"),
     include_str!("issue_fields.graphql"),
     include_str!("issue_detail.graphql"),
     include_str!("issue_comments.graphql")
@@ -154,14 +157,15 @@ pub const RELATED: &str = concat!(
     "  node(id: $id) {\n",
     "    __typename\n",
     "    ... on Issue {\n",
-    "      subIssues(first: 25) { totalCount nodes { __typename ...IssueRow ...IssueDependencies ...IssueFields } }\n",
-    "      blockedBy(first: 10) { totalCount nodes { __typename ...IssueRow ...IssueDependencies ...IssueFields } }\n",
-    "      parent { __typename ...IssueRow ...IssueDependencies ...IssueFields }\n",
+    "      subIssues(first: 25) { totalCount nodes { __typename ...IssueRow ...IssueDependencies ...IssueStatus ...IssueFields } }\n",
+    "      blockedBy(first: 10) { totalCount nodes { __typename ...IssueRow ...IssueDependencies ...IssueStatus ...IssueFields } }\n",
+    "      parent { __typename ...IssueRow ...IssueDependencies ...IssueStatus ...IssueFields }\n",
     "    }\n",
     "  }\n",
     "}\n",
     include_str!("issue_row.graphql"),
     include_str!("issue_dependencies.graphql"),
+    include_str!("issue_status.graphql"),
     include_str!("issue_fields.graphql")
 );
 
@@ -292,6 +296,10 @@ pub struct Node {
     /// gave none, not known (NEX-426).
     #[serde(default, deserialize_with = "present")]
     issue_field_values: Option<Option<GqlFieldValues>>,
+    /// Missing: not asked (a GitHub Enterprise Server); `null`: GitHub
+    /// names none (#676).
+    #[serde(default, deserialize_with = "present")]
+    status: Option<Option<GqlStatus>>,
     #[serde(default, deserialize_with = "present")]
     parent: Option<Option<LinkNode>>,
     #[serde(default, deserialize_with = "present")]
@@ -437,6 +445,18 @@ struct GqlFieldValue {
 #[derive(Debug, Deserialize)]
 struct GqlField {
     name: Option<String>,
+}
+
+/// An issue's status (#676, `issue_status.graphql`).
+#[derive(Debug, Deserialize)]
+struct GqlStatus {
+    name: Option<String>,
+    category: Option<GqlStatusCategory>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GqlStatusCategory {
+    key: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -751,6 +771,7 @@ pub fn to_record(host: &Host, n: Node, denied: Denied) -> Result<IssueRecord> {
         issue_type: n.issue_type.map(|t| t.map(|t| t.name)),
         // `null`: GitHub gave none, which is not "none set".
         fields: n.issue_field_values.flatten().map(fields),
+        status: n.status.and_then(status),
         author_kind: author_kind(n.author.as_ref().map(|a| a.typename.as_str())),
         author_login: n.author.map(|a| a.login),
         author_association: n
@@ -795,6 +816,27 @@ pub fn to_record(host: &Host, n: Node, denied: Denied) -> Result<IssueRecord> {
         fixes,
         closer,
     })
+}
+
+/// An issue's status as core's (#676): `Some(None)` when GitHub names
+/// none. A status with no name or no category key is not known (`None`),
+/// never "none". A category key new to ngt keeps the status: only its
+/// category is not known. Host text stays out of the log.
+fn status(s: Option<GqlStatus>) -> Option<Option<PlanningStatus>> {
+    let Some(s) = s else {
+        return Some(None);
+    };
+    let name = s.name.filter(|n| !n.is_empty());
+    let key = s.category.and_then(|c| c.key).filter(|k| !k.is_empty());
+    let (Some(name), Some(category)) = (name, key) else {
+        tracing::warn!("issue status without a name or a category; it stays unknown");
+        return None;
+    };
+    let status = PlanningStatus { name, category };
+    if status.category().is_none() {
+        tracing::warn!("issue status category unknown; the category stays unknown");
+    }
+    Some(Some(status))
 }
 
 /// An issue's field values as core's (NEX-426). A value ngt cannot read
@@ -1216,8 +1258,9 @@ pub async fn search(
                 );
                 continue;
             }
-            // The same page without the issue fields, and the rest too
-            // (#614): what the pages before gave stays.
+            // The same page without the issue fields and status, and the
+            // rest too (#614, #676): what the pages before gave stays. Each
+            // read that asks for the status asks for the fields too.
             Err(e) if document.contains("issueFieldValues") && gh.without_fields(&e) => {
                 document = gh.issue_queries().await?.search;
                 continue;
@@ -1847,6 +1890,65 @@ mod tests {
         assert_eq!(number(&list, 14529).fields, None, "not asked: not known");
     }
 
+    /// #676: an issue's status as GitHub gives it. The values are real:
+    /// 80 recent issues of cli/cli, astral-sh/uv, github/roadmap and
+    /// microsoft/vscode (2026-11-26) gave `Backlog`/`backlog`,
+    /// `Todo`/`planned`, `In review`/`started`, `Done`/`completed`,
+    /// `Not planned`/`not_planned`, or `null`. `null` is none; missing
+    /// (not asked: a GitHub Enterprise Server) is not known; a category
+    /// key new to ngt keeps the status, with its key verbatim and its
+    /// category not known; a status with no name is not known.
+    #[test]
+    fn the_issue_status_maps_and_a_new_category_stays_unknown() {
+        use ngt_core::issues::StatusCategory;
+        let base: serde_json::Value = serde_json::from_str(include_str!(
+            "../tests/fixtures/issue_search_cli_parent.json"
+        ))
+        .unwrap();
+        let read = |answer: serde_json::Value| {
+            let data: SearchData = serde_json::from_value(answer["data"].clone()).unwrap();
+            let list = to_records(&Host::github_com(), data.search, &[]).unwrap();
+            number(&list, 14529).status.clone()
+        };
+        let with = |status: serde_json::Value| {
+            let mut answer = base.clone();
+            for node in answer["data"]["search"]["nodes"].as_array_mut().unwrap() {
+                node["status"] = status.clone();
+            }
+            read(answer)
+        };
+        let status =
+            |name: &str, key: &str| serde_json::json!({ "name": name, "category": { "key": key } });
+        for (name, key, category) in [
+            ("Backlog", "backlog", StatusCategory::Backlog),
+            ("Todo", "planned", StatusCategory::Planned),
+            ("In review", "started", StatusCategory::Started),
+            ("Done", "completed", StatusCategory::Completed),
+            ("Not planned", "not_planned", StatusCategory::NotPlanned),
+            ("Duplicate", "duplicate", StatusCategory::Duplicate),
+        ] {
+            let got = with(status(name, key)).flatten().unwrap();
+            assert_eq!((got.name.as_str(), got.category()), (name, Some(category)));
+            assert_eq!(category.as_str(), key);
+        }
+        assert_eq!(with(serde_json::Value::Null), Some(None), "null: none");
+        let new = with(status("Waiting", "blocked")).flatten().unwrap();
+        assert_eq!(
+            (new.name.as_str(), new.category.as_str(), new.category()),
+            ("Waiting", "blocked", None),
+            "a new key: the name stays, the category is not known"
+        );
+        assert_eq!(with(status("", "started")), None, "no name: not known");
+        assert_eq!(
+            with(serde_json::json!({ "name": "Todo", "category": null })),
+            None,
+            "no category: not known"
+        );
+        // Not asked: a GitHub Enterprise Server's answer has no `status`.
+        assert!(base["data"]["search"]["nodes"][0].get("status").is_none());
+        assert_eq!(read(base.clone()), None, "not asked: not known");
+    }
+
     /// A required field missing fails the read; a review decision new to
     /// ngt leaves only that fact unknown, and its text stays out of the
     /// log.
@@ -2067,12 +2169,13 @@ mod tests {
     }
 
     /// NEX-193: the queries for a GitHub Enterprise Server are the others
-    /// less the dependency and field fragments and their spreads
-    /// (NEX-426: GHES 3.19 and 3.20 have no issue fields), and nothing
-    /// else.
+    /// less the dependency, status and field fragments and their spreads
+    /// (NEX-426: GHES 3.19 and 3.20 have no issue fields; #676: no GHES
+    /// has issue statuses), and nothing else.
     #[test]
     fn the_server_queries_lack_only_the_dependencies_and_fields() {
         let deps = include_str!("issue_dependencies.graphql");
+        let status = include_str!("issue_status.graphql");
         let fields = include_str!("issue_fields.graphql");
         for (with, without) in [
             (SEARCH, SEARCH_NO_DEPS),
@@ -2083,17 +2186,40 @@ mod tests {
         ] {
             let less = with
                 .replace(deps, "")
+                .replace(status, "")
                 .replace(fields, "")
                 .replace(" ...IssueDependencies", "")
+                .replace(" ...IssueStatus", "")
                 .replace(" ...IssueFields", "");
             // RELATED and the triage read lose more on a server (the
-            // blockers, the suggestions): only the two fragments here.
+            // blockers, the suggestions): only the three fragments here.
             if with == SEARCH || with == DETAIL || with == BY_NUMBER {
                 assert_eq!(less, without);
             }
             assert!(with.contains("issueFieldValues"));
+            assert!(with.contains("status { name category { key } }"));
             assert!(!without.contains("issueDependenciesSummary"));
             assert!(!without.contains("issueFieldValues"));
+            assert!(!without.contains("status {"));
+        }
+        // #676: no GitHub Enterprise Server has issue statuses (3.19 to
+        // 3.23): no read sent to one asks for it.
+        for (_, q) in &crate::SERVER_ISSUES {
+            for doc in [q.search, q.detail, q.by_number, q.related, q.triage] {
+                assert!(!doc.contains("IssueStatus") && !doc.contains("status {"));
+            }
+        }
+        let cloud = &crate::ISSUES_CLOUD;
+        for doc in [
+            cloud.search,
+            cloud.detail,
+            cloud.by_number,
+            cloud.related,
+            cloud.triage,
+        ] {
+            assert!(
+                doc.contains(" ...IssueStatus") && doc.contains("status { name category { key } }")
+            );
         }
     }
 }

@@ -589,7 +589,11 @@ actionable.
   refusals count (type `FORBIDDEN`, or `extensions.code` `undefinedField`,
   as github.com answered for other fields on 2026-11-26); a timeout or an
   untyped error on the field fails the read. Read issues only
-  through it, or through `search`'s own loop. Not seen live. A test that
+  through it, or through `search`'s own loop. A refused `Issue.status`
+  (#676, a preview) takes the same path: a path in `fragment IssueStatus`,
+  or one that ends in `status` (or its `name`, `category`, `key`) in a
+  query that asks for it (`asks_status`). The read after it goes without
+  the fields and the status; both stay not known. Not seen live. A test that
   starts more than 25 `MockServer`s must drop each one: httpmock's pool
   holds 25, a leaked one never comes back, and the next start waits for
   ever.
@@ -686,3 +690,10 @@ actionable.
   rules on a `Seen` of the test's own (`Seen::admit`); a test through
   the client reads `LOGGED`, which all tests of the crate share: give
   each notice a token no other test uses.
+- `Issue.status` (#676, preview from 2026-11-13, no header) is on
+  github.com and GHE.com only; no GHES schema has it (3.19 to 3.23). It
+  is in its own fragment, sent beside `IssueDependencies` in the cloud
+  reads only. `null` means "none, or the repo has no statuses": the two
+  cannot be told apart. `category.key` is a String, and GitHub says new
+  keys can come. On 2026-11-26 about half of the recent issues of
+  cli/cli, uv and vscode had a status.

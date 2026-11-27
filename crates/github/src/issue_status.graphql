@@ -1,0 +1,12 @@
+# An issue's status (#676): GitHub's `Issue.status`, a public preview
+# from 2026-11-13 that needs no preview header. github.com and GHE.com
+# have it; no GitHub Enterprise Server has it (3.19 to 3.23): their
+# queries leave this fragment out, and the status stays not known there
+# (scripts/check_graphql_schemas.py). `null`: GitHub names none (the
+# issue has none, or its repo has no issue statuses). `name` is the
+# repo's own word, host text; `category.key` is GitHub's stable key
+# (`backlog`, `planned`, `started`, `completed`, `not_planned`,
+# `duplicate`), and GitHub says that new keys can come.
+fragment IssueStatus on Issue {
+  status { name category { key } }
+}

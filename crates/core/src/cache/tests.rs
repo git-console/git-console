@@ -31,9 +31,17 @@ impl Drop for Dir {
     }
 }
 
+/// Undoes step 95 (#676): no issue status. Run it first in a test that
+/// sets `user_version` to the step before it. The other `UNDO_` texts
+/// undo it too.
+const UNDO_95: &str = "
+ALTER TABLE issues DROP COLUMN status_json;
+";
+
 /// Undoes step 94 (#766): no head of a closing PR. Run it first in a test
 /// that sets `user_version` to 93. The other `UNDO_` texts undo it too.
 const UNDO_94: &str = "
+ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
 ";
 
@@ -41,6 +49,7 @@ ALTER TABLE issue_fixes DROP COLUMN head_oid;
 /// a test that sets `user_version` to 92. The other `UNDO_` texts undo
 /// them too.
 const UNDO_93: &str = "
+ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
 ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 ";
@@ -50,6 +59,7 @@ ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 /// other `UNDO_` texts undo step 93 too, as for `UNDO_85`; step 92 needs
 /// no undo: it runs again (`IF NOT EXISTS`).
 const UNDO_91: &str = "
+ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
 ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
@@ -60,6 +70,7 @@ ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP C
 /// that sets `user_version` to 89. The other `UNDO_` texts undo it too, as
 /// for `UNDO_85`.
 const UNDO_90: &str = "
+ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
 ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
@@ -72,6 +83,7 @@ ALTER TABLE main_chain DROP COLUMN reverts_oid; ALTER TABLE main_chain DROP COLU
 /// first in a test that sets `user_version` to 88. The other `UNDO_` texts
 /// undo it too, as for `UNDO_85`.
 const UNDO_89: &str = "
+ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
 ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
@@ -85,6 +97,7 @@ ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
 /// first in a test that sets `user_version` to 87. The other `UNDO_` texts
 /// undo it too, as for `UNDO_85`.
 const UNDO_88: &str = "
+ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
 ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
@@ -102,6 +115,7 @@ ALTER TABLE pull_requests DROP COLUMN state_read_ms;
 /// Run it first in a test that sets `user_version` to 86. The other
 /// `UNDO_` texts undo it too, as for `UNDO_85`.
 const UNDO_87: &str = "
+ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
 ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
@@ -120,6 +134,7 @@ DROP TABLE issue_state_reads; ALTER TABLE issue_triage_facts DROP COLUMN updated
 /// check. Run it first in a test that sets `user_version` to 85. The other
 /// `UNDO_` texts undo it too, as for `UNDO_85`.
 const UNDO_86: &str = "
+ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
 ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
@@ -143,6 +158,7 @@ ALTER TABLE pr_checks DROP COLUMN is_required;
 /// Step 92's index holds `app_id`: each text that drops the column drops
 /// the index first, and the step makes it again.
 const UNDO_85: &str = "
+ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
 ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
@@ -163,6 +179,7 @@ ALTER TABLE pr_checks DROP COLUMN app_id; DROP INDEX IF EXISTS check_history_ok;
 /// digest of a PR's words. Run it first in a test that sets
 /// `user_version` to 82. The other `UNDO_` texts undo it too.
 const UNDO_83: &str = "
+ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
 ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
@@ -185,6 +202,7 @@ ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 /// a PR at a base change. Run it first in a test that sets
 /// `user_version` to 81. The other `UNDO_` texts undo it too.
 const UNDO_82: &str = "
+ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
 ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
@@ -209,6 +227,7 @@ DROP TABLE pr_base_change_left; DROP TABLE pr_base_change_reads;
 /// of landed PRs. Run it first in a test that sets `user_version` to 80.
 /// The other `UNDO_` texts undo it too.
 const UNDO_81: &str = "
+ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
 ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
@@ -234,6 +253,7 @@ DROP TABLE landed_pr_closes; DROP TABLE landed_pr_closes_failed;
 /// and no update time with an issue's detail. Run it first in a test
 /// that sets `user_version` to 79. The other `UNDO_` texts undo it too.
 const UNDO_80: &str = "
+ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
 ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
@@ -259,6 +279,7 @@ ALTER TABLE issues DROP COLUMN fields_json; ALTER TABLE issue_details DROP COLUM
 /// fix titles. Run it first in a test that sets `user_version` to 78.
 /// The other `UNDO_` texts undo it too.
 const UNDO_79: &str = "
+ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
 ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
@@ -286,6 +307,7 @@ DROP TABLE issue_related; ALTER TABLE issue_fixes DROP COLUMN title;
 /// sets `user_version` to 77. The other `UNDO_` texts drop these tables
 /// too.
 const UNDO_78: &str = "
+ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
 ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
@@ -314,6 +336,7 @@ DROP TABLE issue_triage_asked; DROP TABLE issue_triage_facts; DROP TABLE triage_
 /// first in a test that sets `user_version` below 77 and does not run
 /// `UNDO_76`, `UNDO_70` or `UNDO_58` (they hold it).
 const UNDO_77: &str = "
+ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
 ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
@@ -346,6 +369,7 @@ ALTER TABLE pr_checks DROP COLUMN attempt;
 /// and does not run `UNDO_70` or `UNDO_58` (they hold it), before
 /// `UNDO_75`.
 const UNDO_76: &str = "
+ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
 ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
@@ -404,6 +428,7 @@ DROP TABLE issue_bodies; DROP TABLE issue_fixes; DROP TABLE issues;
 /// NEX-384), no base commit with a detail (step 70, NEX-382). Run it
 /// first in a test that sets `user_version` below 70.
 const UNDO_70: &str = "
+ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
 ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
@@ -470,6 +495,7 @@ DELETE FROM meta WHERE key = 'landed_seq';
 /// the body in the PR row (here last), and the search indexes read it
 /// there.
 const UNDO_58: &str = "
+ALTER TABLE issues DROP COLUMN status_json;
 ALTER TABLE issue_fixes DROP COLUMN head_oid;
 ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 ALTER TABLE landed_sync DROP COLUMN push_kept_ms; ALTER TABLE landed_sync DROP COLUMN queue_kept_ms;
@@ -26851,6 +26877,7 @@ mod issues {
             state_reason: Some(StateReason::Completed),
             state_reason_known: true,
             issue_type: Some(Some("Bug".into())),
+            status: None,
             fields: Some(crate::issues::IssueFields::default()),
             author_login: Some("reporter".into()),
             author_kind: AuthorKind::User,
@@ -27723,6 +27750,98 @@ mod issues {
         );
     }
 
+    /// #676: an issue's status is stored as the read gave it: a status,
+    /// none, or not known. A read that did not ask for it (a GitHub
+    /// Enterprise Server) leaves it not known: the stored one would show
+    /// under this read's age.
+    #[tokio::test]
+    async fn the_issue_status_is_stored_and_a_read_without_it_is_not_known() {
+        let (_dir, cache) = open("issue-status");
+        let in_review = crate::issues::PlanningStatus {
+            name: "In review".into(),
+            category: "started".into(),
+        };
+        let mut at = 5_000;
+        for status in [
+            Some(Some(in_review.clone())),
+            Some(None),
+            Some(Some(crate::issues::PlanningStatus {
+                name: "Waiting".into(),
+                category: "a key new to ngt".into(),
+            })),
+            None,
+        ] {
+            at += 1_000;
+            let mut read = issue(1, 5, at);
+            read.status = status.clone();
+            cache
+                .record_issue_tab(tab("t", at, true, vec![read]))
+                .await
+                .unwrap();
+            let stored = cache.issue(id(1, 5)).await.unwrap().unwrap();
+            assert_eq!(stored.record.status, status);
+            assert_eq!(stored.status(), status.as_ref().map(Option::as_ref));
+        }
+    }
+
+    /// Step 95 (#676) upgrades a cache in place: a stored issue keeps its
+    /// row with its status not known (not read, never none), and a read
+    /// after the upgrade stores it. The schema takes only a status with a
+    /// name and a category, or JSON `null`.
+    #[tokio::test]
+    async fn step_95_upgrades_in_place() {
+        let dir = Dir::new("issue-status-upgrade");
+        let path = {
+            let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+            cache
+                .record_issue_tab(tab("t", 100, true, vec![issue(1, 5, 5_000)]))
+                .await
+                .unwrap();
+            cache.path().to_owned()
+        };
+        wait_until_closed(&path);
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(UNDO_95).unwrap();
+        conn.pragma_update(None, "user_version", schema::STEPS.len() as i64 - 1)
+            .unwrap();
+        drop(conn);
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let stored = cache.issue(id(1, 5)).await.unwrap().unwrap();
+        assert_eq!(stored.record.title, issue(1, 5, 5_000).title);
+        assert_eq!(stored.record.status, None, "not read: not known");
+        let mut read = issue(1, 5, 6_000);
+        read.status = Some(Some(crate::issues::PlanningStatus {
+            name: "Backlog".into(),
+            category: "backlog".into(),
+        }));
+        cache
+            .record_issue_tab(tab("t", 200, true, vec![read.clone()]))
+            .await
+            .unwrap();
+        let stored = cache.issue(id(1, 5)).await.unwrap().unwrap();
+        assert_eq!(stored.record.status, read.status);
+        let set = |json: &'static str| {
+            cache.call(move |c| {
+                c.execute("UPDATE issues SET status_json = ?1", [json])
+                    .map_err(|e| Error::cache("write", e))
+            })
+        };
+        set("null").await.unwrap();
+        set(r#"{"name":"Done","category":"completed"}"#)
+            .await
+            .unwrap();
+        for bad in [
+            r#"{"name":"","category":"completed"}"#,
+            r#"{"name":"Done"}"#,
+            r#"{"name":"Done","category":""}"#,
+            r#"{"name":1,"category":"completed"}"#,
+            r#"["Done"]"#,
+            "Done",
+        ] {
+            assert!(set(bad).await.is_err(), "{bad}");
+        }
+    }
+
     /// NEX-426: `:next` reads its two issue searches (the default tabs'
     /// keys) and the stored details of the mentioned issues in its one
     /// read; a detail keeps the issue's update as its read saw it, and
@@ -28084,6 +28203,7 @@ mod issue_model {
             state: ngt_proto::IssueState::Open,
             state_reason: None,
             state_reason_known: true,
+            status: None,
             issue_type: None,
             fields: None,
             author_login: None,

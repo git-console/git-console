@@ -157,14 +157,17 @@ pub(crate) static ISSUES_GHES_3_22: IssueQueries = IssueQueries {
     triage: triage::ISSUES_GHES_3_22,
 };
 
-/// github.com and GHE.com, when they refuse the issue fields (#614): the
-/// same reads without them.
+/// github.com and GHE.com, when they refuse the issue fields (#614) or
+/// the issue status (#676): the same reads without both. Both then stay
+/// not known.
 pub(crate) static ISSUES_CLOUD_NO_FIELDS: std::sync::LazyLock<IssueQueries> =
     std::sync::LazyLock::new(|| {
         let less = |document: &str| -> &'static str {
             document
                 .replace(" ...IssueFields", "")
                 .replace(include_str!("issue_fields.graphql"), "")
+                .replace(" ...IssueStatus", "")
+                .replace(include_str!("issue_status.graphql"), "")
                 .leak()
         };
         IssueQueries {
@@ -247,8 +250,8 @@ pub struct GitHub {
     server_version: tokio::sync::Mutex<Version>,
     /// How long after a failed read of `/meta` ngt asks again.
     meta_retry: std::time::Duration,
-    /// The host refused the issue fields (#614), learned once: the issue
-    /// reads go without them from then on.
+    /// The host refused the issue fields (#614) or the issue status
+    /// (#676), learned once: the issue reads go without both from then on.
     fields_refused: std::sync::atomic::AtomicBool,
     /// Each version's own change read in this session (NEX-247).
     own: compare::OwnMemo,
@@ -287,7 +290,8 @@ impl GitHub {
     /// again. A read without fields leaves them not known in the cache
     /// (#796): it says nothing about them now.
     ///
-    /// A host that refused the fields is not asked for them again.
+    /// A host that refused the fields or the status is not asked for
+    /// either again (#676).
     pub(crate) async fn issue_queries(&self) -> Result<&'static IssueQueries> {
         let refused = self
             .fields_refused
@@ -334,9 +338,10 @@ impl GitHub {
         }
     }
 
-    /// Whether `e` says that the host refused the issue fields (#614) of
-    /// a read that asked for them: the caller reads once more, with
-    /// `issue_queries`, which leaves them out from now on.
+    /// Whether `e` says that the host refused the issue fields (#614) or
+    /// the issue status (#676) of a read that asked for them: the caller
+    /// reads once more, with `issue_queries`, which leaves both out from
+    /// now on.
     pub(crate) fn without_fields(&self, e: &Error) -> bool {
         use std::sync::atomic::Ordering;
         if !client::fields_refused(e) {
@@ -345,7 +350,7 @@ impl GitHub {
         if !self.fields_refused.swap(true, Ordering::Relaxed) {
             tracing::warn!(
                 refusal = client::refusal_of(e),
-                "the host refused the issue fields; reading issues without them: {}",
+                "the host refused the issue fields or status; reading issues without both: {}",
                 e.log_text()
             );
         }
@@ -353,7 +358,8 @@ impl GitHub {
     }
 
     /// `read` with this host's issue documents, and once more without the
-    /// issue fields when the host refuses them (#614).
+    /// issue fields and status when the host refuses one of them (#614,
+    /// #676).
     async fn reading_issues<T, F>(&self, read: impl Fn(&'static IssueQueries) -> F) -> Result<T>
     where
         F: Future<Output = Result<T>>,
@@ -1632,6 +1638,15 @@ mod tests {
         host: &str,
         refusal: Value,
     ) -> (GitHub, Arc<Mutex<Vec<String>>>, httpmock::MockServer) {
+        refusing_host_of(host, refusal, "issueFieldValues").await
+    }
+
+    /// `refusing_host`, where a query that holds `asked` gets `refusal`.
+    async fn refusing_host_of(
+        host: &str,
+        refusal: Value,
+        asked: &'static str,
+    ) -> (GitHub, Arc<Mutex<Vec<String>>>, httpmock::MockServer) {
         let server = httpmock::MockServer::start_async().await;
         server
             .mock_async(|when, then| {
@@ -1654,7 +1669,7 @@ mod tests {
                         serde_json::from_str(&one).unwrap()
                     };
                     let detail = real(include_str!("../tests/fixtures/issue_detail_uv_23202.json"));
-                    let answer = if query.contains("issueFieldValues") {
+                    let answer = if query.contains(asked) {
                         refusal.clone()
                     } else if query.contains("search(") {
                         real(include_str!(
@@ -1766,6 +1781,99 @@ mod tests {
         }
     }
 
+    /// #676: the issue status is a GitHub preview. A host that refuses it
+    /// (it withdrew or renamed the field: `undefinedField`; a token that may
+    /// not read it: `FORBIDDEN`), and only it, does not fail an issue read:
+    /// each read asks once more without it (and without the fields), the
+    /// status is not known, never none, and no later read asks for it.
+    /// GitHub's own answers for another field, at the status's places.
+    #[tokio::test]
+    async fn an_issue_read_goes_on_when_the_status_is_refused() {
+        let real = |text: &str| -> Value { serde_json::from_str(text).unwrap() };
+        let at = |mut answer: Value, path: Value| {
+            answer["errors"][0]["path"] = path;
+            answer
+        };
+        let forbidden = || {
+            real(include_str!(
+                "../tests/fixtures/issue_fields_forbidden.json"
+            ))
+        };
+        let mut undefined = real(include_str!(
+            "../tests/fixtures/issue_fields_undefined.json"
+        ));
+        undefined["errors"][0]["extensions"]["fieldName"] = json!("status");
+        let refusals = [
+            at(undefined, json!(["fragment IssueStatus", "status"])),
+            at(forbidden(), json!(["node", "status"])),
+            at(forbidden(), json!(["search", "nodes", 0, "status"])),
+        ];
+        let reads = ["search", "detail", "by_number", "related", "triage"];
+        for host in ["github.com", "acme.ghe.com"] {
+            for refusal in &refusals {
+                for read in reads {
+                    let case = format!("{host} {read} {refusal}");
+                    let (gh, seen, _server) =
+                        refusing_host_of(host, refusal.clone(), "fragment IssueStatus").await;
+                    let statuses = read_statuses(&gh, read)
+                        .await
+                        .unwrap_or_else(|e| panic!("{case}: {e}"));
+                    assert!(!statuses.is_empty(), "{case}");
+                    assert!(statuses.iter().all(Option::is_none), "{case}: {statuses:?}");
+                    let asked: Vec<bool> = {
+                        let seen = seen.lock().unwrap();
+                        seen.iter().map(|q| q.contains("IssueStatus")).collect()
+                    };
+                    assert!(asked.len() > 1, "{case}");
+                    assert!(asked[0] && !asked[1..].contains(&true), "{case}: {asked:?}");
+                    seen.lock().unwrap().clear();
+                    for next in reads {
+                        read_statuses(&gh, next).await.unwrap();
+                    }
+                    let seen = seen.lock().unwrap();
+                    assert!(!seen.iter().any(|q| q.contains("IssueStatus")), "{case}");
+                }
+            }
+        }
+    }
+
+    /// The statuses of one issue read's issues, or its error.
+    async fn read_statuses(
+        gh: &GitHub,
+        read: &str,
+    ) -> Result<Vec<Option<Option<ngt_core::issues::PlanningStatus>>>> {
+        let of = |list: Vec<&ngt_core::issues::IssueRecord>| {
+            list.iter().map(|i| i.status.clone()).collect()
+        };
+        Ok(match read {
+            "search" => of(gh
+                .search_issues_paged("is:issue", no_paging())
+                .await?
+                .issues
+                .iter()
+                .collect()),
+            "detail" => of(vec![&gh.issue_detail("I_1").await?.issue]),
+            "by_number" => of(vec![
+                &gh.issue_by_number("astral-sh/uv", 23202).await?.issue,
+            ]),
+            "related" => {
+                let r = gh.issue_related("I_1").await?;
+                let blockers = r.blocked_by.iter().flat_map(|b| &b.issues);
+                of(r.sub_issues.issues.iter().chain(blockers).collect())
+            }
+            _ => {
+                let ask = ngt_core::triage::RepoAsk {
+                    node_id: "R_1".into(),
+                    full_name: "astral-sh/uv".into(),
+                    intake: None,
+                    limit: 50,
+                };
+                let r = gh.triage_issues(&ask).await?;
+                of(r.issues.iter().map(|i| &i.issue).collect())
+            }
+        })
+    }
+
     /// #614: only a refusal of the fields alone does that. Another error
     /// beside it, a query GitHub stopped at its resource limits inside the
     /// fields, and a rate limit fail the read as before, and the next read
@@ -1831,11 +1939,13 @@ mod tests {
         assert_eq!(seen.lock().unwrap().len(), 2);
     }
 
-    /// #614: the reads without fields are the reads less the spread and
-    /// the fragment, and nothing else.
+    /// #614, #676: the reads without fields are the reads less the
+    /// spreads and the fragments of the fields and the status, and nothing
+    /// else.
     #[test]
     fn the_reads_without_fields_lack_only_the_fields() {
         let fragment = include_str!("issue_fields.graphql");
+        let status = include_str!("issue_status.graphql");
         let parts =
             |q: &'static IssueQueries| [q.search, q.detail, q.by_number, q.related, q.triage];
         for (with, without) in parts(&ISSUES_CLOUD)
@@ -1843,11 +1953,16 @@ mod tests {
             .zip(parts(&ISSUES_CLOUD_NO_FIELDS))
         {
             let spreads = with.matches(" ...IssueFields").count();
-            assert!(spreads > 0);
+            let status_spreads = with.matches(" ...IssueStatus").count();
+            assert!(spreads > 0 && status_spreads == spreads);
             assert!(!without.contains("IssueFields") && !without.contains("issueFieldValues"));
+            assert!(!without.contains("IssueStatus") && !without.contains("status {"));
             assert_eq!(
                 with.len() - without.len(),
-                fragment.len() + spreads * " ...IssueFields".len()
+                fragment.len()
+                    + spreads * " ...IssueFields".len()
+                    + status.len()
+                    + status_spreads * " ...IssueStatus".len()
             );
             assert!(without.contains("issueDependenciesSummary"));
         }

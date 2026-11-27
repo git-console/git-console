@@ -3506,6 +3506,20 @@ No CLI or MCP command starts this optional work.
       "not checked".
     - It costs nothing: on cli/cli (2026-11-26) a dry run of both queries
       costs 1 point with the field and without it.
+95. An issue's status (schema step 95, #676).
+    `issues.status_json`: GitHub's `Issue.status` as the row's read gave
+    it, `{name, category}`: the name the repo gives it and its category's
+    key, both verbatim (host text). JSON `null`: GitHub names none.
+    - NULL: not read (a GitHub Enterprise Server, which has no issue
+      statuses; a status with no name or no category; a row stored before
+      this step). That is not "none": the views show no line, and records
+      say `unknown`.
+    - Each row write replaces it with what its read said, NULL too: a
+      read that did not ask leaves it not known, as for `fields_json`.
+    - A category key ngt does not know is stored as it is: the status
+      keeps its name, and only the category reads as not known.
+    - A CHECK takes only JSON `null`, or an object whose `name` and
+      `category` are non-empty text.
 
 ## Tests the implementation must have
 

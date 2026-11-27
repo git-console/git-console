@@ -245,6 +245,62 @@ impl StateReason {
     }
 }
 
+/// An issue's status (#676): GitHub's `Issue.status`, a public preview
+/// from 2026-11-13 on github.com and GHE.com. Host text, as one read
+/// gave it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanningStatus {
+    /// The repo's own word for it (`In progress`).
+    pub name: String,
+    /// GitHub's key of its category, verbatim: new keys can come.
+    pub category: String,
+}
+
+impl PlanningStatus {
+    /// The category, or `None` for a key ngt does not know.
+    pub fn category(&self) -> Option<StatusCategory> {
+        StatusCategory::parse(&self.category)
+    }
+}
+
+/// The category of an issue's status: it decides whether the issue is
+/// open or closed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusCategory {
+    Backlog,
+    Planned,
+    Started,
+    Completed,
+    NotPlanned,
+    Duplicate,
+}
+
+impl StatusCategory {
+    /// GitHub's key, as `ngt issue show --json` gives it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Backlog => "backlog",
+            Self::Planned => "planned",
+            Self::Started => "started",
+            Self::Completed => "completed",
+            Self::NotPlanned => "not_planned",
+            Self::Duplicate => "duplicate",
+        }
+    }
+
+    pub fn parse(key: &str) -> Option<Self> {
+        Some(match key {
+            "backlog" => Self::Backlog,
+            "planned" => Self::Planned,
+            "started" => Self::Started,
+            "completed" => Self::Completed,
+            "not_planned" => Self::NotPlanned,
+            "duplicate" => Self::Duplicate,
+            _ => return None,
+        })
+    }
+}
+
 /// How a closed issue closed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Closer {
@@ -280,6 +336,10 @@ pub struct IssueRecord {
     /// The issue fields set on it (NEX-426). `None`: not read (GitHub
     /// Enterprise Server: 3.19 and 3.20 have none).
     pub fields: Option<IssueFields>,
+    /// The issue's status (#676). `None`: not read (a GitHub Enterprise
+    /// Server, a row stored before schema step 95, or a status ngt could
+    /// not read); `Some(None)`: GitHub names none.
+    pub status: Option<Option<PlanningStatus>>,
     /// `None`: GitHub gave no account.
     pub author_login: Option<String>,
     pub author_kind: AuthorKind,
@@ -1426,6 +1486,7 @@ mod tests {
             state_reason: None,
             state_reason_known: true,
             issue_type: None,
+            status: None,
             fields: None,
             author_login: Some("reporter".into()),
             author_kind: AuthorKind::User,

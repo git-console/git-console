@@ -179,7 +179,8 @@ not known and why). Reply shows only when the issue's comments were
 read (its detail, NEX-423): the first comment of an owner, member or
 collaborator who is a person and not the reporter, `not known` when
 older comments were not read. A part with nothing to say leaves no
-row; Type shows only when not known (an older GHES).
+row; Type shows only when not known (an older GHES). Status (#676) is
+the first fact when GitHub names one (see "Issue status" below).
 
 ## The issue view
 
@@ -508,6 +509,41 @@ fixed: `── v2.103.3 · released Mon 26 Oct 20:20 · fixes #1190 #1204 +2
   2026-11-20`), and `N more` when GitHub has more than ngt read. The
   row's tags show the values of single select fields only, after the
   type (`P1`): they give way first when the title needs the room.
+
+### Issue status (#676)
+
+GitHub's `Issue.status` (a public preview from 2026-11-13, no preview
+header): a status that the repo names (`Backlog`, `In review`, `Done`)
+in one of GitHub's categories (`backlog`, `planned`, `started`,
+`completed`, `not_planned`, `duplicate`; GitHub says that new ones can
+come). It is read with the row on github.com and GHE.com, beside the
+dependency summary (`issue_status.graphql`). No GitHub Enterprise Server
+has it (3.19 to 3.23): a server's reads do not ask, and the status stays
+not known there. `null` from GitHub: the issue has none, or its repo has
+no issue statuses; ngt says none, never a status it guessed.
+
+- The preview's first fact and the view's line under State: `Status
+  In review`, the name as GitHub gives it, host text cleaned like a
+  title. No line when GitHub names none, and no line when it is not
+  known (a GHES, a row stored before schema step 95 until its next
+  read, or a later read of the state alone): on a GHES the line could
+  only ever say "not known".
+- A category key new to ngt keeps the status by its name; only its
+  category is not known, and the log says so once per read (with no
+  host text). A status with no name or no category is not known.
+- A read that did not ask for the status leaves it not known: the
+  stored one would show under this read's age.
+- The status is a preview, so GitHub can withdraw or rename it. A host
+  that refuses it, and nothing else, does not fail the read: as for the
+  issue fields (#614), only a refusal that stays counts (`FORBIDDEN`, or
+  `undefinedField`), at the status's place in the query. ngt reads once
+  more without the status and without the fields, says so in the log,
+  and asks for neither again on this connection. Both are then not known,
+  never none.
+- `/` takes `status:` (the name, as `type:`): a status not known passes
+  neither `status:x` nor `-status:x`.
+- `issue show` and `issue status` give `status`, `status_category` and
+  why each is `unknown` (`docs/specs/cli.md`).
 
 ## Triage
 

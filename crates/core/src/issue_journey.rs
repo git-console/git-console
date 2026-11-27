@@ -434,6 +434,7 @@ mod tests {
                 state_reason: None,
                 state_reason_known: true,
                 issue_type: Some(None),
+                status: None,
                 fields: Some(crate::issues::IssueFields::default()),
                 author_login: Some("reporter".into()),
                 author_kind: AuthorKind::User,

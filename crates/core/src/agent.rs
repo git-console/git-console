@@ -5247,6 +5247,7 @@ mod golden {
                 state_reason: None,
                 state_reason_known: true,
                 issue_type: Some(None),
+                status: None,
                 fields: None,
                 author_login: Some("reporter".into()),
                 author_kind: ngt_proto::AuthorKind::User,

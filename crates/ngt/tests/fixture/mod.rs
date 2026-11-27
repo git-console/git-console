@@ -1040,6 +1040,7 @@ impl Events {
                 state_reason: state.1,
                 state_reason_known: true,
                 issue_type: Some(None),
+                status: None,
                 fields: Some(ngt_core::issues::IssueFields::default()),
                 author_login: Some("reporter".into()),
                 author_kind: AuthorKind::User,

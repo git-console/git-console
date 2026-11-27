@@ -12,7 +12,8 @@ use super::write::{
 };
 use crate::issues::{
     Actor, Closer, Dependencies, FixPr, Fixes, IssueComment, IssueDetailRecord, IssueFields,
-    IssueLink, IssueLinkRepo, IssueRecord, Ship, StateReason, SubIssues, TabFetch, Timeline,
+    IssueLink, IssueLinkRepo, IssueRecord, PlanningStatus, Ship, StateReason, SubIssues, TabFetch,
+    Timeline,
 };
 use crate::landed::{Placement, RevertLink};
 use crate::{Error, Result};
@@ -54,7 +55,7 @@ fn opt_i64(value: Option<u64>, what: &str) -> Result<Option<i64>> {
 /// read of the old ref (the search index lags) would make two live rows
 /// for one node ID, and the whole read would roll back. Only a transfer
 /// sets it, on evidence (ADR 0034).
-const ROW_COLUMNS: [&str; 31] = [
+const ROW_COLUMNS: [&str; 32] = [
     "node_id",
     "title",
     "state",
@@ -63,6 +64,7 @@ const ROW_COLUMNS: [&str; 31] = [
     "type_known",
     "type_name",
     "fields_json",
+    "status_json",
     "author_login",
     "author_kind",
     "author_association",
@@ -230,7 +232,8 @@ fn end_state_read(
 /// when it wrote. A read that did not ask for the issue fields (`fields:
 /// None`: a GitHub Enterprise Server whose version ngt cannot read now, a
 /// host that refused them) leaves them not known (#614): kept, they would
-/// show under the age of this read. A read that could not see the parent
+/// show under the age of this read. So does a read without the status
+/// (#676). A read that could not see the parent
 /// or the duplicate (#645) keeps them,
 /// when it is of the same update: after a newer one, what they are now is
 /// not known.
@@ -311,6 +314,10 @@ fn row_values(issue: &IssueRecord, started: i64) -> Result<Vec<rusqlite::types::
             .fields
             .as_ref()
             .map_or(Value::Null, |f| Value::Text(json(f))),
+        issue
+            .status
+            .as_ref()
+            .map_or(Value::Null, |st| Value::Text(json(st))),
         text(issue.author_login.as_deref()),
         text(kind_text(issue.author_kind).filter(|_| issue.author_login.is_some())),
         Value::Text(issue.author_association.clone()),
@@ -897,6 +904,16 @@ impl StoredIssue {
             _ => crate::issues::Standing::of(&self.record),
         }
     }
+
+    /// The issue's status (#676), as `record.status`. A later state
+    /// read says the issue is no longer open: the stored status is from
+    /// before it, so it is not known.
+    pub fn status(&self) -> Option<Option<&PlanningStatus>> {
+        match self.state_read {
+            Some(_) => None,
+            None => self.record.status.as_ref().map(Option::as_ref),
+        }
+    }
 }
 
 /// The stored state read (`issue_state_reads`: its state, when it was
@@ -949,7 +966,7 @@ pub struct StoredIssueDetail {
 /// `SELECT_ISSUE` with the body (`?BODY?` is its column).
 const SELECT_ISSUE: &str = "SELECT i.pk, i.repo_db_id, r.node_id, r.full_name, r.is_private,
     i.number, i.node_id, i.title, ?BODY?, i.state, i.state_reason, i.state_reason_known,
-    i.type_known, i.type_name, i.fields_json,
+    i.type_known, i.type_name, i.fields_json, i.status_json,
     i.author_login, i.author_kind, i.author_association, i.labels_json, i.labels_total,
     i.assignees_json,
     i.assignees_total, i.comments_total, i.thumbs_up, i.sub_total, i.sub_completed,
@@ -1150,6 +1167,9 @@ fn issue_of(host: &Host, raw: Vec<rusqlite::types::Value>) -> Result<(i64, Store
     let fields: Option<IssueFields> = text(next())
         .map(|t| parse_json(&t, "issue fields"))
         .transpose()?;
+    let status: Option<Option<PlanningStatus>> = text(next())
+        .map(|t| parse_json(&t, "issue status"))
+        .transpose()?;
     let author_login = text(next());
     let author_kind = kind_of(text(next()));
     let author_association = text(next()).ok_or_else(|| corrupt("association"))?;
@@ -1210,6 +1230,7 @@ fn issue_of(host: &Host, raw: Vec<rusqlite::types::Value>) -> Result<(i64, Store
         state_reason_known,
         issue_type: type_known.then_some(type_name),
         fields,
+        status,
         author_login,
         author_kind,
         author_association,

@@ -317,8 +317,9 @@ impl Client {
                     attempt += 1;
                 }
                 other => {
-                    return other
-                        .and_then(|(headers, bytes)| decode(&self.host, &headers, &bytes, asked));
+                    return other.and_then(|(headers, bytes)| {
+                        decode(&self.host, &headers, &bytes, (asked, asks_status(query)))
+                    });
                 }
             }
         }
@@ -374,7 +375,7 @@ impl Client {
         let sent = self.send_once(&body).await;
         *last = Some(Instant::now());
         let (headers, bytes) = sent.map_err(refused_write)?;
-        decode(&self.host, &headers, &bytes, Asked::Mutation)
+        decode(&self.host, &headers, &bytes, (Asked::Mutation, false))
     }
 
     /// Run one GraphQL mutation of several fields, sent once as `mutate`:
@@ -1025,17 +1026,18 @@ pub const TOO_LARGE: &str = "answer larger than";
 /// The message of a query GitHub stopped at its resource limits.
 pub const TOO_MUCH: &str = "GitHub stopped the query: it reads too much at once";
 
-/// The message of a query whose issue fields GitHub refused (#614).
-pub const FIELDS_REFUSED: &str = "GitHub refused the issue fields";
+/// The message of a query whose issue fields (#614) or issue status
+/// (#676) GitHub refused.
+pub const FIELDS_REFUSED: &str = "GitHub refused the issue fields or status";
 
-/// GitHub refused the issue fields of a read, and nothing else (#614): the
-/// read without them can work.
+/// GitHub refused the issue fields (#614) or the issue status (#676) of a
+/// read, and nothing else: the read without them can work.
 pub fn fields_refused(e: &Error) -> bool {
     refusal_of(e).is_some()
 }
 
-/// How GitHub refused the issue fields: `FORBIDDEN` or `undefinedField`,
-/// its own words. `None`: no refusal of them.
+/// How GitHub refused the issue fields or status: `FORBIDDEN` or
+/// `undefinedField`, its own words. `None`: no refusal of them.
 pub fn refusal_of(e: &Error) -> Option<&'static str> {
     let Error::Host { message, .. } = e else {
         return None;
@@ -1107,24 +1109,48 @@ struct GqlError {
     path: Option<Vec<serde_json::Value>>,
 }
 
+/// Whether a query asks for the issue status (#676): only such a query
+/// can have it refused.
+fn asks_status(query: &str) -> bool {
+    query.contains("fragment IssueStatus on Issue")
+}
+
 impl GqlError {
-    /// It names the issue fields (#614) by its path: as the query ran
-    /// (`["node", "issueFieldValues"]`), or when GitHub has no such field
-    /// (`["fragment IssueFields", "issueFieldValues"]`). A query GitHub
-    /// stopped at its resource limits names the place it reached: that is
-    /// no refusal.
+    /// It names the issue fields (#614) or the issue status (#676) by its
+    /// path. The fields: as the query ran (`["node", "issueFieldValues"]`),
+    /// or when GitHub has no such field (`["fragment IssueFields",
+    /// "issueFieldValues"]`). The status, a GitHub preview: when GitHub has
+    /// no such field, or no longer a part of it, a path in its fragment
+    /// (`["fragment IssueStatus", "status"]`); as the query ran, a path
+    /// that ends in `status` or a part of it (`["node", "status"]`,
+    /// `["search", "nodes", 0, "status", "category"]`), and only in a query
+    /// that asks for it (`asks_status`): no other field of the issue reads
+    /// is called `status`. A query GitHub stopped at its resource limits
+    /// names the place it reached: that is no refusal.
     ///
     /// Only a refusal that stays counts (`LASTING`): a timeout, a "Something
     /// went wrong" with no type, or a node not found there fails the read as
-    /// any other error, and the next read asks for the fields again.
-    fn refuses_issue_fields(&self) -> Option<&'static str> {
+    /// any other error, and the next read asks for them again.
+    fn refuses_issue_fields(&self, asks_status: bool) -> Option<&'static str> {
         let code = self.extensions.as_ref().and_then(|x| x.get("code"));
         let how = LASTING.into_iter().find(|k| {
             self.kind.as_deref() == Some(*k) || code.and_then(|c| c.as_str()) == Some(*k)
         })?;
-        (self.path.iter().flatten())
-            .any(|p| p.as_str() == Some("issueFieldValues"))
-            .then_some(how)
+        let names: Vec<&str> = (self.path.iter().flatten())
+            .filter_map(serde_json::Value::as_str)
+            .collect();
+        let fields = names.contains(&"issueFieldValues");
+        let in_fragment = names.first() == Some(&"fragment IssueStatus");
+        let ran = asks_status
+            && names
+                .iter()
+                .rposition(|n| *n == "status")
+                .is_some_and(|at| {
+                    names[at + 1..]
+                        .iter()
+                        .all(|n| matches!(*n, "name" | "category" | "key"))
+                });
+        (fields || in_fragment || ran).then_some(how)
     }
 }
 
@@ -1256,10 +1282,15 @@ fn decode_each(
         .collect())
 }
 
-/// The issue fields refused, and nothing else (#614): every error is a
-/// lasting refusal of them, or a denial of a row beside them. Before the
-/// denials: a denied field hides no row.
-fn fields_refusal(errors: &[GqlError], headers: &HeaderMap, host: &Host) -> Option<Error> {
+/// The issue fields (#614) or the issue status (#676) refused, and
+/// nothing else: every error is a lasting refusal of them, or a denial of
+/// a row beside them. Before the denials: a denied field hides no row.
+fn fields_refusal(
+    errors: &[GqlError],
+    headers: &HeaderMap,
+    host: &Host,
+    asks_status: bool,
+) -> Option<Error> {
     let deny = |e: &GqlError| {
         let saml = e
             .extensions
@@ -1269,22 +1300,24 @@ fn fields_refusal(errors: &[GqlError], headers: &HeaderMap, host: &Host) -> Opti
             == Some(true);
         crate::access::denied(e.kind.as_deref(), saml, &e.message, headers, host).is_some()
     };
-    let first = errors.iter().find(|e| e.refuses_issue_fields().is_some())?;
-    let how = first.refuses_issue_fields()?;
+    let refuses = |e: &GqlError| e.refuses_issue_fields(asks_status);
+    let first = errors.iter().find(|e| refuses(e).is_some())?;
+    let how = refuses(first)?;
     errors
         .iter()
-        .all(|e| e.refuses_issue_fields().is_some() || deny(e))
+        .all(|e| refuses(e).is_some() || deny(e))
         .then(|| Error::Host {
             host: host.to_string(),
             message: format!("{FIELDS_REFUSED} ({how}): {}", host_text(&first.message)),
         })
 }
 
+/// `asks_status`: the query asks for the issue status (#676).
 fn decode<T: DeserializeOwned>(
     host: &Host,
     headers: &HeaderMap,
     bytes: &[u8],
-    asked: Asked,
+    (asked, asks_status): (Asked, bool),
 ) -> Result<Answer<T>> {
     let partial = matches!(asked, Asked::Partial | Asked::Nodes);
     let bad = |what: String| Error::Host {
@@ -1300,7 +1333,7 @@ fn decode<T: DeserializeOwned>(
                 .map(|env| env.errors)
                 .unwrap_or_default();
             if asked != Asked::Mutation
-                && let Some(refused) = fields_refusal(&errors, headers, host)
+                && let Some(refused) = fields_refusal(&errors, headers, host, asks_status)
             {
                 return Err(refused);
             }
@@ -1329,7 +1362,7 @@ fn decode<T: DeserializeOwned>(
         crate::access::denied(e.kind.as_deref(), saml, &e.message, headers, host)
     };
     if asked != Asked::Mutation
-        && let Some(refused) = fields_refusal(&env.errors, headers, host)
+        && let Some(refused) = fields_refusal(&env.errors, headers, host, asks_status)
     {
         return Err(refused);
     }
@@ -1791,14 +1824,61 @@ mod refusal_tests {
     use super::*;
 
     fn decoded(fixture: &str, path: serde_json::Value) -> Error {
+        decoded_of(fixture, path, false)
+    }
+
+    /// `asks_status`: the query asks for the issue status (#676).
+    fn decoded_of(fixture: &str, path: serde_json::Value, asks_status: bool) -> Error {
         let mut answer: serde_json::Value = serde_json::from_str(fixture).unwrap();
         answer["errors"][0]["path"] = path;
         let host = Host::github_com();
         let bytes = answer.to_string();
-        match decode::<serde_json::Value>(&host, &HeaderMap::new(), bytes.as_bytes(), Asked::Query)
-        {
+        let asked = (Asked::Query, asks_status);
+        match decode::<serde_json::Value>(&host, &HeaderMap::new(), bytes.as_bytes(), asked) {
             Err(e) => e,
             Ok(_) => panic!("an error"),
+        }
+    }
+
+    /// #676: the issue status is a GitHub preview. A lasting refusal of it
+    /// is a refusal as for the fields: in its fragment (GitHub has no such
+    /// field, or no longer a part of it), or as the query ran, at a path
+    /// that ends in `status` or a part of it, in a query that asks for it.
+    /// The same answer elsewhere, or for a query that does not ask for the
+    /// status, is no refusal: it fails the read as any other error.
+    #[test]
+    fn a_refusal_of_the_status_is_one_only_where_it_was_asked() {
+        let forbidden = include_str!("../tests/fixtures/issue_fields_forbidden.json");
+        let undefined = include_str!("../tests/fixtures/issue_fields_undefined.json");
+        for path in [
+            serde_json::json!(["node", "status"]),
+            serde_json::json!(["search", "nodes", 3, "status"]),
+            serde_json::json!(["repository", "issue", "status"]),
+            serde_json::json!(["node", "subIssues", "nodes", 0, "status", "category"]),
+            serde_json::json!(["node", "parent", "status", "category", "key"]),
+        ] {
+            let e = decoded_of(forbidden, path.clone(), true);
+            assert_eq!(refusal_of(&e), Some("FORBIDDEN"), "{path}");
+            let e = decoded_of(forbidden, path.clone(), false);
+            assert_eq!(refusal_of(&e), None, "not asked: {path}");
+        }
+        for path in [
+            serde_json::json!(["fragment IssueStatus", "status"]),
+            serde_json::json!(["fragment IssueStatus", "status", "category", "key"]),
+        ] {
+            let e = decoded_of(undefined, path.clone(), true);
+            assert_eq!(refusal_of(&e), Some("undefinedField"), "{path}");
+        }
+        for path in [
+            serde_json::json!(["node", "statusCheckRollup"]),
+            serde_json::json!(["node", "status", "id"]),
+            serde_json::json!(["node", "title"]),
+            serde_json::json!(["fragment IssueRow", "state"]),
+        ] {
+            let e = decoded_of(forbidden, path.clone(), true);
+            assert_eq!(refusal_of(&e), None, "{path}");
+            let e = decoded_of(undefined, path.clone(), true);
+            assert_eq!(refusal_of(&e), None, "{path}");
         }
     }
 

@@ -27878,6 +27878,7 @@ fn issue(number: u64) -> crate::issues::IssueRecord {
         state_reason: None,
         state_reason_known: true,
         issue_type: Some(None),
+        status: None,
         fields: Some(crate::issues::IssueFields::default()),
         author_login: Some("me".into()),
         author_kind: ngt_proto::AuthorKind::User,

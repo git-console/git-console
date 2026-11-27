@@ -747,6 +747,11 @@ impl IssueView {
             ]));
         }
         out.push(self.state_line(issue, ctx));
+        if let Some(words) = super::issues::status_fact(issue) {
+            let mut spans = vec![label("Status", t)];
+            spans.extend(words);
+            out.push(Line::from(spans));
+        }
         out.extend(self.fix_lines(issue, ctx));
         if let Some(mut ship) = ship_words(issue, t) {
             if let (Ship::In { .. }, Some(at)) = (

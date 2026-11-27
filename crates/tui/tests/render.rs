@@ -47389,6 +47389,7 @@ mod issues_view {
             state_reason: None,
             state_reason_known: true,
             issue_type: Some(None),
+            status: None,
             fields: Some(ngt_core::issues::IssueFields::default()),
             author_login: Some("torben".into()),
             author_kind: AuthorKind::User,
@@ -47821,6 +47822,47 @@ mod issues_view {
         h.press(KeyCode::Char('j'));
         let screen = h.screen(120, 30);
         assert!(!screen.contains("Fields"), "{screen}");
+    }
+
+    /// #676: the preview's Status fact gives the issue's status by its
+    /// name, as GitHub gives it. Nothing when GitHub names none, and
+    /// nothing when it is not known (a GitHub Enterprise Server has no
+    /// issue statuses): never a guess.
+    #[test]
+    fn the_preview_shows_the_issue_status() {
+        let mut list = rows();
+        list[0].record.status = Some(Some(ngt_core::issues::PlanningStatus {
+            name: "In review".into(),
+            category: "started".into(),
+        }));
+        list[1].record.status = None;
+        list[2].record.status = Some(None);
+        let mut h = fill(
+            Harness::new(IconSet::Unicode),
+            list.clone(),
+            sync(MIN, None),
+        );
+        h.drawn(120, 30);
+        let preview = |h: &mut Harness, i: &StoredIssue| {
+            h.app.update(&Update::IssuePreview {
+                id: i.id.clone(),
+                preview: Some(Arc::new(IssuePreview {
+                    issue: i.clone(),
+                    doc: Arc::new(ngt_core::markdown::Doc::parse("Under load.")),
+                    reply: None,
+                    moved_ref: None,
+                })),
+            });
+            h.screen(120, 30)
+        };
+        let screen = preview(&mut h, &list[0]);
+        insta::assert_snapshot!(screen);
+        assert!(screen.contains("Status  In review"), "{screen}");
+        for i in [1, 2] {
+            h.press(KeyCode::Char('j'));
+            let screen = preview(&mut h, &list[i]);
+            assert!(!screen.contains("Status"), "row {i}: {screen}");
+        }
     }
 
     /// The FIX column says what it does not know: `?` with no read and
@@ -51289,6 +51331,31 @@ with 50 workers.\n2. Wait for the token to expire.\n3. Count the 401s.\n\n</deta
         assert!(screen.contains("Fields  ? not known"), "{screen}");
         let screen = opened(IconSet::Unicode, sessions()).screen(120, 60);
         assert!(!screen.contains("Fields"), "none set: {screen}");
+    }
+
+    /// #676: the view's Status fact, under the state: the status by its
+    /// name; no line when GitHub names none or it is not known.
+    #[test]
+    fn the_view_shows_the_issue_status() {
+        let mut p = sessions();
+        p.issue.record.status = Some(Some(ngt_core::issues::PlanningStatus {
+            name: "Backlog".into(),
+            category: "backlog".into(),
+        }));
+        let screen = opened(IconSet::Unicode, p).screen(120, 60);
+        let at = |s: &str| screen.lines().position(|l| l.contains(s));
+        assert!(screen.contains("Status  Backlog"), "{screen}");
+        assert_eq!(
+            at("Status  Backlog"),
+            at("State").map(|n| n + 1),
+            "under the state: {screen}"
+        );
+        for status in [None, Some(None)] {
+            let mut p = sessions();
+            p.issue.record.status = status;
+            let screen = opened(IconSet::Unicode, p).screen(120, 60);
+            assert!(!screen.contains("Status"), "{screen}");
+        }
     }
 
     #[test]
