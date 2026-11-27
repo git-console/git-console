@@ -210,3 +210,10 @@ actionable.
   for a binary that ignores those variables. The whole output of the
   pty is searched for `demo::DENIED`: it found the OSC 8 links to
   github.com, which no screen text shows.
+- The agent benchmark (`tests/agent_bench.rs`, `docs/agent-bench.md`)
+  writes `ngt_core::demo::world` into a real cache from the public world
+  functions (`sections`, `pr_view`). Its answers live in
+  `scripts/agent_bench_questions.json`; `the_reference_answers_hold`
+  fails when a world or CLI change moves one. Change the answer and the
+  file's `version` together. A read that needs the host logs
+  `code="auth"` there; the checker counts those lines.

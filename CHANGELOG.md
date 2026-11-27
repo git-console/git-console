@@ -7,6 +7,11 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- An agent benchmark (#673, `docs/agent-bench.md`): 11 fixed questions
+  that an agent answers with `ngt` on the demo world, with no token and
+  no network. `scripts/agent_bench.py` writes the world into a new
+  cache, prints the questions and scores the answers. It reports
+  correct answers and API points (0: ngt reads its cache), never tokens.
 - `R` in the PR view proposes people who reviewed the PR's files before
   (#676): after the PR's past reviewers, the people who reviewed merged
   PRs that touched its files, each with a count (`reviewed 3 of its
