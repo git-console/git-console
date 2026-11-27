@@ -2071,6 +2071,10 @@ fn feed_window(f: &Feed, looked: &str, now_ms: i64) -> String {
 }
 
 impl Component for ActivityView {
+    fn has_authors(&self) -> bool {
+        true
+    }
+
     fn name(&self) -> &'static str {
         "Activity"
     }

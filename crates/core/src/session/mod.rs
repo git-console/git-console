@@ -1634,7 +1634,7 @@ async fn sync_section_showing<P: Provider>(
                 if let Err(e) = &since {
                     tracing::warn!(
                         code = e.code().as_str(),
-                        "cannot read changes since my reviews: {}",
+                        "cannot read changes since your reviews: {}",
                         e.log_text()
                     );
                     hold_on_rate_limit(cache, &section.key, e, clock).await;
@@ -2048,7 +2048,7 @@ async fn read_asks<P: Provider>(
         Err(e) => {
             tracing::warn!(
                 code = e.code().as_str(),
-                "cannot read my teams: {}",
+                "cannot read your teams: {}",
                 e.log_text()
             );
             None

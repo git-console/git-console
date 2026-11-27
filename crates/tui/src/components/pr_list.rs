@@ -1528,6 +1528,10 @@ fn columns(total: u16, terminal: u16, one_repo: bool, w: &Widest) -> Columns {
 }
 
 impl Component for PrListView {
+    fn has_authors(&self) -> bool {
+        true
+    }
+
     /// `@repo` from the palette (NEX-257): the filter becomes `query`,
     /// shown as its chips; Esc clears it as any filter.
     /// The merge key's note: the selected PR's Merge verdict, as its

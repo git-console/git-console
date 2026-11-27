@@ -2801,6 +2801,10 @@ impl LandedView {
 }
 
 impl Component for LandedView {
+    fn has_authors(&self) -> bool {
+        true
+    }
+
     fn name(&self) -> &'static str {
         "Landed"
     }

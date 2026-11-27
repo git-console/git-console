@@ -1085,6 +1085,10 @@ impl PathView {
 }
 
 impl Component for PathView {
+    fn has_authors(&self) -> bool {
+        true
+    }
+
     fn name(&self) -> &'static str {
         NAME
     }

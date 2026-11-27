@@ -1815,6 +1815,10 @@ pub(crate) fn view_key() -> String {
 }
 
 impl Component for IssuesView {
+    fn has_authors(&self) -> bool {
+        self.on_triage()
+    }
+
     fn name(&self) -> &'static str {
         "issues"
     }

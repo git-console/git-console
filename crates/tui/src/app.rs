@@ -588,12 +588,15 @@ fn symbols(t: &Theme) -> Vec<(String, &'static str)> {
         ("[re-review]".into(), "new commits since your review"),
         ("[merged]".into(), "merged; [closed]: closed"),
         (format!("v1.2{}", i.pre), "a pre-release (in :landed)"),
-        (
-            "(name)".into(),
-            "the author is a bot; (unknown): GitHub gave no account",
-        ),
+        // NEX-441 (doc 73 section 5): a column's mark; a line of text
+        // says `name (bot)`.
+        (BOT_MARK.into(), "bot, after its name; (bot) in a line"),
+        ("(unknown)".into(), "the author: GitHub gave no account"),
     ]
 }
+
+/// The legend's hint for a bot's mark: `text::BOT` without its space.
+const BOT_MARK: &str = "b";
 
 pub struct App {
     /// The root view is at index 0 and is never popped.
@@ -3615,14 +3618,23 @@ impl App {
                 self.global_available(*i) && *i != HELP && named && !keys::shadowed(top, e)
             })
             .map(|(i, _)| Row::Global(i));
-        let symbols = symbols(&self.theme)
-            .into_iter()
+        let legend = symbols(&self.theme);
+        let named = |(g, m): &(String, &str)| {
+            query.is_empty() || format!("{g} {m}").to_lowercase().contains(&query)
+        };
+        // A view with an author column says what its bots' mark is
+        // under its own keys (NEX-441), not in the long legend.
+        let bot = top
+            .has_authors()
+            .then(|| legend.iter().position(|(g, _)| g == BOT_MARK))
+            .flatten();
+        let mark = bot.filter(|i| named(&legend[*i])).map(Row::Symbol);
+        let symbols = legend
+            .iter()
             .enumerate()
-            .filter(|(_, (g, m))| {
-                query.is_empty() || format!("{g} {m}").to_lowercase().contains(&query)
-            })
+            .filter(|(i, s)| Some(*i) != bot && named(s))
             .map(|(i, _)| Row::Symbol(i));
-        own.chain(global).chain(symbols).collect()
+        own.chain(mark).chain(global).chain(symbols).collect()
     }
 
     /// Keys while the help is open: typing filters, Up/Down choose, Enter
@@ -5582,7 +5594,11 @@ impl App {
                     t.key,
                 ),
                 Row::Symbol(i) => (
-                    "Symbols".to_owned(),
+                    if legend[*i].0 == BOT_MARK && self.top().has_authors() {
+                        format!("{} · Symbols", self.top().name())
+                    } else {
+                        "Symbols".to_owned()
+                    },
                     legend[*i].0.clone(),
                     legend[*i].1,
                     t.body,

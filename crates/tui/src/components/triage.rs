@@ -34,7 +34,7 @@ use super::list_view::{ListCursor, Viewport};
 use super::popup::{Choice, centred};
 use super::preview::{padded, section_head};
 use super::status::{Message, count};
-use super::text::{clean, fit, right, width};
+use super::text::{YOU, clean, fit, right, width};
 use crate::action::{Action, Goal};
 use crate::format::{AGO_W, age, ago};
 use crate::keys::{Entry, Group, HELP_ONLY, Key};
@@ -592,7 +592,7 @@ pub struct TriageTab {
     pub(super) read_only: bool,
     /// `ngt demo`: `w` says so in the demo's words.
     pub(super) demo: bool,
-    /// The viewer's login, for "me".
+    /// The viewer's login, for "you".
     pub(super) viewer: Option<String>,
     now_ms: Cell<i64>,
     /// The issue view's one issue (NEX-423): a decision on it opens its
@@ -1186,7 +1186,7 @@ impl TriageTab {
         let mut opts = Vec::new();
         if let Some(me) = &self.viewer {
             opts.push(Opt::new(
-                format!("me ({})", clean(me)),
+                format!("{YOU} ({})", clean(me)),
                 Value::Login(me.clone()),
             ));
             logins.retain(|l| !l.eq_ignore_ascii_case(me));

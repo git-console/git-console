@@ -1581,7 +1581,7 @@ impl XrayView {
                     notes.push("replaced".into());
                 }
                 if v.mine {
-                    notes.push("my review".into());
+                    notes.push("your review".into());
                 }
                 Line::from(vec![
                     Span::styled(format!(" {:<12}", version_label(v)), t.key),
@@ -2028,7 +2028,7 @@ impl XrayView {
         // Before CI and the reviews, which can be long: the row cuts its
         // end.
         if ver.mine {
-            parts.push(Span::styled("my review".to_owned(), t.body));
+            parts.push(Span::styled("your review".to_owned(), t.body));
         }
         match ver.new {
             Some(true) => parts.push(Span::styled("new".to_owned(), t.new)),
@@ -2038,7 +2038,7 @@ impl XrayView {
             _ => {}
         }
         // Its size since the version before, from a stored compare
-        // (NEX-346); after my review and "new", before CI.
+        // (NEX-346); after "your review" and "new", before CI.
         parts.extend(self.step_span(v, ctx));
         parts.push(Self::ci_span(ver, ctx));
         if let Some(r) = self.reviews_text(ver) {
@@ -2390,6 +2390,10 @@ impl XrayView {
 }
 
 impl Component for XrayView {
+    fn has_authors(&self) -> bool {
+        true
+    }
+
     fn name(&self) -> &'static str {
         NAME
     }

@@ -137,7 +137,7 @@ pub async fn since_of(client: &Client, node_ids: &[String]) -> Result<Vec<SinceM
                 todo.extend([b, a]);
             }
             Err(e) if crate::client::asked_too_much(&e) => {
-                tracing::warn!("one PR's changes since my review ask too much; they stay unread");
+                tracing::warn!("one PR's changes since your review ask too much; they stay unread");
             }
             Err(e) => return Err(e),
         }

@@ -4178,6 +4178,56 @@ fn the_help_explains_the_symbols() {
     }
 }
 
+/// NEX-441 (doc 73 section 5): `?` says what the muted `b` after a bot's
+/// name is. A view with an author column says it under its own keys; the
+/// others in the legend. Once on each screen.
+#[test]
+fn the_help_says_what_a_bots_mark_is() {
+    let row = "b          bot, after its name; (bot) in a line";
+    let authors = [
+        "list",
+        "activity",
+        "by PR",
+        "landed",
+        "overlap",
+        "next",
+        "following",
+        "triage",
+        "x-ray",
+        "path",
+    ];
+    let others = ["pr view", "diff", "issues", "checks", "ci board", "doctor"];
+    let mut views = every_view();
+    for name in authors.iter().chain(&others) {
+        let at = views
+            .iter()
+            .position(|(n, _)| n == name)
+            .unwrap_or_else(|| panic!("no {name} in every_view()"));
+        let (_, mut h) = views.swap_remove(at);
+        h.press(KeyCode::Char('?'));
+        // Also "every approval is a bot's" and "both", in the legend. At
+        // 80 columns the help is one column: the lines are in order.
+        type_text(&mut h, "bot");
+        let screen = h.screen(80, 40);
+        let lines: Vec<&str> = screen.lines().collect();
+        let at = |is: &dyn Fn(&str) -> bool| lines.iter().position(|l| is(l));
+        assert_eq!(screen.matches(row).count(), 1, "{name}: {screen}");
+        let mark = at(&|l| l.contains(row)).unwrap();
+        let legend = at(&|l| l.split('│').any(|part| part.trim() == "SYMBOLS"));
+        let legend = legend.unwrap_or_else(|| panic!("{name}: {screen}"));
+        let own = at(&|l| l.contains("· SYMBOLS"));
+        if authors.contains(name) {
+            // Under the view's keys: before the keys of every view and the
+            // legend.
+            assert_eq!(own.map(|o| o + 1), Some(mark), "{name}: {screen}");
+            assert!(mark < legend, "{name}: {screen}");
+        } else {
+            assert_eq!(own, None, "{name}: {screen}");
+            assert!(legend < mark, "{name}: {screen}");
+        }
+    }
+}
+
 /// NEX-285: the legend names the marks the diff's files pane draws (`V`
 /// in both icon sets). NEX-385: it names the Journey line's stages, and
 /// its mark for a release that waits.
@@ -33005,13 +33055,13 @@ mod xray_view {
         };
         let screen = shown(None);
         assert!(
-            v2(&screen).contains("my review · not compared with v1 · no commit CI"),
+            v2(&screen).contains("your review · not compared with v1 · no commit CI"),
             "{screen}"
         );
         let v1 = screen.lines().find(|l| l.contains("v1 9999999")).unwrap();
         assert!(!v1.contains("since") && !v1.contains("compared"), "{v1}");
         for (step, text) in [
-            (Step::RebaseOnly, "my review · rebase only · no commit CI"),
+            (Step::RebaseOnly, "your review · rebase only · no commit CI"),
             (
                 Step::Size {
                     additions: 17,
@@ -33607,7 +33657,7 @@ mod xray_view {
             "lena-s",
             "1 commit",
             "ann approved",
-            "my review",
+            "your review",
         ] {
             assert!(v2.contains(want), "{want}: {v2}");
         }
@@ -34058,7 +34108,7 @@ mod xray_view {
             assert!(screen.contains("compare after v2 with"), "{screen}");
             assert!(screen.contains("enter compare"), "{screen}");
             assert!(chosen(&screen, "v1 ").contains("replaced"), "{screen}");
-            assert!(chosen(&screen, "v2 ").contains("my review"), "{screen}");
+            assert!(chosen(&screen, "v2 ").contains("your review"), "{screen}");
             let (_, asked) = opened(IconSet::Unicode);
             assert_eq!(
                 asked,
@@ -49290,6 +49340,19 @@ mod triage_view {
         };
         assert_eq!(items[0].0.number, 9940);
         assert_eq!(items[0].1, NOW + 3 * DAY);
+    }
+
+    /// NEX-441: the assign picker names the viewer `you`, with the login
+    /// that the write sends, never `me`.
+    #[test]
+    fn the_assign_picker_says_you() {
+        let mut h = open(IconSet::Unicode);
+        h.drawn(120, 30);
+        h.press(KeyCode::Char('@'));
+        let screen = h.screen(120, 30);
+        assert!(screen.contains("Assign "), "{screen}");
+        assert!(screen.contains("you (torben)"), "{screen}");
+        assert!(!screen.contains("me ("), "{screen}");
     }
 
     /// A prepared batch of `n` issues with these writes each, in the words

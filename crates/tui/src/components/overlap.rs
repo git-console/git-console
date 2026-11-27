@@ -851,6 +851,10 @@ impl OverlapView {
 }
 
 impl Component for OverlapView {
+    fn has_authors(&self) -> bool {
+        true
+    }
+
     /// The first read on its way: its wait label's next step (NEX-259);
     /// the preview's wait label, and the end of its dwell.
     fn next_frame_ms(&self, now_ms: i64, _theme: &crate::theme::Theme) -> Option<i64> {

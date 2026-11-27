@@ -2380,6 +2380,10 @@ fn pack(parts: Vec<Span<'static>>, cols: usize) -> Vec<Line<'static>> {
 }
 
 impl Component for NextView {
+    fn has_authors(&self) -> bool {
+        true
+    }
+
     fn name(&self) -> &'static str {
         NAME
     }

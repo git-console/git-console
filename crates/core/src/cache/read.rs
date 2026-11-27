@@ -4800,7 +4800,7 @@ pub(super) fn since_due(
         )?
         .collect::<rusqlite::Result<Vec<(String, i64)>>>()
     })
-    .map_err(|e| Error::cache("read PRs with changes since my review due", e))
+    .map_err(|e| Error::cache("read PRs with changes since your review due", e))
 }
 
 fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
@@ -9991,7 +9991,7 @@ fn my_review(conn: &Connection, pk: i64) -> Result<crate::xray::versions::MyRevi
             },
         )
         .optional()
-        .map_err(|e| Error::cache("read my review", e))?;
+        .map_err(|e| Error::cache("read your review", e))?;
     Ok(match row {
         Some((true, Some(oid), Some(at_ms))) => MyReview::At {
             oid: oid.to_ascii_lowercase(),

@@ -123,7 +123,7 @@ async fn searches_and_details<P: crate::provider::Provider>(
             Err(f) if source == Source::Reviewed && !f.error.stops_all() => {
                 tracing::warn!(
                     code = f.error.code().as_str(),
-                    "next: the search for PRs I reviewed or commented on failed: {}",
+                    "next: the search for PRs you reviewed or commented on failed: {}",
                     f.error.log_text()
                 );
             }

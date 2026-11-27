@@ -263,7 +263,7 @@ fn since_presets(command: &str) -> Vec<(&'static str, &'static str)> {
         ("30d", "30 days"),
     ];
     if matches!(command, "activity" | "landed") {
-        out.push(("last", "since I last looked"));
+        out.push(("last", "since you last looked"));
     }
     out
 }
@@ -1402,7 +1402,7 @@ mod tests {
             ["30m", "12h", "1d", "7d", "30d", "last"]
         );
         let rows = with_values("activity --since l", None);
-        assert_eq!(rows, [("last".into(), "since I last looked".into())]);
+        assert_eq!(rows, [("last".into(), "since you last looked".into())]);
     }
 
     /// NEX-159: repos and logins from the session's values.

@@ -414,6 +414,12 @@ pub trait Component {
         &[]
     }
 
+    /// Whether the view shows an author column (NEX-441): its `?`
+    /// then says what the muted `b` after a bot's name is, under its keys.
+    fn has_authors(&self) -> bool {
+        false
+    }
+
     /// A fact the palette shows beside entry `index` (NEX-257), from
     /// stored data only.
     fn note(&self, _index: usize) -> Option<ActionNote> {

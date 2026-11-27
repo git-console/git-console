@@ -580,7 +580,13 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   never `you`. Columns are measured
   with these words. The login stays where it is the point: copies, filter
   terms and their values, the go-to menu, the reviewers to ask, JSON and
-  the CLI. A landing's merger keeps GitHub's own `[bot]`.
+  the CLI. A landing's merger keeps GitHub's own `[bot]`. A view with
+  an author column says what the `b` is in its `?`, under its own keys.
+- Words that say who did something speak to the viewer (NEX-441):
+  `your review`, `you (lena)`, `since you last looked`; never `my`, `me`
+  or `I`. Names of places keep theirs: `Needs my review`, `Waiting on
+  me`, `My PRs`, `my world`; so do the built-in searches' titles
+  (`Next: reviewed or commented by me`), which JSON prints.
 - A filter shows as chips on the surface tone with "N of M" in warn, in
   the row at the bottom of the view (doc 73, rule 9). While it is typed,
   what passes is at the right end of that row, also with an error: the

@@ -1585,6 +1585,14 @@ tool copies the matching section into the GitHub release notes.
   `renovate (bot)` in text, also in threads and comments (NEX-441). Filter
   terms, copies, JSON and the CLI keep the login. Triage says `(unknown)`
   for an author GitHub gave no account for, not `ghost`.
+- Words that say who did something say `you` and `your` (NEX-441): x-ray
+  says `your review`, triage's assign picker `you (login)`, and the
+  `last` window `since you last looked`. They said `my review`, `me` and
+  `I`. Place names keep theirs: `Needs my review`, `Waiting on me`,
+  `My PRs`, `my world`.
+- `?` says what the muted `b` after a bot's name is (NEX-441): under the
+  view's own keys in a view with an author column, in the legend in the
+  others. The legend said `(name)`, which no view draws now.
 - A long review thread in the diff wraps over several frames, comment by
   comment (#744): Enter or `b` on a thread at GitHub's limit (50
   comments of 65 KB) took 55 ms in one frame. Now the comments that
