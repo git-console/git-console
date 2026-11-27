@@ -5177,7 +5177,7 @@ async fn next_never_holds_the_loop_for_the_snooze_file() {
     );
     drop(lock);
     run.until(|u| matches!(u, Update::Next { .. })).await;
-    let saved = crate::next::snooze::load(&file);
+    let saved = crate::next::snooze::load(&file).unwrap();
     assert_eq!(
         saved.get(&pr_id(1).to_string()).map(String::as_str),
         Some("f")
@@ -5240,7 +5240,12 @@ async fn next_shows_the_snooze_problem_of_its_place_in_the_queue() {
         fingerprint: Some(crate::next::fingerprint(&row)),
     })
     .await;
-    saved(|| crate::next::snooze::load(&file).contains_key(&row.id.to_string())).await;
+    saved(|| {
+        crate::next::snooze::load(&file)
+            .unwrap()
+            .contains_key(&row.id.to_string())
+    })
+    .await;
     drop(seen);
     // Up to B's own queue, which shows the PR snoozed.
     let b_shown = |u: &Update| {
@@ -5263,10 +5268,58 @@ async fn next_shows_the_snooze_problem_of_its_place_in_the_queue() {
         problems
             .iter()
             .flatten()
-            .any(|p| p.starts_with("cannot save the snooze: ")),
+            .any(|p| p.contains("cannot save the snooze: ")),
         "{problems:?}"
     );
     assert_eq!(problems.last(), Some(&None), "B saved: no problem");
+    STATE_DIR.with(|s| *s.borrow_mut() = None);
+}
+
+/// #816: a snooze file that cannot be read is said on `:next`'s problem
+/// line, and every PR shows; a missing file is no snoozes, and no problem.
+#[tokio::test(start_paused = true)]
+async fn next_says_when_the_snooze_file_cannot_be_read() {
+    fresh_clock();
+    let state_dir = Dir::new("next-snooze-unread-state");
+    STATE_DIR.with(|s| *s.borrow_mut() = Some(state_dir.0.clone()));
+    let (mut run, state, _dir) = open_session("next-snooze-unread").await;
+    *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+    let file = crate::next::snooze::file(&state_dir.0, &owner().account);
+    let next = async |run: &mut Run| loop {
+        run.send(Command::Next { sync: false }).await;
+        let Update::Next { shown, problem, .. } =
+            run.until(|u| matches!(u, Update::Next { .. })).await
+        else {
+            unreachable!()
+        };
+        if !shown.queue.rows.is_empty() {
+            return (shown, problem);
+        }
+    };
+    let (_, problem) = next(&mut run).await;
+    assert_eq!(problem, None, "no file: no snoozes, no problem");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "{not json").unwrap();
+    // A `:next` read before the file broke may still come: ask again, a
+    // few times, until one reads the broken file.
+    let mut answers = Vec::new();
+    for _ in 0..5 {
+        let (shown, problem) = next(&mut run).await;
+        assert_eq!(shown.queue.rows[0].pr.id, pr_id(1), "every PR shows");
+        if problem.is_some() {
+            answers.push(problem);
+            break;
+        }
+        answers.push(problem);
+    }
+    assert!(
+        answers
+            .last()
+            .cloned()
+            .flatten()
+            .is_some_and(|p| p.contains("cannot read the snooze file")),
+        "the problem line says why: {answers:?}"
+    );
     STATE_DIR.with(|s| *s.borrow_mut() = None);
 }
 
@@ -8902,28 +8955,24 @@ mod diffs {
         // A new head shown after `:next` was asked for.
         shown_diff(&mut run, HEAD).await;
         drop(lock);
-        // The first `:next` after the ask is its answer; one after a sync
-        // that ends later may show the new head, rightly.
-        if !run.seen[from..]
-            .iter()
-            .any(|u| matches!(u, Update::Next { .. }))
-        {
-            run.until(|u| matches!(u, Update::Next { .. })).await;
-        }
-        let Some(Update::Next { shown, .. }) = run.seen[from..]
-            .iter()
-            .find(|u| matches!(u, Update::Next { .. }))
-        else {
-            unreachable!()
+        // A `:next` read before the first diff showed none may come first,
+        // and one after a sync that ends later may show the new head,
+        // rightly. The first that shows a head is the ask's answer.
+        let looked = |u: &Update| match u {
+            Update::Next { shown, .. } => shown
+                .queue
+                .rows
+                .iter()
+                .find(|r| r.pr.id == pr_id(1))
+                .and_then(|r| r.looked.clone())
+                .map(|l| l.head),
+            _ => None,
         };
-        let looked = shown
-            .queue
-            .rows
-            .iter()
-            .find(|r| r.pr.id == pr_id(1))
-            .and_then(|r| r.looked.clone())
-            .map(|l| l.head);
-        assert_eq!(looked, Some(old), "the head looked at before `:next`");
+        if !run.seen[from..].iter().any(|u| looked(u).is_some()) {
+            run.until(|u| looked(u).is_some()).await;
+        }
+        let first = run.seen[from..].iter().find_map(looked);
+        assert_eq!(first, Some(old), "the head looked at before `:next`");
         STATE_DIR.with(|s| *s.borrow_mut() = None);
     }
 
@@ -21662,17 +21711,17 @@ async fn a_snooze_moves_a_pr_apart_until_it_changes() {
     let (shown, _) = next(&mut run, snooze(Some(crate::next::fingerprint(&row)))).await;
     assert!(shown.queue.rows.iter().all(|r| r.pr.id != row.id));
     assert_eq!(shown.snoozed[0].pr.id, row.id);
-    assert!(crate::next::snooze::load(&file).contains_key(&id));
+    assert!(crate::next::snooze::load(&file).unwrap().contains_key(&id));
 
     let (shown, _) = next(&mut run, snooze(None)).await;
     assert!(shown.snoozed.is_empty());
     assert_eq!(shown.queue.rows[0].pr.id, row.id);
-    assert!(crate::next::snooze::load(&file).is_empty());
+    assert!(crate::next::snooze::load(&file).unwrap().is_empty());
 
     let (shown, _) = next(&mut run, snooze(Some("an older head|ci|review".into()))).await;
     assert!(shown.snoozed.is_empty(), "changed since: awake");
     // #815: the wake is saved off the loop, after the queue is read.
-    saved(|| crate::next::snooze::load(&file).is_empty()).await;
+    saved(|| crate::next::snooze::load(&file).unwrap().is_empty()).await;
 
     // A file where the snoozes' directory should be.
     std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
@@ -21680,7 +21729,7 @@ async fn a_snooze_moves_a_pr_apart_until_it_changes() {
     let (shown, problem) = next(&mut run, snooze(Some(crate::next::fingerprint(&row)))).await;
     assert!(shown.snoozed.is_empty());
     assert!(
-        problem.is_some_and(|p| p.starts_with("cannot save the snooze")),
+        problem.is_some_and(|p| p.contains("cannot save the snooze")),
         "the failure shows"
     );
     STATE_DIR.with(|s| *s.borrow_mut() = None);

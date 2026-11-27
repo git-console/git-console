@@ -1349,27 +1349,31 @@ pub mod snooze {
             .join(format!("{}.json", paths::account_name(account)))
     }
 
-    /// The snoozes. A missing file is none; a file that cannot be read
-    /// is logged and read as none: every PR shows, none is hidden.
-    pub fn load(path: &Path) -> Snoozes {
+    /// The snoozes. A missing file is none. A file that cannot be read,
+    /// or holds no snoozes ngt can read, is an error (#816): the caller
+    /// shows every PR, and says why.
+    pub fn load(path: &Path) -> Result<Snoozes> {
+        let fail = |e| crate::Error::io("cannot read the snooze file", e);
         match std::fs::read_to_string(path) {
-            Ok(text) => serde_json::from_str(&text).unwrap_or_else(|e| {
-                tracing::warn!("cannot read the snoozes {}: {e}", path.display());
-                Snoozes::new()
-            }),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Snoozes::new(),
-            Err(e) => {
-                tracing::warn!("cannot read the snoozes {}: {e}", path.display());
-                Snoozes::new()
-            }
+            Ok(text) => serde_json::from_str(&text)
+                .map_err(|e| fail(std::io::Error::new(std::io::ErrorKind::InvalidData, e))),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Snoozes::new()),
+            Err(e) => Err(fail(e)),
         }
     }
 
-    /// `load` on the blocking pool, for async callers (the CLI).
+    /// `load` on the blocking pool, for async callers (the CLI). A file
+    /// that cannot be read is logged and read as none: every PR shows,
+    /// none is hidden.
     pub async fn read(path: PathBuf) -> Snoozes {
-        tokio::task::spawn_blocking(move || load(&path))
-            .await
-            .unwrap_or_default()
+        tokio::task::spawn_blocking(move || {
+            load(&path).unwrap_or_else(|e| {
+                tracing::warn!("{} ({})", e.log_text(), path.display());
+                Snoozes::new()
+            })
+        })
+        .await
+        .unwrap_or_default()
     }
 
     /// Save the snoozes. Blocks on disk I/O: call it from a worker.
@@ -2482,7 +2486,7 @@ mod tests {
             })
             .unwrap();
         });
-        assert_eq!(snooze::load(&path).len(), 40);
+        assert_eq!(snooze::load(&path).unwrap().len(), 40);
         // One window saw pr0-0 and pr0-1 wake; another snoozed pr0-1
         // again in between.
         let woken: snooze::Snoozes = [("pr0-0", "old"), ("pr0-1", "old")]
@@ -2493,7 +2497,7 @@ mod tests {
         })
         .unwrap();
         snooze::update(&path, |s| snooze::wake(s, &woken)).unwrap();
-        let s = snooze::load(&path);
+        let s = snooze::load(&path).unwrap();
         assert_eq!(
             (s.len(), s.get("pr0-1").map(String::as_str)),
             (39, Some("new"))
@@ -2520,7 +2524,7 @@ mod tests {
         std::fs::remove_dir(&path).unwrap();
         std::fs::write(&path, r#"{"other": "#).unwrap();
         snooze::update(&path, snooze).unwrap();
-        assert_eq!(snooze::load(&path).len(), 1);
+        assert_eq!(snooze::load(&path).unwrap().len(), 1);
         let aside: Vec<_> = std::fs::read_dir(path.parent().unwrap())
             .unwrap()
             .map(|e| e.unwrap().path())
@@ -2542,13 +2546,18 @@ mod tests {
             user_db_id: 7,
         };
         let path = snooze::file(&dir, &account);
-        assert!(snooze::load(&path).is_empty(), "no file: none");
+        assert!(snooze::load(&path).unwrap().is_empty(), "no file: none");
         let mut s = snooze::Snoozes::new();
         s.insert("pr:gh:1:1".into(), "a|b|c".into());
         snooze::save(&path, &s).unwrap();
-        assert_eq!(snooze::load(&path), s);
+        assert_eq!(snooze::load(&path).unwrap(), s);
         std::fs::write(&path, "{not json").unwrap();
-        assert!(snooze::load(&path).is_empty());
+        // #816: an error, never "no snoozes".
+        let e = snooze::load(&path).unwrap_err();
+        assert!(
+            e.to_string().starts_with("cannot read the snooze file: "),
+            "{e}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

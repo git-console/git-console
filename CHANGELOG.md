@@ -2384,6 +2384,9 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- `:next` says when the snooze file cannot be read (#816): its problem
+  line says `cannot read the snooze file: …`, and every PR shows. Before,
+  such a file looked like no snoozes.
 - Snoozing a PR, and `:next`, no longer hold the session while the
   snooze file is read or saved (#815): when another ngt holds that file or
   the disk is slow, a PR opened or a search asked for comes at once, and

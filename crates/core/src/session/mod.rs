@@ -5828,7 +5828,12 @@ impl<P: Provider + Send + Sync> Session<P> {
                         .clone()
                         .filter(|(at, _)| at.as_ref() == Some(&read))
                         .map(|(_, problem)| problem);
-                    (crate::next::snooze::load(&read), problem)
+                    // #816: a file that cannot be read is said, never
+                    // taken for "no snoozes".
+                    match crate::next::snooze::load(&read) {
+                        Ok(snoozes) => (snoozes, None, problem),
+                        Err(e) => (Default::default(), Some(e.to_string()), problem),
+                    }
                 }),
             )
         });
@@ -5848,10 +5853,12 @@ impl<P: Provider + Send + Sync> Session<P> {
         }
         let files = self.snoozes.clone();
         self.answer_later_as(async move {
-            let ((snoozes, snooze_problem), path) = match snoozes {
+            let ((snoozes, unread, snooze_problem), path) = match snoozes {
                 Some((p, read)) => (read.await, Some(p)),
                 None => Default::default(),
             };
+            // Every PR shows when the snoozes cannot be read (#816).
+            problems.extend(unread);
             let (mut shown, woken) = crate::next::split(queue, &snoozes);
             if !woken.is_empty()
                 && let Some(p) = path
