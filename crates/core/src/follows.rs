@@ -165,6 +165,63 @@ pub fn choose(path: &Path, key: &Key, choice: Option<Choice>) -> Result<()> {
     })
 }
 
+/// `*` on one change (NEX-438), decided against the file under its lock,
+/// so a press never acts on an old read: mine (followed by itself) is
+/// muted, and a mute is dropped; another's is followed, and a follow is
+/// dropped. Returns the choice it leaves (`None`: none). A file that
+/// cannot be read, an entry for `key` this build cannot read, or a file of
+/// a newer version is refused, and the file stays as it is: a toggle must
+/// not lose every other choice. Blocks on disk I/O.
+pub fn toggle(path: &Path, key: &Key, mine: bool, at_ms: i64) -> Result<Option<How>> {
+    let refuse =
+        |why: String| crate::Error::io("cannot change the follow file", std::io::Error::other(why));
+    paths::locked(path, || {
+        let mut stored: Stored = match std::fs::read_to_string(path) {
+            Ok(text) => serde_json::from_str(&text)
+                .map_err(|e| refuse(format!("it cannot be read ({e}); it stays as it is")))?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Stored::default(),
+            Err(e) => return Err(crate::Error::io("cannot read the follow file", e)),
+        };
+        if stored.version > VERSION {
+            return Err(refuse(format!(
+                "a newer ngt wrote it (version {}); update ngt to change it",
+                stored.version
+            )));
+        }
+        let name = key.to_string();
+        let now = match stored.follows.get(&name) {
+            Some(v) => Some(
+                Choice::deserialize(v)
+                    .map_err(|_| refuse("a newer ngt wrote this entry".to_owned()))?
+                    .how,
+            ),
+            None => None,
+        };
+        let next = after_toggle(mine, now);
+        stored.version = VERSION;
+        match next {
+            Some(how) => {
+                let value =
+                    serde_json::to_value(Choice { how, at_ms }).expect("a choice serializes");
+                stored.follows.insert(name, value)
+            }
+            None => stored.follows.remove(&name),
+        };
+        save(path, &stored)?;
+        Ok(next)
+    })
+}
+
+/// The choice `*` leaves, from the one it finds: mine is muted, and a mute
+/// is dropped; another's is followed, and a follow is dropped.
+pub fn after_toggle(mine: bool, now: Option<How>) -> Option<How> {
+    match (mine, now) {
+        (true, Some(How::Mute)) | (false, Some(How::Follow)) => None,
+        (true, _) => Some(How::Mute),
+        (false, _) => Some(How::Follow),
+    }
+}
+
 /// What is followed and how: each PR of `mine` by itself unless muted,
 /// and each change chosen. A mute of a PR that is not mine is no choice
 /// (it would hide nothing). Keys ngt cannot read are left out. In key
@@ -322,6 +379,43 @@ mod tests {
         std::fs::write(&path, &newer).unwrap();
         assert_eq!(load(&path).unwrap().len(), 1);
         assert!(choose(&path, &Key::Pr(pr(4)), Some(choice(How::Follow, 4))).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), newer);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `*` decides against the file: mine mutes and unmutes, another's
+    /// follows and unfollows, whatever an old read said; a file that
+    /// cannot be read, or of a newer version, is refused and stays as it
+    /// is (review of #857, 2 to 4).
+    #[test]
+    fn a_toggle_decides_against_the_file_and_refuses_what_it_cannot_read() {
+        let dir = std::env::temp_dir().join(format!(
+            "ngt-follows-toggle-{}-{}",
+            std::process::id(),
+            crate::time::now_ms()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("follows.json");
+        let (mine, theirs) = (Key::Pr(pr(1)), Key::Pr(pr(2)));
+        assert_eq!(toggle(&path, &mine, true, 1).unwrap(), Some(How::Mute));
+        assert_eq!(toggle(&path, &mine, true, 2).unwrap(), None);
+        assert_eq!(toggle(&path, &theirs, false, 3).unwrap(), Some(How::Follow));
+        assert_eq!(toggle(&path, &theirs, false, 4).unwrap(), None);
+        assert_eq!(toggle(&path, &mine, true, 5).unwrap(), Some(How::Mute));
+        assert_eq!(load(&path).unwrap().len(), 1);
+        // A file that cannot be read stays: no `.bad-` copy, no fresh file.
+        std::fs::write(&path, "{ not json").unwrap();
+        assert!(toggle(&path, &theirs, false, 6).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ not json");
+        let aside = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().contains(".bad-"))
+            .count();
+        assert_eq!(aside, 0, "nothing moved aside");
+        let newer = r#"{"version":2,"follows":{}}"#;
+        std::fs::write(&path, newer).unwrap();
+        assert!(toggle(&path, &theirs, false, 7).is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), newer);
         let _ = std::fs::remove_dir_all(&dir);
     }

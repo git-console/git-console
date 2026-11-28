@@ -101,6 +101,9 @@ pub struct Demo {
     now: Time,
     /// The PRs snoozed in `:next`, by number.
     snoozed: BTreeSet<u64>,
+    /// What is followed by choice, and mutes (NEX-438): kept for this run
+    /// only, as the snoozes.
+    follows: crate::follows::Choices,
     /// The section on screen.
     shown: usize,
     /// What the views on screen read last, each read again by `poll`:
@@ -129,6 +132,7 @@ impl Demo {
         Self {
             now,
             snoozed: world::SNOOZED.into_iter().collect(),
+            follows: world::follows(),
             shown: 0,
             open: None,
             preview: None,
@@ -166,7 +170,7 @@ impl Demo {
     /// What is followed, and where each stands (NEX-438): people meet
     /// Follow first here.
     fn followed(&self) -> Update {
-        Update::Followed(Arc::new(world::followed(self.now)))
+        Update::Followed(Arc::new(world::followed(self.now, &self.follows)))
     }
 
     /// What the session sends before any request: the account, an empty
@@ -336,6 +340,27 @@ impl Demo {
                 Answer::one(self.next())
             }
             Command::SnoozeIssue { .. } => Answer::one(self.next()),
+            // Kept for this run only: Following shows it, no file does.
+            Command::Follow { key } => {
+                // The real rule: mine is the world's user's.
+                let mine = match &key {
+                    crate::follows::Key::Pr(id) => world::is_mine(id),
+                    crate::follows::Key::Issue(_) => false,
+                };
+                let name = key.to_string();
+                let now = self.follows.get(&name).map(|c| c.how);
+                let how = crate::follows::after_toggle(mine, now);
+                match how {
+                    Some(how) => self
+                        .follows
+                        .insert(name, crate::follows::Choice { how, at_ms: now_ms }),
+                    None => self.follows.remove(&name),
+                };
+                Answer::of(vec![
+                    Update::FollowChanged { key, how, mine },
+                    self.followed(),
+                ])
+            }
             Command::Activity { filter, .. } => {
                 let default = crate::events::Filter {
                     limit: filter.limit,

@@ -698,6 +698,13 @@ pub trait Component {
         None
     }
 
+    /// The change the view's row names for `*` (NEX-438), when the row
+    /// knows it better than `subject`: a Following row of a PR or an issue
+    /// that is not stored. `None`: take the subject's.
+    fn follow_key(&self) -> Option<ngt_core::follows::Key> {
+        None
+    }
+
     /// It shows what is followed (NEX-438): `F` leads here.
     fn shows_followed(&self) -> bool {
         false

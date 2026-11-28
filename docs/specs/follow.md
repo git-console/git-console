@@ -7,9 +7,9 @@ the types and `of`; `pr status` gives it as `standing`, and the cache fills
 section 4 (`components/follow.rs`); the Following tab and the PR view's Path
 block; auto-merge (#758): `queue` and `blocked`, from the detail;
 section 2's set (`follows`, `Cache::followed`): the session sends
-`Update::Followed` when it connects and after each section and `:next`
-sync. The `*` key, the repos kept in my world and the pass with its log
-come later.
+`Update::Followed` when it connects, after each section and `:next`
+sync, and after `*` (`Command::Follow`, saved in the follow file first).
+The repos kept in my world and the pass with its log come later.
 
 ## 1. Standing
 

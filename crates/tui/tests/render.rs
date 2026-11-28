@@ -54534,6 +54534,17 @@ mod following_tab {
         sent(&mut h, all, Some(NOW));
         h.press(KeyCode::Enter);
         assert_eq!(commands_of(&mut h), [find("org/api-gateway", 4812)]);
+        // `*` on a row whose PR is not stored: its change, by the row's key
+        // (review of #857, 1).
+        let mut unstored = rows();
+        unstored[2].what = What::Pr(id(4812), None);
+        let mut h = on("#4812 ");
+        sent(&mut h, unstored, Some(NOW));
+        h.press(KeyCode::Char('*'));
+        let want = Command::Follow {
+            key: ngt_core::follows::Key::Pr(id(4812)),
+        };
+        assert_eq!(commands_of(&mut h), [want]);
         let mut h = on("#801 ");
         h.press(KeyCode::Char('d'));
         assert_eq!(commands_of(&mut h), []);
@@ -54555,11 +54566,24 @@ mod following_tab {
         )));
         let mut h = on("#4812 ");
         let before = h.screen(200, 50);
-        for key in ['z', 'l', 'h', 'i', 'n', 'x', '*'] {
+        for key in ['z', 'l', 'h', 'i', 'n', 'x'] {
             h.press(KeyCode::Char(key));
             assert_eq!(commands_of(&mut h), [], "{key}");
             assert_eq!(h.screen(200, 50), before, "{key}");
         }
+        // `*` acts on the row (NEX-438): it sends the row's change; the
+        // session decides what it does.
+        h.press(KeyCode::Char('*'));
+        let sent = commands_of(&mut h);
+        assert!(
+            sent.iter().any(|c| matches!(
+                c,
+                Command::Follow {
+                    key: ngt_core::follows::Key::Pr(id),
+                } if id.number == 4812
+            )),
+            "{sent:?}"
+        );
     }
 
     /// What is followed is the account's: after a switch there is no tab

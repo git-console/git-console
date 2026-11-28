@@ -751,6 +751,13 @@ pub enum Update {
     NotSaved {
         message: String,
     },
+    /// `*` was saved (NEX-438): the choice it left on `key` (`None`:
+    /// none), and whether the change is mine (followed by itself).
+    FollowChanged {
+        key: crate::follows::Key,
+        how: Option<crate::follows::How>,
+        mine: bool,
+    },
     /// Something needs the user, who is away (NEX-132): the TUI rings the
     /// terminal. ngt's own words and refs only.
     Alert {
@@ -906,6 +913,7 @@ impl Update {
             Self::ThemeSaved { .. } => "ThemeSaved",
             Self::ThemeNotSaved { .. } => "ThemeNotSaved",
             Self::NotSaved { .. } => "NotSaved",
+            Self::FollowChanged { .. } => "FollowChanged",
             Self::Alert { .. } => "Alert",
             Self::Doctor(_) => "Doctor",
             Self::DoctorFailed(_) => "DoctorFailed",
@@ -1283,6 +1291,11 @@ pub enum Command {
         batch: Arc<crate::triage::Batch>,
         held: Vec<ngt_proto::IssueId>,
     },
+    /// `*` on a change (NEX-438): core decides against the follow file
+    /// (`follows::toggle`) and whether the change is mine (the cache's
+    /// author). Answered with `FollowChanged` or `NotSaved`, then
+    /// `Followed`.
+    Follow { key: crate::follows::Key },
     /// Snooze a PR in `:next` at `fingerprint` (`next::fingerprint`), or
     /// wake it with `None`. Answered with `Next`.
     Snooze {
@@ -3359,8 +3372,8 @@ struct Session<P> {
     /// The snooze file's reads and saves (#815). It keeps its own lock
     /// for another ngt (`snooze::update`).
     snoozes: files::StateFiles,
-    /// The follow file's reads (NEX-438), as the snoozes': a read never
-    /// passes a save.
+    /// The follow file's reads and saves (NEX-438), as the snoozes': a
+    /// read never passes a save.
     follows: files::StateFiles,
     /// Answers that wait for a state file's read, and the cache they are
     /// of (#788): `answer_later`.
@@ -5792,9 +5805,20 @@ impl<P: Provider + Send + Sync> Session<P> {
     /// nothing: the views keep the last good one. Always true: it sends
     /// nothing on the loop.
     fn send_followed(&mut self) -> bool {
-        let Some((cache, _)) = self.shown.clone() else {
-            return true;
-        };
+        if let Some(read) = self.followed_read() {
+            self.answer_later(async move { read.await.into_iter().collect() });
+        }
+        true
+    }
+
+    /// What is followed, as `send_followed` sends it: the follow file's
+    /// read is queued now, after the saves before it; the future reads the
+    /// cache when it has the file. `None`: no account shown. A failed cache
+    /// read gives no update.
+    fn followed_read(
+        &self,
+    ) -> Option<impl Future<Output = Option<Update>> + Send + Sync + 'static> {
+        let (cache, _) = self.shown.clone()?;
         let now = (self.clock)();
         // After the saves before it (`StateFiles::read`). `None`: the read
         // did not end (its job was lost): no "none chosen" either.
@@ -5806,7 +5830,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                 }))
             })
         });
-        self.answer_later(async move {
+        Some(async move {
             let read = match read {
                 Some(read) => read.await.unwrap_or_else(|| {
                     Err("cannot read the follow file: the read did not end".into())
@@ -5820,7 +5844,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             match cache.followed(choices, now).await {
                 Ok(mut view) => {
                     view.problem = problem;
-                    vec![Update::Followed(Arc::new(view))]
+                    Some(Update::Followed(Arc::new(view)))
                 }
                 Err(e) => {
                     tracing::warn!(
@@ -5828,9 +5852,61 @@ impl<P: Provider + Send + Sync> Session<P> {
                         "cannot read what is followed: {}",
                         e.log_text()
                     );
-                    vec![]
+                    None
                 }
             }
+        })
+    }
+
+    /// `*` on one change (NEX-438), off the loop: whether it is mine comes
+    /// from the cache, then `follows::toggle` decides against the file under
+    /// its lock. The save is queued now, so a later read waits for it; it
+    /// waits in turn for the cache's answer. Then what is followed, read
+    /// after the save. No state directory: the status line says so, as a
+    /// snooze does.
+    fn follow(&mut self, key: crate::follows::Key) -> bool {
+        let Some(path) = self.follow_file() else {
+            let message = "cannot follow: no state directory".to_owned();
+            self.answer_later(async move { vec![Update::NotSaved { message }] });
+            return true;
+        };
+        let Some((cache, _)) = self.shown.clone() else {
+            return true;
+        };
+        let at_ms = (self.clock)();
+        let (tell, mine) = tokio::sync::oneshot::channel::<bool>();
+        let toggled = key.clone();
+        let done = self.follows.read(move || {
+            // The future below drops `tell` when it goes: then nothing.
+            let mine = mine.blocking_recv().ok()?;
+            let saved = crate::follows::toggle(&path, &toggled, mine, at_ms);
+            Some((mine, saved.map_err(|e| e.to_string())))
+        });
+        let followed = self.followed_read();
+        self.answer_later(async move {
+            let mine = match &key {
+                crate::follows::Key::Pr(id) => (cache.get_pr_summary(id.clone()).await)
+                    .ok()
+                    .flatten()
+                    .and_then(|pr| pr.author_login)
+                    .is_some_and(|a| a.eq_ignore_ascii_case(cache.login())),
+                // Only PRs are followed by themselves.
+                crate::follows::Key::Issue(_) => false,
+            };
+            let _ = tell.send(mine);
+            let mut out = vec![match done.await {
+                Some((mine, Ok(how))) => Update::FollowChanged { key, how, mine },
+                Some((_, Err(e))) => Update::NotSaved {
+                    message: format!("cannot save the follow: {e}"),
+                },
+                None => Update::NotSaved {
+                    message: "cannot save the follow: the save did not end".to_owned(),
+                },
+            }];
+            if let Some(followed) = followed {
+                out.extend(followed.await);
+            }
+            out
         });
         true
     }
@@ -9558,6 +9634,7 @@ async fn run_loop<P, C, F>(
                 Some(Command::TriageSnooze { items }) => s.triage_snooze(items).await,
                 Some(Command::TriageAsked(id)) => s.triage_asked(id).await,
                 Some(Command::TriageReplies) => s.triage_replies().await,
+                Some(Command::Follow { key }) => s.follow(key),
                 Some(Command::Snooze { id, fingerprint }) => {
                     s.snooze(id.to_string(), fingerprint);
                     s.send_next(next_pending.is_some(), false).await;

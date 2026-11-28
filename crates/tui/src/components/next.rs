@@ -2968,6 +2968,10 @@ impl Component for NextView {
         self.following().is_some()
     }
 
+    fn follow_key(&self) -> Option<ngt_core::follows::Key> {
+        self.following()?.chosen_key()
+    }
+
     fn show_followed(&mut self, at: &[(String, u64)]) {
         self.go_to_tab(Tab::Following);
         if let Some(f) = &mut self.followed {

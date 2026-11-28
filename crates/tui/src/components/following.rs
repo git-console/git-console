@@ -529,6 +529,14 @@ impl Following {
         }
     }
 
+    /// The change of the chosen row, also when it is not stored (NEX-438).
+    pub fn chosen_key(&self) -> Option<ngt_core::follows::Key> {
+        Some(match &self.chosen()?.what {
+            What::Pr(id, _) => ngt_core::follows::Key::Pr(id.clone()),
+            What::Issue(id, _) => ngt_core::follows::Key::Issue(id.clone()),
+        })
+    }
+
     /// The stored PR of the chosen row.
     pub fn chosen_pr(&self) -> Option<&ngt_core::cache::PrSummary> {
         match &self.chosen()?.what {

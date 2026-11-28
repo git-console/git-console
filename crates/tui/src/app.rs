@@ -200,6 +200,16 @@ const GLOBAL: &[Entry] = &[
         group: Group::GoTo,
         short: "following",
     },
+    // NEX-438: on any row that names a stored PR or an issue. Mine are
+    // followed by themselves: `*` mutes one, and unmutes it.
+    Entry {
+        keys: &[Key::char('*')],
+        hint: "*",
+        label: "follow or mute",
+        priority: 12,
+        group: Group::Act,
+        short: "follow",
+    },
 ];
 
 /// The palette's key of the PR list, which has no key of its own (Esc goes
@@ -270,6 +280,7 @@ const GOTO: usize = 14;
 const NEXT: usize = 15;
 const BOARD: usize = 16;
 const FOLLOWING: usize = 17;
+const FOLLOW: usize = 18;
 
 /// From this size the header is large: a context block and a grid of
 /// hints by group (NEX-253, k9s). Smaller, or after Ctrl-E, it is one
@@ -3431,6 +3442,7 @@ impl App {
             LAST => self.swap || self.stack.len() > 1 || !self.forward.is_empty(),
             GOTO => goto::leads(&self.top().subject(), self.top().name()),
             FOLLOWING => self.followed.is_some(),
+            FOLLOW => self.follow_target().is_some(),
             _ => true,
         }
     }
@@ -3481,6 +3493,59 @@ impl App {
             text: crate::components::following::note(view, self.now_ms, &self.scope)?,
             tone: crate::components::NoteTone::Plain,
         })
+    }
+
+    /// What `*` acts on (NEX-438): the change of the view's row, which a
+    /// Following row names also when its PR or issue is not stored; else
+    /// the issue under the cursor, else its stored PR. `None`: none, or
+    /// what is followed is not known yet.
+    fn follow_target(&self) -> Option<ngt_core::follows::Key> {
+        use ngt_core::follows::Key;
+        self.followed.as_ref()?;
+        if let Some(key) = self.top().follow_key() {
+            return Some(key);
+        }
+        let subject = self.top().subject();
+        match (subject.issue, subject.pr) {
+            (Some(i), _) => Some(Key::Issue(i.id.clone())),
+            (None, Some(crate::subject::PrAt::Row(pr))) => Some(Key::Pr(pr.id.clone())),
+            _ => None,
+        }
+    }
+
+    /// `*`: the session decides against the follow file what it does
+    /// (`follows::toggle`), and `FollowChanged` says it. While the follow
+    /// file cannot be read, it is refused: a toggle then would act on no
+    /// choices (review of #857, 3).
+    fn follow(&mut self) -> Action {
+        let Some(key) = self.follow_target() else {
+            return Action::None;
+        };
+        if let Some(problem) = self.followed.as_ref().and_then(|f| f.problem.clone()) {
+            self.say(Message::failure(format!("cannot follow: {problem}")));
+            return Action::Consumed;
+        }
+        Action::Send(Command::Follow { key })
+    }
+
+    /// What `*` did, as the session saved it: `#7 followed`, `#4812 muted`.
+    fn followed_said(
+        key: &ngt_core::follows::Key,
+        how: Option<ngt_core::follows::How>,
+        mine: bool,
+    ) -> String {
+        use ngt_core::follows::{How, Key};
+        let n = match key {
+            Key::Pr(id) => id.number,
+            Key::Issue(id) => id.number,
+        };
+        let did = match (how, mine) {
+            (Some(How::Mute), _) => "muted",
+            (Some(How::Follow), _) => "followed",
+            (None, true) => "followed again",
+            (None, false) => "no longer followed",
+        };
+        format!("#{n} {did}")
     }
 
     /// `F`: the Following tab, on the issue or the PR under the cursor, or
@@ -3552,6 +3617,7 @@ impl App {
                 self.open_followed();
                 Action::Consumed
             }
+            FOLLOW => self.follow(),
             BOARD => self.ci_board_view(),
             HELP => {
                 // The row last chosen in this kind of view (NEX-246).
@@ -4597,6 +4663,9 @@ impl App {
             }
             Update::ThemeNotSaved { message } | Update::NotSaved { message } => {
                 self.say(Message::failure(message.clone()));
+            }
+            Update::FollowChanged { key, how, mine } => {
+                self.say(Message::info(Self::followed_said(key, *how, *mine)));
             }
             // The session sends it only while the user is away (NEX-132).
             Update::Alert { text } => self.alerts.push_back(text.clone()),
@@ -6962,6 +7031,61 @@ mod tests {
 
     fn app() -> App {
         app_with_rx().0
+    }
+
+    /// NEX-438: `*` sends the row's change; the session decides what it
+    /// does, and the header says what it did (`FollowChanged`). Before the
+    /// session said what is followed, `*` does nothing; while the follow
+    /// file cannot be read, it is refused and says why (review of #857, 3).
+    #[test]
+    fn star_sends_the_change_and_says_what_the_session_did() {
+        use ngt_core::followed::FollowedView;
+        use ngt_core::follows::{How, Key};
+        let (mut app, mut rx) = app_with_rx();
+        let id = ngt_proto::PrId {
+            host: ngt_proto::Host::github_com(),
+            repo_db_id: 1,
+            number: 7,
+        };
+        let drain = |rx: &mut mpsc::Receiver<Command>| -> Vec<Command> {
+            std::iter::from_fn(|| rx.try_recv().ok()).collect()
+        };
+        let follows = |sent: &[Command]| sent.iter().any(|c| matches!(c, Command::Follow { .. }));
+        drain(&mut rx);
+        press(&mut app, KeyCode::Char('*'));
+        assert!(!follows(&drain(&mut rx)), "not known yet");
+        let view = |problem: Option<&str>| FollowedView {
+            rows: Vec::new(),
+            read_at_ms: Some(0),
+            held_out: Some(0),
+            problem: problem.map(str::to_owned),
+        };
+        app.update(&Update::Followed(std::sync::Arc::new(view(Some(
+            "cannot read the follow file",
+        )))));
+        drain(&mut rx);
+        press(&mut app, KeyCode::Char('*'));
+        assert!(!follows(&drain(&mut rx)), "refused while it cannot be read");
+        let said = app.message().map(|m| m.text.clone()).unwrap_or_default();
+        assert!(said.contains("cannot read the follow file"), "{said}");
+        app.update(&Update::Followed(std::sync::Arc::new(view(None))));
+        drain(&mut rx);
+        press(&mut app, KeyCode::Char('*'));
+        let want = Command::Follow {
+            key: Key::Pr(id.clone()),
+        };
+        assert!(drain(&mut rx).contains(&want));
+        let cases = [
+            (Some(How::Follow), false, "#7 followed"),
+            (None, false, "#7 no longer followed"),
+            (Some(How::Mute), true, "#7 muted"),
+            (None, true, "#7 followed again"),
+        ];
+        for (how, mine, said) in cases {
+            let key = Key::Pr(id.clone());
+            app.update(&Update::FollowChanged { key, how, mine });
+            assert_eq!(app.message().map(|m| m.text.as_str()), Some(said));
+        }
     }
 
     #[test]

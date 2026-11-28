@@ -29415,6 +29415,93 @@ async fn the_session_sends_what_is_followed() {
     STATE_DIR.with(|s| *s.borrow_mut() = None);
 }
 
+/// NEX-438 (review of #857): `*` (`Command::Follow`) is decided by core:
+/// mine (by the cache's author) mutes and unmutes, another's follows and
+/// unfollows, against the file, whatever the TUI last saw. Each answer is
+/// `FollowChanged`, then a `Followed` read after the save. With no state
+/// directory it says so.
+#[tokio::test(start_paused = true)]
+async fn a_follow_is_decided_by_core_and_shown() {
+    use crate::follows::{How, Key};
+    use crate::standing::Follow;
+    fresh_clock();
+    let state_dir = Dir::new("follow-state");
+    STATE_DIR.with(|s| *s.borrow_mut() = Some(state_dir.0.clone()));
+    let dir = Dir::new("follow");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let mut mine = pr(1);
+    mine.author_login = Some("me".into());
+    seed(&cache, vec![mine.clone(), pr(2)], 10 * MIN).await;
+    let state = Arc::new(State::default());
+    *state.fallback.lock().unwrap() = Some(vec![mine, pr(2)]);
+    let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+    let mut run = Run::start(Some((cache, "me@github.com".into())), connect);
+    run.until(|u| matches!(u, Update::Followed(_))).await;
+    // `*`, then what it did and what is followed after it.
+    let press = async |run: &mut Run, n: u64| {
+        run.send(Command::Follow {
+            key: Key::Pr(pr_id(n)),
+        })
+        .await;
+        let Update::FollowChanged { how, mine, .. } = run
+            .until(|u| matches!(u, Update::FollowChanged { .. }))
+            .await
+        else {
+            unreachable!()
+        };
+        let Update::Followed(view) = run.until(|u| matches!(u, Update::Followed(_))).await else {
+            unreachable!()
+        };
+        let rows: Vec<(u64, Follow)> = view.rows.iter().map(|r| (r.number(), r.follow)).collect();
+        (how, mine, rows)
+    };
+    assert_eq!(
+        press(&mut run, 2).await,
+        (
+            Some(How::Follow),
+            false,
+            vec![(1, Follow::Auto), (2, Follow::Chosen)]
+        )
+    );
+    assert_eq!(
+        press(&mut run, 1).await,
+        (
+            Some(How::Mute),
+            true,
+            vec![(1, Follow::Muted), (2, Follow::Chosen)]
+        )
+    );
+    assert_eq!(
+        press(&mut run, 2).await,
+        (None, false, vec![(1, Follow::Muted)])
+    );
+    assert_eq!(
+        press(&mut run, 1).await,
+        (None, true, vec![(1, Follow::Auto)])
+    );
+    let file = crate::follows::file(&state_dir.0, &owner().account);
+    assert_eq!(crate::follows::load(&file).unwrap().len(), 0);
+    STATE_DIR.with(|s| *s.borrow_mut() = None);
+}
+
+/// NEX-438 (review of #857): with no state directory, `*` says it cannot
+/// follow, as a snooze says it cannot snooze.
+#[tokio::test(start_paused = true)]
+async fn a_follow_with_no_state_directory_says_so() {
+    fresh_clock();
+    STATE_DIR.with(|s| *s.borrow_mut() = None);
+    let (mut run, _state, _dir) = open_session("follow-no-state").await;
+    run.send(Command::Follow {
+        key: crate::follows::Key::Pr(pr_id(1)),
+    })
+    .await;
+    let Update::NotSaved { message } = run.until(|u| matches!(u, Update::NotSaved { .. })).await
+    else {
+        unreachable!()
+    };
+    assert!(message.contains("no state directory"), "{message}");
+}
+
 /// NEX-438 (review of #840, 4): what is followed is sent again after each
 /// section sync and each `:next` sync: a change of the follow file between
 /// two shows in the next one, in order.

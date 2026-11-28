@@ -75,6 +75,11 @@ tool copies the matching section into the GitHub release notes.
   are), and the PR view's Path shows it. `ngt demo` follows its PRs: the
   Following tab shows where each stands. A repo that makes no releases ends
   at `landed`.
+- Following works outside `ngt demo` (NEX-438): your own PRs are followed
+  by themselves, open or ended in the last 30 days, and `*` follows the PR
+  or issue under the cursor, or mutes one of yours. The choices are kept
+  per account in the state directory (`follows/`), so a cache rebuild
+  keeps them.
 - `ngt pr status` says whether auto-merge is on (#758, `auto_merge`), and
   a standing with auto-merge on is at `queue`; when GitHub holds it for a
   reason someone must act on, it is off its path: "waits: <blocker>".

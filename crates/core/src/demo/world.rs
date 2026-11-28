@@ -462,6 +462,14 @@ pub fn holds(repo: &str, number: u64) -> bool {
 }
 
 /// The world holds the PR with this ID.
+/// The PR is the world's user's: followed by itself (NEX-438).
+pub fn is_mine(id: &PrId) -> bool {
+    id.host == Host::github_com()
+        && PRS
+            .iter()
+            .any(|p| p.number == id.number && repo_id(p.repo) == id.repo_db_id && p.author == ME)
+}
+
 pub fn holds_id(id: &PrId) -> bool {
     id.host == Host::github_com()
         && PRS
@@ -1730,26 +1738,29 @@ pub fn xray(now: Time) -> crate::xray::Stored {
 
 /// What the demo follows (NEX-438): my open PRs, by themselves, and a
 /// merged PR that I chose, with where each stands.
-pub fn followed(now: Time) -> crate::followed::FollowedView {
+pub fn followed(now: Time, choices: &crate::follows::Choices) -> crate::followed::FollowedView {
     use crate::followed::{FollowedRow, What};
-    use crate::standing::Follow;
-    let rows = PRS
-        .iter()
-        .filter(|p| p.author == ME || FOLLOWED.contains(&p.number))
-        .map(|p| {
+    use crate::follows::Key;
+    // By the real rule (`follows::set`): mine by themselves, and the
+    // choices of this run.
+    let mine: Vec<PrId> = (PRS.iter())
+        .filter(|p| p.author == ME)
+        .map(|p| pr(now, p.number).id)
+        .collect();
+    let rows = (crate::follows::set(&mine, choices).into_iter())
+        .filter_map(|(key, follow, _)| {
+            let Key::Pr(id) = key else {
+                return None;
+            };
+            let p =
+                (PRS.iter()).find(|p| p.number == id.number && repo_id(p.repo) == id.repo_db_id)?;
             let view = pr_view(now, p.number);
-            FollowedRow {
-                what: What::Pr(
-                    view.summary.id.clone(),
-                    Some(Box::new(view.summary.clone())),
-                ),
+            Some(FollowedRow {
+                what: What::Pr(id, Some(Box::new(view.summary.clone()))),
                 repo: full(p.repo),
-                follow: match p.author == ME {
-                    true => Follow::Auto,
-                    false => Follow::Chosen,
-                },
+                follow,
                 standing: view.standing,
-            }
+            })
         })
         .collect();
     crate::followed::FollowedView {
@@ -1763,6 +1774,20 @@ pub fn followed(now: Time) -> crate::followed::FollowedView {
 /// The others' PRs that the demo's user follows: one released, one whose
 /// CI on main failed, one in review.
 const FOLLOWED: [u64; 3] = [9914, 4790, 4812];
+
+/// The follow file the demo starts with: `FOLLOWED`, chosen.
+pub fn follows() -> crate::follows::Choices {
+    let now = Time::film(0);
+    (FOLLOWED.iter())
+        .map(|n| {
+            let choice = crate::follows::Choice {
+                how: crate::follows::How::Follow,
+                at_ms: 0,
+            };
+            (pr(now, *n).id.to_string(), choice)
+        })
+        .collect()
+}
 
 // ---- landed ----
 

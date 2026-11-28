@@ -601,3 +601,45 @@ async fn the_session_answers_until_the_front_end_goes() {
     drop(commands_tx);
     session.await.unwrap();
 }
+
+/// NEX-438: `*` in the demo follows, mutes and drops for this run, by the
+/// real rule (`follows::after_toggle`): `FollowChanged`, then Following.
+#[test]
+fn the_demo_keeps_a_follow_for_its_run() {
+    use crate::follows::{How, Key};
+    use crate::standing::Follow;
+    let mut demo = Demo::film(THEN);
+    let follow = |demo: &mut Demo, n: u64| {
+        let id = world::pr(Time::film(THEN), n).id;
+        let answer = demo.answer(Command::Follow { key: Key::Pr(id) }, THEN);
+        let [
+            Update::FollowChanged { how, mine, .. },
+            Update::Followed(view),
+        ] = &answer.updates[..]
+        else {
+            panic!("{:?}", answer.updates);
+        };
+        let rows = (view.rows.iter())
+            .map(|r| (r.number(), r.follow))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        (*how, *mine, rows)
+    };
+    // Another's PR, not followed when the demo starts.
+    let (how, mine, rows) = follow(&mut demo, 1204);
+    assert_eq!(
+        (how, mine, rows.get(&1204)),
+        (Some(How::Follow), false, Some(&Follow::Chosen))
+    );
+    let (how, _, rows) = follow(&mut demo, 1204);
+    assert_eq!((how, rows.get(&1204)), (None, None));
+    // Mine: muted, and followed again.
+    let (how, mine, rows) = follow(&mut demo, 4815);
+    assert_eq!(
+        (how, mine, rows.get(&4815)),
+        (Some(How::Mute), true, Some(&Follow::Muted))
+    );
+    let (how, _, rows) = follow(&mut demo, 4815);
+    assert_eq!((how, rows.get(&4815)), (None, Some(&Follow::Auto)));
+    // The others the demo follows from its start.
+    assert_eq!(rows.get(&9914), Some(&Follow::Chosen));
+}
