@@ -5,8 +5,11 @@ changes this page to what it built. Built: section 1 (`ngt_core::standing`:
 the types and `of`; `pr status` gives it as `standing`, and the cache fills
 `PrView::standing` in the read of the PR), and the star, cells and words of
 section 4 (`components/follow.rs`); the Following tab and the PR view's Path
-block; auto-merge (#758): `queue` and `blocked`, from the detail. Only `ngt demo` sends `Update::Followed` so far: the pass of
-section 2 comes with the log.
+block; auto-merge (#758): `queue` and `blocked`, from the detail;
+section 2's set (`follows`, `Cache::followed`): the session sends
+`Update::Followed` when it connects and after each section and `:next`
+sync. The `*` key, the repos kept in my world and the pass with its log
+come later.
 
 ## 1. Standing
 
@@ -143,9 +146,20 @@ Rules
 
 ## 2. What is followed
 
-Auto: PRs stored in `my open PRs`, by `viewer` of the cache. Chosen and
-muted: `<state dir>/follows/<host>-<user id>.json`, 0600, merged per key
-under a lock, as snoozes. Keys are `PrId` or `IssueId`. An issue follows
+Auto: PRs stored in `my open PRs`, by `viewer` of the cache: the stored
+PRs whose author is the account's login (in any case), open, or merged or
+closed in the last 30 days. The 30 days run from the host's end time (the
+detail's merge or close, else the landing); a PR whose end only a state
+read saw (#661: it stores the state alone) ends by that read's time, on
+ngt's clock. Chosen and muted: `<state dir>/follows/<host>-<user id>.json`
+(`{"version": 1, "follows": {<key>: {"how": "follow" | "mute",
+"at_ms": ...}}}`), 0600, merged per key under a lock, as snoozes. Each
+entry is read alone: one this build cannot read, a field more, a field of
+the file stay word for word when it changes another entry; a file of a
+newer version is read and never written. A mute of a PR that is not mine
+is no choice; a key of another host names nothing. A file that cannot be
+read is said in `problem`; my PRs are still followed. Muted rows are read
+without a standing and count toward neither the limit nor `held_out`. Keys are `PrId` or `IssueId`. An issue follows
 its fix at each read. End: section 1's end stages, or 30 days after the
 merge; a row leaves Following when the user has seen its end. At most
 500 followed; the oldest ended leave first, and the header says when the

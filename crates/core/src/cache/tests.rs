@@ -14084,6 +14084,40 @@ async fn agent_cache(dir: &Dir, prs: u64, mine: u64, body_kb: usize) -> Cache {
     cache
 }
 
+/// Wall clock (review of #840, 2): Following's read after each sync, in a
+/// cache of 1,000 PRs with 30 KB bodies, 500 of them mine with a stored
+/// detail (10 checks, 5 threads of 3 comments). Prints its median and p95.
+/// Run it alone, before and after a change:
+/// `cargo test --release -p ngt-core --lib -- --ignored --exact cache::tests::following_reads_500_of_mine --nocapture`
+#[tokio::test]
+#[ignore = "wall clock: run by hand"]
+async fn following_reads_500_of_mine() {
+    let dir = Dir::new("following-500");
+    let cache = agent_cache(&dir, 1_000, 500, 30).await;
+    let db = cache.path().to_owned();
+    let conn = Connection::open(&db).unwrap();
+    conn.execute_batch("UPDATE pull_requests SET author_login = 'user1' WHERE number <= 500")
+        .unwrap();
+    drop(conn);
+    drop(cache);
+    wait_until_closed(&db);
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let now = 1_000_000;
+    let view = cache.followed(Default::default(), now).await.unwrap();
+    assert_eq!(view.rows.len(), 500);
+    let mut t = Vec::new();
+    for _ in 0..40 {
+        let start = Instant::now();
+        let _ = cache.followed(Default::default(), now).await.unwrap();
+        t.push(start.elapsed());
+    }
+    t.sort();
+    eprintln!(
+        "  following, 500 of mine  median {:>8.2?}  p95 {:>8.2?}",
+        t[20], t[37]
+    );
+}
+
 /// Wall clock: the list and `:next` reads of a cache with agent PRs:
 /// 1,000 PRs with 30 KB bodies, 50 of them mine, and the same with
 /// empty bodies. Prints each read's median and p95, and the median of a
@@ -31510,6 +31544,253 @@ mod triage {
             .unwrap();
         assert_eq!(prs, 1, "the rows stay");
     }
+}
+
+/// NEX-438, slice 5: Following reads my PRs by themselves (my login in
+/// any case; open, or ended in the last 30 days), and the changes of the
+/// follow file: a chosen PR or issue, stored or not, and a mute of mine.
+/// Each stored PR has its standing; one not stored has none, but its
+/// repo's name when the repo is stored.
+#[tokio::test]
+async fn following_reads_mine_and_the_choices() {
+    use crate::followed::What;
+    use crate::follows::{Choice, Choices, How, Key};
+    use crate::standing::Follow;
+    const DAY: i64 = 24 * 60 * 60 * 1000;
+    let now = 100 * DAY;
+    let dir = Dir::new("following");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let by = |mut p: PrRecord, who: &str, state: PrState| {
+        p.author_login = Some(who.into());
+        p.state = state;
+        p
+    };
+    let prs = vec![
+        by(
+            pr(1, 1, "mine, open", now - 50 * DAY),
+            "User1",
+            PrState::Open,
+        ),
+        by(
+            pr(1, 2, "mine, merged", now - 10 * DAY),
+            "user1",
+            PrState::Merged,
+        ),
+        by(
+            pr(1, 3, "mine, long ago", now - 40 * DAY),
+            "user1",
+            PrState::Merged,
+        ),
+        by(pr(1, 4, "theirs", now - DAY), "octocat", PrState::Open),
+        by(pr(1, 5, "mine, muted", now - DAY), "user1", PrState::Open),
+        by(
+            pr(1, 6, "mine, merged long ago, a comment since", now - DAY),
+            "user1",
+            PrState::Merged,
+        ),
+    ];
+    cache
+        .record_section_fetch(fetch("s", now - DAY, true, prs))
+        .await
+        .unwrap();
+    // #6 merged 40 days ago, as its detail says.
+    let mut d = detail(vec![], vec![]);
+    d.pr = by(
+        pr(1, 6, "mine, merged long ago, a comment since", now - DAY),
+        "user1",
+        PrState::Merged,
+    );
+    d.life = Some(crate::life::Life {
+        merged_at_ms: Some(now - 40 * DAY),
+        closed_at_ms: Some(now - 40 * DAY),
+        reviews: vec![],
+        reviews_total: 0,
+        journey: None,
+    });
+    cache.record_pr_detail(now - DAY, d).await.unwrap();
+    let id = |n| PrId {
+        host: Host::github_com(),
+        repo_db_id: 1,
+        number: n,
+    };
+    let issue = ngt_proto::IssueId {
+        host: Host::github_com(),
+        repo_db_id: 1,
+        number: 70,
+    };
+    let mut choices = Choices::new();
+    let choose = |how, at_ms| Choice { how, at_ms };
+    choices.insert(id(4).to_string(), choose(How::Follow, 40));
+    choices.insert(id(5).to_string(), choose(How::Mute, 50));
+    choices.insert(id(9).to_string(), choose(How::Follow, 90));
+    choices.insert(issue.to_string(), choose(How::Follow, 70));
+    // Another host's key names nothing here (review of #840, 9).
+    let elsewhere = PrId {
+        host: Host::parse("ghe.example.com").unwrap(),
+        ..id(4)
+    };
+    choices.insert(elsewhere.to_string(), choose(How::Follow, 80));
+    let view = cache.followed(choices, now).await.unwrap();
+    let got: Vec<(Key, Follow, bool, bool, &str)> = view
+        .rows
+        .iter()
+        .map(|r| {
+            let (key, stored) = match &r.what {
+                What::Pr(id, pr) => (Key::Pr(id.clone()), pr.is_some()),
+                What::Issue(id, i) => (Key::Issue(id.clone()), i.is_some()),
+            };
+            (key, r.follow, stored, r.standing.is_some(), r.repo.as_str())
+        })
+        .collect();
+    assert_eq!(
+        got,
+        vec![
+            (Key::Pr(id(1)), Follow::Auto, true, true, "org/repo1"),
+            (Key::Pr(id(2)), Follow::Auto, true, true, "org/repo1"),
+            (Key::Pr(id(4)), Follow::Chosen, true, true, "org/repo1"),
+            // Muted: no standing is read for it.
+            (Key::Pr(id(5)), Follow::Muted, true, false, "org/repo1"),
+            (Key::Pr(id(9)), Follow::Chosen, false, false, "org/repo1"),
+            (Key::Issue(issue), Follow::Chosen, false, false, "org/repo1"),
+        ]
+    );
+    assert_eq!((view.read_at_ms, view.held_out), (Some(now), Some(0)));
+}
+
+/// Review of #840, 1: a state read (#661) stores only the state, never
+/// `updated_at_ms`, and is how my PR that left its sections reads as
+/// merged. An open PR last updated 40 days ago that a state read finds
+/// merged today is followed; it ends 30 days after that read.
+#[tokio::test]
+async fn following_keeps_my_pr_that_a_state_read_ended() {
+    use crate::standing::Follow;
+    const DAY: i64 = 24 * 60 * 60 * 1000;
+    let now = 100 * DAY;
+    let dir = Dir::new("following-state-read");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let mut old = pr(1, 7, "mine, open, quiet", now - 40 * DAY);
+    old.author_login = Some("user1".into());
+    let node = old.node_id.clone();
+    cache
+        .record_section_fetch(fetch("s", now - 2 * DAY, true, vec![old]))
+        .await
+        .unwrap();
+    let read = now - DAY;
+    let states = vec![(node.clone(), PrState::Merged)];
+    let left = cache
+        .drop_members("s".into(), vec![node], read, states, Vec::new(), read)
+        .await
+        .unwrap();
+    assert_eq!(left, 1);
+    let rows = |view: crate::followed::FollowedView| -> Vec<(u64, Follow)> {
+        view.rows.iter().map(|r| (r.number(), r.follow)).collect()
+    };
+    let today = cache.followed(Default::default(), now).await.unwrap();
+    assert_eq!(rows(today), vec![(7, Follow::Auto)]);
+    // 30 days after the read that ended it, by ngt's clock.
+    let later = read + 30 * DAY + 1;
+    let gone = cache.followed(Default::default(), later).await.unwrap();
+    assert_eq!(rows(gone), vec![]);
+    // Its end counts from that read also when the host updated it since
+    // (a comment after the merge) and stored no time of the merge.
+    let mut since = pr(1, 8, "mine, merged long ago", now - 10 * DAY);
+    since.author_login = Some("user1".into());
+    since.state = PrState::Merged;
+    cache
+        .record_section_fetch(fetch("t", now - 10 * DAY, true, vec![since]))
+        .await
+        .unwrap();
+    let conn = Connection::open(cache.path()).unwrap();
+    conn.execute(
+        "UPDATE pull_requests SET state_read_ms = ?1 WHERE number = 8",
+        [now - 40 * DAY],
+    )
+    .unwrap();
+    let rows8 = cache.followed(Default::default(), now).await.unwrap();
+    assert!(
+        !rows8.rows.iter().any(|r| r.number() == 8),
+        "ended 40 days ago by the read"
+    );
+}
+
+/// Review of #840, 8: the open PRs of mine come first in the read's room:
+/// an old open one is followed beside 1,000 newer merged ones.
+#[tokio::test]
+async fn following_reads_my_open_prs_first() {
+    const DAY: i64 = 24 * 60 * 60 * 1000;
+    let now = 100 * DAY;
+    let dir = Dir::new("following-open-first");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let mine = |n: u64, state: PrState, updated: i64| {
+        let mut p = pr(1, n, "mine", updated);
+        p.author_login = Some("user1".into());
+        p.state = state;
+        p
+    };
+    let mut prs: Vec<PrRecord> = (1..=1_000)
+        .map(|n| mine(n, PrState::Merged, now - DAY + n as i64))
+        .collect();
+    prs.push(mine(2_000, PrState::Open, now - 60 * DAY));
+    cache
+        .record_section_fetch(fetch("s", now - DAY, true, prs))
+        .await
+        .unwrap();
+    let view = cache.followed(Default::default(), now).await.unwrap();
+    assert!(view.rows.iter().any(|r| r.number() == 2_000));
+    assert_eq!(view.rows.len(), 500);
+}
+
+/// At most 500 followed: the ended ones leave first, the oldest end
+/// first; then the oldest change. The count of those held out is said.
+#[test]
+fn following_holds_out_the_oldest_ended_first() {
+    use crate::followed::{FollowedRow, What};
+    use crate::standing::{Follow, MainCi, Stage, Standing, Track};
+    let row = |n: u64, stage: Stage, since: i64| FollowedRow {
+        what: What::Pr(
+            PrId {
+                host: Host::github_com(),
+                repo_db_id: 1,
+                number: n,
+            },
+            None,
+        ),
+        repo: "org/repo1".into(),
+        follow: Follow::Auto,
+        standing: Some(Standing {
+            stage,
+            track: Track::On,
+            ci: MainCi::NotKnown,
+            since_ms: Some(since),
+            as_of_ms: None,
+            old_ms: None,
+            release: None,
+            via: None,
+        }),
+    };
+    let mut rows: Vec<FollowedRow> = (1..=499).map(|n| row(n, Stage::Review, n as i64)).collect();
+    rows.push(row(1000, Stage::Released, 5));
+    rows.push(row(1001, Stage::Released, 9));
+    rows.push(row(1002, Stage::Closed, 1));
+    assert_eq!(super::read::hold_out(&mut rows), 2);
+    let kept: Vec<u64> = rows.iter().map(|r| r.number()).collect();
+    assert_eq!(kept.len(), 500);
+    assert!(kept.contains(&1001), "the newest end stays");
+    assert!(!kept.contains(&1000) && !kept.contains(&1002));
+    let mut few = vec![row(1, Stage::Released, 1)];
+    assert_eq!(super::read::hold_out(&mut few), 0);
+    assert_eq!(few.len(), 1);
+    // Muted rows count toward neither the limit nor what it holds out
+    // (review of #840, 7), and stay.
+    let mut rows: Vec<FollowedRow> = (1..=500).map(|n| row(n, Stage::Review, n as i64)).collect();
+    for n in [3000, 3001] {
+        rows.push(FollowedRow {
+            follow: Follow::Muted,
+            ..row(n, Stage::Released, 1)
+        });
+    }
+    assert_eq!(super::read::hold_out(&mut rows), 0);
+    assert_eq!(rows.len(), 502);
 }
 
 /// `R` proposes who reviewed the PR's files before (#676): from the

@@ -2696,21 +2696,7 @@ fn get_pr_in(conn: &Connection, host: &Host, id: &PrId) -> Result<Option<PrView>
         None => Ok(None),
         Some((summary, body, pk, node_id)) => {
             let since_review = since_review(conn, pk, summary.details.as_ref())?;
-            let mut detail = pr_detail(conn, pk)?;
-            // The fetch said open, and the PR ended since (#661): an end
-            // in the detail is of an earlier close, before a reopen.
-            if summary.state != PrState::Open
-                && let Some(life) = detail.as_mut().and_then(|d| d.life.as_mut())
-                && fetched_open(conn, pk)?
-            {
-                (life.merged_at_ms, life.closed_at_ms) = (None, None);
-            }
-            let landing = if summary.state == PrState::Merged {
-                let merge = detail.as_ref().and_then(|d| d.merge_oid.clone()).flatten();
-                Some(pr_landing(conn, id, merge.as_deref())?)
-            } else {
-                None
-            };
+            let (detail, landing) = standing_facts(conn, id, &summary, pk, Words::Read)?;
             // Parsed here, off the UI loop (NEX-161, NEX-243).
             let doc = std::sync::Arc::new(crate::markdown::Doc::parse(&body));
             let code = std::sync::Arc::new(bodies_code(detail.as_ref()));
@@ -2740,6 +2726,327 @@ fn get_pr_in(conn: &Connection, host: &Host, id: &PrId) -> Result<Option<PrView>
             }))
         }
     }
+}
+
+/// What a PR's standing rests on besides its row (`standing::of`): its
+/// detail and, merged, its landing. The PR view and Following read them
+/// by this one rule.
+fn standing_facts(
+    conn: &Connection,
+    id: &PrId,
+    summary: &PrSummary,
+    pk: i64,
+    words: Words,
+) -> Result<(Option<PrDetailView>, Option<crate::landed::PrLanding>)> {
+    let mut detail = pr_detail_with(conn, pk, words)?;
+    // The fetch said open, and the PR ended since (#661): an end in the
+    // detail is of an earlier close, before a reopen.
+    if summary.state != PrState::Open
+        && let Some(life) = detail.as_mut().and_then(|d| d.life.as_mut())
+        && fetched_open(conn, pk)?
+    {
+        (life.merged_at_ms, life.closed_at_ms) = (None, None);
+    }
+    let landing = if summary.state == PrState::Merged {
+        let merge = detail.as_ref().and_then(|d| d.merge_oid.clone()).flatten();
+        Some(pr_landing(conn, id, merge.as_deref())?)
+    } else {
+        None
+    };
+    Ok((detail, landing))
+}
+
+/// How long a change of mine stays followed after its merge or close
+/// (`docs/specs/follow.md`, section 2).
+pub const FOLLOWED_AFTER_END_MS: i64 = 30 * 24 * 60 * 60 * 1000;
+
+/// What is followed, in one read (NEX-438, `docs/specs/follow.md`,
+/// section 2): my PRs by themselves (stored PRs whose author is the
+/// account, open, or ended in the last 30 days), and the changes of
+/// `choices` on this host, each with its standing as of `now_ms`. At most
+/// `followed::LIMIT` followed: the ended ones leave first, the oldest end
+/// first; `held_out` counts the rest. Muted rows are in it, with no
+/// standing, and count toward neither.
+pub(super) fn followed(
+    conn: &Connection,
+    host: &Host,
+    login: &str,
+    choices: &crate::follows::Choices,
+    now_ms: i64,
+) -> Result<crate::followed::FollowedView> {
+    use crate::followed::{FollowedRow, FollowedView, What};
+    use crate::follows::Key;
+    use crate::standing::Follow;
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| Error::cache("begin read", e))?;
+    let window = now_ms - FOLLOWED_AFTER_END_MS;
+    let limit = crate::followed::LIMIT;
+    let mine = my_prs(&tx, host, login, window, 2 * limit)?;
+    // Another host's key names nothing in this cache.
+    let on_host = |k: &Key| match k {
+        Key::Pr(id) => id.host == *host,
+        Key::Issue(id) => id.host == *host,
+    };
+    let mut set: Vec<_> = (crate::follows::set(&mine, choices).into_iter())
+        .filter(|(k, ..)| on_host(k))
+        .collect();
+    // Read in the order of the room: mine as `my_prs` gave them (the open
+    // first), then the chosen ones. The rows are in key order at the end.
+    let rank: std::collections::HashMap<&PrId, usize> =
+        mine.iter().enumerate().map(|(i, id)| (id, i)).collect();
+    set.sort_by_key(|(k, ..)| match k {
+        Key::Pr(id) => rank.get(id).copied().unwrap_or(usize::MAX),
+        Key::Issue(_) => usize::MAX,
+    });
+    // A standing is read for at most twice the limit; the rest is held
+    // out unread.
+    let mut read = 0;
+    let mut unread = 0u64;
+    let mut rows = Vec::new();
+    for (key, follow, _) in set {
+        let muted = follow == Follow::Muted;
+        if !muted {
+            if read == 2 * limit {
+                unread += 1;
+                continue;
+            }
+            read += 1;
+        }
+        let row = match key {
+            Key::Pr(id) => {
+                let (pr, standing) = match followed_pr(&tx, host, &id, now_ms, !muted)? {
+                    Some(f) => {
+                        // Mine, 30 days after its end: no longer followed.
+                        let gone =
+                            follow != Follow::Chosen && f.ended_ms.is_some_and(|at| at < window);
+                        if gone {
+                            continue;
+                        }
+                        (Some(Box::new(f.pr)), f.standing)
+                    }
+                    None => (None, None),
+                };
+                let repo = match &pr {
+                    Some(pr) => pr.pr_ref.full_name.clone(),
+                    None => repo_name(&tx, id.repo_db_id)?.unwrap_or_default(),
+                };
+                FollowedRow {
+                    what: What::Pr(id, pr),
+                    repo,
+                    follow,
+                    standing,
+                }
+            }
+            Key::Issue(id) => {
+                let issue = super::issues::issue(&tx, host, &id)?;
+                // An issue follows its fix (`issues::fix_of`).
+                let fix = issue.as_ref().and_then(|i| {
+                    let fixes = i.record.fixes.as_ref()?;
+                    match crate::issues::fix_of(Some(fixes)) {
+                        crate::issues::Fix::Pr { at, .. } => fixes.prs.get(at).cloned(),
+                        _ => None,
+                    }
+                });
+                let standing = match fix {
+                    Some(fix) if !muted => {
+                        let pr = PrId {
+                            host: host.clone(),
+                            repo_db_id: fix.repo.db_id,
+                            number: fix.number,
+                        };
+                        followed_pr(&tx, host, &pr, now_ms, true)?.and_then(|f| f.standing)
+                    }
+                    _ => None,
+                };
+                let repo = match &issue {
+                    Some(i) => i.record.repo.full_name.clone(),
+                    None => repo_name(&tx, id.repo_db_id)?.unwrap_or_default(),
+                };
+                FollowedRow {
+                    what: What::Issue(id, issue.map(Box::new)),
+                    repo,
+                    follow,
+                    standing,
+                }
+            }
+        };
+        rows.push(row);
+    }
+    tx.commit().map_err(|e| Error::cache("end read", e))?;
+    let held_out = hold_out(&mut rows) + unread;
+    let key = |r: &FollowedRow| match &r.what {
+        What::Pr(id, _) => Key::Pr(id.clone()),
+        What::Issue(id, _) => Key::Issue(id.clone()),
+    };
+    rows.sort_by_cached_key(key);
+    Ok(FollowedView {
+        rows,
+        read_at_ms: Some(now_ms),
+        held_out: Some(held_out),
+        problem: None,
+    })
+}
+
+/// My PRs, at most `room`: open, or whose last change is after `since`,
+/// by the host's update or by ngt's read of its state (a state read
+/// changes no `updated_at_ms`, #661). The open first, then the newest. A
+/// rough cut: `followed` decides the 30 days by the end itself.
+fn my_prs(
+    conn: &Connection,
+    host: &Host,
+    login: &str,
+    since: i64,
+    room: usize,
+) -> Result<Vec<PrId>> {
+    let room = i64::try_from(room).unwrap_or(i64::MAX);
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT repo_db_id, number FROM pull_requests
+             WHERE author_login = ?1 COLLATE NOCASE
+               AND (state = 'open'
+                    OR max(updated_at_ms, coalesce(state_read_ms, 0)) >= ?2)
+             ORDER BY state = 'open' DESC, updated_at_ms DESC, pk DESC
+             LIMIT ?3",
+        )
+        .map_err(|e| Error::cache("prepare my PRs", e))?;
+    let rows = stmt
+        .query_map(params![login, since, room], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))
+        })
+        .map_err(|e| Error::cache("read my PRs", e))?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (repo, number) = row.map_err(|e| Error::cache("read my PR", e))?;
+        let u = |v: i64, what| u64::try_from(v).map_err(|_| corrupt(what, &v.to_string()));
+        out.push(PrId {
+            host: host.clone(),
+            repo_db_id: u(repo, "repo ID")?,
+            number: u(number, "PR number")?,
+        });
+    }
+    Ok(out)
+}
+
+/// A followed PR as stored.
+struct FollowedPr {
+    pr: PrSummary,
+    /// `None`: not asked (a muted row).
+    standing: Option<crate::standing::Standing>,
+    /// When it merged or closed: the host's time, else when ngt read the
+    /// state that ended it (ngt's clock, #661: a state read stores no
+    /// host time). `None`: open, or not known.
+    ended_ms: Option<i64>,
+}
+
+/// A stored PR, without its body, and its standing as of `now_ms` when
+/// `standing`. `None`: not stored.
+fn followed_pr(
+    conn: &Connection,
+    host: &Host,
+    id: &PrId,
+    now_ms: i64,
+    standing: bool,
+) -> Result<Option<FollowedPr>> {
+    let sql = format!(
+        "SELECT {LIST_COLUMNS}, p.pk, p.state_read_ms FROM pull_requests p
+         JOIN repos r ON r.repo_db_id = p.repo_db_id
+         WHERE p.repo_db_id = ?1 AND p.number = ?2"
+    );
+    let found = conn
+        .prepare_cached(&sql)
+        .and_then(|mut s| {
+            s.query_row(
+                params![
+                    to_i64(id.repo_db_id, "repo ID").unwrap_or(-1),
+                    to_i64(id.number, "PR number").unwrap_or(-1)
+                ],
+                |row| {
+                    Ok((
+                        raw(row),
+                        row.get::<_, i64>(COLUMN_COUNT)?,
+                        row.get::<_, Option<i64>>(COLUMN_COUNT + 1)?,
+                    ))
+                },
+            )
+            .optional()
+        })
+        .map_err(|e| Error::cache("read a followed PR", e))?;
+    let Some((raw, pk, state_read_ms)) = found else {
+        return Ok(None);
+    };
+    let pr = raw?.into_summary(host)?;
+    if !standing && pr.state == PrState::Open {
+        return Ok(Some(FollowedPr {
+            pr,
+            standing: None,
+            ended_ms: None,
+        }));
+    }
+    let (detail, landing) = standing_facts(conn, id, &pr, pk, Words::Standing)?;
+    let life = detail.as_ref().and_then(|d| d.life.as_ref());
+    let host_end = match pr.state {
+        PrState::Open => None,
+        PrState::Merged => life.and_then(|l| l.merged_at_ms).or_else(|| {
+            let tip = landing.as_ref()?.commits.first()?;
+            Some(tip.landed_at_ms)
+        }),
+        PrState::Closed => life.and_then(|l| l.closed_at_ms),
+    };
+    let ended_ms = match pr.state {
+        PrState::Open => None,
+        _ => host_end.or(state_read_ms),
+    };
+    let standing = standing.then(|| {
+        crate::standing::of(&crate::standing::Facts {
+            summary: &pr,
+            detail: detail.as_ref(),
+            landing: landing.as_ref(),
+            now_ms,
+        })
+    });
+    Ok(Some(FollowedPr {
+        pr,
+        standing,
+        ended_ms,
+    }))
+}
+
+/// A repo's `owner/name` as stored; `None`: not stored.
+fn repo_name(conn: &Connection, repo_db_id: u64) -> Result<Option<String>> {
+    conn.prepare_cached("SELECT full_name FROM repos WHERE repo_db_id = ?1")
+        .and_then(|mut s| {
+            s.query_row([to_i64(repo_db_id, "repo ID").unwrap_or(-1)], |r| r.get(0))
+                .optional()
+        })
+        .map_err(|e| Error::cache("read a repo's name", e))
+}
+
+/// Keep at most `followed::LIMIT` followed rows: the ended ones leave
+/// first, the oldest end first (`Standing::since_ms`), then the oldest
+/// change. Muted rows stay and count toward neither. Returns how many
+/// left.
+pub(super) fn hold_out(rows: &mut Vec<crate::followed::FollowedRow>) -> u64 {
+    use crate::standing::Follow;
+    let limit = crate::followed::LIMIT;
+    let since = |r: &crate::followed::FollowedRow| r.standing.as_ref().and_then(|s| s.since_ms);
+    let mut followed: Vec<usize> = (0..rows.len())
+        .filter(|&i| rows[i].follow != Follow::Muted)
+        .collect();
+    let out = followed.len().saturating_sub(limit);
+    if out == 0 {
+        return 0;
+    }
+    // Kept first: not ended, then the newest.
+    followed.sort_by_key(|&i| (rows[i].ended(), std::cmp::Reverse(since(&rows[i]))));
+    let gone: std::collections::HashSet<usize> = followed[limit..].iter().copied().collect();
+    let mut i = 0;
+    rows.retain(|_| {
+        let keep = !gone.contains(&i);
+        i += 1;
+        keep
+    });
+    out as u64
 }
 
 /// Whether the stored fetch of a PR said open, while its state is another
@@ -5071,6 +5378,11 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
 enum Words {
     Read,
     DigestOnly,
+    /// What a standing rests on alone (NEX-438): as `DigestOnly`, and the
+    /// threads without their comments (their bodies and diff hunks), as
+    /// `merge::of` reads only whether each is resolved. Following reads
+    /// it for each followed PR after each sync.
+    Standing,
 }
 
 fn pr_detail_with(conn: &Connection, pk: i64, words: Words) -> Result<Option<PrDetailView>> {
@@ -5176,7 +5488,7 @@ fn pr_detail_with(conn: &Connection, pk: i64, words: Words) -> Result<Option<PrD
         .transpose()?;
 
     let mut stmt = conn
-        .prepare(
+        .prepare_cached(
             "SELECT check_key, kind, name, workflow, status, conclusion, started_at_ms,
                     completed_at_ms, url, event, attempt, description, app_id,
                     is_required
@@ -5211,7 +5523,7 @@ fn pr_detail_with(conn: &Connection, pk: i64, words: Words) -> Result<Option<PrD
         .map_err(err("read checks"))?;
 
     let mut stmt = conn
-        .prepare(
+        .prepare_cached(
             "SELECT thread_node_id, path, line, original_line, start_line, diff_side,
                     is_resolved, is_outdated, comments_total, viewer_can_resolve,
                     viewer_can_unresolve, commit_known, commit_oid
@@ -5239,7 +5551,7 @@ fn pr_detail_with(conn: &Connection, pk: i64, words: Words) -> Result<Option<PrD
         .and_then(Iterator::collect::<rusqlite::Result<Vec<_>>>)
         .map_err(err("read threads"))?;
     let mut comments = conn
-        .prepare(
+        .prepare_cached(
             "SELECT comment_db_id, author_login, author_kind, body, created_at_ms, diff_hunk,
                     author_association, state, is_minimized, minimized_reason, published_at_ms
              FROM review_comments WHERE thread_node_id = ?1
@@ -5271,35 +5583,38 @@ fn pr_detail_with(conn: &Connection, pk: i64, words: Words) -> Result<Option<PrD
         if commit_known {
             thread_commits.insert(node_id.clone(), commit_oid);
         }
-        let list = comments
-            .query_map([&node_id], |r| {
-                Ok((
-                    r.get::<_, Option<String>>(2)?,
-                    CommentRecord {
-                        db_id: r.get::<_, i64>(0)? as u64,
-                        author_login: r.get(1)?,
-                        author_kind: ngt_proto::AuthorKind::Unknown,
-                        body: r.get(3)?,
-                        created_at_ms: r.get(4)?,
-                        // NULL before step 75 (NEX-318): `sent_at_ms`
-                        // then takes `created_at_ms`, as before.
-                        published_at_ms: r.get(10)?,
-                        diff_hunk: r.get(5)?,
-                        author_association: r.get(6)?,
-                        state: r.get(7)?,
-                        minimized: r.get(8)?,
-                        minimized_reason: r.get(9)?,
-                    },
-                ))
-            })
-            .and_then(Iterator::collect::<rusqlite::Result<Vec<_>>>)
-            .map_err(err("read comments"))?
-            .into_iter()
-            .map(|(kind, mut c)| {
-                c.author_kind = stored_kind(kind.as_deref())?;
-                Ok(c)
-            })
-            .collect::<Result<Vec<_>>>()?;
+        let list = match words {
+            Words::Standing => Vec::new(),
+            Words::Read | Words::DigestOnly => comments
+                .query_map([&node_id], |r| {
+                    Ok((
+                        r.get::<_, Option<String>>(2)?,
+                        CommentRecord {
+                            db_id: r.get::<_, i64>(0)? as u64,
+                            author_login: r.get(1)?,
+                            author_kind: ngt_proto::AuthorKind::Unknown,
+                            body: r.get(3)?,
+                            created_at_ms: r.get(4)?,
+                            // NULL before step 75 (NEX-318): `sent_at_ms`
+                            // then takes `created_at_ms`, as before.
+                            published_at_ms: r.get(10)?,
+                            diff_hunk: r.get(5)?,
+                            author_association: r.get(6)?,
+                            state: r.get(7)?,
+                            minimized: r.get(8)?,
+                            minimized_reason: r.get(9)?,
+                        },
+                    ))
+                })
+                .and_then(Iterator::collect::<rusqlite::Result<Vec<_>>>)
+                .map_err(err("read comments"))?
+                .into_iter()
+                .map(|(kind, mut c)| {
+                    c.author_kind = stored_kind(kind.as_deref())?;
+                    Ok(c)
+                })
+                .collect::<Result<Vec<_>>>()?,
+        };
         threads.push(ThreadRecord {
             node_id,
             path,
@@ -5321,7 +5636,7 @@ fn pr_detail_with(conn: &Connection, pk: i64, words: Words) -> Result<Option<PrD
     // read while the session loop waited.
     let check_medians = match words {
         Words::Read => check_medians(conn, pk, head_sha.as_deref(), fetched_at_ms, &checks)?,
-        Words::DigestOnly => Vec::new(),
+        Words::DigestOnly | Words::Standing => Vec::new(),
     };
     let ci_state = ci_state
         .map(|s| match s.as_str() {

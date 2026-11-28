@@ -1961,6 +1961,19 @@ impl Cache {
         Ok(inputs)
     }
 
+    /// What is followed, with where each stands as of `now_ms` (NEX-438).
+    /// See [`read::followed`].
+    pub async fn followed(
+        &self,
+        choices: crate::follows::Choices,
+        now_ms: i64,
+    ) -> Result<crate::followed::FollowedView> {
+        let host = self.account.host.clone();
+        let login = self.login.clone();
+        self.read(move |conn| read::followed(conn, &host, &login, &choices, now_ms))
+            .await
+    }
+
     /// One PR by stable ID, or `None` if it is not cached.
     pub async fn get_pr(&self, id: PrId) -> Result<Option<PrView>> {
         let host = self.account.host.clone();

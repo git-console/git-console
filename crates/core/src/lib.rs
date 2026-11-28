@@ -28,6 +28,7 @@ pub mod failures;
 pub mod files;
 pub mod filter;
 pub mod followed;
+pub mod follows;
 pub mod gh_dash;
 pub mod grammar;
 pub mod history;

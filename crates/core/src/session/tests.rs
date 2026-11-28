@@ -1788,6 +1788,11 @@ fn kinds(seen: &[Update]) -> Vec<String> {
             }
             Update::Syncing(on) => format!("syncing {on}"),
             Update::Values(_) => "values".into(),
+            // NEX-438: what is followed, by number.
+            Update::Followed(v) => {
+                let rows: Vec<u64> = v.rows.iter().map(|r| r.number()).collect();
+                format!("followed {rows:?}")
+            }
             // NEX-182: the connect, as the list says it.
             Update::Reading(r) if r.pr.is_none() && !r.feeds => {
                 format!("connecting {}", r.connecting)
@@ -4147,6 +4152,8 @@ async fn a_new_account_shows_its_own_cache_before_syncing() {
                 // Two accounts of the host (NEX-441).
                 "AccountsOnHost(2)",
                 "connecting false",
+                // Bob's own: none of his PRs is stored (NEX-438).
+                "followed []",
                 "syncing true",
                 // NEX-220: the search page as it comes, then the sync.
                 "section [3, 2]",
@@ -29344,4 +29351,130 @@ async fn opening_a_pr_says_the_rate_limit_this_process_met() {
     }
     assert!(state.lanes_of("pr_detail").is_empty());
     assert_eq!(state.lanes.lock().unwrap().len(), asked, "nothing is sent");
+}
+
+/// NEX-438, slice 5: a real session sends what is followed when it
+/// connects: my PR by itself and the PR the follow file chose, each with
+/// its standing. A follow file that cannot be read is said, and my PR is
+/// still followed: never "none chosen".
+#[tokio::test(start_paused = true)]
+async fn the_session_sends_what_is_followed() {
+    use crate::follows::{Choice, How, Key};
+    use crate::standing::Follow;
+    fresh_clock();
+    let state_dir = Dir::new("followed-state");
+    STATE_DIR.with(|s| *s.borrow_mut() = Some(state_dir.0.clone()));
+    let file = crate::follows::file(&state_dir.0, &owner().account);
+    let chosen = Choice {
+        how: How::Follow,
+        at_ms: 1,
+    };
+    crate::follows::choose(&file, &Key::Pr(pr_id(2)), Some(chosen)).unwrap();
+    let dir = Dir::new("followed");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let mut mine = pr(1);
+    mine.author_login = Some("Me".into());
+    seed(&cache, vec![mine.clone(), pr(2), pr(3)], 10 * MIN).await;
+    let start = |cache: Cache| {
+        let state = Arc::new(State::default());
+        *state.fallback.lock().unwrap() = Some(vec![mine.clone(), pr(2), pr(3)]);
+        let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+        (
+            Run::start(Some((cache, "me@github.com".into())), connect),
+            state,
+        )
+    };
+    let followed = async |run: &mut Run| {
+        let Update::Followed(view) = run.until(|u| matches!(u, Update::Followed(_))).await else {
+            unreachable!()
+        };
+        let rows: Vec<(u64, Follow, bool)> = (view.rows.iter())
+            .map(|r| (r.number(), r.follow, r.standing.is_some()))
+            .collect();
+        (rows, view.problem.clone())
+    };
+    let (mut run, _state) = start(cache.clone());
+    assert_eq!(
+        followed(&mut run).await,
+        (
+            vec![(1, Follow::Auto, true), (2, Follow::Chosen, true)],
+            None
+        )
+    );
+    drop(run);
+    std::fs::write(&file, [0xff, 0xfe]).unwrap();
+    let (mut run, _state) = start(cache);
+    let (rows, problem) = followed(&mut run).await;
+    assert_eq!(rows, vec![(1, Follow::Auto, true)]);
+    assert!(
+        problem
+            .as_deref()
+            .is_some_and(|p| p.contains("follow file")),
+        "{problem:?}"
+    );
+    STATE_DIR.with(|s| *s.borrow_mut() = None);
+}
+
+/// NEX-438 (review of #840, 4): what is followed is sent again after each
+/// section sync and each `:next` sync: a change of the follow file between
+/// two shows in the next one, in order.
+#[tokio::test(start_paused = true)]
+async fn what_is_followed_is_sent_again_after_each_sync() {
+    use crate::follows::{Choice, How, Key};
+    use crate::standing::Follow;
+    fresh_clock();
+    let state_dir = Dir::new("followed-again-state");
+    STATE_DIR.with(|s| *s.borrow_mut() = Some(state_dir.0.clone()));
+    let file = crate::follows::file(&state_dir.0, &owner().account);
+    let dir = Dir::new("followed-again");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let mut mine = pr(1);
+    mine.author_login = Some("me".into());
+    seed(&cache, vec![mine.clone(), pr(2), pr(3)], 10 * MIN).await;
+    let state = Arc::new(State::default());
+    *state.fallback.lock().unwrap() = Some(vec![mine, pr(2), pr(3)]);
+    let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+    let mut run = Run::start(Some((cache, "me@github.com".into())), connect);
+    // The next `Followed` that holds `want`: one sent before the change
+    // holds less; with none sent after it, the watchdog stops the test.
+    let sent = async |run: &mut Run, want: Vec<(u64, Follow)>| {
+        run.until(|u| {
+            matches!(u, Update::Followed(v)
+                if v.rows.iter().map(|r| (r.number(), r.follow)).collect::<Vec<_>>() == want)
+        })
+        .await;
+    };
+    // The connect's, then the first sync's: both before any change.
+    sent(&mut run, vec![(1, Follow::Auto)]).await;
+    run.sync_done().await;
+    sent(&mut run, vec![(1, Follow::Auto)]).await;
+    let choose = |n: u64, how| {
+        let choice = Choice { how, at_ms: 1 };
+        crate::follows::choose(&file, &Key::Pr(pr_id(n)), Some(choice)).unwrap();
+    };
+    // After a section sync.
+    choose(2, How::Follow);
+    let from = run.seen.len();
+    run.send(Command::Refresh).await;
+    sent(&mut run, vec![(1, Follow::Auto), (2, Follow::Chosen)]).await;
+    assert!(
+        run.seen[from..]
+            .iter()
+            .any(|u| matches!(u, Update::Syncing(true))),
+        "sent before the sync"
+    );
+    // After a `:next` sync, and before any section sync could send it:
+    // with paused clocks a scheduled sync can come next.
+    choose(3, How::Follow);
+    let from = run.seen.len();
+    run.send(Command::Next { sync: true }).await;
+    let all = vec![(1, Follow::Auto), (2, Follow::Chosen), (3, Follow::Chosen)];
+    sent(&mut run, all).await;
+    assert!(
+        !run.seen[from..]
+            .iter()
+            .any(|u| matches!(u, Update::Syncing(true))),
+        "sent by a section sync, not by the `:next` sync"
+    );
+    STATE_DIR.with(|s| *s.borrow_mut() = None);
 }

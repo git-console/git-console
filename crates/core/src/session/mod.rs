@@ -3359,6 +3359,9 @@ struct Session<P> {
     /// The snooze file's reads and saves (#815). It keeps its own lock
     /// for another ngt (`snooze::update`).
     snoozes: files::StateFiles,
+    /// The follow file's reads (NEX-438), as the snoozes': a read never
+    /// passes a save.
+    follows: files::StateFiles,
     /// Answers that wait for a state file's read, and the cache they are
     /// of (#788): `answer_later`.
     later: std::collections::VecDeque<Later>,
@@ -3793,6 +3796,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         self.show_section().await
             && self.send(Update::Syncing(false)).await
             && self.send_values().await
+            && self.send_followed()
     }
 
     /// The host refused the token of a sync, a read or a write. Ask the
@@ -3944,6 +3948,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             && self.send_values().await
             && self.send_red_mains(false).await
             && self.send_accounts().await
+            && self.send_followed()
             && match reopen {
                 Some(id) => self.open(id).await,
                 None => true,
@@ -5770,6 +5775,66 @@ impl<P: Provider + Send + Sync> Session<P> {
         ))
     }
 
+    /// The follow file of the shown account (NEX-438).
+    fn follow_file(&self) -> Option<PathBuf> {
+        let (cache, _) = self.shown.as_ref()?;
+        Some(crate::follows::file(
+            self.state_dir.as_ref()?,
+            cache.account(),
+        ))
+    }
+
+    /// Send what is followed, as stored now (NEX-438, `follow.md`,
+    /// section 2): the follow file and the cache are read off the loop, in
+    /// the order of the answers before it. A follow file that cannot be
+    /// read is said in `problem`, and my PRs alone are followed: it is
+    /// never taken for "none chosen". A cache read that fails sends
+    /// nothing: the views keep the last good one. Always true: it sends
+    /// nothing on the loop.
+    fn send_followed(&mut self) -> bool {
+        let Some((cache, _)) = self.shown.clone() else {
+            return true;
+        };
+        let now = (self.clock)();
+        // After the saves before it (`StateFiles::read`). `None`: the read
+        // did not end (its job was lost): no "none chosen" either.
+        let read = self.follow_file().map(|p| {
+            self.follows.read(move || {
+                Some(crate::follows::load(&p).map_err(|e| {
+                    tracing::warn!("{}", e.log_text());
+                    e.to_string()
+                }))
+            })
+        });
+        self.answer_later(async move {
+            let read = match read {
+                Some(read) => read.await.unwrap_or_else(|| {
+                    Err("cannot read the follow file: the read did not end".into())
+                }),
+                None => Ok(Default::default()),
+            };
+            let (choices, problem) = match read {
+                Ok(c) => (c, None),
+                Err(problem) => (Default::default(), Some(problem)),
+            };
+            match cache.followed(choices, now).await {
+                Ok(mut view) => {
+                    view.problem = problem;
+                    vec![Update::Followed(Arc::new(view))]
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        code = e.code().as_str(),
+                        "cannot read what is followed: {}",
+                        e.log_text()
+                    );
+                    vec![]
+                }
+            }
+        });
+        true
+    }
+
     /// Send `:next` as stored now; drop the snoozes of PRs that changed.
     /// Returns whether the searches or details are due for a focused
     /// refresh. An open view asks again after each section update.
@@ -5992,7 +6057,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             }
         };
         self.send_next(false, self.next_problem.is_none()).await;
-        true
+        self.send_followed()
     }
 
     /// Ring the terminal for what is new, when the user is away
@@ -8529,11 +8594,19 @@ pub async fn run<P, C, F>(
     let (looks, looks_saved) = files::StateFiles::start(updates.clone());
     let (seen, seen_saved) = files::StateFiles::start(updates.clone());
     let (snoozes, snoozes_saved) = files::StateFiles::start(updates.clone());
-    let files = (choices, looks, seen, snoozes);
+    let (follows, follows_saved) = files::StateFiles::start(updates.clone());
+    let files = (choices, looks, seen, snoozes, follows);
     run_loop(preload, setup, connect, commands, updates, clock, files).await;
     // The loop dropped the queues: what the user did last is on the disk
     // before the session ends.
-    for saved in [choices_saved, looks_saved, seen_saved, snoozes_saved] {
+    let all = [
+        choices_saved,
+        looks_saved,
+        seen_saved,
+        snoozes_saved,
+        follows_saved,
+    ];
+    for saved in all {
         let _ = saved.await;
     }
 }
@@ -8545,7 +8618,8 @@ async fn run_loop<P, C, F>(
     mut commands: mpsc::Receiver<Command>,
     updates: mpsc::Sender<Update>,
     clock: Clock,
-    (choices, looks, seen, snoozes): (
+    (choices, looks, seen, snoozes, follows): (
+        files::StateFiles,
         files::StateFiles,
         files::StateFiles,
         files::StateFiles,
@@ -8672,6 +8746,7 @@ async fn run_loop<P, C, F>(
         looks,
         seen,
         snoozes,
+        follows,
         later: std::collections::VecDeque::new(),
     };
     if let Some((cache, label)) = s.shown.clone()
