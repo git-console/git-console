@@ -139,7 +139,31 @@ pub enum ConfigCommand {
     /// sections. Writes nothing.
     #[command(long_about = CONFIG_EXAMPLE_HELP, after_long_help = EXAMPLES_CONFIG_EXAMPLE)]
     Example,
+    /// Import the PR and issue sections of a gh-dash config. Shows what
+    /// it would add; --confirm writes it.
+    #[command(long_about = CONFIG_IMPORT_GH_DASH_HELP, after_long_help = EXAMPLES_CONFIG_IMPORT_GH_DASH)]
+    ImportGhDash(ImportGhDashArgs),
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
+pub struct ImportGhDashArgs {
+    /// The gh-dash config to read. Default: GH_DASH_CONFIG, else
+    /// gh-dash/config.yml under XDG_CONFIG_HOME, else
+    /// ~/.config/gh-dash/config.yml.
+    pub file: Option<std::path::PathBuf>,
+    /// Write the sections into ngt's config. Without it, nothing is
+    /// written.
+    #[arg(long)]
+    pub confirm: bool,
+}
+
+const CONFIG_IMPORT_GH_DASH_HELP: &str = "Import the PR and issue sections of a gh-dash config. Shows what it would add; --confirm writes it.
+
+Reads gh-dash's prSections and issuesSections and adds each as a [[sections]] or [[issues.tabs]] entry of ngt's config. The query is gh-dash's filters, with archived:false added unless they name archived: (gh-dash adds it too). Everything else is listed by name with why it is not imported: other keys (theme, keybindings, defaults, notificationsSections), each section's layout and limit, and a section whose filters use a Go template ({{ nowModify \"-2w\" }}): ngt does not run templates.
+
+It adds and never changes a section. A section whose query the config has already, also under another title, is already there. A section whose title the config has with another query is a clash: the whole import is refused and nothing is written. When the config has no [[sections]] it shows the defaults, so the import writes the defaults first and they stay; the same for [[issues.tabs]]. The write keeps every byte of the config, as `:theme` does, and the result must load.
+
+Exit status: 6 for a preview (nothing written), 0 when written or when nothing is to add, 1 when refused or when either file cannot be read. No account, no cache, no network.";
 
 const CONFIG_EXAMPLE_HELP: &str = "Print a commented example config with every key and the default sections. Writes nothing.
 
@@ -735,6 +759,16 @@ const EXAMPLES_SKILL_UNINSTALL: &str = "Examples:
 const EXAMPLES_CONFIG_EXAMPLE: &str = "Examples:
   # Save it as your config (it changes nothing until you edit it)
   ngt config example > ~/.config/ngt/config.toml";
+
+const EXAMPLES_CONFIG_IMPORT_GH_DASH: &str = "Examples:
+  # See what would be added from gh-dash's own config
+  ngt config import-gh-dash
+
+  # Add it
+  ngt config import-gh-dash --confirm
+
+  # Another file
+  ngt config import-gh-dash ~/dotfiles/gh-dash.yml";
 
 const EXAMPLES_XRAY_PR: &str = "Examples:
   # A PR's commits and their threads, read from GitHub first

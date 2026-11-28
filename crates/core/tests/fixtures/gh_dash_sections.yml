@@ -1,0 +1,20 @@
+# gh-dash section forms from https://www.gh-dash.dev/configuration/pr-section/
+# (read 2026-11-27): a folded `>-` filter with a Go template, a section
+# `limit` and `layout`.
+prSections:
+  - title: Involved
+    filters: >-
+      is:open
+      involves:@me
+      -author:@me
+      updated:>={{ nowModify "-2w" }}
+  - title: Team
+    filters: >-
+      is:open
+      team-review-requested:acme/core
+    limit: 50
+    layout:
+      author:
+        width: 20
+  - title: Archived too
+    filters: is:open author:@me archived:true

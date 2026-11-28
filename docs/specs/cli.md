@@ -138,7 +138,7 @@ named the repo. `ngt mcp` tools and the TUI's `:` bar do not read
 | 3 | `auth` | No token, or the host refused it. Also when `gh auth token` gives no token within 65 s (NEX-148): gh waits up to 60 s for a locked keyring's password. ngt then stops gh; it never leaves gh running when it exits. The remediation never names a command that prints the token (NEX-224). After a timeout it says to run `gh auth status` first: it also asks for the keyring's password, and prints no token. When gh says it is not logged in (gh says so for a locked keyring too) or gives no token, it names `gh auth login` or `GH_TOKEN` first, then `gh auth status`. When gh is not on `PATH`, it says to install gh (https://cli.github.com) first, then `gh auth login` (NEX-224). In `ngt mcp` the usual cause is a client's short PATH: the tool's remediation says that first, then "if gh is not installed, install it" (NEX-312). In CI, only the token variable |
 | 4 | `not_found` | Not on the host, or not in the local cache yet (NEX-224). For a thing ngt has not read yet (no cache for the account, a PR whose detail or commits it never read) the message says so and the `remediation` says to run the command again with `--sync`, or `ngt sync` first for `search` and `pr overlap`. The code stays `not_found`. With no cache for the account and no token either, a read exits 3 (`auth`) instead: a sync could not fill the cache (NEX-398). It looks for the token as a sync does (the environment, then gh) and sends nothing to GitHub |
 | 5 | `rate_limited` | |
-| 6 | `refused_write` | A write without `--confirm`: a dry run. Its records name the `plan_id` that `--confirm` needs (NEX-45). Also `skill install` over a file that changed since ngt wrote it, without `--force`: nothing was written (NEX-164) |
+| 6 | `refused_write` | A write without `--confirm`: a dry run. Its records name the `plan_id` that `--confirm` needs (NEX-45). Also `skill install` over a file that changed since ngt wrote it, without `--force`: nothing was written (NEX-164), and `config import-gh-dash` without `--confirm` (#673) |
 | 7 | `cursor_gone` | An `--after` cursor from another cache, or older than the retention: list again without it |
 | 8 | `read_only` | A write in read-only mode (`NGT_READ_ONLY` or `[safety] read_only`, NEX-82), or a write with `--confirm` from an agent that no person allowed (`NGT_ALLOW_WRITES`, `[safety] agent_writes`, NEX-230): nothing was sent |
 | 9 | `watch_ended` | `watch`: the PR closed or merged before the `--until` state came (NEX-81); not an error, the `end` record says it |
@@ -1668,6 +1668,66 @@ Prints the commented example config (`docs/specs/config.md`) as TOML
 to stdout, also into a pipe or a file (NEX-245). It needs no account,
 cache or config (a broken config does not stop it), and reads and
 writes no file. Output flags are usage errors (2).
+
+## `ngt config import-gh-dash [FILE] [--confirm]`
+
+Imports the PR and issue sections of a gh-dash config into ngt's
+config (#673, ADR 0039). `FILE` defaults to gh-dash's own file:
+`GH_DASH_CONFIG`, else `gh-dash/config.yml` under `XDG_CONFIG_HOME`,
+else `~/.config/gh-dash/config.yml` (gh-dash's `.gh-dash.yml` in a repo
+is not looked for: name it). It needs no account, cache or network.
+
+- Each `prSections` entry becomes a `[[sections]]` entry and each
+  `issuesSections` entry an `[[issues.tabs]]` entry. The query is
+  gh-dash's `filters` with `archived:false` added unless they name
+  `archived:` (also as `-archived:` or in parentheses; gh-dash adds it
+  too); ngt adds `is:pr` or `is:issue` as
+  for any section (`docs/specs/config.md`).
+- Nothing is dropped in silence. `not_imported` names each part that is
+  not imported, with why: every other top-level key (`theme`,
+  `keybindings`, `defaults`, `notificationsSections`, …), each
+  section's `layout` and `limit` and any other field, a section with no
+  title or no filters, a section ngt refuses (a PR section that searches
+  issues), a section whose filters use a Go template (`{{ nowModify
+  "-2w" }}`): ngt does not run templates, and a section whose title or
+  filters hold a control character (a title also no tab or line break),
+  a bidi control or a zero-width character (review of #847): such a
+  title could pass for another (`My PRs` with a zero-width space). The
+  reason names the character's code point, never the text.
+- It adds and never changes a section. A section whose query the config
+  has is `already_there`, also under another title (`as_title` names
+  it: ngt keeps one section per query). A section whose title the config
+  has (in any case) with another query is a clash: the import is
+  `refused` and nothing is written.
+- A config with no `[[sections]]` shows the default sections. When the
+  import adds a section to it, it writes the four defaults first, so
+  they stay (`defaults_added`). The same for `[[issues.tabs]]`.
+- Without `--confirm` it writes nothing (`preview`, exit 6). With it, it
+  writes as `:theme` does (`docs/specs/config.md`): through a symlink to
+  its target, under the config's lock, as a new private file (0600 on
+  Unix) that replaces the old one by rename, so a crash never leaves
+  half a file. Every byte of the file stays, the new entries come after
+  the file's own, and the result must load and hold exactly the planned
+  lists.
+  `[safety] read_only` does not stop it: that mode stops writes to the
+  host.
+- The gh-dash file must be a regular file (also through a symlink): a
+  device such as `/dev/zero`, a FIFO or a symlink to one is refused
+  before ngt reads it. ngt reads at most 256 KiB and one byte from the
+  open file, and refuses the file when that byte came. The YAML is read
+  with limits (ADR 0039): one document, nesting 32 deep, 20,000 nodes,
+  1,000 aliases and anchors, and no duplicate key. A file that ngt
+  cannot read or that is over a limit is a `config` error that names it,
+  with its own remediation (fix the gh-dash file or name another); ngt's
+  config is not changed, and the log gets none of the file's words.
+
+Output: one JSON object (`outcome`, `source`, `config`, `sections`,
+`issue_tabs`, `defaults_added`, `clashes`, `not_imported`), or lines
+for people on a terminal, with the file's text cleaned of control
+characters. `--json` is the only output flag it takes. Exit statuses: 6
+`preview`; 0 `written` or `nothing_to_add`; 1 `refused`, or a gh-dash
+file that cannot be read or imported, or a config that does not load
+(both `config`).
 
 ## Uninstall (NEX-245)
 

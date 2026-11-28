@@ -8120,3 +8120,111 @@ if [ -e "{called}" ]; then echo "{later}"; else : > "{called}"; echo "{first}"; 
         assert_eq!(m[0].1["reason"], "COMPLETED");
     }
 }
+
+/// #673: `config import-gh-dash` shows what it adds, writes only with
+/// `--confirm`, and names what it does not import.
+#[test]
+fn config_import_gh_dash_previews_then_writes() {
+    let sb = Sandbox::new("gh-dash-import");
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/gh_dash_examples.yml");
+    // gh-dash's own place for its config, under the sandbox's HOME.
+    let gh = sb.root.join(".config/gh-dash/config.yml");
+    std::fs::create_dir_all(gh.parent().unwrap()).unwrap();
+    std::fs::copy(&fixture, &gh).unwrap();
+    let config = sb.root.join("config/config.toml");
+    let real = std::fs::canonicalize(&sb.root).unwrap();
+    let golden = |out: &Output| -> serde_json::Value {
+        let text = String::from_utf8(out.stdout.clone()).unwrap();
+        let text = text
+            .replace(&json_text(real.to_str().unwrap()), "<root>")
+            .replace(&json_text(sb.root.to_str().unwrap()), "<root>");
+        serde_json::from_str(json_slashes(&text).trim()).unwrap_or_else(|e| panic!("{e}: {text}"))
+    };
+
+    let out = sb.run(&["config", "import-gh-dash"], &[]);
+    assert_eq!(out.status.code(), Some(6), "{out:?}");
+    assert!(!config.exists(), "a preview writes nothing");
+    insta::assert_json_snapshot!("config_import_gh_dash_preview", golden(&out));
+
+    let out = sb.run(&["config", "import-gh-dash", "--confirm"], &[]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(golden(&out)["outcome"], "written");
+    let written = std::fs::read_to_string(&config).unwrap();
+    assert!(written.contains("title = \"My Issues\""), "{written}");
+    // The written config loads, and a read takes it.
+    let out = sb.run(&["config", "import-gh-dash", "--confirm"], &[]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(golden(&out)["outcome"], "nothing_to_add");
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), written);
+}
+
+/// #673: a missing or oversized gh-dash file is an error that names it,
+/// and the config stays as it was.
+#[test]
+fn config_import_gh_dash_refuses_a_missing_or_large_file() {
+    let sb = Sandbox::new("gh-dash-refuse");
+    let out = sb.run(&["config", "import-gh-dash"], &[]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let err = json_error(&out);
+    assert_eq!(err["error"]["code"], "config", "{err}");
+    let hint = err["error"]["remediation"].as_str().unwrap();
+    assert!(hint.contains("import-gh-dash <file>"), "{hint}");
+    let said = err["error"]["message"].as_str().unwrap();
+    assert!(
+        json_slashes(said).contains(".config/gh-dash/config.yml"),
+        "{said}"
+    );
+
+    let big = sb.root.join("big.yml");
+    std::fs::write(&big, "x".repeat(ngt_core::gh_dash::MAX_BYTES + 1)).unwrap();
+    let out = sb.run(&["config", "import-gh-dash", "big.yml", "--confirm"], &[]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert_eq!(json_error(&out)["error"]["code"], "config");
+    assert!(!sb.root.join("config/config.toml").exists());
+}
+
+/// #673, review of #847: a device, a symlink to one, or a FIFO is
+/// refused before ngt reads it: `/dev/zero` once filled 4 GB in 4 s,
+/// and a FIFO waited for a writer forever. A watchdog kills ngt, so a
+/// regression fails here instead of hanging the suite.
+#[cfg(unix)]
+#[test]
+fn config_import_gh_dash_reads_only_a_regular_file() {
+    let sb = Sandbox::new("gh-dash-special");
+    std::os::unix::fs::symlink("/dev/zero", sb.root.join("zero.yml")).unwrap();
+    let fifo = sb.root.join("fifo.yml");
+    let made = Command::new("mkfifo").arg(&fifo).status().unwrap();
+    assert!(made.success());
+    for file in ["/dev/zero", "zero.yml", "fifo.yml"] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_ngt"))
+            .current_dir(&sb.root)
+            .args(["config", "import-gh-dash", file, "--confirm"])
+            .env_clear()
+            .env("HOME", &sb.root)
+            .env("NGT_CONFIG_DIR", sb.root.join("config"))
+            .env("NGT_CACHE_DIR", sb.root.join("cache"))
+            .env("NGT_STATE_DIR", sb.root.join("state"))
+            .env("PATH", sb.root.join("empty-bin"))
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let start = std::time::Instant::now();
+        while child.try_wait().unwrap().is_none() {
+            if start.elapsed() > std::time::Duration::from_secs(20) {
+                let _ = child.kill();
+                panic!("{file}: ngt did not stop");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(out.status.code(), Some(1), "{file}: {out:?}");
+        let err = json_error(&out);
+        assert_eq!(err["error"]["code"], "config", "{file}: {err}");
+        let said = err["error"]["message"].as_str().unwrap();
+        assert!(said.contains("not a regular file"), "{file}: {said}");
+    }
+    assert!(!sb.root.join("config/config.toml").exists());
+}

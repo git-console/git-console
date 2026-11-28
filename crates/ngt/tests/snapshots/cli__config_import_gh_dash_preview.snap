@@ -1,0 +1,80 @@
+---
+source: crates/ngt/tests/cli.rs
+expression: golden(&out)
+---
+{
+  "clashes": [],
+  "config": "<root>/config/config.toml",
+  "defaults_added": {
+    "issue_tabs": true,
+    "sections": false
+  },
+  "issue_tabs": [
+    {
+      "action": "add",
+      "as_title": null,
+      "query": "is:issue is:open author:@me archived:false",
+      "title": "My Issues"
+    },
+    {
+      "action": "already_there",
+      "as_title": null,
+      "query": "is:issue is:open assignee:@me archived:false",
+      "title": "Assigned"
+    },
+    {
+      "action": "add",
+      "as_title": null,
+      "query": "is:issue is:open involves:@me -author:@me archived:false",
+      "title": "Involved"
+    }
+  ],
+  "not_imported": [
+    {
+      "name": "defaults",
+      "why": "ngt has no gh-dash defaults (view, layout, limits, preview, refetch); it imports sections only"
+    },
+    {
+      "name": "notificationsSections",
+      "why": "ngt has no notifications view"
+    },
+    {
+      "name": "pager",
+      "why": "not a section; ngt imports sections only"
+    },
+    {
+      "name": "showAuthorIcons",
+      "why": "not a section; ngt imports sections only"
+    },
+    {
+      "name": "smartFilteringAtLaunch",
+      "why": "not a section; ngt imports sections only"
+    },
+    {
+      "name": "theme",
+      "why": "ngt has its own themes (`[ui] theme`); it imports sections only"
+    }
+  ],
+  "outcome": "preview",
+  "sections": [
+    {
+      "action": "already_there",
+      "as_title": "My PRs",
+      "query": "is:pr is:open author:@me archived:false",
+      "title": "My Pull Requests"
+    },
+    {
+      "action": "already_there",
+      "as_title": null,
+      "query": "is:pr is:open review-requested:@me archived:false",
+      "title": "Needs My Review"
+    },
+    {
+      "action": "already_there",
+      "as_title": null,
+      "query": "is:pr is:open involves:@me -author:@me archived:false",
+      "title": "Involved"
+    }
+  ],
+  "source": "<root>/.config/gh-dash/config.yml"
+}

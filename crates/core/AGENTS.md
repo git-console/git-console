@@ -1354,3 +1354,12 @@ actionable.
   Health. A row they hide stops its repo's mark (`Feed::hid`, in the window):
   the CLI's `--since last` reads the same marks. Whether a saved mark is
   older than the last look is `Feed::held`: no window and no `--type`.
+- `config::edit` (#673) is the write path for a change to the user's
+  config: through a symlink, under the lock, with the byte-order mark
+  and CRLF kept, and the result must load. `gh_dash` builds on it.
+  `serde_saphyr::Budget` and `Options` are `non_exhaustive`: set fields
+  on `default()`. A budget breach says its kind (`Depth`, `Nodes`,
+  `ScalarBytes`, `RecordedAnchorEvents`): the hostile-input test checks
+  those words, so a renamed limit fails it. The flow nesting limit
+  (`recursion limit exceeded`, at 256) is the parser's own, not the
+  budget's.

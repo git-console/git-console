@@ -5,6 +5,7 @@
 
 pub mod doctor;
 pub mod feeds;
+pub mod gh_dash;
 pub mod issues;
 pub mod output;
 pub mod skill;
@@ -1263,6 +1264,7 @@ mod tests {
         (&["skill", "install"], &[]),
         (&["skill", "uninstall"], &[]),
         (&["config", "example"], &[]),
+        (&["config", "import-gh-dash"], &[]),
         (&["mcp"], &[]),
         (&["demo"], &[]),
         // NEX-422: a view of the TUI; it takes no feed flag.

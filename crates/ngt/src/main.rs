@@ -144,6 +144,22 @@ fn run(
             .write_all(config::EXAMPLE.as_bytes());
         return Ok(0);
     }
+    // #673: the import reads and writes the config itself; it needs no
+    // account, cache or network.
+    if let Some(grammar::Command::Config(grammar::ConfigCommand::ImportGhDash(args))) = &cli.command
+    {
+        let printed = ngt_cli::gh_dash::import(
+            cli,
+            args,
+            out,
+            &dirs.config_file(),
+            |k| std::env::var(k).ok(),
+            home().as_deref(),
+        )?;
+        // A closed pipe is not an error.
+        let _ = writeln!(std::io::stdout().lock(), "{}", printed.text);
+        return Ok(printed.status);
+    }
     let loaded = config::load(&dirs.config_file());
     // Doctor reports a broken config instead of stopping at it.
     if let Some(grammar::Command::Doctor(args)) = &cli.command {

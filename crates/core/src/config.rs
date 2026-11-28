@@ -716,6 +716,67 @@ pub fn set_theme(path: &Path, set: ThemeSettings) -> Result<()> {
     })
 }
 
+/// The config's text as `edit` gives it: through a symlink, `""` for a
+/// missing file, without a byte-order mark and with `\n` line ends.
+pub(crate) fn read_text(path: &Path) -> Result<String> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(plain(&text).2),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(e) => Err(Error::io(format!("cannot read {}", path.display()), e)),
+    }
+}
+
+/// A byte-order mark, whether the text has `\r\n` line ends, and the
+/// text without both: toml_edit writes `\n` and drops the mark.
+fn plain(text: &str) -> (&'static str, bool, String) {
+    let (bom, text) = match text.strip_prefix('\u{feff}') {
+        Some(rest) => ("\u{feff}", rest),
+        None => ("", text),
+    };
+    (bom, text.contains("\r\n"), text.replace("\r\n", "\n"))
+}
+
+/// Edit the config at `path` as `set_theme` does (#673): through a
+/// symlink, under the config's lock, keeping a byte-order mark and
+/// `\r\n` line ends. `edit` gets the text (`""` for a missing file)
+/// and gives the new text, or `None` to write nothing, and what to
+/// return. Its error refuses the write. The new text must load.
+pub(crate) fn edit<T>(
+    path: &Path,
+    edit: impl FnOnce(&str) -> std::result::Result<(Option<String>, T), String>,
+) -> Result<T> {
+    let target = theme_target(path)?;
+    crate::paths::locked(&target, || {
+        let raw = match std::fs::read_to_string(&target) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(e) => return Err(Error::io(format!("cannot read {}", path.display()), e)),
+        };
+        let (bom, crlf, text) = plain(&raw);
+        let (new, out) = edit(&text).map_err(|message| refuse(path, &message))?;
+        if let Some(new) = new {
+            parse(&new).map_err(|message| refuse(path, &message))?;
+            let new = if crlf { new.replace('\n', "\r\n") } else { new };
+            if let Some(dir) = target.parent().filter(|d| !d.as_os_str().is_empty()) {
+                crate::paths::ensure_private_dir(dir)?;
+            }
+            crate::paths::write_private(&target, &format!("{bom}{new}"))?;
+        }
+        Ok(out)
+    })
+    .map_err(|e| match e {
+        Error::Io { source, .. }
+            if matches!(
+                source.kind(),
+                std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem
+            ) =>
+        {
+            refuse_read_only(path)
+        }
+        e => e,
+    })
+}
+
 fn refuse(path: &Path, message: &str) -> Error {
     Error::Config {
         path: path.to_owned(),
@@ -813,7 +874,7 @@ fn with_theme(text: &str, set: ThemeSettings) -> std::result::Result<String, Str
     Ok(format!("{bom}{out}"))
 }
 
-fn parse(text: &str) -> std::result::Result<Loaded, String> {
+pub(crate) fn parse(text: &str) -> std::result::Result<Loaded, String> {
     let mut unknown_keys = Vec::new();
     // The parser's text ends with a line break: the hint follows at once.
     let said = |e: toml::de::Error| e.to_string().trim_end().to_owned();

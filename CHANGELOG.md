@@ -7,6 +7,17 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `ngt config import-gh-dash [FILE] [--confirm]` (#673): imports the PR
+  and issue sections of a gh-dash config as `[[sections]]` and
+  `[[issues.tabs]]`. It shows what it would add and writes only with
+  `--confirm`. It names every part it does not import, with why (other
+  keys, a section's layout and limit, a Go template in the filters). It
+  never changes a section: a title the config has with another query
+  refuses the import. A config with no sections gets the defaults
+  written first, so they stay. It reads only a regular file of at most
+  256 KiB, with limits against hostile YAML (ADR 0039), and imports no
+  title or filters with a control, bidi or zero-width character. `ngt
+  sync` now cleans section titles in its terminal summary too.
 - An agent benchmark (#673, `docs/agent-bench.md`): 11 fixed questions
   that an agent answers with `ngt` on the demo world, with no token and
   no network. `scripts/agent_bench.py` writes the world into a new

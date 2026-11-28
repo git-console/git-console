@@ -2341,13 +2341,16 @@ pub fn sync(
                     ngt_core::text::clean(&f.message)
                 )
             };
+            // The titles are config text, which an import can bring
+            // from another file (#673).
+            let title = |s: &agent::SectionSynced| ngt_core::text::clean(&s.title);
             let mut lines: Vec<String> = report
                 .sections
                 .iter()
                 .map(|s| match &s.result {
                     Ok((complete, total)) => format!(
                         "{}: {total} PRs{}{}",
-                        s.title,
+                        title(s),
                         if *complete {
                             ""
                         } else {
@@ -2360,8 +2363,8 @@ pub fn sync(
                         }
                     ),
                     Err(f) => match &s.stopped {
-                        Some(stop) => format!("{}: {} · {}", s.title, failed(stop), failed(f)),
-                        None => format!("{}: {}", s.title, failed(f)),
+                        Some(stop) => format!("{}: {} · {}", title(s), failed(stop), failed(f)),
+                        None => format!("{}: {}", title(s), failed(f)),
                     },
                 })
                 .collect();
@@ -3483,6 +3486,45 @@ mod tests {
              o/r  release v0  fixes not known\n\
              1 landed commit · 1 repo · synced 1h ago · me@github.com"
         );
+    }
+
+    /// #673: a section title is config text, which an import can bring
+    /// from another file: the terminal gets it cleaned, in every line
+    /// that names it.
+    #[test]
+    fn sync_cleans_section_titles_for_a_terminal() {
+        use ngt_core::agent::{Failed, SectionSynced, SyncReport};
+        let title = "Mine\u{1b}]8;;http://x\u{7}\u{0}\u{202e}evil\u{200b}";
+        let failed = || Failed {
+            code: ngt_core::ErrorCode::Network,
+            message: "cannot reach github.com".into(),
+        };
+        let section = |result, stopped| SectionSynced {
+            key: "is:pr author:@me".into(),
+            title: title.into(),
+            result,
+            stopped,
+        };
+        let report = SyncReport {
+            sections: vec![
+                section(Ok((true, 1)), None),
+                section(Err(failed()), None),
+                section(Err(failed()), Some(failed())),
+            ],
+            world: Err(failed()),
+            resync: vec![],
+        };
+        let text = sync(
+            &report,
+            OutputMode::Human,
+            "me@github.com",
+            NOW,
+            &Visibility::default(),
+        );
+        for bad in ['\u{1b}', '\u{7}', '\u{0}', '\u{202e}', '\u{200b}'] {
+            assert!(!text.contains(bad), "U+{:04X} in {text:?}", u32::from(bad));
+        }
+        assert_eq!(text.matches("Mine").count(), 3, "{text}");
     }
 
     /// NEX-92: `ngt sync` prints every section, my world and `end`; a

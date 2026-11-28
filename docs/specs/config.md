@@ -242,6 +242,10 @@ title = "Involved"
 query = "is:pr is:open involves:@me -author:@me archived:false"
 ```
 
+`ngt config import-gh-dash` adds gh-dash's PR and issue sections here
+and in `[[issues.tabs]]` (#673, `docs/specs/cli.md`). It never changes a
+section, and writes the defaults first into a file that has none.
+
 The section on screen syncs on the schedule of ADR 0015. Another section
 shows its cached rows at once when chosen, and syncs then if its data is
 older than one interval.

@@ -154,6 +154,11 @@ pub enum Error {
     #[error("invalid config file {path}: {message}")]
     Config { path: PathBuf, message: String },
 
+    /// A gh-dash config that `config import-gh-dash` cannot read (#673).
+    /// Code `config`; ngt's own config is not changed.
+    #[error("cannot import the gh-dash config {path}: {message}")]
+    Import { path: PathBuf, message: String },
+
     #[error("{context}: {source}")]
     Io {
         context: String,
@@ -344,6 +349,10 @@ impl Error {
             Self::HostRefused { host, .. } => format!("{host} refused the write"),
             Self::NotFound { .. } => "not found".into(),
             Self::WriteRefused(_) => "refused; its words are not logged".into(),
+            // The gh-dash file can name private repos.
+            Self::Import { .. } => {
+                "cannot import the gh-dash config; its words are not logged".into()
+            }
             other => other.to_string(),
         }
     }
@@ -372,7 +381,7 @@ impl Error {
     pub fn code(&self) -> ErrorCode {
         match self {
             Self::Usage(_) | Self::WriteRefused(_) => ErrorCode::Usage,
-            Self::Config { .. } => ErrorCode::Config,
+            Self::Config { .. } | Self::Import { .. } => ErrorCode::Config,
             Self::Io { .. } => ErrorCode::Io,
             Self::Cache { .. } | Self::CacheReplaced => ErrorCode::Cache,
             Self::Auth { .. } => ErrorCode::Auth,
@@ -397,6 +406,11 @@ impl Error {
                 "Fix the file, or move it away to use defaults: {}",
                 path.display()
             )),
+            Self::Import { .. } => Some(
+                "Fix the gh-dash file, or name another one: `ngt config import-gh-dash <file>`. \
+                 ngt's config was not changed."
+                    .into(),
+            ),
             // Only damage calls for a rebuild; after an I/O error the
             // cached data is still good (NEX-92).
             Self::Cache { source, .. } if damaged(source) => Some(
@@ -521,6 +535,7 @@ impl Error {
             | Self::WriteRefused(_) => &["message"],
             Self::Usage(_)
             | Self::Config { .. }
+            | Self::Import { .. }
             | Self::Io { .. }
             | Self::Cache { .. }
             | Self::Auth { .. }
@@ -656,6 +671,10 @@ mod tests {
                 path: "/c/config.toml".into(),
                 message: "bad".into(),
             },
+            Error::Import {
+                path: "/c/gh-dash.yml".into(),
+                message: "bad".into(),
+            },
             Error::io("cannot write /x", std::io::Error::other("full")),
             Error::cache("open", sqlite(rusqlite::ffi::SQLITE_CORRUPT)),
             Error::cache("open", sqlite(rusqlite::ffi::SQLITE_FULL)),
@@ -696,6 +715,7 @@ mod tests {
                 Error::Usage(_)
                 | Error::WriteRefused(_)
                 | Error::Config { .. }
+                | Error::Import { .. }
                 | Error::Io { .. }
                 | Error::Cache { .. }
                 | Error::Auth { .. }

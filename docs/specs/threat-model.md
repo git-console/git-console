@@ -878,6 +878,13 @@ Controls:
   `set_theme_keeps_the_rest_of_the_file`, `set_theme_writes_the_file`,
   `set_theme_in_a_read_only_folder_is_refused`,
   `set_theme_writes_the_three_keys_at_once`.
+- `ngt config import-gh-dash --confirm` (#673) writes the config the
+  same way (`config::edit`: through a symlink, under the lock, a
+  temporary file and a rename, 0600). It only adds `[[sections]]` and
+  `[[issues.tabs]]` entries; it never changes or removes one, and a
+  title clash refuses the whole write. Without `--confirm` it writes
+  nothing. The result must load and hold exactly the planned lists.
+  Tests in `crates/core/src/gh_dash/tests.rs`.
 - A commit's file paths (NEX-33, `commit_files`) are kept only while a
   stored commit list of their repo names the commit; the daily prune
   deletes the others and empties the WAL. Test
@@ -974,6 +981,29 @@ Controls:
   worker, not on the UI loop. Frame-budget tests run each large view at
   its limit (`crates/tui/tests/frame_budget.rs`).
 
+- A gh-dash config (`ngt config import-gh-dash`, #673, ADR 0039) can
+  come from a dotfiles repo or a post: it is untrusted input to a YAML
+  parser. ngt opens only a regular file: a device (`/dev/zero`), a FIFO
+  or a symlink to one is refused by its type before it is opened, and
+  again on the open file. It reads at most 256 KiB and one byte from
+  the open file (`take`), so a file that grows or lies about its size
+  is refused too (review of #847: `/dev/zero` had filled 4 GB in 4 s,
+  and a FIFO waited forever). Test
+  `config_import_gh_dash_reads_only_a_regular_file`. The
+  parser (serde-saphyr, no unsafe code) holds a budget: nesting 32 deep,
+  20,000 nodes, 100,000 events, 1,000 aliases and anchors, 20,000
+  replayed anchor events, 256 KiB of scalars, one document, no
+  duplicate key. A billion-laughs file, deep nesting and a long aliased
+  string are each refused in milliseconds
+  (`gh_dash::tests::hostile_yaml_is_refused_fast`). A title or filters
+  with a control, bidi or zero-width character are not imported, so a
+  section cannot pass for another
+  (`a_hidden_or_control_character_keeps_a_section_out`). The rest go
+  into the config only as TOML strings that toml_edit writes. Section
+  titles are config text: every terminal line that shows one cleans it,
+  `ngt sync`'s summary too (`sync_cleans_section_titles_for_a_terminal`).
+  The import's errors keep the file's words out of the log.
+
 Limits: a colour or markdown job has no time limit. A costly file keeps
 that worker busy; the UI stays live.
 
@@ -1039,6 +1069,9 @@ Controls:
   and advisories daily (`scheduled.yml`): advisories, licences, bans and
   sources (`unknown-registry`, `unknown-git` deny; `deny.toml`).
   `cargo shear` on every PR. A new dependency needs an ADR.
+  The YAML parser (ADR 0039) was chosen for no unsafe code and a
+  budget against hostile input; serde_yaml and its forks with C ports
+  were left out (RUSTSEC-2024-0449, -2025-0067, -2025-0068).
 - Every action is pinned by commit SHA, with `persist-credentials: false`.
   `audit.yml` runs gitleaks and zizmor; accepted zizmor findings and their
   reasons are in `.github/zizmor.yml`.

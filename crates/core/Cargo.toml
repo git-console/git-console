@@ -26,6 +26,7 @@ similar.workspace = true
 syntect.workspace = true
 two-face.workspace = true
 pulldown-cmark.workspace = true
+serde-saphyr.workspace = true
 
 # Who owns a checkout's `.git`, as git checks it (NEX-245, ADR 0016).
 [target.'cfg(unix)'.dependencies]
