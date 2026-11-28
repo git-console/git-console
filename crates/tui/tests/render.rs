@@ -13358,6 +13358,18 @@ mod diff_view {
         assert!(cursor_row(&screen).contains("generated"), "{screen}");
     }
 
+    /// NEX-441 (doc 73 slice 6): a diff with no changed file says it in
+    /// the form, under its indent.
+    #[test]
+    fn no_changed_file_says_it_in_the_form() {
+        let mut d = sample();
+        d.files.clear();
+        d.files_total = 0;
+        let h = diff_open_with(IconSet::Unicode, d);
+        let screen = h.screen(120, 35);
+        assert!(screen.contains("\"   No changed files "), "{screen}");
+    }
+
     /// NEX-298: a filter with no match says so, and Enter does nothing.
     /// Esc clears it and the pane keeps the keys, with the cursor where
     /// `/` found it; a second Esc leaves. A paste filters as typing does.
@@ -13367,9 +13379,13 @@ mod diff_view {
         h.press(KeyCode::Char('k'));
         h.press(KeyCode::Char('/'));
         type_text(&mut h, "zzzz");
-        assert!(h.screen(140, 35).contains("No file matches."));
+        // NEX-441: the form's words, and the key that helps (wrapped in
+        // the pane).
+        let screen = h.screen(140, 35);
+        assert!(screen.contains("No file matches /zzzz"), "{screen}");
+        assert!(screen.contains("esc clears the filter"), "{screen}");
         h.press(KeyCode::Enter);
-        assert!(h.screen(140, 35).contains("No file matches."));
+        assert!(h.screen(140, 35).contains("No file matches /zzzz"));
         h.press(KeyCode::Esc);
         let screen = h.screen(140, 35);
         assert!(screen.contains("FILES 7"), "{screen}");

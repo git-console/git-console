@@ -4905,20 +4905,15 @@ impl DiffView {
             }
             Row::Generated(n) => {
                 let files = if *n == 1 { "file" } else { "files" };
-                let text = if self.open_generated {
-                    format!(
-                        "   {n} generated {files} shown · {} folds them",
-                        KEYS[FOLD].hint
-                    )
+                let (is, does) = if self.open_generated {
+                    ("shown", "folds them")
                 } else {
-                    format!(
-                        "   {n} generated {files} folded · {} shows them",
-                        KEYS[FOLD].hint
-                    )
+                    ("folded", "shows them")
                 };
-                Line::styled(text, t.muted)
+                let text = format!("{n} generated {files} {is}");
+                super::form::says(&text, &[(KEYS[FOLD].hint, does)], t)
             }
-            Row::Folded => Line::styled("   generated file, folded", t.muted),
+            Row::Folded => super::form::says("generated file, folded", &[], t),
             // A file of a versions diff not read yet (NEX-347).
             Row::Note(_) if self.file_of_row(at).is_some_and(|i| self.waiting(i)) => Line::styled(
                 format!(
@@ -4928,7 +4923,7 @@ impl DiffView {
                 t.muted,
             ),
             Row::Note(text) => {
-                let mut spans = vec![Span::styled(format!("   {}", clean(text)), t.muted)];
+                let mut spans = super::form::says(text, &[], t).spans;
                 // NEX-300: lines GitHub counts and ngt does not have.
                 let counted = self.file_of_row(at).is_some_and(|i| {
                     self.versions.is_none()
@@ -5881,10 +5876,8 @@ impl DiffView {
             return;
         };
         if d.files().is_empty() {
-            frame.render_widget(
-                crate::components::text::Row(Line::styled("   No changed files.", ctx.theme.muted)),
-                area,
-            );
+            let line = super::form::says("No changed files", &[], ctx.theme);
+            super::form::draw(frame, area, vec![line]);
             return;
         }
         let full = usize::from(area.width);
@@ -6457,7 +6450,9 @@ impl DiffView {
             })
             .collect();
         if named && lines.is_empty() {
-            lines.push(Line::styled(" No file matches.", t.muted));
+            let query = focus.map_or("", |p| p.filter.query());
+            let line = super::form::no_match("file", query, "", &[], t);
+            lines.extend(super::form::wrap(&line, cols));
         }
         if with_legend {
             lines.resize(height, Line::default());

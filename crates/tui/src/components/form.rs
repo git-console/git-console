@@ -375,7 +375,7 @@ pub fn draw(frame: &mut Frame, area: Rect, lines: Vec<Line<'static>>) {
 }
 
 /// `line` in rows of `cols`: broken between its keys, else between words.
-fn wrap(line: &Line<'static>, cols: usize) -> Vec<Line<'static>> {
+pub fn wrap(line: &Line<'static>, cols: usize) -> Vec<Line<'static>> {
     if line_width(line) <= cols {
         return vec![line.clone()];
     }
