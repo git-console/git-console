@@ -586,6 +586,9 @@ fn symbols(t: &Theme) -> Vec<(String, &'static str)> {
         ("[draft]".into(), "a draft PR"),
         ("[conflict]".into(), "conflicts with the base branch"),
         ("[re-review]".into(), "new commits since your review"),
+        // #672 (doc 68 bet 3): `:next`'s tags; `/approval:old|bot`.
+        ("[approval old]".into(), "no approval is of the head"),
+        ("[bot approval only]".into(), "only bots approved the head"),
         ("[merged]".into(), "merged; [closed]: closed"),
         (format!("v1.2{}", i.pre), "a pre-release (in :landed)"),
         // NEX-441 (doc 73 section 5): a column's mark; a line of text
@@ -6565,6 +6568,7 @@ mod tests {
                                     ask_mark: None,
                                     unsent_mark: None,
                                     move_since_ms: None,
+                                    approvals: Default::default(),
                                 }],
                                 unknown: ngt_core::next::Unknown::default(),
                                 sources: vec![],

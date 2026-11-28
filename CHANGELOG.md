@@ -19,6 +19,18 @@ tool copies the matching section into the GitHub release notes.
   base. `ngt pr status` gives the same facts as
   `checked_on_head`. ngt now asks GitHub for each review's commit in the
   same read. Facts only, no score: what ngt did not read says not known.
+- What approved the head, in `:next` (#672, doc 68 bet 3): the `/`
+  terms `approval:old` (approvals count, and each is on an older commit
+  or on one no longer in the PR) and `approval:bot` (the head's
+  approvals are bots' only), and `approval:unknown` for the rows where
+  ngt does not know. As with `ci:`, a row not known is in neither a
+  term nor its negation. The row says `[approval old]` or
+  `[bot approval only]` before its title (`?` lists both), and
+  `ngt next` gives `approval_old`, `approval_bots_only` and
+  `approval_unknown`. From the stored detail `:next` reads already: no
+  new request. Only approvals GitHub counts count (an account with
+  write access, not dismissed), and only a detail read for the head at
+  or after the PR's last update.
 - A herdr plugin (NEX-195, #673, `integrations/herdr`): on each agent
   pane, the PR of the agent's branch with its CI, the PRs in that repo
   that wait for your review, and how old ngt's data is. Counts and fixed

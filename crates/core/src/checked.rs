@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 
 use ngt_proto::AuthorKind;
 
-use crate::cache::{PrDetailView, PrView, ReviewRecord};
+use crate::cache::{PrDetailView, PrSummary, PrView, ReviewRecord};
 use crate::checks::{Outcome, newest, outcome};
 
 /// What the host says was checked on the head.
@@ -58,6 +58,11 @@ pub enum Why {
     OldRead,
     /// GitHub cut a list the fact needs.
     Cut,
+    /// The detail was read before the PR's last update: a newer review
+    /// can be missing (`:next`, #672).
+    BeforeUpdate,
+    /// An approver of the head has an account type ngt does not know.
+    KindNotKnown,
     /// The base's rules were not read whole.
     RulesNotRead,
     /// The PR's file list is not read for its head.
@@ -86,6 +91,8 @@ impl Why {
             Self::NotRead => "not_read",
             Self::OldRead => "old_read",
             Self::Cut => "cut",
+            Self::BeforeUpdate => "before_update",
+            Self::KindNotKnown => "kind_not_known",
             Self::RulesNotRead => "rules_not_read",
             Self::FilesNotRead => "files_not_read",
             Self::OwnersNotRead => "owners_not_read",
@@ -104,6 +111,8 @@ impl Why {
             Self::NotRead => "not read yet",
             Self::OldRead => "read for an older head",
             Self::Cut => "GitHub listed only part",
+            Self::BeforeUpdate => "read before the PR's last update",
+            Self::KindNotKnown => "an approver's account type not known",
             Self::RulesNotRead => "the base's rules not read whole",
             Self::FilesNotRead => "files not read for this head",
             Self::OwnersNotRead => "CODEOWNERS not read: x-ray a path",
@@ -447,6 +456,94 @@ fn reviews(d: &PrDetailView, h: &str, commits: Option<&HeadCommits>) -> Reviews 
         }
     }
     Reviews { rows, cut, on_head }
+}
+
+/// What a `:next` row and its `/` terms say of the head's approvals
+/// (#672, doc 68 bet 3: `approval:old`, `approval:bot`). Only approvals
+/// GitHub counts count: by accounts with write access, not dismissed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HeadApprovals {
+    /// An approval counts, and none is of the head: each is on an older
+    /// commit, also one no longer in the PR. `None`: not known.
+    pub old: Option<bool>,
+    /// Approvals of the head count, and each is a bot's. `None`: not
+    /// known.
+    pub bots_only: Option<bool>,
+    /// Why `old` or `bots_only` is not known; `None` when both are.
+    pub why: Option<Why>,
+}
+
+impl Default for HeadApprovals {
+    fn default() -> Self {
+        Self::not_known(Why::NotRead)
+    }
+}
+
+impl HeadApprovals {
+    fn not_known(why: Why) -> Self {
+        Self {
+            old: None,
+            bots_only: None,
+            why: Some(why),
+        }
+    }
+}
+
+/// The head's approvals of a stored PR, from its stored detail `d`: the
+/// detail `:next` already reads, so no read more. The detail must be of
+/// the row's head and read at or after the PR's last update: a newer
+/// approval can be missing from an older read.
+pub fn head_approvals(pr: &PrSummary, d: Option<&PrDetailView>) -> HeadApprovals {
+    let Some(h) = pr.details.as_ref().and_then(|d| d.head_sha.as_deref()) else {
+        return HeadApprovals::not_known(Why::NotRead);
+    };
+    let Some(d) = d else {
+        return HeadApprovals::not_known(Why::NotRead);
+    };
+    if d.head_sha.as_deref() != Some(h) {
+        return HeadApprovals::not_known(Why::OldRead);
+    }
+    if !d.pr_updated_at_ms.is_some_and(|u| u >= pr.updated_at_ms) {
+        return HeadApprovals::not_known(Why::BeforeUpdate);
+    }
+    let r = reviews(d, h, None);
+    // An approval whose write access or commit ngt did not read: it may
+    // count, and may be of the head.
+    let mut unread = None;
+    let (mut older, mut people, mut bots, mut kind_not_known) = (false, false, false, false);
+    for a in r.rows.iter().filter(|r| r.approved()) {
+        match (a.writer, &a.on) {
+            (None, _) if r.cut => unread = unread.or(Some(Why::Cut)),
+            (None, _) | (Some(true), On::NotKnown) => unread = unread.or(Some(Why::NotRead)),
+            (Some(false), _) => {}
+            (Some(true), On::Head) => match a.kind {
+                AuthorKind::Bot => bots = true,
+                AuthorKind::User => people = true,
+                _ => kind_not_known = true,
+            },
+            // An older commit, also one no longer in the PR, or one
+            // GitHub no longer names: not the head.
+            (Some(true), On::Older { .. } | On::NoCommit) => older = true,
+        }
+    }
+    // A known approval of the head answers what the others leave open.
+    let old = match unread {
+        _ if people || bots || kind_not_known => Some(false),
+        Some(_) => None,
+        None => Some(older),
+    };
+    let bots_only = match unread {
+        _ if people => Some(false),
+        Some(_) => None,
+        None if kind_not_known => None,
+        None => Some(bots),
+    };
+    let why = unread.or(kind_not_known.then_some(Why::KindNotKnown));
+    HeadApprovals {
+        old,
+        bots_only,
+        why: why.filter(|_| old.is_none() || bots_only.is_none()),
+    }
 }
 
 /// What came after commit `c` in the PR's commits read for the head.
@@ -1145,6 +1242,114 @@ mod tests {
         assert_eq!(
             of(&v, None, None).owners,
             Fact::NotKnown(Why::OwnersNotRead)
+        );
+    }
+
+    /// `:next` and `/` (#672 part 2): `approval:old` when every approval
+    /// that counts is on an older commit, also one no longer in the PR;
+    /// `approval:bot` when the head's approvals that count are bots'
+    /// only. Approvals without write access do not count, as GitHub does
+    /// not count them; a dismissed one is no approval.
+    #[test]
+    fn the_heads_approvals_say_old_and_bots_only() {
+        use AuthorKind::{Bot, User};
+        let facts = |reviews: Vec<ReviewRecord>| {
+            let mut v = view(reviews, vec![], &[]);
+            let d = v.detail.as_mut().unwrap();
+            d.pr_updated_at_ms = Some(v.summary.updated_at_ms);
+            let a = head_approvals(&v.summary, v.detail.as_ref());
+            (a.old, a.bots_only, a.why)
+        };
+        let known = |old, bots| (Some(old), Some(bots), None);
+        let lena = |c| review("lena", User, "APPROVED", Some(c));
+        let copilot = |c| review("copilot", Bot, "APPROVED", Some(c));
+        assert_eq!(facts(vec![lena(Some('b'))]), known(true, false));
+        // A commit a force push took out, and one GitHub no longer names.
+        assert_eq!(facts(vec![lena(Some('9'))]), known(true, false));
+        assert_eq!(facts(vec![lena(None)]), known(true, false));
+        assert_eq!(
+            facts(vec![lena(Some('b')), copilot(Some('f'))]),
+            known(false, true)
+        );
+        assert_eq!(
+            facts(vec![lena(Some('f')), copilot(Some('f'))]),
+            known(false, false)
+        );
+        assert_eq!(facts(vec![]), known(false, false));
+        let dismissed = review("mo", User, "DISMISSED", Some(Some('b')));
+        assert_eq!(facts(vec![dismissed]), known(false, false));
+        // A change request is no approval.
+        let changes = review("akira", User, "CHANGES_REQUESTED", Some(Some('b')));
+        assert_eq!(facts(vec![changes, copilot(Some('f'))]), known(false, true));
+
+        // A drive-by approval of the head does not count: the
+        // maintainer's older one is the only approval that does.
+        let mut v = view(
+            vec![
+                review("maintainer", User, "APPROVED", Some(Some('b'))),
+                review("drive-by", User, "APPROVED", Some(Some('f'))),
+            ],
+            vec![],
+            &[],
+        );
+        let d = v.detail.as_mut().unwrap();
+        d.pr_updated_at_ms = Some(2);
+        d.opinions = Some(Opinionated {
+            reviews: d.reviews[..1].to_vec(),
+            total: 1,
+        });
+        let a = head_approvals(&v.summary, v.detail.as_ref());
+        assert_eq!((a.old, a.bots_only, a.why), known(true, false));
+    }
+
+    /// A fact ngt did not read is not known, with its reason: neither
+    /// `approval:old` nor its negation finds the row. What is known
+    /// still answers: a person's approval of the head is no old approval
+    /// and no bots' only.
+    #[test]
+    fn the_heads_approvals_not_read_are_not_known() {
+        use AuthorKind::{Bot, User};
+        let approvals = |reviews: Vec<ReviewRecord>, change: &dyn Fn(&mut PrView)| {
+            let mut v = view(reviews, vec![], &[]);
+            v.detail.as_mut().unwrap().pr_updated_at_ms = Some(2);
+            change(&mut v);
+            let a = head_approvals(&v.summary, v.detail.as_ref());
+            (a.old, a.bots_only, a.why)
+        };
+        let none = |why| (None, None, Some(why));
+        let lena = |c| review("lena", User, "APPROVED", c);
+        let old = || vec![lena(Some(Some('b')))];
+        let same = |_: &mut PrView| {};
+        // Stored before ngt asked for the review's commit.
+        assert_eq!(approvals(vec![lena(None)], &same), none(Why::NotRead));
+        let on_head = review("ana", User, "APPROVED", Some(Some('f')));
+        assert_eq!(
+            approvals(vec![lena(None), on_head], &same),
+            (Some(false), Some(false), None),
+        );
+        // No detail; no head; a read of another head; a read before the
+        // PR's last update (a new approval can be missing).
+        let no_detail = |v: &mut PrView| v.detail = None;
+        assert_eq!(approvals(old(), &no_detail), none(Why::NotRead));
+        let no_head = |v: &mut PrView| v.summary.details.as_mut().unwrap().head_sha = None;
+        assert_eq!(approvals(old(), &no_head), none(Why::NotRead));
+        let moved = |v: &mut PrView| v.summary.details.as_mut().unwrap().head_sha = Some(oid('e'));
+        assert_eq!(approvals(old(), &moved), none(Why::OldRead));
+        let updated = |v: &mut PrView| v.summary.updated_at_ms = 3;
+        assert_eq!(approvals(old(), &updated), none(Why::BeforeUpdate));
+        let never = |v: &mut PrView| v.detail.as_mut().unwrap().pr_updated_at_ms = None;
+        assert_eq!(approvals(old(), &never), none(Why::BeforeUpdate));
+        // Write access not known: the opinions not read, or cut.
+        let unread = |v: &mut PrView| v.detail.as_mut().unwrap().opinions = None;
+        assert_eq!(approvals(old(), &unread), none(Why::NotRead));
+        let cut = |v: &mut PrView| v.detail.as_mut().unwrap().opinions.as_mut().unwrap().total = 9;
+        assert_eq!(approvals(old(), &cut), none(Why::Cut));
+        // An approver of the head whose account type ngt does not know.
+        let odd = review("ghost", AuthorKind::Unknown, "APPROVED", Some(Some('f')));
+        let bot = review("copilot", Bot, "APPROVED", Some(Some('f')));
+        assert_eq!(
+            approvals(vec![odd, bot], &same),
+            (Some(false), None, Some(Why::KindNotKnown)),
         );
     }
 }

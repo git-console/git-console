@@ -1081,3 +1081,6 @@ actionable.
   move. Facts of another head than the row's say one `not known` row.
   At 71 cells (the facts column) a review row must fit: names are cut at
   14 cells and the words are short (`wants changes`, a 7-cell ID).
+- `:next`'s approval facts (#672 part 2) are title tags (`[approval
+  old]`, `[bot approval only]`), not parts of WHY: WHY is cut first at
+  80 and 120 columns, and an added part there was never seen.

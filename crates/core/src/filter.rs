@@ -1214,7 +1214,15 @@ const NEXT_FIELDS: &[Field] = &[
             "asked",
         ],
     ),
+    // What approved the head (#672): `old` (approvals count, none of
+    // the head), `bot` (the head's are bots' only).
+    values("approval", APPROVAL),
 ];
+
+/// The values of `approval:` (#672, doc 68 bet 3): every approval that
+/// counts is on an older commit; the head's approvals are bots' only;
+/// ngt does not know.
+pub const APPROVAL: &[&str] = &["old", "bot", "unknown"];
 
 /// A row of `:next`'s YOUR ISSUES (NEX-426) under `:next`'s filter: the
 /// issue's own fields as the issues view reads them, and its reasons. A
@@ -1301,6 +1309,10 @@ impl Fields for crate::next::NextRow {
                     Reason::Unsent(_) => "unsent",
                 }
             })),
+            // Not known fails the term and its negation (NEX-159).
+            ("approval", "old") => self.approvals.old,
+            ("approval", "bot") => self.approvals.bots_only,
+            ("approval", "unknown") => Some(self.approvals.why.is_some()),
             _ => self.pr.value(field, value, now_ms),
         }
     }
@@ -3520,6 +3532,7 @@ mod tests {
                 ask_mark: None,
                 unsent_mark: None,
                 move_since_ms: None,
+                approvals: Default::default(),
             }
         };
         let rows = vec![
@@ -3548,6 +3561,57 @@ mod tests {
         assert_eq!(ids("ci:fail"), [1, 2, 3]);
         assert_eq!(ids("ci:unknown"), [4, 5]);
         assert_eq!(ids("@lena #3"), [3]);
+    }
+
+    /// #672 part 2: `approval:old` and `approval:bot` read the row's head
+    /// approvals. Not known fails the term and its negation, as `ci:`
+    /// does; `approval:unknown` finds such rows. An issue row has no
+    /// approvals: every term fails there.
+    #[test]
+    fn next_rows_filter_by_the_heads_approvals() {
+        use crate::checked::{HeadApprovals, Why};
+        use crate::next::{NextRow, Reason};
+        let row = |n: u64, old, bots_only, why| NextRow {
+            gates: Vec::new(),
+            pr: pr("org/api", n, "t", "lena", &[]),
+            reasons: vec![Reason::ReviewRequested],
+            facts_at_ms: None,
+            not_seen_since_ms: None,
+            looked: None,
+            stale: false,
+            reply_mark: None,
+            ask_mark: None,
+            unsent_mark: None,
+            move_since_ms: None,
+            approvals: HeadApprovals {
+                old,
+                bots_only,
+                why,
+            },
+        };
+        let rows = vec![
+            row(1, Some(true), Some(false), None),
+            row(2, Some(false), Some(true), None),
+            row(3, Some(false), Some(false), None),
+            row(4, None, None, Some(Why::Cut)),
+            // An approver of the head of a type ngt does not know.
+            row(5, Some(false), None, Some(Why::KindNotKnown)),
+        ];
+        let ids = |line: &str| query(&rows, line, |r: &NextRow| r.pr.id.number);
+        assert_eq!(ids("approval:old"), [1]);
+        assert_eq!(ids("-approval:old"), [2, 3, 5], "4 not known");
+        assert_eq!(ids("approval:bot"), [2]);
+        assert_eq!(ids("-approval:bot"), [1, 3], "4 and 5 not known");
+        assert_eq!(ids("approval:old|bot"), [1, 2]);
+        assert_eq!(ids("approval:unknown"), [4, 5]);
+        assert_eq!(ids("-approval:unknown"), [1, 2, 3]);
+        assert!(
+            Query::<NextRow>::parse("approval:new")
+                .unwrap_err()
+                .contains("approval:old|bot|unknown")
+        );
+        // The PR list has no such term.
+        assert!(Filter::parse("approval:old").is_err());
     }
 
     /// NEX-159: the `:ci` board's items: kind, CI, and the PR author or

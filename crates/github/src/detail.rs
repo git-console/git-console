@@ -2663,6 +2663,47 @@ mod opinion_tests {
         assert!(d.reviews.iter().all(|r| r.commit.is_none()), "{d:?}");
     }
 
+    /// #672 part 2: kyverno/kyverno#18298 as GitHub sent it, as a PR
+    /// that asks my review: Copilot approved the head and no person did,
+    /// so `approval:bot` and not `approval:old`. GitHub's decision says
+    /// approved by bots alone, which the row says already: no tag. The
+    /// same answer with the approval on an older commit is
+    /// `approval:old`; by a person, neither.
+    #[tokio::test]
+    async fn the_queue_says_what_approved_the_head() {
+        let at = ("kyverno/kyverno", 18298);
+        let row = |v: &PrView| {
+            let inputs = ngt_core::next::Inputs {
+                review_requested: vec![v.summary.clone()],
+                details: [(v.summary.id.clone(), v.detail.clone().unwrap())].into(),
+                ..Default::default()
+            };
+            ngt_core::next::derive(inputs, NOW).rows.remove(0)
+        };
+        let facts = |r: &ngt_core::next::NextRow| {
+            let a = r.approvals;
+            (a.old, a.bots_only, a.why)
+        };
+        let bot = row(&stored_from("approvals-bot", KYVERNO_18298, at, &[&as_sent]).await);
+        assert_eq!(facts(&bot), (Some(false), Some(true), None));
+        assert!(bot.approval_marks().is_empty(), "said by the review mark");
+        let older = |pr: &mut serde_json::Value| {
+            for list in ["latestReviews", "latestOpinionatedReviews"] {
+                pr[list]["nodes"][0]["commit"]["oid"] = "1".repeat(40).into();
+            }
+        };
+        let old = row(&stored_from("approvals-old", KYVERNO_18298, at, &[&older]).await);
+        assert_eq!(facts(&old), (Some(true), Some(false), None));
+        assert_eq!(old.approval_marks(), [ngt_core::next::ApprovalMark::Old]);
+        let person = |pr: &mut serde_json::Value| {
+            for list in ["latestReviews", "latestOpinionatedReviews"] {
+                pr[list]["nodes"][0]["author"]["__typename"] = "User".into();
+            }
+        };
+        let person = row(&stored_from("approvals-person", KYVERNO_18298, at, &[&person]).await);
+        assert_eq!(facts(&person), (Some(false), Some(false), None));
+    }
+
     /// NEX-237: an approval by a bot alone is not "approved" in `:next`:
     /// a clean, green PR is not ready to merge until a person approves.
     /// The same answer with the approval by a user is.

@@ -11,6 +11,9 @@ expression: v
   },
   "items": [
     {
+      "approval_bots_only": null,
+      "approval_old": null,
+      "approval_unknown": "not_read",
       "approvals": 0,
       "approvals_by_bots": null,
       "approvals_by_people": null,
@@ -59,6 +62,9 @@ expression: v
       "waits_since_ms": null
     },
     {
+      "approval_bots_only": null,
+      "approval_old": null,
+      "approval_unknown": "not_read",
       "approvals": null,
       "approvals_by_bots": null,
       "approvals_by_people": null,

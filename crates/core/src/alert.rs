@@ -281,6 +281,7 @@ mod tests {
             ask_mark: None,
             unsent_mark: None,
             move_since_ms: None,
+            approvals: Default::default(),
         });
         let items = || {
             vec![

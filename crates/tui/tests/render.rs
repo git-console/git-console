@@ -25020,6 +25020,7 @@ mod next_view {
             ask_mark: None,
             unsent_mark: None,
             move_since_ms: None,
+            approvals: Default::default(),
         }
     }
 
@@ -26544,6 +26545,97 @@ mod next_view {
     #[test]
     fn next_asked_ascii_80x24() {
         insta::assert_snapshot!(with_asked(IconSet::Ascii).screen(80, 24));
+    }
+
+    /// #672 part 2 (doc 68 bet 3): what approved the head, as a part of
+    /// a tag before the title. 1204 waits on my re-review and every
+    /// approval is on an older commit; my draft with changes asked too;
+    /// my blocked PR has a bot's approval of the head only. The first
+    /// row's approvals are not known: no tag, never a guess.
+    fn approvals_shown() -> Shown {
+        use ngt_core::checked::HeadApprovals;
+        let known = |old, bots_only| HeadApprovals {
+            old: Some(old),
+            bots_only: Some(bots_only),
+            why: None,
+        };
+        let mut s = shown();
+        s.queue.rows[1].approvals = known(true, false);
+        s.queue.rows[2].approvals = known(true, false);
+        s.queue.rows[3].approvals = known(false, true);
+        s.queue.rows[5].approvals = known(false, false);
+        s
+    }
+
+    fn with_approvals(icons: IconSet) -> Harness {
+        let mut h = opened(icons);
+        answered(&mut h, approvals_shown(), false, None);
+        h
+    }
+
+    #[test]
+    fn next_approvals_80x24() {
+        insta::assert_snapshot!(with_approvals(IconSet::Unicode).screen(80, 24));
+    }
+
+    #[test]
+    fn next_approvals_120x35() {
+        insta::assert_snapshot!(with_approvals(IconSet::Unicode).screen(120, 35));
+    }
+
+    #[test]
+    fn next_approvals_200x50() {
+        insta::assert_snapshot!(with_approvals(IconSet::Unicode).screen(200, 50));
+    }
+
+    #[test]
+    fn next_approvals_ascii_80x24() {
+        insta::assert_snapshot!(with_approvals(IconSet::Ascii).screen(80, 24));
+    }
+
+    /// The tags say what approved the head before the title, and stay
+    /// at 80 columns; a row whose approvals are not known has none.
+    /// `/approval:old` and `/approval:bot` find the rows; the rows not
+    /// known are on neither side.
+    #[test]
+    fn next_says_what_approved_the_head() {
+        for (w, h) in [(80, 24), (120, 35), (200, 50)] {
+            let screen = with_approvals(IconSet::Unicode).no_preview().screen(w, h);
+            let line = |n: &str| {
+                screen
+                    .lines()
+                    .find(|l| l.contains(n))
+                    .unwrap_or_else(|| panic!("no {n}\n{screen}"))
+                    .to_owned()
+            };
+            assert!(line("#1204").contains("  [approval old] "), "{screen}");
+            assert!(
+                line("#9921").contains("[draft] [approval old] "),
+                "{screen}"
+            );
+            assert!(line("#4807").contains("  [bot approval only] "), "{screen}");
+            for n in ["#4812", "#311", "#2210"] {
+                let l = line(n);
+                assert!(
+                    !l.contains("[approval") && !l.contains("[bot"),
+                    "{n}: {screen}"
+                );
+            }
+        }
+        let filtered = |line: &str| {
+            let mut h = with_approvals(IconSet::Unicode).no_preview();
+            h.press(KeyCode::Char('/'));
+            h.app.handle_paste(line);
+            h.press(KeyCode::Enter);
+            h.screen(200, 50)
+        };
+        let s = filtered("approval:old");
+        assert!(s.contains("(2 of 6)"), "{s}");
+        assert_eq!(numbers_on(&s), [1204, 9921], "{s}");
+        assert!(filtered("approval:bot").contains("(1 of 6)"));
+        let s = filtered("-approval:old");
+        assert_eq!(numbers_on(&s), [4807, 2210], "4812 and 311 not known: {s}");
+        assert!(filtered("approval:unknown").contains("(2 of 6)"));
     }
 
     /// A list GitHub cut stays cut after a sync (review of #619): the

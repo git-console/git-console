@@ -1753,6 +1753,11 @@ impl NextView {
         if row.new_activity() {
             tag.push_str("[new activity] ");
         }
+        // What approved the head (#672, doc 68 bet 3): a tag, so that it
+        // stays at 80 columns, as `[re-review]` in the list.
+        for m in row.approval_marks() {
+            tag.push_str(&format!("[{}] ", m.words()));
+        }
         // `fit` pads to its width: cut the tags only when they do not fit.
         let tag = if width(&tag) > c.title {
             fit(&tag, c.title, ell)

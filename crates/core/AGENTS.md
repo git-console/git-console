@@ -1377,6 +1377,15 @@ actionable.
   `the_schema_file_is_current_and_only_grows`: schemars numbers shared
   definitions (`OrUnknown2`), and two branches number them apart. After a
   merge that touched it, write `main`'s file back and record again.
+- `:next`'s approval facts (#672 part 2, `approval:old|bot|unknown`)
+  are `checked::head_approvals` over the detail `next_inputs` already
+  reads: no read more. `derive` fills `NextRow::approvals` for every
+  row. Unlike the PR view's block, it needs the detail read at or
+  after the PR's last update (`before_update`): a newer approval can be
+  missing, and `old` would then be a false yes. A known approval of the
+  head answers `old` (no) and a person's answers `bot` (no) even when
+  another approval is not known. A row's tags are
+  `NextRow::approval_marks`, shared by the TUI and the CLI.
 - `config::edit` (#673) is the write path for a change to the user's
   config: through a symlink, under the lock, with the byte-order mark
   and CRLF kept, and the result must load. `gh_dash` builds on it.

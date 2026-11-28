@@ -520,6 +520,24 @@ impl Lane {
     }
 }
 
+/// A row's mark of what approved the head (#672).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApprovalMark {
+    /// Approvals count, and none is of the head (`approval:old`).
+    Old,
+    /// The head's approvals are bots' only (`approval:bot`).
+    BotsOnly,
+}
+
+impl ApprovalMark {
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Old => "approval old",
+            Self::BotsOnly => "bot approval only",
+        }
+    }
+}
+
 /// A host fact that says more about a PR that waits on my review
 /// (NEX-261, founder 2026-11-02): shown after its reasons, never in
 /// place of one. From stored facts only; a fact not known is no gate.
@@ -638,9 +656,29 @@ pub struct NextRow {
     /// the move came to be (NEX-441, `my_move_ms`). `None`: not such a
     /// row, or its time is not stored.
     pub move_since_ms: Option<i64>,
+    /// What the head's approvals say (#672): `approval:old`,
+    /// `approval:bot`, and the row's mark. From the stored detail the
+    /// queue reads.
+    pub approvals: crate::checked::HeadApprovals,
 }
 
 impl NextRow {
+    /// What the head's approvals say, as the row's tags (#672): only
+    /// facts known true. Where GitHub says approved and every approval
+    /// is a bot's, the row says so already (NEX-248: the review mark,
+    /// and the gate `approved by bots only`): no second tag.
+    pub fn approval_marks(&self) -> Vec<ApprovalMark> {
+        let mut out = Vec::new();
+        if self.approvals.old == Some(true) {
+            out.push(ApprovalMark::Old);
+        }
+        let said = (self.pr.details.as_ref()).is_some_and(|d| d.approved_by_bots_alone());
+        if self.approvals.bots_only == Some(true) && !said {
+            out.push(ApprovalMark::BotsOnly);
+        }
+        out
+    }
+
     /// The PR waits on my review and its head moved since I last opened
     /// its diff (NEX-261, founder 2026-11-02). My own PRs never say so:
     /// I moved them. `None`: not known (never opened, or the head is not
@@ -920,6 +958,7 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
                 ask_mark: None,
                 unsent_mark: None,
                 move_since_ms: None,
+                approvals: Default::default(),
             });
             rows.len() - 1
         }
@@ -1170,6 +1209,7 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
         row.reply_mark = marks.get(&row.pr.id).copied().flatten();
         row.ask_mark = ask_marks.get(&row.pr.id).copied();
         row.unsent_mark = unsent_marks.get(&row.pr.id).cloned();
+        row.approvals = crate::checked::head_approvals(&row.pr, inputs.details.get(&row.pr.id));
         row.reasons.sort_by_key(Reason::group);
         if row.group() <= 2 {
             row.gates = Gate::of(&row.pr);
@@ -1888,12 +1928,51 @@ mod tests {
                     ask_mark: None,
                     unsent_mark: None,
                     move_since_ms: None,
+                    approvals: Default::default(),
                 })
                 .collect(),
             unknown: Unknown::default(),
             sources: Source::ALL.iter().map(|s| (*s, sync(complete))).collect(),
             ..NextQueue::default()
         }
+    }
+
+    /// #672: a row's tags say only what is known true. Bots alone are
+    /// said once: where GitHub says approved and every approval is a
+    /// bot's, the row's review mark (NEX-248) and gate say it already.
+    #[test]
+    fn approval_tags_say_only_known_facts_once() {
+        use crate::checked::{HeadApprovals, Why};
+        use crate::review::{Bots, Opinions};
+        let mut row = queue(vec![pr(1, "aaa", None)], true).rows.remove(0);
+        let tags = |row: &NextRow| row.approval_marks();
+        assert!(tags(&row).is_empty(), "not known: no tag");
+        row.approvals = HeadApprovals {
+            old: Some(true),
+            bots_only: Some(false),
+            why: None,
+        };
+        assert_eq!(tags(&row), [ApprovalMark::Old]);
+        row.approvals = HeadApprovals {
+            old: Some(false),
+            bots_only: None,
+            why: Some(Why::KindNotKnown),
+        };
+        assert!(tags(&row).is_empty());
+        row.approvals.bots_only = Some(true);
+        row.approvals.why = None;
+        assert_eq!(tags(&row), [ApprovalMark::BotsOnly]);
+        let d = row.pr.details.as_mut().unwrap();
+        d.review_decision = Some(ReviewDecision::Approved);
+        d.opinions = Some(Opinions {
+            approved: 1,
+            changes_requested: 0,
+            bots: Some(Bots {
+                approved: 1,
+                changes_requested: 0,
+            }),
+        });
+        assert!(tags(&row).is_empty(), "said already");
     }
 
     /// NEX-261 (founder 2026-11-02): a PR that waits on my review says
@@ -2049,6 +2128,7 @@ mod tests {
                 ask_mark: None,
                 unsent_mark: None,
                 move_since_ms: None,
+                approvals: Default::default(),
             }
         };
         let queue = Reason::InMergeQueue(QueueEntry {
@@ -2110,6 +2190,7 @@ mod tests {
                 ask_mark: None,
                 unsent_mark: None,
                 move_since_ms: None,
+                approvals: Default::default(),
             }
         };
         let mut rows = vec![

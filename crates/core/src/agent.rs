@@ -1380,6 +1380,9 @@ pub fn next_row(
         areas: areas_record(pr.details.as_ref()),
         changed_since_looked: row.changed_since_looked(),
         duplicates: duplicates_record(pr.details.as_ref()),
+        approval_old: row.approvals.old,
+        approval_bots_only: row.approvals.bots_only,
+        approval_unknown: row.approvals.why.map(|w| w.as_str()),
         trust: duplicates_trust(pr, vis),
     })))
 }
@@ -5557,6 +5560,7 @@ mod golden {
                 ask_mark: None,
                 unsent_mark: None,
                 move_since_ms: None,
+                approvals: Default::default(),
             };
             assert_eq!(
                 next_row(&row, 10, &vis, &snoozes)["trust"],
@@ -7342,6 +7346,7 @@ mod golden {
                 ask_mark: None,
                 unsent_mark: None,
                 move_since_ms: None,
+                approvals: Default::default(),
             }],
             unknown: Unknown {
                 merge_not_read: 1,
@@ -7442,6 +7447,12 @@ mod golden {
         let mut asked = queue.rows[0].clone();
         asked.reasons = vec![Reason::ReviewRequested];
         asked.gates = vec![];
+        // #672: every approval that counts is on an older commit.
+        asked.approvals = crate::checked::HeadApprovals {
+            old: Some(true),
+            bots_only: Some(false),
+            why: None,
+        };
         if let Some(d) = asked.pr.details.as_mut() {
             d.links = None;
             d.asked_at_ms = Some(1);

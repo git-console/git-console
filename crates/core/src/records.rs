@@ -1495,6 +1495,23 @@ pub struct NextPr {
     /// in GitHub's order; `[]`: none. `unknown`: not read since the PR's
     /// last update.
     pub duplicates: OrUnknown<Vec<Duplicate>>,
+    /// Approvals count (by accounts with write access, not dismissed),
+    /// and none is of the head: each is on an older commit, also one no
+    /// longer in the PR (#672, `/` `approval:old`). From the stored
+    /// detail, read for the head at or after the PR's last update.
+    /// `null`: not known; `approval_unknown` says why.
+    pub approval_old: Option<bool>,
+    /// The head's approvals that count are bots' only, by the type
+    /// GitHub gives each account (#672, `/` `approval:bot`). `null`:
+    /// not known.
+    pub approval_bots_only: Option<bool>,
+    /// Why `approval_old` or `approval_bots_only` is `null`: `not_read`
+    /// (no detail, or the reviews' commits or write access not read),
+    /// `old_read` (read for another head), `before_update` (read before
+    /// the PR's last update), `cut` (GitHub listed only part of the
+    /// approvals), `kind_not_known` (an approver of the head has an
+    /// account type ngt does not know); else `null`.
+    pub approval_unknown: Option<&'static str>,
     pub trust: Trust,
 }
 

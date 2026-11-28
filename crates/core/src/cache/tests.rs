@@ -12643,6 +12643,73 @@ mod next {
         assert_eq!(Lane::of(&[draft, unsent]), Lane::YourMove);
     }
 
+    /// #672 part 2: `:next` says what the head's approvals are from the
+    /// stored details it reads already, each review with its commit: 41
+    /// was approved on an older commit only, 42 on the head by a bot
+    /// only, 43 on the head by a person. 44 has no detail stored, and
+    /// 45 a detail read before the PR's last update: not known.
+    #[tokio::test]
+    async fn the_queue_says_what_approved_the_head() {
+        use ngt_proto::AuthorKind::{Bot, User};
+        let dir = Dir::new("next-head-approvals");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let head = "a".repeat(40);
+        let requested = |n| row(n, 10, Some(CiState::Success), None);
+        let prs: Vec<PrRecord> = (41..=45).map(requested).collect();
+        store(&cache, Source::ReviewRequested, prs.clone()).await;
+        let approval = |who: &str, kind, commit: &str| ReviewRecord {
+            author_login: Some(who.into()),
+            author_kind: kind,
+            state: "APPROVED".into(),
+            submitted_at_ms: Some(5),
+            body: None,
+            commit: Some(Some(commit.into())),
+        };
+        let older = "b".repeat(40);
+        let reviews = [
+            (41, vec![approval("lena", User, &older)]),
+            (42, vec![approval("copilot", Bot, &head)]),
+            (43, vec![approval("lena", User, &head)]),
+            (45, vec![approval("lena", User, &older)]),
+        ];
+        for (n, reviews) in reviews {
+            let mut d = detail(vec![], vec![]);
+            d.pr = prs[n as usize - 41].clone();
+            if n == 45 {
+                d.pr.updated_at_ms = 9;
+            }
+            d.opinions = Some(crate::cache::Opinionated {
+                total: reviews.len() as u64,
+                reviews: reviews.clone(),
+            });
+            d.reviews = reviews;
+            cache.record_pr_detail(200, d).await.unwrap();
+        }
+        let q = derive(cache.next_inputs(100).await.unwrap(), NOW);
+        let mut got: Vec<_> = (q.rows.iter())
+            .map(|r| {
+                let a = r.approvals;
+                (
+                    r.pr.id.number,
+                    a.old,
+                    a.bots_only,
+                    a.why.map(|w| w.as_str()),
+                )
+            })
+            .collect();
+        got.sort_unstable();
+        assert_eq!(
+            got,
+            [
+                (41, Some(true), Some(false), None),
+                (42, Some(false), Some(true), None),
+                (43, Some(false), Some(false), None),
+                (44, None, None, Some("not_read")),
+                (45, None, None, Some("before_update")),
+            ]
+        );
+    }
+
     fn codes(q: &crate::next::NextQueue) -> Vec<(u64, Vec<&'static str>)> {
         q.rows
             .iter()

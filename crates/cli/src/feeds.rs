@@ -460,11 +460,16 @@ pub async fn next(limit: Option<usize>, out: OutputMode, src: &Source) -> Result
                     }
                 }));
                 format!(
-                    "{}#{}  {}  [{}]{}{}{}{}{}",
+                    "{}#{}  {}  [{}]{}{}{}{}{}{}",
                     clean(&r.pr.pr_ref.full_name),
                     r.pr.pr_ref.number,
                     clean(&r.pr.title),
                     reasons.join(", "),
+                    // What approved the head (#672), as the TUI says it.
+                    r.approval_marks()
+                        .iter()
+                        .map(|m| format!("  ({})", m.words()))
+                        .collect::<String>(),
                     // No activity for 14 days (NEX-341): the TUI folds it.
                     if r.stale { "  (stale)" } else { "" },
                     match r.not_seen_since_ms {

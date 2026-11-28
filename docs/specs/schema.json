@@ -10079,6 +10079,27 @@
         },
         "NextPr": {
           "properties": {
+            "approval_bots_only": {
+              "description": "The head's approvals that count are bots' only, by the type\nGitHub gives each account (#672, `/` `approval:bot`). `null`:\nnot known.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "approval_old": {
+              "description": "Approvals count (by accounts with write access, not dismissed),\nand none is of the head: each is on an older commit, also one no\nlonger in the PR (#672, `/` `approval:old`). From the stored\ndetail, read for the head at or after the PR's last update.\n`null`: not known; `approval_unknown` says why.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "approval_unknown": {
+              "description": "Why `approval_old` or `approval_bots_only` is `null`: `not_read`\n(no detail, or the reviews' commits or write access not read),\n`old_read` (read for another head), `before_update` (read before\nthe PR's last update), `cut` (GitHub listed only part of the\napprovals), `kind_not_known` (an approver of the head has an\naccount type ngt does not know); else `null`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "approvals": {
               "description": "Reviewers whose latest opinion is an approval, and of them those\nby people and by bots, as in `pr list`. The TUI marks `approved`\nwith no person's approval. `null`: not known.",
               "format": "uint64",
@@ -10334,6 +10355,9 @@
             "areas",
             "changed_since_looked",
             "duplicates",
+            "approval_old",
+            "approval_bots_only",
+            "approval_unknown",
             "trust"
           ],
           "type": "object"

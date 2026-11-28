@@ -43,7 +43,7 @@ contract where the two differ; the table says where.
 | `launch-ux.html` | 1 The preview at 120 to 149 columns (real frames at 120x35) | #642 | built: option B, the pane below the rows, also in the issues view. The pane keeps two facts the frames leave out: the failing checks by name, and how old the data is, in its last row. The Merge words are the PR view's, at the whole width when long. From 120 columns, not 100 |
 | `launch-ux.html` | 2 Column widths in lists (Landed at 120x35) | #643 | built: option B for every list. As in the frame, Landed's CI is the glyph alone and the author follows the title. A title has 40 cells before a column that only adds to the row shows |
 | `67-mockups/issues.html` | Issues: the `I` view, the Flow row, the issue view (v2), triage (v2), links in the PR view and Landed | NEX-420 | chosen 2026-11-16: own view, Flow row, all in phase 1; triage v2 (decide fast, send once) chosen; the issue view v2 proposed |
-| `68-mockups/bets.html` | Checked on this commit: the block in the PR view | #672 | built: the block under the Path, `CHECKED ON <head>`. Versions are short commit IDs, not `v4`: the PR view reads no version numbers (the x-ray does). No footer line. At most 10 reviewers (REVIEWS lists all). The `:next` column and the `/` terms come later |
+| `68-mockups/bets.html` | Checked on this commit: the block in the PR view | #672 | built: the block under the Path, `CHECKED ON <head>`. Versions are short commit IDs, not `v4`: the PR view reads no version numbers (the x-ray does). No footer line. At most 10 reviewers (REVIEWS lists all). `:next` says the approval facts as row tags (`[approval old]`, `[bot approval only]`) and `/` terms (`approval:old`, `approval:bot`, `approval:unknown`), not as the mockup's CHECKED ON HEAD column: `:next` reads no tests, owners or runs, and a tag stays at 80 columns |
 
 Real frames of built views, with the terminal's tones, come from the
 shots tool (`crates/tui/AGENTS.md`); compare them with these mockups
@@ -1650,7 +1650,22 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   your review` (founder 2026-11-02; GitHub has no event for a plain
   push, so commits are counted, and `times` stands for the mockup's
   `2×`, whose width terminals do not agree on). A gate that says what
-  changed stands for the head's `re-review`. WHY IT IS HERE is as wide as
+  changed stands for the head's `re-review`.
+  What approved the head (#672, doc 68 bet 3) is a tag before the
+  title, as `[draft]`, on any PR row: `[approval old]` when approvals
+  count and none is of the head (each is on an older commit, also one
+  no longer in the PR), `[bot approval only]` when the head's approvals
+  are bots' only. The mockup's CHECKED ON HEAD column also holds tests,
+  owners and runs again, which `:next` does not read; a tag keeps the
+  two approval facts at 80 columns, where a column would push WHY out.
+  Only an approval GitHub counts counts (an account with write access,
+  not dismissed), from the stored detail `:next` reads already, read
+  for the head at or after the PR's last update. Only facts known true
+  get a tag: a row whose approvals are not known has none, and
+  `/approval:unknown` finds it. Where GitHub says approved and every
+  approval is a bot's, the review mark and `approved by bots only` say
+  it already: no second tag. The help's legend lists both tags.
+  WHY IT IS HERE is as wide as
   its widest reason, at most 80 cells, while the title keeps 40 (#643);
   the org of a long PR ref gives its cells first, then the reasons, then
   the repo's name, and WHO shows only with room for
