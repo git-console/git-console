@@ -18015,6 +18015,24 @@ mod landed_view {
         insta::assert_snapshot!(h.screen(200, 50));
     }
 
+    /// NEX-441 (doc 73 slice 6): no check ran: the form's line, and the
+    /// key that helps after it.
+    #[test]
+    fn health_with_no_check_says_so_in_the_form() {
+        let mut f = health_feed();
+        if let Some(w) = f.facts.as_mut() {
+            std::sync::Arc::make_mut(&mut w.health).checks.clear();
+        }
+        let mut h = opened(IconSet::Unicode);
+        h.app.update(&Update::Landed(Box::new(f)));
+        h.press(KeyCode::Char('7'));
+        let screen = h.screen(120, 34);
+        assert!(
+            screen.contains("\"   No check ran in this window · 1 shows all"),
+            "{screen}"
+        );
+    }
+
     #[test]
     fn landed_health_ascii() {
         insta::assert_snapshot!(on_health(IconSet::Ascii).screen(80, 24));
@@ -35564,7 +35582,7 @@ mod xray_view {
             c.files.clear();
             let screen = shown(IconSet::Unicode, c, false).screen(100, 24);
             assert!(
-                screen.contains("no file differs between v2 and after v2"),
+                screen.contains("No file differs between v2 and after v2"),
                 "{screen}"
             );
         }

@@ -40,10 +40,16 @@ of the contract is not there.
 | 14 | Resize keeps the cursor on screen and leaves no hole | – (slices 1 to 3) |
 
 Slice 6 moved what a list says in place of its rows to `components/form.rs`.
-These still write their own lines: Triage's facts under its empty text,
-runs, compare, doctor, a log that loads or fails, the previews, the PR and
-issue views' parts, the diff's bodies, and Health. The contract does not
-check their words.
+Then compare, doctor, Health and Triage's facts under its empty text
+(NEX-441): the contract's "10 empty" checks that a view's empty words open
+a line under the form's indent. These still write their own lines: runs, a
+log that loads or fails, the previews, the PR and issue views' parts and
+the diff's bodies.
+
+Rule 7's exceptions (the list's `m`, Triage's `c`, `i` and `l`, landed's
+`C` and `i`, `T` in compare and the x-ray, `l` in checks and runs, `p` in
+checks, activity's `i`; `LETTER_EXCEPTIONS` in the contract) are kept until
+after launch (review of #842): no keys to learn again just before it.
 
 Slice 0 measured it (`crates/tui/tests/support/contract.rs`, its list
 `KNOWN`): overlap broke rule 1 too, and a map with fewer groups ended

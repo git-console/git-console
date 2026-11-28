@@ -320,7 +320,7 @@ const VIEWS: &[View] = &[
         tabs: None,
         opens: Some(nothing),
         names: "item030",
-        empty: "no file differs between",
+        empty: "No file differs between",
         prs: false,
         slash: false,
         tail: false,
@@ -1645,6 +1645,15 @@ const CHECKS: &[(&str, Check)] = &[
             return Err(format!("rows with no item\n{}", s.text()));
         }
         says(&s, v.empty)?;
+        // One form (`form.rs`, slice 6): the words open a line, under the
+        // form's three cells. A view of fixed parts says it in each part.
+        if !PARTS.contains(&v.name) {
+            let line = s.lines.iter().find(|l| l.contains(v.empty));
+            let form = |l: &String| (l.strip_prefix("   ")).is_some_and(|r| r.starts_with(v.empty));
+            if !line.is_some_and(form) {
+                return Err(format!("not the form: {line:?}\n{}", s.text()));
+            }
+        }
         aged(&s)
     }),
     ("10 no match", |v| {
@@ -1797,6 +1806,9 @@ fn aged(s: &Shot) -> Result<(), String> {
         .then_some(())
         .ok_or_else(|| format!("no age in {status:?}\n{}", s.text()))
 }
+
+/// Views of fixed parts: each part says that it is empty.
+const PARTS: &[&str] = &["ci board", "path", "x-ray"];
 
 /// Rule 10: `words` in the view's own lines.
 fn says(s: &Shot, words: &str) -> Result<(), String> {

@@ -2700,12 +2700,8 @@ impl LandedView {
         let t = ctx.theme;
         let checks = self.checks();
         if checks.is_empty() {
-            let line = Line::from(vec![
-                Span::styled("   No check ran in this window. ", t.muted),
-                Span::styled("1", t.key),
-                Span::styled(" shows all", t.muted),
-            ]);
-            frame.render_widget(crate::components::text::Row(line), area);
+            let line = form::says("No check ran in this window", &[("1", "shows all")], t);
+            form::draw(frame, area, vec![line]);
             return;
         }
         let cols = usize::from(area.width);

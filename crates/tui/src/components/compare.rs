@@ -490,12 +490,9 @@ impl CompareView {
             None if self.reading && ctx.blocked.is_some() => {
                 out.extend(ctx.blocked.map(|b| b.not_read(t)));
             }
-            None if self.reading => out.push(Line::styled(
-                format!(
-                    " comparing {} and {}{}",
-                    self.a.label, self.b.label, t.icons.ellipsis
-                ),
-                t.muted,
+            None if self.reading => out.push(super::form::loading(
+                &format!("the compare of {} and {}", self.a.label, self.b.label),
+                t,
             )),
             None => {}
             Some(c) => out.push(self.summary(c, ctx)),
@@ -508,11 +505,8 @@ impl CompareView {
                 // A head that is gone stays gone: `r` would find nothing
                 // (NEX-314).
                 let gone = [OLD_HEAD_GONE_TEXT, NEW_HEAD_GONE_TEXT].contains(&e.as_str());
-                let again = if gone { "" } else { " · r tries again" };
-                out.push(Line::styled(
-                    format!(" {} {what}: {}{again}", t.icons.bad, clean(e)),
-                    t.alert,
-                ));
+                let again: &[super::form::Hint] = if gone { &[] } else { &[("r", "tries again")] };
+                out.push(super::form::failed_keys(&format!("{what}: {e}"), again, t));
             }
         }
         out
@@ -1114,10 +1108,10 @@ impl Component for CompareView {
         if self.rows.is_empty() {
             if self.compare.is_some() {
                 let text = format!(
-                    " no file differs between {} and {}",
+                    "No file differs between {} and {}",
                     self.a.label, self.b.label
                 );
-                frame.render_widget(Paragraph::new(Line::styled(text, t.muted)), body);
+                super::form::draw(frame, body, vec![super::form::says(&text, &[], t)]);
             }
             return;
         }

@@ -173,10 +173,7 @@ impl DoctorView {
             ),
         ];
         if let Some(e) = &self.error {
-            out.push(Line::styled(
-                format!(" {} doctor did not run: {}", t.icons.bad, clean(e)),
-                t.alert,
-            ));
+            out.push(super::form::failed(&format!("doctor did not run: {e}"), t));
         }
         out
     }

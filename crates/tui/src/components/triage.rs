@@ -2801,7 +2801,6 @@ impl TriageTab {
         let now = ctx.now_ms;
         let synced = q.sync.as_ref().and_then(|s| s.last_synced_at_ms);
         let mut out = Vec::new();
-        let line = |s: String, style: Style| Line::styled(format!("   {s}"), style);
         let says = |s: &str, hints: &[(&'static str, &str)]| super::form::says(s, hints, t);
         if q.triaged() == 0 {
             match (synced, ctx.blocked) {
@@ -2847,14 +2846,12 @@ impl TriageTab {
                         true => format!("ngt looked at {looked}."),
                         false => format!("ngt looked at {looked}: {}.", parts.join(", ")),
                     };
-                    out.push(line(said, t.muted));
+                    out.push(says(&said, &[]));
                     out.push(Line::raw(""));
-                    out.push(line(
-                        "Add a repo you triage to config.toml:".into(),
-                        t.muted,
-                    ));
-                    out.push(line(
-                        "[issues.triage]  repos = [\"owner/name\"]".into(),
+                    out.push(says("Add a repo you triage to config.toml:", &[]));
+                    // The config to write, in the keys' tone.
+                    out.push(Line::styled(
+                        "   [issues.triage]  repos = [\"owner/name\"]",
                         t.key,
                     ));
                 }
@@ -2872,15 +2869,15 @@ impl TriageTab {
             Some(at) => format!("synced {}", ago(now, at)),
             None => "not synced yet".into(),
         });
-        out.push(line(facts.join(" \u{b7} "), t.muted));
+        out.push(says(&facts.join(" \u{b7} "), &[]));
         if q.unknown_repos > 0 {
-            out.push(line(
-                format!(
+            out.push(super::form::warns(
+                &format!(
                     "{} not read yet: they count {}",
                     count(q.unknown_repos as u64, "repo", "repos"),
                     t.icons.unknown
                 ),
-                t.warn,
+                t,
             ));
         }
         // A read cut at the limit (review of #610): older issues are not
@@ -2902,23 +2899,23 @@ impl TriageTab {
         // read them (#645).
         let moved = part(true);
         if moved > 0 {
-            out.push(line(
-                format!(
+            out.push(super::form::warns(
+                &format!(
                     "{} read in part: the issues changed during the read; sync again",
                     count(moved as u64, "repo", "repos"),
                 ),
-                t.warn,
+                t,
             ));
         }
         let cut = part(false);
         if cut > 0 {
-            out.push(line(
-                format!(
+            out.push(super::form::warns(
+                &format!(
                     "{} read in part: the newest {} open issues each; older ones are not known",
                     count(cut as u64, "repo", "repos"),
                     ngt_core::triage::REPO_LIMIT
                 ),
-                t.warn,
+                t,
             ));
         }
         out.push(Line::raw(""));

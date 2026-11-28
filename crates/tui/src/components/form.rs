@@ -77,6 +77,22 @@ pub fn failed(why: &str, t: &Theme) -> Line<'static> {
     Line::styled(format!(" {} {}", t.icons.bad, clean(why)), t.alert)
 }
 
+/// `failed`, then the keys that help, as `says` gives them.
+pub fn failed_keys(why: &str, hints: &[Hint], t: &Theme) -> Line<'static> {
+    let mut line = failed(why, t);
+    for (key, does) in hints {
+        line.spans.push(Span::styled(SEP, t.alert));
+        line.spans.push(Span::styled(*key, t.key));
+        line.spans.push(Span::styled(format!(" {does}"), t.alert));
+    }
+    line
+}
+
+/// A fact that needs care, in the place of rows: `says` in the warn tone.
+pub fn warns(text: &str, t: &Theme) -> Line<'static> {
+    Line::styled(format!("   {}", clean(text)), t.warn)
+}
+
 /// The last sync failed: when, why and when the next one can be.
 pub fn sync_failed(s: &SyncStatus, now_ms: i64, t: &Theme) -> Option<String> {
     let err = s.last_error.as_ref()?;
