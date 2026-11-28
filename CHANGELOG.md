@@ -51,6 +51,9 @@ tool copies the matching section into the GitHub release notes.
   are), and the PR view's Path shows it. `ngt demo` follows its PRs: the
   Following tab shows where each stands. A repo that makes no releases ends
   at `landed`.
+- `ngt pr status` says whether auto-merge is on (#758, `auto_merge`), and
+  a standing with auto-merge on is at `queue`; when GitHub holds it for a
+  reason someone must act on, it is off its path: "waits: <blocker>".
 - `:next` says when you have an unsent review on a PR (#676):
   `your unsent review · 3 comments`, from the PR's stored detail, in
   YOUR MOVE (a PR that asks your review stays in WAITING ON ME), and

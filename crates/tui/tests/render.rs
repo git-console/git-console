@@ -2650,6 +2650,7 @@ mod journey_line {
             as_of_ms: Some(NOW),
             old_ms: None,
             release: (stage == Stage::Released).then(|| "v2.102.0".into()),
+            via: (stage == Stage::Queue).then_some(ngt_core::standing::Via::MergeQueue),
         });
         v
     }
@@ -21613,6 +21614,7 @@ mod merge_line {
 
     pub(super) fn state(s: &str) -> MergeFacts {
         MergeFacts {
+            auto_merge: Default::default(),
             below: None,
             state: Some(s.into()),
             mergeable: Some("MERGEABLE".into()),
@@ -27276,6 +27278,7 @@ mod opinions {
             total: 1,
         });
         d.merge = rules.map(|r| MergeFacts {
+            auto_merge: Default::default(),
             state: Some("CLEAN".into()),
             mergeable: Some("MERGEABLE".into()),
             queue: None,
@@ -41053,6 +41056,7 @@ mod row_preview {
         let d = v.detail.as_mut().unwrap();
         d.head_sha = Some("abc".into());
         d.merge = Some(ngt_core::merge::MergeFacts {
+            auto_merge: Default::default(),
             below: None,
             state: Some("DIRTY".into()),
             mergeable: Some("CONFLICTING".into()),
@@ -53728,6 +53732,7 @@ mod following_tab {
             as_of_ms: Some(NOW - 3 * MIN),
             old_ms: None,
             release: (stage == Stage::Released).then(|| "v6.14.0".into()),
+            via: (stage == Stage::Queue).then_some(ngt_core::standing::Via::MergeQueue),
         })
     }
 

@@ -80,6 +80,9 @@ fragment Detail on PullRequest {
   # The size the list shows too (NEX-160).
   additions deletions changedFiles
   mergeQueueEntry { position state estimatedTimeToMerge }
+  # Whether auto-merge is on (#758): Follow's queue stage and its
+  # "waits" reason. `null`: off.
+  autoMergeRequest { enabledAt }
   baseRef { ...BaseRules }
   commits(last: 1) {
     nodes {

@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use ngt_core::journey;
-use ngt_core::standing::{Follow, MainCi, Off, Stage, Standing, Track, Unknown};
+use ngt_core::standing::{Follow, MainCi, Off, Stage, Standing, Track, Unknown, Via};
 use ngt_proto::{IssueId, PrId};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
@@ -148,6 +148,8 @@ fn both(standing: Option<&Standing>) -> (String, String) {
     let stage = || match (s.stage, &s.release) {
         (Stage::Draft, _) => same("draft"),
         (Stage::Review, _) => same("in review"),
+        // A repo with auto-merge can have no merge queue (#758).
+        (Stage::Queue, _) if s.via == Some(Via::AutoMerge) => pair("auto-merge on", "auto-merge"),
         (Stage::Queue, _) => pair("in the merge queue", "in queue"),
         (Stage::MainCi, _) => pair("CI on main runs", "main CI"),
         (Stage::Unreleased, _) => same("not released"),
@@ -335,7 +337,27 @@ mod tests {
             as_of_ms: Some(NOW - 2 * 3_600_000),
             old_ms: None,
             release: (stage == Stage::Released).then(|| "v6.14.0".into()),
+            via: (stage == Stage::Queue).then_some(Via::MergeQueue),
         }
+    }
+
+    /// #758: at `queue` by auto-merge the words say so, never "merge
+    /// queue": a repo with auto-merge can have none.
+    #[test]
+    fn auto_merge_is_no_merge_queue() {
+        let via = |via| Standing {
+            via: Some(via),
+            ..at(Stage::Queue, Track::On)
+        };
+        let words = |s: &Standing| both(Some(s));
+        assert_eq!(
+            words(&via(Via::AutoMerge)),
+            ("auto-merge on".to_owned(), "auto-merge".to_owned())
+        );
+        assert_eq!(
+            words(&via(Via::MergeQueue)),
+            ("in the merge queue".to_owned(), "in queue".to_owned())
+        );
     }
 
     /// Each stage on its path, each reason off it and each one not known.
@@ -361,6 +383,14 @@ mod tests {
             off(Stage::Review, Off::ChangesRequested),
             off(Stage::Review, Off::Conflict),
             off(Stage::Queue, Off::Blocked(Blocker::BehindBase)),
+            Standing {
+                via: Some(Via::AutoMerge),
+                ..at(Stage::Queue, Track::On)
+            },
+            Standing {
+                via: Some(Via::AutoMerge),
+                ..off(Stage::Queue, Off::Blocked(Blocker::ReviewRequired(Some(1))))
+            },
             unknown(Stage::Review, Unknown::NotRead),
             Standing {
                 old_ms: Some(NOW - 2 * 3_600_000),
@@ -414,7 +444,11 @@ mod tests {
                         _ => "",
                     };
                     let old = if s.old_ms.is_some() { "old" } else { "" };
-                    format!("{} {why} {ci}{old}", s.stage.as_str())
+                    let auto = match s.via {
+                        Some(Via::AutoMerge) => " auto-merge",
+                        _ => "",
+                    };
+                    format!("{}{auto} {why} {ci}{old}", s.stage.as_str())
                 },
             );
             format!(

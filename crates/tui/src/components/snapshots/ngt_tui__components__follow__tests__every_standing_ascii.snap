@@ -28,6 +28,8 @@ main_ci ci_not_known                oo??  its CI on main is not known           
 review changes_requested            x...  changes requested                         changes requested
 review conflict                     x...  conflicts                                 conflicts
 queue blocked                       x...  waits: behind the base branch             waits: blocked
+queue auto-merge on                 o>..  auto-merge on                             auto-merge on
+queue auto-merge blocked            x...  waits: review required (1 approval)       waits: blocked
 review not_read                     ????  not read yet                              not read yet
 queue on old                        o>..  in the merge queue · as of 2h ago         in queue (2h ago)
 unreleased reverted old             ooox  reverted · as of 2h ago                   reverted (2h ago)

@@ -28,6 +28,8 @@ main_ci ci_not_known                ✓✓??  its CI on main is not known       
 review changes_requested            ✗◦◦◦  changes requested                         changes requested
 review conflict                     ✗◦◦◦  conflicts                                 conflicts
 queue blocked                       ✗◦◦◦  waits: behind the base branch             waits: blocked
+queue auto-merge on                 ✓◉◦◦  auto-merge on                             auto-merge on
+queue auto-merge blocked            ✗◦◦◦  waits: review required (1 approval)       waits: blocked
 review not_read                     ????  not read yet                              not read yet
 queue on old                        ✓◉◦◦  in the merge queue · as of 2h ago         in queue (2h ago)
 unreleased reverted old             ✓✓✓✗  reverted · as of 2h ago                   reverted (2h ago)

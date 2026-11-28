@@ -3375,6 +3375,7 @@ mod tests {
                     as_of_ms: None,
                     old_ms: None,
                     release: None,
+                    via: None,
                 }),
             }
         };

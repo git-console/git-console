@@ -702,6 +702,7 @@ mod board_tests {
             check_medians: Vec::new(),
             events_known: true,
             merge: Some(crate::merge::MergeFacts {
+                auto_merge: Default::default(),
                 state: Some("UNKNOWN".into()),
                 mergeable: None,
                 queue: Some(crate::merge::QueueEntry {

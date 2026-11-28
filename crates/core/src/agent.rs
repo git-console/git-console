@@ -1776,6 +1776,7 @@ pub fn pr_status_row(pr: &crate::cache::PrView, now_ms: i64, vis: &Visibility) -
             .and_then(|r| r.opinions?.bots)
             .map(|b| b.changes_requested),
         pending_review: pending_review_record(pr.detail.as_ref()),
+        auto_merge: auto_merge_record(pr),
         ci: ci_code(row, now_ms),
         ci_unknown: ci_unknown(row, now_ms),
         ci_at_ms: ci_at(row),
@@ -1803,6 +1804,24 @@ fn pending_review_record(
             updated_at_ms: p.updated_at_ms,
         })
     }))
+}
+
+/// Whether auto-merge is on (#758), by the detail of the row's head.
+fn auto_merge_record(pr: &crate::cache::PrView) -> OrUnknown<Option<r::AutoMergeOn>> {
+    use crate::merge::AutoMerge;
+    let head = pr
+        .summary
+        .details
+        .as_ref()
+        .and_then(|r| r.head_sha.as_deref());
+    let facts = (pr.detail.as_ref())
+        .filter(|d| d.head_sha.is_some() && d.head_sha.as_deref() == head)
+        .and_then(|d| d.merge.as_ref());
+    match facts.map_or(AutoMerge::NotKnown, |f| f.auto_merge) {
+        AutoMerge::NotKnown => OrUnknown::UNKNOWN,
+        AutoMerge::Off => OrUnknown::Known(None),
+        AutoMerge::On { enabled_at_ms } => OrUnknown::Known(Some(r::AutoMergeOn { enabled_at_ms })),
+    }
 }
 
 /// The PR's standing: as its read gave it, else as of `now_ms`.
@@ -5868,6 +5887,53 @@ mod golden {
         }));
         let one = serde_json::json!({"comments": 3, "started_at_ms": 4, "updated_at_ms": 6});
         assert_eq!(both(&view), (one.clone(), one));
+    }
+
+    /// #758: `pr status` says whether auto-merge is on, by the detail of
+    /// the row's head: `"unknown"` with no such detail or one that did
+    /// not ask (never "off"), `null` for off, else since when.
+    #[test]
+    fn pr_status_says_whether_auto_merge_is_on() {
+        use crate::merge::{AutoMerge, MergeFacts};
+        let vis = Visibility::default();
+        let mut view = PrView {
+            standing: None,
+            drift: None,
+            summary: summary(8, true),
+            body: String::new(),
+            code: Default::default(),
+            doc: std::sync::Arc::new(crate::markdown::Doc::parse("")),
+            node_id: "PR_8".into(),
+            detail: None,
+            since_review: None,
+            landing: None,
+            files: None,
+            overlap: None,
+        };
+        let head = view.summary.details.as_ref().unwrap().head_sha.clone();
+        let auto = |view: &PrView| pr_status(view, 10, &vis)["auto_merge"].clone();
+        let set = |view: &mut PrView, a: AutoMerge| {
+            let d = view.detail.as_mut().unwrap();
+            d.merge = Some(MergeFacts {
+                auto_merge: a,
+                ..MergeFacts::default()
+            });
+        };
+        let unknown = serde_json::json!("unknown");
+        assert_eq!(auto(&view), unknown, "no detail");
+        view.detail = Some(big_detail(0));
+        view.detail.as_mut().unwrap().head_sha = head.clone();
+        set(&mut view, AutoMerge::NotKnown);
+        assert_eq!(auto(&view), unknown, "not asked");
+        set(&mut view, AutoMerge::Off);
+        assert_eq!(auto(&view), serde_json::Value::Null, "off");
+        let on = AutoMerge::On {
+            enabled_at_ms: Some(4),
+        };
+        set(&mut view, on);
+        assert_eq!(auto(&view), serde_json::json!({"enabled_at_ms": 4}));
+        view.detail.as_mut().unwrap().head_sha = Some("f".repeat(40));
+        assert_eq!(auto(&view), unknown, "a detail of another head");
     }
 
     /// NEX-404: a PR with 400 checks, named as pytorch names its jobs

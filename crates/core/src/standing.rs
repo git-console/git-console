@@ -9,7 +9,7 @@ use crate::checks::{self, Outcome};
 use crate::ci::CiNow;
 use crate::journey;
 use crate::landed::{Ci, LandedRow, Placement, PrLanding, PrLink, Release, Rollup};
-use crate::merge::{self, Blocker};
+use crate::merge::{self, AutoMerge, Blocker, Verdict};
 use crate::review::ReviewNow;
 
 /// A change's stage and whether it is on its path.
@@ -35,6 +35,17 @@ pub struct Standing {
     pub old_ms: Option<i64>,
     /// The first release that holds it: `released` only.
     pub release: Option<String>,
+    /// How it is at `queue`: in the merge queue, or with auto-merge on
+    /// (#758). `None` at every other stage.
+    pub via: Option<Via>,
+}
+
+/// How a change is at `queue` (#758). The JSON stage is `queue` for both;
+/// the words differ: a repo with auto-merge can have no merge queue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Via {
+    MergeQueue,
+    AutoMerge,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -286,8 +297,18 @@ pub fn of(f: &Facts<'_>) -> Standing {
     let end = End::default();
     let (stage, track, ages, end) = match f.summary.state {
         PrState::Open => {
-            let (stage, track, ages, since_ms) = open(f, &journey);
-            (stage, track, ages, End { since_ms, ..end })
+            let (stage, track, ages, since_ms, via) = open(f, &journey);
+            let via = via.filter(|_| stage == Stage::Queue);
+            (
+                stage,
+                track,
+                ages,
+                End {
+                    since_ms,
+                    via,
+                    ..end
+                },
+            )
         }
         PrState::Closed => {
             let since_ms = f.detail.and_then(|d| d.life.as_ref()?.closed_at_ms);
@@ -305,6 +326,7 @@ pub fn of(f: &Facts<'_>) -> Standing {
         as_of_ms,
         old_ms: as_of_ms.filter(|_| ages.old(f.now_ms)),
         release: end.release,
+        via: end.via,
         track,
     }
 }
@@ -314,6 +336,7 @@ struct End {
     ci: MainCi,
     since_ms: Option<i64>,
     release: Option<String>,
+    via: Option<Via>,
 }
 
 impl Default for End {
@@ -322,23 +345,38 @@ impl Default for End {
             ci: MainCi::NotKnown,
             since_ms: None,
             release: None,
+            via: None,
         }
     }
 }
 
-fn open(f: &Facts<'_>, j: &journey::Journey) -> (Stage, Track, Ages, Option<i64>) {
+fn open(f: &Facts<'_>, j: &journey::Journey) -> (Stage, Track, Ages, Option<i64>, Option<Via>) {
     let s = f.summary;
     let row = s.details.as_ref();
     let head = row.and_then(|r| r.head_sha.as_deref());
     // The detail of this head: the facts of another are not this one's.
     let detail = (f.detail).filter(|d| d.head_sha.is_some() && d.head_sha.as_deref() == head);
-    let stage = match j.in_queue_since_ms {
-        Some(Some(_)) if detail.is_some() => Stage::Queue,
+    // Auto-merge, as the detail of this head read it (#758).
+    let auto =
+        (detail.and_then(|d| d.merge.as_ref())).map_or(AutoMerge::NotKnown, |m| m.auto_merge);
+    let auto_on = match auto {
+        AutoMerge::On { enabled_at_ms } => Some(enabled_at_ms),
+        AutoMerge::Off | AutoMerge::NotKnown => None,
+    };
+    let in_queue = j.in_queue_since_ms.flatten().filter(|_| detail.is_some());
+    let stage = match () {
+        _ if in_queue.is_some() => Stage::Queue,
+        _ if auto_on.is_some() && !s.is_draft => Stage::Queue,
         _ if s.is_draft => Stage::Draft,
         _ => Stage::Review,
     };
+    let via = match () {
+        _ if in_queue.is_some() => Some(Via::MergeQueue),
+        _ if auto_on.is_some() => Some(Via::AutoMerge),
+        _ => None,
+    };
     let since_ms = match stage {
-        Stage::Queue => j.in_queue_since_ms.flatten(),
+        Stage::Queue => in_queue.or(auto_on.flatten()),
         Stage::Draft => drafted_at(s, f.detail),
         _ => match j.stage(journey::Kind::Ready) {
             journey::Stage {
@@ -356,7 +394,7 @@ fn open(f: &Facts<'_>, j: &journey::Journey) -> (Stage, Track, Ages, Option<i64>
     let list = || Ages::default().list(Some(s.fetched_at_ms));
     let detail_at = detail.map(|d| d.fetched_at_ms);
     // Off: since when its own fact holds, where a stored fact says so.
-    let off = |why, ages, since| (stage, Track::Off(why), ages, since);
+    let off = |why, ages, since| (stage, Track::Off(why), ages, since, via);
     if let Some(left) = detail.and_then(|_| j.left_queue(true)) {
         return off(
             Off::LeftQueue(left.reason.clone()),
@@ -396,10 +434,27 @@ fn open(f: &Facts<'_>, j: &journey::Journey) -> (Stage, Track, Ages, Option<i64>
     if let Some((Mergeable::Conflicting, at)) = mergeable {
         return off(Off::Conflict, list().list(Some(at)), None);
     }
+    // Auto-merge is on, and GitHub holds it: a blocker that needs someone
+    // to act. Checks that run or have not reported yet are its wait.
+    // A draft's old detail can still say on: GitHub turns it off there.
+    let (verdict, blockers) = merge::of(s, f.detail);
+    if let (Some(_), Some(r), false) = (auto_on, row, s.is_draft)
+        && verdict == Verdict::Blocked
+        && let Some(b) = blockers.iter().find(|b| holds(b))
+    {
+        let ages = list().list(Some(r.fetched_at_ms)).detail(detail_at);
+        return off(Off::Blocked(b.clone()), ages, None);
+    }
     let (Some(r), Some(_)) = (row, detail) else {
-        return (stage, Track::Unknown(Unknown::NotRead), list(), since_ms);
+        return (
+            stage,
+            Track::Unknown(Unknown::NotRead),
+            list(),
+            since_ms,
+            via,
+        );
     };
-    let unknown = |why, ages| (stage, Track::Unknown(why), ages, since_ms);
+    let unknown = |why, ages| (stage, Track::Unknown(why), ages, since_ms, via);
     // On the path: each of the facts above is known, and none holds. The
     // age is that of every fact it rests on.
     let ages = list().list(Some(r.fetched_at_ms)).detail(detail_at);
@@ -416,12 +471,46 @@ fn open(f: &Facts<'_>, j: &journey::Journey) -> (Stage, Track, Ages, Option<i64>
     if !ci_known || matches!(r.review_now(), ReviewNow::Unknown) {
         return unknown(Unknown::NotRead, ages);
     }
+    // Whether auto-merge is on, and with it on, whether GitHub holds it.
+    let merge_known = match auto_on {
+        // GitHub turns auto-merge off for a draft.
+        _ if s.is_draft => true,
+        _ if auto.not_known() => false,
+        // Blocked with no reason ngt can read is not known: the rules or
+        // the checks can be hidden from this token, or not read whole.
+        Some(_) => match verdict {
+            Verdict::Ready | Verdict::InQueue(_) => true,
+            Verdict::Blocked => !blockers.contains(&Blocker::Unexplained),
+            Verdict::Unknown | Verdict::NotRead => false,
+        },
+        None => true,
+    };
+    if !merge_known {
+        return unknown(Unknown::NotRead, ages);
+    }
     let ages = ages.list(Some(mergeable_at));
     let ages = match s.is_draft {
         true => ages,
         false => ages.list(Some(r.ci_at_ms)),
     };
-    (stage, Track::On, ages, since_ms)
+    (stage, Track::On, ages, since_ms, via)
+}
+
+/// A blocker that holds an auto-merge until someone acts: not a check
+/// that runs or has not reported yet, here or in a layer below, which
+/// auto-merge waits for, and not GitHub's "blocked" with no reason ngt can
+/// read (not known).
+fn holds(b: &Blocker) -> bool {
+    !matches!(
+        b,
+        Blocker::RequiredChecksPending(_)
+            | Blocker::RequiredChecksMissing(_)
+            | Blocker::LayerBelow {
+                why: merge::LayerWhy::ChecksPending,
+                ..
+            }
+            | Blocker::Unexplained
+    )
 }
 
 /// When it last became a draft: opened as one, or turned back. `None`: the
@@ -531,6 +620,7 @@ fn merged(f: &Facts<'_>, j: &journey::Journey) -> (Stage, Track, Ages, End) {
             _ => merged_at,
         },
         release,
+        via: None,
     };
     let track = match () {
         _ if matches!(
@@ -612,6 +702,7 @@ mod tests {
                 None => "off checks_fail ?".to_owned(),
             },
             Track::Off(Off::Reverted(Some(n))) => format!("off reverted #{n}"),
+            Track::Off(Off::Blocked(b)) => format!("off blocked {}", b.code()),
             Track::Off(why) => format!("off {}", why.as_str()),
             Track::Unknown(why) => format!("unknown {}", why.as_str()),
         };
@@ -624,6 +715,19 @@ mod tests {
 
     fn row(v: &mut PrView) -> &mut crate::cache::PrDetailsView {
         v.summary.details.as_mut().unwrap()
+    }
+
+    fn facts(v: &mut PrView) -> &mut merge::MergeFacts {
+        v.detail.as_mut().unwrap().merge.as_mut().unwrap()
+    }
+
+    /// Auto-merge on since an hour, and CI of the head green (#758).
+    fn auto_on(v: &mut PrView, state: &str) {
+        row(v).ci_state = Some(CiState::Success);
+        facts(v).auto_merge = AutoMerge::On {
+            enabled_at_ms: Some(NOW - HOUR),
+        };
+        facts(v).state = Some(state.into());
     }
 
     fn items(v: &mut PrView) -> &mut Vec<Item> {
@@ -869,6 +973,144 @@ mod tests {
                 },
                 Stage::Review,
                 "off left_queue",
+                NotKnown,
+            ),
+            // Auto-merge (#758).
+            (
+                "auto-merge on, GitHub would merge it",
+                4812,
+                |v| auto_on(v, "CLEAN"),
+                Stage::Queue,
+                "on",
+                NotKnown,
+            ),
+            (
+                "auto-merge on, behind its base",
+                4812,
+                |v| auto_on(v, "BEHIND"),
+                Stage::Queue,
+                "off blocked behind_base",
+                NotKnown,
+            ),
+            (
+                "auto-merge on, a review required",
+                4812,
+                |v| {
+                    auto_on(v, "BLOCKED");
+                    for c in &mut v.detail.as_mut().unwrap().checks {
+                        c.conclusion = Some("SUCCESS".into());
+                    }
+                    row(v).review_decision = Some(ReviewDecision::ReviewRequired);
+                },
+                Stage::Queue,
+                "off blocked review_required",
+                NotKnown,
+            ),
+            (
+                "auto-merge on, its checks run",
+                4812,
+                |v| {
+                    auto_on(v, "BLOCKED");
+                    row(v).review_decision = Some(ReviewDecision::Approved);
+                    v.detail.as_mut().unwrap().threads.clear();
+                    v.detail.as_mut().unwrap().threads_total = 0;
+                    for c in &mut v.detail.as_mut().unwrap().checks {
+                        (c.status, c.conclusion) = (Some("IN_PROGRESS".into()), None);
+                    }
+                },
+                Stage::Queue,
+                "on",
+                NotKnown,
+            ),
+            (
+                "auto-merge on, its checks run, not all of them stored",
+                4812,
+                |v| {
+                    auto_on(v, "BLOCKED");
+                    row(v).review_decision = Some(ReviewDecision::Approved);
+                    v.detail.as_mut().unwrap().threads.clear();
+                    v.detail.as_mut().unwrap().threads_total = 0;
+                    for c in &mut v.detail.as_mut().unwrap().checks {
+                        (c.status, c.conclusion) = (Some("IN_PROGRESS".into()), None);
+                    }
+                    v.detail.as_mut().unwrap().checks_total += 1;
+                },
+                Stage::Queue,
+                "unknown not_read",
+                NotKnown,
+            ),
+            (
+                "a draft, its old detail says auto-merge on",
+                4812,
+                |v| {
+                    auto_on(v, "BEHIND");
+                    v.summary.is_draft = true;
+                },
+                Stage::Draft,
+                "on",
+                NotKnown,
+            ),
+            (
+                "auto-merge on, its checks fail",
+                4812,
+                |v| {
+                    auto_on(v, "BLOCKED");
+                    row(v).ci_state = Some(CiState::Failure);
+                },
+                Stage::Queue,
+                "off checks_fail 1",
+                NotKnown,
+            ),
+            (
+                "auto-merge on, GitHub has not computed the merge state",
+                4812,
+                |v| auto_on(v, "UNKNOWN"),
+                Stage::Queue,
+                "unknown not_read",
+                NotKnown,
+            ),
+            (
+                "auto-merge on, by a detail of another head",
+                4812,
+                |v| {
+                    auto_on(v, "BEHIND");
+                    row(v).head_sha = Some("f".repeat(40));
+                },
+                Stage::Review,
+                "unknown not_read",
+                NotKnown,
+            ),
+            (
+                "auto-merge turned off",
+                4812,
+                |v| {
+                    auto_on(v, "BEHIND");
+                    facts(v).auto_merge = AutoMerge::Off;
+                },
+                Stage::Review,
+                "on",
+                NotKnown,
+            ),
+            (
+                "auto-merge not known",
+                4812,
+                |v| {
+                    row(v).ci_state = Some(CiState::Success);
+                    facts(v).auto_merge = AutoMerge::NotKnown;
+                },
+                Stage::Review,
+                "unknown not_read",
+                NotKnown,
+            ),
+            (
+                "a draft, auto-merge not known",
+                4812,
+                |v| {
+                    v.summary.is_draft = true;
+                    facts(v).auto_merge = AutoMerge::NotKnown;
+                },
+                Stage::Draft,
+                "on",
                 NotKnown,
             ),
             (
@@ -1332,6 +1574,64 @@ mod tests {
         assert_eq!(of_view(&merged, NOW).since_ms, Some(NOW - 2 * HOUR));
     }
 
+    /// Auto-merge waits for checks; any other blocker holds it until
+    /// someone acts (#758). In the queue by auto-merge, since it was
+    /// turned on.
+    #[test]
+    fn auto_merge_waits_for_checks_and_is_held_by_the_rest() {
+        let layer = Blocker::LayerBelow {
+            position: 1,
+            number: 2,
+            why: merge::LayerWhy::ReviewRequired,
+        };
+        let names = || vec!["build".to_owned()];
+        let all = [
+            (Blocker::Draft, true),
+            (Blocker::Conflicts, true),
+            (Blocker::BehindBase, true),
+            (Blocker::RequiredChecksFailing(names()), true),
+            (Blocker::RequiredChecksMissing(names()), false),
+            (Blocker::WorkflowsWaiting(1), true),
+            (Blocker::RequiredChecksPending(names()), false),
+            (Blocker::ChangesRequested, true),
+            (Blocker::ReviewRequired(Some(1)), true),
+            (Blocker::ThreadsUnresolved(1), true),
+            (layer, true),
+            (
+                Blocker::LayerBelow {
+                    position: 1,
+                    number: 2,
+                    why: merge::LayerWhy::ChecksPending,
+                },
+                false,
+            ),
+            (Blocker::Unexplained, false),
+        ];
+        for (b, held) in all {
+            assert_eq!(holds(&b), held, "{}", b.code());
+        }
+        let mut v = view(4812);
+        auto_on(&mut v, "CLEAN");
+        let s = of_view(&v, NOW);
+        assert_eq!(
+            (s.since_ms, s.via),
+            (Some(NOW - HOUR), Some(Via::AutoMerge))
+        );
+        // In the merge queue, and at no other stage, the other way.
+        let mut v = view(4812);
+        row(&mut v).ci_state = Some(CiState::Success);
+        items(&mut v).push(Item {
+            kind: ItemKind::Queued,
+            at_ms: NOW - HOUR,
+        });
+        assert_eq!(of_view(&v, NOW).via, Some(Via::MergeQueue));
+        let mut v = view(4812);
+        auto_on(&mut v, "CLEAN");
+        v.summary.is_draft = true;
+        assert_eq!(of_view(&v, NOW).via, None, "a draft");
+        assert_eq!(of_view(&view(9914), NOW).via, None, "released");
+    }
+
     /// Off its path, the time is that of its off fact, where a stored fact
     /// says so; never the stage's start, which the words would misname.
     #[test]
@@ -1450,7 +1750,12 @@ mod tests {
     #[test]
     fn nothing_unknown_is_off_and_old_keeps_the_last_standing() {
         type Change = (&'static str, fn(&mut PrView));
-        let unknown: [Change; 9] = [
+        let unknown: [Change; 10] = [
+            ("no auto-merge read", |v| {
+                for m in v.detail.iter_mut().flat_map(|d| d.merge.as_mut()) {
+                    m.auto_merge = AutoMerge::NotKnown;
+                }
+            }),
             ("no row", |v| v.summary.details = None),
             ("no detail", |v| v.detail = None),
             ("no landing", |v| v.landing = None),
@@ -1492,7 +1797,8 @@ mod tests {
         // What each change leaves no fact for.
         let rests_on = |change: &str, why: &str| match change {
             "no row" => ["checks_fail", "changes_requested", "conflict"].contains(&why),
-            "no detail" => why == "left_queue",
+            "no detail" => ["left_queue", "blocked"].contains(&why),
+            "no auto-merge read" => why == "blocked",
             "no landing" | "no CI of main" => {
                 ["main_red_since", "main_failing", "reverted"].contains(&why)
                     && (change == "no landing" || why != "reverted")
@@ -1507,6 +1813,7 @@ mod tests {
         let on_needs = |change: &str, v: &PrView, fresh: &Standing| match v.summary.state {
             PrState::Open => match change {
                 "no row" | "no detail" | "no review" => true,
+                "no auto-merge read" => !v.summary.is_draft,
                 "no CI of the head" => !v.summary.is_draft,
                 _ => false,
             },

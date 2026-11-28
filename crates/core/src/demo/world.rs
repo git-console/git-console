@@ -1014,6 +1014,8 @@ fn detail(now: Time, p: &Pr) -> PrDetailView {
         checks,
         events_known: true,
         merge: Some(MergeFacts {
+            // No PR of the world has auto-merge on (#758).
+            auto_merge: crate::merge::AutoMerge::Off,
             state: Some(state.into()),
             mergeable: Some("MERGEABLE".into()),
             // Mine, in the merge queue while its group's checks run.

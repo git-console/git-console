@@ -1385,6 +1385,10 @@ only when the stored field of its own direction is 0.
     (`baseRef.refUpdateRule`) and rulesets (`baseRef.rules`) together, and
     whether threads must be resolved. Both can be read without write
     access. NULL: not asked (a snapshot from before this step).
+    - Whether auto-merge is on (`MergeFacts::auto_merge`, #758): the
+      detail's `autoMergeRequest` (`null`: off; on with `enabledAt`). JSON
+      only: no schema step. Facts stored before #758 have no such field:
+      not known, never off. A fact that did not ask writes no field.
     - Each required check keeps its source (`BaseRules::checks`, #631):
       a ruleset's check names the app it takes (`integrationId`: `app`
       with the app's database ID, as `pr_checks.app_id` holds it; `null`:

@@ -10276,6 +10276,7 @@ async fn merge_facts_round_trip() {
         .unwrap();
     assert_eq!(stored(&cache).await.merge, None);
     let facts = MergeFacts {
+        auto_merge: Default::default(),
         below: None,
         state: Some("BLOCKED".into()),
         mergeable: Some("MERGEABLE".into()),
@@ -10310,6 +10311,49 @@ async fn merge_facts_round_trip() {
         let sql = format!("UPDATE pr_detail_state SET merge_json = {bad}");
         assert!(conn.execute_batch(&sql).is_err(), "{bad}");
     }
+}
+
+/// #758: whether auto-merge is on round-trips, off included; merge facts
+/// stored before #758 (no such field) read as not known, never off.
+#[tokio::test]
+async fn auto_merge_round_trips_and_an_old_row_does_not_know_it() {
+    use crate::merge::{AutoMerge, MergeFacts};
+    let dir = Dir::new("auto-merge");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let mut at = 100;
+    for auto in [
+        AutoMerge::Off,
+        AutoMerge::On {
+            enabled_at_ms: Some(5),
+        },
+        AutoMerge::On {
+            enabled_at_ms: None,
+        },
+        AutoMerge::NotKnown,
+    ] {
+        let mut d = detail(vec![], vec![]);
+        d.merge = Some(MergeFacts {
+            state: Some("BLOCKED".into()),
+            auto_merge: auto,
+            ..MergeFacts::default()
+        });
+        at += 100;
+        cache.record_pr_detail(at, d).await.unwrap();
+        let read = stored(&cache).await.merge.unwrap().auto_merge;
+        assert_eq!(read, auto);
+    }
+    // A row as a build before #758 wrote it.
+    let conn = Connection::open(cache.path()).unwrap();
+    conn.execute_batch(
+        "UPDATE pr_detail_state SET merge_json =
+           '{\"state\":\"BLOCKED\",\"mergeable\":null,\"queue\":null,\"rules\":null}'",
+    )
+    .unwrap();
+    let old = stored(&cache).await.merge.unwrap();
+    assert_eq!(
+        (old.state.as_deref(), old.auto_merge),
+        (Some("BLOCKED"), AutoMerge::NotKnown)
+    );
 }
 
 /// NEX-112: after the clock steps back, a newer write still replaces a
@@ -12147,6 +12191,7 @@ mod next {
 
     fn facts(state: &str, queue: Option<u32>) -> MergeFacts {
         MergeFacts {
+            auto_merge: Default::default(),
             below: None,
             state: Some(state.into()),
             mergeable: Some("MERGEABLE".into()),

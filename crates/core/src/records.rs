@@ -797,6 +797,14 @@ pub struct PendingReview {
     pub updated_at_ms: i64,
 }
 
+/// Auto-merge is on (#758).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct AutoMergeOn {
+    /// When it was turned on (GitHub's `enabledAt`); `null`: GitHub gave
+    /// no time.
+    pub enabled_at_ms: Option<i64>,
+}
+
 /// A PR's place in the merge queue.
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct Queue {
@@ -861,6 +869,10 @@ pub struct PrStatus {
     /// detail read at `checked_at_ms` saw it. `null`: none. `unknown`:
     /// not read (a detail stored before ngt asked, or no detail).
     pub pending_review: OrUnknown<Option<PendingReview>>,
+    /// Whether auto-merge is on (#758), as the detail of `head` read it at
+    /// `checked_at_ms`. `null`: off. `unknown`: not read (no detail of
+    /// this head, or one stored before ngt asked); never "off".
+    pub auto_merge: OrUnknown<Option<AutoMergeOn>>,
     pub ci: OrUnknown<&'static str>,
     /// As in `pr list`.
     pub ci_unknown: Option<&'static str>,

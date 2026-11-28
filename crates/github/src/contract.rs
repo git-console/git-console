@@ -465,6 +465,10 @@ fn cases() -> Vec<Case> {
             replay: by_number("servo", "servo", 48468),
         },
         Case {
+            fixtures: &["pr_detail_wip_744_auto_merge.json"],
+            replay: by_number("motlin", "wip", 744),
+        },
+        Case {
             fixtures: &["merge_clean_servo_48224.json"],
             replay: by_number("servo", "servo", 48224),
         },

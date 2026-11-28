@@ -5,7 +5,7 @@ changes this page to what it built. Built: section 1 (`ngt_core::standing`:
 the types and `of`; `pr status` gives it as `standing`, and the cache fills
 `PrView::standing` in the read of the PR), and the star, cells and words of
 section 4 (`components/follow.rs`); the Following tab and the PR view's Path
-block. Only `ngt demo` sends `Update::Followed` so far: the pass of
+block; auto-merge (#758): `queue` and `blocked`, from the detail. Only `ngt demo` sends `Update::Followed` so far: the pass of
 section 2 comes with the log.
 
 ## 1. Standing
@@ -79,20 +79,39 @@ Rules
   (`merged_elsewhere`, not synced, not landed), else `released` (a release
   is placed, also when a later revert is not known), `landed`,
   `unreleased` (CI settled: passed, failed, cancelled or no run), else
-  `main_ci`; open: `queue` (in it now, by the detail of this head),
+  `main_ci`; open: `queue` (in it now, or auto-merge on, by the detail
+  of this head; not a draft),
   `draft`, else `review`.
 - Off, the first that holds: open `left_queue` (detail of this head),
   `checks_fail` (the row's CI failure or error, not of a draft; the count
   from the detail of this head when it holds every check),
   `changes_requested` (GitHub's decision), `conflict` (the newest
-  `mergeable`); merged `reverted` (a stored commit, placed `Reverted` or
+  `mergeable`), `blocked` (auto-merge on, and a blocker that needs
+  someone to act); merged `reverted` (a stored commit, placed `Reverted` or
   after the release), `main_red_since` (failed, not released, a red
   workflow turned red here with a green one before and is still red),
   `main_failing` (failed, and not green again on each red workflow).
   A failure on main of a released change is no `off`: `ci` says it.
 - On needs every fact that could be off to be known: for an open PR its
   CI (not of a draft), its review and its `mergeable`, and a detail of
-  this head whose queue events are whole.
+  this head whose queue events are whole and that read whether auto-merge
+  is on (not for a draft: GitHub turns it off there). With auto-merge on,
+  GitHub's merge state must be known too.
+- Auto-merge (#758) is read with the detail of this head
+  (`MergeFacts::auto_merge`). On, the stage is `queue`, since it was
+  turned on (`enabledAt`). `blocked` is the last off reason: auto-merge
+  is on, GitHub says blocked, and a stored blocker needs someone to act.
+  Required checks that run or have not reported yet, here or in a layer
+  below, are no blocker of their own: auto-merge waits for them, and the
+  track stays on. GitHub's "blocked" with no reason ngt can read
+  (`unexplained`: rules hidden from this token, checks not read whole) is
+  not known, never `blocked`. A draft is never `blocked`: GitHub turns
+  auto-merge off there. A detail stored before #758 does not know
+  auto-merge: not `on`.
+- `Standing::via` says how a change is at `queue`: the merge queue or
+  auto-merge. The JSON stage is `queue` for both; the words differ: "in
+  the merge queue" (short "in queue"), "auto-merge on" (short
+  "auto-merge"). A repo with auto-merge can have no merge queue.
 - `since_ms`: the first "ready" (else the opening), the newest turn to a
   draft, the queue entry, the merge, a release's publish time. Off: since
   when the off fact holds, where a stored fact says so: the queue removal

@@ -383,6 +383,23 @@
           ],
           "type": "object"
         },
+        "AutoMergeOn": {
+          "description": "Auto-merge is on (#758).",
+          "properties": {
+            "enabled_at_ms": {
+              "description": "When it was turned on (GitHub's `enabledAt`); `null`: GitHub gave\nno time.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "enabled_at_ms"
+          ],
+          "type": "object"
+        },
         "BaseFinished": {
           "description": "A failed job's newest finished run below a base tip where it still\nruns (NEX-386).",
           "properties": {
@@ -1817,7 +1834,14 @@
         "OrUnknown10": {
           "anyOf": [
             {
-              "$ref": "#/$defs/Drafts"
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AutoMergeOn"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             {
               "$ref": "#/$defs/UnknownWord"
@@ -1826,6 +1850,17 @@
           "description": "A value, or `\"unknown\"`."
         },
         "OrUnknown11": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Drafts"
+            },
+            {
+              "$ref": "#/$defs/UnknownWord"
+            }
+          ],
+          "description": "A value, or `\"unknown\"`."
+        },
+        "OrUnknown12": {
           "anyOf": [
             {
               "format": "uint32",
@@ -1838,7 +1873,7 @@
           ],
           "description": "A value, or `\"unknown\"`."
         },
-        "OrUnknown12": {
+        "OrUnknown13": {
           "anyOf": [
             {
               "items": {
@@ -1852,7 +1887,7 @@
           ],
           "description": "A value, or `\"unknown\"`."
         },
-        "OrUnknown13": {
+        "OrUnknown14": {
           "anyOf": [
             {
               "format": "int64",
@@ -1867,7 +1902,7 @@
           ],
           "description": "A value, or `\"unknown\"`."
         },
-        "OrUnknown14": {
+        "OrUnknown15": {
           "anyOf": [
             {
               "format": "int64",
@@ -1879,7 +1914,7 @@
           ],
           "description": "A value, or `\"unknown\"`."
         },
-        "OrUnknown15": {
+        "OrUnknown16": {
           "anyOf": [
             {
               "$ref": "#/$defs/Drift"
@@ -2078,6 +2113,10 @@
               "$ref": "#/$defs/OrUnknown5",
               "description": "Where the PR changes, from its file list for `head` (NEX-173)."
             },
+            "auto_merge": {
+              "$ref": "#/$defs/OrUnknown10",
+              "description": "Whether auto-merge is on (#758), as the detail of `head` read it at\n`checked_at_ms`. `null`: off. `unknown`: not read (no detail of\nthis head, or one stored before ngt asked); never \"off\"."
+            },
             "blockers": {
               "description": "In the order to act on them.",
               "items": {
@@ -2140,7 +2179,7 @@
               "type": "boolean"
             },
             "drift": {
-              "$ref": "#/$defs/OrUnknown15",
+              "$ref": "#/$defs/OrUnknown16",
               "description": "What landed on the PR's base branch since its merge base\n(NEX-387): `\"unknown\"` until read for its head and base (`--sync`)."
             },
             "drift_error": {
@@ -2242,6 +2281,7 @@
             "changes_requested_by_people",
             "changes_requested_by_bots",
             "pending_review",
+            "auto_merge",
             "ci",
             "ci_unknown",
             "ci_at_ms",
@@ -2376,19 +2416,19 @@
               ]
             },
             "entries": {
-              "$ref": "#/$defs/OrUnknown11",
+              "$ref": "#/$defs/OrUnknown12",
               "description": "Times the PR entered the merge queue, or `\"unknown\"`."
             },
             "first_at_ms": {
-              "$ref": "#/$defs/OrUnknown13",
+              "$ref": "#/$defs/OrUnknown14",
               "description": "When it first entered the queue; `null`: never; or `\"unknown\"`."
             },
             "in_queue_ms": {
-              "$ref": "#/$defs/OrUnknown14",
+              "$ref": "#/$defs/OrUnknown15",
               "description": "Its time in the queue over every entry (each to its removal, else\nto the merge, the close or now), or `\"unknown\"`."
             },
             "removals": {
-              "$ref": "#/$defs/OrUnknown12",
+              "$ref": "#/$defs/OrUnknown13",
               "description": "Removals that did not merge it, oldest first, or `\"unknown\"`. A\nqueue that merges a PR also removes it (reason `merged`): that is\nnot listed."
             },
             "state": {
@@ -2476,7 +2516,7 @@
               ]
             },
             "drafts": {
-              "$ref": "#/$defs/OrUnknown10",
+              "$ref": "#/$defs/OrUnknown11",
               "description": "Its draft periods, or `\"unknown\"`."
             },
             "state": {
@@ -11903,6 +11943,23 @@
           ],
           "type": "object"
         },
+        "AutoMergeOn": {
+          "description": "Auto-merge is on (#758).",
+          "properties": {
+            "enabled_at_ms": {
+              "description": "When it was turned on (GitHub's `enabledAt`); `null`: GitHub gave\nno time.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "enabled_at_ms"
+          ],
+          "type": "object"
+        },
         "Blocker": {
           "anyOf": [
             {
@@ -12486,6 +12543,19 @@
         "OrUnknown10": {
           "anyOf": [
             {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "$ref": "#/$defs/UnknownWord"
+            }
+          ],
+          "description": "A value, or `\"unknown\"`."
+        },
+        "OrUnknown11": {
+          "anyOf": [
+            {
               "items": {
                 "$ref": "#/$defs/QueueRemoval"
               },
@@ -12497,7 +12567,7 @@
           ],
           "description": "A value, or `\"unknown\"`."
         },
-        "OrUnknown11": {
+        "OrUnknown12": {
           "anyOf": [
             {
               "format": "int64",
@@ -12512,7 +12582,7 @@
           ],
           "description": "A value, or `\"unknown\"`."
         },
-        "OrUnknown12": {
+        "OrUnknown13": {
           "anyOf": [
             {
               "format": "int64",
@@ -12524,7 +12594,7 @@
           ],
           "description": "A value, or `\"unknown\"`."
         },
-        "OrUnknown13": {
+        "OrUnknown14": {
           "anyOf": [
             {
               "$ref": "#/$defs/Drift"
@@ -12626,7 +12696,14 @@
         "OrUnknown8": {
           "anyOf": [
             {
-              "$ref": "#/$defs/Drafts"
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AutoMergeOn"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             {
               "$ref": "#/$defs/UnknownWord"
@@ -12637,9 +12714,7 @@
         "OrUnknown9": {
           "anyOf": [
             {
-              "format": "uint32",
-              "minimum": 0,
-              "type": "integer"
+              "$ref": "#/$defs/Drafts"
             },
             {
               "$ref": "#/$defs/UnknownWord"
@@ -12723,6 +12798,10 @@
               "$ref": "#/$defs/OrUnknown3",
               "description": "Where the PR changes, from its file list for `head` (NEX-173)."
             },
+            "auto_merge": {
+              "$ref": "#/$defs/OrUnknown8",
+              "description": "Whether auto-merge is on (#758), as the detail of `head` read it at\n`checked_at_ms`. `null`: off. `unknown`: not read (no detail of\nthis head, or one stored before ngt asked); never \"off\"."
+            },
             "blockers": {
               "description": "In the order to act on them.",
               "items": {
@@ -12785,7 +12864,7 @@
               "type": "boolean"
             },
             "drift": {
-              "$ref": "#/$defs/OrUnknown13",
+              "$ref": "#/$defs/OrUnknown14",
               "description": "What landed on the PR's base branch since its merge base\n(NEX-387): `\"unknown\"` until read for its head and base (`--sync`)."
             },
             "drift_error": {
@@ -12887,6 +12966,7 @@
             "changes_requested_by_people",
             "changes_requested_by_bots",
             "pending_review",
+            "auto_merge",
             "ci",
             "ci_unknown",
             "ci_at_ms",
@@ -13015,19 +13095,19 @@
               ]
             },
             "entries": {
-              "$ref": "#/$defs/OrUnknown9",
+              "$ref": "#/$defs/OrUnknown10",
               "description": "Times the PR entered the merge queue, or `\"unknown\"`."
             },
             "first_at_ms": {
-              "$ref": "#/$defs/OrUnknown11",
+              "$ref": "#/$defs/OrUnknown12",
               "description": "When it first entered the queue; `null`: never; or `\"unknown\"`."
             },
             "in_queue_ms": {
-              "$ref": "#/$defs/OrUnknown12",
+              "$ref": "#/$defs/OrUnknown13",
               "description": "Its time in the queue over every entry (each to its removal, else\nto the merge, the close or now), or `\"unknown\"`."
             },
             "removals": {
-              "$ref": "#/$defs/OrUnknown10",
+              "$ref": "#/$defs/OrUnknown11",
               "description": "Removals that did not merge it, oldest first, or `\"unknown\"`. A\nqueue that merges a PR also removes it (reason `merged`): that is\nnot listed."
             },
             "state": {
@@ -13081,7 +13161,7 @@
               ]
             },
             "drafts": {
-              "$ref": "#/$defs/OrUnknown8",
+              "$ref": "#/$defs/OrUnknown9",
               "description": "Its draft periods, or `\"unknown\"`."
             },
             "state": {

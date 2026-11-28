@@ -37,6 +37,30 @@ pub struct MergeFacts {
     /// a layer above the stack's base, or not read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub below: Option<Vec<LowerLayer>>,
+    /// Whether auto-merge is on (#758). Facts stored before #758 have no
+    /// such field: not known, never off.
+    #[serde(default, skip_serializing_if = "AutoMerge::not_known")]
+    pub auto_merge: AutoMerge,
+}
+
+/// GitHub's `autoMergeRequest`, as one detail read saw it (#758).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "snake_case")]
+pub enum AutoMerge {
+    /// Not asked: a read from before #758.
+    #[default]
+    NotKnown,
+    Off,
+    /// `enabledAt`; `None`: GitHub gave no time.
+    On {
+        enabled_at_ms: Option<i64>,
+    },
+}
+
+impl AutoMerge {
+    pub fn not_known(&self) -> bool {
+        *self == Self::NotKnown
+    }
 }
 
 /// An open layer below a stacked PR. A layer merges only when every layer
@@ -697,6 +721,7 @@ mod tests {
 
     fn facts(state: &str, required: &[&str]) -> MergeFacts {
         MergeFacts {
+            auto_merge: Default::default(),
             state: Some(state.into()),
             mergeable: Some("MERGEABLE".into()),
             queue: None,

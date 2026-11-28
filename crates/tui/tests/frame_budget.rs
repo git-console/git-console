@@ -4842,6 +4842,7 @@ fn a_keystroke_in_a_full_following_tab_repaints_within_budget() {
                     as_of_ms: Some(queue::NOW),
                     old_ms: (i % 4 == 0).then_some(queue::NOW - 3_600_000),
                     release: None,
+                    via: Some(ngt_core::standing::Via::MergeQueue),
                 }),
             }
         })

@@ -16,6 +16,7 @@ expression: v
       "approvals_by_people": 0,
       "approvals_required": 1,
       "areas": "unknown",
+      "auto_merge": "unknown",
       "blockers": [
         {
           "checks": [

@@ -174,6 +174,9 @@ struct Extra {
     merge_state_status: Option<String>,
     mergeable: Option<String>,
     merge_queue_entry: Option<GqlQueueEntry>,
+    /// #758. Missing: not asked (an answer shape from before); `null`: off.
+    #[serde(default, deserialize_with = "search::present")]
+    auto_merge_request: Option<Option<GqlAutoMerge>>,
     #[serde(default, deserialize_with = "search::present")]
     base_ref: Option<Option<GqlBaseRef>>,
     commits: Option<Nodes<CommitNode>>,
@@ -495,6 +498,12 @@ struct GqlRuleParams {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct GqlAutoMerge {
+    enabled_at: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct GqlRequiredCheck {
     context: String,
     /// The app the ruleset takes this check from: its database ID, as
@@ -506,7 +515,7 @@ struct GqlRequiredCheck {
 /// ask (an answer shape from before). The base branch's protection and
 /// its rulesets together make its rules.
 fn merge_facts(x: &mut Extra) -> Option<ngt_core::merge::MergeFacts> {
-    use ngt_core::merge::{MergeFacts, QueueEntry};
+    use ngt_core::merge::{AutoMerge, MergeFacts, QueueEntry};
     let state = x.merge_state_status.take()?;
     let rules = x.base_ref.take().map(|base| {
         base_rules(base.unwrap_or(GqlBaseRef {
@@ -524,6 +533,13 @@ fn merge_facts(x: &mut Extra) -> Option<ngt_core::merge::MergeFacts> {
         }),
         rules,
         below: None,
+        auto_merge: match x.auto_merge_request.take() {
+            None => AutoMerge::NotKnown,
+            Some(None) => AutoMerge::Off,
+            Some(Some(a)) => AutoMerge::On {
+                enabled_at_ms: a.enabled_at.as_deref().and_then(parse_ms),
+            },
+        },
     })
 }
 
@@ -1686,11 +1702,36 @@ mod merge_tests {
             "clean" => include_str!("../tests/fixtures/merge_clean_servo_48224.json"),
             "queued" => include_str!("../tests/fixtures/merge_queued_servo_48441.json"),
             "stacked" => include_str!("../tests/fixtures/pr_detail_cli_14453_stack.json"),
+            "auto" => include_str!("../tests/fixtures/pr_detail_wip_744_auto_merge.json"),
             _ => unreachable!(),
         };
         let v: serde_json::Value = serde_json::from_str(text).unwrap();
         let data: ByNumberData = serde_json::from_value(v["data"].clone()).unwrap();
         to_record(&Host::github_com(), data.into()).unwrap().0
+    }
+
+    /// #758: auto-merge on with its time (motlin/wip#744, held behind its
+    /// base since 2026-11-20, real answer 2026-11-27); `null` is off; an
+    /// answer that did not ask is not known, never off.
+    #[test]
+    fn the_detail_reads_whether_auto_merge_is_on() {
+        use ngt_core::merge::AutoMerge;
+        let auto = |r: &PrDetailRecord| r.merge.as_ref().unwrap().auto_merge;
+        let on = record("auto");
+        assert_eq!(
+            auto(&on),
+            AutoMerge::On {
+                enabled_at_ms: crate::time::parse_ms("2026-11-20T12:26:15Z")
+            }
+        );
+        assert_eq!(on.merge.as_ref().unwrap().state.as_deref(), Some("BEHIND"));
+        assert_eq!(auto(&record("behind")), AutoMerge::NotKnown, "not asked");
+        let text = include_str!("../tests/fixtures/pr_detail_wip_744_auto_merge.json");
+        let mut v: serde_json::Value = serde_json::from_str(text).unwrap();
+        v["data"]["repository"]["pullRequest"]["autoMergeRequest"] = serde_json::Value::Null;
+        let data: ByNumberData = serde_json::from_value(v["data"].clone()).unwrap();
+        let off = to_record(&Host::github_com(), data.into()).unwrap().0;
+        assert_eq!(auto(&off), AutoMerge::Off);
     }
 
     /// NEX-131: cli/cli#14453 is layer 4 of 7; its own base is layer 3's

@@ -766,6 +766,7 @@ mod tests {
             checks_total: 0,
             events_known: true,
             merge: Some(crate::merge::MergeFacts {
+                auto_merge: Default::default(),
                 state: Some("CLEAN".into()),
                 mergeable: Some("MERGEABLE".into()),
                 queue: None,
