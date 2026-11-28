@@ -1101,30 +1101,16 @@ impl IssuesView {
         let t = ctx.theme;
         let none = |lines: Vec<Line<'static>>| (String::new(), Rc::new(lines));
         let preview = match read {
+            // Nothing is read now (#774): the banner has the key.
             None => {
-                return none(vec![Line::styled(
-                    self.wait
-                        .label("the description", t.icons.ellipsis, ctx.now_ms),
-                    t.muted,
-                )]);
+                let label = form::waiting_part(&self.wait, "the description", ctx);
+                return none(vec![Line::styled(label, t.muted)]);
             }
             Some(Read::Missing) => {
-                return none(padded(
-                    &Line::styled(
-                        "Not in this account's cache. Press r to sync the tab.",
-                        t.warn,
-                    ),
-                    cols,
-                ));
+                return none(form::pane_missing(("r", "syncs the tab"), cols, t));
             }
             Some(Read::Failed(why)) => {
-                return none(padded(
-                    &Line::styled(
-                        format!("{} cannot read the cache: {}", t.icons.bad, clean(why)),
-                        t.alert,
-                    ),
-                    cols,
-                ));
+                return none(form::pane_failed("the cache", why, cols, t));
             }
             Some(Read::Stored(p)) => p,
         };

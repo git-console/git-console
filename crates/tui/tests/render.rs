@@ -39351,7 +39351,7 @@ mod preview {
         });
         let screen = h.screen(200, 50);
         assert!(
-            screen.contains("Not in this account's cache. Use :sync to sync the current section."),
+            screen.contains("Not in this account's cache · :sync syncs the current section"),
             "{screen}"
         );
         h.app.update(&Update::PreviewFailed {
@@ -48087,6 +48087,44 @@ mod issues_view {
                 moved_ref: None,
             })),
         });
+    }
+
+    /// NEX-441 (doc 73 slice 6): the pane says each state as the PR
+    /// preview does: an issue not in the cache, a read that failed, and,
+    /// while nothing can be read (#774), no read claimed.
+    #[test]
+    fn the_pane_says_it_as_the_pr_preview_does() {
+        let mut h = open(IconSet::Unicode);
+        h.drawn(200, 50);
+        h.app.ask_prefetch();
+        let id = super::issues_view::rows().remove(0).id;
+        h.app.update(&super::not_logged_in());
+        // The wait starts at its first frame; it says nothing before
+        // `QUIET_MS`.
+        h.screen(200, 50);
+        h.app
+            .set_now(NOW + 2 * ngt_tui::components::status::QUIET_MS);
+        let screen = h.screen(200, 50);
+        assert!(!screen.contains("Reading the description"), "{screen}");
+        assert!(screen.contains(" Not read yet"), "{screen}");
+        h.app.update(&Update::IssuePreview {
+            id: id.clone(),
+            preview: None,
+        });
+        let screen = h.screen(200, 50);
+        assert!(
+            screen.contains("Not in this account's cache · r syncs the tab"),
+            "{screen}"
+        );
+        h.app.update(&Update::IssuePreviewFailed {
+            id,
+            message: "database is locked".into(),
+        });
+        let screen = h.screen(200, 50);
+        assert!(
+            screen.contains("✗ cannot read the cache: database is locked"),
+            "{screen}"
+        );
     }
 
     #[test]

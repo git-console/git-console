@@ -262,6 +262,24 @@ pub fn banner(text: &str, t: &Theme) -> Line<'static> {
     .style(t.surface)
 }
 
+/// A pane's facts are not in this account's cache: what helps, in the
+/// keys' tone (the preview, the issues view's pane).
+pub fn pane_missing(hint: Hint, cols: usize, t: &Theme) -> Vec<Line<'static>> {
+    let line = Line::from(vec![
+        Span::styled("Not in this account's cache", t.warn),
+        Span::styled(SEP, t.warn),
+        Span::styled(hint.0, t.key),
+        Span::styled(format!(" {}", hint.1), t.warn),
+    ]);
+    super::preview::padded(&line, cols)
+}
+
+/// A pane's read failed: what it could not read, and why.
+pub fn pane_failed(what: &str, why: &str, cols: usize, t: &Theme) -> Vec<Line<'static>> {
+    let text = format!("{} cannot read {what}: {}", t.icons.bad, clean(why));
+    super::preview::padded(&Line::styled(text, t.alert), cols)
+}
+
 /// A rate limit holds the next sync.
 pub fn held(until_ms: i64, now_ms: i64) -> String {
     format!(

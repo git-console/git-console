@@ -566,25 +566,17 @@ impl RunsView {
         ])];
         // The header says it failed; here is why.
         if let Some(e) = &self.error {
-            out.push(Line::styled(
-                format!(" {} cannot read the runs: {}", t.icons.bad, clean(e)),
-                t.alert,
+            out.push(super::form::failed(
+                &format!("cannot read the runs: {e}"),
+                t,
             ));
         }
         if let Some(e) = &self.jobs_error {
-            out.push(Line::styled(
-                format!(" {} {}", t.icons.bad, clean(e)),
-                t.alert,
-            ));
+            out.push(super::form::failed(e, t));
         }
         if self.data.as_ref().is_some_and(|d| d.sync_failed) {
-            out.push(Line::styled(
-                format!(
-                    " {} this repo failed to sync: the rows may be old",
-                    t.icons.bad
-                ),
-                t.alert,
-            ));
+            let why = "this repo failed to sync: the rows may be old";
+            out.push(super::form::failed(why, t));
         }
         let Some(d) = &self.data else {
             if self.error.is_none() {

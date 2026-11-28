@@ -578,10 +578,7 @@ impl LogView {
                 t.warn,
             ));
         } else if let Some(e) = &self.error {
-            out.push(Line::styled(
-                format!(" {} cannot read the log: {}", t.icons.bad, clean(e)),
-                t.alert,
-            ));
+            out.push(super::form::failed(&format!("cannot read the log: {e}"), t));
         }
         let Some(log) = &self.log else {
             return out;

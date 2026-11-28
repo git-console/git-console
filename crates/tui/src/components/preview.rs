@@ -1103,12 +1103,7 @@ impl Preview {
     ) -> Vec<Line<'static>> {
         let t = ctx.theme;
         let (cols, two) = (widths.fact, widths.two());
-        let failed = |what: &str, why: &str| {
-            padded(
-                &Line::styled(format!("{} {what}: {}", t.icons.bad, clean(why)), t.alert),
-                cols,
-            )
-        };
+        let failed = |what: &str, why: &str| super::form::pane_failed(what, why, cols, t);
         match (key, read) {
             (Key::Commit { .. }, _) => {
                 let mut lines = self.commit_part(key, read, ctx, cols);
@@ -1117,8 +1112,8 @@ impl Preview {
                 }
                 lines
             }
-            (_, Some(Read::Failed(why))) => failed("cannot read the cache", why),
-            (_, Some(Read::HostFailed(why))) => failed("cannot read the PR from GitHub", why),
+            (_, Some(Read::Failed(why))) => failed("the cache", why),
+            (_, Some(Read::HostFailed(why))) => failed("the PR from GitHub", why),
             // Not read yet, or not in the cache: the host read follows
             // after the dwell.
             _ => vec![Line::styled(self.wait_label(key, "the PR", ctx), t.muted)],
@@ -1241,12 +1236,8 @@ impl Preview {
             self.wait.end();
             self.waiting.replace(Some(key.clone()));
         }
-        let label = self.wait.label(what, ctx.theme.icons.ellipsis, ctx.now_ms);
-        // Nothing is read now (#774); the banner has the key.
-        if ctx.blocked.is_some() && !label.is_empty() {
-            return " Not read yet".to_owned();
-        }
-        label
+        // Nothing is read now (#774): the banner has the key.
+        super::form::waiting_part(&self.wait, what, ctx)
     }
 
     /// A commit with no PR: its stored runs, worst first, as the runs
@@ -1281,13 +1272,7 @@ impl Preview {
                 r
             }
             Some(Read::Failed(why)) => {
-                out.extend(padded(
-                    &Line::styled(
-                        format!("{} cannot read the runs: {}", t.icons.bad, clean(why)),
-                        t.alert,
-                    ),
-                    cols,
-                ));
+                out.extend(super::form::pane_failed("the runs", why, cols, t));
                 return out;
             }
             _ => {
@@ -1527,22 +1512,11 @@ impl Preview {
                 )]);
             }
             Some(Read::Missing) => {
-                return none(padded(
-                    &Line::styled(
-                        "Not in this account's cache. Use :sync to sync the current section.",
-                        t.warn,
-                    ),
-                    cols,
-                ));
+                let sync = (":sync", "syncs the current section");
+                return none(super::form::pane_missing(sync, cols, t));
             }
             Some(Read::Failed(why) | Read::HostFailed(why)) => {
-                return none(padded(
-                    &Line::styled(
-                        format!("{} cannot read the cache: {}", t.icons.bad, clean(why)),
-                        t.alert,
-                    ),
-                    cols,
-                ));
+                return none(super::form::pane_failed("the cache", why, cols, t));
             }
             Some(Read::Stored(v)) => v,
             Some(Read::Runs(_)) => return none(Vec::new()),
