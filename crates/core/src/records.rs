@@ -898,6 +898,10 @@ pub struct PrStatus {
     /// the base branch or the head is gone). `null`: no read failed, or
     /// `drift` is known (its own `error` then says a later read failed).
     pub drift_error: Option<String>,
+    /// What the host says was checked on `head` (#672), as the PR view's
+    /// Checked block: no score; every fact ngt did not read is
+    /// `"unknown"`, with why.
+    pub checked_on_head: CheckedOnHead,
     pub trust: Trust,
 }
 
@@ -4923,4 +4927,171 @@ mod tests {
         assert_eq!(err.code(), crate::ErrorCode::Usage);
         assert!(err.to_string().contains("activity, landed"), "{err}");
     }
+}
+
+/// What the host says was checked on a PR's head (#672). Each part is
+/// `"unknown"` when ngt did not read it, and its `_unknown` field says
+/// why: `not_read`, `old_read` (read for another head), `cut` (GitHub
+/// listed only part), `rules_not_read`, `files_not_read`,
+/// `owners_not_read`, `owners_other_branch`, `owners_unreadable`,
+/// `owners_skipped`, `base_not_read`, `not_open`; else `null`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct CheckedOnHead {
+    pub reviews: OrUnknown<CheckedReviews>,
+    pub reviews_unknown: Option<&'static str>,
+    pub required_checks: OrUnknown<CheckedChecks>,
+    pub required_checks_unknown: Option<&'static str>,
+    pub tests: OrUnknown<CheckedTests>,
+    pub tests_unknown: Option<&'static str>,
+    pub owners: OrUnknown<CheckedOwners>,
+    pub owners_unknown: Option<&'static str>,
+    pub base: OrUnknown<CheckedBase>,
+    pub base_unknown: Option<&'static str>,
+}
+
+/// Each reviewer's latest review and the commit it was on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct CheckedReviews {
+    /// At most 5, in the PR view's order: `reviewers_total` counts all;
+    /// `pr show` lists every review.
+    pub reviewers: Vec<CheckedReviewer>,
+    pub reviewers_total: u64,
+    /// GitHub listed only part of the approvals and change requests.
+    pub cut: bool,
+    /// Approvals of the head by people (`User` accounts), by bots, and by
+    /// accounts of a type ngt does not know.
+    /// Only accounts with write access count as people or bots: GitHub's
+    /// opinions list (`writersOnly`) holds them.
+    pub head_approvals_by_people: u64,
+    pub head_approvals_by_bots: u64,
+    pub head_approvals_kind_unknown: u64,
+    /// Approvals of the head by accounts without write access: GitHub
+    /// does not count them.
+    pub head_approvals_without_write: u64,
+    /// Approvals of the head whose write access is not known (the
+    /// opinions not read whole).
+    pub head_approvals_write_unknown: u64,
+    /// Approvals whose commit is not known: they may be of the head.
+    pub approvals_commit_unknown: u64,
+}
+
+/// One reviewer's latest approval or change request, else latest review.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct CheckedReviewer {
+    /// Host text; `null`: GitHub gave no account.
+    pub login: Option<String>,
+    /// `user`, `bot`, or `unknown`, as GitHub types the account.
+    pub kind: &'static str,
+    /// GitHub's state in lower case: `approved`, `changes_requested`,
+    /// `commented`, `dismissed`.
+    pub state: String,
+    pub submitted_at_ms: Option<i64>,
+    /// `head` (the record's `head`); `older` (an older commit);
+    /// `no_commit` (GitHub names none); `unknown` (read before ngt
+    /// asked).
+    pub on: &'static str,
+    /// With `older`: the commit. Left out otherwise, never `null`: the
+    /// status must fit `agent-context`'s smallest budget.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub commit: Option<String>,
+    /// With `older`: commits of the PR after it. Left out when not known,
+    /// or when the commit is no longer in the PR.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "u64")]
+    pub commits_since: Option<u64>,
+    /// With `older`: `false` when the commit is no longer in the PR (a
+    /// force push or a base change took it out), `true` when it is. Left
+    /// out when not known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "bool")]
+    pub commit_in_pr: Option<bool>,
+    /// For an approval or a change request: whether the account can
+    /// write to the repo. Left out for another state, or when not known
+    /// (the opinions not read whole).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "bool")]
+    pub write_access: Option<bool>,
+}
+
+/// The base's required checks on the head.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct CheckedChecks {
+    /// How many checks must pass: the names `required_checks` gives, and
+    /// any check GitHub marks required.
+    pub required: u64,
+    /// Of them, those that never reported on the head: the first 10.
+    /// Host text.
+    pub never_reported: Vec<String>,
+    pub never_reported_total: u64,
+    /// Those whose newest run passed on a run again after an earlier run
+    /// of the same check failed on this head: the first 10.
+    pub passed_after_failing: Vec<CheckedRerun>,
+    pub passed_after_failing_total: u64,
+    /// Those whose workflow run ran again (`attempt` 2 or later) with no
+    /// earlier run of the check in the read: every job of a run shares
+    /// its attempt, so the check may have run once. Never "it failed
+    /// first". The first 10.
+    pub run_ran_again: Vec<CheckedRerun>,
+    pub run_ran_again_total: u64,
+    /// Required Actions runs whose attempt was not read (stored before
+    /// ngt read it). Another app's run has no attempt.
+    pub attempt_unknown: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct CheckedRerun {
+    pub name: String,
+    pub attempt: u32,
+}
+
+/// Test files among the PR's files, by the `tests` area's rule.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct CheckedTests {
+    pub test_files: u64,
+    pub files: u64,
+}
+
+/// The owners of the PR's files, by the base's stored CODEOWNERS.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct CheckedOwners {
+    /// `false`: the base has no CODEOWNERS file.
+    pub codeowners: bool,
+    /// The most files first: the first 5. `owners_total` counts all.
+    pub owners: Vec<CheckedOwner>,
+    pub owners_total: u64,
+    pub files_without_owner: u64,
+    /// CODEOWNERS lines GitHub reports errors on: left out, as GitHub
+    /// leaves them out.
+    pub error_lines: u64,
+    /// When the CODEOWNERS file was read.
+    pub read_at_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct CheckedOwner {
+    /// As CODEOWNERS writes it: host text.
+    pub owner: String,
+    pub files: u64,
+    /// Whether this person approved the head; `null`: a team or an email,
+    /// or approvals not known.
+    pub approved_head: Option<bool>,
+}
+
+/// What landed on the base since the merge base.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct CheckedBase {
+    /// Host text.
+    pub base: String,
+    pub commits_behind: u64,
+    /// `first_parent`: the base's own commits; `all`: GitHub's count,
+    /// merged branches' commits too (as `drift`).
+    pub commits_kind: &'static str,
+    pub read_at_ms: i64,
+    /// PRs that landed since and change the PR's files; `null`: its own
+    /// files not read.
+    pub prs_touching: Option<u64>,
+    /// Every PR that landed since was read: else `prs_touching` counts
+    /// only those read.
+    pub all_read: bool,
 }

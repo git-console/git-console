@@ -556,6 +556,30 @@ fn required(
     checks: &[CheckRecord],
     events: bool,
 ) -> (Vec<String>, Vec<String>, Vec<String>) {
+    let Required {
+        failing,
+        missing,
+        pending,
+        ..
+    } = required_checks(r, checks, events);
+    (failing, missing, pending)
+}
+
+/// The required checks of a head, by the rule of `required` (#672):
+/// every name that must pass, and of them those that failed, never
+/// reported, or still run. Names are host text.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Required {
+    pub names: Vec<String>,
+    pub failing: Vec<String>,
+    pub missing: Vec<String>,
+    pub pending: Vec<String>,
+}
+
+/// `Required` of `checks` under the rules `r`. Only a complete rule set
+/// and a whole check list can say "never reported": the caller checks
+/// both.
+pub fn required_checks(r: &BaseRules, checks: &[CheckRecord], events: bool) -> Required {
     let (kept, _) = newest(checks, events);
     let (mut failing, mut missing, mut pending) = (Vec::new(), Vec::new(), Vec::new());
     let mut names: Vec<&str> = r.required_checks.iter().map(String::as_str).collect();
@@ -564,7 +588,7 @@ fn required(
             names.push(&c.name);
         }
     }
-    for name in names {
+    for &name in &names {
         let named = || kept.iter().copied().filter(|c| c.name == name);
         let outcomes: Vec<Outcome> = named().filter(|c| r.requires(c)).map(outcome).collect();
         // Only a complete rule set and check list can say "never
@@ -588,7 +612,12 @@ fn required(
             pending.push(name.to_owned());
         }
     }
-    (failing, missing, pending)
+    Required {
+        names: names.into_iter().map(str::to_owned).collect(),
+        failing,
+        missing,
+        pending,
+    }
 }
 
 /// The verdict and blockers of a stored PR. Merge facts, checks and

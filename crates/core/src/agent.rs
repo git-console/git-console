@@ -842,6 +842,7 @@ pub const UNTRUSTED_PR_STATUS: &[&str] = &[
     "journey",
     "standing",
     "drift",
+    "checked_on_head",
 ];
 
 /// The PR a target names in this cache; `None` when an `owner/repo#n` is
@@ -1788,7 +1789,139 @@ pub fn pr_status_row(pr: &crate::cache::PrView, now_ms: i64, vis: &Visibility) -
             Some(crate::drift::Drift::NotRead { failed: Some(f) }) => Some(clean(&f.code)),
             _ => None,
         },
+        checked_on_head: checked_record(pr),
         trust: Trust::host_text(vis.of_id(s.id.repo_db_id)),
+    }
+}
+
+/// Reviewers a `checked_on_head` record lists at most: 10 pushed the
+/// status out of `agent-context` at its smallest budget (8 KiB). `pr
+/// show` lists every review.
+pub const CHECKED_REVIEWERS_LISTED: usize = 5;
+
+/// Owners a `checked_on_head` record lists at most, for the same budget.
+pub const CHECKED_OWNERS_LISTED: usize = 5;
+
+/// Check names each list of `checked_on_head` holds at most.
+pub const CHECKED_NAMES_LISTED: usize = 10;
+
+/// What was checked on the head (#672): as the read filled it, else
+/// from the view alone (no stored commits or CODEOWNERS).
+fn checked_record(pr: &crate::cache::PrView) -> r::CheckedOnHead {
+    use crate::checked::{Fact, On, Since};
+    let c = pr
+        .checked
+        .clone()
+        .unwrap_or_else(|| crate::checked::of(pr, None, None));
+    fn part<T, U>(f: &Fact<T>, to: impl Fn(&T) -> U) -> (OrUnknown<U>, Option<&'static str>) {
+        match f {
+            Fact::Known(t) => (OrUnknown::Known(to(t)), None),
+            Fact::NotKnown(why) => (OrUnknown::UNKNOWN, Some(why.as_str())),
+        }
+    }
+    let (reviews, reviews_unknown) = part(&c.reviews, |r| r::CheckedReviews {
+        reviewers_total: r.rows.len() as u64,
+        reviewers: (r.rows.iter().take(CHECKED_REVIEWERS_LISTED))
+            .map(|x| {
+                let (on, commit, since, in_pr) = match &x.on {
+                    // `head` names the commit: not twice.
+                    On::Head => ("head", None, None, None),
+                    On::Older { commit, since } => {
+                        let (n, in_pr) = match since {
+                            Since::Commits(n) => (Some(*n), Some(true)),
+                            Since::Gone => (None, Some(false)),
+                            Since::NotKnown => (None, None),
+                        };
+                        ("older", Some(commit.clone()), n, in_pr)
+                    }
+                    On::NoCommit => ("no_commit", None, None, None),
+                    On::NotKnown => ("unknown", None, None, None),
+                };
+                r::CheckedReviewer {
+                    login: x.login.as_deref().map(clean),
+                    kind: x.kind.as_str(),
+                    state: clean(&x.state).to_lowercase(),
+                    submitted_at_ms: x.at_ms,
+                    on,
+                    commit,
+                    commits_since: since,
+                    commit_in_pr: in_pr,
+                    write_access: x.writer,
+                }
+            })
+            .collect(),
+        cut: r.cut,
+        head_approvals_by_people: r.on_head.people,
+        head_approvals_by_bots: r.on_head.bots,
+        head_approvals_kind_unknown: r.on_head.kind_not_known,
+        head_approvals_without_write: r.on_head.without_write,
+        head_approvals_write_unknown: r.on_head.write_not_known,
+        approvals_commit_unknown: r.on_head.commit_not_known,
+    });
+    let names = |v: &[String]| {
+        (v.iter().take(CHECKED_NAMES_LISTED))
+            .map(|n| clean(n))
+            .collect::<Vec<_>>()
+    };
+    let reruns = |v: &[(String, u32)]| {
+        (v.iter().take(CHECKED_NAMES_LISTED))
+            .map(|(name, attempt)| r::CheckedRerun {
+                name: clean(name),
+                attempt: *attempt,
+            })
+            .collect::<Vec<_>>()
+    };
+    let (required_checks, required_checks_unknown) = part(&c.checks, |k| r::CheckedChecks {
+        required: k.required.len() as u64,
+        never_reported: names(&k.missing),
+        never_reported_total: k.missing.len() as u64,
+        passed_after_failing: reruns(&k.passed_after_failing),
+        passed_after_failing_total: k.passed_after_failing.len() as u64,
+        run_ran_again: reruns(&k.run_ran_again),
+        run_ran_again_total: k.run_ran_again.len() as u64,
+        attempt_unknown: k.attempt_not_known,
+    });
+    let (tests, tests_unknown) = part(&c.tests, |t| r::CheckedTests {
+        test_files: t.test_files,
+        files: t.files,
+    });
+    let (owners, owners_unknown) = part(&c.owners, |o| r::CheckedOwners {
+        codeowners: o.file,
+        owners_total: o.owners.len() as u64,
+        error_lines: o.error_lines,
+        read_at_ms: o.read_at_ms,
+        owners: (o.owners.iter().take(CHECKED_OWNERS_LISTED))
+            .map(|x| r::CheckedOwner {
+                owner: clean(&x.name),
+                files: x.files,
+                approved_head: x.approved_head,
+            })
+            .collect(),
+        files_without_owner: o.without_owner,
+    });
+    let (base, base_unknown) = part(&c.base, |b| r::CheckedBase {
+        base: clean(&b.name),
+        commits_behind: b.behind,
+        commits_kind: if b.first_parent {
+            "first_parent"
+        } else {
+            "all"
+        },
+        read_at_ms: b.read_at_ms,
+        prs_touching: b.touching,
+        all_read: b.all_read,
+    });
+    r::CheckedOnHead {
+        reviews,
+        reviews_unknown,
+        required_checks,
+        required_checks_unknown,
+        tests,
+        tests_unknown,
+        owners,
+        owners_unknown,
+        base,
+        base_unknown,
     }
 }
 
@@ -5450,6 +5583,164 @@ mod golden {
     use crate::search::{CommitHit, Found, Part, Snippet};
     use ngt_proto::{Host, PrId, PrRef, PrState};
 
+    /// #672: a PR with 100 reviewers lists `CHECKED_REVIEWERS_LISTED` of
+    /// them in `checked_on_head`, counts all, and keeps the status in
+    /// `agent-context` at its smallest budget.
+    #[test]
+    fn many_reviewers_keep_the_status_in_agent_context() {
+        let vis = Visibility::default();
+        let mut detail = checks_detail(0, |_| ("COMPLETED", Some("SUCCESS")));
+        detail.reviews = (0..100)
+            .map(|i| crate::cache::ReviewRecord {
+                author_login: Some(format!("reviewer-with-a-long-name-{i}")),
+                author_kind: ngt_proto::AuthorKind::User,
+                state: "APPROVED".into(),
+                submitted_at_ms: Some(5),
+                body: None,
+                commit: Some(Some("b".repeat(40))),
+            })
+            .collect();
+        let view = PrView {
+            standing: None,
+            drift: None,
+            summary: summary(8, true),
+            body: String::new(),
+            code: Default::default(),
+            doc: std::sync::Arc::new(crate::markdown::Doc::parse("")),
+            node_id: "PR_8".into(),
+            detail: Some(detail),
+            since_review: None,
+            landing: None,
+            files: None,
+            overlap: None,
+            checked: None,
+        };
+        let rec = pr_status(&view, 10, &vis);
+        let r = &rec["checked_on_head"]["reviews"];
+        assert_eq!(
+            r["reviewers"].as_array().unwrap().len(),
+            CHECKED_REVIEWERS_LISTED
+        );
+        assert_eq!(r["reviewers_total"], 100);
+        let doc = crate::context::build(
+            &crate::context::Inputs {
+                account: "me@github.com",
+                pr: &view,
+                xray: &crate::xray::Stored::default(),
+                failures: None,
+                now_ms: 10,
+                vis: &vis,
+            },
+            &crate::context::Options {
+                format: crate::context::Format::Json,
+                max_bytes: crate::context::MIN_MAX_BYTES,
+                trusted_only: false,
+                include_hidden: false,
+                nonce: "n0".into(),
+            },
+        )
+        .unwrap();
+        let crate::context::Document::Records(records) = doc else {
+            panic!("records")
+        };
+        let left_out = &records.last().unwrap()["left_out"];
+        assert!(
+            !left_out.as_array().unwrap().iter().any(|s| s == "status"),
+            "{left_out}"
+        );
+    }
+
+    /// Review of #850: 40 CODEOWNERS teams and 30 required checks that
+    /// never reported list `CHECKED_OWNERS_LISTED` and
+    /// `CHECKED_NAMES_LISTED`, count all, and keep the status in
+    /// `agent-context` at its smallest budget.
+    #[test]
+    fn many_owners_and_checks_keep_the_status_in_agent_context() {
+        use crate::checked::{Checked, Checks, Fact, Owner, Owners};
+        let vis = Visibility::default();
+        let detail = checks_detail(0, |_| ("COMPLETED", Some("SUCCESS")));
+        let mut view = PrView {
+            standing: None,
+            drift: None,
+            summary: summary(8, true),
+            body: String::new(),
+            code: Default::default(),
+            doc: std::sync::Arc::new(crate::markdown::Doc::parse("")),
+            node_id: "PR_8".into(),
+            detail: Some(detail),
+            since_review: None,
+            landing: None,
+            files: None,
+            overlap: None,
+            checked: None,
+        };
+        let long = |what: &str, i: usize| format!("@acme-platform-organisation/{what}-team-{i:02}");
+        let mut checked = crate::checked::of(&view, None, None);
+        checked.checks = Fact::Known(Checks {
+            required: (0..30).map(|i| long("check", i)).collect(),
+            missing: (0..30).map(|i| long("check", i)).collect(),
+            passed_after_failing: vec![],
+            run_ran_again: (0..30).map(|i| (long("job", i), 2)).collect(),
+            attempt_not_known: 0,
+        });
+        checked.owners = Fact::Known(Owners {
+            file: true,
+            owners: (0..40)
+                .map(|i| Owner {
+                    name: long("owners", i),
+                    files: 3,
+                    approved_head: None,
+                })
+                .collect(),
+            without_owner: 0,
+            error_lines: 0,
+            read_at_ms: 4,
+        });
+        view.checked = Some(Checked { ..checked });
+        let rec = pr_status(&view, 10, &vis);
+        let c = &rec["checked_on_head"];
+        assert_eq!(
+            c["owners"]["owners"].as_array().unwrap().len(),
+            CHECKED_OWNERS_LISTED
+        );
+        assert_eq!(c["owners"]["owners_total"], 40);
+        let k = &c["required_checks"];
+        assert_eq!(
+            k["never_reported"].as_array().unwrap().len(),
+            CHECKED_NAMES_LISTED
+        );
+        assert_eq!(
+            (&k["never_reported_total"], &k["run_ran_again_total"]),
+            (&30.into(), &30.into())
+        );
+        let doc = crate::context::build(
+            &crate::context::Inputs {
+                account: "me@github.com",
+                pr: &view,
+                xray: &crate::xray::Stored::default(),
+                failures: None,
+                now_ms: 10,
+                vis: &vis,
+            },
+            &crate::context::Options {
+                format: crate::context::Format::Json,
+                max_bytes: crate::context::MIN_MAX_BYTES,
+                trusted_only: false,
+                include_hidden: false,
+                nonce: "n0".into(),
+            },
+        )
+        .unwrap();
+        let crate::context::Document::Records(records) = doc else {
+            panic!("records")
+        };
+        let left_out = &records.last().unwrap()["left_out"];
+        assert!(
+            !left_out.as_array().unwrap().iter().any(|s| s == "status"),
+            "{left_out}"
+        );
+    }
+
     /// NEX-410: a busy base lists at most `DRIFT_LISTED` PRs in each
     /// list, with the totals; the status section of `agent-context`
     /// stays in at its smallest budget.
@@ -5501,6 +5792,7 @@ mod golden {
             landing: None,
             files: None,
             overlap: None,
+            checked: None,
         };
         let vis = Visibility::default();
         let rec = pr_status(&view, 10, &vis);
@@ -5753,6 +6045,7 @@ mod golden {
                 landing: None,
                 files: None,
                 overlap: None,
+                checked: None,
             },
             stored: Default::default(),
             a: Picked {
@@ -5864,6 +6157,7 @@ mod golden {
             landing: None,
             files: None,
             overlap: None,
+            checked: None,
         };
         let both = |view: &PrView| {
             let show = pr_show_records("me@github.com", view, (10_000, false), 10, &vis);
@@ -5909,6 +6203,7 @@ mod golden {
             landing: None,
             files: None,
             overlap: None,
+            checked: None,
         };
         let head = view.summary.details.as_ref().unwrap().head_sha.clone();
         let auto = |view: &PrView| pr_status(view, 10, &vis)["auto_merge"].clone();
@@ -6142,6 +6437,7 @@ mod golden {
             landing: None,
             files: None,
             overlap: None,
+            checked: None,
         };
         assert_eq!(
             pr_status(&view, 10, &vis)["required_checks"],
@@ -7178,6 +7474,7 @@ mod golden {
             landing: None,
             files: None,
             overlap: None,
+            checked: None,
         };
         out.push(pr_status_meta("me@github.com", &view, 10, &vis));
         out.push(pr_status(&view, 10, &vis));
@@ -7318,6 +7615,7 @@ mod golden {
                 state: state.into(),
                 submitted_at_ms: Some(at),
                 body: None,
+                commit: None,
             };
             let item = |kind, at_ms| Item { kind, at_ms };
             let mut journey = merged.clone();

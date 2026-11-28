@@ -2297,6 +2297,7 @@ mod tests {
                 landing: None,
                 files: None,
                 overlap: None,
+                checked: None,
             }
             .into(),
         )

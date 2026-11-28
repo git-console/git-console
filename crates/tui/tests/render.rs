@@ -1271,6 +1271,7 @@ fn detail_80x24_with_body() {
         landing: None,
         files: None,
         overlap: None,
+        checked: None,
     })));
     insta::assert_snapshot!(h.screen(80, 24));
 }
@@ -1723,6 +1724,7 @@ fn with_detail(fetched_ago: i64) -> PrView {
                 state: "CHANGES_REQUESTED".into(),
                 submitted_at_ms: Some(NOW - HOUR),
                 body: None,
+                commit: None,
             }],
             requested_reviewers: vec!["org/platform".into()],
             requested_total: 1,
@@ -1772,6 +1774,7 @@ fn with_detail(fetched_ago: i64) -> PrView {
                         state: "COMMENTED".into(),
                         submitted_at_ms: Some(NOW - 5 * DAY + 9 * HOUR),
                         body: None,
+                        commit: None,
                     },
                     ReviewRecord {
                         author_login: Some("lena-s".into()),
@@ -1779,6 +1782,7 @@ fn with_detail(fetched_ago: i64) -> PrView {
                         state: "CHANGES_REQUESTED".into(),
                         submitted_at_ms: Some(NOW - HOUR),
                         body: None,
+                        commit: None,
                     },
                 ],
                 reviews_total: 2,
@@ -1789,6 +1793,7 @@ fn with_detail(fetched_ago: i64) -> PrView {
         }),
         files: None,
         overlap: None,
+        checked: None,
     }
 }
 
@@ -2126,6 +2131,7 @@ mod journey_line {
             state: state.into(),
             submitted_at_ms: Some(at),
             body: None,
+            commit: None,
         }
     }
 
@@ -3271,6 +3277,7 @@ mod since_you_looked {
             state: "APPROVED".into(),
             submitted_at_ms: Some(NOW - 20 * MIN),
             body: None,
+            commit: None,
         });
         let mut started = d.threads[0].clone();
         started.node_id = "T_3".into();
@@ -27298,6 +27305,7 @@ mod opinions {
             state: state.into(),
             submitted_at_ms: Some(NOW - ago),
             body: body.map(str::to_owned),
+            commit: None,
         }
     }
 
@@ -29590,6 +29598,7 @@ mod two_columns {
             state: state.into(),
             submitted_at_ms: Some(NOW - HOUR),
             body: None,
+            commit: None,
         };
         let mut bot = review("coderabbitai", "COMMENTED");
         bot.author_kind = ngt_proto::AuthorKind::Bot;
@@ -29613,6 +29622,7 @@ mod two_columns {
                 state: "APPROVED".into(),
                 submitted_at_ms: Some(NOW - HOUR),
                 body: None,
+                commit: None,
             })
             .collect();
         v
@@ -41727,6 +41737,7 @@ mod change_tints {
             state: "COMMENTED".into(),
             submitted_at_ms: Some(NOW - MIN),
             body: None,
+            commit: None,
         });
         v
     }
@@ -55207,5 +55218,188 @@ mod you {
         let rows = screen.lines().filter(|l| l.contains(" you ")).count();
         assert_eq!(rows, 1, "{screen}");
         assert!(screen.contains("1 of "), "{screen}");
+    }
+}
+
+/// #672 (doc 68, bet 3): the Checked block of the PR view, under the
+/// Path. The mockup's PR: an approval of an older commit, a bot's of the
+/// head, a change request whose commit a force push took out, a dismissed
+/// approval, a required check that never reported, one that passed on a
+/// run again, no test file, owners from CODEOWNERS, and the base.
+mod checked_block {
+    use super::*;
+    use ngt_core::checked::{HeadCommits, OwnersText, StoredOwners};
+    use ngt_core::merge::{BaseRules, MergeFacts};
+
+    fn oid(c: char) -> String {
+        c.to_string().repeat(40)
+    }
+
+    fn review(who: &str, kind: ngt_proto::AuthorKind, state: &str, commit: String) -> ReviewRecord {
+        ReviewRecord {
+            author_login: Some(who.into()),
+            author_kind: kind,
+            state: state.into(),
+            submitted_at_ms: Some(NOW - HOUR),
+            body: None,
+            commit: Some(Some(commit)),
+        }
+    }
+
+    pub(super) fn mockup() -> PrView {
+        use ngt_proto::AuthorKind::{Bot, User};
+        let mut v = for_the_head();
+        let head = "abc".to_owned();
+        v.summary.details.as_mut().unwrap().base_ref = Some("main".into());
+        let d = v.detail.as_mut().unwrap();
+        d.reviews = vec![
+            review("lena-s", User, "APPROVED", oid('b')),
+            review(
+                "copilot-pull-request-reviewer",
+                Bot,
+                "APPROVED",
+                head.clone(),
+            ),
+            review("akira", User, "CHANGES_REQUESTED", oid('9')),
+            review("mo", User, "DISMISSED", oid('a')),
+            // Not in the opinions (`writersOnly`): no write access.
+            review("drive-by", User, "APPROVED", head.clone()),
+        ];
+        d.opinions = Some(ngt_core::cache::Opinionated {
+            reviews: d.reviews[..3].to_vec(),
+            total: 3,
+        });
+        // "Re-run failed jobs": e2e failed and passed on attempt 2; build
+        // ran once, and its run says attempt 2 too.
+        d.checks = vec![
+            check("run:1", "build", "COMPLETED", Some("SUCCESS"), 3 * MIN),
+            check("run:5", "e2e", "COMPLETED", Some("FAILURE"), 3 * MIN),
+            check("run:6", "e2e", "COMPLETED", Some("SUCCESS"), MIN),
+        ];
+        for c in &mut d.checks {
+            c.attempt = Some(2);
+        }
+        d.checks_total = 3;
+        d.merge = Some(MergeFacts {
+            state: Some("BLOCKED".into()),
+            mergeable: Some("MERGEABLE".into()),
+            queue: None,
+            rules: Some(BaseRules {
+                required_checks: ["build", "docs-check", "e2e"].map(String::from).to_vec(),
+                checks: Vec::new(),
+                required_approvals: Some(1),
+                threads_must_resolve: false,
+                complete: true,
+            }),
+            below: None,
+            auto_merge: Default::default(),
+        });
+        v.files = Some(std::sync::Arc::new(ngt_core::files::FileList {
+            head_oid: head.clone(),
+            base_ref: "main".into(),
+            files: ["src/session.rs", "src/client.rs", "README.md"]
+                .map(|p| ngt_core::files::ChangedFile {
+                    path: p.into(),
+                    additions: 4,
+                    deletions: 1,
+                    change: None,
+                })
+                .to_vec(),
+            total: 3,
+            fetched_at_ms: NOW - MIN,
+        }));
+        let commits = HeadCommits {
+            head: head.clone(),
+            base: None,
+            oids: vec![oid('a'), oid('b'), oid('c'), oid('d'), head],
+            complete: true,
+        };
+        let owners = StoredOwners {
+            branch: Some("main".into()),
+            file: OwnersText::Text("* @acme/payments\nsrc/ @lena-s\n".into()),
+            errors: Some(vec![]),
+            fetched_at_ms: NOW - DAY,
+        };
+        v.with_checked(Some(&commits), Some(&owners))
+    }
+
+    /// The block's rows of a screen: its heading to the next blank row.
+    fn block_rows(screen: &str) -> String {
+        let lines = facts_column(screen);
+        let at = (lines.iter().position(|l| l.starts_with(" CHECKED ON ")))
+            .unwrap_or_else(|| panic!("no Checked block\n{screen}"));
+        lines[at..]
+            .iter()
+            .take_while(|l| !l.trim().is_empty())
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn checked_block_80x40() {
+        insta::assert_snapshot!(opened_with(mockup()).screen(80, 40));
+    }
+
+    #[test]
+    fn checked_block_120x40() {
+        insta::assert_snapshot!(opened_with(mockup()).screen(120, 40));
+    }
+
+    #[test]
+    fn checked_block_200x50() {
+        insta::assert_snapshot!(opened_with(mockup()).screen(200, 50));
+    }
+
+    #[test]
+    fn checked_block_ascii_80x40() {
+        let mut h = Harness::new(IconSet::Ascii).with(normal());
+        h.press(KeyCode::Enter);
+        h.app.update(&Update::Pr(Box::new(mockup())));
+        insta::assert_snapshot!(h.screen(80, 40));
+    }
+
+    /// The words the block says, at each width, with every fact.
+    #[test]
+    fn the_block_says_each_fact() {
+        let screen = opened_with(mockup()).screen(200, 60);
+        let rows = block_rows(&screen);
+        for want in [
+            "lena-s",
+            "bbbbbbb  3 commits since",
+            "copilot-pul⋯ b",
+            "approved       head",
+            "9999999  not in the PR now",
+            "dismissed",
+            "no person approved the head; 1 bot",
+            "2 of 3 required checks reported · never reported: docs-check",
+            "e2e failed, then passed on attempt 2",
+            "their run ran again: build (attempt 2)",
+            "drive-by",
+            "no write access",
+            "no person approved the head; 1 bot · 1 approval without write",
+            "no test file changed",
+            "@lena-s owns 2 files · did not approve the head",
+            "@acme/payments owns 1 file",
+        ] {
+            assert!(rows.contains(want), "{want}\n{rows}");
+        }
+    }
+
+    /// A push moves the head: the facts of the old one say not known
+    /// until the next read.
+    #[test]
+    fn a_new_head_makes_the_block_not_known() {
+        let mut h = opened_with(mockup());
+        let mut moved = mockup();
+        moved.summary.details.as_mut().unwrap().head_sha = Some("def".into());
+        h.app.update(&Update::Pr(Box::new(moved)));
+        let rows = block_rows(&h.screen(200, 60));
+        assert!(rows.contains(" CHECKED ON def"), "{rows}");
+        assert!(
+            rows.contains("not known (read for an older head)"),
+            "{rows}"
+        );
+        assert!(!rows.contains("lena-s"), "{rows}");
     }
 }

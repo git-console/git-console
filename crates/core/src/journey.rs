@@ -713,6 +713,7 @@ mod tests {
             state: state.into(),
             submitted_at_ms: Some(at),
             body: None,
+            commit: None,
         }
     }
 

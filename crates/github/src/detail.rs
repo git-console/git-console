@@ -300,6 +300,7 @@ fn journey_facts(
                             state: i.previous_review_state.clone().unwrap_or_default(),
                             submitted_at: r.submitted_at,
                             body: None,
+                            commit: None,
                         })
                     }),
                     previous: i.previous_review_state,
@@ -780,6 +781,11 @@ struct GqlReview {
     submitted_at: Option<String>,
     /// Asked only with the opinions (NEX-151).
     body: Option<String>,
+    /// The commit the review was on (#672): asked only in the latest
+    /// reviews and opinions. Missing: not asked; `null`: GitHub names
+    /// none.
+    #[serde(default, deserialize_with = "search::present")]
+    commit: Option<Option<MergeCommit>>,
 }
 
 fn review(r: GqlReview) -> ReviewRecord {
@@ -789,6 +795,7 @@ fn review(r: GqlReview) -> ReviewRecord {
         state: r.state,
         submitted_at_ms: r.submitted_at.as_deref().and_then(parse_ms),
         body: r.body,
+        commit: r.commit.map(|c| c.map(|c| c.oid)),
     }
 }
 
@@ -2627,6 +2634,33 @@ mod opinion_tests {
             (said.author_login.as_deref(), said.author_kind),
             (Some("coderabbitai"), AuthorKind::Bot)
         );
+    }
+
+    /// #672: each latest review keeps the commit it was on, through the
+    /// cache. kyverno/kyverno#18298 (public; commits read 2026-11-27):
+    /// Copilot approved the head. `null`: GitHub names no commit. An
+    /// answer that did not ask (hol-guard#3537, read before #672): not
+    /// known, never "no commit".
+    #[tokio::test]
+    async fn a_review_keeps_the_commit_it_was_on() {
+        let head = "0d31dd692f15f7642cfe2caae8e841d788210451";
+        let repo = ("kyverno/kyverno", 18298);
+        let commits = |v: &PrView| {
+            let d = v.detail.as_ref().unwrap();
+            let of = |r: &[ReviewRecord]| r.iter().map(|r| r.commit.clone()).collect::<Vec<_>>();
+            (of(&d.reviews), of(&d.opinions.as_ref().unwrap().reviews))
+        };
+        let read = stored_from("review-commit", KYVERNO_18298, repo, &[&as_sent]).await;
+        let on_head = vec![Some(Some(head.to_owned()))];
+        assert_eq!(commits(&read), (on_head.clone(), on_head));
+        let none = |pr: &mut serde_json::Value| {
+            pr["latestReviews"]["nodes"][0]["commit"] = serde_json::Value::Null;
+        };
+        let read = stored_from("review-no-commit", KYVERNO_18298, repo, &[&none]).await;
+        assert_eq!(commits(&read).0, [Some(None)]);
+        let before = stored("review-commit-not-asked", &[&as_sent]).await;
+        let d = before.detail.as_ref().unwrap();
+        assert!(d.reviews.iter().all(|r| r.commit.is_none()), "{d:?}");
     }
 
     /// NEX-237: an approval by a bot alone is not "approved" in `:next`:

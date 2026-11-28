@@ -35,6 +35,46 @@ expression: v
       "changes_requested_by_bots": 0,
       "changes_requested_by_people": 0,
       "checked_at_ms": "[time]",
+      "checked_on_head": {
+        "base": "unknown",
+        "base_unknown": "base_not_read",
+        "owners": "unknown",
+        "owners_unknown": "files_not_read",
+        "required_checks": {
+          "attempt_unknown": 13,
+          "never_reported": [],
+          "never_reported_total": 0,
+          "passed_after_failing": [],
+          "passed_after_failing_total": 0,
+          "required": 14,
+          "run_ran_again": [],
+          "run_ran_again_total": 0
+        },
+        "required_checks_unknown": null,
+        "reviews": {
+          "approvals_commit_unknown": 0,
+          "cut": false,
+          "head_approvals_by_bots": 1,
+          "head_approvals_by_people": 0,
+          "head_approvals_kind_unknown": 0,
+          "head_approvals_without_write": 0,
+          "head_approvals_write_unknown": 0,
+          "reviewers": [
+            {
+              "kind": "bot",
+              "login": "copilot-pull-request-reviewer",
+              "on": "head",
+              "state": "approved",
+              "submitted_at_ms": 1793023230000,
+              "write_access": true
+            }
+          ],
+          "reviewers_total": 1
+        },
+        "reviews_unknown": null,
+        "tests": "unknown",
+        "tests_unknown": "files_not_read"
+      },
       "ci": "failure",
       "ci_at_ms": "[time]",
       "ci_unknown": null,
@@ -185,7 +225,8 @@ expression: v
       "areas",
       "journey",
       "standing",
-      "drift"
+      "drift",
+      "checked_on_head"
     ]
   }
 }

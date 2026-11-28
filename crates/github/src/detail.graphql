@@ -93,15 +93,17 @@ fragment Detail on PullRequest {
       }
     }
   }
+  # The commit each review was on (#672): the PR view says who checked
+  # which version. One field more, no extra point.
   latestReviews(first: 100) {
     totalCount
-    nodes { author { login __typename } state submittedAt }
+    nodes { author { login __typename } state submittedAt commit { oid } }
   }
   # Each writer's latest approval or change request (NEX-151). In
   # `latestReviews` a later comment replaces an approval.
   latestOpinionatedReviews(first: 100, writersOnly: true) {
     totalCount
-    nodes { author { login __typename } state submittedAt body }
+    nodes { author { login __typename } state submittedAt body commit { oid } }
   }
   reviewRequests(first: 100) {
     totalCount

@@ -588,6 +588,410 @@
           ],
           "type": "object"
         },
+        "CheckedBase": {
+          "description": "What landed on the base since the merge base.",
+          "properties": {
+            "all_read": {
+              "description": "Every PR that landed since was read: else `prs_touching` counts\nonly those read.",
+              "type": "boolean"
+            },
+            "base": {
+              "description": "Host text.",
+              "type": "string"
+            },
+            "commits_behind": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "commits_kind": {
+              "description": "`first_parent`: the base's own commits; `all`: GitHub's count,\nmerged branches' commits too (as `drift`).",
+              "type": "string"
+            },
+            "prs_touching": {
+              "description": "PRs that landed since and change the PR's files; `null`: its own\nfiles not read.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "read_at_ms": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "base",
+            "commits_behind",
+            "commits_kind",
+            "read_at_ms",
+            "prs_touching",
+            "all_read"
+          ],
+          "type": "object"
+        },
+        "CheckedChecks": {
+          "description": "The base's required checks on the head.",
+          "properties": {
+            "attempt_unknown": {
+              "description": "Required Actions runs whose attempt was not read (stored before\nngt read it). Another app's run has no attempt.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "never_reported": {
+              "description": "Of them, those that never reported on the head: the first 10.\nHost text.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "never_reported_total": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "passed_after_failing": {
+              "description": "Those whose newest run passed on a run again after an earlier run\nof the same check failed on this head: the first 10.",
+              "items": {
+                "$ref": "#/$defs/CheckedRerun"
+              },
+              "type": "array"
+            },
+            "passed_after_failing_total": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "required": {
+              "description": "How many checks must pass: the names `required_checks` gives, and\nany check GitHub marks required.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "run_ran_again": {
+              "description": "Those whose workflow run ran again (`attempt` 2 or later) with no\nearlier run of the check in the read: every job of a run shares\nits attempt, so the check may have run once. Never \"it failed\nfirst\". The first 10.",
+              "items": {
+                "$ref": "#/$defs/CheckedRerun"
+              },
+              "type": "array"
+            },
+            "run_ran_again_total": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "required",
+            "never_reported",
+            "never_reported_total",
+            "passed_after_failing",
+            "passed_after_failing_total",
+            "run_ran_again",
+            "run_ran_again_total",
+            "attempt_unknown"
+          ],
+          "type": "object"
+        },
+        "CheckedOnHead": {
+          "description": "What the host says was checked on a PR's head (#672). Each part is\n`\"unknown\"` when ngt did not read it, and its `_unknown` field says\nwhy: `not_read`, `old_read` (read for another head), `cut` (GitHub\nlisted only part), `rules_not_read`, `files_not_read`,\n`owners_not_read`, `owners_other_branch`, `owners_unreadable`,\n`owners_skipped`, `base_not_read`, `not_open`; else `null`.",
+          "properties": {
+            "base": {
+              "$ref": "#/$defs/OrUnknown21"
+            },
+            "base_unknown": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "owners": {
+              "$ref": "#/$defs/OrUnknown20"
+            },
+            "owners_unknown": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "required_checks": {
+              "$ref": "#/$defs/OrUnknown18"
+            },
+            "required_checks_unknown": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reviews": {
+              "$ref": "#/$defs/OrUnknown17"
+            },
+            "reviews_unknown": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "tests": {
+              "$ref": "#/$defs/OrUnknown19"
+            },
+            "tests_unknown": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "reviews",
+            "reviews_unknown",
+            "required_checks",
+            "required_checks_unknown",
+            "tests",
+            "tests_unknown",
+            "owners",
+            "owners_unknown",
+            "base",
+            "base_unknown"
+          ],
+          "type": "object"
+        },
+        "CheckedOwner": {
+          "properties": {
+            "approved_head": {
+              "description": "Whether this person approved the head; `null`: a team or an email,\nor approvals not known.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "files": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "owner": {
+              "description": "As CODEOWNERS writes it: host text.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "owner",
+            "files",
+            "approved_head"
+          ],
+          "type": "object"
+        },
+        "CheckedOwners": {
+          "description": "The owners of the PR's files, by the base's stored CODEOWNERS.",
+          "properties": {
+            "codeowners": {
+              "description": "`false`: the base has no CODEOWNERS file.",
+              "type": "boolean"
+            },
+            "error_lines": {
+              "description": "CODEOWNERS lines GitHub reports errors on: left out, as GitHub\nleaves them out.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "files_without_owner": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "owners": {
+              "description": "The most files first: the first 5. `owners_total` counts all.",
+              "items": {
+                "$ref": "#/$defs/CheckedOwner"
+              },
+              "type": "array"
+            },
+            "owners_total": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "read_at_ms": {
+              "description": "When the CODEOWNERS file was read.",
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "codeowners",
+            "owners",
+            "owners_total",
+            "files_without_owner",
+            "error_lines",
+            "read_at_ms"
+          ],
+          "type": "object"
+        },
+        "CheckedRerun": {
+          "properties": {
+            "attempt": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "attempt"
+          ],
+          "type": "object"
+        },
+        "CheckedReviewer": {
+          "description": "One reviewer's latest approval or change request, else latest review.",
+          "properties": {
+            "commit": {
+              "description": "With `older`: the commit. Left out otherwise, never `null`: the\nstatus must fit `agent-context`'s smallest budget.",
+              "type": "string"
+            },
+            "commit_in_pr": {
+              "description": "With `older`: `false` when the commit is no longer in the PR (a\nforce push or a base change took it out), `true` when it is. Left\nout when not known.",
+              "type": "boolean"
+            },
+            "commits_since": {
+              "description": "With `older`: commits of the PR after it. Left out when not known,\nor when the commit is no longer in the PR.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "description": "`user`, `bot`, or `unknown`, as GitHub types the account.",
+              "type": "string"
+            },
+            "login": {
+              "description": "Host text; `null`: GitHub gave no account.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "on": {
+              "description": "`head` (the record's `head`); `older` (an older commit);\n`no_commit` (GitHub names none); `unknown` (read before ngt\nasked).",
+              "type": "string"
+            },
+            "state": {
+              "description": "GitHub's state in lower case: `approved`, `changes_requested`,\n`commented`, `dismissed`.",
+              "type": "string"
+            },
+            "submitted_at_ms": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "write_access": {
+              "description": "For an approval or a change request: whether the account can\nwrite to the repo. Left out for another state, or when not known\n(the opinions not read whole).",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "login",
+            "kind",
+            "state",
+            "submitted_at_ms",
+            "on"
+          ],
+          "type": "object"
+        },
+        "CheckedReviews": {
+          "description": "Each reviewer's latest review and the commit it was on.",
+          "properties": {
+            "approvals_commit_unknown": {
+              "description": "Approvals whose commit is not known: they may be of the head.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "cut": {
+              "description": "GitHub listed only part of the approvals and change requests.",
+              "type": "boolean"
+            },
+            "head_approvals_by_bots": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "head_approvals_by_people": {
+              "description": "Approvals of the head by people (`User` accounts), by bots, and by\naccounts of a type ngt does not know.\nOnly accounts with write access count as people or bots: GitHub's\nopinions list (`writersOnly`) holds them.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "head_approvals_kind_unknown": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "head_approvals_without_write": {
+              "description": "Approvals of the head by accounts without write access: GitHub\ndoes not count them.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "head_approvals_write_unknown": {
+              "description": "Approvals of the head whose write access is not known (the\nopinions not read whole).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "reviewers": {
+              "description": "At most 5, in the PR view's order: `reviewers_total` counts all;\n`pr show` lists every review.",
+              "items": {
+                "$ref": "#/$defs/CheckedReviewer"
+              },
+              "type": "array"
+            },
+            "reviewers_total": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "reviewers",
+            "reviewers_total",
+            "cut",
+            "head_approvals_by_people",
+            "head_approvals_by_bots",
+            "head_approvals_kind_unknown",
+            "head_approvals_without_write",
+            "head_approvals_write_unknown",
+            "approvals_commit_unknown"
+          ],
+          "type": "object"
+        },
+        "CheckedTests": {
+          "description": "Test files among the PR's files, by the `tests` area's rule.",
+          "properties": {
+            "files": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "test_files": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "test_files",
+            "files"
+          ],
+          "type": "object"
+        },
         "CiStage": {
           "description": "One stage of the journey.",
           "properties": {
@@ -1925,12 +2329,67 @@
           ],
           "description": "A value, or `\"unknown\"`."
         },
+        "OrUnknown17": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckedReviews"
+            },
+            {
+              "$ref": "#/$defs/UnknownWord"
+            }
+          ],
+          "description": "A value, or `\"unknown\"`."
+        },
+        "OrUnknown18": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckedChecks"
+            },
+            {
+              "$ref": "#/$defs/UnknownWord"
+            }
+          ],
+          "description": "A value, or `\"unknown\"`."
+        },
+        "OrUnknown19": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckedTests"
+            },
+            {
+              "$ref": "#/$defs/UnknownWord"
+            }
+          ],
+          "description": "A value, or `\"unknown\"`."
+        },
         "OrUnknown2": {
           "anyOf": [
             {
               "format": "uint",
               "minimum": 0,
               "type": "integer"
+            },
+            {
+              "$ref": "#/$defs/UnknownWord"
+            }
+          ],
+          "description": "A value, or `\"unknown\"`."
+        },
+        "OrUnknown20": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckedOwners"
+            },
+            {
+              "$ref": "#/$defs/UnknownWord"
+            }
+          ],
+          "description": "A value, or `\"unknown\"`."
+        },
+        "OrUnknown21": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckedBase"
             },
             {
               "$ref": "#/$defs/UnknownWord"
@@ -2157,6 +2616,10 @@
                 "null"
               ]
             },
+            "checked_on_head": {
+              "$ref": "#/$defs/CheckedOnHead",
+              "description": "What the host says was checked on `head` (#672), as the PR view's\nChecked block: no score; every fact ngt did not read is\n`\"unknown\"`, with why."
+            },
             "ci": {
               "$ref": "#/$defs/OrUnknown"
             },
@@ -2290,6 +2753,7 @@
             "standing",
             "drift",
             "drift_error",
+            "checked_on_head",
             "trust"
           ],
           "type": "object"
@@ -12059,6 +12523,410 @@
           ],
           "description": "One blocker: its code, and the checks, count or approvals that go\nwith it."
         },
+        "CheckedBase": {
+          "description": "What landed on the base since the merge base.",
+          "properties": {
+            "all_read": {
+              "description": "Every PR that landed since was read: else `prs_touching` counts\nonly those read.",
+              "type": "boolean"
+            },
+            "base": {
+              "description": "Host text.",
+              "type": "string"
+            },
+            "commits_behind": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "commits_kind": {
+              "description": "`first_parent`: the base's own commits; `all`: GitHub's count,\nmerged branches' commits too (as `drift`).",
+              "type": "string"
+            },
+            "prs_touching": {
+              "description": "PRs that landed since and change the PR's files; `null`: its own\nfiles not read.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "read_at_ms": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "base",
+            "commits_behind",
+            "commits_kind",
+            "read_at_ms",
+            "prs_touching",
+            "all_read"
+          ],
+          "type": "object"
+        },
+        "CheckedChecks": {
+          "description": "The base's required checks on the head.",
+          "properties": {
+            "attempt_unknown": {
+              "description": "Required Actions runs whose attempt was not read (stored before\nngt read it). Another app's run has no attempt.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "never_reported": {
+              "description": "Of them, those that never reported on the head: the first 10.\nHost text.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "never_reported_total": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "passed_after_failing": {
+              "description": "Those whose newest run passed on a run again after an earlier run\nof the same check failed on this head: the first 10.",
+              "items": {
+                "$ref": "#/$defs/CheckedRerun"
+              },
+              "type": "array"
+            },
+            "passed_after_failing_total": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "required": {
+              "description": "How many checks must pass: the names `required_checks` gives, and\nany check GitHub marks required.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "run_ran_again": {
+              "description": "Those whose workflow run ran again (`attempt` 2 or later) with no\nearlier run of the check in the read: every job of a run shares\nits attempt, so the check may have run once. Never \"it failed\nfirst\". The first 10.",
+              "items": {
+                "$ref": "#/$defs/CheckedRerun"
+              },
+              "type": "array"
+            },
+            "run_ran_again_total": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "required",
+            "never_reported",
+            "never_reported_total",
+            "passed_after_failing",
+            "passed_after_failing_total",
+            "run_ran_again",
+            "run_ran_again_total",
+            "attempt_unknown"
+          ],
+          "type": "object"
+        },
+        "CheckedOnHead": {
+          "description": "What the host says was checked on a PR's head (#672). Each part is\n`\"unknown\"` when ngt did not read it, and its `_unknown` field says\nwhy: `not_read`, `old_read` (read for another head), `cut` (GitHub\nlisted only part), `rules_not_read`, `files_not_read`,\n`owners_not_read`, `owners_other_branch`, `owners_unreadable`,\n`owners_skipped`, `base_not_read`, `not_open`; else `null`.",
+          "properties": {
+            "base": {
+              "$ref": "#/$defs/OrUnknown19"
+            },
+            "base_unknown": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "owners": {
+              "$ref": "#/$defs/OrUnknown18"
+            },
+            "owners_unknown": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "required_checks": {
+              "$ref": "#/$defs/OrUnknown16"
+            },
+            "required_checks_unknown": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reviews": {
+              "$ref": "#/$defs/OrUnknown15"
+            },
+            "reviews_unknown": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "tests": {
+              "$ref": "#/$defs/OrUnknown17"
+            },
+            "tests_unknown": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "reviews",
+            "reviews_unknown",
+            "required_checks",
+            "required_checks_unknown",
+            "tests",
+            "tests_unknown",
+            "owners",
+            "owners_unknown",
+            "base",
+            "base_unknown"
+          ],
+          "type": "object"
+        },
+        "CheckedOwner": {
+          "properties": {
+            "approved_head": {
+              "description": "Whether this person approved the head; `null`: a team or an email,\nor approvals not known.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "files": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "owner": {
+              "description": "As CODEOWNERS writes it: host text.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "owner",
+            "files",
+            "approved_head"
+          ],
+          "type": "object"
+        },
+        "CheckedOwners": {
+          "description": "The owners of the PR's files, by the base's stored CODEOWNERS.",
+          "properties": {
+            "codeowners": {
+              "description": "`false`: the base has no CODEOWNERS file.",
+              "type": "boolean"
+            },
+            "error_lines": {
+              "description": "CODEOWNERS lines GitHub reports errors on: left out, as GitHub\nleaves them out.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "files_without_owner": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "owners": {
+              "description": "The most files first: the first 5. `owners_total` counts all.",
+              "items": {
+                "$ref": "#/$defs/CheckedOwner"
+              },
+              "type": "array"
+            },
+            "owners_total": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "read_at_ms": {
+              "description": "When the CODEOWNERS file was read.",
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "codeowners",
+            "owners",
+            "owners_total",
+            "files_without_owner",
+            "error_lines",
+            "read_at_ms"
+          ],
+          "type": "object"
+        },
+        "CheckedRerun": {
+          "properties": {
+            "attempt": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "attempt"
+          ],
+          "type": "object"
+        },
+        "CheckedReviewer": {
+          "description": "One reviewer's latest approval or change request, else latest review.",
+          "properties": {
+            "commit": {
+              "description": "With `older`: the commit. Left out otherwise, never `null`: the\nstatus must fit `agent-context`'s smallest budget.",
+              "type": "string"
+            },
+            "commit_in_pr": {
+              "description": "With `older`: `false` when the commit is no longer in the PR (a\nforce push or a base change took it out), `true` when it is. Left\nout when not known.",
+              "type": "boolean"
+            },
+            "commits_since": {
+              "description": "With `older`: commits of the PR after it. Left out when not known,\nor when the commit is no longer in the PR.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "description": "`user`, `bot`, or `unknown`, as GitHub types the account.",
+              "type": "string"
+            },
+            "login": {
+              "description": "Host text; `null`: GitHub gave no account.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "on": {
+              "description": "`head` (the record's `head`); `older` (an older commit);\n`no_commit` (GitHub names none); `unknown` (read before ngt\nasked).",
+              "type": "string"
+            },
+            "state": {
+              "description": "GitHub's state in lower case: `approved`, `changes_requested`,\n`commented`, `dismissed`.",
+              "type": "string"
+            },
+            "submitted_at_ms": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "write_access": {
+              "description": "For an approval or a change request: whether the account can\nwrite to the repo. Left out for another state, or when not known\n(the opinions not read whole).",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "login",
+            "kind",
+            "state",
+            "submitted_at_ms",
+            "on"
+          ],
+          "type": "object"
+        },
+        "CheckedReviews": {
+          "description": "Each reviewer's latest review and the commit it was on.",
+          "properties": {
+            "approvals_commit_unknown": {
+              "description": "Approvals whose commit is not known: they may be of the head.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "cut": {
+              "description": "GitHub listed only part of the approvals and change requests.",
+              "type": "boolean"
+            },
+            "head_approvals_by_bots": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "head_approvals_by_people": {
+              "description": "Approvals of the head by people (`User` accounts), by bots, and by\naccounts of a type ngt does not know.\nOnly accounts with write access count as people or bots: GitHub's\nopinions list (`writersOnly`) holds them.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "head_approvals_kind_unknown": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "head_approvals_without_write": {
+              "description": "Approvals of the head by accounts without write access: GitHub\ndoes not count them.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "head_approvals_write_unknown": {
+              "description": "Approvals of the head whose write access is not known (the\nopinions not read whole).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "reviewers": {
+              "description": "At most 5, in the PR view's order: `reviewers_total` counts all;\n`pr show` lists every review.",
+              "items": {
+                "$ref": "#/$defs/CheckedReviewer"
+              },
+              "type": "array"
+            },
+            "reviewers_total": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "reviewers",
+            "reviewers_total",
+            "cut",
+            "head_approvals_by_people",
+            "head_approvals_by_bots",
+            "head_approvals_kind_unknown",
+            "head_approvals_without_write",
+            "head_approvals_write_unknown",
+            "approvals_commit_unknown"
+          ],
+          "type": "object"
+        },
+        "CheckedTests": {
+          "description": "Test files among the PR's files, by the `tests` area's rule.",
+          "properties": {
+            "files": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "test_files": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "test_files",
+            "files"
+          ],
+          "type": "object"
+        },
         "CiStage": {
           "description": "One stage of the journey.",
           "properties": {
@@ -12605,6 +13473,61 @@
           ],
           "description": "A value, or `\"unknown\"`."
         },
+        "OrUnknown15": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckedReviews"
+            },
+            {
+              "$ref": "#/$defs/UnknownWord"
+            }
+          ],
+          "description": "A value, or `\"unknown\"`."
+        },
+        "OrUnknown16": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckedChecks"
+            },
+            {
+              "$ref": "#/$defs/UnknownWord"
+            }
+          ],
+          "description": "A value, or `\"unknown\"`."
+        },
+        "OrUnknown17": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckedTests"
+            },
+            {
+              "$ref": "#/$defs/UnknownWord"
+            }
+          ],
+          "description": "A value, or `\"unknown\"`."
+        },
+        "OrUnknown18": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckedOwners"
+            },
+            {
+              "$ref": "#/$defs/UnknownWord"
+            }
+          ],
+          "description": "A value, or `\"unknown\"`."
+        },
+        "OrUnknown19": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckedBase"
+            },
+            {
+              "$ref": "#/$defs/UnknownWord"
+            }
+          ],
+          "description": "A value, or `\"unknown\"`."
+        },
         "OrUnknown2": {
           "anyOf": [
             {
@@ -12842,6 +13765,10 @@
                 "null"
               ]
             },
+            "checked_on_head": {
+              "$ref": "#/$defs/CheckedOnHead",
+              "description": "What the host says was checked on `head` (#672), as the PR view's\nChecked block: no score; every fact ngt did not read is\n`\"unknown\"`, with why."
+            },
             "ci": {
               "$ref": "#/$defs/OrUnknown"
             },
@@ -12975,6 +13902,7 @@
             "standing",
             "drift",
             "drift_error",
+            "checked_on_head",
             "trust"
           ],
           "type": "object"

@@ -1,0 +1,61 @@
+---
+source: crates/tui/src/components/checked.rs
+expression: "table(IconSet::Ascii)"
+---
+mockup:
+ CHECKED ON fffffff
+ Review  lena            approved       bbbbbbb  3 commits since
+         copilot-pul~ b  approved       head
+         akira           wants changes  9999999  not in the PR now
+         mo              dismissed      aaaaaaa  since not known
+         drive-by        approved       head · no write access
+         no person approved the head; 1 bot · 1 approval without write access
+ CI      2 of 3 required checks reported · never reported: docs-check
+         e2e failed, then passed on attempt 2
+         their run ran again: build (attempt 2)
+ Tests   no test file changed
+ Owners  @acme/payments owns 3 files (as of 3d ago)
+         @lena owns 2 files · did not approve the head
+         4 files without an owner · 1 CODEOWNERS line with errors left out, as GitHub does
+ Base    197 commits behind main (as of 2m ago) · 1 PR that landed since changed its files
+
+bot only:
+ CHECKED ON fffffff
+ Review  copilot-pul~ b  approved  head
+         no person approved the head; 1 bot
+ CI      2 of 3 required checks reported · never reported: docs-check
+         e2e failed, then passed on attempt 2
+         their run ran again: build (attempt 2)
+ Tests   no test file changed
+ Owners  @acme/payments owns 3 files (as of 3d ago)
+         @lena owns 2 files · did not approve the head
+         4 files without an owner · 1 CODEOWNERS line with errors left out, as GitHub does
+ Base    197 commits behind main (as of 2m ago) · 1 PR that landed since changed its files
+
+no approval:
+ CHECKED ON fffffff
+ Review  no review
+         no approval of the head
+ CI      no required checks
+ Tests   no test file changed
+ Owners  the base has no CODEOWNERS file (as of 3d ago)
+ Base    197 commits behind main (as of 2m ago) · 1 PR that landed since changed its files
+
+cut read:
+ CHECKED ON fffffff
+ Review  lena  approved  head
+         old   approved  ? commit not known
+         1 person approved the head · 1 approval whose commit is not known
+         GitHub listed only part of the reviews: more may exist
+ CI      required checks ? not known (GitHub listed only part)
+ Tests   ? not known (GitHub listed only part)
+ Owners  ? not known (CODEOWNERS not read: x-ray a path)
+ Base    ? not known (not read for this head)
+
+an older head:
+ CHECKED ON fffffff
+         ? not known (read for an older head)
+
+no head:
+ CHECKED ON fffffff
+         ? not known (not read yet)

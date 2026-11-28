@@ -27,6 +27,65 @@ expression: v
       "changes_requested_by_bots": 0,
       "changes_requested_by_people": 0,
       "checked_at_ms": "[time]",
+      "checked_on_head": {
+        "base": "unknown",
+        "base_unknown": "base_not_read",
+        "owners": "unknown",
+        "owners_unknown": "files_not_read",
+        "required_checks": "unknown",
+        "required_checks_unknown": "cut",
+        "reviews": {
+          "approvals_commit_unknown": 1,
+          "cut": false,
+          "head_approvals_by_bots": 0,
+          "head_approvals_by_people": 0,
+          "head_approvals_kind_unknown": 0,
+          "head_approvals_without_write": 0,
+          "head_approvals_write_unknown": 0,
+          "reviewers": [
+            {
+              "kind": "bot",
+              "login": "coderabbitai",
+              "on": "unknown",
+              "state": "commented",
+              "submitted_at_ms": 1791137624000
+            },
+            {
+              "kind": "bot",
+              "login": "greptile-apps",
+              "on": "unknown",
+              "state": "commented",
+              "submitted_at_ms": 1791134527000
+            },
+            {
+              "kind": "bot",
+              "login": "qodo-free-for-open-source-projects",
+              "on": "unknown",
+              "state": "commented",
+              "submitted_at_ms": 1791134417000
+            },
+            {
+              "kind": "bot",
+              "login": "kilo-code-bot",
+              "on": "unknown",
+              "state": "commented",
+              "submitted_at_ms": 1791137141000
+            },
+            {
+              "kind": "user",
+              "login": "kantorcodes",
+              "on": "unknown",
+              "state": "approved",
+              "submitted_at_ms": 1791137059000,
+              "write_access": true
+            }
+          ],
+          "reviewers_total": 5
+        },
+        "reviews_unknown": null,
+        "tests": "unknown",
+        "tests_unknown": "files_not_read"
+      },
       "ci": "pending",
       "ci_at_ms": "[time]",
       "ci_unknown": null,
@@ -167,7 +226,8 @@ expression: v
       "areas",
       "journey",
       "standing",
-      "drift"
+      "drift",
+      "checked_on_head"
     ]
   }
 }

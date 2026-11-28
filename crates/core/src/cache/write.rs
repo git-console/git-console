@@ -326,6 +326,10 @@ pub struct ReviewRecord {
     pub submitted_at_ms: Option<i64>,
     /// The review's text, verbatim (NEX-151). `None`: not asked.
     pub body: Option<String>,
+    /// The commit the review was on (#672). Outer `None`: not asked (a
+    /// read that does not ask, or one stored before ngt asked); inner
+    /// `None`: GitHub names none.
+    pub commit: Option<Option<String>>,
 }
 
 /// Each latest approval or change request of a reviewer with write
@@ -1938,6 +1942,15 @@ fn review_json(r: &ReviewRecord) -> serde_json::Value {
     });
     if let Some(body) = &r.body {
         v["body"] = body.as_str().into();
+    }
+    // Missing: not asked; `null`: GitHub names no commit (#672).
+    // A word that is no commit ID stays not known.
+    if let Some(commit) = r
+        .commit
+        .as_ref()
+        .filter(|c| c.as_deref().is_none_or(crate::xray::compare::is_oid))
+    {
+        v["commit"] = commit.as_deref().into();
     }
     v
 }

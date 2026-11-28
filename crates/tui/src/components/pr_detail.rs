@@ -481,6 +481,8 @@ pub struct PrDetailView {
     drift: Option<ngt_core::drift::Drift>,
     /// Where it stands (NEX-438), of the same read as the rest.
     standing: Option<ngt_core::standing::Standing>,
+    /// What was checked on its head (#672), of the same read as the rest.
+    checked: Option<ngt_core::checked::Checked>,
     /// `B`: the list of PRs since the merge base, when open.
     drift_list: Option<super::drift::List>,
     /// `i` with several issues on the Fixes line (NEX-423).
@@ -831,6 +833,7 @@ impl PrDetailView {
             overlap: None,
             drift: None,
             standing: None,
+            checked: None,
             drift_list: None,
             issue_picker: None,
             note: None,
@@ -1693,6 +1696,15 @@ impl PrDetailView {
         let journey = self.journey_lines(ctx, cols);
         let journey = journey.into_iter().flat_map(|l| hang(l, cols)).collect();
         lines.extend(self.tinted(&changes::Fact::Journey, journey, cols, ctx));
+        // #672: what was checked on the head, under where it stands.
+        let head = p.details.as_ref().and_then(|d| d.head_sha.as_deref());
+        lines.extend(super::checked::block(
+            self.checked.as_ref(),
+            head,
+            self.me.as_deref(),
+            now,
+            t,
+        ));
         // Each fact wraps under its text, not under its label.
         let lines: Vec<Line<'static>> = lines.into_iter().flat_map(|l| hang(l, cols)).collect();
         let rule = Line::styled(
@@ -3993,6 +4005,7 @@ impl Component for PrDetailView {
                 });
                 self.drift = view.drift.clone();
                 self.standing = view.standing.clone();
+                self.checked = view.checked.clone();
                 if self.drift_rows().is_empty() {
                     self.drift_list = None;
                 } else if let Some(mut list) = self.drift_list.take() {
@@ -4297,6 +4310,7 @@ mod tests {
             state: "APPROVED".into(),
             submitted_at_ms: Some(NOW - ago_ms),
             body: Some(vec![line; 7].join("\n")),
+            commit: None,
         }
     }
 
@@ -4361,6 +4375,7 @@ mod tests {
             landing: None,
             files: None,
             overlap: None,
+            checked: None,
         }
     }
 

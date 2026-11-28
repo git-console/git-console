@@ -434,6 +434,14 @@ Controls:
   too. Test
   `every_record_shape_is_golden` (escape and bidi characters in each).
   The detail read gains no request and no write.
+- What was checked on a PR's head (#672) adds host text to the PR view
+  and to the `pr status` record: reviewers' logins, required check
+  names, the owners a stored CODEOWNERS names, and the base branch. The
+  view and the record clean each; the record names `checked_on_head` in
+  `untrusted_fields`. A stored CODEOWNERS is parsed by the linear matcher
+  of `xray path`, never run. The detail read asks each latest review's
+  commit in the same query: no new request, no write. A stored commit
+  that is no commit ID is not stored.
 - Base drift (NEX-387) sends the PR's base branch name in a REST compare
   path, percent-encoded (`landed::encode`: only unreserved characters
   pass, so `/`, `?` and `#` cannot change the route; the client refuses

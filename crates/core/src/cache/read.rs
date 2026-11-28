@@ -301,6 +301,9 @@ pub struct PrView {
     /// never stands beside a newer state. `None`: not known, as no read
     /// gives it yet; the PR view then shows its Journey and Landed lines.
     pub standing: Option<crate::standing::Standing>,
+    /// What the host says was checked on the head (#672), from this same
+    /// read. `None`: not filled; the views then say not known.
+    pub checked: Option<crate::checked::Checked>,
 }
 
 /// A preview's stored facts. Full PR reads also load files, comparisons,
@@ -2490,10 +2493,114 @@ pub(super) fn get_pr(
     let tx = conn
         .unchecked_transaction()
         .map_err(|e| Error::cache("begin read", e))?;
-    // The cache fills its standing in the read of the PR (NEX-438).
-    let view = get_pr_in(&tx, host, id)?.map(|v| v.with_standing(now_ms));
+    // The cache fills its standing in the read of the PR (NEX-438), and
+    // what was checked on its head (#672).
+    let view = match get_pr_in(&tx, host, id)? {
+        None => None,
+        Some(v) => {
+            let (commits, owners) = checked_inputs(&tx, id)?;
+            Some(
+                v.with_standing(now_ms)
+                    .with_checked(commits.as_ref(), owners.as_ref()),
+            )
+        }
+    };
     tx.commit().map_err(|e| Error::cache("end read", e))?;
     Ok(view)
+}
+
+/// What the checked facts of a PR read besides its view (#672): its
+/// commits as the x-ray stored them, and its repo's CODEOWNERS as
+/// `xray path` stored it. `None`: not stored.
+fn checked_inputs(
+    conn: &Connection,
+    id: &PrId,
+) -> Result<(
+    Option<crate::checked::HeadCommits>,
+    Option<crate::checked::StoredOwners>,
+)> {
+    use crate::checked::{HeadCommits, OwnersText, StoredOwners};
+    let repo = to_i64(id.repo_db_id, "repo ID")?;
+    let number = to_i64(id.number, "PR number")?;
+    let list = conn
+        .prepare_cached(
+            "SELECT l.pr_pk, l.head_oid, l.listed, l.total, v.base_oid FROM pr_commit_lists l
+             JOIN pull_requests p ON p.pk = l.pr_pk
+             LEFT JOIN pr_version_reads v ON v.pr_pk = l.pr_pk
+             WHERE p.repo_db_id = ?1 AND p.number = ?2",
+        )
+        .and_then(|mut s| {
+            s.query_row(params![repo, number], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, i64>(3)?,
+                    r.get::<_, Option<String>>(4)?,
+                ))
+            })
+            .optional()
+        })
+        .map_err(|e| Error::cache("read a PR's commit list", e))?;
+    let commits = match list {
+        None => None,
+        Some((pk, head, listed, total, base)) => {
+            let oids = conn
+                .prepare_cached(
+                    "SELECT oid FROM pr_commit_list_commits WHERE pr_pk = ?1 ORDER BY position",
+                )
+                .and_then(|mut s| {
+                    s.query_map([pk], |r| r.get::<_, String>(0))?
+                        .collect::<rusqlite::Result<Vec<_>>>()
+                })
+                .map_err(|e| Error::cache("read a PR's commits", e))?;
+            let complete = listed >= total && oids.len() as i64 == listed;
+            Some(HeadCommits {
+                head,
+                base,
+                oids,
+                complete,
+            })
+        }
+    };
+    let owners = conn
+        .prepare_cached(
+            "SELECT branch, owners, owners_text, owner_errors, fetched_at_ms FROM path_facts
+             WHERE repo_db_id = ?1",
+        )
+        .and_then(|mut s| {
+            s.query_row([repo], |r| {
+                Ok((
+                    r.get::<_, Option<String>>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                    r.get::<_, i64>(4)?,
+                ))
+            })
+            .optional()
+        })
+        .map_err(|e| Error::cache("read a repo's CODEOWNERS", e))?;
+    let owners = match owners {
+        None => None,
+        Some((branch, kind, text, errors, fetched_at_ms)) => Some(StoredOwners {
+            branch,
+            errors: errors
+                .map(|e| {
+                    serde_json::from_str::<Vec<u32>>(&e)
+                        .map_err(|_| corrupt("CODEOWNERS error lines", &e))
+                })
+                .transpose()?,
+            fetched_at_ms,
+            file: match (kind.as_str(), text) {
+                ("none", _) => OwnersText::None,
+                ("text", Some(text)) => OwnersText::Text(text),
+                ("too_large" | "binary", _) => OwnersText::Unreadable,
+                _ => return Err(corrupt("CODEOWNERS state", &kind)),
+            },
+        }),
+    };
+    Ok((commits, owners))
 }
 
 /// One summary, without the body, full file lists or parsed comments.
@@ -2629,6 +2736,7 @@ fn get_pr_in(conn: &Connection, host: &Host, id: &PrId) -> Result<Option<PrView>
                 drift,
                 // `get_pr` fills it; `ci_board` keeps only the detail.
                 standing: None,
+                checked: None,
             }))
         }
     }
@@ -5370,6 +5478,17 @@ fn review_records(list: Vec<serde_json::Value>) -> Result<Vec<ReviewRecord>> {
                     .to_owned(),
                 submitted_at_ms: v["at"].as_i64(),
                 body: v["body"].as_str().map(str::to_owned),
+                // Missing: stored before ngt asked (#672).
+                commit: match v.get("commit") {
+                    None => None,
+                    Some(serde_json::Value::Null) => Some(None),
+                    Some(c) => Some(Some(
+                        c.as_str()
+                            .filter(|c| crate::xray::compare::is_oid(c))
+                            .ok_or_else(|| corrupt("review", "commit"))?
+                            .to_owned(),
+                    )),
+                },
             })
         })
         .collect()

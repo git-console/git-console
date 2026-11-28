@@ -614,6 +614,7 @@ mod tests {
             state: "COMMENTED".into(),
             submitted_at_ms: at,
             body: None,
+            commit: None,
         };
         let comment = |at| CommentRecord {
             db_id: 1,

@@ -948,6 +948,56 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   `ci` (how CI on main ended: `passed`, `failed`, `no_checks`,
   `not_known`) and `release`. Never a guess: what was not read is
   `unknown` or `null`.
+  `checked_on_head` (#672, doc 68 bet 3) is what the host says was
+  checked on `head`, as the PR view's Checked block says it.
+  `reviews`: each reviewer's latest approval or change request, else
+  latest review, as `reviewers: [{login, kind, state, submitted_at_ms,
+  on, commit, commits_since, commit_in_pr, write_access}]`, the first 5
+  in the PR view's order (`reviewers_total` counts all; `pr show` lists
+  every review), so the status stays in `agent-context` at its smallest
+  budget. `on` is `head`, `older`, `no_commit` (GitHub names none) or
+  `unknown` (a detail read before ngt asked). With `older` only:
+  `commit`, `commits_since` (the PR's commits after it, from the commits
+  the x-ray stored for this head and base) and `commit_in_pr` (`false`:
+  a force push or a base change took it out); each is left out when not
+  known, never `null`. `write_access` (left out for a comment, or when
+  the opinions were not read whole): GitHub's opinions list holds only
+  accounts that can write, and GitHub does not count an approval of
+  another one. `cut`: GitHub listed only part of the approvals and change
+  requests. `head_approvals_by_people`, `head_approvals_by_bots` and
+  `head_approvals_kind_unknown` count approvals of the head by accounts
+  with write access; `head_approvals_without_write` and
+  `head_approvals_write_unknown` the others; `approvals_commit_unknown`
+  approvals whose commit is not known. A limit: GitHub lists at most 100
+  latest reviews, and ngt does not keep their count, so a reviewer past
+  100 is not flagged.
+  `required_checks`: `required` (how many must pass: the names of the
+  record's `required_checks` and any check GitHub marks required),
+  `never_reported`, `passed_after_failing` (`[{name, attempt}]`: the
+  newest run passed on attempt 2 or later, and an earlier run of the
+  same check failed on this head), `run_ran_again` (`[{name, attempt}]`:
+  the check's workflow run ran again, but the read holds no earlier run
+  of the check: every job of a run shares its attempt, so the check may
+  have run once; never "it failed first"); each list holds the first 10,
+  with `never_reported_total`, `passed_after_failing_total`,
+  `run_ran_again_total`; `attempt_unknown` (required Actions runs whose
+  attempt was not read; another app's run has none).
+  `tests`: `test_files` of `files`, by the `tests` area's rule.
+  `owners` (from the CODEOWNERS that `xray path` stored for the base):
+  `codeowners` (`false`: no file), `owners: [{owner, files,
+  approved_head}]` (the first 5; `owners_total`; `approved_head` `null`
+  for a team or an email), `files_without_owner`, `error_lines` (lines
+  GitHub reports errors on: left out, as GitHub leaves them out) and
+  `read_at_ms`. `base` (from `drift`): `base`, `commits_behind`,
+  `commits_kind` (`first_parent` or `all`, as `drift`), `read_at_ms`,
+  `prs_touching`, `all_read`.
+  Each part is `"unknown"` when ngt did not read it, and its `_unknown`
+  field says why: `not_read`, `old_read` (read for another head), `cut`,
+  `rules_not_read`, `files_not_read`, `owners_not_read`,
+  `owners_other_branch`, `owners_unreadable`, `owners_skipped` (lines ngt
+  cannot read), `owners_errors_not_read`, `base_not_read`, `not_open`.
+  No score and no ranking of people. Host text: the logins, check names,
+  owners and base.
   `journey` (NEX-384) gives each stage of the PR in order: `opened`,
   `ready`, `first_review`, `approved`, `queued`, `merged`, `ci_on_base`,
   `release`. Each stage has `state` (`done`; `none`: it did not happen,

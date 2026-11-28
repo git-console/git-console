@@ -9,6 +9,7 @@ pub mod agent;
 pub mod alert;
 pub mod cache;
 pub mod changes;
+pub mod checked;
 pub mod checks;
 pub mod child;
 pub mod ci;

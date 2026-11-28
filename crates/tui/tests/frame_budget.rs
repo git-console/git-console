@@ -3755,6 +3755,7 @@ fn a_keystroke_in_a_long_pr_view_repaints_within_budget() {
             landing: None,
             files: None,
             overlap: None,
+            checked: None,
         },
     )));
     let keys = [
@@ -4053,6 +4054,7 @@ fn a_keystroke_in_a_full_ci_view_repaints_within_budget() {
         }),
         files: None,
         overlap: None,
+        checked: None,
     };
     let arrivals: Vec<Duration> = (0..20)
         .map(|_| {
@@ -4657,6 +4659,7 @@ fn job_log_budget(text: String, filter: Option<(&str, &str)>) {
             }),
             files: None,
             overlap: None,
+            checked: None,
         },
     )));
     app.handle_key(KeyEvent::from(KeyCode::Char('l')));
@@ -5510,6 +5513,7 @@ fn tree_app(with_versions: bool) -> (ngt_tui::app::App, queue::Sink, ngt_core::s
         landing: None,
         files: None,
         overlap: None,
+        checked: None,
     };
     let mut detail = ngt_core::cache::PrDetailView {
         pending_review: None,
@@ -5906,6 +5910,7 @@ fn the_preview_of_a_long_pr_repaints_within_budget() {
         landing: None,
         files: None,
         overlap: None,
+        checked: None,
     };
     let mut selected = 0;
     let times: Vec<Duration> = (0..300)
@@ -6006,6 +6011,7 @@ fn long_pr(summary: ngt_core::cache::PrSummary) -> ngt_core::cache::PrView {
         landing: None,
         files: None,
         overlap: None,
+        checked: None,
     }
 }
 

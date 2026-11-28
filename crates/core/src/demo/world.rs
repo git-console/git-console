@@ -779,6 +779,7 @@ fn review(now: Time, who: &str, state: &str, ago: i64) -> ReviewRecord {
         state: state.into(),
         submitted_at_ms: Some(now - ago),
         body: None,
+        commit: None,
     }
 }
 
@@ -1140,6 +1141,7 @@ pub fn pr_view(now: Time, number: u64) -> PrView {
         files,
         overlap,
         summary: summary(now, p),
+        checked: None,
     }
     // Where it stands, by the one rule of the real cache (NEX-438).
     .with_standing(now.ms())

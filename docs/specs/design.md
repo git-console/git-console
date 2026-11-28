@@ -43,6 +43,7 @@ contract where the two differ; the table says where.
 | `launch-ux.html` | 1 The preview at 120 to 149 columns (real frames at 120x35) | #642 | built: option B, the pane below the rows, also in the issues view. The pane keeps two facts the frames leave out: the failing checks by name, and how old the data is, in its last row. The Merge words are the PR view's, at the whole width when long. From 120 columns, not 100 |
 | `launch-ux.html` | 2 Column widths in lists (Landed at 120x35) | #643 | built: option B for every list. As in the frame, Landed's CI is the glyph alone and the author follows the title. A title has 40 cells before a column that only adds to the row shows |
 | `67-mockups/issues.html` | Issues: the `I` view, the Flow row, the issue view (v2), triage (v2), links in the PR view and Landed | NEX-420 | chosen 2026-11-16: own view, Flow row, all in phase 1; triage v2 (decide fast, send once) chosen; the issue view v2 proposed |
+| `68-mockups/bets.html` | Checked on this commit: the block in the PR view | #672 | built: the block under the Path, `CHECKED ON <head>`. Versions are short commit IDs, not `v4`: the PR view reads no version numbers (the x-ray does). No footer line. At most 10 reviewers (REVIEWS lists all). The `:next` column and the `/` terms come later |
 
 Real frames of built views, with the terminal's tones, come from the
 shots tool (`crates/tui/AGENTS.md`); compare them with these mockups
@@ -1411,6 +1412,23 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   view's columns. The path view's CI says the PR view's words, never GitHub's
   (`CI passing`, not `CI success`), also for merged PRs (landed's
   words: `CI failing`, not `CI fail`).
+- The PR view's Checked block (#672, doc 68 bet 3) follows the Path
+  in the facts: the faint head `CHECKED ON <head>`, then Review (one row
+  per reviewer: who, state, the commit (`head`, or a short ID in the
+  notable tone) and what came since, `no write access` for an account
+  GitHub does not count; then who approved the head, people apart from
+  bots and from accounts without write access), CI (required checks that
+  reported, those that never did; `e2e failed, then passed on attempt 2`
+  only when the read holds the failed run of that check, else `their run
+  ran again: build (attempt 2)`: every job of a run shares its attempt),
+  Tests, Owners (with the CODEOWNERS read's age, and the lines GitHub
+  reports errors on left out, as GitHub does) and Base (in the Base
+  line's words: `merged branches' commits too` for GitHub's count, and
+  the read's age). Facts only, no score. A fact ngt did not read says
+  `not known (why)`; facts read for an older head say only that. No
+  block before a read fills it, as the Path. A known limit: GitHub lists
+  at most 100 latest reviews, and ngt keeps no count of them, so a
+  reviewer past 100 is not flagged.
 - The PR view's layout (NEX-294, founder 2026-11-03: facts left, text
   right). Every fact label takes 9 cells (` Updated `, the longest), as
   in the preview, so each value starts in one column; a fact too long

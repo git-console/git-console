@@ -5,6 +5,7 @@
 //! work or wait for I/O.
 
 pub mod activity;
+mod checked;
 mod checks;
 pub mod ci;
 pub mod ci_board;

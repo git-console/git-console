@@ -6790,6 +6790,7 @@ mod tests {
                 }),
                 files: None,
                 overlap: None,
+                checked: None,
             })));
         }
         view

@@ -24348,14 +24348,17 @@ mod xray {
         .await;
         let shown = run.until(|u| tree(u).is_some()).await;
         assert_eq!(tree(&shown), Some((Some(oid('b')), false, 0)));
+        // A table the x-ray's read needs and the PR's read does not: the
+        // PR read takes the commit list and its base too, for what was
+        // checked (#672).
         let conn = rusqlite::Connection::open(cache.path()).unwrap();
-        conn.execute_batch("ALTER TABLE pr_commit_lists RENAME TO pr_commit_lists_gone")
+        conn.execute_batch("ALTER TABLE pr_base_change_reads RENAME TO pr_base_change_reads_gone")
             .unwrap();
         release.send(()).unwrap();
         let answer = run
             .until(|u| matches!(u, Update::XrayFailed { .. } | Update::DetailFailed { .. }))
             .await;
-        conn.execute_batch("ALTER TABLE pr_commit_lists_gone RENAME TO pr_commit_lists")
+        conn.execute_batch("ALTER TABLE pr_base_change_reads_gone RENAME TO pr_base_change_reads")
             .unwrap();
         assert!(
             matches!(answer, Update::XrayFailed { oid: None, ref message, .. } if message.contains("cache")),

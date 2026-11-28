@@ -3423,6 +3423,7 @@ fn detail(checks: Vec<CheckRecord>, threads: Vec<ThreadRecord>) -> PrDetailRecor
             state: "CHANGES_REQUESTED".into(),
             submitted_at_ms: Some(30),
             body: None,
+            commit: None,
         }],
         requested_reviewers: vec!["org/team".into()],
         requested_total: 1,
@@ -4751,6 +4752,7 @@ async fn opinionated_reviews_round_trip_with_their_text() {
         state: "APPROVED".into(),
         submitted_at_ms: Some(40),
         body: Some(body.into()),
+        commit: None,
     };
     d.opinions = Some(crate::cache::Opinionated {
         reviews: vec![
@@ -6072,6 +6074,7 @@ async fn step_45_keeps_who_wrote_each_row() {
             state: "APPROVED".into(),
             submitted_at_ms: Some(40),
             body: Some(String::new()),
+            commit: None,
         });
         d.opinions = Some(Opinionated {
             reviews: d.reviews.clone(),
@@ -8445,6 +8448,7 @@ async fn the_life_line_facts_round_trip() {
         state: "APPROVED".into(),
         submitted_at_ms: Some(40),
         body: None,
+        commit: None,
     };
     let item = |kind, at_ms| Item { kind, at_ms };
     let life = crate::life::Life {
@@ -12722,6 +12726,7 @@ mod next {
             state: state.into(),
             submitted_at_ms: Some(at),
             body: None,
+            commit: None,
         };
         let opinions = |reviews: Vec<ReviewRecord>| crate::cache::Opinionated {
             total: reviews.len() as u64,
@@ -24646,6 +24651,73 @@ mod xray {
             fetched_at_ms: at,
             versions: None,
         }
+    }
+
+    /// #672: the PR read fills what was checked on the head from the
+    /// stored commit list and CODEOWNERS: a review of an older commit says
+    /// how many commits came since; owners come from the base's file.
+    #[tokio::test]
+    async fn the_pr_read_fills_what_was_checked_on_the_head() {
+        use crate::checked::{Fact, On, Since};
+        use crate::xray::path::{Facts, OwnersFile, PathKind};
+        let dir = Dir::new("checked-inputs");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let mut d = detail(vec![], vec![]);
+        d.pr = on_base(1, 1, &oid('c'), "main", 10);
+        d.reviews[0].state = "APPROVED".into();
+        d.reviews[0].commit = Some(Some(oid('a')));
+        cache.record_pr_detail(200, d).await.unwrap();
+        let checked = |v: crate::cache::PrView| v.checked.expect("filled");
+        let first = checked(cache.get_pr(id(1, 1)).await.unwrap().unwrap());
+        let on = |c: &crate::checked::Checked| c.reviews.known().unwrap().rows[0].on.clone();
+        let older = |since| On::Older {
+            commit: oid('a'),
+            since,
+        };
+        assert_eq!(on(&first), older(Since::NotKnown));
+        assert_eq!(
+            first.owners,
+            Fact::NotKnown(crate::checked::Why::FilesNotRead)
+        );
+        cache
+            .record_pr_commits(id(1, 1), list(&['a', 'b', 'c'], 3, 5))
+            .await
+            .unwrap();
+        cache
+            .record_pr_files(vec![(
+                "PR_1_1".into(),
+                file_list(&oid('c'), "main", &["src/lib.rs"], 1, 200),
+            )])
+            .await
+            .unwrap();
+        let facts = Facts {
+            repo: write::RepoRecord {
+                db_id: 1,
+                node_id: "R_1".into(),
+                full_name: "org/repo1".into(),
+                is_private: false,
+            },
+            branch: Some("main".into()),
+            kind: PathKind::File,
+            owners: OwnersFile::Text {
+                place: ".github/CODEOWNERS".into(),
+                text: "src/ @lena\n".into(),
+            },
+            owner_errors: Some(vec![]),
+        };
+        assert!(
+            cache
+                .record_path_facts("src/lib.rs".into(), facts, 200)
+                .await
+                .unwrap()
+        );
+        let read = checked(cache.get_pr(id(1, 1)).await.unwrap().unwrap());
+        assert_eq!(on(&read), older(Since::Commits(2)));
+        let owners = read.owners.known().expect("owners known");
+        assert_eq!(
+            (owners.owners[0].name.as_str(), owners.owners[0].files),
+            ("@lena", 1)
+        );
     }
 
     /// NEX-352: `:xray path` completes from every stored file list of

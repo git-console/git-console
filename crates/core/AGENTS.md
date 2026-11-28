@@ -1354,6 +1354,29 @@ actionable.
   Health. A row they hide stops its repo's mark (`Feed::hid`, in the window):
   the CLI's `--since last` reads the same marks. Whether a saved mark is
   older than the last look is `Feed::held`: no window and no `--type`.
+- What was checked on a head (#672) is `checked::of`, a pure function;
+  `get_pr` fills `PrView::checked` in its read transaction, with the
+  x-ray's stored commit list and the repo's stored CODEOWNERS
+  (`checked_inputs`). `ci_board`'s `get_pr_in` does not. A review's
+  commit is `ReviewRecord::commit` (outer `None`: not asked, also every
+  review stored before #672; it is a key in the reviews JSON, so no
+  schema step). Only `latestReviews` and the opinions ask it. A
+  `ReviewRecord` literal needs `commit: None` (46 of them; a script that
+  adds a field must skip `-> ReviewRecord {` and `PendingReviewRecord`).
+  `get_pr` now reads `pr_commit_lists`, `pr_version_reads` and
+  `path_facts`: a test that breaks a table to fail only the x-ray's read
+  breaks `pr_base_change_reads`. Every job of a workflow run shares its
+  `attempt` (review of #850): "passed after failing" needs an earlier
+  failed run of the same check (`checks::same`, a lower run ID) in the
+  same read; GitHub's list keeps a re-run's older runs. An approval
+  missing from the opinions (`writersOnly`), read whole, has no write
+  access. The `checked_on_head` record's optional reviewer keys are left
+  out, not `null`: `agent-context`'s 8 KiB budget had no room
+  (`agent_context_fits_the_budget_and_names_what_it_left_out`).
+  A text merge of `docs/specs/schema.json` can merge clean and still fail
+  `the_schema_file_is_current_and_only_grows`: schemars numbers shared
+  definitions (`OrUnknown2`), and two branches number them apart. After a
+  merge that touched it, write `main`'s file back and record again.
 - `config::edit` (#673) is the write path for a change to the user's
   config: through a symlink, under the lock, with the byte-order mark
   and CRLF kept, and the result must load. `gh_dash` builds on it.

@@ -7,6 +7,18 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- What was checked on a PR's head (#672): the PR view shows a Checked
+  block under the Path. It says each reviewer's latest review and the
+  commit it was on (the head, or an older commit and how many commits
+  came since, or that a force push took it out), whether a person or
+  only bots approved the head (an approval by an account without write
+  access is counted apart, as GitHub does not count it), which required
+  checks never reported or failed and then passed when run again (only
+  when ngt read the failed run; else it says only that the run ran
+  again), the test files, the owners from a stored CODEOWNERS, and the
+  base. `ngt pr status` gives the same facts as
+  `checked_on_head`. ngt now asks GitHub for each review's commit in the
+  same read. Facts only, no score: what ngt did not read says not known.
 - A herdr plugin (NEX-195, #673, `integrations/herdr`): on each agent
   pane, the PR of the agent's branch with its CI, the PRs in that repo
   that wait for your review, and how old ngt's data is. Counts and fixed

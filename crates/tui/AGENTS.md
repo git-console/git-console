@@ -1074,3 +1074,10 @@ actionable.
   (`tests/shots/demo.rs`, the `Live` harness: the app in demo mode with
   the live session's answers). `Harness::screen` quotes each line: trim
   the quotes before `starts_with`.
+- The PR view's Checked block (#672, `components/checked.rs`) follows
+  the Path in the facts and, as the Path, draws nothing while
+  `PrView::checked` is `None` (only before the cache read): the PR view
+  fixtures in `render.rs` leave it `None`, so their snapshots do not
+  move. Facts of another head than the row's say one `not known` row.
+  At 71 cells (the facts column) a review row must fit: names are cut at
+  14 cells and the words are short (`wants changes`, a 7-cell ID).

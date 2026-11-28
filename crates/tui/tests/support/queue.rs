@@ -242,6 +242,12 @@ pub fn every_review_view() -> ngt_core::cache::PrView {
         state: state.into(),
         submitted_at_ms: Some(NOW - i as i64 * 60_000),
         body,
+        // Half of them on the head, half on an older commit (#672).
+        commit: Some(Some(if i.is_multiple_of(2) {
+            "abc".to_owned()
+        } else {
+            "e".repeat(40)
+        })),
     };
     let text = |i: u64| {
         let line = format!("Review {i}: the refresh path needs\u{a0}a lock. ").repeat(200);
@@ -276,6 +282,7 @@ pub fn every_review_view() -> ngt_core::cache::PrView {
     let mut row = pr(1).details;
     if let Some(d) = row.as_mut() {
         d.review_decision = None;
+        d.head_sha = Some("abc".into());
         d.opinions = Some(ngt_core::review::Opinions {
             approved: 100,
             changes_requested: 0,
@@ -300,7 +307,7 @@ pub fn every_review_view() -> ngt_core::cache::PrView {
             stack_layers: None,
             pr_updated_at_ms: None,
             fetched_at_ms: NOW,
-            head_sha: None,
+            head_sha: Some("abc".into()),
             checks: vec![],
             checks_total: 0,
             check_medians: Vec::new(),
@@ -326,10 +333,21 @@ pub fn every_review_view() -> ngt_core::cache::PrView {
         landing: None,
         files: None,
         overlap: None,
+        checked: None,
     };
     // Found off the UI loop, as the cache read does.
     view.code = std::sync::Arc::new(ngt_core::cache::bodies_code(view.detail.as_ref()));
-    view
+    // What was checked on the head, with a PR of 250 commits (#672).
+    let mut oids: Vec<String> = (0..249).map(|i| format!("{i:040x}")).collect();
+    oids.insert(3, "e".repeat(40));
+    oids.push("abc".into());
+    let commits = ngt_core::checked::HeadCommits {
+        head: "abc".into(),
+        base: None,
+        oids,
+        complete: true,
+    };
+    view.with_checked(Some(&commits), None)
 }
 
 /// The threads of the PR view at its limit, each of 50 comments: 7,500,
@@ -495,6 +513,7 @@ fn every_thread_of(
         landing: None,
         files: None,
         overlap: None,
+        checked: None,
     })));
     (app, term)
 }
