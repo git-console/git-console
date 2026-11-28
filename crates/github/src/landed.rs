@@ -1592,7 +1592,10 @@ pub async fn runs(
                     .filter(|s| !s.is_empty())
                     .ok_or_else(|| bad(client, "run status"))?,
                 conclusion: r.conclusion.filter(|c| !c.is_empty()),
+                // A host that gives no attempt stores 1, as before; only a
+                // given 1 is attempt 1 (NEX-440).
                 attempt: r.run_attempt.unwrap_or(1).max(1),
+                attempt_given: r.run_attempt.is_some_and(|a| a >= 1),
             })
         })
         .collect::<Result<Vec<_>>>()?;

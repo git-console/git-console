@@ -960,6 +960,16 @@ fn swap_in(conn: &mut Connection, repo: i64) -> Result<(usize, usize)> {
             format!("repo_db_id = {repo}")
         }
     };
+    // NEX-440: a run's first attempt as ngt saw it. The new read cannot
+    // give it back for a run that was re-run since, so keep it.
+    tx.execute_batch(&format!(
+        "CREATE TEMP TABLE kept_first AS
+           SELECT run_id, first_started_ms, first_ended_ms, first_conclusion
+           FROM main.workflow_runs
+           WHERE repo_db_id = {repo}
+             AND (first_started_ms IS NOT NULL OR first_ended_ms IS NOT NULL)"
+    ))
+    .map_err(err("keep the first attempts"))?;
     for table in HISTORY.iter().rev() {
         tx.execute(
             &format!("DELETE FROM main.{table} WHERE {}", of_repo("main", table)),
@@ -1018,6 +1028,19 @@ fn swap_in(conn: &mut Connection, repo: i64) -> Result<(usize, usize)> {
         )
         .map_err(err("store the new history"))?;
     }
+    // What ngt saw first wins, as in the upsert: the kept values, then the
+    // new read's. The end and the conclusion go together (step 98's CHECK).
+    tx.execute_batch(
+        "UPDATE main.workflow_runs AS w SET
+           first_started_ms = coalesce(k.first_started_ms, w.first_started_ms),
+           first_ended_ms = CASE WHEN k.first_ended_ms IS NOT NULL THEN k.first_ended_ms
+                                 ELSE w.first_ended_ms END,
+           first_conclusion = CASE WHEN k.first_ended_ms IS NOT NULL THEN k.first_conclusion
+                                   ELSE w.first_conclusion END
+         FROM temp.kept_first AS k WHERE k.run_id = w.run_id;
+         DROP TABLE temp.kept_first;",
+    )
+    .map_err(err("put back the first attempts"))?;
     tx.execute(
         "UPDATE main.meta SET value = CAST(
            max(CAST(value AS INTEGER), coalesce((SELECT max(seq) FROM main.events), 0)) AS TEXT)
@@ -4639,18 +4662,33 @@ pub(super) fn record_landed(
         // an ended attempt ends only once; a re-run counts up the attempt.
         // A re-run of an attempt stored as failed keeps that attempt: the
         // evidence for "passed on retry" (NEX-162).
+        // NEX-440: attempt 1's start, end and conclusion as ngt first saw
+        // them; a re-run never replaces them. They come only from a read
+        // of attempt 1 that the host named (`attempt_given`: a host that
+        // gives no attempt stores 1, and its times can be attempt 3's),
+        // and the upsert takes no attempt below the stored one: a run
+        // first seen at attempt 2 never has them.
         let mut run = tx
             .prepare_cached(
                 "INSERT INTO workflow_runs (run_id, repo_db_id, workflow_id, name, event, head_sha,
                    status, conclusion, attempt, created_at_ms, fetched_at_ms, started_at_ms,
-                   updated_at_ms)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?13, ?14)
+                   updated_at_ms, first_started_ms, first_ended_ms, first_conclusion)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?13, ?14,
+                   CASE WHEN ?9 = 1 AND ?15 THEN ?13 END,
+                   CASE WHEN ?9 = 1 AND ?15 AND ?7 = 'completed' AND ?8 IS NOT NULL THEN ?14 END,
+                   CASE WHEN ?9 = 1 AND ?15 AND ?7 = 'completed' AND ?14 IS NOT NULL THEN ?8 END)
                  ON CONFLICT (run_id) DO UPDATE SET
                    status = excluded.status, conclusion = excluded.conclusion,
                    attempt = excluded.attempt, name = excluded.name,
                    fetched_at_ms = excluded.fetched_at_ms,
                    started_at_ms = excluded.started_at_ms,
                    updated_at_ms = excluded.updated_at_ms,
+                   first_started_ms = coalesce(workflow_runs.first_started_ms,
+                                               excluded.first_started_ms),
+                   first_ended_ms = coalesce(workflow_runs.first_ended_ms,
+                                             excluded.first_ended_ms),
+                   first_conclusion = coalesce(workflow_runs.first_conclusion,
+                                               excluded.first_conclusion),
                    failed_attempt = CASE
                      WHEN excluded.attempt > workflow_runs.attempt
                           AND workflow_runs.status = 'completed'
@@ -4709,7 +4747,8 @@ pub(super) fn record_landed(
                     started_ms,
                     CLOCK_STEP_MS,
                     r.started_at_ms,
-                    r.updated_at_ms
+                    r.updated_at_ms,
+                    r.attempt_given
                 ])
                 .map_err(|e| Error::cache(format!("store run {}", r.run_id), e))?;
         }

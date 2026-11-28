@@ -1871,6 +1871,7 @@ fn workflow_runs(now: Time, landing: usize) -> Vec<crate::landed::WorkflowRun> {
                 status: "completed".into(),
                 conclusion: Some(if failed { "failure" } else { "success" }.into()),
                 attempt: if w == 0 && number == RETRIED { 2 } else { 1 },
+                attempt_given: true,
                 created_at_ms: start - 15_000,
                 started_at_ms: Some(start),
                 updated_at_ms: Some(start + took),

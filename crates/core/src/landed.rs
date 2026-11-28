@@ -596,6 +596,11 @@ pub struct WorkflowRun {
     pub status: String,
     pub conclusion: Option<String>,
     pub attempt: u32,
+    /// GitHub's answer gave the attempt (`run_attempt`, NEX-440). `false`:
+    /// a host that does not give it (#406 met a server without it), or a
+    /// run read from the cache. `attempt` is then 1 by default and says
+    /// nothing about attempt 1: its times are not attempt 1's.
+    pub attempt_given: bool,
     pub created_at_ms: i64,
     /// When its newest attempt started, and its last change: for a
     /// finished run, when it ended (NEX-162). `None`: the host did not say.
@@ -4686,6 +4691,7 @@ mod tests {
             status: status.into(),
             conclusion: conclusion.map(str::to_owned),
             attempt: 1,
+            attempt_given: true,
             started_at_ms: None,
             updated_at_ms: None,
             created_at_ms: id as i64,

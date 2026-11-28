@@ -3461,6 +3461,42 @@ mod landed {
         mock.assert_async().await;
     }
 
+    /// NEX-440: a run whose answer gives no `run_attempt` (#406 met a
+    /// server without it), or 0, is stored at attempt 1 as before, but
+    /// says that GitHub did not give the attempt: its times are not
+    /// attempt 1's. A given attempt says so.
+    #[tokio::test]
+    async fn a_run_without_its_attempt_says_so() {
+        let (server, gh) = setup().await;
+        let mut body: Value =
+            serde_json::from_str(include_str!("fixtures/runs_cli_trunk.json")).unwrap();
+        let runs = body["workflow_runs"].as_array_mut().unwrap();
+        runs[0].as_object_mut().unwrap().remove("run_attempt");
+        runs[1]["run_attempt"] = 0.into();
+        let given = runs[2]["run_attempt"].as_u64().unwrap();
+        let mock = server
+            .mock_async(|when, then| {
+                when.method("GET")
+                    .path("/repositories/212613049/actions/runs");
+                then.status(200).json_body(body);
+            })
+            .await;
+        let page = gh
+            .workflow_runs(212_613_049, "push", "trunk", "2026-09-04", 1, None)
+            .await
+            .unwrap();
+        let ngt_core::landed::RunsPage::Page { runs, .. } = page else {
+            panic!("a page");
+        };
+        assert_eq!((runs[0].attempt, runs[0].attempt_given), (1, false));
+        assert_eq!((runs[1].attempt, runs[1].attempt_given), (1, false));
+        assert_eq!(
+            (u64::from(runs[2].attempt), runs[2].attempt_given),
+            (given, true)
+        );
+        mock.assert_async().await;
+    }
+
     /// A merged PR into the branch links; none, or only PRs into other
     /// branches, is a direct push; a commit the host does not find is
     /// unknown.

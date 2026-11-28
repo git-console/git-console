@@ -31,18 +31,32 @@ impl Drop for Dir {
     }
 }
 
-/// Undoes step 97 (#831): no lists of the commits a squash of several
-/// reverts reverts. Run it first in a test that sets `user_version` to
-/// 96. The other `UNDO_` texts undo it too.
+/// Undoes step 98 (NEX-440): no first attempt of a run. Run it first in a
+/// test that sets `user_version` to 97. The other `UNDO_` texts undo it
+/// too.
+const UNDO_97: &str = "
+ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
+ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
+";
+
+/// Undoes steps 98 and 97 (NEX-440, #831): no first attempt of a run, no
+/// lists of the commits a squash of several reverts reverts. Run it first
+/// in a test that sets `user_version` to 96. The other `UNDO_` texts undo
+/// them too.
 const UNDO_96: &str = "
+ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
+ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
 DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
 DROP TABLE landed_revert_targets; DROP TABLE chain_revert_targets;
 ";
 
-/// Undoes steps 97 to 95 (#831, #676): no lists of reverted commits, no
-/// person review of a landed PR, no issue status. Run it first in a test
-/// that sets `user_version` to 94. The other `UNDO_` texts undo them too.
+/// Undoes steps 98 to 95 (NEX-440, #831, #676): no first attempt of a run,
+/// no lists of reverted commits, no person review of a landed PR, no issue
+/// status. Run it first in a test that sets `user_version` to 94. The
+/// other `UNDO_` texts undo them too.
 const UNDO_95: &str = "
+ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
+ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
 DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
 DROP TABLE landed_revert_targets; DROP TABLE chain_revert_targets;
 ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
@@ -53,6 +67,8 @@ ALTER TABLE issues DROP COLUMN status_json;
 /// first in a test that sets `user_version` to 93. The other `UNDO_` texts
 /// undo it too.
 const UNDO_94: &str = "
+ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
+ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
 DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
 DROP TABLE landed_revert_targets; DROP TABLE chain_revert_targets;
 ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
@@ -64,6 +80,8 @@ ALTER TABLE issue_fixes DROP COLUMN head_oid;
 /// a test that sets `user_version` to 92. The other `UNDO_` texts undo
 /// them too.
 const UNDO_93: &str = "
+ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
+ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
 DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
 DROP TABLE landed_revert_targets; DROP TABLE chain_revert_targets;
 ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
@@ -77,6 +95,8 @@ ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 /// other `UNDO_` texts undo step 93 too, as for `UNDO_85`; step 92 needs
 /// no undo: it runs again (`IF NOT EXISTS`).
 const UNDO_91: &str = "
+ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
+ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
 DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
 DROP TABLE landed_revert_targets; DROP TABLE chain_revert_targets;
 ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
@@ -91,6 +111,8 @@ ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP C
 /// that sets `user_version` to 89. The other `UNDO_` texts undo it too, as
 /// for `UNDO_85`.
 const UNDO_90: &str = "
+ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
+ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
 DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
 DROP TABLE landed_revert_targets; DROP TABLE chain_revert_targets;
 ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
@@ -107,6 +129,8 @@ ALTER TABLE main_chain DROP COLUMN reverts_oid; ALTER TABLE main_chain DROP COLU
 /// first in a test that sets `user_version` to 88. The other `UNDO_` texts
 /// undo it too, as for `UNDO_85`.
 const UNDO_89: &str = "
+ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
+ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
 DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
 DROP TABLE landed_revert_targets; DROP TABLE chain_revert_targets;
 ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
@@ -124,6 +148,8 @@ ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
 /// first in a test that sets `user_version` to 87. The other `UNDO_` texts
 /// undo it too, as for `UNDO_85`.
 const UNDO_88: &str = "
+ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
+ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
 DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
 DROP TABLE landed_revert_targets; DROP TABLE chain_revert_targets;
 ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
@@ -145,6 +171,8 @@ ALTER TABLE pull_requests DROP COLUMN state_read_ms;
 /// Run it first in a test that sets `user_version` to 86. The other
 /// `UNDO_` texts undo it too, as for `UNDO_85`.
 const UNDO_87: &str = "
+ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
+ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
 DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
 DROP TABLE landed_revert_targets; DROP TABLE chain_revert_targets;
 ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
@@ -167,6 +195,8 @@ DROP TABLE issue_state_reads; ALTER TABLE issue_triage_facts DROP COLUMN updated
 /// check. Run it first in a test that sets `user_version` to 85. The other
 /// `UNDO_` texts undo it too, as for `UNDO_85`.
 const UNDO_86: &str = "
+ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
+ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
 DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
 DROP TABLE landed_revert_targets; DROP TABLE chain_revert_targets;
 ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
@@ -194,6 +224,8 @@ ALTER TABLE pr_checks DROP COLUMN is_required;
 /// Step 92's index holds `app_id`: each text that drops the column drops
 /// the index first, and the step makes it again.
 const UNDO_85: &str = "
+ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
+ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
 DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
 DROP TABLE landed_revert_targets; DROP TABLE chain_revert_targets;
 ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
@@ -218,6 +250,8 @@ ALTER TABLE pr_checks DROP COLUMN app_id; DROP INDEX IF EXISTS check_history_ok;
 /// digest of a PR's words. Run it first in a test that sets
 /// `user_version` to 82. The other `UNDO_` texts undo it too.
 const UNDO_83: &str = "
+ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
+ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
 DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
 DROP TABLE landed_revert_targets; DROP TABLE chain_revert_targets;
 ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
@@ -244,6 +278,8 @@ ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 /// a PR at a base change. Run it first in a test that sets
 /// `user_version` to 81. The other `UNDO_` texts undo it too.
 const UNDO_82: &str = "
+ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
+ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
 DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
 DROP TABLE landed_revert_targets; DROP TABLE chain_revert_targets;
 ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
@@ -272,6 +308,8 @@ DROP TABLE pr_base_change_left; DROP TABLE pr_base_change_reads;
 /// of landed PRs. Run it first in a test that sets `user_version` to 80.
 /// The other `UNDO_` texts undo it too.
 const UNDO_81: &str = "
+ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
+ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
 DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
 DROP TABLE landed_revert_targets; DROP TABLE chain_revert_targets;
 ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
@@ -301,6 +339,8 @@ DROP TABLE landed_pr_closes; DROP TABLE landed_pr_closes_failed;
 /// and no update time with an issue's detail. Run it first in a test
 /// that sets `user_version` to 79. The other `UNDO_` texts undo it too.
 const UNDO_80: &str = "
+ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
+ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
 DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
 DROP TABLE landed_revert_targets; DROP TABLE chain_revert_targets;
 ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
@@ -330,6 +370,8 @@ ALTER TABLE issues DROP COLUMN fields_json; ALTER TABLE issue_details DROP COLUM
 /// fix titles. Run it first in a test that sets `user_version` to 78.
 /// The other `UNDO_` texts undo it too.
 const UNDO_79: &str = "
+ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
+ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
 DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
 DROP TABLE landed_revert_targets; DROP TABLE chain_revert_targets;
 ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
@@ -361,6 +403,8 @@ DROP TABLE issue_related; ALTER TABLE issue_fixes DROP COLUMN title;
 /// sets `user_version` to 77. The other `UNDO_` texts drop these tables
 /// too.
 const UNDO_78: &str = "
+ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
+ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
 DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
 DROP TABLE landed_revert_targets; DROP TABLE chain_revert_targets;
 ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
@@ -393,6 +437,8 @@ DROP TABLE issue_triage_asked; DROP TABLE issue_triage_facts; DROP TABLE triage_
 /// first in a test that sets `user_version` below 77 and does not run
 /// `UNDO_76`, `UNDO_70` or `UNDO_58` (they hold it).
 const UNDO_77: &str = "
+ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
+ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
 DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
 DROP TABLE landed_revert_targets; DROP TABLE chain_revert_targets;
 ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
@@ -429,6 +475,8 @@ ALTER TABLE pr_checks DROP COLUMN attempt;
 /// and does not run `UNDO_70` or `UNDO_58` (they hold it), before
 /// `UNDO_75`.
 const UNDO_76: &str = "
+ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
+ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
 DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
 DROP TABLE landed_revert_targets; DROP TABLE chain_revert_targets;
 ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
@@ -491,6 +539,8 @@ DROP TABLE issue_bodies; DROP TABLE issue_fixes; DROP TABLE issues;
 /// NEX-384), no base commit with a detail (step 70, NEX-382). Run it
 /// first in a test that sets `user_version` below 70.
 const UNDO_70: &str = "
+ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
+ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
 DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
 DROP TABLE landed_revert_targets; DROP TABLE chain_revert_targets;
 ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
@@ -561,6 +611,8 @@ DELETE FROM meta WHERE key = 'landed_seq';
 /// the body in the PR row (here last), and the search indexes read it
 /// there.
 const UNDO_58: &str = "
+ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
+ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
 DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
 DROP TABLE landed_revert_targets; DROP TABLE chain_revert_targets;
 ALTER TABLE landed_commits DROP COLUMN pr_person_reviewed;
@@ -10427,6 +10479,7 @@ async fn after_a_clock_step_a_rename_and_a_rerun_still_land() {
             status: status.into(),
             conclusion: None,
             attempt,
+            attempt_given: true,
             created_at_ms: 1,
             started_at_ms: None,
             updated_at_ms: None,
@@ -10487,6 +10540,7 @@ fn one_run(status: &str, conclusion: Option<&str>, attempt: u32) -> crate::lande
         status: status.into(),
         conclusion: conclusion.map(str::to_owned),
         attempt,
+        attempt_given: true,
         created_at_ms: 5_000,
         started_at_ms: None,
         updated_at_ms: None,
@@ -10610,6 +10664,317 @@ async fn a_run_state_never_goes_back() {
         write("completed", Some("failure"), 2).await,
         done("failure", 2)
     );
+}
+
+/// Attempt 1 of each stored run, as `(start, end, conclusion)` by run ID
+/// (NEX-440, step 98).
+type FirstAttempt = (Option<i64>, Option<i64>, Option<String>);
+
+async fn first_attempts(cache: &Cache) -> Vec<(i64, FirstAttempt)> {
+    cache
+        .call(|c| {
+            c.prepare(
+                "SELECT run_id, first_started_ms, first_ended_ms, first_conclusion
+                 FROM workflow_runs ORDER BY run_id",
+            )
+            .and_then(|mut s| {
+                s.query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?, r.get(3)?))))?
+                    .collect()
+            })
+            .map_err(|e| Error::cache("read", e))
+        })
+        .await
+        .unwrap()
+}
+
+/// Run `id` at an attempt, with its times.
+fn timed_run(
+    id: u64,
+    status: &str,
+    conclusion: Option<&str>,
+    attempt: u32,
+    started: i64,
+    updated: i64,
+) -> crate::landed::WorkflowRun {
+    crate::landed::WorkflowRun {
+        run_id: id,
+        started_at_ms: Some(started),
+        updated_at_ms: Some(updated),
+        ..one_run(status, conclusion, attempt)
+    }
+}
+
+/// NEX-440: a re-run replaces the run's times with its new attempt's,
+/// but attempt 1's start, end and conclusion stay as ngt first saw them.
+/// A run that ngt first saw at attempt 2 has no attempt 1 (not known,
+/// never the newest attempt's times). A run whose attempt 1 ended out of
+/// sight has its start only. A cancelled attempt 1 keeps its times and
+/// says it was cancelled, so it never reads as a green first attempt.
+#[tokio::test]
+async fn a_rerun_keeps_the_first_attempts_times() {
+    let t = 10 * 3_600_000;
+    let dir = Dir::new("runs-first-attempt");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let repo = RepoRecord {
+        db_id: 1,
+        node_id: "R_1".into(),
+        full_name: "org/app".into(),
+        is_private: false,
+    };
+    cache.record_repo(repo, t).await.unwrap();
+    let mut at = t;
+    let mut write = async |runs: Vec<crate::landed::WorkflowRun>| {
+        at += 1;
+        cache
+            .record_landed(runs_landed(runs, "E"), at, at)
+            .await
+            .unwrap();
+    };
+    let known = |s: i64, e: Option<i64>, c: Option<&str>| (Some(s), e, c.map(str::to_owned));
+    // 9: failed, then passed on a re-run. 10: first seen at attempt 2.
+    // 11: attempt 1 seen running, then attempt 2. 12: cancelled, re-run.
+    // 14: a host that gives no attempt: stored at 1, its times are not
+    // attempt 1's (it can be attempt 3).
+    write(vec![
+        timed_run(9, "in_progress", None, 1, 6_000, 6_500),
+        timed_run(10, "in_progress", None, 2, 8_000, 8_100),
+        timed_run(11, "in_progress", None, 1, 6_100, 6_200),
+        timed_run(12, "completed", Some("cancelled"), 1, 6_200, 6_300),
+        crate::landed::WorkflowRun {
+            attempt_given: false,
+            ..timed_run(14, "completed", Some("failure"), 1, 6_500, 6_900)
+        },
+    ])
+    .await;
+    write(vec![timed_run(
+        9,
+        "completed",
+        Some("failure"),
+        1,
+        6_000,
+        7_000,
+    )])
+    .await;
+    assert_eq!(
+        first_attempts(&cache).await,
+        [
+            (9, known(6_000, Some(7_000), Some("failure"))),
+            (10, (None, None, None)),
+            (11, known(6_100, None, None)),
+            (12, known(6_200, Some(6_300), Some("cancelled"))),
+            (14, (None, None, None)),
+        ]
+    );
+    write(vec![
+        timed_run(9, "in_progress", None, 2, 9_000, 9_100),
+        timed_run(10, "completed", Some("success"), 2, 8_000, 9_000),
+        timed_run(11, "completed", Some("success"), 2, 9_000, 9_500),
+        timed_run(12, "completed", Some("success"), 2, 9_000, 9_900),
+    ])
+    .await;
+    write(vec![timed_run(
+        9,
+        "completed",
+        Some("success"),
+        2,
+        9_000,
+        9_800,
+    )])
+    .await;
+    // An old copy of attempt 1 changes nothing.
+    write(vec![timed_run(
+        9,
+        "completed",
+        Some("failure"),
+        1,
+        6_000,
+        7_000,
+    )])
+    .await;
+    let want = [
+        (9, known(6_000, Some(7_000), Some("failure"))),
+        (10, (None, None, None)),
+        (11, known(6_100, None, None)),
+        (12, known(6_200, Some(6_300), Some("cancelled"))),
+        (14, (None, None, None)),
+    ];
+    assert_eq!(first_attempts(&cache).await, want);
+    let (status, conclusion, attempt, ..) = run_and_list(&cache).await;
+    assert_eq!(
+        (status.as_str(), conclusion.as_deref(), attempt),
+        ("completed", Some("success"), 2),
+        "the run itself is its newest attempt"
+    );
+    // A third attempt keeps them too.
+    write(vec![timed_run(
+        9,
+        "completed",
+        Some("failure"),
+        3,
+        10_000,
+        11_000,
+    )])
+    .await;
+    assert_eq!(first_attempts(&cache).await, want);
+    // The database refuses an end without how it ended, and the reverse.
+    let set = |sql: &'static str| {
+        cache.call(move |c| c.execute_batch(sql).map_err(|e| Error::cache("write", e)))
+    };
+    assert!(
+        set("UPDATE workflow_runs SET first_conclusion = NULL WHERE run_id = 9")
+            .await
+            .is_err()
+    );
+    assert!(
+        set("UPDATE workflow_runs SET first_ended_ms = 1 WHERE run_id = 10")
+            .await
+            .is_err()
+    );
+    assert!(
+        set(
+            "UPDATE workflow_runs SET first_conclusion = '', first_ended_ms = 1 \
+                 WHERE run_id = 10"
+        )
+        .await
+        .is_err()
+    );
+}
+
+/// NEX-440: a repo's resync reads its runs again, and the new read gives
+/// a re-run's newest attempt only. The swap keeps attempt 1 as ngt saw
+/// it first: the kept values win over the new read's (also an end and a
+/// conclusion the new read says otherwise, or not yet), and the new
+/// read's own attempt 1 fills only what ngt had not seen.
+#[tokio::test]
+async fn a_resync_keeps_the_first_attempts() {
+    let t = 10 * 3_600_000;
+    let repo = RepoRecord {
+        db_id: 1,
+        node_id: "R_1".into(),
+        full_name: "org/app".into(),
+        is_private: false,
+    };
+    let dir = Dir::new("runs-first-resync");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    cache.record_repo(repo.clone(), t).await.unwrap();
+    cache
+        .record_landed(
+            runs_landed(
+                vec![
+                    timed_run(9, "completed", Some("failure"), 1, 6_000, 7_000),
+                    timed_run(10, "in_progress", None, 1, 6_100, 6_200),
+                    timed_run(12, "completed", Some("failure"), 1, 6_300, 7_300),
+                    timed_run(13, "completed", Some("cancelled"), 1, 6_400, 6_500),
+                ],
+                "E",
+            ),
+            t,
+            t,
+        )
+        .await
+        .unwrap();
+    let fresh_dir = Dir::new("runs-first-resync-fresh");
+    let fresh = Cache::open(&fresh_dir.0, &owner(1, "repo")).unwrap();
+    fresh.record_repo(repo, t).await.unwrap();
+    fresh
+        .record_landed(
+            runs_landed(
+                vec![
+                    timed_run(9, "completed", Some("success"), 2, 9_000, 9_800),
+                    timed_run(10, "completed", Some("success"), 1, 6_100, 8_000),
+                    timed_run(11, "completed", Some("success"), 2, 9_000, 9_900),
+                    // An old copy: attempt 1 still running.
+                    timed_run(12, "in_progress", None, 1, 6_350, 6_400),
+                    // Attempt 1 ended otherwise in the new read.
+                    timed_run(13, "completed", Some("success"), 1, 6_450, 9_000),
+                ],
+                "E",
+            ),
+            t + 1,
+            t + 1,
+        )
+        .await
+        .unwrap();
+    let fresh_path = fresh.path().to_owned();
+    drop(fresh);
+    cache.swap_repo_history(fresh_path, 1).await.unwrap();
+    assert_eq!(
+        first_attempts(&cache).await,
+        [
+            (9, (Some(6_000), Some(7_000), Some("failure".to_owned()))),
+            (10, (Some(6_100), Some(8_000), Some("success".to_owned()))),
+            (11, (None, None, None)),
+            (12, (Some(6_300), Some(7_300), Some("failure".to_owned()))),
+            (13, (Some(6_400), Some(6_500), Some("cancelled".to_owned()))),
+        ]
+    );
+}
+
+/// Step 98 (NEX-440) upgrades a cache in place. A run stored at attempt
+/// 1 holds attempt 1's own times: they become its first attempt (an end
+/// only once it ended). A run stored at a later attempt holds that
+/// attempt's times: its first attempt is not known. The next re-run of
+/// an upgraded row keeps what the upgrade gave it.
+#[tokio::test]
+async fn step_98_upgrades_in_place() {
+    let t = 10 * 3_600_000;
+    let dir = Dir::new("runs-first-upgrade");
+    let path = {
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        cache
+            .record_repo(
+                RepoRecord {
+                    db_id: 1,
+                    node_id: "R_1".into(),
+                    full_name: "org/app".into(),
+                    is_private: false,
+                },
+                t,
+            )
+            .await
+            .unwrap();
+        cache
+            .record_landed(
+                runs_landed(
+                    vec![
+                        timed_run(9, "completed", Some("failure"), 1, 6_000, 7_000),
+                        timed_run(10, "completed", Some("success"), 2, 9_000, 9_900),
+                        timed_run(11, "in_progress", None, 1, 6_100, 6_200),
+                    ],
+                    "E",
+                ),
+                t,
+                t,
+            )
+            .await
+            .unwrap();
+        cache.path().to_owned()
+    };
+    wait_until_closed(&path);
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch(UNDO_97).unwrap();
+    conn.pragma_update(None, "user_version", 97).unwrap();
+    drop(conn);
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let known = |s: i64, e: Option<i64>, c: Option<&str>| (Some(s), e, c.map(str::to_owned));
+    let want = [
+        (9, known(6_000, Some(7_000), Some("failure"))),
+        (10, (None, None, None)),
+        (11, known(6_100, None, None)),
+    ];
+    assert_eq!(first_attempts(&cache).await, want);
+    cache
+        .record_landed(
+            runs_landed(
+                vec![timed_run(9, "completed", Some("success"), 2, 9_000, 9_800)],
+                "E",
+            ),
+            t + 1,
+            t + 1,
+        )
+        .await
+        .unwrap();
+    assert_eq!(first_attempts(&cache).await, want);
 }
 
 /// NEX-152: a runs list whose newest run is older than the newest stored
@@ -11145,6 +11510,7 @@ async fn the_ci_board_reads_my_prs_and_my_worlds_branches() {
                     status: "completed".into(),
                     conclusion: Some("failure".into()),
                     attempt: 1,
+                    attempt_given: true,
                     created_at_ms: at + 1,
                     started_at_ms: None,
                     updated_at_ms: None,
@@ -13936,6 +14302,7 @@ async fn an_old_busy_cache_reads_fast() {
                                     if i % 40 == 0 { "failure" } else { "success" }.into(),
                                 ),
                                 attempt: 1,
+                                attempt_given: true,
                                 created_at_ms: NOW - i * (DAY / 40) + 60_000,
                                 started_at_ms: None,
                                 updated_at_ms: None,
@@ -14921,6 +15288,7 @@ mod flow_rows {
             status: "completed".into(),
             conclusion: Some(conclusion.into()),
             attempt,
+            attempt_given: true,
             created_at_ms: T - 50 * 60_000,
             started_at_ms: Some(T - 49 * 60_000),
             updated_at_ms: Some(T - 40 * 60_000),
@@ -21142,6 +21510,7 @@ mod flow_rows {
             ran(8, 1, "CI", 'g', "failure", at(20_000) + MIN),
             WorkflowRun {
                 attempt: 2,
+                attempt_given: true,
                 ..ran(9, 1, "CI", 'h', "success", at(19_000) + MIN)
             },
             ran(10, 1, "CI", 'i', "failure", at(18_000) + MIN),

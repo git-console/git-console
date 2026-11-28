@@ -3598,6 +3598,40 @@ No CLI or MCP command starts this optional work.
     - Rows stored before this step stay as they were: such a commit was
       stored not known (0 on a landing, 2 on the chain), and stays not
       known until it leaves the store.
+98. A run's first attempt (schema step 98, NEX-440, ADR 0037).
+    `workflow_runs.first_started_ms`, `first_ended_ms` and
+    `first_conclusion`: attempt 1's `run_started_at`, its `updated_at`
+    once it ended, and its conclusion, as ngt first saw them. The runs
+    list gives only a run's newest attempt, and a re-run replaces
+    `started_at_ms`, `updated_at_ms` and `conclusion` with the new
+    attempt's. These three stay: they are the history of "how long a
+    first attempt takes" (doc 72, section 6).
+    - Set only from a read of attempt 1 that GitHub named
+      (`run_attempt` 1, `WorkflowRun::attempt_given`), and never
+      replaced. The upsert takes no attempt below the stored one, so an
+      old copy of attempt 1 changes nothing after a re-run. A host that
+      gives no `run_attempt` (#406 met one), or 0, is stored at attempt 1
+      as before, but its times can be a later attempt's: `first_*` stay
+      NULL.
+    - NULL: not known. ngt first saw a later attempt, or attempt 1 had not
+      started (the start) or not ended (the end) when ngt last saw it.
+      Never the newest attempt's times.
+    - The end and the conclusion are both set or both NULL (a CHECK); a
+      conclusion is never empty. A cancelled attempt 1 keeps its times and
+      says `cancelled`: it is no green first attempt.
+    - The step gives a row stored at attempt 1 its own times (they are
+      attempt 1's); a row at a later attempt gets none. Upgraded rows take
+      the last `updated_at` ngt saw, where the live path keeps the first.
+      Limit: a row that a host without `run_attempt` stored before the step
+      reads as attempt 1, and the step takes its times; ngt cannot tell
+      (github.com always gives `run_attempt`).
+    - A repo's resync (NEX-92) keeps them: the new read cannot give attempt
+      1 back for a run re-run since. What ngt saw first wins: the kept
+      values, also over an end and a conclusion the new read says
+      otherwise; the new read's own attempt 1 fills only what ngt had not
+      seen.
+    - No view reads them yet. `history.db` (ADR 0037) and the CI "done
+      by" line (doc 72, slice 5) will.
 
 ## Tests the implementation must have
 
@@ -3627,6 +3661,10 @@ No CLI or MCP command starts this optional work.
 - The viewer's unsent review is stored with the detail; a newer read
   that did not ask stores "not known", never "none"; a detail from
   before step 93 does not know it (rule 93).
+- A re-run keeps attempt 1's start, end and conclusion as ngt first saw
+  them; a run first seen at attempt 2, or with no attempt from the host,
+  does not know attempt 1; a cancelled attempt 1 says so; a resync keeps
+  the first-seen values; step 98's upgrade keeps them (rule 98).
 - Two account directories never see each other's rows.
 - DB, WAL and SHM files are 0600 on Unix.
 - Every exported ID round-trips through the parser.

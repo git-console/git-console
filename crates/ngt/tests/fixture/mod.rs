@@ -667,6 +667,7 @@ impl Events {
             status: "completed".into(),
             conclusion: Some(conclusion.into()),
             attempt: 1,
+            attempt_given: true,
             created_at_ms: now - id as i64 * HOUR + 1,
             started_at_ms: None,
             updated_at_ms: None,

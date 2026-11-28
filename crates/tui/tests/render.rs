@@ -15846,6 +15846,7 @@ mod runs_view {
             .into(),
             conclusion: conclusion.map(str::to_owned),
             attempt: 1,
+            attempt_given: true,
             created_at_ms: NOW - HOUR,
             started_at_ms: Some(NOW - HOUR),
             updated_at_ms: Some(NOW - HOUR + took),

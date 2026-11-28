@@ -16,6 +16,10 @@ and they fix the questions in advance.
 - **First, in the cache:** a run keeps its first attempt's start and end
   when ngt saw them; unknown when ngt first saw a later attempt. Nothing
   overwrites them.
+  Built in schema step 98 (`workflow_runs.first_started_ms`,
+  `first_ended_ms`, `first_conclusion`; `cache-schema.md` rule 98): the
+  conclusion is kept too, so a cancelled or failed first attempt is never
+  read as a green one.
 - **`history.db`**, one per account, in the state directory (0600, WAL).
   It holds one row per landing (repo ID, time, PR number, author kind, CI
   outcome and its scope, first-attempt times, queue time, attempts,

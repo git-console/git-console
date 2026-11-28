@@ -7727,6 +7727,7 @@ mod tests {
                 status: "completed".into(),
                 conclusion: Some("failure".into()),
                 attempt: 1,
+                attempt_given: true,
                 created_at_ms: 1,
                 started_at_ms: None,
                 updated_at_ms: None,

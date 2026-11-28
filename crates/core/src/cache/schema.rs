@@ -2711,6 +2711,28 @@ BEGIN
   DELETE FROM chain_revert_targets WHERE repo_db_id = new.repo_db_id AND oid = new.oid;
 END;
 "#,
+    // Step 98 (NEX-440): a run's first attempt, as ngt first saw it. A
+    // re-run replaces `started_at_ms`, `updated_at_ms` and the conclusion
+    // with the new attempt's; these stay. `first_started_ms`: attempt 1's
+    // start. `first_ended_ms` and `first_conclusion`: its end and how it
+    // ended, both or neither. NULL: not known (ngt first saw a later
+    // attempt, or attempt 1 had not started or ended when ngt last saw
+    // it). A row stored at attempt 1 before this step holds attempt 1's
+    // own times: it takes them. A row at a later attempt does not.
+    r#"
+ALTER TABLE workflow_runs ADD COLUMN first_started_ms INTEGER;
+ALTER TABLE workflow_runs ADD COLUMN first_ended_ms INTEGER;
+ALTER TABLE workflow_runs ADD COLUMN first_conclusion TEXT
+  CHECK ((first_conclusion IS NULL) = (first_ended_ms IS NULL)
+         AND (first_conclusion IS NULL OR first_conclusion <> ''));
+UPDATE workflow_runs SET
+  first_started_ms = started_at_ms,
+  first_ended_ms = CASE WHEN status = 'completed' AND conclusion IS NOT NULL
+                        THEN updated_at_ms END,
+  first_conclusion = CASE WHEN status = 'completed' AND updated_at_ms IS NOT NULL
+                          THEN conclusion END
+  WHERE attempt = 1;
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.
