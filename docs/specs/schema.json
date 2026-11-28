@@ -697,7 +697,7 @@
           "type": "object"
         },
         "CheckedOnHead": {
-          "description": "What the host says was checked on a PR's head (#672). Each part is\n`\"unknown\"` when ngt did not read it, and its `_unknown` field says\nwhy: `not_read`, `old_read` (read for another head), `cut` (GitHub\nlisted only part), `rules_not_read`, `files_not_read`,\n`owners_not_read`, `owners_other_branch`, `owners_unreadable`,\n`owners_skipped`, `base_not_read`, `not_open`; else `null`.",
+          "description": "What the host says was checked on a PR's head (#672). Each part is\n`\"unknown\"` when ngt did not read it, and its `_unknown` field says\nwhy: `not_read`, `old_read` (read for another head), `before_update`\n(the reviews were read before the PR's last update), `cut` (GitHub\nlisted only part), `rules_not_read`, `files_not_read`,\n`owners_not_read`, `owners_other_branch`, `owners_unreadable`,\n`owners_skipped`, `base_not_read`, `not_open`; else `null`.",
           "properties": {
             "base": {
               "$ref": "#/$defs/OrUnknown21"
@@ -12656,7 +12656,7 @@
           "type": "object"
         },
         "CheckedOnHead": {
-          "description": "What the host says was checked on a PR's head (#672). Each part is\n`\"unknown\"` when ngt did not read it, and its `_unknown` field says\nwhy: `not_read`, `old_read` (read for another head), `cut` (GitHub\nlisted only part), `rules_not_read`, `files_not_read`,\n`owners_not_read`, `owners_other_branch`, `owners_unreadable`,\n`owners_skipped`, `base_not_read`, `not_open`; else `null`.",
+          "description": "What the host says was checked on a PR's head (#672). Each part is\n`\"unknown\"` when ngt did not read it, and its `_unknown` field says\nwhy: `not_read`, `old_read` (read for another head), `before_update`\n(the reviews were read before the PR's last update), `cut` (GitHub\nlisted only part), `rules_not_read`, `files_not_read`,\n`owners_not_read`, `owners_other_branch`, `owners_unreadable`,\n`owners_skipped`, `base_not_read`, `not_open`; else `null`.",
           "properties": {
             "base": {
               "$ref": "#/$defs/OrUnknown19"

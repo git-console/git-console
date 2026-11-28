@@ -55343,7 +55343,10 @@ mod checked_block {
         let mut v = for_the_head();
         let head = "abc".to_owned();
         v.summary.details.as_mut().unwrap().base_ref = Some("main".into());
+        let updated = v.summary.updated_at_ms;
         let d = v.detail.as_mut().unwrap();
+        // Read at the PR's last update: its reviews are current (#856).
+        d.pr_updated_at_ms = Some(updated);
         d.reviews = vec![
             review("lena-s", User, "APPROVED", oid('b')),
             review(
@@ -55476,6 +55479,26 @@ mod checked_block {
         ] {
             assert!(rows.contains(want), "{want}\n{rows}");
         }
+    }
+
+    /// #856: a review after the stored read (same head) moves the PR's
+    /// update. The block says the reviews are not known until the next
+    /// read, never "no person approved the head" from the older read.
+    #[test]
+    fn a_review_after_the_read_makes_the_reviews_not_known() {
+        let mut later = mockup();
+        later.summary.updated_at_ms += MIN;
+        let later = later.with_checked(None, None);
+        let rows = block_rows(&opened_with(later).screen(200, 60));
+        let review = rows.lines().find(|l| l.trim_start().starts_with("Review"));
+        assert!(
+            review.is_some_and(|l| l.contains("not known (read before the PR's last update)")),
+            "{rows}"
+        );
+        assert!(!rows.contains("approved the head"), "{rows}");
+        assert!(!rows.contains("lena-s"), "{rows}");
+        // The checks keep their own read.
+        assert!(rows.contains("2 of 3 required checks reported"), "{rows}");
     }
 
     /// A push moves the head: the facts of the old one say not known

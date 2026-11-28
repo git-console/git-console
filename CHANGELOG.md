@@ -2511,6 +2511,14 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- The PR view's Checked block and `checked_on_head` in `ngt pr status`
+  no longer say who approved the head from a stored detail read before
+  the PR's last update (#856). A review after that read (same head) was
+  missing, and the block could say "no person approved the head". The
+  reviews now say `not known (read before the PR's last update)`, and
+  `reviews_unknown` is `before_update`, until the next read. The code
+  owners' approvals are not known then too. The checks, tests, owners and
+  base keep their own reads.
 - A squash of several reverts now reverts each commit it names (#831).
   A message with two or more whole IDs (`This reverts commit <oid>.`
   once for each) links every one: each reverted change reads

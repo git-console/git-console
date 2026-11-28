@@ -992,7 +992,9 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   `commits_kind` (`first_parent` or `all`, as `drift`), `read_at_ms`,
   `prs_touching`, `all_read`.
   Each part is `"unknown"` when ngt did not read it, and its `_unknown`
-  field says why: `not_read`, `old_read` (read for another head), `cut`,
+  field says why: `not_read`, `old_read` (read for another head),
+  `before_update` (`reviews` only: the detail was read before the PR's
+  last update, so a newer review can be missing), `cut`,
   `rules_not_read`, `files_not_read`, `owners_not_read`,
   `owners_other_branch`, `owners_unreadable`, `owners_skipped` (lines ngt
   cannot read), `owners_errors_not_read`, `base_not_read`, `not_open`.

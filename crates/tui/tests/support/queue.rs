@@ -290,6 +290,9 @@ pub fn every_review_view() -> ngt_core::cache::PrView {
         });
     }
     summary.details = row;
+    // Read at the PR's last update: the Checked block shows its reviews
+    // (#856).
+    let updated = summary.updated_at_ms;
     let mut view = PrView {
         drift: None,
         standing: None,
@@ -305,7 +308,7 @@ pub fn every_review_view() -> ngt_core::cache::PrView {
             ci_state: None,
             life: None,
             stack_layers: None,
-            pr_updated_at_ms: None,
+            pr_updated_at_ms: Some(updated),
             fetched_at_ms: NOW,
             head_sha: Some("abc".into()),
             checks: vec![],

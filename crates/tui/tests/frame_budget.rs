@@ -3913,6 +3913,10 @@ fn since_a_visit(app: &mut ngt_tui::app::App, term: &mut queue::Sink) {
 fn a_keystroke_in_a_pr_view_with_every_review_repaints_within_budget() {
     let _serial = serial();
     let (mut app, mut wide) = queue::app_with_every_review();
+    // The Checked block lists the reviews (#856): else the gate times
+    // one `not known` row.
+    let checked = queue::every_review_view().checked.unwrap();
+    assert!(checked.reviews.known().is_some(), "{:?}", checked.reviews);
     since_a_visit(&mut app, &mut wide);
     let narrow = ratatui::Terminal::with_options(
         ratatui::backend::CrosstermBackend::new(std::io::sink()),

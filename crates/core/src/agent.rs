@@ -6282,7 +6282,9 @@ mod golden {
             base_oid: None,
             ci_state: Some(Some(ngt_proto::CiState::Failure)),
             fetched_at_ms: 9,
-            pr_updated_at_ms: None,
+            // Read at the PR's last update (`summary`): its reviews are
+            // current (#856).
+            pr_updated_at_ms: Some(2),
             checks_at_ms: 9,
             head_sha: Some("a".repeat(40)),
             checks: (0..n).map(check).collect(),

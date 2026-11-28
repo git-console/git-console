@@ -1079,6 +1079,8 @@ actionable.
   `PrView::checked` is `None` (only before the cache read): the PR view
   fixtures in `render.rs` leave it `None`, so their snapshots do not
   move. Facts of another head than the row's say one `not known` row.
+  Reviews read before the PR's last update say `not known` (#856): a
+  fixture meant to be current sets `pr_updated_at_ms` (as `mockup()`).
   At 71 cells (the facts column) a review row must fit: names are cut at
   14 cells and the words are short (`wants changes`, a 7-cell ID).
 - `:next`'s approval facts (#672 part 2) are title tags (`[approval

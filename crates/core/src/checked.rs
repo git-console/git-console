@@ -8,7 +8,8 @@
 //! Facts only: no score, no "safe", no ranking of people. A fact ngt did
 //! not read is `NotKnown` with its reason, never empty and never a guess.
 //! A list GitHub cut says so. Every fact is for the row's head: a read for
-//! another head says nothing for this one.
+//! another head says nothing for this one. The reviews also need a read
+//! at or after the PR's last update: an older one can miss a review.
 //!
 //! `of` is a pure function; the cache read calls it, off the UI loop, with
 //! the stored commit list (`xray`) and CODEOWNERS (`xray path`).
@@ -59,7 +60,7 @@ pub enum Why {
     /// GitHub cut a list the fact needs.
     Cut,
     /// The detail was read before the PR's last update: a newer review
-    /// can be missing (`:next`, #672).
+    /// can be missing (`:next`, #672; the PR view's reviews, #856).
     BeforeUpdate,
     /// An approver of the head has an account type ngt does not know.
     KindNotKnown,
@@ -350,7 +351,12 @@ pub fn of(pr: &PrView, commits: Option<&HeadCommits>, owners: Option<&StoredOwne
         Some(base) => c.base.as_ref() == Some(base),
         None => true,
     };
+    // A newer review moves the PR's update: a read before it can miss
+    // one (#856). The checks keep the head's rule.
     let reviews = match detail {
+        Ok(d) if !read_since_update(d, pr.summary.updated_at_ms) => {
+            Fact::NotKnown(Why::BeforeUpdate)
+        }
         Ok(d) => Fact::Known(reviews(
             d,
             h,
@@ -503,7 +509,7 @@ pub fn head_approvals(pr: &PrSummary, d: Option<&PrDetailView>) -> HeadApprovals
     if d.head_sha.as_deref() != Some(h) {
         return HeadApprovals::not_known(Why::OldRead);
     }
-    if !d.pr_updated_at_ms.is_some_and(|u| u >= pr.updated_at_ms) {
+    if !read_since_update(d, pr.updated_at_ms) {
         return HeadApprovals::not_known(Why::BeforeUpdate);
     }
     let r = reviews(d, h, None);
@@ -544,6 +550,12 @@ pub fn head_approvals(pr: &PrSummary, d: Option<&PrDetailView>) -> HeadApprovals
         bots_only,
         why: why.filter(|_| old.is_none() || bots_only.is_none()),
     }
+}
+
+/// The detail `d` was read at or after the PR's last update the cache
+/// holds (`updated_at_ms`): no newer review can be missing from it.
+fn read_since_update(d: &PrDetailView, updated_at_ms: i64) -> bool {
+    d.pr_updated_at_ms.is_some_and(|u| u >= updated_at_ms)
 }
 
 /// What came after commit `c` in the PR's commits read for the head.
@@ -846,7 +858,8 @@ mod tests {
                 base_oid: Some(oid('0')),
                 ci_state: None,
                 fetched_at_ms: 9,
-                pr_updated_at_ms: None,
+                // Read at the PR's last update: its reviews are current.
+                pr_updated_at_ms: Some(2),
                 checks_at_ms: 9,
                 head_sha: Some(head()),
                 checks_total: checks.len() as u64,
@@ -1169,6 +1182,49 @@ mod tests {
         v.summary.details.as_mut().unwrap().head_sha = None;
         let c = of(&v, None, None);
         assert_eq!((c.head, c.checks), (None, Fact::NotKnown(Why::NotRead)));
+    }
+
+    /// #856: a detail read before the PR's last update (same head) can
+    /// miss a newer review. Its reviews and the head's approvals are not
+    /// known, never "no person approved the head"; an owner's approval
+    /// is not known. Facts with their own reads keep them.
+    #[test]
+    fn reviews_read_before_the_last_update_are_not_known() {
+        let mut v = view(
+            vec![review(
+                "copilot",
+                AuthorKind::Bot,
+                "APPROVED",
+                Some(Some('f')),
+            )],
+            vec![],
+            &["src/a.rs"],
+        );
+        let owners = StoredOwners {
+            branch: Some("main".into()),
+            file: OwnersText::Text("* @lena\n".into()),
+            errors: Some(vec![]),
+            fetched_at_ms: 7,
+        };
+        let c = of(&v, None, Some(&owners));
+        assert_eq!(c.reviews.known().unwrap().on_head.people, 0);
+        let lena = |c: &Checked| c.owners.known().unwrap().owners[0].approved_head;
+        assert_eq!(lena(&c), Some(false));
+        // A person approved the head after the read: GitHub moved the
+        // PR's update, the stored detail did not see it.
+        v.summary.updated_at_ms = 3;
+        let c = of(&v, None, Some(&owners));
+        assert_eq!(c.reviews, Fact::NotKnown(Why::BeforeUpdate));
+        assert_eq!(lena(&c), None);
+        assert!(c.checks.known().is_some() && c.tests.known().is_some());
+        // A detail stored before ngt kept the PR's update.
+        v.summary.updated_at_ms = 2;
+        v.detail.as_mut().unwrap().pr_updated_at_ms = None;
+        let c = of(&v, None, Some(&owners));
+        assert_eq!(c.reviews, Fact::NotKnown(Why::BeforeUpdate));
+        // Read after the update: known again.
+        v.detail.as_mut().unwrap().pr_updated_at_ms = Some(4);
+        assert!(of(&v, None, None).reviews.known().is_some());
     }
 
     /// Test files by the areas' rule; owners by the stored CODEOWNERS of

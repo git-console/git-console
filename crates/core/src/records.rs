@@ -4948,7 +4948,8 @@ mod tests {
 
 /// What the host says was checked on a PR's head (#672). Each part is
 /// `"unknown"` when ngt did not read it, and its `_unknown` field says
-/// why: `not_read`, `old_read` (read for another head), `cut` (GitHub
+/// why: `not_read`, `old_read` (read for another head), `before_update`
+/// (the reviews were read before the PR's last update), `cut` (GitHub
 /// listed only part), `rules_not_read`, `files_not_read`,
 /// `owners_not_read`, `owners_other_branch`, `owners_unreadable`,
 /// `owners_skipped`, `base_not_read`, `not_open`; else `null`.

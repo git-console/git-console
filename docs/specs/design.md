@@ -1425,7 +1425,12 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   reports errors on left out, as GitHub does) and Base (in the Base
   line's words: `merged branches' commits too` for GitHub's count, and
   the read's age). Facts only, no score. A fact ngt did not read says
-  `not known (why)`; facts read for an older head say only that. No
+  `not known (why)`; facts read for an older head say only that. The
+  Review facts need the detail read at or after the PR's last update
+  (#856): a newer review can be missing from an older read, so they say
+  `not known (read before the PR's last update)` until the next read,
+  never `no person approved the head`. The owners' approvals are then
+  not known too. No
   block before a read fills it, as the Path. A known limit: GitHub lists
   at most 100 latest reviews, and ngt keeps no count of them, so a
   reviewer past 100 is not flagged.
