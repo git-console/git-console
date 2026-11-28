@@ -238,11 +238,12 @@ const KEYS: &[Entry] = &[
         short: "base moved",
     },
     // NEX-423: the issue the Fixes line names (a picker with several).
+    // NEX-441: in go to (`.`) now; the key goes in the next release.
     Entry {
         keys: &[Key::char('i')],
         hint: "i",
-        label: "the issue it fixes",
-        priority: 5,
+        label: "the issue it fixes (now .)",
+        priority: HELP_ONLY,
         group: Group::GoTo,
         short: "issue",
     },
@@ -484,6 +485,8 @@ pub struct PrDetailView {
     drift_list: Option<super::drift::List>,
     /// `i` with several issues on the Fixes line (NEX-423).
     issue_picker: Option<super::issue::IssuePicker>,
+    /// What a key says in the header: `i`'s move (NEX-441).
+    note: Option<super::status::Message>,
     /// The PR the list last had chosen, by number (keep-position rule).
     drift_memory: Memory<u64>,
     /// The user's last visit before this one (NEX-315): `None` until the
@@ -830,6 +833,7 @@ impl PrDetailView {
             standing: None,
             drift_list: None,
             issue_picker: None,
+            note: None,
             drift_memory: Memory::default(),
             files_error: None,
             opened: None,
@@ -3618,6 +3622,10 @@ fn outline_row(
 }
 
 impl Component for PrDetailView {
+    fn take_message(&mut self) -> Option<super::status::Message> {
+        self.note.take()
+    }
+
     /// The merge key's note: the Merge line's verdict (NEX-257).
     fn note(&self, index: usize) -> Option<super::ActionNote> {
         (index == MERGE)
@@ -3862,6 +3870,7 @@ impl Component for PrDetailView {
             }
             CLOSE => return self.prepare(WriteKind::Reopen),
             ISSUE => {
+                self.note = Some(super::status::Message::info(crate::keys::I_GOES));
                 let items = self
                     .fixes
                     .iter()

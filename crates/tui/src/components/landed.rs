@@ -175,12 +175,13 @@ const ENTRIES: [Entry; 19] = [
     // The preview, as the list's (founder, 2026-11-05).
     crate::keys::PREVIEW,
     crate::keys::SCROLL_PREVIEW,
-    // NEX-423: the issue the landing's `closes` tag names.
+    // NEX-423: the issue the landing's `closes` tag names. NEX-441: in go
+    // to (`.`) now; the key goes in the next release.
     Entry {
         keys: &[Key::char('i')],
         hint: "i",
-        label: "the issue it closes",
-        priority: 5,
+        label: "the issue it closes (now .)",
+        priority: crate::keys::HELP_ONLY,
         group: Group::GoTo,
         short: "issue",
     },
@@ -3219,6 +3220,10 @@ impl Component for LandedView {
             (CHECKS, _) => return self.find(Goal::Checks),
             (XRAY, _) => return self.find(Goal::Xray),
             (ISSUE, _) => {
+                if self.chosen().is_none() {
+                    return Action::Consumed;
+                }
+                self.note = Some(Message::info(crate::keys::I_GOES));
                 let Some(row) = self.chosen() else {
                     return Action::Consumed;
                 };

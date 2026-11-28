@@ -613,6 +613,8 @@ pub struct App {
     /// `-` swaps the views above the list with `left`: the last move was
     /// a top-level view or such a swap.
     swap: bool,
+    /// `keys::I_GOES` was said: once a session (NEX-441).
+    told_i: bool,
     /// Top-level views that left the stack, the newest last, at most
     /// `KEPT_TOPS`: opened again, they come back with their place, tab
     /// and filter (NEX-278).
@@ -931,6 +933,7 @@ impl App {
             last_went_back: false,
             left: Vec::new(),
             swap: false,
+            told_i: false,
             tops: Vec::new(),
             theme,
             quit: false,
@@ -1283,6 +1286,14 @@ impl App {
             self.send(Command::Refresh);
         }
         self.tell_stopped();
+        // What the key said, before a view it opens covers its view
+        // (`i`'s move, NEX-441).
+        if matches!(
+            action,
+            Action::Push(_) | Action::OpenIssue(..) | Action::Find(..)
+        ) {
+            self.take_view_messages();
+        }
         self.handle_action(action);
         self.ask_colour();
     }
@@ -1462,6 +1473,9 @@ impl App {
     /// before. It goes at the next key, or after `MESSAGE_MS` unless it
     /// reports a failure.
     fn say(&mut self, message: Message) {
+        if message.text == keys::I_GOES && std::mem::replace(&mut self.told_i, true) {
+            return;
+        }
         let until = (message.tone != Tone::Failure).then_some(self.now_ms + MESSAGE_MS);
         self.message = Some((message, until, self.now_ms));
     }

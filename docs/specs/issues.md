@@ -313,11 +313,13 @@ once; in the Triage tab decisions are staged (see Triage). Keys go into
   new read of the open PR. No stored link, no line: never "closes
   none". Built (NEX-423): `i` opens the issue, a picker when the PR
   closes several. Enter keeps its meaning there (the diff at the chosen
-  thread), so the Fixes line has its own key.
+  thread). Since NEX-441 go to (`.`) lists the issue; `i` goes in the
+  next release.
 - **Landed:** a `closes #n` tag on a landing whose PR closes issues.
   Built (NEX-422): `closes #1190`, `closes cli/go-gh#12` for another
-  repo, `closes #1190 +2` for more, from the same stored links. `i`
-  opens the issue (a picker with several, NEX-423): Enter opens the PR.
+  repo, `closes #1190 +2` for more, from the same stored links. Go to
+  (`.`) lists the issues (NEX-441); `i` opens them until the next
+  release (a picker with several, NEX-423). Enter opens the PR.
 - **Landed releases:** the issues each release fixed, from the same
   links. Built (NEX-426), see "Issues per release" below.
 - **`:next`:** an issue lane, YOUR ISSUES: issues assigned to me whose

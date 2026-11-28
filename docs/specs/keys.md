@@ -176,7 +176,7 @@ each one.
 | `B` | PR | base moved: the PRs merged into the base since the PR's merge base, those that touch its files first (`✦`: the same files, not a conflict check; `?`: not sure, a file list is cut). Enter opens the chosen PR, `d` its diff, `/` filters (below), Esc or `q` closes; it opens again on the PR it was on, also after a read sorts it again. A bot is `renovate b`, as in the list. Offered when the Base line lists PRs (`· B`; NEX-387; also from the `:` bar's list of actions) |
 | `c` | PR, diff | comment on the PR |
 | `c` | x-ray | on a version: compare it with another one |
-| `i` | PR, landed | the issue the PR closes (the Fixes line, the `closes` tag); a picker with several (NEX-423) |
+| `i` | PR, landed | goes in the next release (NEX-441, doc 73 rule 7): the issue the PR closes is in go to (`.`). Until then `i` still opens it (the Fixes line, the `closes` tag; a picker with several, NEX-423) and says once a session `i opens the issue until the next release: use .`. The footer no longer offers it; `?` lists it as `the issue it closes (now .)` |
 | `i` | Triage tab, issue | needs info |
 | `C` | list, PR | checks |
 | `C` | `:next`, landed, activity, search, overlap, path, issues, Triage | the checks of the PR on the row (NEX-289); on an issue row the closing PR it shows (NEX-441) |

@@ -2688,6 +2688,8 @@ const LETTERS: &[(char, &[&str])] = &[
         'h',
         &["unfold/fold", "unfold/fold stale", "show/hide folded files"],
     ),
+    // NEX-441: the issue went to go to (`.`); `i` keeps this one.
+    ('i', &["since you looked"]),
     ('j', &["move"]),
     ('J', &["scroll preview"]),
     ('k', &["move"]),
@@ -2716,20 +2718,17 @@ const LETTERS: &[(char, &[&str])] = &[
     ('Z', &["other tab"]),
 ];
 
-/// Letters that mean something else in one view. `i` has no meaning of
-/// its own: it stays until go-to ships (founder, 2026-11-24). Each entry
-/// must be in its view's table: the list can only shrink.
+/// Letters that mean something else in one view. Each entry must be in
+/// its view's table: the list can only shrink.
 const LETTER_EXCEPTIONS: &[(&str, char, &str)] = &[
     ("list", 'm', "merge, when ready"),
     ("triage", 'c', "comment"),
     ("triage", 'i', "needs info"),
     ("triage", 'l', "labels"),
-    ("next", 'i', "since you looked"),
-    // Its tab: one table of keys.
-    ("following", 'i', "since you looked"),
     // A landing with no PR, or a red one: its runs (NEX-290, NEX-335).
     ("landed", 'C', "runs  "),
-    ("landed", 'i', "the issue it closes"),
+    // The old key, for one release: the issue is in go to (NEX-441).
+    ("landed", 'i', "the issue it closes (now .)"),
     ("activity", 'i', "what changed"),
     // The old key, for one release (NEX-441).
     ("ci board", 'P', "preview: p from the next release on"),

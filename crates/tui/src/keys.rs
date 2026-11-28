@@ -90,6 +90,10 @@ impl Group {
 /// Shown in the `?` help only.
 pub const HELP_ONLY: u8 = u8::MAX;
 
+/// `i` on a landing or a PR with an issue (NEX-441, doc 73 rule 7): the
+/// issue moved to go to (`.`). Said once a session (`App::say`).
+pub const I_GOES: &str = "i opens the issue until the next release: use .";
+
 /// The cells between two hints in the footer: ` · `.
 const SEP: usize = 3;
 

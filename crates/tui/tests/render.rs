@@ -20744,6 +20744,54 @@ mod landed_view {
         );
     }
 
+    /// NEX-441 (doc 73 rule 7): the issue is in go to (`.`). For one
+    /// release `i` still opens it and says so, once a session; the footer
+    /// offers it no more, and `?` says where it went.
+    #[test]
+    fn i_opens_the_issue_until_the_next_release() {
+        let says = "i opens the issue until the next release: use .";
+        let mut f = feed();
+        for r in &mut f.rows {
+            r.closes = vec![("cli/go-gh".into(), 12)];
+        }
+        let mut h = Harness::new(IconSet::Unicode).with(normal()).no_preview();
+        h.press(KeyCode::Char('L'));
+        h.app.update(&Update::Landed(Box::new(f)));
+        // The header offered `i issue` at 120 and 200 columns.
+        for (w, rows) in [(120, 35), (200, 50)] {
+            let screen = h.screen(w, rows);
+            let words: Vec<&str> = screen.split_whitespace().collect();
+            assert!(!words.windows(2).any(|p| p == ["i", "issue"]), "{screen}");
+        }
+        let opened = |h: &mut Harness| {
+            std::iter::from_fn(|| h.commands.try_recv().ok()).any(|c| {
+                matches!(c,
+                Command::OpenIssue {
+                    target: ngt_core::grammar::IssueTarget::Ref { full_name, number: 12, .. },
+                    ..
+                } if full_name == "cli/go-gh")
+            })
+        };
+        opened(&mut h);
+        h.press(KeyCode::Char('i'));
+        assert!(opened(&mut h));
+        let screen = h.screen(160, 34);
+        assert_eq!(screen.matches(says).count(), 1, "{screen}");
+        // Once a session: the next `i`, here or in another view, opens it
+        // and says nothing.
+        h.press(KeyCode::Esc);
+        assert_eq!(h.app.view_name(), "Landed");
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('i'));
+        assert!(opened(&mut h));
+        assert!(!h.screen(160, 34).contains(says));
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Char('?'));
+        type_text(&mut h, "issue");
+        let help = h.screen(160, 34);
+        assert!(help.contains("the issue it closes (now .)"), "{help}");
+    }
+
     /// NEX-422: a landing whose PR closes issues says so after its title:
     /// the first, then how many more; another repo's issue by its ref.
     #[test]
@@ -48607,11 +48655,23 @@ mod issues_view {
         assert!(at("? acme/web#12") > fixes, "{screen}");
         assert!(fixes < at("Size"), "first in the facts: {screen}");
         insta::assert_snapshot!(screen);
+        // NEX-441: the header no longer offers `i`: go to has the issue.
+        for (w, rows) in [(120, 35), (200, 50)] {
+            let screen = h.screen(w, rows);
+            let words: Vec<&str> = screen.split_whitespace().collect();
+            assert!(!words.windows(2).any(|p| p == ["i", "issue"]), "{screen}");
+        }
         // NEX-423: `i` opens the issue: a picker of the two, then the
         // stored one by its ID, with its row.
         commands_of(&mut h);
         h.press(KeyCode::Char('i'));
         assert!(h.screen(80, 24).contains("issues it closes"));
+        // NEX-441: the issue is in go to now; `i` says so.
+        let header = h.screen(160, 34);
+        assert!(
+            header.contains("i opens the issue until the next release: use ."),
+            "{header}"
+        );
         h.press(KeyCode::Enter);
         let sent = commands_of(&mut h);
         assert!(

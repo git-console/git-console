@@ -2474,6 +2474,10 @@ tool copies the matching section into the GitHub release notes.
   bare `--confirm` is now a usage error (NEX-45).
 
 ### Deprecated
+- `i` on a landing and in the PR view goes in the next release (NEX-441):
+  go to (`.`) lists the issue the PR closes. `i` still opens it and says
+  so once a session; the footer no longer offers it. `i` keeps "since
+  you looked" in `:next`.
 - `P` on the CI board goes in the next release (NEX-441): `p` is the
   preview. It says so.
 - `W` in the diff goes in the next release (NEX-441): use `_`. It still
