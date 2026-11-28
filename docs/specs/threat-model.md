@@ -1053,6 +1053,23 @@ Controls:
   screen (`web.rs:300`). Tests use a `GH_BROWSER` script, never a real
   browser.
 
+- The herdr plugin (`integrations/herdr`, NEX-195) runs as the user,
+  started by herdr, which does not sandbox plugins. It runs `ngt next
+  --json` and `ngt pr list --mine --json` (cache reads) and `git` on the
+  agent's folder, and passes herdr only numbers, ngt's CI words and fixed
+  text, as arguments (herdr runs it without a shell). No title, body,
+  login, branch or repo name, and no token, reaches herdr's metadata,
+  which herdr shows and may keep. A pane ID from herdr becomes an
+  argument only when it is letters, digits and `:_.-` and starts with a
+  letter or digit, so none reads as an option; the pane list comes on
+  fd 3 and every command in the loop reads `/dev/null`, so none can eat
+  it. The run's lock is in herdr's state folder for the plugin, else
+  `XDG_RUNTIME_DIR`, else `ngt-herdr-<uid>` (0700, owned by the user,
+  not a symlink) in `TMPDIR`, never a name other users share; an old
+  lock is taken over only when its run has ended (review of #848).
+  Tests `each_agent_pane_gets_counts_and_nothing_else`,
+  `an_odd_pane_id_is_skipped`, `the_lock_is_in_a_private_folder`.
+
 Limits: gh and openers are found on `PATH`; whoever controls `PATH`,
 `GH_EDITOR`, `GIT_EDITOR`, `EDITOR`, gh's config or `GH_BROWSER`
 controls what runs (the user's environment).

@@ -1,0 +1,5 @@
+{"id":"cli","result":{"type":"agent_list","agents":[
+{"pane_id":"w1:p1","workspace_id":"w1","tab_id":"w1:t1","agent":"claude","agent_status":"working","cwd":"@R1@","foreground_cwd":"@R1@"},
+{"pane_id":"w1:p2","workspace_id":"w1","tab_id":"w1:t1","agent":"codex","agent_status":"idle","cwd":"@R2@"},
+{"pane_id":"w2:p1","workspace_id":"w2","tab_id":"w2:t1","agent":"claude","agent_status":"done","cwd":"@PLAIN@"}
+]}}

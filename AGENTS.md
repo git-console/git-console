@@ -32,6 +32,7 @@ decisions, the non-negotiables, the architecture and the roadmap.
 - `crates/cli`    JSON / NDJSON front-end (library; same grammar as the TUI `:` bar)
 - `crates/mcp`    `ngt mcp`: the agent commands as MCP tools over stdio (library, ADR 0028)
 - `docs/adr`      one ADR per architectural decision; add one for any new dependency
+- `integrations/herdr` the herdr plugin: a POSIX sh script on `ngt`'s JSON (NEX-195)
 - `docs/research/engineering` research per topic; a number that is missing was a private note
 
 Crate and binary names carry the placeholder prefix `ngt` until the name is decided.

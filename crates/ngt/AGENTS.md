@@ -217,3 +217,10 @@ actionable.
   fails when a world or CLI change moves one. Change the answer and the
   file's `version` together. A read that needs the host logs
   `code="auth"` there; the checker counts those lines.
+- The herdr plugin's script (`integrations/herdr/ngt-herdr.sh`) is
+  tested in `tests/herdr_plugin.rs` with a stand-in `herdr` and `ngt`.
+  Its ngt fixtures were recorded from the agent benchmark's demo world:
+  record them again when `ngt next --json` or `pr list --mine --json`
+  changes a field it reads (`lane`, `repo`, `head_ref`, `ci`,
+  `meta.sources[].synced_at_ms`, `meta.synced_at_ms`). The tests need
+  jq and git; without them they skip, except on CI (`CI` set).

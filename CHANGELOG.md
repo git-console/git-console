@@ -7,6 +7,13 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- A herdr plugin (NEX-195, #673, `integrations/herdr`): on each agent
+  pane, the PR of the agent's branch with its CI, the PRs in that repo
+  that wait for your review, and how old ngt's data is. Counts and fixed
+  words only: no title, no host text, no token. It reads ngt's cache
+  (no `--sync`), so it spends no API point. When ngt cannot read its
+  cache it says "no data from ngt", never 0; a list ngt never synced
+  shows `?`.
 - `ngt config import-gh-dash [FILE] [--confirm]` (#673): imports the PR
   and issue sections of a gh-dash config as `[[sections]]` and
   `[[issues.tabs]]`. It shows what it would add and writes only with
