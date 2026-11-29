@@ -446,6 +446,88 @@ fn check_medians(
         .collect())
 }
 
+/// The push runs of the default branch that "passed when run again" counts
+/// (#669, `run_again`): of one repo, from a time, of the workflows named
+/// in the JSON array `?3`. A run whose first attempt passed or was
+/// cancelled says nothing about it: only a failed first attempt and one
+/// not known come back. It walks the repo's runs by `runs_by_commit`
+/// (`the_run_again_read_walks_one_repos_runs`).
+pub(super) const RUN_AGAIN_SQL: &str =
+    "SELECT workflow_id, name, attempt, status, conclusion, first_conclusion, created_at_ms
+     FROM workflow_runs
+     WHERE repo_db_id = ?1 AND event = 'push' AND created_at_ms >= ?2
+       AND name IN (SELECT value FROM json_each(?3))
+       AND (first_conclusion IS NULL
+            OR first_conclusion IN ('failure', 'timed_out', 'startup_failure'))";
+
+/// For each workflow of `checks` that fails, what its push runs on the
+/// repo's default branch say about running again (#669), in the order of
+/// `run_again::failing_workflows`. One read of the repo's runs, only when
+/// a workflow fails; `RunAgain::NotRead` when ngt never read the repo's
+/// push runs list.
+fn run_again(
+    conn: &Connection,
+    pk: i64,
+    checks: &[CheckRecord],
+    events_known: bool,
+) -> Result<Vec<(String, crate::run_again::RunAgain)>> {
+    use crate::run_again::{MainRun, RunAgain, Window, failing_workflows};
+    let (newest, _) = crate::checks::worst_first(checks, events_known);
+    let workflows = failing_workflows(&newest);
+    if workflows.is_empty() {
+        return Ok(Vec::new());
+    }
+    // The repo, its default branch, where its push list starts and when
+    // it last answered.
+    type PushList = (i64, Option<String>, Option<i64>, Option<i64>);
+    let list: Option<PushList> = conn
+        .prepare_cached(
+            "SELECT p.repo_db_id, s.branch, coalesce(s.push_kept_ms, s.push_since_ms),
+                    s.push_read_ms
+             FROM pull_requests p LEFT JOIN landed_sync s ON s.repo_db_id = p.repo_db_id
+             WHERE p.pk = ?1",
+        )
+        .and_then(|mut s| {
+            s.query_row([pk], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+                .optional()
+        })
+        .map_err(|e| Error::cache("read the push runs list", e))?;
+    let Some((repo, Some(branch), Some(start_ms), Some(read_ms))) = list else {
+        return Ok(workflows
+            .into_iter()
+            .map(|w| (w, RunAgain::NotRead))
+            .collect());
+    };
+    let window = Window::before(branch, start_ms, read_ms);
+    let names = serde_json::to_string(&workflows)
+        .map_err(|e| Error::Internal(format!("workflow names: {e}")))?;
+    let runs = conn
+        .prepare_cached(RUN_AGAIN_SQL)
+        .and_then(|mut s| {
+            s.query_map(params![repo, window.from_ms, names], |r| {
+                Ok(MainRun {
+                    // The schema holds both above 0.
+                    workflow_id: r.get::<_, i64>(0)?.unsigned_abs(),
+                    name: r.get(1)?,
+                    attempt: u32::try_from(r.get::<_, i64>(2)?).unwrap_or(u32::MAX),
+                    status: r.get(3)?,
+                    conclusion: r.get(4)?,
+                    first_conclusion: r.get(5)?,
+                    created_at_ms: r.get(6)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .map_err(|e| Error::cache("read the runs run again", e))?;
+    Ok(workflows
+        .into_iter()
+        .map(|w| {
+            let a = RunAgain::of(&runs, &w, window.clone());
+            (w, a)
+        })
+        .collect())
+}
+
 /// The finished check runs stored for `heads` of a repo (NEX-386), from
 /// `check_history`: one read per head, by the primary key's repo.
 pub(super) fn check_runs(
@@ -520,6 +602,12 @@ pub struct PrDetailView {
     /// Empty in the details of `next_inputs`, which reads none: not read,
     /// never "no median".
     pub check_medians: Vec<Option<CheckMedian>>,
+    /// Per workflow of `checks` that fails, by its name: what the repo's
+    /// push runs on the default branch say about running it again (#669,
+    /// `run_again`). Empty when none fails, and in the details of
+    /// `next_inputs` and the standings, which read none: a failing
+    /// workflow missing here is not read, never "no answer".
+    pub run_again: Vec<(String, crate::run_again::RunAgain)>,
     /// The host's count; more than `checks.len()` when the list was cut.
     pub checks_total: u64,
     /// The checks carry their event (NEX-89); `false` on checks stored
@@ -5638,6 +5726,11 @@ fn pr_detail_with(conn: &Connection, pk: i64, words: Words) -> Result<Option<PrD
         Words::Read => check_medians(conn, pk, head_sha.as_deref(), fetched_at_ms, &checks)?,
         Words::DigestOnly | Words::Standing => Vec::new(),
     };
+    // #669: as the medians, only where a view shows it.
+    let run_again = match words {
+        Words::Read => run_again(conn, pk, &checks, events_known)?,
+        Words::DigestOnly | Words::Standing => Vec::new(),
+    };
     let ci_state = ci_state
         .map(|s| match s.as_str() {
             "" => Ok(None),
@@ -5655,6 +5748,7 @@ fn pr_detail_with(conn: &Connection, pk: i64, words: Words) -> Result<Option<PrD
         checks_at_ms,
         checks,
         check_medians,
+        run_again,
         checks_total: count(checks_total)?,
         events_known,
         merge: merge_json

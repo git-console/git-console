@@ -172,6 +172,10 @@ pub struct CiView {
     /// it passes (NEX-263). `scale` is the longest of them all.
     times: Vec<(Option<i64>, Option<CheckMedian>)>,
     scale: i64,
+    /// By a workflow group's title: what its runs on the default branch
+    /// say about running it again (#669), at three lengths, the longest
+    /// first. Only a group with a failing check and an answer.
+    run_again: std::collections::HashMap<String, [String; 3]>,
     /// Per check in `checks`: whether it must pass before the merge
     /// (#676, `checks::required`). `None`: not known.
     required: Vec<Option<bool>>,
@@ -280,6 +284,7 @@ impl CiView {
             checks: Vec::new(),
             times: Vec::new(),
             scale: 0,
+            run_again: std::collections::HashMap::new(),
             required: Vec::new(),
             names: 0,
             replaced: 0,
@@ -389,6 +394,10 @@ impl CiView {
         let listed: Vec<(Outcome, &CheckRecord)> =
             self.checks.iter().map(|(o, c)| (*o, c)).collect();
         self.required = checks::required(&self.pr, d, &listed);
+        self.run_again = checks::run_again_words(&listed, &d.run_again)
+            .into_iter()
+            .map(|(workflow, words)| (clean(&workflow), words))
+            .collect();
         self.names = listed
             .iter()
             .zip(&self.required)
@@ -591,6 +600,26 @@ impl CiView {
         // #676: a row with no `required` is then not "not required".
         out.extend(checks::required_unknown(&self.required, t));
         out
+    }
+
+    /// A workflow group's title, faint, and after it what its runs on the
+    /// default branch say about running it again (#669): the longest of
+    /// its three lengths that fits `cols`, else the shortest cut.
+    fn group_line(&self, name: &str, cols: usize, t: &crate::theme::Theme) -> Line<'static> {
+        let head = format!("  {name}");
+        let Some(words) = self.run_again.get(name) else {
+            return Line::styled(head, t.faint);
+        };
+        let room = cols.saturating_sub(width(&head) + 2);
+        let text = words
+            .iter()
+            .find(|w| width(w) <= room)
+            .cloned()
+            .unwrap_or_else(|| fit(&words[2], room, t.icons.ellipsis));
+        Line::from(vec![
+            Span::styled(head, t.faint),
+            Span::styled(format!("  {text}"), t.muted),
+        ])
     }
 
     /// The columns for `cols` cells: the name's width, the bars (from
@@ -1027,7 +1056,7 @@ impl Component for CiView {
             .map(|at| (at, &self.rows[at]))
             .map(|(at, row)| match row {
                 // Over the glyphs, as landed's day heads (NEX-288).
-                Row::Group(name) => Line::styled(format!("  {name}"), t.faint),
+                Row::Group(name) => self.group_line(name, usize::from(body.width), t),
                 Row::Check(i) => {
                     let (o, check) = &self.checks[*i];
                     let time = self.times.get(*i).copied().unwrap_or((None, None));

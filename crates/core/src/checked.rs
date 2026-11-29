@@ -865,6 +865,7 @@ mod tests {
                 checks_total: checks.len() as u64,
                 checks,
                 check_medians: Vec::new(),
+                run_again: Vec::new(),
                 events_known: true,
                 merge: Some(rules(&["build", "docs-check", "e2e"])),
                 opinions: Some(Opinionated {

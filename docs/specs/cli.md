@@ -1247,7 +1247,19 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   check says it found (a check run's output title, a status's
   description; host text, cleaned, at most 256 characters, a longer
   one cut and ended with `…`). Checks stored before ngt read these
-  say `null` until the next detail read. `meta.replaced` counts older
+  say `null` until the next detail read. A failing check has
+  `run_again` (#669): how often its workflow's push runs on the repo's
+  default branch failed on their first attempt and then passed when run
+  again on the same commit, by the rule of the PR view's line: `passed`
+  of `of` (the runs that ran again and passed or failed again), with
+  `cancelled`, `other_end`, `not_run_again` and `running` counted apart,
+  `first_not_known` (runs whose first attempt ngt did not see end: never
+  "passed the first time"), the `branch`, the window (`from_ms` to
+  `to_ms`, the 30 days before ngt last read the push runs list) and
+  `source: "actions_run_attempts"`. Else `"unknown"`, and
+  `run_again_unknown` says why: `not_actions` (another app's check or a
+  commit status has no attempts), `not_read`, `two_workflows` or
+  `too_few` (under 10). A check that does not fail has neither field. `meta.replaced` counts older
   runs a newer run of the same check replaced (not printed, as GitHub's
   merge box does not count them),
   `meta.checks_complete: false` says GitHub's list was cut, and

@@ -4551,6 +4551,24 @@
                 "null"
               ]
             },
+            "run_again": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/OrUnknown2"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only on a failing check (#669): how often its workflow's push runs\non the repo's default branch failed on their first attempt and then\npassed when run again. `unknown`, with `run_again_unknown` saying\nwhy, where ngt cannot say it."
+            },
+            "run_again_unknown": {
+              "description": "Why `run_again` is `unknown`: `not_actions` (another app's check or\na commit status: no attempts), `not_read` (ngt has not read the\nrepo's push runs), `two_workflows` (two workflows of the name ran)\nor `too_few` (under 10 runs ran again and ended). `null` when\nknown; left out with `run_again`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "started_at_ms": {
               "format": "int64",
               "type": [
@@ -4808,6 +4826,95 @@
             }
           ],
           "description": "A value, or `\"unknown\"`."
+        },
+        "OrUnknown2": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunAgain"
+            },
+            {
+              "$ref": "#/$defs/UnknownWord"
+            }
+          ],
+          "description": "A value, or `\"unknown\"`."
+        },
+        "RunAgain": {
+          "description": "What a repo's push runs on its default branch say about running a\nworkflow again (#669, `run_again`): the runs of the workflow created\nfrom `from_ms` to `to_ms` whose first attempt failed. Only runs whose\nfirst attempt ngt saw end count; the others are `first_not_known`.",
+          "properties": {
+            "branch": {
+              "description": "The default branch, host text.",
+              "type": "string"
+            },
+            "cancelled": {
+              "description": "They ran again, and the latest attempt was cancelled: not counted.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "first_not_known": {
+              "description": "Runs of the window whose first attempt ngt did not see end: not\ncounted, never \"passed the first time\".",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "from_ms": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "not_run_again": {
+              "description": "They did not run again.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "of": {
+              "description": "They ran again, and the latest attempt passed or failed: the ratio\nis `passed` of `of`.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "other_end": {
+              "description": "They ran again, and the latest attempt ended another way\n(`skipped`, `neutral`, …): not counted.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "passed": {
+              "description": "They ran again on the same commit, and the latest attempt passed.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "running": {
+              "description": "They run again now.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "source": {
+              "description": "`actions_run_attempts`.",
+              "type": "string"
+            },
+            "to_ms": {
+              "description": "When ngt last read the push runs list.",
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "branch",
+            "passed",
+            "of",
+            "cancelled",
+            "other_end",
+            "not_run_again",
+            "running",
+            "first_not_known",
+            "from_ms",
+            "to_ms",
+            "source"
+          ],
+          "type": "object"
         },
         "Trust": {
           "description": "A trust label (NEX-82), in the shape of GitHub's MCP labels. On a row:\nthat row. On `meta`: the strictest label of the rows, what the whole\nresult must be treated as.",

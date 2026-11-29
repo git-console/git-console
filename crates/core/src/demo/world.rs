@@ -1019,6 +1019,7 @@ fn detail(now: Time, p: &Pr) -> PrDetailView {
                 })
             })
             .collect(),
+        run_again: Vec::new(),
         checks_total: checks.len() as u64,
         checks,
         events_known: true,

@@ -1500,6 +1500,23 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   read the same show the whole name under them. A state ngt does not
   know shows `not known`, and what the host sent after the row
   (`(COMPLETED/X)`), or under the name when the row has no room.
+  Under the first failing check of an Actions workflow, one muted line
+  says how often that workflow's runs on the default branch failed on
+  their first attempt and then passed when run again on the same commit
+  (#669, doc 72 §3): `CI on main: failed, then passed on the same commit
+  46 of 65 (30 days, Actions run attempts; 3 cancelled not counted)`.
+  The checks view puts the same words on the workflow's own row; at 80
+  columns the source goes first, then the window, and the count stays.
+  The rule is `core::run_again`: the push runs of the repo's default
+  branch in the 30 days before ngt last read that list (fewer when the
+  stored list starts later); only runs whose first attempt ngt saw end
+  (schema step 98); of those that failed first and ran again, the ones
+  whose latest attempt passed, of those that passed or failed. A
+  cancelled re-run is counted apart. Under 10, two workflows of the
+  name, a list never read, or a check of another app (no attempts): no
+  line. A ratio of one repo's runs, never "flaky", never about a
+  person. Read with the detail, off the frame, only when a workflow
+  fails.
   REVIEWS has one row per reviewer: a glyph from the theme (`✓`
   approved in good, `✗` changes requested in alert, `-` commented or
   dismissed, muted; `◦` pending, muted; `?` for a state ngt does not

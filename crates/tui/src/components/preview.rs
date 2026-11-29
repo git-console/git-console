@@ -2390,6 +2390,7 @@ mod tests {
                 .collect(),
             checks_total: 2,
             check_medians: vec![],
+            run_again: Vec::new(),
             events_known: true,
             merge: None,
             reviews: vec![],

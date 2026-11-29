@@ -3630,8 +3630,10 @@ No CLI or MCP command starts this optional work.
       values, also over an end and a conclusion the new read says
       otherwise; the new read's own attempt 1 fills only what ngt had not
       seen.
-    - No view reads them yet. `history.db` (ADR 0037) and the CI "done
-      by" line (doc 72, slice 5) will.
+    - "Passed when run again" reads `first_conclusion` (#669,
+      `run_again`): a run without it is not known, never "passed the first
+      time". `history.db` (ADR 0037) and the CI "done by" line (doc 72,
+      slice 5) will read the times.
 
 ## Tests the implementation must have
 

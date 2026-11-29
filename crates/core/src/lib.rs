@@ -53,6 +53,7 @@ pub mod provider;
 pub mod records;
 pub mod rerun;
 pub mod review;
+pub mod run_again;
 pub mod scope;
 pub mod search;
 pub mod seen;

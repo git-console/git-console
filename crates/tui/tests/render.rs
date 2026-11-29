@@ -1721,6 +1721,7 @@ fn with_detail(fetched_ago: i64) -> PrView {
             ],
             checks_total: 5,
             check_medians: Vec::new(),
+            run_again: Vec::new(),
             events_known: true,
             merge: None,
             reviews: vec![ReviewRecord {
@@ -22286,6 +22287,96 @@ mod ci_view {
                 );
             }
         }
+    }
+
+    /// `detail` with what the push runs on the default branch say about
+    /// running `CI` again (#669).
+    fn with_run_again(a: ngt_core::run_again::RunAgain) -> PrView {
+        let mut view = detail();
+        view.detail.as_mut().unwrap().run_again = vec![("CI".into(), a)];
+        view
+    }
+
+    fn known_run_again() -> ngt_core::run_again::RunAgain {
+        ngt_core::run_again::RunAgain::Known {
+            window: ngt_core::run_again::Window {
+                branch: "main".into(),
+                from_ms: NOW - 30 * 24 * 60 * MIN,
+                to_ms: NOW,
+            },
+            tally: ngt_core::run_again::Tally {
+                passed: 46,
+                failed_again: 19,
+                cancelled: 3,
+                ..Default::default()
+            },
+        }
+    }
+
+    /// #669: at a failing workflow, the checks view and the PR view say
+    /// how often its push runs on the default branch failed on their first
+    /// attempt and then passed when run again, with the count, the window
+    /// and the source. At 80 columns the source goes first. Too few runs,
+    /// a list not read, or two workflows of the name: no line.
+    #[test]
+    fn a_failing_workflow_says_how_often_it_passed_when_run_again() {
+        use ngt_core::run_again::{RunAgain, Tally, Window};
+        let said = "on main: failed, then passed on the same commit 46 of 65";
+        let whole = "on main: failed, then passed on the same commit 46 of 65 \
+                     (30 days, Actions run attempts; 3 cancelled not counted)";
+        let screen = |view: PrView, key: KeyCode, w: u16| {
+            let mut h = Harness::new(IconSet::Unicode).with(normal());
+            h.press(key);
+            h.app.update(&Update::Pr(Box::new(view)));
+            h.screen(w, 40)
+        };
+        // The checks view: on the workflow's own row.
+        let wide = screen(with_run_again(known_run_again()), KeyCode::Char('C'), 140);
+        let row = line_of(&wide, said);
+        assert!(row.contains(&format!("  CI  {said}")), "{wide}");
+        assert!(row.contains(whole), "{row}");
+        assert_eq!(wide.matches("then passed").count(), 1, "{wide}");
+        let narrow = screen(with_run_again(known_run_again()), KeyCode::Char('C'), 80);
+        let row = line_of(&narrow, said);
+        assert!(row.contains(&format!("{said} (30 days)")), "{narrow}");
+        assert!(!narrow.contains("Actions run attempts"), "{narrow}");
+        // The PR view: under the failing check, with its workflow.
+        let pr = screen(with_run_again(known_run_again()), KeyCode::Enter, 80);
+        let row = line_of(&pr, said);
+        assert!(row.contains(&format!("CI {said}")), "{pr}");
+        assert_eq!(pr.matches("then passed").count(), 1, "{pr}");
+        let window = Window {
+            branch: "main".into(),
+            from_ms: 0,
+            to_ms: NOW,
+        };
+        for a in [
+            RunAgain::TooFew {
+                window,
+                tally: Tally {
+                    passed: 9,
+                    ..Tally::default()
+                },
+            },
+            RunAgain::NotRead,
+            RunAgain::TwoWorkflows,
+        ] {
+            for key in [KeyCode::Char('C'), KeyCode::Enter] {
+                let screen = screen(with_run_again(a.clone()), key, 140);
+                assert!(!screen.contains("then passed"), "{a:?} {key:?}: {screen}");
+            }
+        }
+    }
+
+    /// #669: the checks view at 80 columns with the line on its failing
+    /// workflow.
+    #[test]
+    fn the_run_again_line_at_80_columns() {
+        let mut h = Harness::new(IconSet::Ascii).with(normal());
+        h.press(KeyCode::Char('C'));
+        h.app
+            .update(&Update::Pr(Box::new(with_run_again(known_run_again()))));
+        insta::assert_snapshot!(h.screen(80, 24));
     }
 
     /// #676: no mark is not "not required". Where ngt does not know it

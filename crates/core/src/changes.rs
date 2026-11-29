@@ -763,6 +763,7 @@ mod tests {
             ci_state: None,
             checks: Vec::new(),
             check_medians: Vec::new(),
+            run_again: Vec::new(),
             checks_total: 0,
             events_known: true,
             merge: Some(crate::merge::MergeFacts {

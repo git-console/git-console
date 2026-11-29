@@ -15,6 +15,16 @@ tool copies the matching section into the GitHub release notes.
   `ci:waiting`; the board takes `ci:none` and `ci:unknown`; issues take
   `is:released` and `is:unreleased` (as `ship:`). `f` offers the view's
   own word. The table is in `docs/specs/cli.md`.
+- "Passed when run again" at a failing check (#669 item 3, doc 72 §3):
+  under a failing Actions check, the PR view and the checks view say how
+  often its workflow's runs on the repo's default branch failed on their
+  first attempt and then passed when run again on the same commit:
+  `CI on main: failed, then passed on the same commit 46 of 65 (30 days,
+  Actions run attempts)`. Only runs whose first attempt ngt saw count; a
+  cancelled re-run is counted apart. Under 10 runs, two workflows of the
+  name, a runs list not read, or a check of another app: no line.
+  `ngt ci <PR>` gives the same as `run_again` on each failing check, or
+  `"unknown"` with `run_again_unknown`. No schema step.
 - What was checked on a PR's head (#672): the PR view shows a Checked
   block under the Path. It says each reviewer's latest review and the
   commit it was on (the head, or an older commit and how many commits

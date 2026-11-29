@@ -20,6 +20,8 @@ expression: v
       "name": "build (macos-latest)",
       "required": null,
       "required_from": null,
+      "run_again": "unknown",
+      "run_again_unknown": "not_read",
       "started_at_ms": "[time]",
       "state": "failing",
       "status": "COMPLETED",
@@ -41,6 +43,8 @@ expression: v
       "name": "build (ubuntu-latest)",
       "required": null,
       "required_from": null,
+      "run_again": "unknown",
+      "run_again_unknown": "not_read",
       "started_at_ms": "[time]",
       "state": "failing",
       "status": "COMPLETED",
@@ -62,6 +66,8 @@ expression: v
       "name": "build (windows-latest)",
       "required": null,
       "required_from": null,
+      "run_again": "unknown",
+      "run_again_unknown": "not_read",
       "started_at_ms": "[time]",
       "state": "failing",
       "status": "COMPLETED",
@@ -280,7 +286,8 @@ expression: v
       "name",
       "workflow",
       "url",
-      "description"
+      "description",
+      "branch"
     ],
     "waiting": null
   }

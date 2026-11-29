@@ -700,6 +700,7 @@ mod board_tests {
             checks: vec![],
             checks_total: 0,
             check_medians: Vec::new(),
+            run_again: Vec::new(),
             events_known: true,
             merge: Some(crate::merge::MergeFacts {
                 auto_merge: Default::default(),

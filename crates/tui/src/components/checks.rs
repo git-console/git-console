@@ -6,6 +6,7 @@ use std::collections::HashMap;
 
 use ngt_core::cache::{CheckRecord, PrDetailView as Detail, PrDetailsView, PrSummary};
 use ngt_core::checks::{Outcome, raw};
+use ngt_core::run_again::{Fit, ForCheck, RunAgain, for_check};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
@@ -307,9 +308,14 @@ fn row_widths(rows: &[(Outcome, &CheckRecord)], now: i64, cols: usize) -> RowWid
 /// end, and the start says what it is. Rows whose cut names still read
 /// the same show the whole name under them, so two checks never look
 /// like one.
+///
+/// Under the first failing check of a workflow, what its runs on the
+/// default branch say about running it again (#669, `run_again`), from
+/// the detail read: no line when ngt cannot say it.
 pub(crate) fn rows(
     checks: &[(Outcome, &CheckRecord)],
     required: &[Option<bool>],
+    run_again: &[(String, RunAgain)],
     now: i64,
     cols: usize,
     t: &Theme,
@@ -324,6 +330,7 @@ pub(crate) fn rows(
     for name in &names {
         *seen.entry(name).or_default() += 1;
     }
+    let mut said: Vec<&str> = Vec::new();
     checks
         .iter()
         .zip(&names)
@@ -335,9 +342,44 @@ pub(crate) fn rows(
             if seen[name.as_str()] > 1 && width(&whole) > w.name {
                 out.push(Line::styled(format!("     {whole}"), t.muted));
             }
+            if let ForCheck::Answer(a) = for_check(*o, c, run_again)
+                && let Some(workflow) = c.workflow.as_deref()
+                && !said.contains(&workflow)
+            {
+                said.push(workflow);
+                if let Some(words) = a.words(Fit::Whole) {
+                    out.push(Line::styled(
+                        format!("     {} {words}", clean(workflow)),
+                        t.muted,
+                    ));
+                }
+            }
             out
         })
         .collect()
+}
+
+/// What a workflow's runs on the default branch say about running it
+/// again (#669), at three lengths, the longest first: for each failing
+/// workflow of `checks` that has an answer, by its name as GitHub has it.
+pub(crate) fn run_again_words(
+    checks: &[(Outcome, &CheckRecord)],
+    run_again: &[(String, RunAgain)],
+) -> HashMap<String, [String; 3]> {
+    let mut out = HashMap::new();
+    for (o, c) in checks {
+        if let (ForCheck::Answer(a), Some(workflow)) =
+            (for_check(*o, c, run_again), c.workflow.as_deref())
+            && let (Some(whole), Some(no_source), Some(count)) = (
+                a.words(Fit::Whole),
+                a.words(Fit::NoSource),
+                a.words(Fit::CountOnly),
+            )
+        {
+            out.insert(workflow.to_owned(), [whole, no_source, count]);
+        }
+    }
+    out
 }
 
 /// One check as a row of columns (NEX-294): its mark, `name`, state in

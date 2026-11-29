@@ -4877,7 +4877,8 @@ fn rows_bytes<T: serde::Serialize>(rows: &[T]) -> usize {
 }
 
 /// Fields of `ngt ci <PR>` that hold host text.
-pub const UNTRUSTED_CI_CHECKS: &[&str] = &["pr", "name", "workflow", "url", "description"];
+pub const UNTRUSTED_CI_CHECKS: &[&str] =
+    &["pr", "name", "workflow", "url", "description", "branch"];
 
 /// Whether a check must pass before the PR can merge (NEX-406). GitHub's
 /// `isRequired` for the PR, where the read asked it (#634). Else its name
@@ -5163,6 +5164,42 @@ pub fn ci_board_records(
     out.into_iter().map(value).collect()
 }
 
+/// A check's `run_again` and `run_again_unknown` (#669), by the rule of
+/// `run_again`: both left out for a check that does not fail.
+type RunAgainFields = (Option<OrUnknown<r::RunAgain>>, Option<Option<&'static str>>);
+
+fn run_again_of(
+    o: crate::checks::Outcome,
+    c: &crate::cache::CheckRecord,
+    found: &[(String, crate::run_again::RunAgain)],
+) -> RunAgainFields {
+    use crate::run_again::{ForCheck, RunAgain};
+    let unknown = |why| (Some(OrUnknown::UNKNOWN), Some(Some(why)));
+    match crate::run_again::for_check(o, c, found) {
+        ForCheck::NotFailing => (None, None),
+        ForCheck::NotActions => unknown("not_actions"),
+        ForCheck::NotRead | ForCheck::Answer(RunAgain::NotRead) => unknown("not_read"),
+        ForCheck::Answer(RunAgain::TwoWorkflows) => unknown("two_workflows"),
+        ForCheck::Answer(RunAgain::TooFew { .. }) => unknown("too_few"),
+        ForCheck::Answer(RunAgain::Known { window, tally }) => (
+            Some(OrUnknown::Known(r::RunAgain {
+                branch: clean(&window.branch),
+                passed: tally.passed,
+                of: tally.run_again(),
+                cancelled: tally.cancelled,
+                other_end: tally.other_end,
+                not_run_again: tally.not_run_again,
+                running: tally.running,
+                first_not_known: tally.first_not_known,
+                from_ms: window.from_ms,
+                to_ms: window.to_ms,
+                source: "actions_run_attempts",
+            })),
+            Some(None),
+        ),
+    }
+}
+
 /// `ngt ci <PR>`: the PR's stored checks, the newest run of each, worst
 /// first, as the checks view shows them, from the detail `pr_for_status`
 /// read. `needs_look` (NEX-404): only the checks the CI board lists;
@@ -5210,6 +5247,7 @@ pub fn ci_checks_records(
         .into_iter()
         .map(|(o, c)| {
             let f = check_facts(o, c, required(c));
+            let (run_again, run_again_unknown) = run_again_of(o, c, &detail.run_again);
             C::Check(Box::new(r::CiCheck {
                 name: f.name,
                 workflow: f.workflow,
@@ -5225,6 +5263,8 @@ pub fn ci_checks_records(
                 required_from: f.required_from,
                 attempt: f.attempt,
                 description: f.description,
+                run_again,
+                run_again_unknown,
                 trust,
             }))
         })
@@ -6290,6 +6330,7 @@ mod golden {
             checks: (0..n).map(check).collect(),
             checks_total: n as u64,
             check_medians: Vec::new(),
+            run_again: Vec::new(),
             events_known: true,
             merge: None,
             reviews: vec![],
@@ -6545,6 +6586,84 @@ mod golden {
         let rows = ci_checks_records("me@github.com", &pr, &old, false, 10, &vis);
         assert_eq!(rows[0]["checks_stale"], Value::Bool(true), "{}", rows[0]);
         assert_eq!(rows[1]["required"], Value::Null);
+    }
+
+    /// #669: a failing check of a workflow says how often its push runs on
+    /// the default branch passed when run again, with the counts set apart,
+    /// the window and the source. Where ngt cannot say it, `unknown` and
+    /// why: too few runs, two workflows of the name, a push runs list not
+    /// read, a check of another app (no attempts). A check that does not
+    /// fail has neither field.
+    #[test]
+    fn a_failing_check_says_how_often_it_passed_when_run_again() {
+        use crate::run_again::{RunAgain, Tally, Window};
+        let vis = Visibility::default();
+        let pr = summary(7, true);
+        let mut detail = checks_detail(2, |i| match i {
+            0 => ("COMPLETED", Some("FAILURE")),
+            _ => ("COMPLETED", Some("SUCCESS")),
+        });
+        let window = Window {
+            branch: "main".into(),
+            from_ms: 1_000,
+            to_ms: 2_000,
+        };
+        let tally = Tally {
+            passed: 46,
+            failed_again: 19,
+            cancelled: 3,
+            first_not_known: 12,
+            ..Tally::default()
+        };
+        let row = |d: &crate::cache::PrDetailView| {
+            let records = ci_checks_records("me@github.com", &pr, d, false, 10, &vis);
+            let passing = records[2].as_object().unwrap();
+            assert!(!passing.contains_key("run_again"), "{passing:?}");
+            assert!(!passing.contains_key("run_again_unknown"), "{passing:?}");
+            (
+                records[1]["run_again"].clone(),
+                records[1]["run_again_unknown"].clone(),
+            )
+        };
+        detail.run_again = vec![(
+            "pull".into(),
+            RunAgain::Known {
+                window: window.clone(),
+                tally,
+            },
+        )];
+        assert_eq!(
+            row(&detail),
+            (
+                serde_json::json!({
+                    "branch": "main",
+                    "passed": 46,
+                    "of": 65,
+                    "cancelled": 3,
+                    "other_end": 0,
+                    "not_run_again": 0,
+                    "running": 0,
+                    "first_not_known": 12,
+                    "from_ms": 1_000,
+                    "to_ms": 2_000,
+                    "source": "actions_run_attempts",
+                }),
+                Value::Null
+            )
+        );
+        let unknown = |why: &str| (Value::from("unknown"), Value::from(why));
+        detail.run_again[0].1 = RunAgain::TooFew { window, tally };
+        assert_eq!(row(&detail), unknown("too_few"));
+        detail.run_again[0].1 = RunAgain::TwoWorkflows;
+        assert_eq!(row(&detail), unknown("two_workflows"));
+        detail.run_again[0].1 = RunAgain::NotRead;
+        assert_eq!(row(&detail), unknown("not_read"));
+        // A detail read that holds no answer for the workflow.
+        detail.run_again.clear();
+        assert_eq!(row(&detail), unknown("not_read"));
+        // Another app's check has no attempts.
+        detail.checks[0].workflow = None;
+        assert_eq!(row(&detail), unknown("not_actions"));
     }
 
     /// #637: each check says where `required` came from: `github` where
@@ -7646,6 +7765,7 @@ mod golden {
                 checks: vec![],
                 checks_total: 0,
                 check_medians: Vec::new(),
+                run_again: Vec::new(),
                 events_known: true,
                 merge: None,
                 reviews: vec![],
@@ -8238,6 +8358,7 @@ mod golden {
                 ],
                 checks_total: 9,
                 check_medians: Vec::new(),
+                run_again: Vec::new(),
                 events_known: true,
                 merge: None,
                 reviews: vec![],
@@ -8392,6 +8513,7 @@ mod golden {
                 checks: vec![],
                 checks_total: 0,
                 check_medians: Vec::new(),
+                run_again: Vec::new(),
                 events_known: true,
                 merge: None,
                 reviews: vec![],

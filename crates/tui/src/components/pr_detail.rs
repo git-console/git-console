@@ -2704,7 +2704,7 @@ impl PrDetailView {
         let required: Vec<Option<bool>> = listed.iter().map(|(.., r)| *r).collect();
         let listed: Vec<(Outcome, &ngt_core::cache::CheckRecord)> =
             listed.into_iter().map(|(o, c, _)| (o, c)).collect();
-        out.extend(checks::rows(&listed, &required, now, cols, t));
+        out.extend(checks::rows(&listed, &required, &d.run_again, now, cols, t));
         if more > 0 {
             out.push(Line::styled(
                 format!("   +{more} more · C lists all"),
@@ -4338,6 +4338,7 @@ mod tests {
             head_sha: None,
             checks: vec![],
             check_medians: vec![],
+            run_again: Vec::new(),
             checks_total: 0,
             events_known: true,
             merge: None,

@@ -2372,7 +2372,52 @@ pub struct CiCheck {
     pub required_from: Option<&'static str>,
     pub attempt: Option<u32>,
     pub description: Option<String>,
+    /// Only on a failing check (#669): how often its workflow's push runs
+    /// on the repo's default branch failed on their first attempt and then
+    /// passed when run again. `unknown`, with `run_again_unknown` saying
+    /// why, where ngt cannot say it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run_again: Option<OrUnknown<RunAgain>>,
+    /// Why `run_again` is `unknown`: `not_actions` (another app's check or
+    /// a commit status: no attempts), `not_read` (ngt has not read the
+    /// repo's push runs), `two_workflows` (two workflows of the name ran)
+    /// or `too_few` (under 10 runs ran again and ended). `null` when
+    /// known; left out with `run_again`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run_again_unknown: Option<Option<&'static str>>,
     pub trust: Trust,
+}
+
+/// What a repo's push runs on its default branch say about running a
+/// workflow again (#669, `run_again`): the runs of the workflow created
+/// from `from_ms` to `to_ms` whose first attempt failed. Only runs whose
+/// first attempt ngt saw end count; the others are `first_not_known`.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct RunAgain {
+    /// The default branch, host text.
+    pub branch: String,
+    /// They ran again on the same commit, and the latest attempt passed.
+    pub passed: u32,
+    /// They ran again, and the latest attempt passed or failed: the ratio
+    /// is `passed` of `of`.
+    pub of: u32,
+    /// They ran again, and the latest attempt was cancelled: not counted.
+    pub cancelled: u32,
+    /// They ran again, and the latest attempt ended another way
+    /// (`skipped`, `neutral`, …): not counted.
+    pub other_end: u32,
+    /// They did not run again.
+    pub not_run_again: u32,
+    /// They run again now.
+    pub running: u32,
+    /// Runs of the window whose first attempt ngt did not see end: not
+    /// counted, never "passed the first time".
+    pub first_not_known: u32,
+    pub from_ms: i64,
+    /// When ngt last read the push runs list.
+    pub to_ms: i64,
+    /// `actions_run_attempts`.
+    pub source: &'static str,
 }
 
 // `ngt pr threads`

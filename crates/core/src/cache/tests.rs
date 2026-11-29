@@ -32561,3 +32561,226 @@ mod path_reviewers {
         assert!(times[10].as_millis() < 100, "{times:?}");
     }
 }
+
+/// A push run of the default branch of repo 1 for "passed when run
+/// again" (#669): run `id` of `workflow`, an hour after `created`.
+fn main_run(
+    id: u64,
+    workflow: (u64, &str),
+    attempt: u32,
+    conclusion: Option<&str>,
+    created: i64,
+) -> crate::landed::WorkflowRun {
+    crate::landed::WorkflowRun {
+        run_id: id,
+        workflow_id: workflow.0,
+        name: workflow.1.into(),
+        head_sha: format!("{id:040x}"),
+        created_at_ms: created,
+        started_at_ms: Some(created),
+        updated_at_ms: Some(created + 3_600_000),
+        ..one_run(
+            if conclusion.is_some() {
+                "completed"
+            } else {
+                "in_progress"
+            },
+            conclusion,
+            attempt,
+        )
+    }
+}
+
+/// #669: a failing check says how often its workflow's push runs on the
+/// default branch failed on their first attempt and then passed when run
+/// again on the same commit. Only runs whose first attempt ngt saw count:
+/// a run first seen at attempt 2 is not known, never "passed the first
+/// time". A cancelled re-run is counted apart. Under 10 runs that ran
+/// again: too few. The runs of another repo never count; nor does a check
+/// of another app, which has no attempts. Before ngt read the repo's push
+/// runs list, it is not read: never a ratio of nothing.
+#[tokio::test]
+async fn a_failing_check_says_how_often_its_workflow_passed_when_run_again() {
+    use crate::run_again::{RunAgain, Tally, Window};
+    const NOW: i64 = 1_800_000_000_000;
+    const DAY: i64 = 86_400_000;
+    let dir = Dir::new("run-again");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let mut other_app = check("run:2", "FAILURE");
+    other_app.workflow = None;
+    let mut docs = check("run:3", "SUCCESS");
+    docs.workflow = Some("Docs".into());
+    let mut d = detail(vec![check("run:1", "FAILURE"), other_app, docs], vec![]);
+    d.pr = with_ci(pr(1, 1, "a", 10), None, None);
+    cache.record_pr_detail(NOW, d.clone()).await.unwrap();
+    let mut other = detail(vec![], vec![]);
+    other.pr = with_ci(pr(2, 1, "b", 10), None, None);
+    cache.record_pr_detail(NOW, other).await.unwrap();
+    // The other app's check and the passing workflow are not asked.
+    assert_eq!(
+        stored(&cache).await.run_again,
+        [("CI".to_owned(), RunAgain::NotRead)],
+        "no push runs list read yet"
+    );
+    const CI: (u64, &str) = (7, "CI");
+    let write = async |repo: u64, runs: Vec<crate::landed::WorkflowRun>, at: i64| {
+        let mut l = runs_landed(runs, "E");
+        l.repo_db_id = repo;
+        l.push = Some(crate::landed::RunsRead {
+            etag: Some("E".into()),
+            since_ms: Some(NOW - 40 * DAY),
+        });
+        cache.record_landed(l, at, at).await.unwrap();
+    };
+    // Nine runs failed, then passed when run again: ngt saw attempt 1
+    // fail, then attempt 2 pass.
+    let first: Vec<_> = (100..109)
+        .map(|id| main_run(id, CI, 1, Some("failure"), NOW - 2 * DAY))
+        .collect();
+    let again: Vec<_> = (100..109)
+        .map(|id| main_run(id, CI, 2, Some("success"), NOW - 2 * DAY))
+        .collect();
+    write(1, first, NOW - DAY).await;
+    write(1, again, NOW - DAY + 1).await;
+    // Another repo's runs of a workflow of the same name, all passed when
+    // run again: never part of repo 1's number.
+    let first: Vec<_> = (900..920)
+        .map(|id| main_run(id, CI, 1, Some("failure"), NOW - 2 * DAY))
+        .collect();
+    let again: Vec<_> = (900..920)
+        .map(|id| main_run(id, CI, 2, Some("success"), NOW - 2 * DAY))
+        .collect();
+    write(2, first, NOW - DAY).await;
+    write(2, again, NOW - DAY + 1).await;
+    let window = Window::before("main".into(), NOW - 40 * DAY, NOW - DAY + 1);
+    let mut tally = Tally {
+        passed: 9,
+        ..Tally::default()
+    };
+    assert_eq!(
+        stored(&cache).await.run_again,
+        [(
+            "CI".to_owned(),
+            RunAgain::TooFew {
+                window: window.clone(),
+                tally
+            }
+        )],
+        "too few in repo 1"
+    );
+    // One more passed again; two failed again; one cancelled run again;
+    // one not run again; five first seen at attempt 2 (not known, though
+    // they passed); three passed the first time; one of another workflow;
+    // one past the 30 days.
+    let mut runs: Vec<_> = vec![main_run(109, CI, 1, Some("failure"), NOW - DAY)];
+    runs.extend((110..113).map(|id| main_run(id, CI, 1, Some("failure"), NOW - DAY)));
+    runs.push(main_run(113, CI, 1, Some("failure"), NOW - DAY));
+    runs.extend((120..125).map(|id| main_run(id, CI, 2, Some("success"), NOW - DAY)));
+    runs.extend((130..133).map(|id| main_run(id, CI, 1, Some("success"), NOW - DAY)));
+    runs.push(main_run(140, (8, "Docs"), 1, Some("failure"), NOW - DAY));
+    runs.push(main_run(150, CI, 1, Some("failure"), NOW - 30 * DAY - 1));
+    write(1, runs, NOW).await;
+    let mut runs: Vec<_> = vec![main_run(109, CI, 2, Some("success"), NOW - DAY)];
+    runs.extend([
+        main_run(110, CI, 3, Some("timed_out"), NOW - DAY),
+        main_run(111, CI, 2, Some("failure"), NOW - DAY),
+        main_run(112, CI, 2, Some("cancelled"), NOW - DAY),
+        main_run(140, (8, "Docs"), 2, Some("success"), NOW - DAY),
+        main_run(150, CI, 2, Some("success"), NOW - 30 * DAY - 1),
+    ]);
+    write(1, runs, NOW + 1).await;
+    tally = Tally {
+        passed: 10,
+        failed_again: 2,
+        cancelled: 1,
+        not_run_again: 1,
+        first_not_known: 5,
+        ..Tally::default()
+    };
+    let window = Window::before("main".into(), NOW - 40 * DAY, NOW + 1);
+    let d = stored(&cache).await;
+    assert_eq!(
+        d.run_again,
+        [(
+            "CI".to_owned(),
+            RunAgain::Known {
+                window: window.clone(),
+                tally
+            }
+        )]
+    );
+    assert_eq!(
+        d.run_again[0]
+            .1
+            .words(crate::run_again::Fit::Whole)
+            .unwrap(),
+        "on main: failed, then passed on the same commit 10 of 12 \
+         (30 days, Actions run attempts; 1 cancelled not counted)"
+    );
+}
+
+/// #669: the read of the runs run again walks one repo's runs by
+/// `runs_by_commit`, never every run of the cache, also on a busy cache
+/// with its statistics.
+#[tokio::test]
+async fn the_run_again_read_walks_one_repos_runs() {
+    let dir = Dir::new("run-again-plan");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let mut d = detail(vec![check("run:1", "FAILURE")], vec![]);
+    d.pr = with_ci(pr(1, 1, "a", 10), None, None);
+    cache.record_pr_detail(1_800_000_000_000, d).await.unwrap();
+    async fn plan(cache: &Cache) -> Vec<String> {
+        cache
+            .read(|conn| {
+                let mut stmt = conn
+                    .prepare(&format!("EXPLAIN QUERY PLAN {}", read::RUN_AGAIN_SQL))
+                    .unwrap();
+                Ok(stmt
+                    .query_map(rusqlite::params![1, 0, r#"["CI"]"#], |r| {
+                        r.get::<_, String>(3)
+                    })
+                    .unwrap()
+                    .map(Result::unwrap)
+                    .collect::<Vec<_>>())
+            })
+            .await
+            .unwrap()
+    }
+    let check = |plan: Vec<String>| {
+        assert!(
+            plan.iter()
+                .any(|l| l == "SEARCH workflow_runs USING INDEX runs_by_commit (repo_db_id=?)"),
+            "{plan:?}"
+        );
+        assert!(
+            !plan.iter().any(|l| l.starts_with("SCAN workflow_runs")),
+            "{plan:?}"
+        );
+    };
+    check(plan(&cache).await);
+    // A busy cache: 40,000 push runs of 20 workflows in 8 repos.
+    cache
+        .call(|conn| {
+            conn.execute_batch(
+                "INSERT INTO repos (repo_db_id, node_id, full_name, is_private, fetched_at_ms)
+                   SELECT value, 'R_' || value, 'org/r' || value, 0, 1
+                   FROM json_each('[2,3,4,5,6,7,8]');
+                 WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 40000)
+                 INSERT INTO workflow_runs (run_id, repo_db_id, workflow_id, name, event,
+                   head_sha, status, conclusion, attempt, created_at_ms, fetched_at_ms,
+                   first_started_ms, first_ended_ms, first_conclusion)
+                 SELECT i, 1 + i % 8, 1 + i % 20, 'wf ' || (i % 20), 'push',
+                        printf('%040d', i / 20), 'completed',
+                        CASE WHEN i % 7 = 0 THEN 'failure' ELSE 'success' END,
+                        1 + (i % 11 = 0), 1000 + i, 2000,
+                        1000 + i, 1500 + i,
+                        CASE WHEN i % 5 = 0 THEN 'failure' ELSE 'success' END
+                 FROM n;
+                 ANALYZE;",
+            )
+            .map_err(|e| crate::Error::cache("busy runs", e))
+        })
+        .await
+        .unwrap();
+    check(plan(&cache).await);
+}
