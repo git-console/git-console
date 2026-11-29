@@ -248,7 +248,8 @@ impl Icons {
                 hunk_here: "|",
                 hunk_track: ":",
                 moved: ">",
-                star: "*",
+                // `*` is CI running in this set (review of #863).
+                star: "&",
                 path: PathIcons {
                     done: "o",
                     now: ">",

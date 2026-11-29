@@ -219,12 +219,23 @@ only sign.
 | | done | now | off | later | not known | star |
 | --- | --- | --- | --- | --- | --- | --- |
 | unicode | `✓` | `◉` | `✗` | `◦` | `?` | `✶` |
-| ascii | `o` | `>` | `x` | `.` | `?` | `*` |
+| ascii | `o` | `>` | `x` | `.` | `?` | `&` |
+
+The ascii star is `&`: `*` is CI running in that set (review of #863).
 
 Each is one cell wide, also where a terminal draws East Asian Ambiguous
 glyphs wide (the mockup's `●`, `○`, `★` are). The star and its blank take
 two cells, so no column moves. In lists the star and the cells show for
 followed rows only; in `:next` each row has cells.
+
+The star shows only what the set says, and only once the set is whole: a
+pass ended (`read_at_ms`), the limit held nothing out (`held_out` is 0)
+and the follow file was read (no `problem`). Before that a change the set
+does not list may be followed, so a list has no cells for the star at all:
+no blank says "not followed". A muted PR of mine has none. The PR view
+says `✶ following` after its reference, and `(yours)` when it is mine.
+Landed finds a landing's PR by its repo name and number: a renamed repo, or
+a landing whose PR is not known (`PrLink::Unknown`), shows the blank.
 
 The cells
 - Before the stage: done. At it: now. After it: later.

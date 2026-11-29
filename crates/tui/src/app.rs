@@ -282,6 +282,27 @@ const BOARD: usize = 16;
 const FOLLOWING: usize = 17;
 const FOLLOW: usize = 18;
 
+/// `*` by what it will do (NEX-438): follow, unfollow, mute, unmute.
+/// One width for the four (review of #863): the footer's keys after `*`
+/// do not move with the cursor (NEX-280).
+static FOLLOW_AS: [Entry; 4] = [
+    follow_as("follow  "),
+    follow_as("unfollow"),
+    follow_as("mute    "),
+    follow_as("unmute  "),
+];
+
+const fn follow_as(label: &'static str) -> Entry {
+    Entry {
+        keys: GLOBAL[FOLLOW].keys,
+        hint: GLOBAL[FOLLOW].hint,
+        label,
+        priority: GLOBAL[FOLLOW].priority,
+        group: GLOBAL[FOLLOW].group,
+        short: label,
+    }
+}
+
 /// From this size the header is large: a context block and a grid of
 /// hints by group (NEX-253, k9s). Smaller, or after Ctrl-E, it is one
 /// line, and the hints go to a footer line.
@@ -606,6 +627,8 @@ fn symbols(t: &Theme) -> Vec<(String, &'static str)> {
         // says `name (bot)`.
         (BOT_MARK.into(), "bot, after its name; (bot) in a line"),
         ("(unknown)".into(), "the author: GitHub gave no account"),
+        // NEX-438: before a title; `*` follows or mutes.
+        (i.star.into(), "followed"),
     ]
 }
 
@@ -629,6 +652,10 @@ pub struct App {
     swap: bool,
     /// `keys::I_GOES` was said: once a session (NEX-441).
     told_i: bool,
+    /// What is followed, by row, once the session sent the whole set
+    /// (NEX-438): each row's star. Built at each `Followed`, never in a
+    /// frame.
+    follows: Option<crate::components::follow::Follows>,
     /// Top-level views that left the stack, the newest last, at most
     /// `KEPT_TOPS`: opened again, they come back with their place, tab
     /// and filter (NEX-278).
@@ -948,6 +975,7 @@ impl App {
             left: Vec::new(),
             swap: false,
             told_i: false,
+            follows: None,
             tops: Vec::new(),
             theme,
             quit: false,
@@ -3578,8 +3606,55 @@ impl App {
     fn global_label(&self, index: usize) -> &'static str {
         if self.q_goes_back(index) {
             "back, as esc (quit at the list)"
+        } else if index == FOLLOW {
+            self.follow_entry().label
         } else {
             GLOBAL[index].label
+        }
+    }
+
+    /// `*` as it will act on the change under the cursor (NEX-438), by the
+    /// rule core decides it by (`follows::after_toggle`): follow, unfollow,
+    /// mute or unmute. While the set or the change is not known, the
+    /// general entry.
+    fn follow_entry(&self) -> &'static Entry {
+        use ngt_core::follows::{How, Key, after_toggle};
+        use ngt_core::standing::Follow;
+        let general = &GLOBAL[FOLLOW];
+        let (Some(follows), Some(key)) = (self.follows.as_ref(), self.follow_target()) else {
+            return general;
+        };
+        let (how, mine) = match &key {
+            Key::Pr(id) => {
+                let how = follows.how(id);
+                // The set says it, else the stored PR's author, as the
+                // session decides it.
+                let author = match self.top().subject().pr {
+                    Some(crate::subject::PrAt::Row(pr)) if pr.id == *id => {
+                        pr.author_login.as_deref()
+                    }
+                    _ => None,
+                };
+                let me = self
+                    .account
+                    .as_deref()
+                    .map(crate::components::text::login_of);
+                let by_me = matches!((author, me), (Some(a), Some(m)) if a.eq_ignore_ascii_case(m));
+                let mine = matches!(how, Some(Follow::Auto | Follow::Muted)) || by_me;
+                (how, mine)
+            }
+            Key::Issue(id) => (follows.issues.get(id).map(|f| f.follow), false),
+        };
+        let now = match how {
+            Some(Follow::Chosen) => Some(How::Follow),
+            Some(Follow::Muted) => Some(How::Mute),
+            Some(Follow::Auto) | None => None,
+        };
+        match (after_toggle(mine, now), mine) {
+            (Some(How::Follow), _) => &FOLLOW_AS[0],
+            (None, false) => &FOLLOW_AS[1],
+            (Some(How::Mute), _) => &FOLLOW_AS[2],
+            (None, true) => &FOLLOW_AS[3],
         }
     }
 
@@ -4283,6 +4358,9 @@ impl App {
                 self.bar = None;
                 self.values = std::sync::Arc::default();
                 self.followed = None;
+                // Its stars too: the new account's set comes on its own
+                // (review of #863).
+                self.follows = None;
                 self.set_badge(None);
                 self.help = None;
                 self.copy = None;
@@ -4569,7 +4647,10 @@ impl App {
             }
             Update::History(lines) => self.history.clone_from(lines),
             Update::Values(values) => self.values = values.clone(),
-            Update::Followed(view) => self.followed = Some(view.clone()),
+            Update::Followed(view) => {
+                self.follows = crate::components::follow::Follows::of(view);
+                self.followed = Some(view.clone());
+            }
             // Only the answer for the repo asked last (NEX-352).
             Update::RepoPaths(paths) => {
                 if self.paths_asked.as_ref() == Some(&paths.repo) {
@@ -4783,6 +4864,7 @@ impl App {
             links: &self.links,
             blocked: self.blocked.as_ref(),
             selection: &self.selection,
+            follows: self.follows.as_ref(),
         };
         // Messages and freshness are in the header (NEX-157): a message
         // never moves the view's rows.
@@ -6018,7 +6100,13 @@ impl App {
             }
         }
         let mut pinned = Vec::new();
-        for (i, e) in GLOBAL.iter().enumerate() {
+        for (i, global) in GLOBAL.iter().enumerate() {
+            // `*` says what it will do, once that is known (NEX-438).
+            let e = if i == FOLLOW {
+                self.follow_entry()
+            } else {
+                global
+            };
             // `.` on a row that leads nowhere keeps its cell while the
             // verbs keep theirs (NEX-280): the keys after it do not move.
             if i == GOTO
@@ -6332,6 +6420,23 @@ fn home_short(path: &std::path::Path) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// Review of #863: the four words of `*` take one width, in the
+    /// label and the short label, so the footer's keys after it do not
+    /// move with the cursor (NEX-280).
+    #[test]
+    fn star_takes_one_width_whatever_it_says() {
+        let width = |s: &str| s.chars().count();
+        for e in &super::FOLLOW_AS {
+            assert_eq!(
+                width(e.label),
+                width(super::FOLLOW_AS[1].label),
+                "{:?}",
+                e.label
+            );
+            assert_eq!(width(e.short), width(e.label), "{:?}", e.short);
+        }
+    }
+
     use super::*;
     use crossterm::event::KeyModifiers;
     use ngt_core::config::IconSet;
@@ -7024,6 +7129,7 @@ mod tests {
             links: &links,
             blocked: None,
             selection: &selection,
+            follows: None,
         };
         for (name, make) in views() {
             for f in make().facts(&ctx) {

@@ -296,9 +296,52 @@ pub struct Followed {
 pub struct Follows {
     pub prs: HashMap<PrId, Followed>,
     pub issues: HashMap<IssueId, Followed>,
+    /// Each PR by its repo (lower case) and number, for rows that name it
+    /// so (landed).
+    refs: HashMap<(String, u64), Follow>,
 }
 
 impl Follows {
+    /// What the session sent, once it says the whole set: a pass ended,
+    /// the limit held nothing out, and the follow file was read (review of
+    /// #863: with a problem the choices are not known). Before that a
+    /// change it does not list may be followed, so no view may say that it
+    /// is not (`None`).
+    pub fn of(view: &ngt_core::followed::FollowedView) -> Option<Self> {
+        if view.problem.is_some() || view.read_at_ms.is_none() || view.held_out != Some(0) {
+            return None;
+        }
+        let mut out = Self::default();
+        for row in &view.rows {
+            let followed = Followed {
+                follow: row.follow,
+                standing: row.standing.clone(),
+            };
+            match &row.what {
+                ngt_core::followed::What::Pr(id, _) => {
+                    let key = (row.repo.to_ascii_lowercase(), id.number);
+                    out.refs.insert(key, row.follow);
+                    out.prs.insert(id.clone(), followed);
+                }
+                ngt_core::followed::What::Issue(id, _) => {
+                    out.issues.insert(id.clone(), followed);
+                }
+            }
+        }
+        Some(out)
+    }
+
+    /// How the set holds this PR, muted too; `None`: not in it.
+    pub fn how(&self, id: &PrId) -> Option<Follow> {
+        self.prs.get(id).map(|f| f.follow)
+    }
+
+    /// The PR `repo#number` is followed, not muted.
+    pub fn follows_ref(&self, repo: &str, number: u64) -> bool {
+        let key = (repo.to_ascii_lowercase(), number);
+        self.refs.get(&key).is_some_and(|f| *f != Follow::Muted)
+    }
+
     /// The followed PR; `None`: not followed, or muted.
     pub fn pr(&self, id: &PrId) -> Option<&Followed> {
         self.prs.get(id).filter(|f| f.follow != Follow::Muted)
@@ -306,6 +349,16 @@ impl Follows {
 
     pub fn issue(&self, id: &IssueId) -> Option<&Followed> {
         self.issues.get(id).filter(|f| f.follow != Follow::Muted)
+    }
+}
+
+/// The star of a row named by its repo and number, or its blank.
+pub fn star_of_ref(follows: &Follows, repo: &str, number: Option<u64>, t: &Theme) -> Span<'static> {
+    match number {
+        Some(n) if follows.follows_ref(repo, n) => {
+            Span::styled(format!("{} ", t.icons.star), t.accent)
+        }
+        _ => Span::raw(" ".repeat(STAR_W)),
     }
 }
 
@@ -695,5 +748,62 @@ mod tests {
         assert!(f.pr(&id(1)).is_some());
         assert!(f.pr(&id(2)).is_none());
         assert!(f.pr(&id(3)).is_none());
+    }
+}
+
+#[cfg(test)]
+mod follows_tests {
+    use super::*;
+    use ngt_core::followed::{FollowedRow, FollowedView, What};
+
+    fn row(number: u64, follow: Follow) -> FollowedRow {
+        let id = PrId {
+            host: ngt_proto::Host::github_com(),
+            repo_db_id: 1,
+            number,
+        };
+        FollowedRow {
+            what: What::Pr(id, None),
+            repo: "Org/API".into(),
+            follow,
+            standing: None,
+            past_end: false,
+        }
+    }
+
+    fn view(read_at_ms: Option<i64>, held_out: Option<u64>) -> FollowedView {
+        FollowedView {
+            rows: vec![
+                row(1, Follow::Chosen),
+                row(2, Follow::Muted),
+                row(3, Follow::Auto),
+            ],
+            read_at_ms,
+            held_out,
+            problem: None,
+        }
+    }
+
+    /// NEX-438: only a whole set says what is not followed: no pass yet, a
+    /// limit that held some out, or a count not known, is none. A muted PR
+    /// has no star; a PR is found by its repo in any case.
+    #[test]
+    fn only_a_whole_set_is_a_lookup() {
+        assert!(Follows::of(&view(None, Some(0))).is_none());
+        assert!(Follows::of(&view(Some(1), Some(2))).is_none());
+        assert!(Follows::of(&view(Some(1), None)).is_none());
+        let mut failed = view(Some(1), Some(0));
+        failed.problem = Some("cannot read the follow file".into());
+        assert!(Follows::of(&failed).is_none(), "the choices not known");
+        let f = Follows::of(&view(Some(1), Some(0))).expect("whole");
+        let id = |n| match row(n, Follow::Auto).what {
+            What::Pr(id, _) => id,
+            What::Issue(..) => unreachable!(),
+        };
+        assert!(f.pr(&id(1)).is_some() && f.pr(&id(3)).is_some());
+        assert!(f.pr(&id(2)).is_none(), "muted");
+        assert_eq!(f.how(&id(2)), Some(Follow::Muted));
+        assert!(f.follows_ref("org/api", 1) && !f.follows_ref("org/api", 2));
+        assert!(!f.follows_ref("org/api", 4));
     }
 }

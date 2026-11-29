@@ -8366,6 +8366,7 @@ mod tests {
             links: &links,
             blocked: None,
             selection: &selection,
+            follows: None,
         };
         let m = v.diff.as_ref().unwrap().moves.list[0];
         let words = |row| v.moved_line(row, &ctx, 1, 120).to_string();
@@ -8604,6 +8605,7 @@ mod tests {
                     links: &links,
                     blocked: None,
                     selection: &selection,
+                    follows: None,
                 };
                 term.draw(|f| v.render(f, f.area(), &ctx)).unwrap();
                 clock.set(clock.get() + SEEN_AFTER_MS);
@@ -8686,6 +8688,7 @@ mod tests {
             links: &links,
             blocked: None,
             selection: &selection,
+            follows: None,
         };
         term.draw(|f| v.render(f, f.area(), &ctx)).unwrap();
         let screen = term.backend().to_string();
@@ -8725,6 +8728,7 @@ mod tests {
                     links: &links,
                     blocked: None,
                     selection: &selection,
+                    follows: None,
                 };
                 term.draw(|f| v.render(f, f.area(), &ctx)).unwrap();
                 clock.set(clock.get() + SEEN_AFTER_MS);
@@ -8789,6 +8793,7 @@ mod tests {
                 links: &links,
                 blocked: None,
                 selection: &selection,
+                follows: None,
             };
             term.draw(|f| v.render(f, f.area(), &ctx)).unwrap();
             let buf = term.backend().buffer().clone();
@@ -8863,6 +8868,7 @@ mod tests {
             links: &links,
             blocked: None,
             selection: &selection,
+            follows: None,
         };
         let mut term = Terminal::new(TestBackend::new(80, 30)).unwrap();
         term.draw(|f| v.render(f, f.area(), &ctx)).unwrap();
@@ -9057,6 +9063,7 @@ mod tests {
             links: &links,
             blocked: None,
             selection: &selection,
+            follows: None,
         };
         let row = v.thread_row(0, false, false, &ctx, 1, 80);
         let text: String = row.spans.iter().map(|s| s.content.as_ref()).collect();
@@ -9292,6 +9299,7 @@ mod tests {
                 links: &links,
                 blocked: None,
                 selection: &selection,
+                follows: None,
             };
             let text = |piece| {
                 let row = v.line_row(&l, piece, &ctx, 1, 60, &shown.starts);
@@ -9998,6 +10006,7 @@ mod tests {
             links: &links,
             blocked: None,
             selection: &selection,
+            follows: None,
         };
         v.top.set(
             v.shown()
@@ -10038,6 +10047,7 @@ mod tests {
             links: &links,
             blocked: None,
             selection: &selection,
+            follows: None,
         };
         term.draw(|f| v.render(f, f.area(), &ctx)).unwrap();
         let buf = term.backend().buffer().clone();
@@ -10467,6 +10477,7 @@ mod tests {
             links: &links,
             blocked: None,
             selection: &selection,
+            follows: None,
         };
         term.draw(|f| v.render(f, f.area(), &ctx)).unwrap();
         let buf = term.backend().buffer().clone();
@@ -10818,6 +10829,7 @@ mod tests {
                 links: &links,
                 blocked: None,
                 selection: &selection,
+                follows: None,
             };
             term.draw(|f| v.render(f, f.area(), &ctx)).unwrap();
             let buf = term.backend().buffer().clone();
@@ -11064,6 +11076,7 @@ mod tests {
             links: &links,
             blocked: None,
             selection: &selection,
+            follows: None,
         };
         term.draw(|f| v.render(f, f.area(), &ctx)).unwrap();
         term.backend().buffer().clone()

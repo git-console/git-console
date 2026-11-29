@@ -1571,7 +1571,7 @@ impl PrDetailView {
         let mut title = vec![Line::styled(format!(" {}", clean(&p.title)), t.title)];
         // The head the user sees, as the write confirmation names it
         // (NEX-55, ADR 0019). Muted, as the preview's (NEX-286).
-        let pr_line = Line::styled(
+        let mut pr_line = Line::styled(
             format!(
                 " {} · {state} · by {}{}",
                 p.pr_ref,
@@ -1586,9 +1586,22 @@ impl PrDetailView {
             ),
             t.muted,
         );
+        // NEX-438 (doc 69 mockup): followed, as the set says; a muted PR
+        // of yours, or one not followed, says nothing.
+        if let Some(f) = ctx.follows.and_then(|f| f.pr(&p.id)) {
+            // One word for the wrap, the dot with it (review of #863): no
+            // row ends in a dot or a star alone.
+            pr_line.spans.push(Span::styled(" ·\u{a0}", t.muted));
+            let mark = format!("{}\u{a0}following", t.icons.star);
+            pr_line.spans.push(Span::styled(mark, t.accent));
+            if f.follow == ngt_core::standing::Follow::Auto {
+                pr_line.spans.push(Span::styled(" (yours)", t.faint));
+            }
+        }
         title.extend(self.tinted(
             &changes::Fact::Head,
-            wrap_line(&pr_line, title_cols),
+            // The rows after the first keep its margin (review of #863).
+            super::text::wrap_indented(&pr_line, title_cols),
             title_cols,
             ctx,
         ));
@@ -4426,6 +4439,7 @@ mod tests {
             links: &links,
             blocked: None,
             selection: &selection,
+            follows: None,
         };
         let shown = v.head_rows(&ctx, cols);
         shown

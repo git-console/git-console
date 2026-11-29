@@ -413,6 +413,9 @@ const LEAD: usize = 2;
 
 /// Cells of each column of a row; 0: not shown.
 struct Columns {
+    /// The star's cells before the title (NEX-438), once what is
+    /// followed is known.
+    star: bool,
     ci: usize,
     time: usize,
     repo: usize,
@@ -2263,7 +2266,7 @@ impl LandedView {
     /// `cancelled`, whose glyph "no runs" has too, is a tag.
     /// `one_repo`: the feed reads one repo by name, which the summary
     /// names: no REPO column (NEX-340).
-    fn columns(cols: usize, w: &Widest, one_repo: bool) -> Columns {
+    fn columns(cols: usize, w: &Widest, one_repo: bool, star: bool) -> Columns {
         let ci = match cols {
             ROOMY.. => 12,
             30.. => 2,
@@ -2285,7 +2288,7 @@ impl LandedView {
         } = columns::fit(
             cols,
             cols,
-            LEAD + ci,
+            LEAD + ci + if star { super::follow::STAR_W } else { 0 },
             [
                 Col::fixed(7).good().when(cols >= OID_FROM),
                 first,
@@ -2306,6 +2309,7 @@ impl LandedView {
             (first, second)
         };
         Columns {
+            star,
             ci,
             time,
             repo,
@@ -2328,6 +2332,8 @@ impl LandedView {
             (c.time, "TIME"),
             (c.repo, "REPO"),
             (c.pr, "PR"),
+            // Over the star's cells, if any: blank.
+            (if c.star { super::follow::STAR_W } else { 0 }, ""),
             (c.title, "TITLE"),
             (c.author, "AUTHOR"),
             (c.release, "RELEASE"),
@@ -2388,6 +2394,14 @@ impl LandedView {
         }
         if c.pr > 0 {
             spans.push(Span::styled(cell(&pr, c.pr, ell), pr_style));
+        }
+        // NEX-438: its PR followed, as the set says; else its blank.
+        if let (true, Some(follows)) = (c.star, ctx.follows) {
+            let number = match r.pr {
+                PrLink::Pr(n) => Some(n),
+                PrLink::None | PrLink::Unknown => None,
+            };
+            spans.push(super::follow::star_of_ref(follows, &r.repo, number, t));
         }
         let text = clean(match &r.pr_facts {
             Some(f) if r.position == 0 => &f.title,
@@ -3557,7 +3571,7 @@ impl Component for LandedView {
             return;
         }
         let t = ctx.theme;
-        let c = Self::columns(cols, &self.widest, self.one_repo());
+        let c = Self::columns(cols, &self.widest, self.one_repo(), ctx.follows.is_some());
         // The column heads above the rows (NEX-262).
         let [head, body] =
             Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(body);

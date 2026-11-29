@@ -583,6 +583,11 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   terms and their values, the go-to menu, the reviewers to ask, JSON and
   the CLI. A landing's merger keeps GitHub's own `[bot]`. A view with
   an author column says what the `b` is in its `?`, under its own keys.
+- A followed change has the star before its title in a list, `✶` (ascii
+  `&`, as `*` is CI running there), and the PR view says `✶ following`
+  (NEX-438, follow.md section 4): only once the session sent the whole
+  set; before that the star's cells are not there, so no blank says "not
+  followed". `?` names it in its legend.
 - Words that say who did something speak to the viewer (NEX-441):
   `your review`, `you (lena)`, `since you last looked`; never `my`, `me`
   or `I`. Names of places keep theirs: `Needs my review`, `Waiting on

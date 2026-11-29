@@ -2318,6 +2318,7 @@ mod tests {
             links: &links,
             blocked: None,
             selection: &selection,
+            follows: None,
         };
         term.draw(|f| draw(f, &ctx)).unwrap();
         term.backend().to_string()

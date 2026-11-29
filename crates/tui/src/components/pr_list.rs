@@ -1355,6 +1355,9 @@ struct Columns {
     /// The conflict glyph after CI and review (NEX-160). Narrower lists
     /// tag a conflict in the title instead.
     conflict: bool,
+    /// The star's cells before the title (NEX-438): only once what is
+    /// followed is known, so no blank says "not followed".
+    star: bool,
     repo: usize,
     number: usize,
     title: usize,
@@ -1469,7 +1472,14 @@ impl Columns {
 /// narrow list leaves the repo out (NEX-160); the header names it.
 /// `terminal`: the width without the preview, which narrows the list
 /// (NEX-283).
+#[cfg(test)]
 fn columns(total: u16, terminal: u16, one_repo: bool, w: &Widest) -> Columns {
+    columns_with(total, terminal, one_repo, w, false)
+}
+
+/// `columns`, with the star's cells (`follow::STAR_W`) in the lead when
+/// `star`: a column that only adds gives way first (#643).
+fn columns_with(total: u16, terminal: u16, one_repo: bool, w: &Widest, star: bool) -> Columns {
     let total = usize::from(total);
     let wide = total >= 140;
     let full = total >= 200;
@@ -1478,7 +1488,7 @@ fn columns(total: u16, terminal: u16, one_repo: bool, w: &Widest) -> Columns {
         total,
         usize::from(terminal),
         // A space after the title too.
-        Columns::lead_of(wide) + 1,
+        Columns::lead_of(wide) + 1 + if star { super::follow::STAR_W } else { 0 },
         [
             col(w.area, 4, AREA_CAP).good().when(total >= AREA_FROM),
             col(w.files.max(1), 5, 5).good().when(full),
@@ -1513,6 +1523,7 @@ fn columns(total: u16, terminal: u16, one_repo: bool, w: &Widest) -> Columns {
     ] = cols.map(|c| c.saturating_sub(1));
     Columns {
         conflict: wide,
+        star,
         repo,
         number,
         title,
@@ -2091,7 +2102,8 @@ impl Component for PrListView {
         // NEX-160: the repo, when every row the list holds is in it: `/`
         // moves no column (#643).
         let one_repo = self.widest.repos.only().map(clean);
-        let c = columns(body.width, terminal, one_repo.is_some(), &self.widest);
+        let star = ctx.follows.is_some();
+        let c = columns_with(body.width, terminal, one_repo.is_some(), &self.widest, star);
         let ell = t.icons.ellipsis;
         let mut header = String::from(if c.conflict { " C R  M " } else { " C R  " });
         if c.repo > 0 {
@@ -2100,6 +2112,9 @@ impl Component for PrListView {
         }
         header.push_str(&right("#", c.number, ell));
         header.push(' ');
+        if c.star {
+            header.push_str(&" ".repeat(super::follow::STAR_W));
+        }
         let title = match one_repo.filter(|_| c.repo == 0) {
             Some(repo) => format!("TITLE in {repo}"),
             None => "TITLE".into(),
@@ -2421,6 +2436,11 @@ fn row(
         ranges.push((start, start + text.chars().count() - 1, *style));
     }
     title.push_str(&pr.title);
+    // NEX-438: followed, as the set says; muted or not followed, its blank.
+    if c.star {
+        let followed = ctx.follows.and_then(|f| f.pr(&pr.id));
+        spans.push(super::follow::star(followed, t));
+    }
     // A draft's title is quieter than a ready PR's.
     let base = if pr.is_draft { t.muted } else { t.body };
     spans.extend(restyle(

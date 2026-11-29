@@ -977,6 +977,7 @@ impl CiBoardView {
             links: &links,
             blocked: None,
             selection: &selection,
+            follows: None,
         };
         let c = Columns::new(cols, &self.widths);
         let lines = |i: usize| self.lines(self.rows[i], &c, &ctx).len().max(1);

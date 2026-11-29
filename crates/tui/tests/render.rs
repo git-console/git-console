@@ -56028,3 +56028,208 @@ mod checked_block {
         assert!(!rows.contains("lena-s"), "{rows}");
     }
 }
+
+/// NEX-438 (`docs/specs/follow.md` section 4, doc 69 slice 7): the star of
+/// what is followed, in the list, `:next`, landed and the PR view, and `*`
+/// says what it will do.
+mod star {
+    use super::*;
+    use ngt_core::cache::PrSummary;
+    use ngt_core::followed::{FollowedRow, FollowedView, What};
+    use ngt_core::standing::Follow;
+
+    fn followed(pr: &PrSummary, follow: Follow) -> FollowedRow {
+        FollowedRow {
+            what: What::Pr(pr.id.clone(), Some(Box::new(pr.clone()))),
+            repo: pr.pr_ref.full_name.clone(),
+            follow,
+            standing: None,
+            past_end: false,
+        }
+    }
+
+    /// Of the list's PRs: #4812 chosen, #9921 mine and muted, #4807 mine.
+    fn set() -> Vec<FollowedRow> {
+        let q = queue();
+        vec![
+            followed(&q[0], Follow::Chosen),
+            followed(&q[1], Follow::Muted),
+            followed(&q[2], Follow::Auto),
+        ]
+    }
+
+    fn sent(h: &mut Harness, rows: Vec<FollowedRow>, read_at_ms: Option<i64>, held_out: u64) {
+        h.app
+            .update(&Update::Followed(std::sync::Arc::new(FollowedView {
+                rows,
+                read_at_ms,
+                held_out: Some(held_out),
+                problem: None,
+            })));
+    }
+
+    fn line<'a>(screen: &'a str, text: &str) -> &'a str {
+        let line = screen.lines().find(|l| l.contains(text));
+        line.unwrap_or_else(|| panic!("no {text} in\n{screen}"))
+    }
+
+    /// The cell `text` starts at in `line`.
+    fn at(line: &str, text: &str) -> usize {
+        let i = line
+            .find(text)
+            .unwrap_or_else(|| panic!("no {text} in {line}"));
+        line[..i].chars().count()
+    }
+
+    /// Before the set is whole, no row says either way: no star and no
+    /// cells for one. Then a followed or chosen PR has it, a muted PR of
+    /// mine and one not followed do not, and the heads leave its cells
+    /// blank. A limit that held some out is not whole either.
+    #[test]
+    fn the_list_stars_what_is_followed_once_it_is_known() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        let before = h.screen(120, 35);
+        sent(&mut h, set(), None, 0);
+        let unknown = h.screen(120, 35);
+        assert!(!unknown.contains('✶'), "{unknown}");
+        let title = |s: &str| at(line(s, "#4812"), "Fix token");
+        assert_eq!(title(&unknown), title(&before), "{unknown}");
+        // No cells for a star: the title right after the number.
+        assert!(line(&unknown, "TITLE").contains("# TITLE"), "{unknown}");
+        sent(&mut h, set(), Some(NOW - MIN), 3);
+        assert!(!h.screen(120, 35).contains('✶'), "held out");
+        sent(&mut h, set(), Some(NOW - MIN), 0);
+        let known = h.screen(120, 35);
+        assert!(line(&known, "#4812").contains("✶ Fix token"), "{known}");
+        assert!(!line(&known, "#9921").contains('✶'), "muted: {known}");
+        assert!(line(&known, "#4807").contains("✶ "), "mine: {known}");
+        assert!(!line(&known, "#311").contains('✶'), "{known}");
+        let heads = line(&known, "TITLE");
+        assert!(heads.contains("#   TITLE"), "{known}");
+        assert_eq!(at(heads, "TITLE"), title(&known), "{known}");
+        let star = at(line(&known, "#4812"), "✶");
+        assert!(heads.chars().nth(star) == Some(' '), "{known}");
+        // The icon set's star.
+        let mut h = Harness::new(IconSet::Ascii).with(normal());
+        sent(&mut h, set(), Some(NOW - MIN), 0);
+        let ascii = h.screen(120, 35);
+        assert!(line(&ascii, "#4812").contains("& Fix token"), "{ascii}");
+    }
+
+    /// Another account: the old account's stars go with its views (review
+    /// of #863), also while the new account's set is not read yet.
+    #[test]
+    fn another_account_keeps_no_star() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        sent(&mut h, set(), Some(NOW - MIN), 0);
+        assert!(h.screen(120, 35).contains('✶'));
+        h.app.update(&Update::Account {
+            label: "other@ghe.example.com".into(),
+            previous: Some("torben@github.com".into()),
+        });
+        // The new account's list comes before its set (or its set's read
+        // fails): the same PRs, here, must not keep the old stars.
+        h.app.update(&Update::Section(normal()));
+        let screen = h.screen(120, 35);
+        assert!(line(&screen, "#4812").contains("Fix token"), "{screen}");
+        assert!(!screen.contains('✶'), "{screen}");
+    }
+
+    /// `?` names the star in its legend, by the icon set: `&` in ascii,
+    /// where `*` is CI running (review of #863).
+    #[test]
+    fn the_help_names_the_star() {
+        for (icons, star) in [(IconSet::Unicode, "✶"), (IconSet::Ascii, "&")] {
+            let mut h = Harness::new(icons).with(normal());
+            h.press(KeyCode::Char('?'));
+            type_text(&mut h, "followed");
+            let help = h.screen(80, 40);
+            let words = help.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert!(words.contains(&format!("{star} followed")), "{help}");
+        }
+    }
+
+    /// `:next`'s rows: the same star before the title.
+    #[test]
+    fn next_stars_what_is_followed() {
+        let mut h = super::next_view::opened(IconSet::Unicode).no_preview();
+        sent(&mut h, set(), Some(NOW - MIN), 0);
+        super::next_view::answered(&mut h, super::next_view::shown(), false, None);
+        let screen = h.screen(120, 35);
+        assert!(line(&screen, "#4812").contains("✶ "), "{screen}");
+        assert!(!line(&screen, "#9921").contains('✶'), "muted: {screen}");
+        assert!(!line(&screen, "#1204").contains('✶'), "{screen}");
+    }
+
+    /// Landed names a PR by its repo and number: the star finds it so.
+    #[test]
+    fn landed_stars_a_followed_pr_by_its_number() {
+        let mut h = super::landed_view::opened(IconSet::Unicode);
+        let mut pr = queue()[0].clone();
+        pr.id.number = 14437;
+        pr.pr_ref.full_name = "cli/cli".into();
+        sent(
+            &mut h,
+            vec![followed(&pr, Follow::Chosen)],
+            Some(NOW - MIN),
+            0,
+        );
+        h.app
+            .update(&Update::Landed(Box::new(super::landed_view::feed())));
+        let screen = h.screen(160, 34);
+        // The row, not the preview beside it, which names the PR too.
+        let row = line(&screen, "refresh [reverted]");
+        assert!(row.contains("#14437  ✶ Fix the lock"), "{screen}");
+        assert_eq!(screen.matches('✶').count(), 1, "{screen}");
+    }
+
+    /// The PR view says that it is followed, and that it is mine; a muted
+    /// one says nothing.
+    #[test]
+    fn the_pr_view_says_that_it_is_followed() {
+        let v = with_detail(MIN);
+        for (follow, says) in [
+            (Follow::Chosen, Some("✶ following")),
+            (Follow::Auto, Some("✶ following (yours)")),
+            (Follow::Muted, None),
+        ] {
+            let mut h = opened_with(v.clone());
+            sent(
+                &mut h,
+                vec![followed(&v.summary, follow)],
+                Some(NOW - MIN),
+                0,
+            );
+            // The star and its word are one unit for the wrap.
+            let screen = h.screen(120, 35).replace('\u{a0}', " ");
+            match says {
+                Some(says) => assert!(screen.contains(says), "{follow:?}: {screen}"),
+                None => assert!(!screen.contains('✶'), "{follow:?}: {screen}"),
+            }
+        }
+    }
+
+    /// `*` says what it will do, by core's rule: unfollow a chosen PR,
+    /// unmute a muted one of mine, mute one of mine, follow another's.
+    #[test]
+    fn star_says_what_it_will_do() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        sent(&mut h, set(), Some(NOW - MIN), 0);
+        let mut said = Vec::new();
+        for _ in 0..4 {
+            h.press(KeyCode::Char('?'));
+            type_text(&mut h, "*");
+            let help = h.screen(120, 35);
+            let words = help.split_whitespace().collect::<Vec<_>>().join(" ");
+            let word = ["unfollow", "unmute", "mute", "follow"]
+                .into_iter()
+                .find(|w| words.contains(&format!("* {w} ")))
+                .unwrap_or_else(|| panic!("{help}"));
+            said.push(word);
+            h.press(KeyCode::Esc);
+            h.press(KeyCode::Esc);
+            h.press(KeyCode::Char('j'));
+        }
+        assert_eq!(said, ["unfollow", "unmute", "mute", "follow"]);
+    }
+}

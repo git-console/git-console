@@ -357,6 +357,9 @@ pub struct Ctx<'a> {
     pub links: &'a Links,
     /// Where the view drew its selected row (NEX-85).
     pub selection: &'a std::cell::Cell<Option<Rect>>,
+    /// What is followed, once the session sent the whole set (NEX-438):
+    /// the star of a row. `None`: not known, so no row says either way.
+    pub follows: Option<&'a follow::Follows>,
 }
 
 impl Ctx<'_> {

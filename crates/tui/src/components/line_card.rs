@@ -788,6 +788,7 @@ mod tests {
             links: &links,
             blocked: None,
             selection: &selection,
+            follows: None,
         };
         for o in parts {
             let (mut card, _) = Card::ask(At::Row(0), "o/r", true, ask.clone());

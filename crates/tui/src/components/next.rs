@@ -528,6 +528,9 @@ impl Widest {
 /// The columns' widths for `cols` cells (NEX-261).
 #[derive(Debug, Clone, Copy)]
 struct Columns {
+    /// The star's cells before the title (NEX-438), once what is
+    /// followed is known.
+    star: bool,
     pr: usize,
     title: usize,
     why: usize,
@@ -541,8 +544,9 @@ impl Columns {
     /// cells, then the reasons, then the PR's name; of one the reasons,
     /// then the name. The reasons are cut to their head and drop last. The age stays, as it can warn of old facts, while the row
     /// holds it whole.
-    fn new(cols: usize, w: &Widest, now_ms: i64) -> Self {
-        const LEAD: usize = 1 + 6 + 1;
+    fn new(cols: usize, w: &Widest, now_ms: i64, star: bool) -> Self {
+        // The cursor, the glyphs and their gaps, and the star's cells.
+        let lead = 1 + 6 + 1 + if star { super::follow::STAR_W } else { 0 };
         let age = w.ages.width(now_ms);
         let refs = Col::new(w.refs, 2, REF_CAP);
         let why = Col::new(w.why, "WHY IT IS HERE".len(), WHY_CAP)
@@ -563,7 +567,7 @@ impl Columns {
             cols,
             cols,
             // The gap after the PR; each other gap is before its column.
-            LEAD,
+            lead,
             // On a narrow row the reasons count as much as the title.
             columns::Title {
                 good: (cols * TITLE_SHARE / 100).clamp(TITLE_MIN, TITLE_GOOD),
@@ -583,14 +587,15 @@ impl Columns {
             (first, second)
         };
         // The free cell at the end can go.
-        let drawn = LEAD - 1 + pr + why + who + age;
+        let drawn = lead - 1 + pr + why + who + age;
         let (title, age) = if drawn > cols {
-            (cols.saturating_sub(LEAD - 1 + pr), 0)
+            (cols.saturating_sub(lead - 1 + pr), 0)
         } else {
             (title, age)
         };
         let cell = |c: usize| c.saturating_sub(columns::GAP);
         Self {
+            star,
             pr: cell(pr),
             title,
             why: cell(why),
@@ -1780,6 +1785,12 @@ impl NextView {
             Span::raw(" "),
             Span::styled(fit(&pr_text(row, w, c.pr, ell), c.pr, ell), dim(t.muted)),
             Span::raw("  "),
+            // NEX-438: followed, as the set says; else its blank.
+            if c.star {
+                super::follow::star(ctx.follows.and_then(|f| f.pr(&row.pr.id)), t)
+            } else {
+                Span::raw("")
+            },
             Span::styled(tag, dim(t.body)),
             Span::styled(title, dim(Style::default())),
             Span::raw(if c.why > 0 { "  " } else { "" }),
@@ -1841,6 +1852,11 @@ impl NextView {
             Span::raw("  "),
             Span::styled(fit(&issue_text(row, w, c.pr, ell), c.pr, ell), t.muted),
             Span::raw("  "),
+            if c.star {
+                super::follow::star(ctx.follows.and_then(|f| f.issue(&row.issue.id)), t)
+            } else {
+                Span::raw("")
+            },
             Span::styled(fit(&clean(&r.title), c.title, ell), Style::default()),
             Span::raw(if c.why > 0 { "  " } else { "" }),
         ];
@@ -2093,10 +2109,13 @@ impl NextView {
         // `fit` cuts a head to its column, so the heads stay over their
         // columns on a narrow screen.
         let ell = t.icons.ellipsis;
+        // Over the star's cells, if any: blank.
+        let star = if c.star { super::follow::STAR_W } else { 0 };
         let mut text = format!(
-            "{:7}{}  {}",
+            "{:7}{}  {:star$}{}",
             "",
             fit("PR", c.pr, ell),
+            "",
             fit("TITLE", c.title, ell),
         );
         if c.why > 0 {
@@ -3141,7 +3160,7 @@ impl Component for NextView {
             _ => body,
         };
         let cols = usize::from(body.width.max(1));
-        let c = Columns::new(cols, &self.widest, ctx.now_ms);
+        let c = Columns::new(cols, &self.widest, ctx.now_ms, ctx.follows.is_some());
         let [heads, body] =
             Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(body);
         frame.render_widget(crate::components::text::Row(Self::heads(c, t)), heads);
