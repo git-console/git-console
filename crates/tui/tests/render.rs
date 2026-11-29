@@ -22289,6 +22289,71 @@ mod ci_view {
         }
     }
 
+    /// `detail` read for the row's head, with `usual` as the medians of
+    /// its running check `test (macos)` (`run:3`), started 2 minutes ago
+    /// and read 1 minute ago: no other check has one.
+    fn with_usual(usual: Option<ngt_core::cache::CheckMedian>) -> PrView {
+        let mut view = with_required(&[], &[]);
+        let d = view.detail.as_mut().unwrap();
+        d.check_medians = d
+            .checks
+            .iter()
+            .map(|c| usual.filter(|_| c.key == "run:3"))
+            .collect();
+        view
+    }
+
+    /// #669: while a check runs, the checks view and the PR view say
+    /// which one the PR waits on and when its passing runs usually end,
+    /// with their count, window and source; at 80 columns the source goes
+    /// first, the count stays. Too few runs, a missing read, a check of
+    /// an older head: no line.
+    #[test]
+    fn the_running_checks_say_when_they_usually_end() {
+        let usual = |p90: Option<i64>, runs: u32| ngt_core::cache::CheckMedian {
+            ms: 3 * MIN + 10_000,
+            p90_ms: p90,
+            runs,
+        };
+        let screen = |view: &PrView, key: KeyCode, w: u16| {
+            let mut h = Harness::new(IconSet::Unicode).with(normal());
+            h.press(key);
+            h.app.update(&Update::Pr(Box::new(view.clone())));
+            h.screen(w, 40)
+        };
+        let known = with_usual(Some(usual(Some(5 * MIN), 23)));
+        for key in [KeyCode::Char('C'), KeyCode::Enter] {
+            let wide = screen(&known, key, 140);
+            assert!(
+                wide.contains(
+                    "ends last: test (macos), 1m so far · half end by 4m, 9 of 10 by 5m \
+                     (23 runs, 30 days, PRs you opened in ngt)"
+                ),
+                "{key:?}: {wide}"
+            );
+            let narrow = screen(&known, key, 80);
+            assert!(
+                narrow.contains(
+                    "   ends last: test (macos), 1m so far · half end by 4m, 9 of 10 by 5m (23 runs)"
+                ),
+                "{key:?}: {narrow}"
+            );
+            // Too few runs for a 90th percentile, no medians read, and
+            // checks of an older head: no line, never a default.
+            let mut old = known.clone();
+            old.detail.as_mut().unwrap().head_sha = Some("0".repeat(40));
+            let mut unread = known.clone();
+            unread.detail.as_mut().unwrap().check_medians.clear();
+            for view in [with_usual(Some(usual(None, 9))), unread, old] {
+                let s = screen(&view, key, 140);
+                assert!(
+                    !s.contains("ends last") && !s.contains("so far"),
+                    "{key:?}: {s}"
+                );
+            }
+        }
+    }
+
     /// `detail` with what the push runs on the default branch say about
     /// running `CI` again (#669).
     fn with_run_again(a: ngt_core::run_again::RunAgain) -> PrView {
@@ -22435,6 +22500,7 @@ mod ci_view {
         d.check_medians = vec![
             Some(ngt_core::cache::CheckMedian {
                 ms: 3 * MIN,
+                p90_ms: None,
                 runs: 5,
             }),
             None,

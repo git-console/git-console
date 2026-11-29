@@ -7,6 +7,17 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- Time left for a PR's checks (#669): while checks run, the checks view
+  and the PR view say which running check the PR waits on and when its
+  passing runs usually end: `ends last: e2e, 4m so far · half end by
+  7m, 9 of 10 by 10m (23 runs, 30 days, PRs you opened in ngt)`. A check
+  that runs longer says so; never a negative time left. No line under
+  10 runs, for a spread too wide, for a check ngt cannot time, or while
+  a workflow waits for approval. `ngt ci <PR>` gives each running
+  check's `time_left`, and `ngt ci <PR>` and `pr status` give
+  `checks_end`. The checks view's medians now use the same rule
+  (`stats::Measure`, nearest rank): with an even count of runs the
+  median is the lower middle run, not the mean of the two.
 - Filter words mean the same in every view (#671): each view also takes
   the shared word where it says a fact with its own word, and no word is
   removed. Activity, issues and the `:ci` board take `is:bot` (as

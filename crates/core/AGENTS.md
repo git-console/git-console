@@ -1411,4 +1411,8 @@ actionable.
   (`None` below it: too few), no mean, and with its window, coverage,
   source and the cases not known or left out. `landed::Took` is the
   first number on it (`TOOK_RULE`); the checks view's medians
-  (`check_history`) and `timing.rs` still have their own rules.
+  (`check_history`, `CheckMedian`) and the time left of running checks
+  go through it with `time_left::RULE` (#669); `timing.rs` still has
+  its own rule. `CHECK_MEDIANS_SQL` keeps its partial index's condition
+  word for word: a new column goes in the select only if the index
+  holds it.

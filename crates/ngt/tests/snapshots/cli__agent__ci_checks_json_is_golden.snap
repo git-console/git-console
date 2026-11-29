@@ -287,7 +287,8 @@ expression: v
       "workflow",
       "url",
       "description",
-      "branch"
+      "branch",
+      "checks_end"
     ],
     "waiting": null
   }

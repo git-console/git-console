@@ -4011,6 +4011,7 @@ async fn a_check_shows_against_the_median_of_its_passing_runs() {
                 "build",
                 Some(CheckMedian {
                     ms: 200_000,
+                    p90_ms: None,
                     runs: 3
                 })
             ),
@@ -4142,6 +4143,101 @@ async fn each_apps_check_shows_against_its_own_median() {
             ("run:4", Some(7_000)),
         ]
     );
+}
+
+/// #669: a running check's time left rests on the passing runs of its
+/// name and workflow on other heads, through the cache: a re-run counts
+/// with its own time, the failed attempt before it and a cancelled run
+/// do not. Percentiles by nearest rank (`stats::Measure`). Another app's
+/// check with no start has no number, and then neither has the PR.
+#[tokio::test]
+async fn a_running_check_has_time_left_from_its_passing_runs() {
+    use crate::checks::Outcome;
+    use crate::time_left::{Last, Left, last, of_check};
+    const NOW: i64 = 1_800_000_000_000;
+    const MIN: i64 = 60_000;
+    let dir = Dir::new("check-time-left");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let run = |key: &str, conclusion: &str, end: i64, ms: i64, attempt: u32| CheckRecord {
+        name: "e2e".into(),
+        started_at_ms: Some(end - ms),
+        completed_at_ms: Some(end),
+        attempt: Some(attempt),
+        ..check(key, conclusion)
+    };
+    let at = |number: u64, head: char, checks: Vec<CheckRecord>| {
+        let mut d = detail(checks, vec![]);
+        d.pr = with_ci(pr(1, number, "a", 10), None, None);
+        d.pr.details.as_mut().unwrap().head_sha = Some(head.to_string().repeat(40));
+        d
+    };
+    // Nine first attempts of 1 to 9 minutes, each on its own head.
+    for i in 1..=9u8 {
+        let head = char::from(b'b' + i);
+        let r = run(
+            &format!("run:{i}"),
+            "SUCCESS",
+            NOW - MIN,
+            i64::from(i) * MIN,
+            1,
+        );
+        cache
+            .record_pr_detail(NOW - MIN, at(2, head, vec![r]))
+            .await
+            .unwrap();
+    }
+    // A re-run: the first attempt failed after 30 minutes; the second
+    // passed in 10. A cancelled run ended early.
+    let rerun = vec![
+        run("run:20", "FAILURE", NOW - 40 * MIN, 30 * MIN, 1),
+        run("run:21", "SUCCESS", NOW - 2 * MIN, 10 * MIN, 2),
+        run("run:22", "CANCELLED", NOW - 2 * MIN, 30_000, 1),
+    ];
+    cache
+        .record_pr_detail(NOW - MIN, at(3, 'z', rerun))
+        .await
+        .unwrap();
+    let mut e2e = run("run:30", "", 0, 0, 1);
+    (e2e.status, e2e.conclusion) = (Some("IN_PROGRESS".into()), None);
+    (e2e.started_at_ms, e2e.completed_at_ms) = (Some(NOW - 3 * MIN), None);
+    // Another app's check, running with no times.
+    let mut app = e2e.clone();
+    (app.key, app.name, app.workflow) = ("run:31".into(), "vercel".into(), None);
+    (app.app_id, app.started_at_ms) = (Some(8_329), None);
+    cache
+        .record_pr_detail(NOW, at(1, 'a', vec![e2e, app]))
+        .await
+        .unwrap();
+    let d = stored(&cache).await;
+    let left = |key: &str| {
+        let c = d.checks.iter().find(|c| c.key == key).unwrap();
+        of_check(&d, crate::checks::outcome(c), c)
+    };
+    let Left::Usual(u) = left("run:30") else {
+        panic!("{:?}", left("run:30"));
+    };
+    // 1 to 10 minutes: the 5th and the 9th of 10.
+    assert_eq!(
+        (u.runs, u.p50_ms, u.p90_ms, u.ran_ms),
+        (10, 5 * MIN, 9 * MIN, 3 * MIN)
+    );
+    assert_eq!(left("run:31"), Left::NoStart);
+    let (newest, _) = crate::checks::worst_first(&d.checks, d.events_known);
+    assert!(newest.iter().all(|(o, _)| *o == Outcome::Running));
+    let head = "a".repeat(40);
+    assert_eq!(
+        last(&d, &newest, Some(&head), None),
+        Some(Last::Unknown("no_start"))
+    );
+    // Without the other app's check, the PR waits on e2e.
+    let e2e_only: Vec<_> = newest
+        .into_iter()
+        .filter(|(_, c)| c.key == "run:30")
+        .collect();
+    assert!(matches!(
+        last(&d, &e2e_only, Some(&head), None),
+        Some(Last::Known(c, _)) if c.name == "e2e"
+    ));
 }
 
 /// NEX-26: a detail fetch is stored and read back exactly; never fetched

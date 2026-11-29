@@ -201,6 +201,33 @@ pub(crate) fn head_note(
     })
 }
 
+/// While checks run (#669): the running check that usually ends last and
+/// its time against its passing runs (`time_left::last`), at three
+/// lengths, the longest first. `None`: no check runs, or ngt has no
+/// number (too few runs, a check it cannot time, a missing read): no line.
+pub(crate) fn last_words(
+    checks: &[(Outcome, &CheckRecord)],
+    d: &Detail,
+    row: Option<&PrDetailsView>,
+) -> Option<[String; 3]> {
+    use ngt_core::time_left::{Fit, Last, last};
+    let head = row.and_then(|x| x.head_sha.as_deref());
+    let Last::Known(c, u) = last(d, checks, head, row.and_then(|x| x.waiting))? else {
+        return None;
+    };
+    let name = clean(&c.name);
+    Some(
+        [Fit::Whole, Fit::NoSource, Fit::CountOnly]
+            .map(|fit| format!("   ends last: {name}, {}", u.words(fit))),
+    )
+}
+
+/// `last_words` at the longest that fits `cols`; the shortest wraps.
+pub(crate) fn last_line(words: &[String; 3], cols: usize, t: &Theme) -> Line<'static> {
+    let text = words.iter().find(|w| width(w) <= cols).unwrap_or(&words[2]);
+    Line::styled(text.clone(), t.muted)
+}
+
 /// Workflows that wait for approval, as their own line.
 pub(crate) fn waiting_note(row: Option<&PrDetailsView>, t: &Theme) -> Option<Line<'static>> {
     let waiting = waiting(row);

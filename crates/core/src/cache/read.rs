@@ -360,9 +360,13 @@ pub fn bodies_code(detail: Option<&PrDetailView>) -> crate::markdown::BodiesCode
 /// the same name and workflow (for another app's check, also of the same
 /// app, NEX-396) that succeeded on other heads in the
 /// `CHECK_HISTORY_DAYS` before the detail's fetch, from `check_history`.
+/// By `stats::Measure` with `time_left::RULE` (#669): nearest rank.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CheckMedian {
     pub ms: i64,
+    /// The 90th percentile (#669): `None` under `time_left::RULE.p90_from`
+    /// runs.
+    pub p90_ms: Option<i64>,
     /// The runs it is the median of.
     pub runs: u32,
 }
@@ -377,7 +381,7 @@ pub const MEDIAN_FROM: usize = 3;
 /// word, so `h.conclusion = 'SUCCESS'` must stay as it is
 /// (`the_medians_read_only_passing_runs_of_the_checks_names`).
 pub(super) const CHECK_MEDIANS_SQL: &str =
-    "SELECT h.name, h.workflow, h.completed_at_ms - h.started_at_ms, h.app_id
+    "SELECT h.name, h.workflow, h.completed_at_ms - h.started_at_ms, h.app_id, h.repo_db_id
      FROM check_history h
      WHERE h.repo_db_id = (SELECT repo_db_id FROM pull_requests WHERE pk = ?1)
        AND h.conclusion = 'SUCCESS'
@@ -394,6 +398,7 @@ fn check_medians(
     fetched_at_ms: i64,
     checks: &[CheckRecord],
 ) -> Result<Vec<Option<CheckMedian>>> {
+    use crate::stats::{Measure, Sample};
     use std::collections::HashMap;
     let since = fetched_at_ms - super::write::CHECK_HISTORY_DAYS * 86_400_000;
     let mut stmt = conn
@@ -403,7 +408,7 @@ fn check_medians(
     // app too, with no app as one more app (NEX-396). Runs stored before
     // ngt read apps keep counting for Actions jobs.
     let app = |workflow: &Option<String>, app: Option<i64>| app.filter(|_| workflow.is_none());
-    let mut by: HashMap<(String, Option<String>, Option<i64>), Vec<i64>> = HashMap::new();
+    let mut by: HashMap<(String, Option<String>, Option<i64>), Vec<Sample>> = HashMap::new();
     let rows = stmt
         .query_map(params![pk, since, head], |r| {
             Ok((
@@ -411,39 +416,43 @@ fn check_medians(
                 r.get::<_, Option<String>>(1)?,
                 r.get::<_, i64>(2)?,
                 r.get::<_, Option<i64>>(3)?,
+                // The schema holds it above 0.
+                r.get::<_, i64>(4)?.unsigned_abs(),
             ))
         })
         .map_err(|e| Error::cache("read check medians", e))?;
     for row in rows {
-        let (name, workflow, ms, app_id) =
+        let (name, workflow, value, app_id, repo_db_id) =
             row.map_err(|e| Error::cache("read check medians", e))?;
         let app = app(&workflow, app_id);
-        by.entry((name, workflow, app)).or_default().push(ms);
+        by.entry((name, workflow, app))
+            .or_default()
+            .push(Sample { repo_db_id, value });
     }
-    Ok(checks
+    checks
         .iter()
         .map(|c| {
             if c.kind != CheckKind::Run {
-                return None;
+                return Ok(None);
             }
             let key_app = app(&c.workflow, c.app_id.and_then(|id| i64::try_from(id).ok()));
-            let runs = by.get_mut(&(c.name.clone(), c.workflow.clone(), key_app))?;
-            if runs.len() < MEDIAN_FROM {
-                return None;
-            }
-            runs.sort_unstable();
-            let n = runs.len();
-            let ms = if n % 2 == 1 {
-                runs[n / 2]
-            } else {
-                (runs[n / 2 - 1] + runs[n / 2]) / 2
+            let Some(runs) = by.get(&(c.name.clone(), c.workflow.clone(), key_app)) else {
+                return Ok(None);
             };
-            Some(CheckMedian {
+            // One rule for every number (NEX-440, #669).
+            let m = Measure::of(
+                crate::time_left::RULE,
+                crate::time_left::SOURCE,
+                runs.iter().copied(),
+            )
+            .map_err(|e| Error::Internal(e.to_string()))?;
+            Ok(m.value.map(|ms| CheckMedian {
                 ms,
-                runs: u32::try_from(n).unwrap_or(u32::MAX),
-            })
+                p90_ms: m.p90,
+                runs: u32::try_from(m.n).unwrap_or(u32::MAX),
+            }))
         })
-        .collect())
+        .collect()
 }
 
 /// The push runs of the default branch that "passed when run again" counts

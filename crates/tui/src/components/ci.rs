@@ -179,6 +179,9 @@ pub struct CiView {
     /// Per check in `checks`: whether it must pass before the merge
     /// (#676, `checks::required`). `None`: not known.
     required: Vec<Option<bool>>,
+    /// While checks run (#669, `checks::last_words`): what the PR waits
+    /// on, at three lengths. Built when the checks arrive.
+    last: Option<[String; 3]>,
     /// The widest name with its notes, 60 cells at most: measured when
     /// the checks arrive, never per frame.
     names: usize,
@@ -286,6 +289,7 @@ impl CiView {
             scale: 0,
             run_again: std::collections::HashMap::new(),
             required: Vec::new(),
+            last: None,
             names: 0,
             replaced: 0,
             rows: Vec::new(),
@@ -394,6 +398,7 @@ impl CiView {
         let listed: Vec<(Outcome, &CheckRecord)> =
             self.checks.iter().map(|(o, c)| (*o, c)).collect();
         self.required = checks::required(&self.pr, d, &listed);
+        self.last = checks::last_words(&listed, d, self.pr.details.as_ref());
         self.run_again = checks::run_again_words(&listed, &d.run_again)
             .into_iter()
             .map(|(workflow, words)| (clean(&workflow), words))
@@ -552,7 +557,8 @@ impl CiView {
     }
 
     /// The header: the PR, and what the checks' state is and how old.
-    fn header(&self, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
+    /// `cols`: its width.
+    fn header(&self, ctx: &Ctx<'_>, cols: usize) -> Vec<Line<'static>> {
         let t = ctx.theme;
         let mut out = vec![Line::from(vec![
             Span::styled(format!(" {} ", self.pr.pr_ref), t.body),
@@ -591,6 +597,10 @@ impl CiView {
         out.push(summary);
         out.extend(checks::head_note(d, row, t));
         out.extend(checks::waiting_note(row, t));
+        // #669: what the running checks wait on.
+        if let Some(words) = &self.last {
+            out.push(checks::last_line(words, cols, t));
+        }
         out.extend(checks::cut_note(
             d.checks.len(),
             d.checks_total,
@@ -1012,7 +1022,7 @@ impl Component for CiView {
         let cols = usize::from(area.width.max(1));
         // A long line goes on under its own indent (NEX-259).
         let head: Vec<Line<'static>> = self
-            .header(ctx)
+            .header(ctx, cols)
             .iter()
             .flat_map(|l| wrap_indented(l, cols))
             .collect();

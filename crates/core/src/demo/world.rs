@@ -1013,8 +1013,10 @@ fn detail(now: Time, p: &Pr) -> PrDetailView {
         check_medians: checks
             .iter()
             .map(|c| {
+                let ms = took(p.repo, &c.name);
                 Some(crate::cache::CheckMedian {
-                    ms: took(p.repo, &c.name),
+                    ms,
+                    p90_ms: Some(ms + ms / 4),
                     runs: 41,
                 })
             })

@@ -75,6 +75,8 @@ expression: v
         "tests": "unknown",
         "tests_unknown": "files_not_read"
       },
+      "checks_end": "unknown",
+      "checks_end_unknown": "not_a_run",
       "ci": "failure",
       "ci_at_ms": "[time]",
       "ci_unknown": null,
@@ -226,7 +228,8 @@ expression: v
       "journey",
       "standing",
       "drift",
-      "checked_on_head"
+      "checked_on_head",
+      "checks_end"
     ]
   }
 }

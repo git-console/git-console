@@ -884,6 +884,19 @@ pub struct PrStatus {
     /// (#658). `null`: no CI state was read.
     pub ci_at_ms: Option<i64>,
     pub checked_at_ms: Option<i64>,
+    /// While the PR's checks run (#669): the running check that usually
+    /// ends last (`time_left::last`), from the detail read at
+    /// `checked_at_ms`. `unknown`, with `checks_end_unknown` saying why,
+    /// where ngt has no number. Left out when no check runs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub checks_end: Option<OrUnknown<ChecksEnd>>,
+    /// Why `checks_end` is `unknown`: `not_read` (no detail read, or not
+    /// its usual times), `older_head` (the checks are of an older
+    /// commit), `list_cut` (GitHub cut the list), `waiting_for_approval`
+    /// (a workflow waits), or a running check's `time_left_unknown`.
+    /// `null` when known; left out with `checks_end`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub checks_end_unknown: Option<Option<&'static str>>,
     /// Each stage of the PR from opened to its first release, with its
     /// time and wait, or why ngt does not know it (NEX-384).
     pub journey: Journey,
@@ -2334,6 +2347,14 @@ pub struct CiChecksMeta {
     pub left_out: usize,
     /// The newest run of each check, by state, printed or not.
     pub counts: CheckCounts,
+    /// While a check runs (#669): the one that usually ends last, as
+    /// `pr status` gives it. Left out when no check runs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub checks_end: Option<OrUnknown<ChecksEnd>>,
+    /// Why `checks_end` is `unknown`, as in `pr status`. Left out with
+    /// `checks_end`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub checks_end_unknown: Option<Option<&'static str>>,
     pub untrusted_fields: Untrusted,
     pub trust: Trust,
 }
@@ -2365,6 +2386,19 @@ pub struct CiCheck {
     pub conclusion: Option<String>,
     pub started_at_ms: Option<i64>,
     pub completed_at_ms: Option<i64>,
+    /// Only on a running check (#669): how long it has run against the
+    /// usual time of its passing runs (`time_left::of`). `unknown`, with
+    /// `time_left_unknown` saying why, where ngt has no number. A check
+    /// that is done has none: left out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time_left: Option<OrUnknown<TimeLeft>>,
+    /// Why `time_left` is `unknown`: `not_a_run` (a commit status),
+    /// `no_start` (the run has no start time), `not_read` (the usual times
+    /// were not read), `too_few` (under 10 passing runs) or `too_wide`
+    /// (the 90th percentile is over 3 times the median). `null` when
+    /// known; left out with `time_left`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time_left_unknown: Option<Option<&'static str>>,
     pub url: Option<String>,
     /// As in `CheckFacts` (NEX-406).
     pub required: Option<bool>,
@@ -2386,6 +2420,48 @@ pub struct CiCheck {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub run_again_unknown: Option<Option<&'static str>>,
     pub trust: Trust,
+}
+
+/// A running check against the usual time of its passing runs (#669,
+/// `time_left`): as of `checks_at_ms`, never a guess about now. The runs
+/// are of the same check on other heads of the repo, ended from `from_ms`
+/// to `to_ms`, and only of PRs whose detail ngt read (`source`
+/// `check_history`: "PRs you opened in ngt"). Percentiles by nearest rank
+/// (`rule` `check_time`).
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct TimeLeft {
+    pub started_at_ms: i64,
+    /// How long it had run when ngt read it; never below 0.
+    pub ran_ms: i64,
+    /// The median and the 90th percentile of the runs.
+    pub p50_ms: i64,
+    pub p90_ms: i64,
+    /// Until half of the runs had ended. `null`: it has run longer than
+    /// that; never a negative time.
+    pub half_left_ms: Option<i64>,
+    /// Until 9 of 10 runs had ended. `null`: it has run longer than that.
+    pub p90_left_ms: Option<i64>,
+    /// It has run longer than 9 of 10 runs.
+    pub longer_than_usual: bool,
+    /// The passing runs measured.
+    pub runs: u32,
+    pub from_ms: i64,
+    pub to_ms: i64,
+    /// `check_history`.
+    pub source: &'static str,
+    /// `check_time`.
+    pub rule: &'static str,
+}
+
+/// When a PR's checks usually end (#669, `checks_end`): the running check
+/// that usually ends last, against its usual time.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct ChecksEnd {
+    /// The check's name, host text.
+    pub name: String,
+    /// Its workflow, host text; `null`: another app's check.
+    pub workflow: Option<String>,
+    pub time_left: TimeLeft,
 }
 
 /// What a repo's push runs on its default branch say about running a

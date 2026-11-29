@@ -227,7 +227,8 @@ expression: v
       "journey",
       "standing",
       "drift",
-      "checked_on_head"
+      "checked_on_head",
+      "checks_end"
     ]
   }
 }

@@ -2252,7 +2252,29 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   check's bar is its time up to the read, so it grows only when data
   arrives. A commit status has neither. The median is over the repo's
   runs of the same name and workflow that passed on other heads in the
-  last 30 days (`check_history`, cache rule 50).
+  last 30 days (`check_history`, cache rule 50), by nearest rank
+  (`stats::Measure`, #669).
+- Time left for a PR's checks (#669 item 4, doc 70 part 1): while
+  checks run, the checks view's header and the PR view's checks block
+  say, under the counts, which running check the PR waits on and when
+  its passing runs usually end, as the "Stats in place" mockup says
+  main CI's time:
+  ```
+   CHECKS 1 running, 14 passing · as of 1m ago
+     ends last: e2e, 4m so far · half end by 7m, 9 of 10 by 10m (23 runs, 30 days, PRs you opened in ngt)
+  ```
+  It is the running check whose 90th percentile ends last, or one that
+  runs longer than 9 of 10 runs (`… 14m so far · longer than 9 of 10
+  runs (10m)`); never a negative time left. The time so far is as of
+  the read; a time "by" rounds up to the minute. The runs are the
+  check's passing runs on other heads in 30 days, from the PRs whose
+  detail ngt read: the words say "PRs you opened in ngt". At 80
+  columns the source goes first, then the window; the count stays. No
+  line while any running check has no number (under 10 runs, a 90th
+  percentile over 3 times the median, a commit status, a run with no
+  start), while a workflow waits for approval, while GitHub cut the
+  list, or for checks of an older head. `time_left` in `core` is the
+  rule; `ngt ci <PR>` and `pr status` give the same numbers.
 - Popups: a box over a statically dimmed view, at once, with no
   transition (built, NEX-259; the theme picker does not dim, since the
   view is its preview). The title names the popup (`copy`, `sort`,

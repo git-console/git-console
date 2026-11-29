@@ -843,6 +843,7 @@ pub const UNTRUSTED_PR_STATUS: &[&str] = &[
     "standing",
     "drift",
     "checked_on_head",
+    "checks_end",
 ];
 
 /// The PR a target names in this cache; `None` when an `owner/repo#n` is
@@ -1724,6 +1725,14 @@ pub fn pr_status_row(pr: &crate::cache::PrView, now_ms: i64, vis: &Visibility) -
     let known = |v: Option<&String>| v.map_or(OrUnknown::UNKNOWN, |v| OrUnknown::Known(clean(v)));
     // The base's rules do not change with the PR's end.
     let rules = head_facts(s, pr.detail.as_ref()).and_then(|f| f.rules.as_ref());
+    let checks_end = match &pr.detail {
+        Some(d) => checks_end_record(s, d),
+        // No detail: while the row says CI runs, not known.
+        None if row.and_then(|r| r.ci_state) == Some(ngt_proto::CiState::Pending) => {
+            (Some(OrUnknown::UNKNOWN), Some(Some("not_read")))
+        }
+        None => (None, None),
+    };
     r::PrStatus {
         id: s.id.to_string(),
         repo: clean(&s.pr_ref.full_name),
@@ -1785,6 +1794,8 @@ pub fn pr_status_row(pr: &crate::cache::PrView, now_ms: i64, vis: &Visibility) -
         ci_unknown: ci_unknown(row, now_ms),
         ci_at_ms: ci_at(row),
         checked_at_ms: pr.detail.as_ref().map(|d| d.fetched_at_ms),
+        checks_end: checks_end.0,
+        checks_end_unknown: checks_end.1,
         journey: journey_record(pr, now_ms),
         standing: standing_record(pr, now_ms),
         drift: drift_record(pr),
@@ -4877,8 +4888,15 @@ fn rows_bytes<T: serde::Serialize>(rows: &[T]) -> usize {
 }
 
 /// Fields of `ngt ci <PR>` that hold host text.
-pub const UNTRUSTED_CI_CHECKS: &[&str] =
-    &["pr", "name", "workflow", "url", "description", "branch"];
+pub const UNTRUSTED_CI_CHECKS: &[&str] = &[
+    "pr",
+    "name",
+    "workflow",
+    "url",
+    "description",
+    "branch",
+    "checks_end",
+];
 
 /// Whether a check must pass before the PR can merge (NEX-406). GitHub's
 /// `isRequired` for the PR, where the read asked it (#634). Else its name
@@ -5164,6 +5182,67 @@ pub fn ci_board_records(
     out.into_iter().map(value).collect()
 }
 
+/// A running check against its usual time (#669): the record of
+/// `time_left::of_check`. Left out (`None`) for a check that does not run.
+type TimeLeftFields = (Option<OrUnknown<r::TimeLeft>>, Option<Option<&'static str>>);
+
+fn time_left_record(
+    d: &crate::cache::PrDetailView,
+    o: crate::checks::Outcome,
+    c: &crate::cache::CheckRecord,
+) -> TimeLeftFields {
+    use crate::time_left::Left;
+    match crate::time_left::of_check(d, o, c) {
+        Left::NotRunning => (None, None),
+        Left::Usual(u) => (Some(OrUnknown::Known(time_left_of(d, u))), Some(None)),
+        other => (Some(OrUnknown::UNKNOWN), Some(other.unknown_code())),
+    }
+}
+
+fn time_left_of(d: &crate::cache::PrDetailView, u: crate::time_left::Usual) -> r::TimeLeft {
+    r::TimeLeft {
+        started_at_ms: u.started_at_ms,
+        ran_ms: u.ran_ms,
+        p50_ms: u.p50_ms,
+        p90_ms: u.p90_ms,
+        half_left_ms: u.half_left_ms(),
+        p90_left_ms: u.p90_left_ms(),
+        longer_than_usual: u.longer(),
+        runs: u.runs,
+        from_ms: d.fetched_at_ms - crate::cache::CHECK_HISTORY_DAYS * 86_400_000,
+        to_ms: d.fetched_at_ms,
+        source: crate::time_left::SOURCE,
+        rule: crate::time_left::RULE.name,
+    }
+}
+
+/// When the PR's checks usually end (#669): the record of
+/// `time_left::last`. Left out (`None`) when no check runs.
+fn checks_end_record(
+    pr: &crate::cache::PrSummary,
+    d: &crate::cache::PrDetailView,
+) -> (
+    Option<OrUnknown<r::ChecksEnd>>,
+    Option<Option<&'static str>>,
+) {
+    use crate::time_left::Last;
+    let row = pr.details.as_ref();
+    let (newest, _) = crate::checks::worst_first(&d.checks, d.events_known);
+    let head = row.and_then(|r| r.head_sha.as_deref());
+    match crate::time_left::last(d, &newest, head, row.and_then(|r| r.waiting)) {
+        None => (None, None),
+        Some(Last::Known(c, u)) => (
+            Some(OrUnknown::Known(r::ChecksEnd {
+                name: clean(&c.name),
+                workflow: c.workflow.as_deref().map(clean),
+                time_left: time_left_of(d, u),
+            })),
+            Some(None),
+        ),
+        Some(Last::Unknown(why)) => (Some(OrUnknown::UNKNOWN), Some(Some(why))),
+    }
+}
+
 /// A check's `run_again` and `run_again_unknown` (#669), by the rule of
 /// `run_again`: both left out for a check that does not fail.
 type RunAgainFields = (Option<OrUnknown<r::RunAgain>>, Option<Option<&'static str>>);
@@ -5218,6 +5297,7 @@ pub fn ci_checks_records(
     let row = pr.details.as_ref();
     let head = row.and_then(|d| d.head_sha.clone());
     let (mut sorted, replaced) = crate::checks::worst_first(&detail.checks, detail.events_known);
+    let checks_end = checks_end_record(pr, detail);
     let mut counts = r::CheckCounts::default();
     for (o, _) in &sorted {
         *match o {
@@ -5247,6 +5327,7 @@ pub fn ci_checks_records(
         .into_iter()
         .map(|(o, c)| {
             let f = check_facts(o, c, required(c));
+            let (time_left, time_left_unknown) = time_left_record(detail, o, c);
             let (run_again, run_again_unknown) = run_again_of(o, c, &detail.run_again);
             C::Check(Box::new(r::CiCheck {
                 name: f.name,
@@ -5258,6 +5339,8 @@ pub fn ci_checks_records(
                 conclusion: f.conclusion,
                 started_at_ms: f.started_at_ms,
                 completed_at_ms: f.completed_at_ms,
+                time_left,
+                time_left_unknown,
                 url: f.url,
                 required: f.required,
                 required_from: f.required_from,
@@ -5309,6 +5392,8 @@ pub fn ci_checks_records(
         needs_look,
         left_out,
         counts,
+        checks_end: checks_end.0,
+        checks_end_unknown: checks_end.1,
         untrusted_fields: UNTRUSTED_CI_CHECKS,
         trust,
     }))];
@@ -6412,6 +6497,111 @@ mod golden {
             assert_eq!(all[0]["left_out"], 0);
             assert_eq!(all.len(), failing + running + 2);
         }
+    }
+
+    /// #669: `ci <PR>` gives each running check its time against its
+    /// passing runs, with their count, window and source, or `unknown`
+    /// and why; a check that is done has none. `meta.checks_end` and `pr
+    /// status` say what the PR waits on, only where ngt knows each
+    /// running check; a missing detail read is `unknown`, never a time.
+    #[test]
+    fn running_checks_say_their_time_left() {
+        use crate::cache::CheckMedian;
+        const MIN: i64 = 60_000;
+        let vis = Visibility::default();
+        let pr = summary(7, true);
+        let mut d = checks_detail(3, |i| match i {
+            0 | 1 => ("IN_PROGRESS", None),
+            _ => ("COMPLETED", Some("SUCCESS")),
+        });
+        let start = d.checks[0].started_at_ms.unwrap();
+        (d.fetched_at_ms, d.checks_at_ms) = (start + 2 * MIN, start + 2 * MIN);
+        // Another app's check: no workflow, no start.
+        (d.checks[1].workflow, d.checks[1].started_at_ms) = (None, None);
+        let usual = CheckMedian {
+            ms: 3 * MIN,
+            p90_ms: Some(5 * MIN),
+            runs: 23,
+        };
+        d.check_medians = vec![Some(usual), None, Some(usual)];
+        let rows = |d: &crate::cache::PrDetailView| {
+            ci_checks_records("me@github.com", &pr, d, false, 10, &vis)
+        };
+        let records = rows(&d);
+        let by = |i: usize| records[1..records.len() - 1][i].clone();
+        assert_eq!(
+            by(0)["time_left"],
+            serde_json::json!({
+                "started_at_ms": start, "ran_ms": 2 * MIN, "p50_ms": 3 * MIN,
+                "p90_ms": 5 * MIN, "half_left_ms": MIN, "p90_left_ms": 3 * MIN,
+                "longer_than_usual": false, "runs": 23,
+                "from_ms": start + 2 * MIN - 30 * 86_400_000, "to_ms": start + 2 * MIN,
+                "source": "check_history", "rule": "check_time",
+            }),
+            "{records:?}"
+        );
+        assert_eq!(by(0)["time_left_unknown"], Value::Null);
+        assert_eq!(
+            (
+                by(1)["time_left"].clone(),
+                by(1)["time_left_unknown"].clone()
+            ),
+            ("unknown".into(), "no_start".into())
+        );
+        assert!(by(2).get("time_left").is_none() && by(2).get("time_left_unknown").is_none());
+        assert_eq!(records[0]["checks_end"], "unknown");
+        assert_eq!(records[0]["checks_end_unknown"], "no_start");
+        let view = |detail: Option<crate::cache::PrDetailView>, ci| {
+            let mut summary = pr.clone();
+            summary.details.as_mut().unwrap().ci_state = ci;
+            crate::cache::PrView {
+                drift: None,
+                standing: None,
+                summary,
+                body: String::new(),
+                code: Default::default(),
+                doc: std::sync::Arc::new(crate::markdown::Doc::parse("")),
+                node_id: "PR_7".into(),
+                detail,
+                since_review: None,
+                landing: None,
+                files: None,
+                overlap: None,
+                checked: None,
+            }
+        };
+        // Only the check with a time runs: the PR waits on it, past half
+        // of its runs: never a negative time.
+        let mut one = d.clone();
+        one.checks.remove(1);
+        one.check_medians.remove(1);
+        one.checks_total = 2;
+        one.checks_at_ms = start + 4 * MIN;
+        let status = pr_status(&view(Some(one.clone()), None), 10, &vis);
+        assert_eq!(status["checks_end_unknown"], Value::Null);
+        let end = &status["checks_end"];
+        assert_eq!(end["name"], one.checks[0].name.as_str());
+        assert_eq!(end["workflow"], "pull");
+        assert_eq!(end["time_left"]["half_left_ms"], Value::Null);
+        assert_eq!(end["time_left"]["p90_left_ms"], MIN);
+        assert_eq!(rows(&one)[0]["checks_end"], *end);
+        assert!(
+            status["checks_end"].is_object()
+                && UNTRUSTED_PR_STATUS.contains(&"checks_end")
+                && UNTRUSTED_CI_CHECKS.contains(&"checks_end")
+        );
+        // A missing read while the row says CI runs: unknown.
+        let unread = pr_status(&view(None, Some(ngt_proto::CiState::Pending)), 10, &vis);
+        assert_eq!(
+            (
+                unread["checks_end"].clone(),
+                unread["checks_end_unknown"].clone()
+            ),
+            ("unknown".into(), "not_read".into())
+        );
+        // Nothing runs: no field.
+        let done = pr_status(&view(None, Some(ngt_proto::CiState::Success)), 10, &vis);
+        assert!(done.get("checks_end").is_none(), "{done}");
     }
 
     /// NEX-406: a check says whether the base branch requires it, from

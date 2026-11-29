@@ -969,6 +969,13 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   `ci` (how CI on main ended: `passed`, `failed`, `no_checks`,
   `not_known`) and `release`. Never a guess: what was not read is
   `unknown` or `null`.
+  `checks_end` (#669), while the PR's checks run: the running check
+  that usually ends last (the one past its 90th percentile, else the
+  one whose 90th percentile ends last), as `{name, workflow,
+  time_left}` with `time_left` as in `ci <PR>`. `"unknown"` where ngt
+  has no number, and `checks_end_unknown` says why: `not_read`,
+  `older_head`, `list_cut`, `waiting_for_approval`, or a running
+  check's `time_left_unknown`. Left out when no check runs.
   `checked_on_head` (#672, doc 68 bet 3) is what the host says was
   checked on `head`, as the PR view's Checked block says it.
   `reviews`: each reviewer's latest approval or change request, else
@@ -1278,7 +1285,19 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   needs a look and was not printed; per state, it is `meta.counts`
   less the printed checks of that state. Human output says them per
   state after "not listed". `ci <PR>` without `--needs-look` prints
-  every check. `ci --needs-look`
+  every check. A running check has `time_left` (#669): `started_at_ms`,
+  `ran_ms` (as of `meta.checks_at_ms`, never below 0), `p50_ms` and
+  `p90_ms` of the check's passing runs on other heads of the repo,
+  `half_left_ms` and `p90_left_ms` (`null` once it ran longer; never
+  negative), `longer_than_usual`, `runs`, `from_ms`, `to_ms` (30 days
+  before the detail read), `source` (`check_history`: only PRs whose
+  detail ngt read) and `rule` (`check_time`: nearest rank, the 90th
+  percentile from 10 runs). Where ngt has no number it is `"unknown"`
+  and `time_left_unknown` says why: `not_a_run`, `no_start`,
+  `not_read`, `too_few` or `too_wide` (the 90th percentile over 3 times
+  the median). A check that is done has neither field.
+  `meta.checks_end`, while a check runs, is the running check the PR
+  waits on (`name`, `workflow`, `time_left`), as `pr status` gives it. `ci --needs-look`
   without a PR is `usage` (2); the TUI's bar says it is for the shell.
   Schema: `ngt schema ci checks`.
 - **`sync`** (NEX-92) reads the host: each configured section, then my

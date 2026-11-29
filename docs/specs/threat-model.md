@@ -442,6 +442,10 @@ Controls:
   of `xray path`, never run. The detail read asks each latest review's
   commit in the same query: no new request, no write. A stored commit
   that is no commit ID is not stored.
+- Time left for a PR's checks (#669) adds a check's name and workflow
+  to `pr status` and to `ci <PR>`'s meta (`checks_end`): cleaned, and
+  named in `untrusted_fields`. Its numbers come from stored check
+  history: no new request, no write.
 - Base drift (NEX-387) sends the PR's base branch name in a REST compare
   path, percent-encoded (`landed::encode`: only unreserved characters
   pass, so `/`, `?` and `#` cannot change the route; the client refuses

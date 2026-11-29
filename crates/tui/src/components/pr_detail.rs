@@ -2690,6 +2690,10 @@ impl PrDetailView {
         ));
         out.extend(checks::head_note(d, row, t));
         out.extend(checks::waiting_note(row, t));
+        // #669: what the PR's running checks wait on.
+        if let Some(words) = checks::last_words(&checks, d, row) {
+            out.push(checks::last_line(&words, cols, t));
+        }
         let mut listed: Vec<(Outcome, &ngt_core::cache::CheckRecord, Option<bool>)> = checks
             .into_iter()
             .zip(required)
