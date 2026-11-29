@@ -4060,6 +4060,11 @@ tool copies the matching section into the GitHub release notes.
   the end of the content.
 
 ### Security
+- Release archives get a signed build provenance (#718): dist's
+  `github-attestations` is on, so `gh attestation verify` shows which
+  workflow run built an archive. The new `actions/attest` step is pinned
+  by commit. The musl build job passes its target to the shell through
+  the environment, not a template expansion (zizmor).
 - Host text with halfwidth sound marks or lam-alef no longer loses its
   last cells in a single row (#732): the header, titles, column heads,
   the status line and detail lines are placed as ratatui draws them, and

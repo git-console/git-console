@@ -56,8 +56,10 @@ Try it without a token: `ngt demo` opens the app on demo data. It
 reads no token, opens no connection and leaves no file behind.
 
 From the first release on: a shell installer, and binaries with
-checksums for macOS, Linux and Windows. To run a checkout without
-installing it, see [Test a checkout](CONTRIBUTING.md#test-a-checkout).
+checksums for macOS, Linux and Windows. Each archive has a signed
+build provenance: `gh attestation verify <archive> --repo
+torbenlabs97/next-gen-tui` shows the workflow run that built it. To
+run a checkout without installing it, see [Test a checkout](CONTRIBUTING.md#test-a-checkout).
 
 `ngt` opens your PR sections: GitHub searches such as "Needs my
 review" and "My PRs". `:next` is the queue of what waits on you. `?`

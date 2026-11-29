@@ -65,17 +65,18 @@ jobs:
     timeout-minutes: 30
     env:
       AWS_LC_SYS_USE_SYSTEM: "0"
+      # Through the environment, not `${{ }}` in the script (zizmor
+      # template-injection, #718)
+      TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: rustup target add ${{ matrix.target }}
+      - run: rustup target add "$TARGET"
       - name: Install the native musl compiler
         run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends musl-tools
-      - run: cargo build --profile dist --locked -p ngt --target ${{ matrix.target }}
+      - run: cargo build --profile dist --locked -p ngt --target "$TARGET"
       - name: Check the binary has no dynamic interpreter and starts
-        env:
-          TARGET: ${{ matrix.target }}
         run: |
           binary="target/$TARGET/dist/ngt"
           readelf --program-headers "$binary" > headers.txt
@@ -94,7 +95,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
-      statuses: write
+      statuses: write # the "Native portability" commit status below
     steps:
       - name: Set the commit status
         env:
