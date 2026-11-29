@@ -7,6 +7,14 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- Filter words mean the same in every view (#671): each view also takes
+  the shared word where it says a fact with its own word, and no word is
+  removed. Activity, issues and the `:ci` board take `is:bot` (as
+  `author-kind:bot`); landed and the board take `ci:pending`; the PR
+  list, `:next` and `:overlap` take the board's `ci:running` and
+  `ci:waiting`; the board takes `ci:none` and `ci:unknown`; issues take
+  `is:released` and `is:unreleased` (as `ship:`). `f` offers the view's
+  own word. The table is in `docs/specs/cli.md`.
 - What was checked on a PR's head (#672): the PR view shows a Checked
   block under the Path. It says each reviewer's latest review and the
   commit it was on (the head, or an older commit and how many commits
@@ -2516,6 +2524,9 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- In `:next`, `-is:bot` no longer keeps an issue whose author's kind
+  GitHub did not give (#671): such an issue is on neither side of
+  `is:bot`, as in every other view.
 - The PR view's Checked block and `checked_on_head` in `ngt pr status`
   no longer say who approved the head from a stored detail read before
   the PR's last update (#856). A review after that read (same head) was

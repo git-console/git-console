@@ -593,6 +593,15 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   what passes is at the right end of that row, also with an error: the
   error, then `last good filter · 2 of 7`. Too long for the row, it loses
   its words, never its count.
+- A filter word means the same in every view that takes it (#671; the
+  table in `cli.md`): `@x` and `author-kind:` are the row's person,
+  `is:bot` is `author-kind:bot`, `ci:pending` is CI that has not
+  finished (`ci:running` and `ci:waiting` its parts where a view can
+  tell them apart), `ci:unknown` is CI not known, and `is:released` and
+  `is:unreleased` say whether a release holds the change. A view with
+  its own word for a fact takes the shared word as an alias; no word is
+  removed. A view whose rows do not have the fact does not take its
+  word, so the term is an error, never a guess.
 - One form each (`components/form.rs`, doc 73 rule 10). In place of rows:
   one muted line at three cells, what is so, then the keys that help
   (`No PR matches /fix · esc clears the filter`). Loading: `Reading …⋯`.

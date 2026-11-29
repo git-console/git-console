@@ -335,6 +335,7 @@ author or a label. `-` before a term excludes. `|` inside a term is OR:
 | `author-kind:bot`, `author-kind:user` | the author's account type as GitHub gives it (NEX-237; also in `:next`): `bot` is an app (Copilot, Dependabot), `user` a person's account, a user from an import, or a deleted account (GitHub's `ghost`). Never read from the login |
 | `is:conflict` | GitHub says the head conflicts with the base (an open PR only) |
 | `ci:fail`, `ci:pending`, `ci:pass`, `ci:none`, `ci:unknown` | the CI the list shows: `fail` is failure or error, `pending` also counts workflows that wait for approval, `none` is no checks, `unknown` also holds a head not checked for those workflows yet (#658) |
+| `ci:running`, `ci:waiting` | the parts of `ci:pending`, as the `:ci` board names them (#671): `running` is checks that run, `waiting` is checks expected (a workflow that waits for approval). `f` offers `ci:pending` |
 | `review:changes`, `review:required`, `review:approved`, `review:unknown` | the review state the list shows: GitHub's decision; with none, what reviewers said (there, a bot's approval alone is not `approved`, NEX-237) |
 
 A value ngt does not know matches neither a term nor its negation:
@@ -457,8 +458,12 @@ values that match at least one row. An unknown state counts only when the
 field has an explicit `unknown` value. In every view (NEX-399), a value
 that every counted row has is not offered, because its term keeps all
 rows; it stays when its term is in the `/` text, so Enter can take it
-out. `is:bot` is not offered: `author-kind:bot` keeps the same rows. `/`
-still takes it.
+out. An alias is not offered (#671): `is:bot` keeps the rows of
+`author-kind:bot`, the list's `ci:running` and `ci:waiting` are parts of
+`ci:pending`, landed's `ci:pending` is its `ci:running`, the board's
+`ci:pending` is `ci:running|waiting`, and the issues view's
+`is:released` and `is:unreleased` are its `ship:` words. `/` still
+takes them.
 
 Each value shows how many rows its term keeps. Text matches a part of its
 text (`author:lena` also counts `lenab`); `pr:1` means PR 1 only, and a
@@ -496,13 +501,29 @@ bottom shows the filter and counts what passes of the rows read
 back. The list's `ci:` and `review:` rules hold here too: a value ngt
 does not know is in neither a term nor its negation.
 
+A filter word means the same in every view that takes it (#671). Where
+a view says a fact with its own word, it also takes the shared word as
+an alias; no word is removed. `f` offers the view's own word, not the
+alias. A view whose rows do not have a fact does not take its word:
+`ci:pass` in activity is an error, as any unknown value is.
+
+| Word | Means | Views |
+|---|---|---|
+| `@x` | the row's person holds `x`: the author (`author:`), in activity the actor (`actor:`) | all |
+| `author-kind:bot\|user` | the kind of that person, as GitHub types the account; not known: no side | all |
+| `is:bot` | `author-kind:bot` | all (added: activity, issues, `:ci`) |
+| `ci:pending` | CI that has not finished | list, `:next`, `:overlap`; landed (as its `ci:running`), `:ci` (as `ci:running\|waiting`) |
+| `ci:running`, `ci:waiting` | checks that run; checks expected, such as a workflow that waits for approval | `:ci`; list, `:next`, `:overlap` (added). Landed's `ci:running` is every run that has not finished, a waiting one too: landed cannot tell them apart and has no `ci:waiting` |
+| `ci:none`, `ci:unknown` | no checks; CI not read or maybe expired | list, `:next`, `:overlap`, landed; `:ci` (added) |
+| `is:released`, `is:unreleased` | a release holds the change; the repo makes releases and none holds it yet. Not known: no side | landed; issues (added, as `ship:released`, `ship:unreleased`) |
+
 | View | Fields |
 |---|---|
-| activity | `actor:` (`@`), `author-kind:bot\|user` (as GitHub types the actor; not known on neither side, NEX-376), `repo:`, `org:`, `kind:push\|force-push\|merge\|queue-merge\|new-branch\|deleted-branch`, `ref:` (the branch or tag), `pr:` (its PR, whole; not known: no side), `is:new`. A plain term also matches the PR's stored title (NEX-339) |
-| landed | `author:` (`@`, the PR's author when known), `author-kind:bot\|user` (as GitHub types the PR's author; not known on neither side, NEX-262), `actor:` (who landed it), `repo:`, `org:`, `kind:merge\|queue-merge\|push\|force-push`, `pr:`, `ci:fail\|running\|pass\|cancelled\|none\|unknown` (as shown), `check:` (a check its CI names, whole name: a workflow with a run on it, or another check that failed on it; ngt reads other checks' names only where they fail; CI not known: no side; NEX-316), `is:released\|reverted\|revert\|direct\|bot\|unreleased\|new\|unreviewed` (`unreleased`: in no release yet, in a repo that has releases; NEX-313; `unreviewed`: no person reviewed it, #676: every review is a bot's or the PR author's own, or it has no PR, as a direct or force push; reviews not read, or more than one read holds: no side) |
+| activity | `actor:` (`@`), `author-kind:bot\|user` (as GitHub types the actor; not known on neither side, NEX-376), `repo:`, `org:`, `kind:push\|force-push\|merge\|queue-merge\|new-branch\|deleted-branch`, `ref:` (the branch or tag), `pr:` (its PR, whole; not known: no side), `is:new\|bot` (`bot`: as `author-kind:bot`, #671). A plain term also matches the PR's stored title (NEX-339) |
+| landed | `author:` (`@`, the PR's author when known), `author-kind:bot\|user` (as GitHub types the PR's author; not known on neither side, NEX-262), `actor:` (who landed it), `repo:`, `org:`, `kind:merge\|queue-merge\|push\|force-push`, `pr:`, `ci:fail\|pending\|running\|pass\|cancelled\|none\|unknown` (as shown; `pending` is `running`, #671), `check:` (a check its CI names, whole name: a workflow with a run on it, or another check that failed on it; ngt reads other checks' names only where they fail; CI not known: no side; NEX-316), `is:released\|reverted\|revert\|direct\|bot\|unreleased\|new\|unreviewed` (`unreleased`: in no release yet, in a repo that has releases; NEX-313; `unreviewed`: no person reviewed it, #676: every review is a bot's or the PR author's own, or it has no PR, as a direct or force push; reviews not read, or more than one read holds: no side) |
 | `:next` | the list's fields, `is:new` (GitHub says I have not read its activity; "read" from GitHub is "nothing new known"), `reason:review-requested\|re-review\|changes\|ci-failed\|blocked\|queue\|ready\|replies\|unsent` (`replies`: review threads wait on my reply, NEX-343; `unsent`: my unsent review, #676), `approval:old\|bot\|unknown` (#672: `old`: approvals count, and each is on an older commit or on one no longer in the PR; `bot`: the head's approvals are bots' only; only approvals GitHub counts count, by an account with write access and not dismissed, from the stored detail read for the head at or after the PR's last update; not known: no side, as `ci:`; `unknown` finds such rows, the record's `approval_unknown` says why) |
 | `:next`, Following | `author:` (`@`), `author-kind:bot\|user`, `repo:`, `org:`, `is:off\|arrived\|unknown\|bot` (off track, arrived: the tab's groups; a standing that is not known: no side of them, but an end stays an end; `is:unknown` finds every row whose track is not known, an ended one too; NEX-438). A plain term matches the title, the repo, the number, an issue's fix by its number, and the author |
-| `:ci` | `author:` (`@`), `author-kind:bot\|user` (as GitHub types the PR's author, or the red branch tip's PR author; not known on neither side, NEX-376), `repo:`, `org:`, `kind:pr\|branch\|queue`, `ci:fail\|running\|waiting\|pass\|retried` |
+| `:ci` | `author:` (`@`), `author-kind:bot\|user` (as GitHub types the PR's author, or the red branch tip's PR author; not known on neither side, NEX-376), `repo:`, `org:`, `kind:pr\|branch\|queue`, `ci:fail\|pending\|running\|waiting\|pass\|retried\|none\|unknown` (`pending`: running or waiting; `none` and `unknown`: a queued PR's CI, as the list says it; #671), `is:bot` (as `author-kind:bot`, #671) |
 
 A scope (`S`, `[[scopes]]` in [config.md](config.md)) takes `repo:`,
 `org:`, `@`, `author:`, `actor:` and `author-kind:` of this grammar

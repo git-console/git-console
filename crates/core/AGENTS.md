@@ -558,6 +558,12 @@ actionable.
   borrows (`BoardItem<'a>`) keeps `Query<…<'static>>` and `cast`s it.
   `:search` qualifiers are SQL with three-valued logic: an unknown value
   is `NULL`, so `NOT` keeps it out too.
+- A filter word means the same in every view (#671). A view that says
+  a fact with its own word takes the shared word through
+  `Fields::ALIASES` (`IS_BOT`, `CI_PENDING`, …), never a second arm in
+  `value()`: the parse reads the alias as its words, and `f` does not
+  offer it. List the alias's value in `FIELDS` too, so completion, the
+  error text and the chips know it. Update the table in `cli.md`.
 - `Facets::for_rows` (the `f` picker's counts) runs on a key over up
   to 5,000 rows with 5,000 distinct branches (#845). Each text field
   numbers its values once, keeps rows and holders in flat lists

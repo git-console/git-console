@@ -26,6 +26,14 @@
 //!   not known, and `-ci:fail` never shows unknown CI as "not failing".
 //!   `ci:unknown` and `review:unknown` find such rows.
 //! - An unknown `name:` prefix or value is an error, not a silent literal.
+//!   A view whose rows do not have a fact does not take its word, so
+//!   `ci:pass` in activity is such an error.
+//! - A word means the same in every view that takes it (#671): `@x` and
+//!   `author-kind:` are the row's person, `is:bot` is `author-kind:bot`,
+//!   `ci:pending` is CI that has not finished, and `is:released` and
+//!   `is:unreleased` say whether a release holds the change. A view that
+//!   has another word for one of these facts takes the shared word as an
+//!   alias ([`Alias`]); no word is removed.
 //! - A known `name:` or `@` with no value yet is no term: every row
 //!   passes while a value is chosen (NEX-179).
 
@@ -94,7 +102,79 @@ pub trait Fields {
     }
     /// A state field has `value` (one of its values), as of `now_ms`.
     fn value(&self, field: &str, value: &str, now_ms: i64) -> Option<bool>;
+    /// The words of `FIELDS` that stand for other words (#671). The
+    /// filter reads them as the words they stand for, and the `f`
+    /// picker does not offer them.
+    const ALIASES: &'static [Alias] = &[];
 }
+
+/// A state word that stands for other words of the same view (#671): one
+/// word means the same in every view, also where the view says the fact
+/// with another word. The parse reads `field:value` as any of `means`,
+/// so a key costs nothing more. `means` may name the word itself: the
+/// row answers it, and the picker leaves it out because another word it
+/// offers holds its rows (`ci:running` in the PR list is a part of
+/// `ci:pending`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Alias {
+    pub field: &'static str,
+    pub value: &'static str,
+    pub means: &'static [(&'static str, &'static str)],
+}
+
+/// `is:bot`, in every view that knows the person's kind: the kind as
+/// GitHub types the account (NEX-237). An unknown kind is on no side.
+const IS_BOT: Alias = Alias {
+    field: "is",
+    value: "bot",
+    means: &[("author-kind", "bot")],
+};
+
+/// `ci:pending` where CI runs and waits apart (the `:ci` board): CI that
+/// has not finished, as the PR list's `ci:pending` (#671).
+const CI_PENDING: Alias = Alias {
+    field: "ci",
+    value: "pending",
+    means: &[("ci", "running"), ("ci", "waiting")],
+};
+
+/// `ci:pending` in landed (#671): landed's `running` is every run that
+/// has not finished, one that waits for approval too.
+const CI_PENDING_RUNS: Alias = Alias {
+    field: "ci",
+    value: "pending",
+    means: &[("ci", "running")],
+};
+
+/// `ci:running` and `ci:waiting` where `ci:pending` holds both (the PR
+/// list, `:next`, `:overlap`): the board's words, read from the same CI
+/// (#671). The picker offers `pending`.
+const CI_RUNNING_PART: Alias = Alias {
+    field: "ci",
+    value: "running",
+    means: &[("ci", "running")],
+};
+const CI_WAITING_PART: Alias = Alias {
+    field: "ci",
+    value: "waiting",
+    means: &[("ci", "waiting")],
+};
+
+/// The issues view's `ship:` as landed says it (#671): `is:released`
+/// and `is:unreleased`.
+const IS_RELEASED: Alias = Alias {
+    field: "is",
+    value: "released",
+    means: &[("ship", "released")],
+};
+const IS_UNRELEASED: Alias = Alias {
+    field: "is",
+    value: "unreleased",
+    means: &[("ship", "unreleased")],
+};
+
+/// The PR list's aliases, also `:next`'s and `:overlap`'s.
+const PR_ALIASES: &[Alias] = &[IS_BOT, CI_RUNNING_PART, CI_WAITING_PART];
 
 /// The PR list's fields, in help order (NEX-159).
 pub const FIELDS: &[&str] = &[
@@ -110,8 +190,11 @@ pub const FIELDS: &[&str] = &[
 /// The values of `is:`, in the order `f` offers them (NEX-399).
 pub const IS: &[&str] = &["open", "draft", "conflict", "merged", "closed", "bot"];
 /// The values of `ci:`, worst first: the order `f` offers them
-/// (NEX-399).
-pub const CI: &[&str] = &["fail", "pending", "pass", "none", "unknown"];
+/// (NEX-399). Last, `running` and `waiting`: the parts of `pending`, as
+/// the `:ci` board names them (#671); `f` does not offer them.
+pub const CI: &[&str] = &[
+    "fail", "pending", "pass", "none", "unknown", "running", "waiting",
+];
 /// The values of `review:`, the most to do first: the order `f`
 /// offers them (NEX-399).
 pub const REVIEW: &[&str] = &["changes", "required", "approved", "unknown"];
@@ -183,7 +266,8 @@ struct Term {
 enum Test {
     Plain(Vec<Needle>),
     Text(&'static str, Vec<Needle>),
-    Values(&'static str, Vec<&'static str>),
+    /// Each `field:value` an alias stands for, or the word itself.
+    Values(Vec<(&'static str, &'static str)>),
 }
 
 /// One text a term looks for.
@@ -461,7 +545,7 @@ impl<R: Fields + ?Sized> Query<R> {
             .filter(|t| !t.negate)
             .flat_map(|t| match &t.test {
                 Test::Plain(needles) | Test::Text(_, needles) => needles.as_slice(),
-                Test::Values(..) => &[],
+                Test::Values(_) => &[],
             })
             .map(|n| (n.text.as_str(), n.case_sensitive))
             .collect()
@@ -478,7 +562,16 @@ fn field<R: Fields + ?Sized>(name: &str, value: &str) -> Result<Test, String> {
         Some(Field {
             name,
             kind: Kind::Values(known),
-        }) => Ok(Test::Values(name, choices(name, value, known)?)),
+        }) => {
+            let mut tests = Vec::new();
+            for v in choices(name, value, known)? {
+                match R::ALIASES.iter().find(|a| a.field == *name && a.value == v) {
+                    Some(alias) => tests.extend_from_slice(alias.means),
+                    None => tests.push((*name, v)),
+                }
+            }
+            Ok(Test::Values(tests))
+        }
         None => {
             let names: Vec<String> = R::FIELDS.iter().map(|f| format!("{}:", f.name)).collect();
             Err(format!(
@@ -508,7 +601,7 @@ impl Test {
         match self {
             Self::Plain(needles) => Some(needles.iter().any(|n| row.plain(n))),
             Self::Text(field, needles) => any(needles.iter().map(|n| row.text(field, n))),
-            Self::Values(field, values) => any(values.iter().map(|v| row.value(field, v, now_ms))),
+            Self::Values(words) => any(words.iter().map(|(f, v)| row.value(f, v, now_ms))),
         }
     }
 }
@@ -575,6 +668,7 @@ impl Fields for str {
 impl Fields for PrSummary {
     const FIELDS: &'static [Field] = PR_FIELDS;
     const AT: &'static str = "author";
+    const ALIASES: &'static [Alias] = PR_ALIASES;
 
     fn facet_texts<'a>(&'a self, field: &str, out: &mut Vec<Cow<'a, str>>) {
         match field {
@@ -626,7 +720,6 @@ fn is(value: &str, pr: &PrSummary) -> Option<bool> {
         "open" => pr.state == PrState::Open,
         "closed" => pr.state == PrState::Closed,
         "merged" => pr.state == PrState::Merged,
-        "bot" => return kind_is("bot", pr.author_kind),
         // As the list marks it (NEX-160): only an open PR conflicts.
         "conflict" if pr.state != PrState::Open => false,
         "conflict" => match pr.details.as_ref().and_then(|d| d.mergeable) {
@@ -664,6 +757,9 @@ fn ci_is(value: &str, ci: Option<CiNow>) -> Option<bool> {
         // Workflows that wait for approval: their checks did not run yet
         // (NEX-89).
         "pending" => matches!(known, Some(CiState::Pending | CiState::Expected)),
+        // The parts of `pending`, as the `:ci` board says them (#671).
+        "running" => known == Some(CiState::Pending),
+        "waiting" => known == Some(CiState::Expected),
         _ => return None,
     })
 }
@@ -712,7 +808,8 @@ const EVENT_FIELDS: &[Field] = &[
     ),
     text("ref"),
     text("pr"),
-    values("is", &["new"]),
+    // `bot`: the actor's kind, as `author-kind:bot` (#671).
+    values("is", &["new", "bot"]),
 ];
 
 /// An event's kind as `kind:` names it; `None` for a kind ngt does not
@@ -748,6 +845,7 @@ fn pr_is(pr: Option<u64>, n: &Needle) -> Option<bool> {
 impl Fields for crate::events::FeedRow {
     const FIELDS: &'static [Field] = EVENT_FIELDS;
     const AT: &'static str = "actor";
+    const ALIASES: &'static [Alias] = &[IS_BOT];
 
     fn facet_texts<'a>(&'a self, field: &str, out: &mut Vec<Cow<'a, str>>) {
         match field {
@@ -824,6 +922,11 @@ const ISSUE_FIELDS: &[Field] = &[
             "duplicate",
             "blocked",
             "moved",
+            // As other views say them (#671): `author-kind:bot`,
+            // `ship:released`, `ship:unreleased`.
+            "bot",
+            "released",
+            "unreleased",
         ],
     ),
     values(
@@ -838,6 +941,7 @@ const ISSUE_FIELDS: &[Field] = &[
 impl Fields for crate::cache::StoredIssue {
     const FIELDS: &'static [Field] = ISSUE_FIELDS;
     const AT: &'static str = "author";
+    const ALIASES: &'static [Alias] = &[IS_BOT, IS_RELEASED, IS_UNRELEASED];
 
     fn facet_texts<'a>(&'a self, field: &str, out: &mut Vec<Cow<'a, str>>) {
         let r = &self.record;
@@ -985,6 +1089,7 @@ impl InGroup<'_> {
 impl Fields for InGroup<'_> {
     const FIELDS: &'static [Field] = EVENT_FIELDS;
     const AT: &'static str = "actor";
+    const ALIASES: &'static [Alias] = &[IS_BOT];
 
     fn facet_texts<'a>(&'a self, field: &str, out: &mut Vec<Cow<'a, str>>) {
         // A value twice in one group still counts once: `text_facets`
@@ -1026,7 +1131,16 @@ const LANDED_FIELDS: &[Field] = &[
     text("pr"),
     values(
         "ci",
-        &["fail", "running", "pass", "cancelled", "none", "unknown"],
+        // `pending`: `running`, as other views say it (#671).
+        &[
+            "fail",
+            "pending",
+            "running",
+            "pass",
+            "cancelled",
+            "none",
+            "unknown",
+        ],
     ),
     // NEX-316: a check its CI names, whole (Health's Enter).
     text("check"),
@@ -1069,6 +1183,7 @@ impl crate::landed::LandedRow {
 impl Fields for crate::landed::LandedRow {
     const FIELDS: &'static [Field] = LANDED_FIELDS;
     const AT: &'static str = "author";
+    const ALIASES: &'static [Alias] = &[IS_BOT, CI_PENDING_RUNS];
 
     fn facet_texts<'a>(&'a self, field: &str, out: &mut Vec<Cow<'a, str>>) {
         match field {
@@ -1125,7 +1240,6 @@ impl Fields for crate::landed::LandedRow {
             ("kind", v) => Some(event_kind(&self.kind) == Some(v)),
             // NEX-262: as GitHub types the PR's author; unknown is neither.
             ("author-kind", v) => kind_is(v, self.author_kind()),
-            ("is", "bot") => kind_is("bot", self.author_kind()),
             ("is", "new") => Some(self.new),
             ("ci", v) => {
                 let ci = self.ci_at(now_ms);
@@ -1231,6 +1345,7 @@ pub const APPROVAL: &[&str] = &["old", "bot", "unknown"];
 impl Fields for crate::next::IssueRow {
     const FIELDS: &'static [Field] = NEXT_FIELDS;
     const AT: &'static str = "author";
+    const ALIASES: &'static [Alias] = PR_ALIASES;
 
     fn facet_texts<'a>(&'a self, field: &str, out: &mut Vec<Cow<'a, str>>) {
         if matches!(field, "author" | "repo" | "org" | "label") {
@@ -1261,7 +1376,6 @@ impl Fields for crate::next::IssueRow {
                 }
             })),
             ("author-kind", _) | ("is", "open") => self.issue.value(field, value, now_ms),
-            ("is", "bot") => Some(self.issue.record.author_kind == AuthorKind::Bot),
             _ => None,
         }
     }
@@ -1270,6 +1384,7 @@ impl Fields for crate::next::IssueRow {
 impl Fields for crate::next::NextRow {
     const FIELDS: &'static [Field] = NEXT_FIELDS;
     const AT: &'static str = "author";
+    const ALIASES: &'static [Alias] = PR_ALIASES;
 
     fn facet_texts<'a>(&'a self, field: &str, out: &mut Vec<Cow<'a, str>>) {
         self.pr.facet_texts(field, out);
@@ -1331,6 +1446,7 @@ const FOLLOWED_FIELDS: &[Field] = &[
 impl Fields for crate::followed::FollowedRow {
     const FIELDS: &'static [Field] = FOLLOWED_FIELDS;
     const AT: &'static str = "author";
+    const ALIASES: &'static [Alias] = &[IS_BOT];
 
     fn facet_texts<'a>(&'a self, field: &str, out: &mut Vec<Cow<'a, str>>) {
         match field {
@@ -1363,7 +1479,6 @@ impl Fields for crate::followed::FollowedRow {
     fn value(&self, field: &str, value: &str, _now_ms: i64) -> Option<bool> {
         match (field, value) {
             ("author-kind", v) => kind_is(v, self.who().kind),
-            ("is", "bot") => kind_is("bot", self.who().kind),
             // Where it stands can be not known, and no guess is made.
             ("is", "off") if self.off() => Some(true),
             ("is", "arrived") if self.off() => Some(false),
@@ -1398,7 +1513,15 @@ const BOARD_FIELDS: &[Field] = &[
     text("repo"),
     text("org"),
     values("kind", &["pr", "branch", "queue"]),
-    values("ci", &["fail", "running", "waiting", "pass", "retried"]),
+    // `pending`, `none`, `unknown`: as other views say them (#671).
+    values(
+        "ci",
+        &[
+            "fail", "pending", "running", "waiting", "pass", "retried", "none", "unknown",
+        ],
+    ),
+    // `bot`: as `author-kind:bot` (#671).
+    values("is", &["bot"]),
 ];
 
 impl BoardItem<'_> {
@@ -1432,6 +1555,7 @@ impl BoardItem<'_> {
 impl Fields for BoardItem<'_> {
     const FIELDS: &'static [Field] = BOARD_FIELDS;
     const AT: &'static str = "author";
+    const ALIASES: &'static [Alias] = &[IS_BOT, CI_PENDING];
 
     fn facet_texts<'a>(&'a self, field: &str, out: &mut Vec<Cow<'a, str>>) {
         match field {
@@ -1482,7 +1606,8 @@ impl Fields for BoardItem<'_> {
             ("ci", Self::Branch { red: false, .. }) => Some(matches!(value, "pass" | "retried")),
             ("ci", Self::Queue(q)) => match q.pr.details.as_ref().map(|d| d.ci(now_ms)) {
                 Some(CiNow::Known(s)) => Some(state(s) == value),
-                None | Some(CiNow::Unknown(_)) => None,
+                // As the PR list's `ci:unknown` (#671).
+                None | Some(CiNow::Unknown(_)) => (value == "unknown").then_some(true),
             },
             _ => None,
         }
@@ -1553,6 +1678,7 @@ pub struct OverlapPr<'a> {
 impl Fields for OverlapPr<'_> {
     const FIELDS: &'static [Field] = PR_FIELDS;
     const AT: &'static str = "author";
+    const ALIASES: &'static [Alias] = PR_ALIASES;
 
     fn facet_texts<'a>(&'a self, field: &str, out: &mut Vec<Cow<'a, str>>) {
         self.pr.facet_texts(field, out);
@@ -1584,9 +1710,14 @@ impl Fields for OverlapPr<'_> {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Facets(Vec<(&'static str, Vec<(String, usize)>)>, Notes, usize);
 
-/// Words the picker does not offer, though `/` takes them (NEX-399):
-/// `is:bot` keeps the same rows as `author-kind:bot`, which it offers.
-const NOT_OFFERED: &[(&str, &str)] = &[("is", "bot")];
+/// Whether the picker offers `field:value` of `R` (NEX-399): an alias
+/// keeps the rows of words it does offer, so `is:bot` is not offered
+/// beside `author-kind:bot` (#671).
+fn picker_offers<R: Fields + ?Sized>(field: &str, value: &str) -> bool {
+    !R::ALIASES
+        .iter()
+        .any(|a| a.field == field && a.value == value)
+}
 
 /// Each field's notes by value (NEX-339): the distinct notes of the
 /// rows with that value, joined. A PR number can name a PR in each of
@@ -1618,7 +1749,7 @@ impl Facets {
                     }
                     Kind::Values(values) => values
                         .iter()
-                        .filter(|value| !NOT_OFFERED.contains(&(field.name, **value)))
+                        .filter(|value| picker_offers::<R>(field.name, value))
                         .filter_map(|value| {
                             let count = rows
                                 .iter()
@@ -2194,7 +2325,7 @@ mod tests {
         assert_eq!(offered::<PrSummary>("ci:pass").1, ["pass"]);
         assert_eq!(
             offered::<PrSummary>("ci:n").1,
-            ["none", "pending", "unknown"]
+            ["none", "pending", "unknown", "running", "waiting"]
         );
     }
 
@@ -3751,5 +3882,373 @@ mod tests {
         assert!(!f.matches(&one, NOW), "a group with a bot's event");
         let f = Query::<InGroup<'_>>::parse("author-kind:user").unwrap();
         assert!(!f.matches(&one, NOW), "no person's event in it");
+    }
+
+    /// The rows that `a` keeps are the rows that `b` keeps.
+    fn same_rows<R: Fields>(rows: &[R], a: &str, b: &str) {
+        let (fa, fb) = (Query::<R>::parse(a).unwrap(), Query::<R>::parse(b).unwrap());
+        for (i, r) in rows.iter().enumerate() {
+            assert_eq!(
+                fa.matches(r, NOW),
+                fb.matches(r, NOW),
+                "row {i}: {a} and {b}"
+            );
+        }
+    }
+
+    /// The `f` picker counts each value it offers as its word filters,
+    /// and offers no alias (#671).
+    fn facets_hold_no_alias<R: Fields>(rows: &[R]) {
+        for (field, values) in Facets::for_rows(rows, NOW).fields() {
+            for (value, count) in values {
+                assert!(
+                    picker_offers::<R>(field, value),
+                    "{field}:{value} is an alias"
+                );
+                let filter = Query::<R>::parse(&facet_word(field, value)).unwrap();
+                let kept = rows.iter().filter(|r| filter.matches(r, NOW)).count();
+                assert_eq!(kept, *count, "{field}:{value}");
+            }
+        }
+    }
+
+    /// PRs with each CI and each author kind, for the views that show
+    /// PRs (#671): 1 runs, 2 waits for approval, 3 passed, 4 failed,
+    /// 5 has no checks, 6 has CI not read.
+    fn prs_of_each_ci() -> Vec<PrSummary> {
+        let ci = [
+            Some(Some(CiState::Pending)),
+            Some(Some(CiState::Expected)),
+            Some(Some(CiState::Success)),
+            Some(Some(CiState::Failure)),
+            Some(None),
+            None,
+        ];
+        let kinds = [
+            AuthorKind::User,
+            AuthorKind::Bot,
+            AuthorKind::Unknown,
+            AuthorKind::User,
+            AuthorKind::User,
+            AuthorKind::Bot,
+        ];
+        let authors = ["lena", "renovate", "ana", "lena", "mkoenig", "bob"];
+        (0..6)
+            .map(|i| {
+                let mut p = pr("org/api", i as u64 + 1, "t", authors[i], &[]);
+                p.author_kind = kinds[i];
+                p.details = ci[i].map(|c| details(c, None, None));
+                p
+            })
+            .collect()
+    }
+
+    /// #671: the PR list, `:next` and `:overlap` take the board's
+    /// `ci:running` (checks run) and `ci:waiting` (checks expected, a
+    /// workflow that waits for approval), the parts of `ci:pending`. CI
+    /// not read is on no side; `f` offers `pending` only.
+    #[test]
+    fn pr_rows_take_the_boards_ci_words() {
+        let prs = prs_of_each_ci();
+        assert_eq!(hits_in(&prs, "ci:running"), [1]);
+        assert_eq!(hits_in(&prs, "ci:waiting"), [2]);
+        assert_eq!(hits_in(&prs, "-ci:running"), [2, 3, 4, 5], "6 not read");
+        assert_eq!(hits_in(&prs, "ci:running|waiting"), [1, 2]);
+        assert_eq!(hits_in(&prs, "ci:pending"), [1, 2], "the old meaning");
+        same_rows(&prs, "ci:pending", "ci:running|waiting");
+        same_rows(&prs, "-ci:pending", "-ci:running|waiting");
+        let facets = Facets::for_rows(&prs, NOW);
+        let ci: Vec<&str> = facets.field("ci").iter().map(|(v, _)| v.as_str()).collect();
+        assert_eq!(ci, ["fail", "pending", "pass", "none", "unknown"]);
+        facets_hold_no_alias(&prs);
+        let next: Vec<_> = prs.iter().cloned().map(next_row).collect();
+        assert_eq!(
+            query(&next, "ci:running", |r: &crate::next::NextRow| r
+                .pr
+                .id
+                .number),
+            [1]
+        );
+        assert_eq!(
+            query(&next, "ci:waiting", |r: &crate::next::NextRow| r
+                .pr
+                .id
+                .number),
+            [2]
+        );
+        let overlap: Vec<_> = prs.iter().map(overlap_pr).collect();
+        assert_eq!(query(&overlap, "ci:running", |r| r.pr.id.number), [1]);
+        assert_eq!(query(&overlap, "ci:waiting", |r| r.pr.id.number), [2]);
+    }
+
+    fn next_row(pr: PrSummary) -> crate::next::NextRow {
+        crate::next::NextRow {
+            gates: Vec::new(),
+            pr,
+            reasons: Vec::new(),
+            facts_at_ms: None,
+            not_seen_since_ms: None,
+            looked: None,
+            stale: false,
+            reply_mark: None,
+            ask_mark: None,
+            unsent_mark: None,
+            move_since_ms: None,
+            approvals: Default::default(),
+        }
+    }
+
+    fn overlap_pr(pr: &PrSummary) -> OverlapPr<'_> {
+        OverlapPr {
+            pr,
+            paths: &[],
+            lower: &[],
+        }
+    }
+
+    fn queued(pr: PrSummary) -> crate::ci::QueueRow {
+        crate::ci::QueueRow {
+            pr,
+            entry: crate::merge::QueueEntry {
+                position: 1,
+                state: "QUEUED".into(),
+                eta_secs: None,
+            },
+            read_at_ms: NOW,
+        }
+    }
+
+    /// #671: the `:ci` board takes `ci:pending` (running or waiting),
+    /// `ci:none`, `ci:unknown` and `is:bot`, as the PR list does. A
+    /// queued PR whose CI is not read is on no side of the other words.
+    #[test]
+    fn board_items_take_the_shared_words() {
+        use crate::ci::{BoardRow, BranchRow, RedSince};
+        let prs = prs_of_each_ci();
+        let mine: Vec<BoardRow> = [(1, CiState::Pending), (2, CiState::Expected)]
+            .map(|(n, ci)| BoardRow {
+                pr: prs[n - 1].clone(),
+                ci,
+                detail: None,
+            })
+            .into();
+        let red = BranchRow {
+            tip: landed(7, "org/web", PrLink::Pr(9), LandedCi::Fail),
+            newer: 0,
+            red_since: RedSince::Unknown,
+        };
+        let queue: Vec<_> = prs[2..].iter().cloned().map(queued).collect();
+        let mut items: Vec<BoardItem> = mine.iter().map(BoardItem::Mine).collect();
+        items.push(BoardItem::Branch {
+            row: &red,
+            red: true,
+        });
+        items.extend(queue.iter().map(BoardItem::Queue));
+        let ids = |line: &str| {
+            query(&items, line, |i: &BoardItem| match i {
+                BoardItem::Mine(r) => r.pr.id.number,
+                BoardItem::Branch { .. } => 7,
+                BoardItem::Queue(q) => q.pr.id.number,
+            })
+        };
+        assert_eq!(ids("ci:pending"), [1, 2]);
+        assert_eq!(ids("-ci:pending"), [7, 3, 4, 5], "6 not read");
+        same_rows(&items, "ci:pending", "ci:running|waiting");
+        assert_eq!(ids("ci:none"), [5]);
+        assert_eq!(ids("ci:unknown"), [6]);
+        assert_eq!(ids("-ci:unknown"), [1, 2, 7, 3, 4, 5]);
+        assert_eq!(ids("is:bot"), [2, 6]);
+        assert_eq!(ids("-is:bot"), [1, 4, 5], "3 and the tip: kind not known");
+        same_rows(&items, "is:bot", "author-kind:bot");
+        same_rows(&items, "-is:bot", "-author-kind:bot");
+        let facets = Facets::for_rows(&items, NOW);
+        assert!(facets.field("is").is_empty(), "`is:bot` is not offered");
+        facets_hold_no_alias(&items);
+    }
+
+    /// #671: landed takes `ci:pending` for its `ci:running`: a run that
+    /// has not finished, one that waits for approval too.
+    #[test]
+    fn landed_rows_take_ci_pending() {
+        let rows = vec![
+            landed(1, "org/api", PrLink::Pr(1), LandedCi::Running),
+            landed(2, "org/api", PrLink::Pr(2), LandedCi::Pass),
+            landed(3, "org/api", PrLink::Pr(3), LandedCi::Unknown),
+        ];
+        let ids = |line: &str| {
+            query(&rows, line, |r: &LandedRow| {
+                r.oid.trim_start_matches('0').parse().unwrap()
+            })
+        };
+        assert_eq!(ids("ci:pending"), [1]);
+        assert_eq!(ids("-ci:pending"), [2], "3 not known");
+        same_rows(&rows, "ci:pending", "ci:running");
+        same_rows(&rows, "-ci:pending", "-ci:running");
+        facets_hold_no_alias(&rows);
+        // Landed cannot tell a run that waits: no `ci:waiting` there.
+        assert!(Query::<LandedRow>::parse("ci:waiting").is_err());
+    }
+
+    /// #671: activity takes `is:bot`, as `author-kind:bot`: the actor's
+    /// kind, as GitHub types the account. Unknown is on no side, also
+    /// in a "By PR" group.
+    #[test]
+    fn events_take_is_bot() {
+        let mut rows = vec![
+            event(1, "org/api", "push", "refs/heads/a", Some("lena")),
+            event(2, "org/api", "push", "refs/heads/b", Some("app[bot]")),
+            event(3, "org/api", "push", "refs/heads/c", Some("old")),
+        ];
+        rows[0].event.actor_kind = AuthorKind::User;
+        rows[1].event.actor_kind = AuthorKind::Bot;
+        let ids = |line: &str| query(&rows, line, |r: &FeedRow| r.seq as u64);
+        assert_eq!(ids("is:bot"), [2]);
+        assert_eq!(ids("-is:bot"), [1], "3: kind not known");
+        assert_eq!(ids("is:new|bot"), [2]);
+        same_rows(&rows, "is:bot", "author-kind:bot");
+        same_rows(&rows, "-is:bot", "-author-kind:bot");
+        facets_hold_no_alias(&rows);
+        rows[1].pr = Some(7);
+        rows[2].pr = Some(7);
+        let groups = crate::events::by_pr::group(&rows, 0..rows.len());
+        let views: Vec<_> = groups
+            .iter()
+            .map(|group| InGroup { group, rows: &rows })
+            .collect();
+        same_rows(&views, "is:bot", "author-kind:bot");
+        same_rows(&views, "-is:bot", "-author-kind:bot");
+        assert_eq!(
+            views
+                .iter()
+                .filter(|v| Query::<InGroup<'_>>::parse("is:bot")
+                    .unwrap()
+                    .matches(v, NOW))
+                .count(),
+            1
+        );
+    }
+
+    /// #671: a word means the same in every view that shows the row. A
+    /// PR answers each `ci:` word, `is:bot` and `@x` the same in the PR
+    /// list, `:next`, `:overlap` and the `:ci` board; a landing the same
+    /// in landed and as a branch tip on the board; and `is:bot` is
+    /// `author-kind:bot` in every view.
+    #[test]
+    fn a_word_means_the_same_in_every_view() {
+        use crate::ci::{BoardRow, BranchRow, RedSince};
+        let prs = prs_of_each_ci();
+        let next: Vec<_> = prs.iter().cloned().map(next_row).collect();
+        let overlap: Vec<_> = prs.iter().map(overlap_pr).collect();
+        let queue: Vec<_> = prs.iter().cloned().map(queued).collect();
+        let on_board: Vec<_> = queue.iter().map(BoardItem::Queue).collect();
+        // The board holds my PRs whose CI is known and not done.
+        let mine: Vec<BoardRow> = prs
+            .iter()
+            .filter_map(|p| match p.details.as_ref()?.ci(NOW) {
+                CiNow::Known(Some(ci)) => Some(BoardRow {
+                    pr: p.clone(),
+                    ci,
+                    detail: None,
+                }),
+                _ => None,
+            })
+            .collect();
+        let mine_items: Vec<_> = mine.iter().map(BoardItem::Mine).collect();
+        let lines = [
+            "ci:pending",
+            "-ci:pending",
+            "ci:running",
+            "-ci:running",
+            "ci:waiting",
+            "-ci:waiting",
+            "ci:pass",
+            "-ci:pass",
+            "ci:fail",
+            "-ci:fail",
+            "ci:none",
+            "-ci:none",
+            "ci:unknown",
+            "-ci:unknown",
+            "ci:pending|pass",
+            "is:bot",
+            "-is:bot",
+            "author-kind:bot",
+            "@lena",
+            "-@lena",
+            "author:lena",
+        ];
+        for line in lines {
+            let list = hits_in(&prs, line);
+            let number = |r: &crate::next::NextRow| r.pr.id.number;
+            assert_eq!(query(&next, line, number), list, ":next {line}");
+            assert_eq!(
+                query(&overlap, line, |r| r.pr.id.number),
+                list,
+                "overlap {line}"
+            );
+            let board = |i: &BoardItem| match i {
+                BoardItem::Mine(r) => r.pr.id.number,
+                BoardItem::Queue(q) => q.pr.id.number,
+                BoardItem::Branch { .. } => 0,
+            };
+            assert_eq!(query(&on_board, line, board), list, "queue {line}");
+            let known: Vec<u64> = mine.iter().map(|r| r.pr.id.number).collect();
+            let list_known: Vec<u64> = list.iter().copied().filter(|n| known.contains(n)).collect();
+            assert_eq!(query(&mine_items, line, board), list_known, "mine {line}");
+        }
+        // A landing in landed and as the board's branch tip.
+        let facts = |kind| crate::landed::PrFacts {
+            title: "Fix".into(),
+            author_login: Some("lena".into()),
+            author_kind: kind,
+            person_reviewed: None,
+        };
+        let mut tips = vec![
+            landed(1, "org/api", PrLink::Pr(1), LandedCi::Fail),
+            landed(2, "org/api", PrLink::Pr(2), LandedCi::Fail),
+            landed(3, "org/api", PrLink::Pr(3), LandedCi::Fail),
+        ];
+        tips[0].pr_facts = Some(facts(AuthorKind::Bot));
+        tips[1].pr_facts = Some(facts(AuthorKind::User));
+        tips[1].author_login = Some("mkoenig".into());
+        let branches: Vec<_> = tips
+            .iter()
+            .cloned()
+            .map(|tip| BranchRow {
+                tip,
+                newer: 0,
+                red_since: RedSince::Unknown,
+            })
+            .collect();
+        let red: Vec<_> = branches
+            .iter()
+            .map(|row| BoardItem::Branch { row, red: true })
+            .collect();
+        let oid = |r: &LandedRow| r.oid.trim_start_matches('0').parse().unwrap();
+        let tip = |i: &BoardItem| match i {
+            BoardItem::Branch { row, .. } => oid(&row.tip),
+            _ => 0,
+        };
+        for line in [
+            "is:bot",
+            "-is:bot",
+            "author-kind:bot",
+            "@lena",
+            "-@lena",
+            "ci:fail",
+        ] {
+            assert_eq!(query(&red, line, tip), query(&tips, line, oid), "{line}");
+        }
+        for (a, b) in [
+            ("is:bot", "author-kind:bot"),
+            ("-is:bot", "-author-kind:bot"),
+        ] {
+            same_rows(&prs, a, b);
+            same_rows(&next, a, b);
+            same_rows(&overlap, a, b);
+            same_rows(&on_board, a, b);
+            same_rows(&tips, a, b);
+            same_rows(&red, a, b);
+        }
     }
 }

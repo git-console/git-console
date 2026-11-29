@@ -4,7 +4,7 @@
 
 use std::borrow::Cow;
 
-use super::{Facets, Fields, Kind, NOT_OFFERED, Needle, needles, writable};
+use super::{Facets, Fields, Kind, Needle, needles, picker_offers, writable};
 
 /// The rows' facets, counted the old way.
 pub(super) fn for_rows<'a, R: Fields + 'a>(
@@ -20,7 +20,7 @@ pub(super) fn for_rows<'a, R: Fields + 'a>(
                     Kind::Text => text_facets(&rows, field.name),
                     Kind::Values(values) => values
                         .iter()
-                        .filter(|value| !NOT_OFFERED.contains(&(field.name, **value)))
+                        .filter(|value| picker_offers::<R>(field.name, value))
                         .filter_map(|value| {
                             let count = rows
                                 .iter()

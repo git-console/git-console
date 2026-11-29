@@ -141,6 +141,7 @@ config error.
   ship tag: the PR that links it did not fix it. Its preview says only
   where that PR is ("the linked PR is in v3.8.0; the issue was closed
   as not planned", muted), and `ship:released` and `ship:unreleased`
+  (also `is:released` and `is:unreleased`, as landed says them, #671)
   leave it out. A fix in another repo
   names that repo's release: `in cli/go-gh v2.11.0`, `in go-gh
   v2.11.0` where the REPO column shows no owners; the preview names

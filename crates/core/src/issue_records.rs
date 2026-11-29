@@ -1349,6 +1349,98 @@ mod tests {
         }
     }
 
+    /// The issues (1-based) of `rows` that `line` keeps.
+    fn kept<R: crate::filter::Fields>(rows: &[R], line: &str) -> Vec<usize> {
+        let f = crate::filter::Query::<R>::parse(line).unwrap();
+        (rows.iter().enumerate())
+            .filter(|(_, r)| f.matches(r, 10))
+            .map(|(i, _)| i + 1)
+            .collect()
+    }
+
+    /// #671: the issues view takes `is:released`, `is:unreleased` and
+    /// `is:bot` as landed and the PR list say them: its `ship:` and
+    /// `author-kind:bot`. Not known is on no side; `f` offers the words
+    /// they stand for, not them.
+    #[test]
+    fn issues_take_the_shared_words() {
+        use crate::issues::ShipUnknown;
+        let closed = |ship: Ship, kind: AuthorKind| {
+            let mut i = issue(IssueState::Closed, None, None);
+            i.author_kind = kind;
+            let mut s = stored(i);
+            s.ship = ship;
+            s
+        };
+        let released = Ship::In {
+            release: "v1".into(),
+            prerelease: false,
+            reverted_by: None,
+            reverted_unknown: false,
+        };
+        let rows = [
+            closed(released, AuthorKind::Bot),
+            closed(Ship::NotReleased, AuthorKind::User),
+            closed(Ship::Unknown(ShipUnknown::NotRead), AuthorKind::Unknown),
+            closed(Ship::NoReleases, AuthorKind::User),
+        ];
+        assert_eq!(kept(&rows, "is:released"), [1]);
+        assert_eq!(kept(&rows, "-is:released"), [2, 4], "3 not known");
+        assert_eq!(kept(&rows, "is:unreleased"), [2]);
+        assert_eq!(kept(&rows, "-is:unreleased"), [1, 4], "3 not known");
+        assert_eq!(kept(&rows, "is:bot"), [1]);
+        assert_eq!(kept(&rows, "-is:bot"), [2, 4], "3: kind not known");
+        assert_eq!(kept(&rows, "is:closed is:released|unreleased"), [1, 2]);
+        for (a, b) in [
+            ("is:released", "ship:released"),
+            ("-is:released", "-ship:released"),
+            ("is:unreleased", "ship:unreleased"),
+            ("-is:unreleased", "-ship:unreleased"),
+            ("is:bot", "author-kind:bot"),
+            ("-is:bot", "-author-kind:bot"),
+        ] {
+            assert_eq!(kept(&rows, a), kept(&rows, b), "{a} and {b}");
+        }
+        let facets = crate::filter::Facets::for_rows(&rows, 10);
+        for (field, values) in facets.fields() {
+            for (value, count) in values {
+                let alias = field == "is" && ["bot", "released", "unreleased"].contains(&&**value);
+                assert!(!alias, "{field}:{value} is offered");
+                let word = crate::filter::facet_word(field, value);
+                assert_eq!(kept(&rows, &word).len(), *count, "{word}");
+            }
+        }
+    }
+
+    /// #671: in `:next`, YOUR ISSUES read `is:bot` as `author-kind:bot`:
+    /// an author whose kind GitHub did not give is on no side. Before, it
+    /// counted as "not a bot".
+    #[test]
+    fn next_issue_rows_read_is_bot_as_the_kind() {
+        let row = |kind| {
+            let mut i = issue(IssueState::Open, None, None);
+            i.author_kind = kind;
+            crate::next::IssueRow {
+                issue: stored(i),
+                fixes: Vec::new(),
+                asked: None,
+            }
+        };
+        let rows = [
+            row(AuthorKind::Bot),
+            row(AuthorKind::User),
+            row(AuthorKind::Unknown),
+        ];
+        assert_eq!(kept(&rows, "is:bot"), [1]);
+        assert_eq!(kept(&rows, "-is:bot"), [2], "3: kind not known");
+        assert_eq!(kept(&rows, "-is:bot"), kept(&rows, "-author-kind:bot"));
+        // The issues view reads the same issues the same way.
+        let issues: Vec<StoredIssue> = rows.iter().map(|r| r.issue.clone()).collect();
+        for line in ["is:bot", "-is:bot", "author-kind:bot", "is:open"] {
+            assert_eq!(kept(&rows, line), kept(&issues, line), "{line}");
+        }
+    }
+
     /// An issue whose state is not known matches neither `is:open` nor
     /// `is:closed`, and no negation of them (review of #655).
     #[test]
