@@ -1974,6 +1974,22 @@ impl Cache {
             .await
     }
 
+    /// The repos of what is followed and has not ended (NEX-438,
+    /// `follow.md`, section 2): a followed repo stays in my world until
+    /// the change ends. A muted change keeps none. An issue keeps its own
+    /// repo and its fix's. Only stored repos: a world sync reads a repo by
+    /// its stored name. See [`read::followed_repos`].
+    pub async fn followed_repos(
+        &self,
+        choices: crate::follows::Choices,
+        now_ms: i64,
+    ) -> Result<Vec<u64>> {
+        let host = self.account.host.clone();
+        let login = self.login.clone();
+        self.read(move |conn| read::followed_repos(conn, &host, &login, &choices, now_ms))
+            .await
+    }
+
     /// One PR by stable ID, or `None` if it is not cached.
     pub async fn get_pr(&self, id: PrId) -> Result<Option<PrView>> {
         let host = self.account.host.clone();

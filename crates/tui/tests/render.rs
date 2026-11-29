@@ -54295,6 +54295,7 @@ mod following_tab {
             what: What::Pr(id(number), Some(Box::new(pr))),
             repo,
             follow: Follow::Auto,
+            past_end: false,
             standing,
         }
     }
@@ -54313,6 +54314,7 @@ mod following_tab {
             repo: i.record.repo.full_name.clone(),
             what: What::Issue(i.id.clone(), Some(Box::new(i))),
             follow: Follow::Chosen,
+            past_end: false,
             standing: None,
         }
     }
@@ -54596,6 +54598,7 @@ mod following_tab {
                     repo: one.record.repo.full_name.clone(),
                     what: What::Issue(one.id.clone(), Some(Box::new(one.clone()))),
                     follow: Follow::Chosen,
+                    past_end: false,
                     standing: at(Stage::Review, Track::On, 0),
                 });
             }

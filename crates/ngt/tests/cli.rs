@@ -5228,6 +5228,8 @@ mod mcp {
         fail: Option<(&'static str, Answer)>,
         /// The kind of each request, in order.
         requests: Vec<&'static str>,
+        /// The path of each REST request, in order (NEX-438).
+        paths: Vec<String>,
         /// The variables of each mutation.
         mutations: Vec<serde_json::Value>,
         /// NEX-425: the issue astral-sh/uv#22579, as its detail answers
@@ -5296,6 +5298,7 @@ mod mcp {
                 head,
                 fail: None,
                 requests: Vec::new(),
+                paths: Vec::new(),
                 mutations: Vec::new(),
                 issue,
                 issue_mutations: Vec::new(),
@@ -5355,6 +5358,10 @@ mod mcp {
 
         fn requests(&self) -> Vec<&'static str> {
             self.state.lock().unwrap().requests.clone()
+        }
+
+        fn paths(&self) -> Vec<String> {
+            self.state.lock().unwrap().paths.clone()
         }
 
         fn mutations(&self) -> Vec<serde_json::Value> {
@@ -5456,6 +5463,7 @@ mod mcp {
             "other"
         };
         s.requests.push(kind);
+        s.paths.push(path.to_owned());
         if let Some(refused) = s.refused_token() {
             return refused;
         }
@@ -5888,6 +5896,111 @@ mod mcp {
             );
             assert_eq!(searches(), 1, "{args:?}: a search during the hold");
         }
+    }
+
+    /// NEX-438, 5c: `ngt sync` keeps a followed repo in my world. A repo
+    /// that no section holds is read by the world sync once the follow file
+    /// names a PR of it, and not before.
+    #[test]
+    fn ngt_sync_reads_a_followed_repo() {
+        a_followed_repo_is_read_by(&["sync", "--json"]);
+    }
+
+    /// Review of #860, 1: every world sync of a command takes the follows:
+    /// `activity --sync` too. Its own sandbox: a repo that one sync read
+    /// stays in the world for 14 days (`events::STAY`), followed or not.
+    /// Not `ci --sync`: its read of `:next` has no answer here.
+    #[test]
+    fn activity_sync_reads_a_followed_repo() {
+        a_followed_repo_is_read_by(&["activity", "--sync", "--json"]);
+    }
+
+    /// A run of `args` does not read a stored repo that no section holds;
+    /// once the follow file names a PR of it, the next run does.
+    fn a_followed_repo_is_read_by(args: &[&str]) {
+        use ngt_core::cache::{Cache, PrRecord, RepoRecord, SectionFetch};
+        let sb = Sandbox::new(&format!("followed-{}", args[0]));
+        let gh = FakeGitHub::start();
+        let env = gh.env();
+        let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        // A PR of repo 777 is stored, and no section holds it any more.
+        let owner = fixture::owner();
+        let now = ngt_core::time::now_ms();
+        let pr = PrRecord {
+            repo: RepoRecord {
+                db_id: 777,
+                node_id: "R_777".into(),
+                full_name: "example-org/followed".into(),
+                is_private: false,
+            },
+            number: 5,
+            node_id: "PR_777_5".into(),
+            title: "a followed change".into(),
+            body: String::new(),
+            author_login: Some("someone".into()),
+            author_kind: ngt_proto::AuthorKind::User,
+            state: ngt_proto::PrState::Open,
+            is_draft: false,
+            labels: vec![],
+            comments_count: 0,
+            created_at_ms: now - 3_600_000,
+            updated_at_ms: now - 3_600_000,
+            host_updated_at: "2026-11-27T10:00:00Z".into(),
+            details: None,
+        };
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let cache = Cache::open(&sb.root.join("cache"), &owner).unwrap();
+        rt.block_on(async {
+            let fetch = SectionFetch {
+                section_key: "gone".into(),
+                started_ms: now - 60_000,
+                finished_ms: now - 60_000,
+                complete: true,
+                total: 1,
+                prs: vec![pr],
+                hidden: None,
+                read_all: true,
+            };
+            cache.record_section_fetch(fetch).await.unwrap();
+            let node = vec!["PR_777_5".to_owned()];
+            let read = now - 30_000;
+            let left = cache.drop_members("gone".into(), node, read, vec![], vec![], read);
+            assert_eq!(left.await.unwrap(), 1);
+        });
+        drop(cache);
+        // Whether a run of `args` read repo 777's activity, and how it ended.
+        let read_it = |gh: &FakeGitHub| {
+            let before = gh.paths().len();
+            let out = sb.run(args, &env);
+            assert!(out.status.code().is_some(), "{args:?}: {out:?}");
+            let read = (gh.paths()[before..])
+                .iter()
+                .any(|p| p.starts_with("/repositories/777/activity"));
+            let said = format!(
+                "{args:?}: exit {:?}, stderr {}",
+                out.status.code(),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            (read, said)
+        };
+        let (read, said) = read_it(&gh);
+        assert!(!read, "not followed: {said}");
+        let id = ngt_proto::PrId {
+            host: ngt_proto::Host::github_com(),
+            repo_db_id: 777,
+            number: 5,
+        };
+        let file = ngt_core::follows::file(&sb.root.join("state"), &owner.account);
+        let choice = ngt_core::follows::Choice {
+            how: ngt_core::follows::How::Follow,
+            at_ms: now,
+        };
+        ngt_core::follows::choose(&file, &ngt_core::follows::Key::Pr(id), Some(choice)).unwrap();
+        let (read, said) = read_it(&gh);
+        assert!(read, "followed: {said}: {:?}", gh.paths());
     }
 
     /// #659: a stored rate limit stops each `--sync` that reads one PR or

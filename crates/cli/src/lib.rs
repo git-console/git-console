@@ -91,8 +91,9 @@ terminal or with --json.
 
 Sections are the PR lists of the TUI: GitHub searches, the defaults or the [[sections]] in the \
 config. My world is \
-the repos of the PRs in your sections and in `ngt next`'s searches, and the repos in \
-[changes] repos: `activity` and `landed` show only these repos.";
+the repos of the PRs in your sections and in `ngt next`'s searches, the repos in \
+[changes] repos, and the repos of what you follow, until it ends: `activity` and `landed` show \
+only these repos.";
 
 /// The CLI wraps the shared grammar with flags that only make sense here.
 #[derive(Debug, Parser)]
@@ -1368,6 +1369,11 @@ mod tests {
             "{help}"
         );
         assert!(help.contains("My world is the repos of the PRs"), "{help}");
+        // A followed change's repo is in it until the change ends (NEX-438).
+        assert!(
+            help.contains("and the repos of what you follow, until it ends:"),
+            "{help}"
+        );
         assert!(help.contains("  NGT_ALLOW_WRITES "), "{help}");
         let ci = root.find_subcommand_mut("ci").unwrap().render_long_help();
         assert!(

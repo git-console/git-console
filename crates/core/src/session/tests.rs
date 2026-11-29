@@ -11599,6 +11599,7 @@ mod events {
             &Fake(state.clone()),
             &cache,
             &["org/unknown".to_owned()],
+            &crate::follows::Choices::new(),
             clock,
         )
         .await
@@ -11633,9 +11634,15 @@ mod events {
             let fake = Fake(state.clone());
             let cache = &cache;
             async move {
-                crate::events::sync_world(&fake, cache, &config, clock)
-                    .await
-                    .unwrap();
+                crate::events::sync_world(
+                    &fake,
+                    cache,
+                    &config,
+                    &crate::follows::Choices::new(),
+                    clock,
+                )
+                .await
+                .unwrap();
             }
         };
         let first = clock();
@@ -11692,9 +11699,15 @@ mod events {
             .lock()
             .unwrap()
             .push_back(Ok(ActivityPage::NotModified));
-        let w = crate::events::sync_world(&Fake(state.clone()), &cache, &config, clock)
-            .await
-            .unwrap();
+        let w = crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &config,
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         // #775: the host did not say that they are not there.
         assert_eq!(
             w.config_problem().as_deref(),
@@ -11712,9 +11725,15 @@ mod events {
         assert_eq!(state.lookups.load(Ordering::SeqCst), 2);
         state.up.store(true, Ordering::SeqCst);
         let asked = w.repos;
-        let w = crate::events::sync_world(&Fake(state.clone()), &cache, &config, clock)
-            .await
-            .unwrap();
+        let w = crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &config,
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         assert_eq!(state.lookups.load(Ordering::SeqCst), 4);
         assert_eq!(w.config_problem(), None);
         assert_eq!(w.repos, asked + 2);
@@ -11724,9 +11743,15 @@ mod events {
     /// The repos one `sync_world` run read, in ID order.
     async fn synced(state: &Arc<State>, cache: &Cache, config: &[String]) -> Vec<u64> {
         state.activity_calls.lock().unwrap().clear();
-        crate::events::sync_world(&Fake(state.clone()), cache, config, clock)
-            .await
-            .unwrap();
+        crate::events::sync_world(
+            &Fake(state.clone()),
+            cache,
+            config,
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         let mut ids: Vec<u64> = state
             .activity_calls
             .lock()
@@ -11762,6 +11787,74 @@ mod events {
             .extend(pages);
     }
 
+    /// NEX-438: a followed change keeps its repo in my world, with no PR
+    /// of it in a section: the world sync reads it, and marks it. With no
+    /// such follow, it reads it not.
+    #[tokio::test(start_paused = true)]
+    async fn a_followed_repo_is_in_my_world() {
+        use crate::follows::{Choice, Choices, How};
+        fresh_clock();
+        let dir = Dir::new("events-followed");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        // Repo 9 is stored, and no section holds a PR of it any more.
+        let theirs = pr_in(9, 5);
+        seed(&cache, vec![pr(1), theirs.clone()], MIN).await;
+        let key = Section::review_queue().key;
+        let at = clock();
+        let node = vec![theirs.node_id.clone()];
+        let left = cache.drop_members(key, node, at, vec![], vec![], at);
+        assert_eq!(left.await.unwrap(), 1);
+        let state = Arc::new(State::default());
+        let read = |state: &Arc<State>| {
+            state
+                .world_log
+                .lock()
+                .unwrap()
+                .clone()
+                .into_iter()
+                .any(|l| l == "events 9")
+        };
+        let none = Choices::new();
+        let world = |follows: &Choices| {
+            let fake = Fake(state.clone());
+            let follows = follows.clone();
+            let cache = cache.clone();
+            async move {
+                crate::events::sync_world_with(&fake, &cache, &[], &follows, clock, &|| {}, &|| {
+                    None
+                })
+                .await
+                .unwrap()
+            }
+        };
+        answer(&state, 9, vec![page_of(9, 91, MIN, None)]);
+        world(&none).await;
+        assert!(!read(&state), "not followed: not in my world");
+        let mut follows = Choices::new();
+        let theirs = PrId {
+            repo_db_id: 9,
+            ..pr_id(5)
+        };
+        // Not stored as a repo: no world sync can read it, and it breaks none.
+        let elsewhere = PrId {
+            repo_db_id: 99,
+            ..pr_id(6)
+        };
+        let choice = Choice {
+            how: How::Follow,
+            at_ms: 1,
+        };
+        follows.insert(theirs.to_string(), choice);
+        follows.insert(elsewhere.to_string(), choice);
+        state.world_log.lock().unwrap().clear();
+        let w = world(&follows).await;
+        assert!(read(&state), "{:?}", state.world_log.lock().unwrap());
+        assert_eq!(w.repos, 2);
+        // Marked now: its stay in my world starts again.
+        let world = cache.world_repos(clock()).await.unwrap();
+        assert!(world.contains(&9), "{world:?}");
+    }
+
     /// NEX-337: the newest page of every repo goes first, then the rest
     /// of each repo's new pages and its landings. A repo never read goes
     /// before the repos read before; repo 8's second page waits for the
@@ -11774,9 +11867,15 @@ mod events {
         seed(&cache, vec![pr(1)], MIN).await;
         let state = Arc::new(State::default());
         answer(&state, 7, vec![page_of(7, 71, MIN, None)]);
-        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap();
+        crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         seed(&cache, vec![pr(1), pr_in(8, 2), pr_in(9, 3)], MIN).await;
         answer(&state, 7, vec![Ok(ActivityPage::NotModified)]);
         answer(
@@ -11789,9 +11888,15 @@ mod events {
         );
         answer(&state, 9, vec![page_of(9, 91, MIN, None)]);
         state.world_log.lock().unwrap().clear();
-        let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap();
+        let w = crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         assert_eq!(w.new_events, 3, "{w:?}");
         assert_eq!(
             *state.world_log.lock().unwrap(),
@@ -11848,9 +11953,18 @@ mod events {
         let focus = move || {
             (!calls.activity_calls.lock().unwrap().is_empty()).then(|| "org/repo9".to_owned())
         };
-        crate::events::sync_world_with(&Fake(state.clone()), &cache, &[], clock, &|| {}, &focus)
-            .await
-            .unwrap();
+        let none = Default::default();
+        crate::events::sync_world_with(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &none,
+            clock,
+            &|| {},
+            &focus,
+        )
+        .await
+        .unwrap();
         assert_eq!(
             *state.world_log.lock().unwrap(),
             [
@@ -11903,9 +12017,15 @@ mod events {
         let state = Arc::new(State::default());
         // Repo 7 was read before: only the config repo is new.
         answer(&state, 7, vec![page_of(7, 71, MIN, None)]);
-        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap();
+        crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         answer(&state, 7, vec![Ok(ActivityPage::NotModified)]);
         answer(&state, 9, vec![page_of(9, 91, MIN, None)]);
         *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
@@ -12016,9 +12136,15 @@ mod events {
         let config: Vec<String> = ["denied/a", "denied/b", "refused/a", "renamed/9", "found/8"]
             .map(str::to_owned)
             .to_vec();
-        let w = crate::events::sync_world(&Fake(state.clone()), &cache, &config, clock)
-            .await
-            .unwrap();
+        let w = crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &config,
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         assert_eq!(w.repos, 3, "7 of my sections, 9 and 8");
         assert_eq!(w.new_events, 3);
         assert_eq!(
@@ -12143,6 +12269,7 @@ mod events {
             &Fake(state.clone()),
             &cache,
             &["org/unknown".to_owned()],
+            &crate::follows::Choices::new(),
             clock,
         )
         .await
@@ -12531,9 +12658,15 @@ mod events {
                 }));
             }
         }
-        let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap();
+        let w = crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         assert_eq!(w.failed.len(), 2, "{w:?}");
         assert_eq!(w.history_left, 0);
         let all = crate::events::Filter {
@@ -12581,9 +12714,15 @@ mod events {
             queue.push_back(rate_limited(30).map(|_| ActivityPage::NotModified));
         }
         state.activity_calls.lock().unwrap().clear();
-        let err = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap_err();
+        let err = crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap_err();
         assert_eq!(err.code(), ErrorCode::RateLimited);
         let asked: Vec<u64> = state
             .activity_calls
@@ -13641,9 +13780,15 @@ mod landed {
             .unwrap()
             .push_back(Err(host("HTTP 502")));
         let sync = || async {
-            crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-                .await
-                .unwrap()
+            crate::events::sync_world(
+                &Fake(state.clone()),
+                &cache,
+                &[],
+                &crate::follows::Choices::new(),
+                clock,
+            )
+            .await
+            .unwrap()
         };
         let quiet = || {
             state
@@ -13775,9 +13920,15 @@ mod landed {
                 host: "github.com".into(),
                 retry_after_secs: 600,
             }));
-        let e = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap_err();
+        let e = crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap_err();
         assert_eq!(e.code(), crate::ErrorCode::RateLimited, "{e}");
         assert_eq!(stored().await, read, "rate limited");
         assert!(
@@ -13814,9 +13965,15 @@ mod landed {
                 "the issues of a PR",
                 "authorize the token".into(),
             )));
-        let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap();
+        let w = crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         assert!(w.failed.is_empty(), "{:?}", w.failed);
         let f = feed(&cache).await;
         assert_eq!(
@@ -13845,9 +14002,15 @@ mod landed {
             }],
             ..ClosesRead::default()
         }));
-        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap();
+        crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         assert_eq!(*state.closes_calls.lock().unwrap(), [vec![42], vec![42]]);
         let fixed = feed(&cache).await.facts.unwrap().releases[0].fixed[0]
             .clone()
@@ -13880,7 +14043,7 @@ mod landed {
         };
         let fake = Fake(state.clone());
         let first = clock();
-        crate::events::sync_world(&fake, &cache, &[], clock)
+        crate::events::sync_world(&fake, &cache, &[], &crate::follows::Choices::new(), clock)
             .await
             .unwrap();
         assert_eq!(read(), (Some(first), Some(first)), "with pages");
@@ -13895,7 +14058,7 @@ mod landed {
         let page = Ok(RunsPage::NotModified);
         state.runs.lock().unwrap().push_back(page);
         let second = clock();
-        crate::events::sync_world(&fake, &cache, &[], clock)
+        crate::events::sync_world(&fake, &cache, &[], &crate::follows::Choices::new(), clock)
             .await
             .unwrap();
         assert_eq!(read(), (Some(second), Some(first)), "with a 304");
@@ -13903,9 +14066,10 @@ mod landed {
         unchanged();
         let none = Error::Internal("a runs page failed".into());
         state.runs.lock().unwrap().push_back(Err(none));
-        let w = crate::events::sync_world(&fake, &cache, &[], clock)
-            .await
-            .unwrap();
+        let w =
+            crate::events::sync_world(&fake, &cache, &[], &crate::follows::Choices::new(), clock)
+                .await
+                .unwrap();
         assert!(!w.failed.is_empty(), "the runs read failed");
         assert_eq!(read(), (Some(second), Some(first)), "a failure");
     }
@@ -13928,9 +14092,15 @@ mod landed {
             commits: vec![commit('c', 'b'), commit('b', 'a')],
             next: None,
         }));
-        let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap();
+        let w = crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         assert!(w.failed.is_empty(), "{:?}", w.failed);
         assert!(state.runs_calls.lock().unwrap().is_empty(), "not asked");
         let conn = rusqlite::Connection::open(cache.path()).unwrap();
@@ -14007,9 +14177,15 @@ mod landed {
             let quiet = Ok(ActivityPage::NotModified);
             state.activity.lock().unwrap().push_back(quiet);
             state.runs.lock().unwrap().extend(pages);
-            let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-                .await
-                .unwrap();
+            let w = crate::events::sync_world(
+                &Fake(state.clone()),
+                &cache,
+                &[],
+                &crate::follows::Choices::new(),
+                clock,
+            )
+            .await
+            .unwrap();
             assert!(w.failed.is_empty(), "{:?}", w.failed);
             assert!(state.runs.lock().unwrap().is_empty(), "each page was asked");
             (asked().into_iter())
@@ -14019,9 +14195,15 @@ mod landed {
         let push = |page, etag: Option<&str>| ("push".to_owned(), page, etag.map(str::to_owned));
         let queue = |etag: Option<&str>| ("merge_group".to_owned(), 1, etag.map(str::to_owned));
         // The first sync reads its activity page, then both lists whole.
-        let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap();
+        let w = crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         assert!(w.failed.is_empty(), "{:?}", w.failed);
         assert_eq!(asked().len(), 6);
         let first = stored();
@@ -14129,9 +14311,15 @@ mod landed {
                 r.event = "merge_group".into();
                 runs.push(r);
             }
-            crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-                .await
-                .unwrap();
+            crate::events::sync_world(
+                &Fake(state.clone()),
+                &cache,
+                &[],
+                &crate::follows::Choices::new(),
+                clock,
+            )
+            .await
+            .unwrap();
             let path = cache.path().to_owned();
             let read = || {
                 let conn = rusqlite::Connection::open(&path).unwrap();
@@ -14151,9 +14339,15 @@ mod landed {
                 state.runs.lock().unwrap().clear();
                 let pages = [Ok(RunsPage::NotModified), Ok(RunsPage::NotModified)];
                 state.runs.lock().unwrap().extend(pages);
-                let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-                    .await
-                    .unwrap();
+                let w = crate::events::sync_world(
+                    &Fake(state.clone()),
+                    &cache,
+                    &[],
+                    &crate::follows::Choices::new(),
+                    clock,
+                )
+                .await
+                .unwrap();
                 assert!(w.failed.is_empty(), "{:?}", w.failed);
                 let calls = state.runs_calls.lock().unwrap().clone();
                 let asked = calls.iter().any(|c| c.0 == "merge_group");
@@ -14186,9 +14380,15 @@ mod landed {
                 };
                 runs[1].conclusion = Some("success".into());
             }
-            crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-                .await
-                .unwrap();
+            crate::events::sync_world(
+                &Fake(state.clone()),
+                &cache,
+                &[],
+                &crate::follows::Choices::new(),
+                clock,
+            )
+            .await
+            .unwrap();
             tokio::time::sleep(16 * MIN).await;
             if !tags_due {
                 let conn = rusqlite::Connection::open(cache.path()).unwrap();
@@ -14209,9 +14409,15 @@ mod landed {
             newest.attempt = 2;
             let pages = [page(vec![newest]), page(vec![])];
             state.runs.lock().unwrap().extend(pages);
-            let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-                .await
-                .unwrap();
+            let w = crate::events::sync_world(
+                &Fake(state.clone()),
+                &cache,
+                &[],
+                &crate::follows::Choices::new(),
+                clock,
+            )
+            .await
+            .unwrap();
             assert!(w.failed.is_empty(), "{:?}", w.failed);
             let calls = state.runs_calls.lock().unwrap().clone();
             let asked = calls.iter().any(|c| c.0 == "merge_group");
@@ -14266,9 +14472,15 @@ mod landed {
                 page(at(13, 'b', 110 * MIN, ok, 1), true, "3"),
                 queue(),
             ]);
-            crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-                .await
-                .unwrap();
+            crate::events::sync_world(
+                &Fake(state.clone()),
+                &cache,
+                &[],
+                &crate::follows::Choices::new(),
+                clock,
+            )
+            .await
+            .unwrap();
             // Run 11 ended green, and run 13 was run again and failed.
             tokio::time::sleep(3 * MIN).await;
             let quiet = Ok(ActivityPage::NotModified);
@@ -14280,9 +14492,15 @@ mod landed {
                 page(at(13, 'b', 110 * MIN, Some("failure"), 2), true, "6"),
                 Ok(RunsPage::NotModified),
             ]);
-            let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-                .await
-                .unwrap();
+            let w = crate::events::sync_world(
+                &Fake(state.clone()),
+                &cache,
+                &[],
+                &crate::follows::Choices::new(),
+                clock,
+            )
+            .await
+            .unwrap();
             assert!(w.failed.is_empty(), "{:?}", w.failed);
             let calls = state.runs_calls.lock().unwrap().clone();
             let pages: Vec<u32> = (calls.iter().filter(|c| c.0 == "push"))
@@ -14348,9 +14566,15 @@ mod landed {
                 page(vec![deep.clone()], true, "2"),
                 page(vec![], true, "Q"),
             ]);
-            crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-                .await
-                .unwrap();
+            crate::events::sync_world(
+                &Fake(state.clone()),
+                &cache,
+                &[],
+                &crate::follows::Choices::new(),
+                clock,
+            )
+            .await
+            .unwrap();
             if stepped {
                 let conn = rusqlite::Connection::open(cache.path()).unwrap();
                 let sql = "UPDATE landed_sync SET runs_full_ms = ?1";
@@ -14365,9 +14589,15 @@ mod landed {
                 page(vec![deep], true, "4"),
                 page(vec![], true, "Q"),
             ]);
-            let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-                .await
-                .unwrap();
+            let w = crate::events::sync_world(
+                &Fake(state.clone()),
+                &cache,
+                &[],
+                &crate::follows::Choices::new(),
+                clock,
+            )
+            .await
+            .unwrap();
             assert!(w.failed.is_empty(), "{:?}", w.failed);
             let calls = state.runs_calls.lock().unwrap().clone();
             let asked: Vec<u32> = (calls.iter().filter(|c| c.0 == "push"))
@@ -14412,9 +14642,15 @@ mod landed {
         ]);
         let sync = async || {
             state.runs_calls.lock().unwrap().clear();
-            let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-                .await
-                .unwrap();
+            let w = crate::events::sync_world(
+                &Fake(state.clone()),
+                &cache,
+                &[],
+                &crate::follows::Choices::new(),
+                clock,
+            )
+            .await
+            .unwrap();
             assert!(w.failed.is_empty(), "{:?}", w.failed);
             let calls = state.runs_calls.lock().unwrap().clone();
             (calls.into_iter().filter(|c| c.0 == "merge_group"))
@@ -14464,9 +14700,15 @@ mod landed {
             page(queue, 21, 53 * MIN, true, "4"),
         ]);
         let sync = async || {
-            let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-                .await
-                .unwrap();
+            let w = crate::events::sync_world(
+                &Fake(state.clone()),
+                &cache,
+                &[],
+                &crate::follows::Choices::new(),
+                clock,
+            )
+            .await
+            .unwrap();
             assert!(w.failed.is_empty(), "{:?}", w.failed);
             assert!(state.runs.lock().unwrap().is_empty());
             let conn = rusqlite::Connection::open(cache.path()).unwrap();
@@ -15671,9 +15913,15 @@ mod landed {
         fresh_clock();
         let (_dir, cache, state) = setup("landed-resync").await;
         first_sync(&state);
-        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap();
+        crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         let oids = |f: &crate::landed::Feed| -> Vec<String> {
             f.rows.iter().map(|r| r.oid.clone()).collect()
         };
@@ -15727,9 +15975,15 @@ mod landed {
             page.commits[1].reverts = crate::landed::RevertRead::Commit(o('b'));
         }
         let sync = async || {
-            crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-                .await
-                .unwrap();
+            crate::events::sync_world(
+                &Fake(state.clone()),
+                &cache,
+                &[],
+                &crate::follows::Choices::new(),
+                clock,
+            )
+            .await
+            .unwrap();
         };
         sync().await;
         let chain = async || {
@@ -15833,9 +16087,15 @@ mod landed {
             // `d` is on the feature branch, not the default branch.
             page.commits[2].reverts = crate::landed::RevertRead::Commit(o('d'));
         }
-        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap();
+        crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         let f = feed(&cache).await;
         let links: Vec<(char, RevertLink, RevertLink)> = f
             .rows
@@ -15923,9 +16183,15 @@ mod landed {
         let v1 = releases(vec![tag("v1.0.0", 'c', 30 * MIN)]);
         state.tags.lock().unwrap().push_back(v1);
         let sync = async || {
-            crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-                .await
-                .unwrap();
+            crate::events::sync_world(
+                &Fake(state.clone()),
+                &cache,
+                &[],
+                &crate::follows::Choices::new(),
+                clock,
+            )
+            .await
+            .unwrap();
         };
         sync().await;
         let stored = async || {
@@ -16005,9 +16271,15 @@ mod landed {
             assert_eq!(page.commits[2].oid, o('b'));
             page.commits[2].reverts = RevertRead::NotKnown;
         }
-        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap();
+        crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         let links = async || {
             let f = feed(&cache).await;
             f.rows
@@ -16064,9 +16336,15 @@ mod landed {
         let v1 = releases(vec![tag("v1.0.0", 'c', 30 * MIN)]);
         state.tags.lock().unwrap().push_back(v1);
         let sync = async || {
-            crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-                .await
-                .unwrap();
+            crate::events::sync_world(
+                &Fake(state.clone()),
+                &cache,
+                &[],
+                &crate::follows::Choices::new(),
+                clock,
+            )
+            .await
+            .unwrap();
         };
         sync().await;
         let stored = async || {
@@ -16136,9 +16414,15 @@ mod landed {
         let (_dir, cache, state) = setup("landed-retention").await;
         first_sync(&state);
         state.retention.lock().unwrap().push_back(Ok(Some(30)));
-        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap();
+        crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         assert_eq!(state.retention_calls.lock().unwrap().len(), 1);
         let f = feed(&cache).await;
         assert_eq!(f.rows[0].retention.days, Some(30));
@@ -16149,9 +16433,15 @@ mod landed {
             .unwrap()
             .push_back(Ok(ActivityPage::NotModified));
         tokio::time::sleep(5 * MIN).await;
-        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap();
+        crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         assert_eq!(state.retention_calls.lock().unwrap().len(), 1);
         // 31 days on, a commit with no runs would be unknown.
         let mut row = f.rows[1].clone();
@@ -16173,9 +16463,15 @@ mod landed {
         first_sync(&state);
         // The runs' times: a later answer gives each run the same time.
         let t0 = clock();
-        let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap();
+        let w = crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         assert!(w.failed.is_empty(), "{:?}", w.failed);
         let f = feed(&cache).await;
         let rows: Vec<(String, PrLink, Ci, Vec<String>, u32)> = f
@@ -16208,9 +16504,15 @@ mod landed {
         let page = Ok(RunsPage::NotModified);
         state.runs.lock().unwrap().push_back(page);
         tokio::time::sleep(5 * MIN).await;
-        let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap();
+        let w = crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         assert_eq!((w.new_events, w.landed), (0, 0));
         assert_eq!(state.history_calls.lock().unwrap().len(), 1);
         let calls = state.runs_calls.lock().unwrap().clone();
@@ -16229,9 +16531,15 @@ mod landed {
         let page = Ok(RunsPage::NotModified);
         state.runs.lock().unwrap().push_back(page);
         tokio::time::sleep(5 * MIN).await;
-        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap();
+        crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         let calls = state.runs_calls.lock().unwrap().clone();
         let etags: Vec<Option<String>> = calls[3..].iter().map(|c| c.4.clone()).collect();
         assert_eq!(etags, [Some("P".into())]);
@@ -16268,9 +16576,15 @@ mod landed {
             }),
         ]);
         tokio::time::sleep(6 * MIN).await;
-        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap();
+        crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         let calls = state.runs_calls.lock().unwrap().clone();
         let etags: Vec<Option<String>> = calls[4..].iter().map(|c| c.4.clone()).collect();
         assert_eq!(etags, [None, None], "read in full");
@@ -16382,9 +16696,15 @@ mod landed {
         fresh_clock();
         let (_dir, cache, state) = setup("landed-below").await;
         deep_first_sync(&state);
-        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap();
+        crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         let f = feed(&cache).await;
         assert_eq!(rows(&f), ['f']);
         assert_eq!(f.unreached, 1);
@@ -16425,9 +16745,15 @@ mod landed {
             next: Some("older".into()),
         }));
         tokio::time::sleep(5 * MIN).await;
-        let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap();
+        let w = crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         assert!(w.failed.is_empty(), "{:?}", w.failed);
         assert_eq!(*state.below_calls.lock().unwrap(), [(o('4'), None)]);
         let between = state.between_calls.lock().unwrap().clone();
@@ -16465,9 +16791,15 @@ mod landed {
             .push_back(Ok(ActivityPage::NotModified));
         quiet_runs(&state);
         tokio::time::sleep(5 * MIN).await;
-        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap();
+        crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         assert_eq!(state.below_calls.lock().unwrap().len(), 1);
         assert_eq!(rows(&feed(&cache).await), ['f', 'b']);
     }
@@ -16507,9 +16839,15 @@ mod landed {
             .unwrap()
             .push_back(Ok(vec![(o('f'), PrLink::None)]));
         quiet_runs(&state);
-        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap();
+        crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         assert_eq!(chain_of(&cache).await, (vec!['f'], None), "pruned to `f`");
 
         // The older push of `b` arrives; the walk from the tip stops at
@@ -16538,9 +16876,15 @@ mod landed {
         state.merged.lock().unwrap().clear();
         state.commit_prs.lock().unwrap().clear();
         tokio::time::sleep(5 * MIN).await;
-        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap();
+        crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         let f = feed(&cache).await;
         assert_eq!((rows(&f), f.unreached), (vec!['f'], 1));
         let (chain, frontier) = chain_of(&cache).await;
@@ -16574,9 +16918,15 @@ mod landed {
             next: Some("older".into()),
         }));
         tokio::time::sleep(5 * MIN).await;
-        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap();
+        crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         let f = feed(&cache).await;
         assert_eq!((rows(&f), f.unreached), (vec!['f', 'b'], 0));
     }
@@ -16624,9 +16974,15 @@ mod landed {
             .unwrap()
             .push_back(Ok(vec![(o('f'), PrLink::None)]));
         quiet_runs(&state);
-        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap();
+        crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         assert_eq!(chain_of(&cache).await, (vec!['f'], None), "pruned to `f`");
 
         // The older push of `d` arrives; one page from the tip maps it.
@@ -16662,9 +17018,15 @@ mod landed {
             .push_back(Ok(vec![(o('d'), PrLink::None)]));
         quiet_runs(&state);
         tokio::time::sleep(5 * MIN).await;
-        let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap();
+        let w = crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         assert!(w.failed.is_empty(), "{:?}", w.failed);
         let f = feed(&cache).await;
         assert_eq!((rows(&f), f.unreached), (vec!['f', 'd'], 0));
@@ -16722,9 +17084,15 @@ mod landed {
                 complete_from_ms: crate::landed::tags_from(clock()),
             }));
         tokio::time::sleep(5 * MIN).await;
-        let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap();
+        let w = crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         assert!(w.failed.is_empty(), "{:?}", w.failed);
         assert_eq!(chain_of(&cache).await, (vec!['g', 'f', 'e', 'd'], None));
         let path = cache.path().to_owned();
@@ -16755,9 +17123,15 @@ mod landed {
             host: "github.com".into(),
             message: "HTTP 502".into(),
         }));
-        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap();
+        crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         let (chain, frontier) = chain_of(&cache).await;
         assert_eq!((chain.len(), frontier), (10, Some('4')));
     }
@@ -16792,9 +17166,15 @@ mod landed {
             };
             events[1] = ev(1, "push", "refs/heads/main", 'z', 'b', 120 * MIN);
         }
-        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap();
+        crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         let chars = ['4', '3', 'b', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n'];
         for (from, then) in [(0, 'b'), (2, 'o')] {
             state
@@ -16811,9 +17191,15 @@ mod landed {
                 .unwrap()
                 .extend(pages_below(&pages[..=MAX_PAGES]));
             tokio::time::sleep(5 * MIN).await;
-            crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-                .await
-                .unwrap();
+            crate::events::sync_world(
+                &Fake(state.clone()),
+                &cache,
+                &[],
+                &crate::follows::Choices::new(),
+                clock,
+            )
+            .await
+            .unwrap();
             state.below.lock().unwrap().clear();
             assert_eq!(chain_of(&cache).await.1, Some(then));
         }
@@ -16832,9 +17218,15 @@ mod landed {
         fresh_clock();
         let (_dir, cache, state) = setup("landed-below-check").await;
         deep_first_sync(&state);
-        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap();
+        crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         let tip = |page: MainHistory| {
             state.history.lock().unwrap().push_back(Ok(page));
         };
@@ -16873,9 +17265,15 @@ mod landed {
             message: "HTTP 502".into(),
         }));
         tokio::time::sleep(5 * MIN).await;
-        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap();
+        crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         let f = feed(&cache).await;
         assert_eq!((rows(&f), f.unreached), (vec!['f'], 1));
         assert_eq!(chain_of(&cache).await.1, Some('4'));
@@ -16895,9 +17293,15 @@ mod landed {
             next: None,
         });
         tokio::time::sleep(20 * MIN).await;
-        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap();
+        crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         assert_eq!(state.below_calls.lock().unwrap().len(), 2);
         let f = feed(&cache).await;
         assert_eq!((rows(&f), f.unreached), (vec!['f'], 1));
@@ -16913,9 +17317,15 @@ mod landed {
         fresh_clock();
         let (_dir, cache, state) = setup("landed-below-fail").await;
         deep_first_sync(&state);
-        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap();
+        crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         let before = (feed(&cache).await, chain_of(&cache).await);
         for error in [
             Error::Host {
@@ -16935,7 +17345,14 @@ mod landed {
                 .push_back(Ok(ActivityPage::NotModified));
             state.below.lock().unwrap().push_back(Err(error));
             tokio::time::sleep(5 * MIN).await;
-            let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock).await;
+            let w = crate::events::sync_world(
+                &Fake(state.clone()),
+                &cache,
+                &[],
+                &crate::follows::Choices::new(),
+                clock,
+            )
+            .await;
             assert_eq!(w.is_err(), stops);
             if let Ok(w) = w {
                 assert_eq!(w.failed.len(), 1, "the repo's landed sync failed");
@@ -16957,9 +17374,15 @@ mod landed {
         fresh_clock();
         let (_dir, cache, state) = setup("landed-below-old").await;
         deep_first_sync(&state);
-        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap();
+        crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         let old = clock() - ms_of(120 * MIN) - ms_of(crate::landed::DEEP_SLACK) - 1;
         let page = |at: i64| crate::landed::HistoryPage {
             commits: ['4', '3', '2']
@@ -16984,9 +17407,15 @@ mod landed {
             .unwrap()
             .extend([Ok(Some(page(old + 2))), Ok(Some(page(old)))]);
         tokio::time::sleep(5 * MIN).await;
-        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap();
+        crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         let calls = state.below_calls.lock().unwrap().clone();
         assert_eq!(
             calls,
@@ -17003,9 +17432,15 @@ mod landed {
             .push_back(Ok(ActivityPage::NotModified));
         quiet_runs(&state);
         tokio::time::sleep(5 * MIN).await;
-        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap();
+        crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         assert_eq!(state.below_calls.lock().unwrap().len(), 2);
     }
 
@@ -17017,9 +17452,15 @@ mod landed {
         fresh_clock();
         let (_dir, cache, state) = setup("landed-below-force").await;
         deep_first_sync(&state);
-        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap();
+        crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         state
             .activity
             .lock()
@@ -17067,9 +17508,15 @@ mod landed {
             .push_back(Ok(vec![(o('b'), PrLink::None)]));
         quiet_runs(&state);
         tokio::time::sleep(5 * MIN).await;
-        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap();
+        crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         assert_eq!(state.below_calls.lock().unwrap().len(), 1, "it read below");
         let f = feed(&cache).await;
         assert_eq!(rows(&f), ['2', 'f']);
@@ -17099,9 +17546,15 @@ mod landed {
             commits: vec![commit('m', 'l')],
             next: Some("older".into()),
         }));
-        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap();
+        crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         let f = feed(&cache).await;
         assert_eq!((f.repos, f.unsynced, f.failing, f.pending), (1, 0, 0, 0));
         assert!(f.synced_at_ms.is_some());
@@ -17112,9 +17565,15 @@ mod landed {
             .unwrap()
             .push_back(Ok(ActivityPage::NotModified));
         tokio::time::sleep(5 * MIN).await;
-        let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap();
+        let w = crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         assert!(w.failed.is_empty(), "{:?}", w.failed);
         assert_eq!(state.history_calls.lock().unwrap().len(), 1);
         assert!(
@@ -17176,9 +17635,15 @@ mod landed {
                 etag: None,
             }),
         ]);
-        let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap();
+        let w = crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         assert!(w.failed.is_empty(), "{:?}", w.failed);
         assert_eq!(
             *state.history_calls.lock().unwrap(),
@@ -17196,9 +17661,15 @@ mod landed {
         fresh_clock();
         let (_dir, cache, state) = setup("landed-fail").await;
         first_sync(&state);
-        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap();
+        crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         let before = feed(&cache).await;
 
         state
@@ -17214,9 +17685,15 @@ mod landed {
             host: "github.com".into(),
             message: "HTTP 502".into(),
         }));
-        let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap();
+        let w = crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         assert_eq!(w.failed.len(), 1);
         let after = feed(&cache).await;
         assert_eq!(after.rows, before.rows, "nothing lost");
@@ -17268,9 +17745,15 @@ mod landed {
             .lock()
             .unwrap()
             .push_back(Ok(RunsPage::NotModified));
-        let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap();
+        let w = crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         assert!(w.failed.is_empty(), "{:?}", w.failed);
         let f = feed(&cache).await;
         let rows: Vec<(String, PrLink, Ci)> =
@@ -17357,9 +17840,15 @@ mod landed {
             tag("v0.9.0", 'q', 40 * 24 * 60 * MIN),
         ]));
         state.bases.lock().unwrap().push_back(Ok(o('c')));
-        let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap();
+        let w = crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         assert!(w.failed.is_empty(), "{:?}", w.failed);
         assert_eq!(
             release_of(&feed(&cache).await),
@@ -17387,9 +17876,15 @@ mod landed {
             tag("v1.0.0", 'c', 45 * MIN),
             tag("v0.9.1", 'a', 70 * MIN),
         ]));
-        let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap();
+        let w = crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         assert!(w.failed.is_empty(), "{:?}", w.failed);
         assert_eq!(
             release_of(&feed(&cache).await),
@@ -17419,9 +17914,15 @@ mod landed {
             tag("v1.0.0", 'c', 75 * MIN),
             tag("v0.9.1", 'a', 100 * MIN),
         ]));
-        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap();
+        crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         assert_eq!(state.history_calls.lock().unwrap().len(), reads);
         let f = feed(&cache).await;
         assert_eq!(f.releases_failing, 0);
@@ -17462,9 +17963,15 @@ mod landed {
             Ok(Some(vec![o('r'), o('c'), o('q'), o('b'), o('a')])),
             Ok(Some(vec![o('q'), o('p'), o('b'), o('a')])),
         ]);
-        let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap();
+        let w = crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         assert!(w.failed.is_empty(), "{:?}", w.failed);
         assert_eq!(
             release_of(&feed(&cache).await),
@@ -17612,9 +18119,15 @@ mod landed {
             .lock()
             .unwrap()
             .extend((0..n).map(|_| Ok(o('b'))));
-        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap();
+        crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         assert_eq!(state.base_calls.lock().unwrap().len(), n);
         // b: v1.0 (the oldest) is not placed, so the first release that
         // holds it is not known.
@@ -17631,9 +18144,15 @@ mod landed {
         );
         state.tags.lock().unwrap().push_back(releases(list(85)));
         state.bases.lock().unwrap().push_back(Ok(o('b')));
-        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap();
+        crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         assert_eq!(state.base_calls.lock().unwrap().len(), n + 1);
         assert_eq!(
             *state.base_calls.lock().unwrap().last().unwrap(),
@@ -17658,9 +18177,15 @@ mod landed {
             .lock()
             .unwrap()
             .push_back(releases(vec![tag("v1.0.0", 'a', 180 * MIN)]));
-        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap();
+        crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         let f = feed(&cache).await;
         assert_eq!(
             release_of(&f),
@@ -17710,9 +18235,15 @@ mod landed {
             host: "github.com".into(),
             message: "HTTP 502".into(),
         }));
-        let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap();
+        let w = crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         assert!(w.failed.is_empty(), "{:?}", w.failed);
         let f = feed(&cache).await;
         assert_eq!(
@@ -17740,9 +18271,15 @@ mod landed {
             .lock()
             .unwrap()
             .push_back(releases(vec![tag("v1.1.0", 'c', 10 * MIN)]));
-        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap();
+        crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         assert_eq!(
             release_of(&feed(&cache).await)[0],
             (o('c'), released("v1.1.0"))
@@ -17784,9 +18321,15 @@ mod landed {
             .unwrap()
             .push_back(releases(vec![tag("v1.1.0", 'c', 15 * MIN)]));
         state.bases.lock().unwrap().push_back(Ok(o('b')));
-        let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap();
+        let w = crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         assert!(w.failed.is_empty(), "{:?}", w.failed);
         assert_eq!(*state.base_calls.lock().unwrap(), [(o('x'), o('c'))]);
         assert_eq!(
@@ -17822,9 +18365,15 @@ mod landed {
             .lock()
             .unwrap()
             .push_back(releases(vec![tag("v1.0.0", 'c', 10 * MIN)]));
-        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap();
+        crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         // #42 is c's PR in the landed history; the host names b as #43's
         // merge commit, though the landed history found no PR for b.
         merged(&cache, 42, Some('c')).await;
@@ -17863,9 +18412,15 @@ mod landed {
             .lock()
             .unwrap()
             .push_back(Ok(vec![(o('b'), PrLink::Pr(42))]));
-        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap();
+        crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         merged(&cache, 42, Some('c')).await;
         let l = cache.get_pr(pr_id(42)).await.unwrap().unwrap().landing;
         let oids: Vec<String> = l
@@ -17935,9 +18490,15 @@ mod landed {
                 etag: None,
             }),
         ]);
-        let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
-            .await
-            .unwrap();
+        let w = crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
         assert!(w.failed.is_empty(), "{:?}", w.failed);
         let f = feed(&cache).await;
         let d = f.rows.iter().find(|r| r.oid == o('d')).expect("d landed");
@@ -21018,7 +21579,16 @@ mod sync_all {
     }
 
     async fn run(fake: &Fake, cache: &Cache) -> crate::agent::SyncReport {
-        sync_all(fake, cache, &sections(), &[], &SyncArgs::default(), clock).await
+        sync_all(
+            fake,
+            cache,
+            &sections(),
+            &[],
+            &crate::follows::Choices::new(),
+            &SyncArgs::default(),
+            clock,
+        )
+        .await
     }
 
     fn searches(state: &State) -> usize {
@@ -21206,14 +21776,24 @@ mod sync_all {
             full: true,
             repo: None,
         };
-        crate::agent::sync_all_with(&fake, &cache, &sections(), &[], &args, clock, |step| {
-            let step = match step {
-                SyncStep::Section { at, of, title } => format!("section {at}/{of} {title}"),
-                SyncStep::World => "world".to_owned(),
-                SyncStep::Resync { repo } => format!("resync {repo:?}"),
-            };
-            said.lock().unwrap().push((step, searches(&state)));
-        })
+        let none = Default::default();
+        crate::agent::sync_all_with(
+            &fake,
+            &cache,
+            &sections(),
+            &[],
+            &none,
+            &args,
+            clock,
+            |step| {
+                let step = match step {
+                    SyncStep::Section { at, of, title } => format!("section {at}/{of} {title}"),
+                    SyncStep::World => "world".to_owned(),
+                    SyncStep::Resync { repo } => format!("resync {repo:?}"),
+                };
+                said.lock().unwrap().push((step, searches(&state)));
+            },
+        )
         .await;
         assert_eq!(
             said.into_inner().unwrap(),

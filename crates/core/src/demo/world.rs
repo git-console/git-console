@@ -1764,6 +1764,7 @@ pub fn followed(now: Time, choices: &crate::follows::Choices) -> crate::followed
                 what: What::Pr(id, Some(Box::new(view.summary.clone()))),
                 repo: full(p.repo),
                 follow,
+                past_end: false,
                 standing: view.standing,
             })
         })

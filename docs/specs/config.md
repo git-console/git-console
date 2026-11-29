@@ -460,7 +460,8 @@ word names a repo or an org (`author:me` filters PRs, not repos).
 The change flow (NEX-48). ngt reads the activity (pushes, force pushes,
 merges, branch creation and deletion) of the repos in "my world": every
 repo with a PR in one of my sections or in the three built-in `:next`
-searches, plus these:
+searches, and the repos of what you follow, until it ends (NEX-438,
+`docs/specs/follow.md`, section 2), plus these:
 
 ```toml
 [changes]

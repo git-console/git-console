@@ -5361,7 +5361,21 @@ impl<P: Provider + Send + Sync> Session<P> {
         let (extra, clock) = (self.world_repos.clone(), self.clock);
         let progress = self.events_progress.clone();
         let screen = self.feed_screen.clone();
+        // What is followed keeps its repos in my world (NEX-438), read
+        // after the follow file's saves. One that cannot be read keeps
+        // none of them: the world does not wait for it.
+        let follows = (self.follow_file()).map(|p| {
+            self.follows.read(move || {
+                (crate::follows::load(&p))
+                    .map_err(|e| tracing::warn!("{}", e.log_text()))
+                    .ok()
+            })
+        });
         Some(Box::pin(async move {
+            let follows = match follows {
+                Some(read) => read.await.unwrap_or_default(),
+                None => Default::default(),
+            };
             let told = || progress.notify_one();
             let focus = || {
                 screen
@@ -5370,9 +5384,10 @@ impl<P: Provider + Send + Sync> Session<P> {
                     .as_ref()
                     .and_then(|s| s.repo.clone())
             };
-            let result =
-                crate::events::sync_world_with(&*provider, &cache, &extra, clock, &told, &focus)
-                    .await;
+            let result = crate::events::sync_world_with(
+                &*provider, &cache, &extra, &follows, clock, &told, &focus,
+            )
+            .await;
             Done::Events(cache.path().to_owned(), result)
         }))
     }

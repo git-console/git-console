@@ -2759,16 +2759,28 @@ impl SyncReport {
 /// A rate limit or a refused token stops the run: every next request
 /// fails too, and GitHub asks clients to wait (NEX-128). The same holds
 /// for a rate limit another process stored. What was not tried reports
-/// that failure, so the exit status says it.
+/// that failure, so the exit status says it. `follows`: the follow
+/// file's choices, whose repos stay in my world (NEX-438).
 pub async fn sync_all<P: crate::provider::Provider>(
     provider: &P,
     cache: &crate::cache::Cache,
     sections: &[crate::session::Section],
     repos: &[String],
+    follows: &crate::follows::Choices,
     args: &crate::grammar::SyncArgs,
     clock: crate::session::Clock,
 ) -> SyncReport {
-    sync_all_with(provider, cache, sections, repos, args, clock, |_| {}).await
+    sync_all_with(
+        provider,
+        cache,
+        sections,
+        repos,
+        follows,
+        args,
+        clock,
+        |_| {},
+    )
+    .await
 }
 
 /// A step of `ngt sync`, said before it reads (NEX-224).
@@ -2786,12 +2798,15 @@ pub enum SyncStep<'a> {
     Resync { repo: Option<&'a str> },
 }
 
-/// [`sync_all`], with `progress` called before each step.
+/// [`sync_all`], with `progress` called before each step. `follows`: the
+/// follow file's choices, whose repos stay in my world (NEX-438).
+#[allow(clippy::too_many_arguments)]
 pub async fn sync_all_with<P: crate::provider::Provider>(
     provider: &P,
     cache: &crate::cache::Cache,
     sections: &[crate::session::Section],
     repos: &[String],
+    follows: &crate::follows::Choices,
     args: &crate::grammar::SyncArgs,
     clock: crate::session::Clock,
     progress: impl Fn(SyncStep<'_>),
@@ -2841,7 +2856,8 @@ pub async fn sync_all_with<P: crate::provider::Provider>(
         Some(f) => Err(not_tried(f)),
         None => {
             progress(SyncStep::World);
-            crate::events::sync_world(provider, cache, repos, clock)
+            let (told, focus) = (|| {}, || None);
+            crate::events::sync_world_with(provider, cache, repos, follows, clock, &told, &focus)
                 .await
                 .map_err(|e| Failed::from(&e))
         }

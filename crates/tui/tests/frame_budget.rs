@@ -4855,6 +4855,7 @@ fn a_keystroke_in_a_full_following_tab_repaints_within_budget() {
                 what,
                 repo,
                 follow: Follow::Chosen,
+                past_end: false,
                 standing: Some(Standing {
                     stage: Stage::Queue,
                     track,

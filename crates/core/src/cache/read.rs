@@ -3006,17 +3006,17 @@ pub(super) fn followed(
         }
         let row = match key {
             Key::Pr(id) => {
-                let (pr, standing) = match followed_pr(&tx, host, &id, now_ms, !muted)? {
+                let (pr, standing, past_end) = match followed_pr(&tx, host, &id, now_ms, !muted)? {
                     Some(f) => {
-                        // Mine, 30 days after its end: no longer followed.
-                        let gone =
-                            follow != Follow::Chosen && f.ended_ms.is_some_and(|at| at < window);
-                        if gone {
+                        // 30 days after its end its path ended; mine is
+                        // then no longer followed, a chosen one stays.
+                        let past_end = f.ended_ms.is_some_and(|at| at < window);
+                        if past_end && follow != Follow::Chosen {
                             continue;
                         }
-                        (Some(Box::new(f.pr)), f.standing)
+                        (Some(Box::new(f.pr)), f.standing, past_end)
                     }
-                    None => (None, None),
+                    None => (None, None, false),
                 };
                 let repo = match &pr {
                     Some(pr) => pr.pr_ref.full_name.clone(),
@@ -3026,6 +3026,7 @@ pub(super) fn followed(
                     what: What::Pr(id, pr),
                     repo,
                     follow,
+                    past_end,
                     standing,
                 }
             }
@@ -3039,16 +3040,19 @@ pub(super) fn followed(
                         _ => None,
                     }
                 });
-                let standing = match fix {
+                let (standing, past_end) = match fix {
                     Some(fix) if !muted => {
                         let pr = PrId {
                             host: host.clone(),
                             repo_db_id: fix.repo.db_id,
                             number: fix.number,
                         };
-                        followed_pr(&tx, host, &pr, now_ms, true)?.and_then(|f| f.standing)
+                        match followed_pr(&tx, host, &pr, now_ms, true)? {
+                            Some(f) => (f.standing, f.ended_ms.is_some_and(|at| at < window)),
+                            None => (None, false),
+                        }
                     }
-                    _ => None,
+                    _ => (None, false),
                 };
                 let repo = match &issue {
                     Some(i) => i.record.repo.full_name.clone(),
@@ -3058,6 +3062,7 @@ pub(super) fn followed(
                     what: What::Issue(id, issue.map(Box::new)),
                     repo,
                     follow,
+                    past_end,
                     standing,
                 }
             }
@@ -3201,6 +3206,40 @@ fn followed_pr(
         standing,
         ended_ms,
     }))
+}
+
+/// The stored repos of what is followed and has not ended (NEX-438): of
+/// each row not muted, its own repo and an issue's fix's. A repo that is
+/// not stored is left out: a world sync reads a repo by its stored name,
+/// and the world holds stored repos only.
+pub(super) fn followed_repos(
+    conn: &Connection,
+    host: &Host,
+    login: &str,
+    choices: &crate::follows::Choices,
+    now_ms: i64,
+) -> Result<Vec<u64>> {
+    let view = followed(conn, host, login, choices, now_ms)?;
+    let mut repos: Vec<u64> = (view.rows.iter())
+        .filter(|r| r.follow != crate::standing::Follow::Muted && !r.ended())
+        .flat_map(|r| {
+            let own = match &r.what {
+                crate::followed::What::Pr(id, _) => id.repo_db_id,
+                crate::followed::What::Issue(id, _) => id.repo_db_id,
+            };
+            [Some(own), r.fix_pr().map(|f| f.repo.db_id)]
+        })
+        .flatten()
+        .collect();
+    repos.sort_unstable();
+    repos.dedup();
+    let mut stored = Vec::with_capacity(repos.len());
+    for id in repos {
+        if repo_name(conn, id)?.is_some() {
+            stored.push(id);
+        }
+    }
+    Ok(stored)
 }
 
 /// A repo's `owner/name` as stored; `None`: not stored.

@@ -8,8 +8,9 @@ section 4 (`components/follow.rs`); the Following tab and the PR view's Path
 block; auto-merge (#758): `queue` and `blocked`, from the detail;
 section 2's set (`follows`, `Cache::followed`): the session sends
 `Update::Followed` when it connects, after each section and `:next`
-sync, and after `*` (`Command::Follow`, saved in the follow file first).
-The repos kept in my world and the pass with its log come later.
+sync, and after `*` (`Command::Follow`, saved in the follow file first);
+a followed repo stays in my world (the world sync, also `ngt sync`). The
+pass with its log comes later.
 
 ## 1. Standing
 
@@ -163,7 +164,12 @@ without a standing and count toward neither the limit nor `held_out`. Keys are `
 its fix at each read. End: section 1's end stages, or 30 days after the
 merge; a row leaves Following when the user has seen its end. At most
 500 followed; the oldest ended leave first, and the header says when the
-limit holds new ones out. A followed repo stays in my world.
+limit holds new ones out. A followed repo stays in my world: the world
+sync takes the stored repos of what is followed and has not ended, not
+muted (an issue's own repo and its fix's), as it takes the sections'
+repos, so each keeps its 14 days (`events::STAY`) from its last day
+followed. A repo that is not stored is left out: the sync reads a repo by
+its stored name.
 
 `Update::Followed(FollowedView)` (`core::followed`) is one whole read of
 it. What a field says when it is not known:
@@ -178,7 +184,10 @@ it. What a field says when it is not known:
 
 An issue's fix is `issues::fix_of` of its stored closing PRs, with its
 `sure` and `others`. `FollowedRow::ended` is the one rule of an end. For a
-PR: its stage. An issue follows its fix to a release. A fix that was closed
+PR: its stage, or 30 days after its merge or close, which the read sets as
+`past_end` (an issue: its fix's), for a chosen row too: it stays in the
+view, ended, and its repo leaves my world. An issue follows its fix to a
+release. A fix that was closed
 without a merge, or merged into another branch, fixes nothing: the issue is
 then on the way and says so (`fix #7 · closed without a merge`), until it is
 closed itself. With no standing it ended when it is closed and no PR can

@@ -631,8 +631,9 @@ impl WorldSync {
     }
 }
 
-/// Read new events for every repo of my world: the repos of my sections
-/// and `extra` (`owner/name` from the config, looked up once). Then read
+/// Read new events for every repo of my world: the repos of my sections,
+/// `extra` (`owner/name` from the config, looked up once), and the repos
+/// of what `follows` follows, until it ends (NEX-438). Then read
 /// older events of the repos whose history does not reach `HISTORY` yet
 /// (NEX-162). A failure of one repo is recorded and the others go on; a
 /// rate limit or a refused token stops the run, since every next request
@@ -641,9 +642,10 @@ pub async fn sync_world<P: crate::provider::Provider>(
     provider: &P,
     cache: &crate::cache::Cache,
     extra: &[String],
+    follows: &crate::follows::Choices,
     clock: crate::session::Clock,
 ) -> crate::Result<WorldSync> {
-    sync_world_with(provider, cache, extra, clock, &|| {}, &|| None).await
+    sync_world_with(provider, cache, extra, follows, clock, &|| {}, &|| None).await
 }
 
 /// `sync_world`, and `progress` is called after each repo that stored
@@ -652,11 +654,13 @@ pub async fn sync_world<P: crate::provider::Provider>(
 /// before any request; a rate limit it meets is stored for every process
 /// and every section (NEX-183). `focus` names the repo (`owner/name`)
 /// the feed on screen asks for, if any: its reads go first (NEX-337). It
-/// is asked again before each step.
+/// is asked again before each step. `follows`: the follow file's choices;
+/// the repos of what is followed stay in my world until it ends (NEX-438).
 pub async fn sync_world_with<P: crate::provider::Provider>(
     provider: &P,
     cache: &crate::cache::Cache,
     extra: &[String],
+    follows: &crate::follows::Choices,
     clock: crate::session::Clock,
     progress: &(dyn Fn() + Sync),
     focus: &(dyn Fn() -> Option<String> + Sync),
@@ -664,7 +668,7 @@ pub async fn sync_world_with<P: crate::provider::Provider>(
     if let Some(e) = rate_limit_held(cache, clock).await? {
         return Err(e);
     }
-    let result = world(provider, cache, extra, clock, progress, focus).await;
+    let result = world(provider, cache, extra, follows, clock, progress, focus).await;
     if let Err(e) = &result {
         hold_rate_limit(cache, e, clock).await;
     }
@@ -727,6 +731,7 @@ async fn world<P: crate::provider::Provider>(
     provider: &P,
     cache: &crate::cache::Cache,
     extra: &[String],
+    follows: &crate::follows::Choices,
     clock: crate::session::Clock,
     progress: &(dyn Fn() + Sync),
     focus: &(dyn Fn() -> Option<String> + Sync),
@@ -734,8 +739,17 @@ async fn world<P: crate::provider::Provider>(
     let now = clock();
     let mut repos = cache.world_repos(now - STAY.as_millis() as i64).await?;
     // Only these renew the stay; a repo in the world only by its stay
-    // leaves when the stay ends (NEX-106).
+    // leaves when the stay ends (NEX-106). A followed change's repo is
+    // one of them until the change ends (NEX-438).
     let mut current = cache.section_repos().await?;
+    for id in cache.followed_repos(follows.clone(), now).await? {
+        if !repos.contains(&id) {
+            repos.push(id);
+        }
+        if !current.contains(&id) {
+            current.push(id);
+        }
+    }
     let mut unknown_config = Vec::new();
     // What the lookups learned, stored for later runs (NEX-312): a name
     // found, or one GitHub did not find and when ngt looked.

@@ -130,6 +130,12 @@ tool copies the matching section into the GitHub release notes.
   or issue under the cursor, or mutes one of yours. The choices are kept
   per account in the state directory (`follows/`), so a cache rebuild
   keeps them.
+- What you follow keeps its repo in my world until it ends (NEX-438):
+  the repo of a PR or issue you follow, and of an issue's fix, is read by
+  every sync (`ngt sync`, the TUI's, and `--sync` of `activity`,
+  `landed` and the CI board) as your sections' repos are, until it ends:
+  released (or landed, in a repo without releases), closed, or 30 days
+  after its merge. A muted PR keeps none.
 - `ngt pr status` says whether auto-merge is on (#758, `auto_merge`), and
   a standing with auto-merge on is at `queue`; when GitHub holds it for a
   reason someone must act on, it is off its path: "waits: <blocker>".

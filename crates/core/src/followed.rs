@@ -35,6 +35,11 @@ pub struct FollowedRow {
     /// `owner/name` of its repo, as last read. Host text.
     pub repo: String,
     pub follow: Follow,
+    /// 30 days have passed since its merge or close (an issue: its fix's,
+    /// `cache::read::FOLLOWED_AFTER_END_MS`): its path ended, whatever its
+    /// stage (`docs/specs/follow.md`, section 2). A chosen row stays in
+    /// the view; mine leaves it.
+    pub past_end: bool,
     /// Where it stands; for an issue, where its fix stands. `None`: not
     /// known. An issue without a known fix has none.
     pub standing: Option<Standing>,
@@ -113,20 +118,21 @@ impl FollowedRow {
         }
     }
 
-    /// Its path ended. A change where its standing is an end. An issue
-    /// follows its fix to a release; with none that can still land, its
-    /// own close ends it.
+    /// Its path ended. A change where its standing is an end, or 30 days
+    /// after its merge or close ([`Self::past_end`]). An issue follows its
+    /// fix to a release; with none that can still land, its own close
+    /// ends it.
     pub fn ended(&self) -> bool {
         use crate::standing::Stage;
         use issues::Standing as Is;
         let standing = self.standing.as_ref().map(|s| s.stage);
         let What::Issue(_, issue) = &self.what else {
-            return standing.is_some_and(Stage::ended);
+            return self.past_end || standing.is_some_and(Stage::ended);
         };
         // A fix that did not land where the issue needs it fixes nothing.
         let lost = matches!(standing, Some(Stage::Closed | Stage::MergedElsewhere));
         if let (Some(stage), false) = (standing, lost) {
-            return stage.ended();
+            return self.past_end || stage.ended();
         }
         let Some(i) = issue else {
             return false;

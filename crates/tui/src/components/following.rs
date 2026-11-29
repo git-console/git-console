@@ -954,6 +954,7 @@ mod tests {
             what: What::Pr(id(number), Some(Box::new(pr))),
             repo,
             follow: Follow::Auto,
+            past_end: false,
             standing,
         }
     }
@@ -1054,6 +1055,7 @@ mod tests {
             what: What::Issue(id, Some(Box::new(stored))),
             repo: "org/api-gateway".into(),
             follow: Follow::Chosen,
+            past_end: false,
             standing,
         }
     }

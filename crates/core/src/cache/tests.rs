@@ -14709,8 +14709,9 @@ async fn agent_cache(dir: &Dir, prs: u64, mine: u64, body_kb: usize) -> Cache {
 
 /// Wall clock (review of #840, 2): Following's read after each sync, in a
 /// cache of 1,000 PRs with 30 KB bodies, 500 of them mine with a stored
-/// detail (10 checks, 5 threads of 3 comments). Prints its median and p95.
-/// Run it alone, before and after a change:
+/// detail (10 checks, 5 threads of 3 comments). Prints its median and p95,
+/// and those of `followed_repos` (the world sync's read). Run it alone,
+/// before and after a change:
 /// `cargo test --release -p ngt-core --lib -- --ignored --exact cache::tests::following_reads_500_of_mine --nocapture`
 #[tokio::test]
 #[ignore = "wall clock: run by hand"]
@@ -14737,6 +14738,20 @@ async fn following_reads_500_of_mine() {
     t.sort();
     eprintln!(
         "  following, 500 of mine  median {:>8.2?}  p95 {:>8.2?}",
+        t[20], t[37]
+    );
+    // The world sync's read of their repos (review of #860, 5).
+    let repos = cache.followed_repos(Default::default(), now).await.unwrap();
+    assert!(!repos.is_empty());
+    let mut t = Vec::new();
+    for _ in 0..40 {
+        let start = Instant::now();
+        let _ = cache.followed_repos(Default::default(), now).await.unwrap();
+        t.push(start.elapsed());
+    }
+    t.sort();
+    eprintln!(
+        "  followed repos, 500     median {:>8.2?}  p95 {:>8.2?}",
         t[20], t[37]
     );
 }
@@ -32563,6 +32578,7 @@ fn following_holds_out_the_oldest_ended_first() {
         ),
         repo: "org/repo1".into(),
         follow: Follow::Auto,
+        past_end: false,
         standing: Some(Standing {
             stage,
             track: Track::On,
@@ -32592,6 +32608,7 @@ fn following_holds_out_the_oldest_ended_first() {
     for n in [3000, 3001] {
         rows.push(FollowedRow {
             follow: Follow::Muted,
+            past_end: false,
             ..row(n, Stage::Released, 1)
         });
     }
@@ -32930,6 +32947,124 @@ mod path_reviewers {
         assert_eq!(found, 40);
         assert!(times[10].as_millis() < 100, "{times:?}");
     }
+}
+
+/// NEX-438, 5c: the repos of what is followed and has not ended: mine
+/// open, a chosen open PR; not a muted one, not one that ended (closed
+/// without a merge), not a repo that is not stored.
+#[tokio::test]
+async fn followed_repos_are_those_not_ended() {
+    use crate::follows::{Choice, Choices, How};
+    const DAY: i64 = 24 * 60 * 60 * 1000;
+    let now = 100 * DAY;
+    let dir = Dir::new("followed-repos");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let by = |mut p: PrRecord, who: &str, state: PrState| {
+        p.author_login = Some(who.into());
+        p.state = state;
+        p
+    };
+    let prs = vec![
+        by(pr(1, 1, "mine, open", now - DAY), "user1", PrState::Open),
+        by(
+            pr(2, 2, "theirs, open", now - DAY),
+            "octocat",
+            PrState::Open,
+        ),
+        by(pr(3, 3, "mine, muted", now - DAY), "user1", PrState::Open),
+        by(
+            pr(4, 4, "theirs, closed", now - DAY),
+            "octocat",
+            PrState::Closed,
+        ),
+    ];
+    cache
+        .record_section_fetch(fetch("s", now - DAY, true, prs))
+        .await
+        .unwrap();
+    let id = |repo, n| PrId {
+        host: Host::github_com(),
+        repo_db_id: repo,
+        number: n,
+    };
+    let choose = |how| Choice { how, at_ms: 1 };
+    let mut choices = Choices::new();
+    choices.insert(id(2, 2).to_string(), choose(How::Follow));
+    choices.insert(id(3, 3).to_string(), choose(How::Mute));
+    choices.insert(id(4, 4).to_string(), choose(How::Follow));
+    // Repo 5 is not stored: no world sync can read it.
+    choices.insert(id(5, 9).to_string(), choose(How::Follow));
+    let repos = cache.followed_repos(choices, now).await.unwrap();
+    assert_eq!(repos, [1, 2]);
+}
+
+/// Review of #860, 2: a chosen PR ends 30 days after its merge, whatever
+/// its stage (`follow.md`, section 2), as mine does. Merged 31 days ago
+/// and at a stage before its end (its landing is not read: `main_ci`):
+/// its row stays, ended, and its repo leaves my world. Merged 29 days
+/// ago, it is on its way and its repo stays.
+#[tokio::test]
+async fn a_chosen_pr_ends_30_days_after_its_merge() {
+    use crate::follows::{Choice, Choices, How};
+    use crate::standing::Stage;
+    const DAY: i64 = 24 * 60 * 60 * 1000;
+    let now = 100 * DAY;
+    let dir = Dir::new("followed-repos-end");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let theirs = |repo, n| {
+        let mut p = pr(repo, n, "theirs, merged", now - DAY);
+        p.author_login = Some("octocat".into());
+        p.state = PrState::Merged;
+        p
+    };
+    cache
+        .record_section_fetch(fetch(
+            "s",
+            now - DAY,
+            true,
+            vec![theirs(2, 2), theirs(3, 3)],
+        ))
+        .await
+        .unwrap();
+    for (repo, n, days) in [(2, 2, 31), (3, 3, 29)] {
+        let mut d = detail(vec![], vec![]);
+        d.pr = theirs(repo, n);
+        d.life = Some(crate::life::Life {
+            merged_at_ms: Some(now - days * DAY),
+            closed_at_ms: Some(now - days * DAY),
+            reviews: vec![],
+            reviews_total: 0,
+            journey: None,
+        });
+        cache.record_pr_detail(now - DAY, d).await.unwrap();
+    }
+    let id = |repo, n| PrId {
+        host: Host::github_com(),
+        repo_db_id: repo,
+        number: n,
+    };
+    let mut choices = Choices::new();
+    for (repo, n) in [(2, 2), (3, 3)] {
+        let choice = Choice {
+            how: How::Follow,
+            at_ms: 1,
+        };
+        choices.insert(id(repo, n).to_string(), choice);
+    }
+    let view = cache.followed(choices.clone(), now).await.unwrap();
+    let rows: Vec<_> = (view.rows.iter())
+        .map(|r| (r.number(), r.standing.as_ref().map(|s| s.stage), r.ended()))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (2, Some(Stage::MainCi), true),
+            (3, Some(Stage::MainCi), false)
+        ]
+    );
+    assert!(!Stage::MainCi.ended(), "a stage before the end");
+    let repos = cache.followed_repos(choices, now).await.unwrap();
+    assert_eq!(repos, [3]);
 }
 
 /// A push run of the default branch of repo 1 for "passed when run

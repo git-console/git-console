@@ -3516,6 +3516,7 @@ mod tests {
                 what: What::Pr(p.id.clone(), Some(Box::new(p))),
                 repo: "org/api".into(),
                 follow: Follow::Auto,
+                past_end: false,
                 standing: at.map(|(stage, track)| Standing {
                     stage,
                     track,

@@ -171,6 +171,19 @@ pub async fn source(
         // config that does not load never comes this far.
         c.cache
             .keep_issue_tabs(ngt_core::issues::Tab::kept(&issue_tabs));
+        // What is followed keeps its repos in my world (NEX-438), for every
+        // world sync below. A follow file that cannot be read keeps none
+        // of them: the sync does not wait for it.
+        let follows = {
+            let file = ngt_core::follows::file(&state_dir, c.cache.account());
+            tokio::task::spawn_blocking(move || ngt_core::follows::load(&file))
+                .await
+                .map_err(|e| Error::stopped("reading the follow file", &e))?
+                .unwrap_or_else(|e| {
+                    tracing::warn!("{}", e.log_text());
+                    Default::default()
+                })
+        };
         match &fetch {
             ngt_cli::Fetch::All(args) => {
                 // NEX-224: a person on a terminal sees each step; a
@@ -188,6 +201,7 @@ pub async fn source(
                         &c.cache,
                         &sections,
                         &repos,
+                        &follows,
                         args,
                         ngt_core::time::now_ms,
                         say,
@@ -312,6 +326,7 @@ pub async fn source(
                     &c.provider,
                     &c.cache,
                     &repos,
+                    &follows,
                     ngt_core::time::now_ms,
                 )
                 .await?;
@@ -413,6 +428,7 @@ pub async fn source(
                     &c.provider,
                     &c.cache,
                     &repos,
+                    &follows,
                     ngt_core::time::now_ms,
                 )
                 .await?;
