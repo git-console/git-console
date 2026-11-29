@@ -265,8 +265,14 @@ pub fn banner(text: &str, t: &Theme) -> Line<'static> {
 /// A pane's facts are not in this account's cache: what helps, in the
 /// keys' tone (the preview, the issues view's pane).
 pub fn pane_missing(hint: Hint, cols: usize, t: &Theme) -> Vec<Line<'static>> {
+    missing("Not in this account's cache", hint, cols, t)
+}
+
+/// `pane_missing` with the view's own words: the PR view and the issue
+/// view say what is not there, and what helps.
+pub fn missing(words: &str, hint: Hint, cols: usize, t: &Theme) -> Vec<Line<'static>> {
     let line = Line::from(vec![
-        Span::styled("Not in this account's cache", t.warn),
+        Span::styled(clean(words), t.warn),
         Span::styled(SEP, t.warn),
         Span::styled(hint.0, t.key),
         Span::styled(format!(" {}", hint.1), t.warn),

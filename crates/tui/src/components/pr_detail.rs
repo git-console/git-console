@@ -1715,9 +1715,11 @@ impl PrDetailView {
         let mut head = Vec::new();
         let empty = self.doc.as_ref().is_some_and(|d| d.lines.is_empty());
         match &self.body {
-            None if self.missing => head.push(Line::styled(
-                " This PR is not in this account's cache. Go back and press r to sync.",
-                t.alert,
+            None if self.missing => head.extend(super::form::missing(
+                "Not in this account's cache",
+                ("esc", "goes back, where r syncs"),
+                cols,
+                t,
             )),
             None => head.push(Line::styled(
                 super::form::waiting_part(&self.wait, "the description", ctx),
@@ -2653,10 +2655,7 @@ impl PrDetailView {
         let mut out = Vec::new();
         // The header says it failed; here is why.
         if let Some(e) = &self.detail_error {
-            out.push(Line::styled(
-                format!(" {} detail sync failed: {}", t.icons.bad, clean(e)),
-                t.alert,
-            ));
+            out.push(super::form::failed(&format!("detail sync failed: {e}"), t));
         }
         // The Path block says it (NEX-438).
         let landed: Vec<Line<'static>> = (self.landing.as_ref())

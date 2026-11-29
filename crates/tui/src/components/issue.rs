@@ -627,20 +627,17 @@ impl IssueView {
         let t = ctx.theme;
         let c = Columns::of(width);
         let Some(issue) = self.issue() else {
-            let said = if self.missing {
-                let words = " This issue is not in this account's cache, and GitHub did not give \
-                             it. Press r to read it again.";
-                Line::styled(words, t.muted)
+            let mut over = if self.missing {
+                let words = "Not in this account's cache, and GitHub did not give it";
+                super::form::missing(words, ("r", "reads it again"), width, t)
             } else {
-                super::form::waiting(&self.wait, "the issue", ctx)
+                let said = super::form::waiting(&self.wait, "the issue", ctx);
+                super::text::wrap_indented(&said, width)
             };
-            let mut over = super::text::wrap_indented(&said, width);
             if let Some(f) = self.failed.as_ref().filter(|_| !self.reading) {
+                let why = format!("{} · {f}", super::status::SYNC_FAILED);
                 over.extend(super::text::wrap_indented(
-                    &Line::styled(
-                        format!(" {} · {}", super::status::SYNC_FAILED, clean(f)),
-                        t.alert,
-                    ),
+                    &super::form::failed(&why, t),
                     width,
                 ));
             }

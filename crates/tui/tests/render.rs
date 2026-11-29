@@ -1508,7 +1508,12 @@ fn a_missing_pr_says_so() {
     h.app.update(&Update::PrMissing(id));
     let screen = h.screen(80, 24);
     assert!(!screen.contains("Loading"), "{screen}");
-    assert!(screen.contains("not in this account's cache"), "{screen}");
+    // NEX-441: as the panes say it, with the key that helps.
+    let words = screen.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        words.contains("Not in this account's cache · esc goes back, where r syncs"),
+        "{screen}"
+    );
 }
 
 /// A complete section larger than the list limit never shows the rows it
@@ -52312,7 +52317,7 @@ with 50 workers.\n2. Wait for the token to expire.\n3. Count the 401s.\n\n</deta
         let waiting = h.waited(80, 24);
         assert!(waiting.contains("Reading the issue"), "{waiting}");
         assert!(
-            !waiting.contains("not in this account's cache"),
+            !waiting.contains("Not in this account's cache"),
             "{waiting}"
         );
         h.app.update(&Update::IssueRead {
@@ -52321,8 +52326,19 @@ with 50 workers.\n2. Wait for the token to expire.\n3. Count the 401s.\n\n</deta
             failed: Some("issue not found".into()),
         });
         let screen = h.screen(80, 24);
-        assert!(screen.contains("not in this account's cache"), "{screen}");
-        assert!(screen.contains("sync failed · issue not found"), "{screen}");
+        // NEX-441: as the panes say it, with the key that helps; the
+        // failure in the form, with its mark.
+        let words = screen.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            words.contains(
+                "Not in this account's cache, and GitHub did not give it · r reads it again"
+            ),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("✗ sync failed · issue not found"),
+            "{screen}"
+        );
     }
 
     /// The Journey never guesses: with 11 comments on GitHub and the
