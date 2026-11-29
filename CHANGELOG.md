@@ -2653,6 +2653,11 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- `*` on my own PR that ended over 30 days ago now follows it, as the
+  Following list counts it no longer mine (#865); before, it saved a mute
+  that changed nothing and the header said it was muted. When ngt cannot
+  read whether the PR is mine, `*` says "cannot tell whether it is yours"
+  and saves nothing, where it took the PR for another's and followed it.
 - In `:next`, `-is:bot` no longer keeps an issue whose author's kind
   GitHub did not give (#671): such an issue is on neither side of
   `is:bot`, as in every other view.

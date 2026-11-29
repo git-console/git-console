@@ -3044,6 +3044,13 @@ pub(super) fn followed_in(
     let window = now_ms - FOLLOWED_AFTER_END_MS;
     let limit = crate::followed::LIMIT;
     let mine = my_prs(tx, host, login, window, 2 * limit)?;
+    // A follow of a PR in `mine` (#865): it holds once the PR is no longer
+    // followed by itself.
+    let chose_follow = |key: &Key| {
+        choices.iter().any(|(text, c)| {
+            c.how == crate::follows::How::Follow && Key::parse(text).as_ref() == Some(key)
+        })
+    };
     // Another host's key names nothing in this cache.
     let on_host = |k: &Key| match k {
         Key::Pr(id) => id.host == *host,
@@ -3065,7 +3072,7 @@ pub(super) fn followed_in(
     let mut read = 0;
     let mut unread = 0u64;
     let mut rows = Vec::new();
-    for (key, follow, _) in set {
+    for (key, mut follow, _) in set {
         let muted = follow == Follow::Muted;
         if !muted {
             if read == 2 * limit {
@@ -3078,11 +3085,17 @@ pub(super) fn followed_in(
             Key::Pr(id) => {
                 let (pr, standing, past_end) = match followed_pr(tx, host, &id, now_ms, !muted)? {
                     Some(f) => {
-                        // 30 days after its end its path ended; mine is
-                        // then no longer followed, a chosen one stays.
-                        let past_end = f.ended_ms.is_some_and(|at| at < window);
+                        // 30 days after its end its path ended (one rule
+                        // with `*`, #865): mine is then no longer followed
+                        // by itself. A mute of it does nothing, a follow of
+                        // it holds, a chosen one stays.
+                        let past_end = f.past_end(now_ms);
                         if past_end && follow != Follow::Chosen {
-                            continue;
+                            if follow == Follow::Auto && chose_follow(&Key::Pr(id.clone())) {
+                                follow = Follow::Chosen;
+                            } else {
+                                continue;
+                            }
                         }
                         if let Some(found) = f.found {
                             facts.push((Key::Pr(id.clone()), found));
@@ -3125,7 +3138,10 @@ pub(super) fn followed_in(
                             facts.push((Key::Issue(id.clone()), found));
                         }
                         match f {
-                            Some(f) => (f.standing, f.ended_ms.is_some_and(|at| at < window)),
+                            Some(f) => {
+                                let past_end = f.past_end(now_ms);
+                                (f.standing, past_end)
+                            }
                             None => (None, false),
                         }
                     }
@@ -3212,6 +3228,44 @@ struct FollowedPr {
     /// state that ended it (ngt's clock, #661: a state read stores no
     /// host time). `None`: open, or not known.
     ended_ms: Option<i64>,
+    /// Its last change: the host's update, or ngt's read of its state.
+    last_ms: i64,
+}
+
+impl FollowedPr {
+    /// Whether it ended over 30 days before `now_ms`
+    /// (`docs/specs/follow.md`, section 2): then mine is no longer followed
+    /// by itself, and its path ended. An end not known counts from its last
+    /// change, which is never before it: a PR last changed over 30 days ago
+    /// ended before that. The one rule of `followed` and of `*`
+    /// (`mine_to_follow`, #865).
+    fn past_end(&self, now_ms: i64) -> bool {
+        let window = now_ms - FOLLOWED_AFTER_END_MS;
+        self.pr.state != PrState::Open
+            && self
+                .ended_ms
+                .map_or(self.last_ms < window, |at| at < window)
+    }
+}
+
+/// Whether `*` on PR `id` mutes it (#865): mine, and followed by itself
+/// as of `now_ms`, by the rule of `followed`. A PR not stored is not mine.
+pub(super) fn mine_to_follow(
+    conn: &Connection,
+    host: &Host,
+    login: &str,
+    id: &PrId,
+    now_ms: i64,
+) -> Result<bool> {
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| Error::cache("begin read", e))?;
+    let found = followed_pr(&tx, host, id, now_ms, false)?;
+    tx.commit().map_err(|e| Error::cache("end read", e))?;
+    Ok(found.is_some_and(|f| {
+        let author = f.pr.author_login.as_deref();
+        author.is_some_and(|a| a.eq_ignore_ascii_case(login)) && !f.past_end(now_ms)
+    }))
 }
 
 /// A stored PR, without its body, and its standing as of `now_ms` when
@@ -3251,12 +3305,14 @@ fn followed_pr(
         return Ok(None);
     };
     let pr = raw?.into_summary(host)?;
+    let last_ms = pr.updated_at_ms.max(state_read_ms.unwrap_or(0));
     if !standing && pr.state == PrState::Open {
         return Ok(Some(FollowedPr {
             pr,
             standing: None,
             found: None,
             ended_ms: None,
+            last_ms,
         }));
     }
     let (detail, landing) = standing_facts(conn, id, &pr, pk, Words::Standing)?;
@@ -3292,6 +3348,7 @@ fn followed_pr(
         standing,
         found,
         ended_ms,
+        last_ms,
     }))
 }
 

@@ -30228,6 +30228,48 @@ async fn a_follow_is_decided_by_core_and_shown() {
     STATE_DIR.with(|s| *s.borrow_mut() = None);
 }
 
+/// #865, 2: when the cache cannot say whether the PR is mine, `*` says so
+/// and leaves the follow file as it is: a guess of "not mine" would follow
+/// my PR for good.
+#[tokio::test]
+async fn a_follow_that_cannot_tell_mine_saves_nothing() {
+    use crate::follows::Key;
+    fresh_clock();
+    let state_dir = Dir::new("follow-unknown-state");
+    STATE_DIR.with(|s| *s.borrow_mut() = Some(state_dir.0.clone()));
+    let dir = Dir::new("follow-unknown");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let mut mine = pr(1);
+    mine.author_login = Some("me".into());
+    seed(&cache, vec![mine.clone()], 10 * MIN).await;
+    let path = cache.path().to_owned();
+    let state = Arc::new(State::default());
+    *state.fallback.lock().unwrap() = Some(vec![mine]);
+    let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+    let mut run = Run::start(Some((cache, "me@github.com".into())), connect);
+    run.until(|u| matches!(u, Update::Followed(_))).await;
+    // A table the PR's read needs.
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.execute_batch("ALTER TABLE repos RENAME TO repos_gone")
+        .unwrap();
+    run.send(Command::Follow {
+        key: Key::Pr(pr_id(1)),
+    })
+    .await;
+    let answer = run
+        .until(|u| matches!(u, Update::NotSaved { .. } | Update::FollowChanged { .. }))
+        .await;
+    conn.execute_batch("ALTER TABLE repos_gone RENAME TO repos")
+        .unwrap();
+    assert!(
+        matches!(&answer, Update::NotSaved { message } if message.contains("cannot tell whether it is yours")),
+        "{answer:?}"
+    );
+    let file = crate::follows::file(&state_dir.0, &owner().account);
+    assert_eq!(crate::follows::load(&file).unwrap().len(), 0);
+    STATE_DIR.with(|s| *s.borrow_mut() = None);
+}
+
 /// NEX-438 (review of #857): with no state directory, `*` says it cannot
 /// follow, as a snooze says it cannot snooze.
 #[tokio::test(start_paused = true)]

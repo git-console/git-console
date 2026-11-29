@@ -32788,6 +32788,90 @@ async fn following_keeps_my_pr_that_a_state_read_ended() {
     );
 }
 
+/// #865, 1: `*` and the Following read count a PR as mine by one rule:
+/// mine, and open or ended in the last 30 days. My PR that ended 40 days
+/// ago is not mine to `*`, so `*` follows it, and the follow holds, also
+/// when a comment since keeps it in the read's rough cut of mine; a mute
+/// of it does nothing. A PR not stored is not mine.
+#[tokio::test]
+async fn star_and_following_share_one_rule_for_mine() {
+    use crate::follows::{Choice, Choices, How};
+    use crate::standing::Follow;
+    const DAY: i64 = 24 * 60 * 60 * 1000;
+    let now = 100 * DAY;
+    let dir = Dir::new("following-one-rule");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let by = |n: u64, who: &str, state: PrState, updated: i64| {
+        let mut p = pr(1, n, "pr", updated);
+        p.author_login = Some(who.into());
+        p.state = state;
+        p
+    };
+    let prs = vec![
+        by(1, "User1", PrState::Open, now - 50 * DAY),
+        by(2, "user1", PrState::Merged, now - 10 * DAY),
+        // Merged 40 days ago (its detail), a comment yesterday.
+        by(3, "user1", PrState::Merged, now - DAY),
+        // Closed, its end not known, last changed 40 days ago.
+        by(4, "user1", PrState::Closed, now - 40 * DAY),
+        by(5, "octocat", PrState::Open, now - DAY),
+    ];
+    cache
+        .record_section_fetch(fetch("s", now - DAY, true, prs))
+        .await
+        .unwrap();
+    let mut d = detail(vec![], vec![]);
+    d.pr = by(3, "user1", PrState::Merged, now - DAY);
+    d.life = Some(crate::life::Life {
+        merged_at_ms: Some(now - 40 * DAY),
+        closed_at_ms: Some(now - 40 * DAY),
+        reviews: vec![],
+        reviews_total: 0,
+        journey: None,
+    });
+    cache.record_pr_detail(now - DAY, d).await.unwrap();
+    let id = |n| PrId {
+        host: Host::github_com(),
+        repo_db_id: 1,
+        number: n,
+    };
+    let mut mine = Vec::new();
+    for n in 1..=6 {
+        mine.push(cache.mine_to_follow(id(n), now).await.unwrap());
+    }
+    assert_eq!(mine, [true, true, false, false, false, false]);
+    let rows = async |choices: Choices| -> Vec<(u64, Follow)> {
+        let view = cache.followed(choices, now).await.unwrap();
+        view.rows.iter().map(|r| (r.number(), r.follow)).collect()
+    };
+    assert_eq!(
+        rows(Choices::new()).await,
+        [(1, Follow::Auto), (2, Follow::Auto)]
+    );
+    // `*` on #3 and #4 follows them (not mine); they stay followed.
+    let mut chosen = Choices::new();
+    for n in [3, 4] {
+        let how = crate::follows::after_toggle(false, None).unwrap();
+        chosen.insert(id(n).to_string(), Choice { how, at_ms: 1 });
+    }
+    assert_eq!(
+        rows(chosen).await,
+        [
+            (1, Follow::Auto),
+            (2, Follow::Auto),
+            (3, Follow::Chosen),
+            (4, Follow::Chosen)
+        ]
+    );
+    // A mute of either does nothing.
+    let mut muted = Choices::new();
+    for n in [3, 4] {
+        let how = How::Mute;
+        muted.insert(id(n).to_string(), Choice { how, at_ms: 1 });
+    }
+    assert_eq!(rows(muted).await, [(1, Follow::Auto), (2, Follow::Auto)]);
+}
+
 /// Review of #840, 8: the open PRs of mine come first in the read's room:
 /// an old open one is followed beside 1,000 newer merged ones.
 #[tokio::test]

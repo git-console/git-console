@@ -1988,6 +1988,16 @@ impl Cache {
             .await
     }
 
+    /// Whether `*` on PR `id` mutes it, as of `now_ms` (#865): mine, and
+    /// followed by itself by the rule of [`Cache::followed`]. A PR not
+    /// stored is not mine. See [`read::mine_to_follow`].
+    pub async fn mine_to_follow(&self, id: PrId, now_ms: i64) -> Result<bool> {
+        let host = self.account.host.clone();
+        let login = self.login.clone();
+        self.read(move |conn| read::mine_to_follow(conn, &host, &login, &id, now_ms))
+            .await
+    }
+
     /// The repos of what is followed and has not ended (NEX-438,
     /// `follow.md`, section 2): a followed repo stays in my world until
     /// the change ends. A muted change keeps none. An issue keeps its own

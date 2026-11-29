@@ -3627,20 +3627,28 @@ impl App {
         let (how, mine) = match &key {
             Key::Pr(id) => {
                 let how = follows.how(id);
-                // The set says it, else the stored PR's author, as the
-                // session decides it.
-                let author = match self.top().subject().pr {
+                // Core's rule (#865): mine is followed by itself while open
+                // or 30 days after its end. The whole set says it: mine
+                // there is auto or muted, and mine past its end is not in
+                // it, or chosen. A PR it does not list yet (a sync before
+                // its pass) is mine when open and by me.
+                let open_by_me = match self.top().subject().pr {
                     Some(crate::subject::PrAt::Row(pr)) if pr.id == *id => {
-                        pr.author_login.as_deref()
+                        let me = self
+                            .account
+                            .as_deref()
+                            .map(crate::components::text::login_of);
+                        let author = pr.author_login.as_deref();
+                        pr.state == ngt_proto::PrState::Open
+                            && matches!((author, me), (Some(a), Some(m)) if a.eq_ignore_ascii_case(m))
                     }
-                    _ => None,
+                    _ => false,
                 };
-                let me = self
-                    .account
-                    .as_deref()
-                    .map(crate::components::text::login_of);
-                let by_me = matches!((author, me), (Some(a), Some(m)) if a.eq_ignore_ascii_case(m));
-                let mine = matches!(how, Some(Follow::Auto | Follow::Muted)) || by_me;
+                let mine = match how {
+                    Some(Follow::Auto | Follow::Muted) => true,
+                    Some(Follow::Chosen) => false,
+                    None => open_by_me,
+                };
                 (how, mine)
             }
             Key::Issue(id) => (follows.issues.get(id).map(|f| f.follow), false),
@@ -7195,6 +7203,60 @@ mod tests {
             app.update(&Update::FollowChanged { key, how, mine });
             assert_eq!(app.message().map(|m| m.text.as_str()), Some(said));
         }
+    }
+
+    /// #865: `*`'s label says what core will do, by core's rule for mine:
+    /// my open PR is muted; mine 30 days past its end is not in the set
+    /// and is followed; a chosen one is unfollowed; mine in the set is
+    /// muted or unmuted.
+    #[test]
+    fn star_says_what_core_does_by_its_rule_for_mine() {
+        use ngt_core::cache::SectionView;
+        use ngt_core::followed::{FollowedRow, FollowedView, What};
+        use ngt_core::standing::Follow;
+        let label = |state: ngt_proto::PrState, how: Option<Follow>| {
+            let (tx, _rx) = mpsc::channel(8);
+            let mut app = App::new(
+                Theme::new(IconSet::Unicode, false),
+                ngt_core::session::Section::defaults(),
+                tx,
+            );
+            app.update(&Update::Account {
+                label: "me@github.com".into(),
+                previous: None,
+            });
+            let mut pr = fixture_pr();
+            pr.author_login = Some("Me".into());
+            pr.state = state;
+            let rows = how
+                .map(|follow| FollowedRow {
+                    what: What::Pr(pr.id.clone(), None),
+                    repo: "o/r".into(),
+                    follow,
+                    past_end: false,
+                    standing: None,
+                })
+                .into_iter()
+                .collect();
+            app.update(&Update::Section(SectionView {
+                key: ngt_core::session::Section::review_queue().key,
+                sync: None,
+                prs: vec![pr],
+            }));
+            app.update(&Update::Followed(std::sync::Arc::new(FollowedView {
+                rows,
+                read_at_ms: Some(0),
+                held_out: Some(0),
+                problem: None,
+            })));
+            app.follow_entry().label.trim_end()
+        };
+        use ngt_proto::PrState::{Merged, Open};
+        assert_eq!(label(Open, None), "mute", "open, by me, not listed yet");
+        assert_eq!(label(Merged, None), "follow", "mine past its end");
+        assert_eq!(label(Merged, Some(Follow::Chosen)), "unfollow");
+        assert_eq!(label(Merged, Some(Follow::Auto)), "mute");
+        assert_eq!(label(Open, Some(Follow::Muted)), "unmute");
     }
 
     #[test]

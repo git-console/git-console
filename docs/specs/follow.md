@@ -160,7 +160,11 @@ ngt's clock. Chosen and muted: `<state dir>/follows/<host>-<user id>.json`
 entry is read alone: one this build cannot read, a field more, a field of
 the file stay word for word when it changes another entry; a file of a
 newer version is read and never written. A mute of a PR that is not mine
-is no choice; a key of another host names nothing. A file that cannot be
+is no choice; a key of another host names nothing. `*` decides "mine" by
+the same rule (#865): my PR that ended over 30 days ago, or whose end is
+not known and that last changed over 30 days ago, is followed by `*`, and
+the follow holds. When the cache cannot say whether a PR is mine, `*`
+saves nothing and says so. A file that cannot be
 read is said in `problem`; my PRs are still followed. Muted rows are read
 without a standing and count toward neither the limit nor `held_out`. Keys are `PrId` or `IssueId`. An issue follows
 its fix at each read. End: section 1's end stages, or 30 days after the

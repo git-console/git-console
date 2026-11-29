@@ -5934,22 +5934,39 @@ impl<P: Provider + Send + Sync> Session<P> {
         });
         let followed = self.followed_read();
         self.answer_later(async move {
+            // Mine by the rule of the Following read (#865). A read that
+            // fails is no answer: nothing is toggled, and it says so.
             let mine = match &key {
-                crate::follows::Key::Pr(id) => (cache.get_pr_summary(id.clone()).await)
-                    .ok()
-                    .flatten()
-                    .and_then(|pr| pr.author_login)
-                    .is_some_and(|a| a.eq_ignore_ascii_case(cache.login())),
+                crate::follows::Key::Pr(id) => cache.mine_to_follow(id.clone(), at_ms).await,
                 // Only PRs are followed by themselves.
-                crate::follows::Key::Issue(_) => false,
+                crate::follows::Key::Issue(_) => Ok(false),
             };
-            let _ = tell.send(mine);
-            let mut out = vec![match done.await {
-                Some((mine, Ok(how))) => Update::FollowChanged { key, how, mine },
-                Some((_, Err(e))) => Update::NotSaved {
+            let unknown = match mine {
+                Ok(mine) => {
+                    let _ = tell.send(mine);
+                    None
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        code = e.code().as_str(),
+                        "cannot tell whether a PR is mine: {}",
+                        e.log_text()
+                    );
+                    // The job sees no answer and leaves the file as it is.
+                    drop(tell);
+                    Some(e.to_string())
+                }
+            };
+            let done = done.await;
+            let mut out = vec![match (unknown, done) {
+                (Some(e), _) => Update::NotSaved {
+                    message: format!("cannot follow: cannot tell whether it is yours ({e})"),
+                },
+                (None, Some((mine, Ok(how)))) => Update::FollowChanged { key, how, mine },
+                (None, Some((_, Err(e)))) => Update::NotSaved {
                     message: format!("cannot save the follow: {e}"),
                 },
-                None => Update::NotSaved {
+                (None, None) => Update::NotSaved {
                     message: "cannot save the follow: the save did not end".to_owned(),
                 },
             }];
