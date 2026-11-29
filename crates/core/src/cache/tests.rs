@@ -31,6 +31,11 @@ impl Drop for Dir {
     }
 }
 
+/// A `user_version` that no step has reached: a newer ngt's cache.
+fn newer_than_any_step() -> i64 {
+    i64::try_from(schema::STEPS.len()).unwrap() + 1
+}
+
 /// Undoes step 98 (NEX-440): no first attempt of a run. Run it first in a
 /// test that sets `user_version` to 97. The other `UNDO_` texts undo it
 /// too.
@@ -2064,7 +2069,8 @@ async fn an_incompatible_cache_is_rebuilt() {
     assert!(keys(&c, "s").await.is_empty());
     drop(c);
     let conn = Connection::open(&path).unwrap();
-    conn.pragma_update(None, "user_version", 99).unwrap();
+    conn.pragma_update(None, "user_version", newer_than_any_step())
+        .unwrap();
     drop(conn);
     assert!(Cache::open(&dir.0, &owner(1, "repo")).is_ok());
 }
@@ -3280,7 +3286,8 @@ async fn inspect_never_rebuilds_an_incompatible_cache() {
     };
     wait_until_closed(&path);
     let conn = Connection::open(&path).unwrap();
-    conn.pragma_update(None, "user_version", 99).unwrap();
+    conn.pragma_update(None, "user_version", newer_than_any_step())
+        .unwrap();
     drop(conn);
     let before = data_bytes(&path);
     let info = inspect::inspect(&path, false, crate::time::now_ms()).unwrap();
@@ -22330,6 +22337,62 @@ mod flow_rows {
             .await
             .unwrap();
         check(plans(&cache).await);
+    }
+
+    /// A PR's landing (#865): the Following read asks for it per merged
+    /// PR. Its PR half reads `landed_by_pr` and its merge commit half the
+    /// key, never every landed row of the repo. SQLite uses the partial
+    /// index only when the filter holds `pr_state = 'pr'` word for word.
+    #[tokio::test]
+    async fn a_landing_is_read_by_its_indexes() {
+        let main = "refs/heads/main";
+        let (_dir, cache) = setup("landing-plan", vec![ev(10, "pr_merge", main, 'a')]).await;
+        async fn plan(cache: &Cache) -> crate::Result<Vec<String>> {
+            cache
+                .call(|conn| {
+                    let sql = read::landed_select(read::PR_LANDING_FILTER);
+                    let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+                    let rows = stmt
+                        .query_map(rusqlite::params![1, 10, "a".repeat(40)], |r| {
+                            r.get::<_, String>(3)
+                        })
+                        .unwrap()
+                        .map(Result::unwrap)
+                        .collect::<Vec<_>>();
+                    Ok(rows)
+                })
+                .await
+        }
+        let check = |plan: Vec<String>| {
+            assert!(
+                plan.iter()
+                    .any(|l| l.contains("landed_by_pr (repo_db_id=? AND pr_number=?)"))
+                    && plan.iter().any(|l| {
+                        l.contains("sqlite_autoindex_landed_commits_1 (repo_db_id=? AND oid=?)")
+                    })
+                    && !plan.iter().any(|l| l.starts_with("SCAN c")),
+                "{plan:?}"
+            );
+        };
+        check(plan(&cache).await.unwrap());
+        // The statistics of a busy cache: one repo of many landings.
+        cache
+            .call(|conn| {
+                conn.execute_batch(
+                    "ANALYZE;
+                     DELETE FROM sqlite_stat1 WHERE tbl IN ('landed_commits', 'repos');
+                     INSERT INTO sqlite_stat1 VALUES
+                       ('repos', NULL, '30'),
+                       ('landed_commits', 'landed_by_event', '9000 1'),
+                       ('landed_commits', 'landed_by_pr', '8000 3000 2'),
+                       ('landed_commits', 'sqlite_autoindex_landed_commits_1', '9000 3000 1');
+                     ANALYZE sqlite_schema;",
+                )
+                .map_err(|e| crate::Error::cache("fake statistics", e))
+            })
+            .await
+            .unwrap();
+        check(plan(&cache).await.unwrap());
     }
 
     /// NEX-316 live check (oven-sh/bun, 2026-11-12): the stored chain

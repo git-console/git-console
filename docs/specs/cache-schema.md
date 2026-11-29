@@ -3634,6 +3634,23 @@ No CLI or MCP command starts this optional work.
       `run_again`): a run without it is not known, never "passed the first
       time". `history.db` (ADR 0037) and the CI "done by" line (doc 72,
       slice 5) will read the times.
+99. Landed rows by PR number (schema step 99, #865). No new data: it
+    changes plans only.
+    - `landed_by_pr ON landed_commits (repo_db_id, pr_number) WHERE
+      pr_state = 'pr'`: a PR's landing (`read::pr_landing`) finds the PR's
+      rows without reading every landed row of the repo. The Following
+      read asks for it once per merged PR it holds, muted ones too (for
+      the end time).
+    - The merge commit half of the same read uses the key (`repo_db_id,
+      oid`). `read::PR_LANDING_FILTER` picks the rows by two lookups
+      (`c.rowid IN (... UNION ALL ...)`): written as one `OR` beside the
+      feed's joins, SQLite still read every landed row of the repo. It
+      keeps `pr_state = 'pr'` word for word;
+      `a_landing_is_read_by_its_indexes` checks the plan on a fresh cache
+      and with a busy cache's statistics.
+    - On a copy of a real cache (2,276 landed rows in one repo), 200
+      landings took about 110 ms before and under 10 ms after
+      (sqlite3 3.51, wall clock with the process start).
 
 ## Tests the implementation must have
 

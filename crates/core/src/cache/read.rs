@@ -3147,6 +3147,17 @@ fn fetched_open(conn: &Connection, pk: i64) -> Result<bool> {
 
 /// A merged PR's landed commits (NEX-51): by its number, or by the merge
 /// commit the host gave.
+/// The landed rows of PR `?2` of repo `?1`, and its merge commit `?3`,
+/// picked by two lookups (#865): `landed_by_pr` and the key. As one `OR`
+/// beside the joins, SQLite read every landed row of the repo. It uses
+/// the partial index only when the lookup holds `pr_state = 'pr'` word for
+/// word (`a_landing_is_read_by_its_indexes`).
+pub(super) const PR_LANDING_FILTER: &str = "WHERE c.rowid IN (
+             SELECT rowid FROM landed_commits
+             WHERE repo_db_id = ?1 AND pr_state = 'pr' AND pr_number = ?2
+             UNION ALL
+             SELECT rowid FROM landed_commits WHERE repo_db_id = ?1 AND oid = ?3)";
+
 pub(super) fn pr_landing(
     conn: &Connection,
     id: &PrId,
@@ -3155,8 +3166,7 @@ pub(super) fn pr_landing(
     let repo = to_i64(id.repo_db_id, "repo ID")?;
     let commits = landed_rows(
         conn,
-        "WHERE c.repo_db_id = ?1
-           AND ((c.pr_state = 'pr' AND c.pr_number = ?2) OR c.oid = ?3)",
+        PR_LANDING_FILTER,
         "",
         params![repo, to_i64(id.number, "PR number")?, merge],
         &mut RowFacts::default(),
@@ -6971,6 +6981,55 @@ const LANDED_ORDER: &str = "e.occurred_at_ms DESC, CAST(substr(e.event_key, 10) 
 /// `events e` and `repos r`; `limit` a `LIMIT` clause or nothing.
 /// `facts`: what earlier calls in the same read transaction read;
 /// `streaks`: the rows that get red streaks (NEX-378).
+/// The landed feed's query with its `WHERE` (and, with a limit, the
+/// row pick) in `filter`.
+pub(super) fn landed_select(filter: &str) -> String {
+    format!(
+        "SELECT r.full_name, c.oid, c.headline, c.author_login, e.occurred_at_ms, e.kind,
+            e.actor_login, c.position, c.pr_state, c.pr_number, c.repo_db_id,
+            s.push_since_ms, s.queue_since_ms, mc.seq, r.ci_retention_days,
+            coalesce(c.pr_title, p.title),
+            CASE WHEN c.pr_title IS NOT NULL THEN c.pr_author ELSE p.author_login END,
+            -- The size the landed sync read, else the
+            -- stored PR's at its head. All three or none.
+            CASE WHEN c.pr_additions IS NOT NULL THEN c.pr_additions
+                 WHEN p.size_head = p.head_sha THEN p.additions END,
+            CASE WHEN c.pr_additions IS NOT NULL THEN c.pr_deletions
+                 WHEN p.size_head = p.head_sha THEN p.deletions END,
+            CASE WHEN c.pr_additions IS NOT NULL THEN c.pr_changed_files
+                 WHEN p.size_head = p.head_sha THEN p.changed_files END,
+            c.reverts_known, c.reverts_oid, t.pr_state, t.pr_number,
+            t.oid IS NOT NULL OR tm.oid IS NOT NULL,
+            CASE WHEN c.pr_title IS NOT NULL THEN c.pr_author_kind ELSE p.author_kind END,
+            e.fetched_at_ms,
+            -- NEX-335: the tip of the push a commit came inside.
+            t0.oid,
+            -- NEX-333: GitHub's rollup of the commit and of the tip.
+            c.rollup_read_ms IS NOT NULL, c.rollup_state, c.rollup_failed,
+            t0.rollup_read_ms IS NOT NULL, t0.rollup_state, t0.rollup_failed,
+            -- NEX-356: the failed push workflows of each.
+            c.rollup_failed_push, t0.rollup_failed_push,
+            -- NEX-380: when it was mapped.
+            c.mapped_seq,
+            -- #676: a person reviewed its PR, read with its facts.
+            CASE WHEN c.pr_title IS NOT NULL THEN c.pr_person_reviewed END
+     FROM landed_commits c
+     JOIN events e ON e.event_key = c.event_key
+     LEFT JOIN landed_commits t0
+       ON c.position > 0 AND e.kind IN ('push', 'pr_merge')
+          AND t0.event_key = c.event_key AND t0.position = 0
+     JOIN repos r ON r.repo_db_id = c.repo_db_id
+     LEFT JOIN landed_sync s ON s.repo_db_id = c.repo_db_id
+     LEFT JOIN main_chain mc ON mc.repo_db_id = c.repo_db_id AND mc.oid = c.oid
+     LEFT JOIN pull_requests p ON p.repo_db_id = c.repo_db_id AND p.number = c.pr_number
+     -- Revert links (NEX-69): only to a commit on the stored branch.
+     LEFT JOIN landed_commits t ON t.repo_db_id = c.repo_db_id AND t.oid = c.reverts_oid
+     LEFT JOIN main_chain tm ON tm.repo_db_id = c.repo_db_id AND tm.oid = c.reverts_oid
+     {filter}
+     ORDER BY {LANDED_ORDER}"
+    )
+}
+
 fn landed_rows<P: rusqlite::Params>(
     conn: &Connection,
     filter: &str,
@@ -6999,50 +7058,7 @@ fn landed_rows<P: rusqlite::Params>(
     };
     // Cached: the `:ci` board runs it once per branch (NEX-378).
     let mut stmt = conn
-        .prepare_cached(&format!(
-            "SELECT r.full_name, c.oid, c.headline, c.author_login, e.occurred_at_ms, e.kind,
-                    e.actor_login, c.position, c.pr_state, c.pr_number, c.repo_db_id,
-                    s.push_since_ms, s.queue_since_ms, mc.seq, r.ci_retention_days,
-                    coalesce(c.pr_title, p.title),
-                    CASE WHEN c.pr_title IS NOT NULL THEN c.pr_author ELSE p.author_login END,
-                    -- The size the landed sync read, else the
-                    -- stored PR's at its head. All three or none.
-                    CASE WHEN c.pr_additions IS NOT NULL THEN c.pr_additions
-                         WHEN p.size_head = p.head_sha THEN p.additions END,
-                    CASE WHEN c.pr_additions IS NOT NULL THEN c.pr_deletions
-                         WHEN p.size_head = p.head_sha THEN p.deletions END,
-                    CASE WHEN c.pr_additions IS NOT NULL THEN c.pr_changed_files
-                         WHEN p.size_head = p.head_sha THEN p.changed_files END,
-                    c.reverts_known, c.reverts_oid, t.pr_state, t.pr_number,
-                    t.oid IS NOT NULL OR tm.oid IS NOT NULL,
-                    CASE WHEN c.pr_title IS NOT NULL THEN c.pr_author_kind ELSE p.author_kind END,
-                    e.fetched_at_ms,
-                    -- NEX-335: the tip of the push a commit came inside.
-                    t0.oid,
-                    -- NEX-333: GitHub's rollup of the commit and of the tip.
-                    c.rollup_read_ms IS NOT NULL, c.rollup_state, c.rollup_failed,
-                    t0.rollup_read_ms IS NOT NULL, t0.rollup_state, t0.rollup_failed,
-                    -- NEX-356: the failed push workflows of each.
-                    c.rollup_failed_push, t0.rollup_failed_push,
-                    -- NEX-380: when it was mapped.
-                    c.mapped_seq,
-                    -- #676: a person reviewed its PR, read with its facts.
-                    CASE WHEN c.pr_title IS NOT NULL THEN c.pr_person_reviewed END
-             FROM landed_commits c
-             JOIN events e ON e.event_key = c.event_key
-             LEFT JOIN landed_commits t0
-               ON c.position > 0 AND e.kind IN ('push', 'pr_merge')
-                  AND t0.event_key = c.event_key AND t0.position = 0
-             JOIN repos r ON r.repo_db_id = c.repo_db_id
-             LEFT JOIN landed_sync s ON s.repo_db_id = c.repo_db_id
-             LEFT JOIN main_chain mc ON mc.repo_db_id = c.repo_db_id AND mc.oid = c.oid
-             LEFT JOIN pull_requests p ON p.repo_db_id = c.repo_db_id AND p.number = c.pr_number
-             -- Revert links (NEX-69): only to a commit on the stored branch.
-             LEFT JOIN landed_commits t ON t.repo_db_id = c.repo_db_id AND t.oid = c.reverts_oid
-             LEFT JOIN main_chain tm ON tm.repo_db_id = c.repo_db_id AND tm.oid = c.reverts_oid
-             {filter}
-             ORDER BY {LANDED_ORDER}"
-        ))
+        .prepare_cached(&landed_select(&filter))
         .map_err(|e| Error::cache("prepare landed feed", e))?;
     let pr_link = |state: Option<String>, number: Option<i64>| -> Result<PrLink> {
         Ok(match (state.as_deref(), number) {

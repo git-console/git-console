@@ -2733,6 +2733,18 @@ UPDATE workflow_runs SET
                           THEN conclusion END
   WHERE attempt = 1;
 "#,
+    // Step 99 (#865): each repo's landed rows by PR number, for a PR's
+    // landing (`read::pr_landing`, which the Following read asks for each
+    // merged PR it shows). Without it the read walked every landed row of
+    // the repo by the key: 2,270 rows of a real cache, about 0.25 ms a
+    // PR. SQLite uses the partial index only when the query holds its
+    // condition word for word: keep `read::PR_LANDING_FILTER` in step
+    // with it (`a_landing_is_read_by_its_indexes`). `IF NOT EXISTS`: a
+    // test that sets `user_version` back runs the step again.
+    r#"
+CREATE INDEX IF NOT EXISTS landed_by_pr ON landed_commits (repo_db_id, pr_number)
+  WHERE pr_state = 'pr';
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

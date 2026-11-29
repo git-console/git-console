@@ -1633,6 +1633,10 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- A merged PR's landing is read by index (#865, schema step 99): the
+  Following read asks for it once per merged PR it holds, and each read
+  walked every landed row of the repo. On a real cache, 200 landings
+  took about 110 ms before and under 10 ms after.
 - The `f` picker counts its values faster in every list (#845), most
   of all where a field has many distinct values. With Activity at its
   limit of 5,000 events and 5,000 branches, the count took 4.8 ms and
