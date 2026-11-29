@@ -594,7 +594,7 @@ fn merged(f: &Facts<'_>, j: &journey::Journey) -> (Stage, Track, Ages, End) {
         Ci::Pass => MainCi::Passed,
         Ci::Fail => MainCi::Failed,
         Ci::NoRuns => MainCi::NoChecks,
-        Ci::Running | Ci::Cancelled | Ci::Unknown => MainCi::NotKnown,
+        Ci::Running | Ci::Waiting | Ci::Pending | Ci::Cancelled | Ci::Unknown => MainCi::NotKnown,
     };
     let placement = tip.placement();
     // Its release is known, and at most what came after is not.
@@ -605,7 +605,7 @@ fn merged(f: &Facts<'_>, j: &journey::Journey) -> (Stage, Track, Ages, End) {
         ) => Some(name.clone()),
         _ => None,
     };
-    let settled = !matches!(now, Ci::Running | Ci::Unknown);
+    let settled = !(now.not_finished() || now == Ci::Unknown);
     let stage = match (&placement, &release) {
         (_, Some(_)) => Stage::Released,
         (Placement::Release(Release::NoReleases), _) if settled => Stage::Landed,
@@ -1176,6 +1176,15 @@ mod tests {
                 "no releases, CI runs",
                 316,
                 |v| tip(v).ci = Ci::Running,
+                Stage::MainCi,
+                "on",
+                NotKnown,
+            ),
+            // #870: CI that waits has not finished either.
+            (
+                "no releases, CI waits",
+                316,
+                |v| tip(v).ci = Ci::Waiting,
                 Stage::MainCi,
                 "on",
                 NotKnown,

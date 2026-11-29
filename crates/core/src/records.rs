@@ -374,7 +374,11 @@ pub struct Landed {
     /// 0: the tip the push or merge put there.
     pub position: u32,
     pub pr: PrLink,
-    /// `pass`, `fail`, `running`, `cancelled`, `no_runs` or `unknown`.
+    /// `pass`, `fail`, `running`, `waiting`, `pending`, `cancelled`,
+    /// `no_runs` or `unknown`. `running`: a workflow's newest run is in
+    /// progress; `waiting`: none is, and one waits to start (queued, or
+    /// waiting for an approval); `pending`: not finished, and ngt does not
+    /// know whether it runs or waits (#870).
     pub ci: &'static str,
     /// The tip of the push it came inside, when `ci` and `failed` are the
     /// tip's (NEX-335): GitHub runs push workflows only on a push's newest
@@ -429,7 +433,8 @@ pub struct Landed {
     /// `null`: `ci_took_unknown` says why. Never the time of all CI: other
     /// apps' checks and a merge queue's runs are not in it.
     pub ci_took_ms: Option<i64>,
-    /// Why `ci_took_ms` is `null`: `no_runs`, `running`, `rerun` (a
+    /// Why `ci_took_ms` is `null`: `no_runs`, `running` (a push run has
+    /// not finished: it runs or waits to start), `rerun` (a
     /// workflow was run again: its end can be days later), `skipped` (only
     /// skipped runs), `cancelled` (a run was cancelled, before a job started
     /// or after: its CI did not run whole, whatever else ended), `queue`
@@ -1132,8 +1137,8 @@ pub struct CiStage {
     #[serde(flatten)]
     pub stage: Stage,
     /// The landed commit's CI, as `ngt landed` gives it (`pass`, `fail`,
-    /// `running`, `cancelled`, `no_runs`, `unknown`); `null`: no landed
-    /// commit.
+    /// `running`, `waiting`, `pending`, `cancelled`, `no_runs`,
+    /// `unknown`); `null`: no landed commit.
     pub ci: Option<&'static str>,
     /// What `at_ms` and `wait_ms` time: `actions`, the last GitHub Actions
     /// push run, never the end of all CI (#663). `null`: no time.

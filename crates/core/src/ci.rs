@@ -520,7 +520,7 @@ pub fn read_deeper(rows: &[crate::landed::LandedRow], now_ms: i64) -> bool {
             .all(|r| !matches!(r.ci_at(now_ms), Ci::Pass | Ci::Fail))
         && rows
             .iter()
-            .any(|r| matches!(r.ci_at(now_ms), Ci::Running | Ci::Cancelled))
+            .any(|r| r.ci_at(now_ms).not_finished() || r.ci_at(now_ms) == Ci::Cancelled)
 }
 
 /// The board's branch parts: red branches, branches that passed on a
@@ -833,6 +833,7 @@ mod board_tests {
             cancelled: vec![],
             checks: Vec::new(),
             passed_on_retry: vec![],
+            retry_not_known: false,
             timing: Default::default(),
             failed_checks: Vec::new(),
         }
@@ -1004,6 +1005,9 @@ mod board_tests {
         let rows = |ci: Ci, n: usize| vec![landed("o/a", 'a', NOW, ci); n];
         for (ci, deeper) in [
             (Ci::Running, true),
+            // #870: CI that waits, or has not finished, still runs on.
+            (Ci::Waiting, true),
+            (Ci::Pending, true),
             (Ci::Cancelled, true),
             (Ci::Unknown, false),
             (Ci::NoRuns, false),

@@ -316,7 +316,7 @@ pub fn of(input: &Input<'_>) -> Journey {
                         ci_no_time = tip.no_time(input.now_ms);
                         done(tip.timing_at(input.now_ms).ended_at_ms)
                     }
-                    Ci::Running | Ci::NoRuns => NONE,
+                    Ci::Running | Ci::Waiting | Ci::Pending | Ci::NoRuns => NONE,
                     Ci::Unknown => unknown(Why::Landed(crate::journey::Why::LandedUnknown)),
                 }
             }
@@ -567,6 +567,7 @@ mod tests {
                 cancelled: vec![],
                 checks: Vec::new(),
                 passed_on_retry: vec![],
+                retry_not_known: false,
                 timing: crate::landed::CiTiming {
                     took_ms: Some(H),
                     queued_ms: None,

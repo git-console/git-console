@@ -2258,6 +2258,7 @@ mod tests {
             cancelled: vec![],
             checks: Vec::new(),
             passed_on_retry: vec!["Tests".into()],
+            retry_not_known: false,
             timing: crate::landed::CiTiming {
                 took_ms: Some(600_000),
                 queued_ms: Some(5_000),
@@ -2328,6 +2329,17 @@ mod tests {
         // history: unknown.
         let later = 5 + 90 * crate::ci::DAY_MS;
         assert_eq!(landed(&direct, later, &vis)["ci"], json!("unknown"));
+        // #870: CI that waits to start, and CI not finished where ngt does
+        // not know whether it runs or waits.
+        for (ci, word) in [
+            (Ci::Running, "running"),
+            (Ci::Waiting, "waiting"),
+            (Ci::Pending, "pending"),
+        ] {
+            let mut r = row.clone();
+            r.ci = ci;
+            assert_eq!(landed(&r, 5, &vis)["ci"], json!(word));
+        }
         // NEX-313: what waits to ship, from the window's facts; a repo
         // they do not hold is not known.
         let mut feed = crate::landed::Feed {
@@ -6092,6 +6104,7 @@ mod golden {
             cancelled: vec![],
             checks: Vec::new(),
             passed_on_retry: vec![],
+            retry_not_known: false,
             timing: Default::default(),
             failed_checks: Vec::new(),
         }

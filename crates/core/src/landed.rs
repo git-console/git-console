@@ -711,7 +711,17 @@ pub enum RunsPage {
 pub enum Ci {
     Pass,
     Fail,
+    /// The newest run of a workflow is `in_progress` (#870): its checks
+    /// run now, as `ci:running` says on the `:ci` board.
     Running,
+    /// No newest run is in progress, and one is `queued`, `waiting` (for
+    /// an approval), `requested` or `pending` (#870).
+    Waiting,
+    /// Not finished, and ngt does not know whether it runs or waits
+    /// (#870): a run status ngt does not know, or GitHub's rollup says
+    /// pending where no stored run says why. Never `Running` or
+    /// `Waiting` on a guess.
+    Pending,
     Cancelled,
     /// The runs list reaches back to the landing and holds no run.
     NoRuns,
@@ -724,12 +734,25 @@ impl Ci {
             Self::Pass => "pass",
             Self::Fail => "fail",
             Self::Running => "running",
+            Self::Waiting => "waiting",
+            Self::Pending => "pending",
             Self::Cancelled => "cancelled",
             Self::NoRuns => "no runs",
             Self::Unknown => "unknown",
         }
     }
+
+    /// Its CI has not finished: it runs, waits, or one of the two
+    /// (`ci:pending`, #870).
+    pub fn not_finished(self) -> bool {
+        matches!(self, Self::Running | Self::Waiting | Self::Pending)
+    }
 }
+
+/// A run status that says the run waits to start (#870): GitHub's
+/// `queued`, `waiting` (for an approval or a deployment rule),
+/// `requested` and `pending`.
+const WAITS: &[&str] = &["queued", "waiting", "requested", "pending"];
 
 /// The state of a commit from its runs. Each workflow counts once, by its
 /// newest run; `complete`: the runs list reaches back to the landing.
@@ -741,8 +764,17 @@ pub fn ci_of<R: Ran>(runs: &[&R], complete: bool) -> Ci {
     let ended = |r: &&R, words: &[&str]| r.conclusion().is_some_and(|c| words.contains(&c));
     if (newest.iter()).any(|r| ended(r, &["failure", "timed_out", "startup_failure"])) {
         Ci::Fail
-    } else if newest.iter().any(|r| r.status() != "completed") {
+    } else if newest.iter().any(|r| r.status() == "in_progress") {
         Ci::Running
+    } else if newest.iter().any(|r| r.status() != "completed") {
+        // Waiting only when every run that has not finished says that it
+        // waits: a status ngt does not know can be a run that runs.
+        let waits = |r: &&R| r.status() == "completed" || WAITS.contains(&r.status());
+        if newest.iter().all(waits) {
+            Ci::Waiting
+        } else {
+            Ci::Pending
+        }
     } else if newest.iter().any(|r| ended(r, &["cancelled"])) {
         Ci::Cancelled
     } else if (newest.iter()).all(|r| ended(r, &["success", "neutral", "skipped"])) {
@@ -991,9 +1023,14 @@ pub fn ci_with(actions: Ci, cancelled: bool, rollup: Rollup, others: bool) -> Ci
         Rollup::Failure if cancelled => actions,
         Rollup::Failure => Ci::Fail,
         _ if actions == Ci::Fail => Ci::Fail,
-        Rollup::Pending => Ci::Running,
+        // The runs say whether CI runs or waits (#870). Where they do not,
+        // the rollup says only that it has not finished.
+        Rollup::Pending => match actions {
+            Ci::Running | Ci::Waiting | Ci::Pending => actions,
+            _ => Ci::Pending,
+        },
         Rollup::Success => match actions {
-            Ci::Running | Ci::Cancelled => actions,
+            Ci::Running | Ci::Waiting | Ci::Pending | Ci::Cancelled => actions,
             _ => Ci::Pass,
         },
         Rollup::NoChecks => actions,
@@ -1285,6 +1322,10 @@ pub struct LandedRow {
     /// of the same run fail: "passed on retry" (NEX-162). The only
     /// evidence is that failed attempt; ngt never says "flaky".
     pub passed_on_retry: Vec<String>,
+    /// A workflow's newest run passed at an attempt above 1, and ngt has
+    /// not read how the attempt before it ended (#870): whether it passed
+    /// on retry is not known yet. `ci:retried` is then on neither side.
+    pub retry_not_known: bool,
     /// The checks its CI names (NEX-316), as `ci` counts them: each
     /// workflow with a run on it, and each other check that failed. A
     /// check outside Actions is named only where it failed: ngt reads
@@ -1785,6 +1826,20 @@ impl LandedRow {
         self.pr == PrLink::None || self.kind == "force_push"
     }
 
+    /// Its newest attempt passed after a failed attempt on the same
+    /// commit, as the `:ci` board's `ci:retried` (#870): it passes, and
+    /// a workflow passed on retry. `None`: its CI is not known, or it
+    /// passes and a re-run that passed has an earlier attempt ngt has not
+    /// read.
+    pub fn retried(&self, now_ms: i64) -> Option<bool> {
+        match self.ci_at(now_ms) {
+            Ci::Unknown => None,
+            Ci::Pass if !self.passed_on_retry.is_empty() => Some(true),
+            Ci::Pass if self.retry_not_known => None,
+            _ => Some(false),
+        }
+    }
+
     /// No person reviewed it (#676): a change with no PR had no review,
     /// and a PR whose reviews are each a bot's or its author's own.
     /// `None`: not known (a PR link not known, or its reviews not read).
@@ -1823,7 +1878,7 @@ impl LandedRow {
         }
         let said = matches!(
             (self.ci_at(now_ms), timing.actions),
-            (Ci::Running, Actions::Running)
+            (Ci::Running | Ci::Waiting | Ci::Pending, Actions::Running)
                 | (Ci::NoRuns, Actions::None)
                 | (Ci::Cancelled, Actions::Cancelled)
         );
@@ -4629,7 +4684,8 @@ mod tests {
 
     /// NEX-290: a run's row and its landing's CI never disagree: one run
     /// alone gives the CI its outcome says, and a conclusion ngt does
-    /// not know is not a pass.
+    /// not know is not a pass. A run that has not finished is "running"
+    /// on its row, and its landing says whether it runs or waits (#870).
     #[test]
     fn a_runs_outcome_agrees_with_its_landings_ci() {
         use crate::checks::Outcome;
@@ -4643,7 +4699,7 @@ mod tests {
                 Ci::Fail,
             ),
             ("in_progress", None, Outcome::Running, Ci::Running),
-            ("queued", None, Outcome::Running, Ci::Running),
+            ("queued", None, Outcome::Running, Ci::Waiting),
             (
                 "completed",
                 Some("cancelled"),
@@ -4705,6 +4761,53 @@ mod tests {
         }
     }
 
+    /// #870: a landing runs when the newest run of a workflow is
+    /// `in_progress`, and waits when none is and one waits to start
+    /// (`queued`, `waiting` for an approval, `requested`, `pending`). A
+    /// status ngt does not know is not finished, and never says runs or
+    /// waits: `pending`.
+    #[test]
+    fn a_landing_runs_or_waits_by_its_runs_status() {
+        let s = Some("success");
+        let pass = run(1, 1, "completed", s);
+        let busy = run(2, 2, "in_progress", None);
+        let queued = run(3, 3, "queued", None);
+        // In progress beside queued: it runs.
+        assert_eq!(ci_of(&[&pass, &busy, &queued], true), Ci::Running);
+        // All queued: it waits.
+        let queued_too = run(4, 4, "queued", None);
+        assert_eq!(ci_of(&[&queued, &queued_too], true), Ci::Waiting);
+        assert_eq!(ci_of(&[&pass, &queued], true), Ci::Waiting);
+        // A workflow that waits for an approval (an environment's rule).
+        let approval = run(5, 5, "waiting", None);
+        assert_eq!(ci_of(&[&pass, &approval], true), Ci::Waiting);
+        for status in ["requested", "pending"] {
+            let r = run(6, 6, status, None);
+            assert_eq!(ci_of(&[&pass, &r], true), Ci::Waiting, "{status}");
+        }
+        // A re-run in progress after a failure: the newer attempt runs.
+        let failed = run(7, 7, "completed", Some("failure"));
+        let mut again = run(7, 7, "in_progress", None);
+        again.attempt = 2;
+        assert_eq!(ci_of(&[&failed], true), Ci::Fail);
+        assert_eq!(ci_of(&[&failed, &again], true), Ci::Running);
+        // A status ngt does not know, or none stored: not finished only.
+        let odd = run(8, 8, "something_new", None);
+        assert_eq!(ci_of(&[&pass, &odd], true), Ci::Pending);
+        let blank = run(8, 8, "", None);
+        assert_eq!(ci_of(&[&pass, &blank], true), Ci::Pending);
+        // Beside one that waits, it may run: still not known.
+        assert_eq!(ci_of(&[&queued, &odd], true), Ci::Pending);
+        // Beside one that runs, the landing runs.
+        assert_eq!(ci_of(&[&busy, &odd], true), Ci::Running);
+        assert!(
+            [Ci::Running, Ci::Waiting, Ci::Pending]
+                .iter()
+                .all(|c| c.not_finished())
+        );
+        assert!(!Ci::Cancelled.not_finished() && !Ci::Unknown.not_finished());
+    }
+
     /// Each workflow counts by its newest run: a failure fixed by a later
     /// run passes. No runs is known only when the list reaches back.
     #[test]
@@ -4739,7 +4842,7 @@ mod tests {
     #[test]
     fn the_rollup_decides_whether_a_landing_passed() {
         use Ci::*;
-        use Rollup::*;
+        use Rollup::{Failure, NoChecks, NotRead, Other, Success};
         let cases = [
             // (actions, cancelled newest, rollup, others failed) => ci
             ((Pass, false, Failure, true), Fail),
@@ -4754,8 +4857,17 @@ mod tests {
             ((Pass, false, Success, false), Pass),
             ((NoRuns, false, Success, false), Pass),
             ((Unknown, false, Success, false), Pass),
-            ((Pass, false, Pending, false), Running),
-            ((Fail, false, Pending, false), Fail),
+            ((Waiting, false, Success, false), Waiting),
+            ((Pending, false, Success, false), Pending),
+            // #870: the runs say whether it runs or waits; a rollup that
+            // says pending where no run says why is not finished only.
+            ((Running, false, Rollup::Pending, false), Running),
+            ((Waiting, false, Rollup::Pending, false), Waiting),
+            ((Pass, false, Rollup::Pending, false), Pending),
+            ((NoRuns, false, Rollup::Pending, false), Pending),
+            ((Unknown, false, Rollup::Pending, false), Pending),
+            ((Cancelled, true, Rollup::Pending, false), Pending),
+            ((Fail, false, Rollup::Pending, false), Fail),
             ((Pass, false, NoChecks, false), Pass),
             ((NoRuns, false, NoChecks, false), NoRuns),
             ((Pass, false, NotRead, false), Unknown),
@@ -4772,7 +4884,7 @@ mod tests {
             );
         }
         assert_eq!(Rollup::of(true, Some("ERROR")), Failure);
-        assert_eq!(Rollup::of(true, Some("EXPECTED")), Pending);
+        assert_eq!(Rollup::of(true, Some("EXPECTED")), Rollup::Pending);
         assert_eq!(Rollup::of(true, Some("SOMETHING_NEW")), Other);
         assert_eq!(Rollup::of(false, Some("SUCCESS")), NotRead);
     }

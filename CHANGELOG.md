@@ -7,6 +7,10 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- Landed takes the `:ci` board's `ci:retried` (#870): the commit passes,
+  and a workflow's newest attempt passed after a failed attempt on the
+  same commit. A commit whose CI is not known, or whose re-run passed
+  before ngt read the attempt before it, is on neither side.
 - Time left for a PR's checks (#669): while checks run, the checks view
   and the PR view say which running check the PR waits on and when its
   passing runs usually end: `ends last: e2e, 4m so far · half end by
@@ -1644,6 +1648,23 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- `ci:running` means one thing in every view (#870). Landed now tells
+  CI that runs from CI that waits, from the run status ngt already
+  stores: `running` when a workflow's newest run is in progress,
+  `waiting` when none is and one is queued, waits for an approval, or is
+  requested or pending. CI that has not finished where ngt does not know
+  which of the two (a run status ngt does not know, or GitHub's rollup
+  says pending where no stored run says why) shows `pending`. Landed's
+  `ci:running` and `ci:waiting` now mean the same as on the `:ci` board,
+  and `ci:pending` is any CI that has not finished; `f` offers
+  `pending`. A queued run on a default branch shows "waiting" in Landed,
+  not "running". New JSON values for agents: `ngt landed`'s `ci` can be
+  `waiting` or `pending`, and so can each field that gives a landing's
+  CI as `ngt landed` does (`ngt landed`'s `branch` records, `journey.ci_on_base.ci`,
+  `xray path`'s `ci_on_branch`). The `ci_took_unknown` reason `running` still means that a
+  push run has not finished.
+- The filter word table in `docs/specs/cli.md` says that `@x`, `is:bot`
+  and `author-kind:` in Activity are the actor: an event's person (#870).
 - A merged PR's landing is read by index (#865, schema step 99): the
   Following read asks for it once per merged PR it holds, and each read
   walked every landed row of the repo. On a real cache, 200 landings

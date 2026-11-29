@@ -138,17 +138,9 @@ const CI_PENDING: Alias = Alias {
     means: &[("ci", "running"), ("ci", "waiting")],
 };
 
-/// `ci:pending` in landed (#671): landed's `running` is every run that
-/// has not finished, one that waits for approval too.
-const CI_PENDING_RUNS: Alias = Alias {
-    field: "ci",
-    value: "pending",
-    means: &[("ci", "running")],
-};
-
 /// `ci:running` and `ci:waiting` where `ci:pending` holds both (the PR
-/// list, `:next`, `:overlap`): the board's words, read from the same CI
-/// (#671). The picker offers `pending`.
+/// list, `:next`, `:overlap`, landed): the board's words, read from the
+/// same CI (#671, #870). The picker offers `pending`.
 const CI_RUNNING_PART: Alias = Alias {
     field: "ci",
     value: "running",
@@ -173,7 +165,7 @@ const IS_UNRELEASED: Alias = Alias {
     means: &[("ship", "unreleased")],
 };
 
-/// The PR list's aliases, also `:next`'s and `:overlap`'s.
+/// The PR list's aliases, also `:next`'s, `:overlap`'s and landed's (#870).
 const PR_ALIASES: &[Alias] = &[IS_BOT, CI_RUNNING_PART, CI_WAITING_PART];
 
 /// The PR list's fields, in help order (NEX-159).
@@ -1131,15 +1123,19 @@ const LANDED_FIELDS: &[Field] = &[
     text("pr"),
     values(
         "ci",
-        // `pending`: `running`, as other views say it (#671).
+        // `pending`: not finished, as other views say it (#671). Last,
+        // `running` and `waiting`: its parts, as the `:ci` board names
+        // them (#870); `f` does not offer them. `retried`: as the board's.
         &[
             "fail",
             "pending",
-            "running",
             "pass",
+            "retried",
             "cancelled",
             "none",
             "unknown",
+            "running",
+            "waiting",
         ],
     ),
     // NEX-316: a check its CI names, whole (Health's Enter).
@@ -1183,7 +1179,7 @@ impl crate::landed::LandedRow {
 impl Fields for crate::landed::LandedRow {
     const FIELDS: &'static [Field] = LANDED_FIELDS;
     const AT: &'static str = "author";
-    const ALIASES: &'static [Alias] = &[IS_BOT, CI_PENDING_RUNS];
+    const ALIASES: &'static [Alias] = PR_ALIASES;
 
     fn facet_texts<'a>(&'a self, field: &str, out: &mut Vec<Cow<'a, str>>) {
         match field {
@@ -1249,7 +1245,16 @@ impl Fields for crate::landed::LandedRow {
                 Some(match v {
                     "pass" => ci == Ci::Pass,
                     "fail" => ci == Ci::Fail,
+                    // Not finished (#870): it runs, waits, or one of the
+                    // two. Which of the two is known only where the stored
+                    // runs say it: `pending` alone is on neither side of
+                    // `running` and `waiting`.
+                    "pending" => ci.not_finished(),
+                    "running" | "waiting" if ci == Ci::Pending => return None,
                     "running" => ci == Ci::Running,
+                    "waiting" => ci == Ci::Waiting,
+                    // As the board's (#870): passed after a failed attempt.
+                    "retried" => return self.retried(now_ms),
                     "cancelled" => ci == Ci::Cancelled,
                     "none" => ci == Ci::NoRuns,
                     _ => false,
@@ -3380,6 +3385,7 @@ mod tests {
             cancelled: vec![],
             checks: Vec::new(),
             passed_on_retry: vec![],
+            retry_not_known: false,
             timing: Default::default(),
             failed_checks: Vec::new(),
         }
@@ -4066,27 +4072,134 @@ mod tests {
         facets_hold_no_alias(&items);
     }
 
-    /// #671: landed takes `ci:pending` for its `ci:running`: a run that
-    /// has not finished, one that waits for approval too.
+    /// #870: landed takes `ci:running` and `ci:waiting` with the board's
+    /// meanings, read from the stored runs, and `ci:pending` is any CI
+    /// that has not finished. A landing whose CI has not finished where
+    /// ngt does not know whether it runs or waits is `pending` only: on
+    /// neither side of `running` and `waiting`. `f` offers `pending`.
     #[test]
-    fn landed_rows_take_ci_pending() {
+    fn landed_rows_take_the_boards_ci_words() {
         let rows = vec![
             landed(1, "org/api", PrLink::Pr(1), LandedCi::Running),
-            landed(2, "org/api", PrLink::Pr(2), LandedCi::Pass),
-            landed(3, "org/api", PrLink::Pr(3), LandedCi::Unknown),
+            landed(2, "org/api", PrLink::Pr(2), LandedCi::Waiting),
+            landed(3, "org/api", PrLink::Pr(3), LandedCi::Pending),
+            landed(4, "org/api", PrLink::Pr(4), LandedCi::Pass),
+            landed(5, "org/api", PrLink::Pr(5), LandedCi::Unknown),
         ];
         let ids = |line: &str| {
             query(&rows, line, |r: &LandedRow| {
                 r.oid.trim_start_matches('0').parse().unwrap()
             })
         };
-        assert_eq!(ids("ci:pending"), [1]);
-        assert_eq!(ids("-ci:pending"), [2], "3 not known");
-        same_rows(&rows, "ci:pending", "ci:running");
-        same_rows(&rows, "-ci:pending", "-ci:running");
+        assert_eq!(ids("ci:pending"), [1, 2, 3]);
+        assert_eq!(ids("-ci:pending"), [4], "5 not known");
+        assert_eq!(ids("ci:running"), [1]);
+        assert_eq!(ids("-ci:running"), [2, 4], "3: runs or waits, not known");
+        assert_eq!(ids("ci:waiting"), [2]);
+        assert_eq!(ids("-ci:waiting"), [1, 4], "3: runs or waits, not known");
+        assert_eq!(ids("ci:running|waiting"), [1, 2]);
+        let facets = Facets::for_rows(&rows, NOW);
+        let ci: Vec<&str> = facets.field("ci").iter().map(|(v, _)| v.as_str()).collect();
+        assert_eq!(ci, ["pending", "pass", "unknown"]);
         facets_hold_no_alias(&rows);
-        // Landed cannot tell a run that waits: no `ci:waiting` there.
-        assert!(Query::<LandedRow>::parse("ci:waiting").is_err());
+    }
+
+    /// #870: landed takes the board's `ci:retried`: it passes, and a
+    /// workflow's newest attempt passed after a failed attempt on the
+    /// same commit. CI not known, or a re-run that passed whose earlier
+    /// attempt ngt has not read, is on neither side. A branch tip says
+    /// the same on the board.
+    #[test]
+    fn landed_rows_take_ci_retried() {
+        use crate::ci::{BranchRow, RedSince};
+        let mut rows = vec![
+            landed(1, "org/api", PrLink::Pr(1), LandedCi::Pass),
+            landed(2, "org/api", PrLink::Pr(2), LandedCi::Pass),
+            landed(3, "org/api", PrLink::Pr(3), LandedCi::Pass),
+            landed(4, "org/api", PrLink::Pr(4), LandedCi::Unknown),
+            landed(5, "org/api", PrLink::Pr(5), LandedCi::Fail),
+            landed(6, "org/api", PrLink::Pr(6), LandedCi::Running),
+        ];
+        rows[0].passed_on_retry = vec!["Tests".into()];
+        rows[2].retry_not_known = true;
+        rows[3].passed_on_retry = vec!["Tests".into()];
+        // Another workflow fails: the commit did not pass.
+        rows[4].passed_on_retry = vec!["Tests".into()];
+        let ids = |line: &str| {
+            query(&rows, line, |r: &LandedRow| {
+                r.oid.trim_start_matches('0').parse().unwrap()
+            })
+        };
+        assert_eq!(ids("ci:retried"), [1]);
+        assert_eq!(ids("-ci:retried"), [2, 5, 6], "3 and 4 not known");
+        assert_eq!(ids("ci:pass"), [1, 2, 3], "a retried pass still passes");
+        assert_eq!(ids("ci:retried|fail"), [1, 5]);
+        // The board's branch part holds a tip green on a retry.
+        let tip = BranchRow {
+            tip: rows[0].clone(),
+            newer: 0,
+            red_since: RedSince::Unknown,
+        };
+        let item = [BoardItem::Branch {
+            row: &tip,
+            red: false,
+        }];
+        for line in ["ci:retried", "-ci:retried", "ci:pass", "ci:pending"] {
+            assert_eq!(
+                query(&item, line, |_| 1u64),
+                query(&rows[..1], line, |_| 1u64),
+                "{line}"
+            );
+        }
+    }
+
+    /// #870: the same CI facts under the PR list's, the board's and
+    /// landed's parsers give the same rows for `ci:running`,
+    /// `ci:waiting` and `ci:pending`, and their negations: checks that
+    /// run (1), that wait (2), that passed (3), that failed (4).
+    #[test]
+    fn ci_running_waiting_and_pending_mean_the_same_in_every_view() {
+        use crate::ci::BoardRow;
+        let prs: Vec<PrSummary> = prs_of_each_ci().into_iter().take(4).collect();
+        let mine: Vec<BoardRow> = [
+            CiState::Pending,
+            CiState::Expected,
+            CiState::Success,
+            CiState::Failure,
+        ]
+        .iter()
+        .zip(&prs)
+        .map(|(ci, pr)| BoardRow {
+            pr: pr.clone(),
+            ci: *ci,
+            detail: None,
+        })
+        .collect();
+        let board: Vec<_> = mine.iter().map(BoardItem::Mine).collect();
+        let landed_rows = vec![
+            landed(1, "org/api", PrLink::Pr(1), LandedCi::Running),
+            landed(2, "org/api", PrLink::Pr(2), LandedCi::Waiting),
+            landed(3, "org/api", PrLink::Pr(3), LandedCi::Pass),
+            landed(4, "org/api", PrLink::Pr(4), LandedCi::Fail),
+        ];
+        let number = |r: &BoardItem| match r {
+            BoardItem::Mine(r) => r.pr.id.number,
+            _ => 0,
+        };
+        let oid = |r: &LandedRow| r.oid.trim_start_matches('0').parse().unwrap();
+        for (line, want) in [
+            ("ci:running", vec![1]),
+            ("-ci:running", vec![2, 3, 4]),
+            ("ci:waiting", vec![2]),
+            ("-ci:waiting", vec![1, 3, 4]),
+            ("ci:pending", vec![1, 2]),
+            ("-ci:pending", vec![3, 4]),
+            ("ci:running|waiting", vec![1, 2]),
+        ] {
+            assert_eq!(hits_in(&prs, line), want, "list {line}");
+            assert_eq!(query(&board, line, number), want, "board {line}");
+            assert_eq!(query(&landed_rows, line, oid), want, "landed {line}");
+        }
     }
 
     /// #671: activity takes `is:bot`, as `author-kind:bot`: the actor's

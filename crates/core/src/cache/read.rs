@@ -7173,13 +7173,18 @@ fn landed_rows<P: rusqlite::Params>(
     // NEX-335: a run cancelled before any job started is no result, as in
     // GitHub's rollup. The Actions time counts it (#663).
     let mut cut_of: std::collections::HashMap<(i64, String), Vec<WorkflowRun>> = Default::default();
+    // #870: runs whose attempt before the stored one ngt knows the end of
+    // (`earlier_read`), so whether a re-run that passed passed on retry
+    // is known.
+    let mut earlier_known: std::collections::HashSet<u64> = Default::default();
     {
         let mut stmt = conn
             .prepare_cached(
                 "SELECT w.repo_db_id, w.run_id, w.workflow_id, w.name, w.event, w.head_sha,
                         w.status, w.conclusion, w.attempt, w.created_at_ms, w.started_at_ms,
                         w.updated_at_ms, w.failed_attempt,
-                        w.conclusion IS 'cancelled' AND w.jobs IS 0
+                        w.conclusion IS 'cancelled' AND w.jobs IS 0,
+                        w.earlier_read IS w.attempt
                  FROM json_each(?1) j
                  CROSS JOIN workflow_runs w
                    ON w.repo_db_id = j.value ->> 0 AND w.head_sha = j.value ->> 1
@@ -7206,12 +7211,16 @@ fn landed_rows<P: rusqlite::Params>(
                     },
                     r.get::<_, Option<i64>>(12)?.is_some(),
                     r.get::<_, bool>(13)?,
+                    r.get::<_, bool>(14)?,
                 ))
             })
             .map_err(|e| Error::cache("read landed runs", e))?;
         for row in found {
-            let (repo_id, run, failed, cut) =
+            let (repo_id, run, failed, cut, earlier) =
                 row.map_err(|e| Error::cache("read landed run", e))?;
+            if earlier {
+                earlier_known.insert(run.run_id);
+            }
             if cut {
                 let key = (repo_id, run.head_sha.clone());
                 cut_of.entry(key).or_default().push(run);
@@ -7302,6 +7311,15 @@ fn landed_rows<P: rusqlite::Params>(
             .filter(|r| r.conclusion.as_deref() == Some("success") && retried.contains(&r.run_id))
             .map(|r| r.name.clone())
             .collect();
+        // #870: a re-run that passed whose earlier attempt ngt has not
+        // read yet (the landed sync reads it, NEX-335): passed on retry or
+        // not is not known.
+        let retry_not_known = crate::landed::newest_runs(&refs).into_iter().any(|r| {
+            r.conclusion.as_deref() == Some("success")
+                && r.attempt > 1
+                && !retried.contains(&r.run_id)
+                && !earlier_known.contains(&r.run_id)
+        });
         let of = ci_on.clone().unwrap_or_else(|| oid.clone());
         let cut = cut_of.get(&(repo_id, of)).into_iter().flatten();
         let timing = crate::landed::CiTiming::of(&refs, &cut.collect::<Vec<_>>(), at, covered);
@@ -7445,6 +7463,7 @@ fn landed_rows<P: rusqlite::Params>(
             ci_on,
             cancelled,
             passed_on_retry,
+            retry_not_known,
             checks,
             timing,
             failed_checks,
@@ -9519,7 +9538,10 @@ pub(super) fn landed_feed(
     let unsettled = |rows: &[crate::landed::LandedRow]| {
         use crate::landed::Ci;
         rows.iter()
-            .filter(|r| matches!(r.ci_at(now_ms), Ci::Running | Ci::Unknown | Ci::Cancelled))
+            .filter(|r| {
+                let ci = r.ci_at(now_ms);
+                ci.not_finished() || matches!(ci, Ci::Unknown | Ci::Cancelled)
+            })
             .count() as u64
     };
     let mut not_settled = (unsettled(&rows), (rows.len() as i64) < total);

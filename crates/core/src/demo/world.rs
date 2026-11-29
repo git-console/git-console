@@ -1959,6 +1959,7 @@ fn landed_row(now: Time, landing: usize) -> LandedRow {
         } else {
             vec![]
         },
+        retry_not_known: false,
         checks,
         timing: crate::landed::CiTiming {
             took_ms: Some(last - first),

@@ -448,7 +448,7 @@ fn timing_of(ci: ngt_core::landed::Ci) -> ngt_core::landed::CiTiming {
     let (actions, took) = match ci {
         Ci::Pass => (Actions::Green, Some(6 * MIN)),
         Ci::Fail => (Actions::Failed, Some(9 * MIN)),
-        Ci::Running => (Actions::Running, None),
+        Ci::Running | Ci::Waiting | Ci::Pending => (Actions::Running, None),
         Ci::Cancelled => (Actions::Cancelled, None),
         Ci::NoRuns => (Actions::None, None),
         Ci::Unknown => (Actions::NotReached, None),
@@ -1859,6 +1859,7 @@ mod merged_pr {
             cancelled: vec![],
             checks: Vec::new(),
             passed_on_retry: vec![],
+            retry_not_known: false,
             timing: timing_of(ci),
             failed_checks: Vec::new(),
         }
@@ -2640,6 +2641,35 @@ mod journey_line {
                 let words = words(&v, 120);
                 let want = format!("· CI on main {state} · Actions time not known: {why} ·");
                 assert!(words.contains(&want), "{want}\n{words}");
+            }
+        }
+    }
+
+    /// #870: CI on main that runs, waits, or has not finished says so,
+    /// as Landed says it; it is never "no CI".
+    #[test]
+    fn ci_on_main_that_has_not_finished_says_how() {
+        use ngt_core::landed::{Actions, Ci, CiTiming};
+        for (ci, word) in [
+            (Ci::Running, "running"),
+            (Ci::Waiting, "waiting"),
+            (Ci::Pending, "pending"),
+        ] {
+            for icons in [IconSet::Unicode, IconSet::Ascii] {
+                let mut v = released();
+                let tip = &mut v.landing.as_mut().unwrap().commits[0];
+                tip.ci = ci;
+                tip.timing = CiTiming {
+                    actions: Actions::Running,
+                    ..Default::default()
+                };
+                let words = words_in(icons, &v, 120);
+                assert!(
+                    words.contains(&format!("CI on main {word}"))
+                        || words.contains(&format!("CI on main ◉ {word}")),
+                    "{word}\n{words}"
+                );
+                assert!(!words.contains("no CI on main"), "{word}\n{words}");
             }
         }
     }
@@ -17753,6 +17783,7 @@ mod landed_view {
             cancelled: vec![],
             checks: Vec::new(),
             passed_on_retry: vec![],
+            retry_not_known: false,
             timing: timing_of(ci),
             failed_checks: Vec::new(),
         }
@@ -18343,6 +18374,28 @@ mod landed_view {
         );
     }
 
+    /// #870: a landing whose runs wait to start says "waiting", not
+    /// "running"; one whose CI has not finished where ngt does not know
+    /// which says "pending". Narrow, where the CI column is a glyph that
+    /// they share with "running", the word follows the title.
+    #[test]
+    fn a_waiting_landing_says_waiting() {
+        let mut h = opened(IconSet::Unicode).no_preview();
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("running"), "{screen}");
+        for (ci, word) in [(Ci::Waiting, "waiting"), (Ci::Pending, "pending")] {
+            let mut f = feed();
+            let i = f.rows.iter().position(|r| r.ci == Ci::Running).unwrap();
+            f.rows[i].ci = ci;
+            h.app.update(&Update::Landed(Box::new(f)));
+            for width in [200, 60] {
+                let screen = h.screen(width, 50);
+                assert!(!screen.contains("running"), "{width} {word}\n{screen}");
+                assert!(screen.contains(word), "{width} {word}\n{screen}");
+            }
+        }
+    }
+
     /// NEX-381: Landed asks to prefetch the chosen landing's PR and the
     /// PRs of the rows ahead, by repo and number, as the list does. A
     /// direct push asks for nothing; the Health tab, no rows of PRs,
@@ -18783,6 +18836,9 @@ mod landed_view {
             ),
             (Ci::Pass, Actions::Running, HOUR, None, Some("running")),
             (Ci::Running, Actions::Running, HOUR, None, None),
+            // #870: the CI word says it has not finished.
+            (Ci::Waiting, Actions::Running, HOUR, None, None),
+            (Ci::Pending, Actions::Running, HOUR, None, None),
             (
                 Ci::Pass,
                 Actions::NoTime,
@@ -23552,6 +23608,7 @@ mod ci_board {
             } else {
                 vec![]
             },
+            retry_not_known: false,
             timing: match ci {
                 Ci::Pass => ngt_core::landed::CiTiming {
                     actions: ngt_core::landed::Actions::ReRun,
@@ -25136,6 +25193,7 @@ mod search_view {
             cancelled: vec![],
             checks: Vec::new(),
             passed_on_retry: vec![],
+            retry_not_known: false,
             timing: timing_of(Ci::Pass),
             failed_checks: Vec::new(),
         };
@@ -36481,6 +36539,7 @@ mod xray_path_view {
             cancelled: vec![],
             checks: Vec::new(),
             passed_on_retry: vec![],
+            retry_not_known: false,
             timing: timing_of(ci),
             failed_checks: Vec::new(),
         }
@@ -51833,6 +51892,7 @@ with 50 workers.\n2. Wait for the token to expire.\n3. Count the 401s.\n\n</deta
             cancelled: vec![],
             checks: Vec::new(),
             passed_on_retry: vec![],
+            retry_not_known: false,
             timing: ngt_core::landed::CiTiming {
                 took_ms: Some(9 * MIN),
                 queued_ms: None,
@@ -52077,6 +52137,32 @@ with 50 workers.\n2. Wait for the token to expire.\n3. Count the 401s.\n\n</deta
         let words = journey_words(&opened(IconSet::Unicode, page).screen(120, 34));
         let want = "CI on main ✓ · Actions time not known: re-run";
         assert!(words.contains(want), "{words}");
+    }
+
+    /// #870: CI on main that waits, or has not finished, says so, as the
+    /// PR's journey; never "no CI".
+    #[test]
+    fn ci_on_main_that_has_not_finished_says_how() {
+        use ngt_core::landed::Ci;
+        for (ci, word) in [
+            (Ci::Running, "running"),
+            (Ci::Waiting, "waiting"),
+            (Ci::Pending, "pending"),
+        ] {
+            let mut page = released();
+            let tip = &mut page.landing.as_mut().unwrap().commits[0];
+            tip.ci = ci;
+            tip.timing = ngt_core::landed::CiTiming {
+                actions: ngt_core::landed::Actions::Running,
+                ..Default::default()
+            };
+            let words = journey_words(&opened(IconSet::Unicode, page).screen(120, 34));
+            assert!(
+                words.contains(&format!("CI on main ◉ {word}")),
+                "{word}\n{words}"
+            );
+            assert!(!words.contains("no CI on main"), "{word}\n{words}");
+        }
     }
 
     /// The shipped issue: closed by its PR, CI on main, the release and

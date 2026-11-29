@@ -1180,13 +1180,14 @@ impl IssueView {
                 Span::styled(if words { "passed" } else { t.icons.ok }, t.good),
                 Span::raw(took.clone()),
             ]),
-            (State::None, Some(Ci::Running)) => parts.push(vec![
+            // Runs, waits, or one of the two (#870), as Landed says it.
+            (State::None, Some(now)) if now.not_finished() => parts.push(vec![
                 Span::styled(format!("{ci_name} "), t.muted),
                 Span::styled(
                     if words {
-                        "running".to_owned()
+                        now.as_str().to_owned()
                     } else {
-                        format!("{} running", t.icons.pending)
+                        format!("{} {}", t.icons.pending, now.as_str())
                     },
                     t.pending,
                 ),

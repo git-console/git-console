@@ -6951,6 +6951,7 @@ mod tests {
             cancelled: vec![],
             checks: Vec::new(),
             passed_on_retry: vec![],
+            retry_not_known: false,
             timing: Default::default(),
             failed_checks: Vec::new(),
         };

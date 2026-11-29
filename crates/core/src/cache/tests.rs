@@ -22255,7 +22255,11 @@ mod flow_rows {
         let mut running = run(1, 1, "CI", 'b', "success", 1);
         running.status = "in_progress".into();
         running.conclusion = None;
-        let runs = vec![running, run(2, 1, "CI", 'c', "success", 1)];
+        // #870: a queued run waits; its landing is not settled either.
+        let mut queued = run(2, 1, "CI", 'c', "success", 1);
+        queued.status = "queued".into();
+        queued.conclusion = None;
+        let runs = vec![running, queued];
         let commits = vec![bot.clone(), mine];
         cache
             .record_landed(landed(commits, &[10, 11], runs), T, T)
@@ -22276,9 +22280,9 @@ mod flow_rows {
             let f = feed.facts.unwrap();
             (feed.rows.len(), f.unsettled, f.unsettled_cut)
         };
-        assert_eq!(read(None).await, (2, 1, false));
-        assert_eq!(read(Some("-author-kind:bot")).await, (1, 1, false));
-        assert_eq!(read(Some("@nobody")).await, (0, 1, false));
+        assert_eq!(read(None).await, (2, 2, false));
+        assert_eq!(read(Some("-author-kind:bot")).await, (1, 2, false));
+        assert_eq!(read(Some("@nobody")).await, (0, 2, false));
         // More of the bot's than a read looks at: at least.
         let more = (0..=FEED_LIMIT)
             .map(|i| {
@@ -22660,7 +22664,9 @@ mod flow_rows {
             by('d'),
             (Ci::Fail, vec![failed_check("buildkite/bun")], None)
         );
-        assert_eq!(by('e'), (Ci::Running, vec![], None));
+        // #870: its runs passed, and another check is pending: no stored
+        // run says whether it runs or waits.
+        assert_eq!(by('e'), (Ci::Pending, vec![], None), "not finished only");
         assert_eq!(by('f'), (Ci::Unknown, vec![], None), "not read: unknown");
         assert_eq!(by('b'), (Ci::Fail, vec![failed_check("CodSpeed")], None));
         assert_eq!(
@@ -23324,6 +23330,8 @@ mod flow_rows {
         let before = rows(cache.clone()).await;
         let first = before.iter().find(|r| r.oid == oid('d')).unwrap();
         assert!(first.passed_on_retry.is_empty(), "no retry seen yet");
+        // #870: "Lint" passed at attempt 2, and ngt has not read attempt 1.
+        assert!(first.retry_not_known, "Lint's attempt 1 is not read");
         assert_eq!(first.timing.queued_ms, Some(60_000), "attempt 1 waited");
         // The re-run of "Tests" passes on the same commit, and the sync
         // that reads it reads the rollup again (NEX-333).
@@ -23352,6 +23360,10 @@ mod flow_rows {
             "only with a failed attempt seen"
         );
         assert_eq!(merged.ci, crate::landed::Ci::Pass);
+        // #870: "Tests" passed on retry; "Lint" is still not known, and
+        // ngt saw "Tests" fail, so `ci:retried` holds.
+        assert!(merged.retry_not_known);
+        assert_eq!(merged.retried(T), Some(true));
         // #663: both workflows ran again, so there is no time, and no end
         // for the journey.
         assert_eq!(merged.timing.actions, crate::landed::Actions::ReRun);
@@ -23376,6 +23388,24 @@ mod flow_rows {
         assert!(by('e').no_pr(), "a direct push");
         assert_eq!(by('e').pr_facts, None);
         assert!(by('f').no_pr(), "a force push");
+        // #870: ngt reads Lint's attempt 1: it passed. Whether the commit
+        // passed on retry is known now; a re-run that ngt saw fail still
+        // says so.
+        let mut read = landed(vec![], &[], vec![]);
+        read.run_facts = crate::landed::RunFacts {
+            earlier: vec![crate::landed::EarlierAttempt {
+                run_id: 10,
+                attempt: 2,
+                failed: false,
+            }],
+            jobs: vec![],
+            ..Default::default()
+        };
+        cache.record_landed(read, T + 2, T + 2).await.unwrap();
+        let got = rows(cache.clone()).await;
+        let merged = got.iter().find(|r| r.oid == oid('d')).unwrap();
+        assert!(!merged.retry_not_known, "Lint's attempt 1 is read");
+        assert_eq!(merged.passed_on_retry, ["Tests"]);
     }
 
     /// #676, step 96: whether a person reviewed a landed PR is stored with

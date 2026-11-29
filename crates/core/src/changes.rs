@@ -455,9 +455,15 @@ pub fn landed(
                 None if oldest.is_some_and(|o| r.landed_at_ms >= o) => Change::Update,
                 None => return None,
                 Some(was) => match (was, ci) {
-                    (Ci::Pass | Ci::Running | Ci::Cancelled | Ci::NoRuns, Ci::Fail) => {
-                        Change::Escalation
-                    }
+                    (
+                        Ci::Pass
+                        | Ci::Running
+                        | Ci::Waiting
+                        | Ci::Pending
+                        | Ci::Cancelled
+                        | Ci::NoRuns,
+                        Ci::Fail,
+                    ) => Change::Escalation,
                     _ => return None,
                 },
             };
@@ -643,6 +649,7 @@ mod tests {
             cancelled: vec![],
             checks: Vec::new(),
             passed_on_retry: vec![],
+            retry_not_known: false,
             timing: Default::default(),
             failed_checks: Vec::new(),
         }
@@ -659,12 +666,17 @@ mod tests {
             row(2, NOW - h, Ci::Running),
             row(3, NOW - 2 * h, Ci::Unknown),
             row(4, NOW - 3 * h, Ci::Running),
+            // #870: CI that waited, or had not finished, and fails now.
+            row(6, NOW - 4 * h, Ci::Waiting),
+            row(7, NOW - 5 * h, Ci::Pending),
         ];
         let new = vec![
             row(1, NOW, Ci::Running),
             row(2, NOW - h, Ci::Fail),
             row(3, NOW - 2 * h, Ci::Fail),
             row(4, NOW - 3 * h, Ci::Pass),
+            row(6, NOW - 4 * h, Ci::Fail),
+            row(7, NOW - 5 * h, Ci::Fail),
             row(5, NOW - 9 * h, Ci::Pass),
         ];
         let got: Vec<(String, Change)> = landed(&old, &new, NOW)
@@ -675,7 +687,9 @@ mod tests {
             got,
             [
                 ("1".into(), Change::Update),
-                ("2".into(), Change::Escalation)
+                ("2".into(), Change::Escalation),
+                ("6".into(), Change::Escalation),
+                ("7".into(), Change::Escalation),
             ]
         );
         assert!(landed(&[], &new, NOW).is_empty(), "a first read");

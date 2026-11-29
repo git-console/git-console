@@ -1416,3 +1416,10 @@ actionable.
   its own rule. `CHECK_MEDIANS_SQL` keeps its partial index's condition
   word for word: a new column goes in the select only if the index
   holds it.
+- Landed's CI that has not finished has three states (#870): `Running`
+  (a newest run is `in_progress`), `Waiting` (none is, one is queued,
+  waiting, requested or pending) and `Pending` (not known which: a run
+  status ngt does not know, or a pending rollup no run explains). Where
+  code means "not finished", use `Ci::not_finished()`, never
+  `Ci::Running` alone. `Pending` is on neither side of `ci:running` and
+  `ci:waiting`.

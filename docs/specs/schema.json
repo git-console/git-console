@@ -1029,7 +1029,7 @@
               ]
             },
             "ci": {
-              "description": "The landed commit's CI, as `ngt landed` gives it (`pass`, `fail`,\n`running`, `cancelled`, `no_runs`, `unknown`); `null`: no landed\ncommit.",
+              "description": "The landed commit's CI, as `ngt landed` gives it (`pass`, `fail`,\n`running`, `waiting`, `pending`, `cancelled`, `no_runs`,\n`unknown`); `null`: no landed commit.",
               "type": [
                 "string",
                 "null"
@@ -8894,7 +8894,7 @@
               "type": "array"
             },
             "ci": {
-              "description": "`pass`, `fail`, `running`, `cancelled`, `no_runs` or `unknown`.",
+              "description": "`pass`, `fail`, `running`, `waiting`, `pending`, `cancelled`,\n`no_runs` or `unknown`. `running`: a workflow's newest run is in\nprogress; `waiting`: none is, and one waits to start (queued, or\nwaiting for an approval); `pending`: not finished, and ngt does not\nknow whether it runs or waits (#870).",
               "type": "string"
             },
             "ci_on": {
@@ -8921,7 +8921,7 @@
               ]
             },
             "ci_took_unknown": {
-              "description": "Why `ci_took_ms` is `null`: `no_runs`, `running`, `rerun` (a\nworkflow was run again: its end can be days later), `skipped` (only\nskipped runs), `cancelled` (a run was cancelled, before a job started\nor after: its CI did not run whole, whatever else ended), `queue`\n(only the merge queue ran it, before the merge), `not_reached` (the\nrun list does not reach back to its landing), `not_settled` (it was\nnot read 10 minutes after the landing: another run can appear),\n`expired` (the host can have deleted its runs) or `not_known` (the\nhost gave no time, or a result ngt does not know). `null` with a\ntime.",
+              "description": "Why `ci_took_ms` is `null`: `no_runs`, `running` (a push run has\nnot finished: it runs or waits to start), `rerun` (a\nworkflow was run again: its end can be days later), `skipped` (only\nskipped runs), `cancelled` (a run was cancelled, before a job started\nor after: its CI did not run whole, whatever else ended), `queue`\n(only the merge queue ran it, before the merge), `not_reached` (the\nrun list does not reach back to its landing), `not_settled` (it was\nnot read 10 minutes after the landing: another run can appear),\n`expired` (the host can have deleted its runs) or `not_known` (the\nhost gave no time, or a result ngt does not know). `null` with a\ntime.",
               "type": [
                 "string",
                 "null"
@@ -13392,7 +13392,7 @@
               ]
             },
             "ci": {
-              "description": "The landed commit's CI, as `ngt landed` gives it (`pass`, `fail`,\n`running`, `cancelled`, `no_runs`, `unknown`); `null`: no landed\ncommit.",
+              "description": "The landed commit's CI, as `ngt landed` gives it (`pass`, `fail`,\n`running`, `waiting`, `pending`, `cancelled`, `no_runs`,\n`unknown`); `null`: no landed commit.",
               "type": [
                 "string",
                 "null"

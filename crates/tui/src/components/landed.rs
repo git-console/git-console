@@ -543,6 +543,8 @@ pub(crate) fn ci_word(ci: Ci) -> &'static str {
         Ci::Pass => "passing",
         Ci::Fail => "failing",
         Ci::Running => "running",
+        Ci::Waiting => "waiting",
+        Ci::Pending => "pending",
         Ci::Cancelled => "cancelled",
         Ci::NoRuns => "no runs",
         Ci::Unknown => "not known",
@@ -554,7 +556,7 @@ pub(crate) fn ci_label(ci: Ci, t: &Theme) -> (String, Style) {
     let (icon, style) = match ci {
         Ci::Pass => (t.icons.ok, t.good),
         Ci::Fail => (t.icons.bad, t.alert),
-        Ci::Running => (t.icons.pending, t.pending),
+        Ci::Running | Ci::Waiting | Ci::Pending => (t.icons.pending, t.pending),
         Ci::Cancelled | Ci::NoRuns => (t.icons.none, t.muted),
         Ci::Unknown => (t.icons.unknown, t.muted),
     };
@@ -2380,8 +2382,9 @@ impl LandedView {
         // Tags in their own tone after the title (NEX-254's rule): in
         // brackets where the tones cannot show them.
         let mut tags: Vec<(String, Style)> = Vec::new();
-        // No word in the CI column, and a glyph that two states share.
-        let said = c.ci <= 2 && ci_now == Ci::Cancelled;
+        // No word in the CI column, and a glyph that two states share:
+        // running keeps the glyph alone, waiting and pending say it (#870).
+        let said = c.ci <= 2 && matches!(ci_now, Ci::Cancelled | Ci::Waiting | Ci::Pending);
         if said {
             tags.push((ci_word(ci_now).to_owned(), ci_style));
         }

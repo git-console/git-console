@@ -551,7 +551,7 @@ pub fn of(input: &Input<'_>) -> Journey {
                         ci_no_time = tip.no_time(input.now_ms);
                         done(tip.timing_at(input.now_ms).ended_at_ms)
                     }
-                    Ci::Running | Ci::NoRuns => NONE,
+                    Ci::Running | Ci::Waiting | Ci::Pending | Ci::NoRuns => NONE,
                     Ci::Unknown => (State::Unknown(Why::LandedUnknown), None),
                 };
                 let placement = tip.placement();
@@ -1045,6 +1045,7 @@ mod tests {
             cancelled: vec![],
             checks: Vec::new(),
             passed_on_retry: vec![],
+            retry_not_known: false,
             timing: Default::default(),
             failed_checks: Vec::new(),
         }
@@ -1157,6 +1158,18 @@ mod tests {
                 ("release", "done", None, None),
             ]
         );
+        // #870: CI that waits, or has not finished, is not done either.
+        let not_finished = [Ci::Waiting, Ci::Pending].map(|ci| {
+            let mut t = tip.clone();
+            t.ci = ci;
+            (ci, landing(vec![t], "main", true))
+        });
+        for (ci, landed) in &not_finished {
+            i.landing = Some(landed);
+            let j = of(&i);
+            assert_eq!(shape(&j)[6], ("ci_on_base", "none", None, None), "{ci:?}");
+            assert_eq!(j.ci, Some(*ci));
+        }
         // No runs on a landing older than the repo keeps CI history: the
         // runs may be gone, so not known, never "none" (NEX-75).
         tip.ci = Ci::NoRuns;

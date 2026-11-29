@@ -3139,6 +3139,7 @@ fn open_full_landed_with(app: &mut ngt_tui::app::App, outside: u64) -> ngt_core:
             cancelled: vec![],
             checks: Vec::new(),
             passed_on_retry: vec![],
+            retry_not_known: false,
             timing: Default::default(),
             failed_checks: Vec::new(),
         })
@@ -3629,6 +3630,7 @@ fn a_keystroke_in_a_full_runs_view_repaints_within_budget() {
             cancelled: vec![],
             checks: Vec::new(),
             passed_on_retry: vec![],
+            retry_not_known: false,
             timing: Default::default(),
             failed_checks: Vec::new(),
         }],
@@ -4467,6 +4469,7 @@ fn a_keystroke_in_a_full_ci_board_repaints_within_budget() {
         cancelled: vec![],
         checks: Vec::new(),
         passed_on_retry: vec![],
+        retry_not_known: false,
         timing: Default::default(),
         failed_checks: Vec::new(),
     };
