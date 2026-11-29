@@ -2025,6 +2025,10 @@ pub struct PrLanding {
     /// GitHub's rollup of its newest commit (NEX-333): "no checks" is read
     /// only here, as the runs list alone cannot say it.
     pub rollup: Rollup,
+    /// How often the repo releases (#669), from its stored releases.
+    /// `None`: not read with this landing (only the PR view's read gives
+    /// it).
+    pub rhythm: Option<crate::release_rhythm::Rhythm>,
 }
 
 /// What the view's summary says of a whole window (NEX-262).
@@ -2857,6 +2861,8 @@ pub struct RepoReleases {
     /// `None`: not read, as the release cannot head a row of the window
     /// (its base is below the window's oldest landing); it says nothing.
     pub fixed: Vec<Option<ReleaseFixes>>,
+    /// How often the repo releases (#669), from the same stored list.
+    pub rhythm: crate::release_rhythm::Rhythm,
 }
 
 /// Where each release goes among the rows shown (NEX-313): above the

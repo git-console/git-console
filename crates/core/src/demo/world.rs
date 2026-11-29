@@ -1137,6 +1137,7 @@ pub fn pr_view(now: Time, number: u64) -> PrView {
                 (Some(_), true) => crate::landed::Rollup::Failure,
                 (Some(_), false) => crate::landed::Rollup::Success,
             },
+            rhythm: None,
         }
     });
     PrView {

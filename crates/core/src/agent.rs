@@ -50,6 +50,8 @@ pub const UNTRUSTED_LANDED: &[&str] = &[
     // A release's tag and the issues it fixed (#614).
     "tag",
     "fixes",
+    // The last release's tag (#669).
+    "release_rhythm",
 ];
 
 /// Where an agent stopped reading the event store: the cache that gave the
@@ -603,6 +605,12 @@ pub fn branches(feed: &Feed, now_ms: i64, vis: &Visibility) -> Vec<Value> {
         .map(|row| {
             let of = releases.iter().find(|p| p.repo == row.repo);
             let (unreleased, unknown_reason) = unreleased(of);
+            // Beside commits that wait to ship (#669).
+            let waits = of.filter(
+                |p| matches!(&p.unreleased, crate::landed::Unreleased::Known(w) if w.commits > 0),
+            );
+            let (release_rhythm, release_rhythm_unknown) =
+                release_rhythm_record(waits.map(|p| &p.rhythm));
             value(LandedRecord::Branch(r::Branch {
                 repo: clean(&row.repo),
                 tip: row.oid.clone(),
@@ -612,6 +620,8 @@ pub fn branches(feed: &Feed, now_ms: i64, vis: &Visibility) -> Vec<Value> {
                 failed_checks: failed_checks(&row.failed_checks),
                 unreleased,
                 unknown_reason,
+                release_rhythm,
+                release_rhythm_unknown,
                 trust: Trust::host_text(vis.of_name(&row.repo)),
             }))
         })
@@ -844,6 +854,8 @@ pub const UNTRUSTED_PR_STATUS: &[&str] = &[
     "drift",
     "checked_on_head",
     "checks_end",
+    // The last release's tag (#669).
+    "release_rhythm",
 ];
 
 /// The PR a target names in this cache; `None` when an `owner/repo#n` is
@@ -1733,6 +1745,13 @@ pub fn pr_status_row(pr: &crate::cache::PrView, now_ms: i64, vis: &Visibility) -
         }
         None => (None, None),
     };
+    // Beside "not released" only (#669). The PR view's read gives it
+    // with the landing; without it, it was not read.
+    let release_rhythm = match pr.landing.as_ref().and_then(|l| l.rhythm.as_ref()) {
+        _ if standing_of(pr, now_ms).stage != crate::standing::Stage::Unreleased => (None, None),
+        Some(rhythm) => release_rhythm_record(Some(rhythm)),
+        None => release_rhythm_record(Some(&crate::release_rhythm::Rhythm::NotRead)),
+    };
     r::PrStatus {
         id: s.id.to_string(),
         repo: clean(&s.pr_ref.full_name),
@@ -1798,6 +1817,8 @@ pub fn pr_status_row(pr: &crate::cache::PrView, now_ms: i64, vis: &Visibility) -
         checks_end_unknown: checks_end.1,
         journey: journey_record(pr, now_ms),
         standing: standing_record(pr, now_ms),
+        release_rhythm: release_rhythm.0,
+        release_rhythm_unknown: release_rhythm.1,
         drift: drift_record(pr),
         drift_error: match &pr.drift {
             Some(crate::drift::Drift::NotRead { failed: Some(f) }) => Some(clean(&f.code)),
@@ -1972,12 +1993,52 @@ fn auto_merge_record(pr: &crate::cache::PrView) -> OrUnknown<Option<r::AutoMerge
 }
 
 /// The PR's standing: as its read gave it, else as of `now_ms`.
+fn standing_of(pr: &crate::cache::PrView, now_ms: i64) -> crate::standing::Standing {
+    pr.standing
+        .clone()
+        .unwrap_or_else(|| crate::standing::of_view(pr, now_ms))
+}
+
+/// How often a repo releases (#669), as a record and why it is not
+/// known. Left out (`None`) when nothing waits, and for a repo with no
+/// release and no tag: it says nothing.
+fn release_rhythm_record(
+    rhythm: Option<&crate::release_rhythm::Rhythm>,
+) -> (
+    Option<OrUnknown<r::ReleaseRhythm>>,
+    Option<Option<&'static str>>,
+) {
+    use crate::release_rhythm::Rhythm;
+    match rhythm {
+        None | Some(Rhythm::NoReleases) => (None, None),
+        Some(Rhythm::Usual(u)) => (
+            Some(OrUnknown::Known(r::ReleaseRhythm {
+                p50_ms: u.p50_ms,
+                p25_ms: u.p25_ms,
+                p75_ms: u.p75_ms,
+                gaps: u.gaps(),
+                prereleases: u.left_out("prerelease"),
+                moving: u.left_out("moving"),
+                off_main: u.left_out("off_main"),
+                same_hour: u.left_out("same_hour"),
+                last_tag: clean(&u.last_tag),
+                last_at_ms: u.last_at_ms,
+                since_last_ms: u.since_last_ms(),
+                from_ms: u.from_ms(),
+                to_ms: u.read_ms,
+                source: u.measure.source,
+                rule: u.measure.rule.name,
+            })),
+            Some(None),
+        ),
+        Some(other) => (Some(OrUnknown::UNKNOWN), Some(other.unknown_code())),
+    }
+}
+
+/// The PR's standing as a record.
 fn standing_record(pr: &crate::cache::PrView, now_ms: i64) -> r::Standing {
     use crate::standing::Track;
-    let s = pr
-        .standing
-        .clone()
-        .unwrap_or_else(|| crate::standing::of_view(pr, now_ms));
+    let s = standing_of(pr, now_ms);
     let (track, why) = match &s.track {
         Track::On => ("on", None),
         Track::Off(why) => ("off", Some(why.as_str())),
@@ -2366,6 +2427,7 @@ mod tests {
                 }),
                 read_failed: true,
                 tip: None,
+                rhythm: crate::release_rhythm::Rhythm::NotRead,
                 fixed: Vec::new(),
             }],
             ..Default::default()
@@ -2380,8 +2442,26 @@ mod tests {
                                     "oldest_landed_ms": 3, "read_at_ms": 4,
                                     "read_failed": true },
                     "unknown_reason": null,
+                    "release_rhythm": "unknown", "release_rhythm_unknown": "not_read",
                     "trust": { "integrity": "untrusted", "confidentiality": "private" } })
         );
+        // #669: how often the repo releases, beside commits that wait;
+        // none when nothing waits.
+        if let Some(w) = feed.facts.as_mut() {
+            w.releases[0].rhythm = crate::release_rhythm::Rhythm::Uneven;
+        }
+        assert_eq!(
+            branches(&feed, 5, &vis)[0]["release_rhythm_unknown"],
+            json!("uneven")
+        );
+        if let Some(w) = feed.facts.as_mut()
+            && let crate::landed::Unreleased::Known(k) = &mut w.releases[0].unreleased
+        {
+            k.commits = 0;
+        }
+        let none = &branches(&feed, 5, &vis)[0];
+        assert!(none.get("release_rhythm").is_none(), "{none}");
+        assert!(none.get("release_rhythm_unknown").is_none(), "{none}");
         if let Some(w) = feed.facts.as_mut() {
             w.releases[0].unreleased = crate::landed::Unreleased::NoReleases;
         }
@@ -2482,6 +2562,7 @@ mod tests {
             unreleased: Unreleased::NoReleases,
             read_failed: false,
             tip: None,
+            rhythm: crate::release_rhythm::Rhythm::NotRead,
             fixed: vec![
                 None,
                 fixes(&[], false),
@@ -6512,6 +6593,106 @@ mod golden {
         }
     }
 
+    /// #669: `pr status` gives a change that is not released its repo's
+    /// release rhythm, with its count, window and source, or `unknown` and
+    /// why. At another stage it is left out.
+    #[test]
+    fn not_released_says_how_often_the_repo_releases() {
+        use crate::landed::{PrLanding, RevertLink, StoredTag, Tag, TagSource, TagState};
+        use crate::release_rhythm::Rhythm;
+        const DAY: i64 = 86_400_000;
+        let vis = Visibility::default();
+        let read = 40 * DAY;
+        let tags: Vec<StoredTag> = (0..5)
+            .map(|i| StoredTag {
+                tag: Tag {
+                    name: format!("v1.{i}\u{1b}[2J"),
+                    commit_oid: "b".repeat(40),
+                    at_ms: read - DAY - (4 - i) * 7 * DAY,
+                    prerelease: false,
+                },
+                moving: false,
+                base_seq: Some(1),
+            })
+            .collect();
+        let state = TagState {
+            source: Some(TagSource::Releases),
+            synced_ms: Some(read),
+            complete_from_ms: Some(read - 31 * DAY),
+        };
+        let of =
+            |tags: &[StoredTag]| crate::release_rhythm::of(tags.iter().map(|t| (1, t)), &state);
+        let view = |release: Release, rhythm: Option<Rhythm>| {
+            let mut summary = summary(7, true);
+            summary.state = ngt_proto::PrState::Merged;
+            crate::cache::PrView {
+                drift: None,
+                standing: None,
+                summary,
+                body: String::new(),
+                code: Default::default(),
+                doc: std::sync::Arc::new(crate::markdown::Doc::parse("")),
+                node_id: "PR_7".into(),
+                detail: None,
+                since_review: None,
+                landing: Some(PrLanding {
+                    commits: vec![landed_row(PrLink::Pr(7), release, RevertLink::None)],
+                    branch: Some("main".into()),
+                    synced: true,
+                    read_ms: Some(read),
+                    rhythm,
+                    ..Default::default()
+                }),
+                files: None,
+                overlap: None,
+                checked: None,
+            }
+        };
+        let status = pr_status(&view(Release::NotYet, Some(of(&tags))), read + DAY, &vis);
+        assert_eq!(status["standing"]["stage"], "unreleased");
+        assert_eq!(
+            status["release_rhythm"],
+            serde_json::json!({
+                "p50_ms": 7 * DAY, "p25_ms": 7 * DAY, "p75_ms": 7 * DAY, "gaps": 4,
+                "prereleases": 0, "moving": 0, "off_main": 0, "same_hour": 0,
+                "last_tag": "v1.4 [2J", "last_at_ms": read - DAY, "since_last_ms": DAY,
+                "from_ms": read - 31 * DAY, "to_ms": read,
+                "source": "releases", "rule": "release_gap",
+            }),
+            "{status}"
+        );
+        assert_eq!(status["release_rhythm_unknown"], Value::Null);
+        assert!(UNTRUSTED_PR_STATUS.contains(&"release_rhythm"));
+        let unknown = |rhythm| {
+            let s = pr_status(&view(Release::NotYet, rhythm), read + DAY, &vis);
+            (
+                s["release_rhythm"].clone(),
+                s["release_rhythm_unknown"].clone(),
+            )
+        };
+        // Four releases: too few, never a number.
+        assert_eq!(
+            unknown(Some(of(&tags[1..]))),
+            ("unknown".into(), "too_few".into())
+        );
+        // A read that did not read the releases: not read.
+        assert_eq!(unknown(None), ("unknown".into(), "not_read".into()));
+        // Only tags: no release times.
+        assert_eq!(
+            unknown(Some(Rhythm::TagsOnly)),
+            ("unknown".into(), "tags_only".into())
+        );
+        // Released: nothing waits, so no rhythm.
+        let released = Release::Tag {
+            name: "v1.5".into(),
+            prerelease: false,
+        };
+        let status = pr_status(&view(released, Some(of(&tags))), read + DAY, &vis);
+        assert_eq!(status["standing"]["stage"], "released");
+        assert!(status.get("release_rhythm").is_none(), "{status}");
+        assert!(status.get("release_rhythm_unknown").is_none(), "{status}");
+    }
+
     /// #669: `ci <PR>` gives each running check its time against its
     /// passing runs, with their count, window and source, or `unknown`
     /// and why; a check that is done has none. `meta.checks_end` and `pr
@@ -7483,6 +7664,7 @@ mod golden {
                         unreleased,
                         read_failed: false,
                         tip: None,
+                        rhythm: crate::release_rhythm::Rhythm::NotRead,
                         fixed: Vec::new(),
                     }],
                     ..Default::default()
@@ -7526,6 +7708,7 @@ mod golden {
                     unreleased: crate::landed::Unreleased::NoReleases,
                     read_failed: false,
                     tip: None,
+                    rhythm: crate::release_rhythm::Rhythm::NotRead,
                     fixed: vec![
                         fixes(&[], false),
                         fixes(&[("o/r", 12)], false),
@@ -8051,6 +8234,33 @@ mod golden {
                 actions: crate::landed::Actions::ReRun,
                 ..Default::default()
             };
+            out.push(pr_status(&journey, 5_000, &vis));
+            // #669: not released yet, beside how often the repo releases.
+            let day = 86_400_000;
+            let tags: Vec<crate::landed::StoredTag> = (0..6)
+                .map(|i| crate::landed::StoredTag {
+                    tag: crate::landed::Tag {
+                        name: format!("v1.{i}\u{1b}[31m"),
+                        commit_oid: "b".repeat(40),
+                        at_ms: i * 6 * day + i * 3_600_000,
+                        prerelease: i == 5,
+                    },
+                    moving: false,
+                    base_seq: Some(1),
+                })
+                .collect();
+            let held = crate::landed::TagState {
+                source: Some(crate::landed::TagSource::Releases),
+                synced_ms: Some(31 * day),
+                complete_from_ms: Some(0),
+            };
+            let landing = journey.landing.as_mut().unwrap();
+            landing.commits[0].release = Release::NotYet;
+            landing.commits[0].released_after_ms = None;
+            landing.rhythm = Some(crate::release_rhythm::of(
+                tags.iter().map(|t| (1, t)),
+                &held,
+            ));
             out.push(pr_status(&journey, 5_000, &vis));
         }
         out.push(pr_status_end());

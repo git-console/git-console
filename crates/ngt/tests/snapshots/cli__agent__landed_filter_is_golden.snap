@@ -197,7 +197,8 @@ expression: filtered
       "unreleased",
       "red_streaks",
       "tag",
-      "fixes"
+      "fixes",
+      "release_rhythm"
     ]
   }
 }

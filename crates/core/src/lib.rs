@@ -51,6 +51,7 @@ pub mod plan;
 pub mod prefs;
 pub mod provider;
 pub mod records;
+pub mod release_rhythm;
 pub mod rerun;
 pub mod review;
 pub mod run_again;

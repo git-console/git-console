@@ -56,7 +56,8 @@ expression: all
       "unreleased",
       "red_streaks",
       "tag",
-      "fixes"
+      "fixes",
+      "release_rhythm"
     ]
   },
   "not_read": {
@@ -112,7 +113,8 @@ expression: all
       "unreleased",
       "red_streaks",
       "tag",
-      "fixes"
+      "fixes",
+      "release_rhythm"
     ]
   },
   "queued": {
@@ -168,7 +170,8 @@ expression: all
       "unreleased",
       "red_streaks",
       "tag",
-      "fixes"
+      "fixes",
+      "release_rhythm"
     ]
   },
   "read": {
@@ -224,7 +227,8 @@ expression: all
       "unreleased",
       "red_streaks",
       "tag",
-      "fixes"
+      "fixes",
+      "release_rhythm"
     ]
   }
 }

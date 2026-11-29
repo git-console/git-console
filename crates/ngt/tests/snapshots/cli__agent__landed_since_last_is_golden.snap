@@ -58,6 +58,8 @@ expression: v
       "failed": [],
       "failed_checks": [],
       "landed_at_ms": "[time]",
+      "release_rhythm": "unknown",
+      "release_rhythm_unknown": "too_few",
       "repo": "org/app",
       "tip": "0000000000000000000000000000000000000007",
       "trust": {
@@ -155,7 +157,8 @@ expression: v
       "unreleased",
       "red_streaks",
       "tag",
-      "fixes"
+      "fixes",
+      "release_rhythm"
     ]
   }
 }

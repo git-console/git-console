@@ -700,7 +700,7 @@
           "description": "What the host says was checked on a PR's head (#672). Each part is\n`\"unknown\"` when ngt did not read it, and its `_unknown` field says\nwhy: `not_read`, `old_read` (read for another head), `before_update`\n(the reviews were read before the PR's last update), `cut` (GitHub\nlisted only part), `rules_not_read`, `files_not_read`,\n`owners_not_read`, `owners_other_branch`, `owners_unreadable`,\n`owners_skipped`, `base_not_read`, `not_open`; else `null`.",
           "properties": {
             "base": {
-              "$ref": "#/$defs/OrUnknown22"
+              "$ref": "#/$defs/OrUnknown23"
             },
             "base_unknown": {
               "type": [
@@ -709,7 +709,7 @@
               ]
             },
             "owners": {
-              "$ref": "#/$defs/OrUnknown21"
+              "$ref": "#/$defs/OrUnknown22"
             },
             "owners_unknown": {
               "type": [
@@ -718,7 +718,7 @@
               ]
             },
             "required_checks": {
-              "$ref": "#/$defs/OrUnknown19"
+              "$ref": "#/$defs/OrUnknown20"
             },
             "required_checks_unknown": {
               "type": [
@@ -727,7 +727,7 @@
               ]
             },
             "reviews": {
-              "$ref": "#/$defs/OrUnknown18"
+              "$ref": "#/$defs/OrUnknown19"
             },
             "reviews_unknown": {
               "type": [
@@ -736,7 +736,7 @@
               ]
             },
             "tests": {
-              "$ref": "#/$defs/OrUnknown20"
+              "$ref": "#/$defs/OrUnknown21"
             },
             "tests_unknown": {
               "type": [
@@ -2357,7 +2357,7 @@
         "OrUnknown17": {
           "anyOf": [
             {
-              "$ref": "#/$defs/Drift"
+              "$ref": "#/$defs/ReleaseRhythm"
             },
             {
               "$ref": "#/$defs/UnknownWord"
@@ -2368,7 +2368,7 @@
         "OrUnknown18": {
           "anyOf": [
             {
-              "$ref": "#/$defs/CheckedReviews"
+              "$ref": "#/$defs/Drift"
             },
             {
               "$ref": "#/$defs/UnknownWord"
@@ -2379,7 +2379,7 @@
         "OrUnknown19": {
           "anyOf": [
             {
-              "$ref": "#/$defs/CheckedChecks"
+              "$ref": "#/$defs/CheckedReviews"
             },
             {
               "$ref": "#/$defs/UnknownWord"
@@ -2403,7 +2403,7 @@
         "OrUnknown20": {
           "anyOf": [
             {
-              "$ref": "#/$defs/CheckedTests"
+              "$ref": "#/$defs/CheckedChecks"
             },
             {
               "$ref": "#/$defs/UnknownWord"
@@ -2414,7 +2414,7 @@
         "OrUnknown21": {
           "anyOf": [
             {
-              "$ref": "#/$defs/CheckedOwners"
+              "$ref": "#/$defs/CheckedTests"
             },
             {
               "$ref": "#/$defs/UnknownWord"
@@ -2423,6 +2423,17 @@
           "description": "A value, or `\"unknown\"`."
         },
         "OrUnknown22": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckedOwners"
+            },
+            {
+              "$ref": "#/$defs/UnknownWord"
+            }
+          ],
+          "description": "A value, or `\"unknown\"`."
+        },
+        "OrUnknown23": {
           "anyOf": [
             {
               "$ref": "#/$defs/CheckedBase"
@@ -2696,7 +2707,7 @@
               "type": "boolean"
             },
             "drift": {
-              "$ref": "#/$defs/OrUnknown17",
+              "$ref": "#/$defs/OrUnknown18",
               "description": "What landed on the PR's base branch since its merge base\n(NEX-387): `\"unknown\"` until read for its head and base (`--sync`)."
             },
             "drift_error": {
@@ -2738,6 +2749,24 @@
             },
             "queue": {
               "$ref": "#/$defs/OrUnknown6"
+            },
+            "release_rhythm": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/OrUnknown17"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "While `standing.stage` is `unreleased` (#669): how often the repo\npublishes a stable release that holds commits of its default\nbranch. `unknown`, with `release_rhythm_unknown` saying why, where\nngt has no number. Left out at every other stage, and for a repo\nthat has no release and no tag."
+            },
+            "release_rhythm_unknown": {
+              "description": "Why `release_rhythm` is `unknown`: as in a landed `branch` record.\n`null` when known; left out with `release_rhythm`.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "repo": {
               "type": "string"
@@ -3070,6 +3099,98 @@
             "wait_from",
             "unknown_reason",
             "drafts"
+          ],
+          "type": "object"
+        },
+        "ReleaseRhythm": {
+          "description": "How often a repo releases (#669, `release_rhythm`): the gaps between\nits stable GitHub Releases that hold commits of its default branch,\npublished from `from_ms` (from here on ngt read the list whole) to\n`to_ms` (the read). Prereleases, moving tags (`nightly`) and releases\nthat hold no commit of the branch are left out and counted apart.\nngt never stores a draft. Releases published within an hour of the one\nbefore are one batch. Percentiles by nearest rank (`rule`\n`release_gap`), from 4 gaps (5 releases).",
+          "properties": {
+            "from_ms": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "gaps": {
+              "description": "The gaps measured.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "last_at_ms": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "last_tag": {
+              "description": "The newest stable release in the window (host text), and when it\nwas published.",
+              "type": "string"
+            },
+            "moving": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "off_main": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "p25_ms": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "p50_ms": {
+              "description": "The median gap, and the 25th and 75th percentiles.",
+              "format": "int64",
+              "type": "integer"
+            },
+            "p75_ms": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "prereleases": {
+              "description": "Left out: prereleases, moving tags, releases that hold no commit\nof the branch, and releases of a batch after its first.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "rule": {
+              "description": "`release_gap`.",
+              "type": "string"
+            },
+            "same_hour": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "since_last_ms": {
+              "description": "From the last release to the read: as of the read, never now. A\nrelease published since is not in it.",
+              "format": "int64",
+              "type": "integer"
+            },
+            "source": {
+              "description": "`releases`.",
+              "type": "string"
+            },
+            "to_ms": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "p50_ms",
+            "p25_ms",
+            "p75_ms",
+            "gaps",
+            "prereleases",
+            "moving",
+            "off_main",
+            "same_hour",
+            "last_tag",
+            "last_at_ms",
+            "since_last_ms",
+            "from_ms",
+            "to_ms",
+            "source",
+            "rule"
           ],
           "type": "object"
         },
@@ -8787,6 +8908,24 @@
               "format": "int64",
               "type": "integer"
             },
+            "release_rhythm": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/OrUnknown2"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "While commits wait to ship (`unreleased` counts one or more, #669):\nhow often the repo publishes a stable release that holds commits\nof its default branch. `unknown`, with `release_rhythm_unknown`\nsaying why, where ngt has no number. Left out otherwise."
+            },
+            "release_rhythm_unknown": {
+              "description": "Why `release_rhythm` is `unknown`: `not_read` (releases never\nread), `tags_only` (the repo has only git tags: a tag has no\nrelease time), `unplaced` (a release in the window is not placed on\nthe branch yet), `too_few` (under 5 stable releases in the window),\n`uneven` (the 75th percentile of the gaps is over 3 times the\n25th) or `mixed_repos`. `null` when known; left out with\n`release_rhythm`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "repo": {
               "type": "string"
             },
@@ -9358,6 +9497,17 @@
         "OrUnknown2": {
           "anyOf": [
             {
+              "$ref": "#/$defs/ReleaseRhythm"
+            },
+            {
+              "$ref": "#/$defs/UnknownWord"
+            }
+          ],
+          "description": "A value, or `\"unknown\"`."
+        },
+        "OrUnknown3": {
+          "anyOf": [
+            {
               "items": {
                 "type": "string"
               },
@@ -9580,7 +9730,7 @@
           "description": "A release that heads rows of the window, as Landed's release heads\n(#614, NEX-426): the issues it fixed, by the TUI's rule\n(`landed::release_fixes`, `docs/specs/issues.md`, \"Issues per\nrelease\").",
           "properties": {
             "fixes": {
-              "$ref": "#/$defs/OrUnknown2",
+              "$ref": "#/$defs/OrUnknown3",
               "description": "The issues that the PRs of its own commits close, as GitHub links\nthem, each `owner/name#n`, the newest commit's first. `\"unknown\"`:\nno issue is known and the list is not whole, never \"none\"."
             },
             "fixes_whole": {
@@ -9616,6 +9766,98 @@
             "fixes",
             "fixes_whole",
             "trust"
+          ],
+          "type": "object"
+        },
+        "ReleaseRhythm": {
+          "description": "How often a repo releases (#669, `release_rhythm`): the gaps between\nits stable GitHub Releases that hold commits of its default branch,\npublished from `from_ms` (from here on ngt read the list whole) to\n`to_ms` (the read). Prereleases, moving tags (`nightly`) and releases\nthat hold no commit of the branch are left out and counted apart.\nngt never stores a draft. Releases published within an hour of the one\nbefore are one batch. Percentiles by nearest rank (`rule`\n`release_gap`), from 4 gaps (5 releases).",
+          "properties": {
+            "from_ms": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "gaps": {
+              "description": "The gaps measured.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "last_at_ms": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "last_tag": {
+              "description": "The newest stable release in the window (host text), and when it\nwas published.",
+              "type": "string"
+            },
+            "moving": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "off_main": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "p25_ms": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "p50_ms": {
+              "description": "The median gap, and the 25th and 75th percentiles.",
+              "format": "int64",
+              "type": "integer"
+            },
+            "p75_ms": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "prereleases": {
+              "description": "Left out: prereleases, moving tags, releases that hold no commit\nof the branch, and releases of a batch after its first.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "rule": {
+              "description": "`release_gap`.",
+              "type": "string"
+            },
+            "same_hour": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "since_last_ms": {
+              "description": "From the last release to the read: as of the read, never now. A\nrelease published since is not in it.",
+              "format": "int64",
+              "type": "integer"
+            },
+            "source": {
+              "description": "`releases`.",
+              "type": "string"
+            },
+            "to_ms": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "p50_ms",
+            "p25_ms",
+            "p75_ms",
+            "gaps",
+            "prereleases",
+            "moving",
+            "off_main",
+            "same_hour",
+            "last_tag",
+            "last_at_ms",
+            "since_last_ms",
+            "from_ms",
+            "to_ms",
+            "source",
+            "rule"
           ],
           "type": "object"
         },
@@ -13063,7 +13305,7 @@
           "description": "What the host says was checked on a PR's head (#672). Each part is\n`\"unknown\"` when ngt did not read it, and its `_unknown` field says\nwhy: `not_read`, `old_read` (read for another head), `before_update`\n(the reviews were read before the PR's last update), `cut` (GitHub\nlisted only part), `rules_not_read`, `files_not_read`,\n`owners_not_read`, `owners_other_branch`, `owners_unreadable`,\n`owners_skipped`, `base_not_read`, `not_open`; else `null`.",
           "properties": {
             "base": {
-              "$ref": "#/$defs/OrUnknown20"
+              "$ref": "#/$defs/OrUnknown21"
             },
             "base_unknown": {
               "type": [
@@ -13072,7 +13314,7 @@
               ]
             },
             "owners": {
-              "$ref": "#/$defs/OrUnknown19"
+              "$ref": "#/$defs/OrUnknown20"
             },
             "owners_unknown": {
               "type": [
@@ -13081,7 +13323,7 @@
               ]
             },
             "required_checks": {
-              "$ref": "#/$defs/OrUnknown17"
+              "$ref": "#/$defs/OrUnknown18"
             },
             "required_checks_unknown": {
               "type": [
@@ -13090,7 +13332,7 @@
               ]
             },
             "reviews": {
-              "$ref": "#/$defs/OrUnknown16"
+              "$ref": "#/$defs/OrUnknown17"
             },
             "reviews_unknown": {
               "type": [
@@ -13099,7 +13341,7 @@
               ]
             },
             "tests": {
-              "$ref": "#/$defs/OrUnknown18"
+              "$ref": "#/$defs/OrUnknown19"
             },
             "tests_unknown": {
               "type": [
@@ -13929,7 +14171,7 @@
         "OrUnknown15": {
           "anyOf": [
             {
-              "$ref": "#/$defs/Drift"
+              "$ref": "#/$defs/ReleaseRhythm"
             },
             {
               "$ref": "#/$defs/UnknownWord"
@@ -13940,7 +14182,7 @@
         "OrUnknown16": {
           "anyOf": [
             {
-              "$ref": "#/$defs/CheckedReviews"
+              "$ref": "#/$defs/Drift"
             },
             {
               "$ref": "#/$defs/UnknownWord"
@@ -13951,7 +14193,7 @@
         "OrUnknown17": {
           "anyOf": [
             {
-              "$ref": "#/$defs/CheckedChecks"
+              "$ref": "#/$defs/CheckedReviews"
             },
             {
               "$ref": "#/$defs/UnknownWord"
@@ -13962,7 +14204,7 @@
         "OrUnknown18": {
           "anyOf": [
             {
-              "$ref": "#/$defs/CheckedTests"
+              "$ref": "#/$defs/CheckedChecks"
             },
             {
               "$ref": "#/$defs/UnknownWord"
@@ -13973,7 +14215,7 @@
         "OrUnknown19": {
           "anyOf": [
             {
-              "$ref": "#/$defs/CheckedOwners"
+              "$ref": "#/$defs/CheckedTests"
             },
             {
               "$ref": "#/$defs/UnknownWord"
@@ -13993,6 +14235,17 @@
           "description": "A value, or `\"unknown\"`."
         },
         "OrUnknown20": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckedOwners"
+            },
+            {
+              "$ref": "#/$defs/UnknownWord"
+            }
+          ],
+          "description": "A value, or `\"unknown\"`."
+        },
+        "OrUnknown21": {
           "anyOf": [
             {
               "$ref": "#/$defs/CheckedBase"
@@ -14273,7 +14526,7 @@
               "type": "boolean"
             },
             "drift": {
-              "$ref": "#/$defs/OrUnknown15",
+              "$ref": "#/$defs/OrUnknown16",
               "description": "What landed on the PR's base branch since its merge base\n(NEX-387): `\"unknown\"` until read for its head and base (`--sync`)."
             },
             "drift_error": {
@@ -14315,6 +14568,24 @@
             },
             "queue": {
               "$ref": "#/$defs/OrUnknown4"
+            },
+            "release_rhythm": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/OrUnknown15"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "While `standing.stage` is `unreleased` (#669): how often the repo\npublishes a stable release that holds commits of its default\nbranch. `unknown`, with `release_rhythm_unknown` saying why, where\nngt has no number. Left out at every other stage, and for a repo\nthat has no release and no tag."
+            },
+            "release_rhythm_unknown": {
+              "description": "Why `release_rhythm` is `unknown`: as in a landed `branch` record.\n`null` when known; left out with `release_rhythm`.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "repo": {
               "type": "string"
@@ -14607,6 +14878,98 @@
             "wait_from",
             "unknown_reason",
             "drafts"
+          ],
+          "type": "object"
+        },
+        "ReleaseRhythm": {
+          "description": "How often a repo releases (#669, `release_rhythm`): the gaps between\nits stable GitHub Releases that hold commits of its default branch,\npublished from `from_ms` (from here on ngt read the list whole) to\n`to_ms` (the read). Prereleases, moving tags (`nightly`) and releases\nthat hold no commit of the branch are left out and counted apart.\nngt never stores a draft. Releases published within an hour of the one\nbefore are one batch. Percentiles by nearest rank (`rule`\n`release_gap`), from 4 gaps (5 releases).",
+          "properties": {
+            "from_ms": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "gaps": {
+              "description": "The gaps measured.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "last_at_ms": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "last_tag": {
+              "description": "The newest stable release in the window (host text), and when it\nwas published.",
+              "type": "string"
+            },
+            "moving": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "off_main": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "p25_ms": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "p50_ms": {
+              "description": "The median gap, and the 25th and 75th percentiles.",
+              "format": "int64",
+              "type": "integer"
+            },
+            "p75_ms": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "prereleases": {
+              "description": "Left out: prereleases, moving tags, releases that hold no commit\nof the branch, and releases of a batch after its first.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "rule": {
+              "description": "`release_gap`.",
+              "type": "string"
+            },
+            "same_hour": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "since_last_ms": {
+              "description": "From the last release to the read: as of the read, never now. A\nrelease published since is not in it.",
+              "format": "int64",
+              "type": "integer"
+            },
+            "source": {
+              "description": "`releases`.",
+              "type": "string"
+            },
+            "to_ms": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "p50_ms",
+            "p25_ms",
+            "p75_ms",
+            "gaps",
+            "prereleases",
+            "moving",
+            "off_main",
+            "same_hour",
+            "last_tag",
+            "last_at_ms",
+            "since_last_ms",
+            "from_ms",
+            "to_ms",
+            "source",
+            "rule"
           ],
           "type": "object"
         },

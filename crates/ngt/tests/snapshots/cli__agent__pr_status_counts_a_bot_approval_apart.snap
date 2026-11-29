@@ -229,7 +229,8 @@ expression: v
       "standing",
       "drift",
       "checked_on_head",
-      "checks_end"
+      "checks_end",
+      "release_rhythm"
     ]
   }
 }

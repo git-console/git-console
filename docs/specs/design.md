@@ -2275,6 +2275,32 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   start), while a workflow waits for approval, while GitHub cut the
   list, or for checks of an older head. `time_left` in `core` is the
   rule; `ngt ci <PR>` and `pr status` give the same numbers.
+- Release rhythm beside "not released" (#669 item 2, doc 70 part 1, doc
+  72 section 3): how often the repo publishes a stable release that
+  holds commits of its default branch, as the mockup's `last gaps 7 7 6
+  7 d · about every 7 d`:
+  ```
+  stable releases about every 7d · last one 4d before the read (4 gaps, 31 days, GitHub Releases)
+  ```
+  The gaps are between the stored GitHub Releases, by publish time, in
+  the part of the list ngt read whole: about 31 days before the read,
+  or less when GitHub's pages ran out (the window then says so). The
+  median, by nearest rank (`stats::Measure`, rule `release_gap`), from
+  4 gaps (5 releases): with 5 gaps a repo that releases each week would
+  never have a number in 31 days. Prereleases are left out and counted
+  apart, so the words say "stable"; ngt never stores a draft. A moving
+  tag and a release that holds no commit of the branch (a patch of an
+  older line) are left out too. Releases within an hour of the one
+  before are one batch (doc 70: grafana's "16 m" was patch batches).
+  The time since the last release is as of the read, never now. No
+  line: under 5 stable releases, gaps not even (a 75th percentile over
+  3 times the 25th), a release in the window not placed yet, a list
+  never read (never "no releases"), and a repo with only git tags (a
+  tag's time is its commit's, not a release's). A repo with no release
+  and no tag says nothing. At 80 columns the source goes first, then
+  the window; the count stays. `release_rhythm` in `core` is the rule;
+  `pr status` and `ngt landed`'s `branch` records give the same
+  numbers. The PR view's and Following's line comes after #863.
 - Popups: a box over a statically dimmed view, at once, with no
   transition (built, NEX-259; the theme picker does not dim, since the
   view is its preview). The title names the popup (`copy`, `sort`,

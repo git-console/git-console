@@ -739,6 +739,11 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   (the list may miss an older release that holds the oldest waiting
   commit, also when that commit's landing is not stored), or
   `none_in_reach` (no release in reach holds a commit of the branch).
+- A `branch` record's `release_rhythm` (#669, additive): while
+  `unreleased` counts one commit or more, how often the repo publishes a
+  stable release that holds commits of its default branch, as `pr
+  status` gives it below. Left out when nothing waits, and for a repo
+  with no release and no tag.
 - A `release` record (#614) per release head among the rows printed,
   by the rule the TUI's Landed draws them with (`landed::Heads`; rules
   in `docs/specs/issues.md`, "Issues per release"): `repo`, `tag`,
@@ -978,6 +983,29 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   has no number, and `checks_end_unknown` says why: `not_read`,
   `older_head`, `list_cut`, `waiting_for_approval`, or a running
   check's `time_left_unknown`. Left out when no check runs.
+  `release_rhythm` (#669), only while `standing.stage` is `unreleased`:
+  how often the repo publishes a stable release that holds commits of
+  its default branch, as `{p50_ms, p25_ms, p75_ms, gaps, prereleases,
+  moving, off_main, same_hour, last_tag, last_at_ms, since_last_ms,
+  from_ms, to_ms, source, rule}`. The gaps are between the GitHub
+  Releases ngt stored, by publish time, only from `from_ms` (from there
+  on ngt read the list whole, about 31 days before the read) to `to_ms`
+  (the read). Prereleases are left out and counted apart
+  (`prereleases`); ngt never stores a draft. A moving tag (`moving`)
+  and a release that holds no commit of the branch (`off_main`, a patch
+  of an older line) are left out too. Releases published within an
+  hour of the one before are one batch (`same_hour`). Percentiles by
+  nearest rank (`rule` `release_gap`), from 4 gaps (5 releases).
+  `since_last_ms` is from `last_tag` to the read, never to now: a
+  release published since is not in it. `"unknown"` where ngt has no
+  number, and `release_rhythm_unknown` says why: `not_read` (releases
+  never read, or not read with this record), `tags_only` (the repo has
+  only git tags, whose time is a commit's, not a release's), `unplaced`
+  (a release in the window is not placed on the branch yet), `too_few`
+  (under 5 stable releases), `uneven` (the 75th percentile of the gaps
+  is over 3 times the 25th) or `mixed_repos`. Left out at every other
+  stage, and for a repo with no release and no tag: it says nothing,
+  never 0.
   `checked_on_head` (#672, doc 68 bet 3) is what the host says was
   checked on `head`, as the PR view's Checked block says it.
   `reviews`: each reviewer's latest approval or change request, else

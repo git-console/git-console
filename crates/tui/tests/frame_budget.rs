@@ -3219,6 +3219,7 @@ fn open_full_landed_with(app: &mut ngt_tui::app::App, outside: u64) -> ngt_core:
                         read_ms: queue::NOW,
                     }),
                     read_failed: r == 7,
+                    rhythm: ngt_core::release_rhythm::Rhythm::NotRead,
                     tip: None,
                     // NEX-426: every head names the issues its release fixed:
                     // ten, with more not known on every other one.

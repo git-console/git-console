@@ -1412,8 +1412,12 @@ actionable.
   source and the cases not known or left out. `landed::Took` is the
   first number on it (`TOOK_RULE`); the checks view's medians
   (`check_history`, `CheckMedian`) and the time left of running checks
-  go through it with `time_left::RULE` (#669); `timing.rs` still has
-  its own rule. `CHECK_MEDIANS_SQL` keeps its partial index's condition
+  go through it with `time_left::RULE` (#669); the release rhythm
+  beside "not released" with `release_rhythm::RULE` (#669); `timing.rs`
+  still has its own rule. The stored list of releases is whole only from
+  `tags_complete_from_ms`, about 31 days before its read: older rows
+  are only the rest of GitHub's last page. A number over releases counts
+  only that part, and a weekly repo has at most 4 gaps in it. `CHECK_MEDIANS_SQL` keeps its partial index's condition
   word for word: a new column goes in the select only if the index
   holds it.
 - Landed's CI that has not finished has three states (#870): `Running`

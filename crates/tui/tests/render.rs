@@ -20406,6 +20406,7 @@ mod landed_view {
                 }),
                 read_failed: false,
                 tip: None,
+                rhythm: ngt_core::release_rhythm::Rhythm::NotRead,
                 fixed: Vec::new(),
             }],
             main: ngt_core::landed::MainState {
@@ -20507,6 +20508,59 @@ mod landed_view {
         h.press(KeyCode::Enter);
         h.app.update(&Update::Landed(Box::new(feed)));
         h
+    }
+
+    /// #669: one repo whose commits wait, with how often it releases:
+    /// the widest words that fit on the "Unreleased" line, the source
+    /// first out, then the window; none where even the count does not
+    /// fit. Never a second line.
+    #[test]
+    fn landed_release_rhythm_fits_the_unreleased_line() {
+        use ngt_core::landed::{StoredTag, Tag, TagSource, TagState};
+        let mut f = released();
+        let read = NOW - 2 * MIN;
+        let tags: Vec<StoredTag> = (0..5)
+            .map(|i| StoredTag {
+                tag: Tag {
+                    name: format!("v2.9{i}.0"),
+                    commit_oid: "9".repeat(40),
+                    at_ms: read - 2 * DAY - (4 - i) * 7 * DAY,
+                    prerelease: false,
+                },
+                moving: false,
+                base_seq: Some(20 + i),
+            })
+            .collect();
+        let state = TagState {
+            source: Some(TagSource::Releases),
+            synced_ms: Some(read),
+            complete_from_ms: Some(read - 31 * DAY),
+        };
+        f.facts.as_mut().unwrap().releases[0].rhythm =
+            ngt_core::release_rhythm::of(tags.iter().map(|t| (1, t)), &state);
+        let at = |cols: u16, rows: u16| {
+            let screen = fixes_opened(Harness::new(IconSet::Unicode).with(normal()), f.clone())
+                .screen(cols, rows);
+            let line = screen
+                .lines()
+                .find(|l| l.contains("Unreleased 4 commits"))
+                .unwrap_or_else(|| panic!("{screen}"))
+                .trim_matches(|c| c == '"' || c == ' ')
+                .to_owned();
+            (line, screen)
+        };
+        let waits = "Unreleased 4 commits since v2.103.3 (1d ago) · oldest 1d";
+        let words = "stable releases about every 7d · last one 2d before the read";
+        let (wide, _) = at(200, 50);
+        assert_eq!(
+            wide,
+            format!("{waits} · {words} (4 gaps, 31 days, GitHub Releases)")
+        );
+        let (mid, _) = at(140, 40);
+        assert_eq!(mid, format!("{waits} · {words} (4 gaps, 31 days)"));
+        let (narrow, screen) = at(80, 24);
+        assert_eq!(narrow, waits, "{screen}");
+        assert!(!screen.contains("stable releases"), "{screen}");
     }
 
     #[test]

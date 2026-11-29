@@ -575,7 +575,59 @@ pub struct Branch {
     /// the oldest waiting commit), `none_in_reach` (no release in reach
     /// holds a commit of the branch). `null` otherwise.
     pub unknown_reason: Option<&'static str>,
+    /// While commits wait to ship (`unreleased` counts one or more, #669):
+    /// how often the repo publishes a stable release that holds commits
+    /// of its default branch. `unknown`, with `release_rhythm_unknown`
+    /// saying why, where ngt has no number. Left out otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub release_rhythm: Option<OrUnknown<ReleaseRhythm>>,
+    /// Why `release_rhythm` is `unknown`: `not_read` (releases never
+    /// read), `tags_only` (the repo has only git tags: a tag has no
+    /// release time), `unplaced` (a release in the window is not placed on
+    /// the branch yet), `too_few` (under 5 stable releases in the window),
+    /// `uneven` (the 75th percentile of the gaps is over 3 times the
+    /// 25th) or `mixed_repos`. `null` when known; left out with
+    /// `release_rhythm`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub release_rhythm_unknown: Option<Option<&'static str>>,
     pub trust: Trust,
+}
+
+/// How often a repo releases (#669, `release_rhythm`): the gaps between
+/// its stable GitHub Releases that hold commits of its default branch,
+/// published from `from_ms` (from here on ngt read the list whole) to
+/// `to_ms` (the read). Prereleases, moving tags (`nightly`) and releases
+/// that hold no commit of the branch are left out and counted apart.
+/// ngt never stores a draft. Releases published within an hour of the one
+/// before are one batch. Percentiles by nearest rank (`rule`
+/// `release_gap`), from 4 gaps (5 releases).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct ReleaseRhythm {
+    /// The median gap, and the 25th and 75th percentiles.
+    pub p50_ms: i64,
+    pub p25_ms: i64,
+    pub p75_ms: i64,
+    /// The gaps measured.
+    pub gaps: u64,
+    /// Left out: prereleases, moving tags, releases that hold no commit
+    /// of the branch, and releases of a batch after its first.
+    pub prereleases: u64,
+    pub moving: u64,
+    pub off_main: u64,
+    pub same_hour: u64,
+    /// The newest stable release in the window (host text), and when it
+    /// was published.
+    pub last_tag: String,
+    pub last_at_ms: i64,
+    /// From the last release to the read: as of the read, never now. A
+    /// release published since is not in it.
+    pub since_last_ms: i64,
+    pub from_ms: i64,
+    pub to_ms: i64,
+    /// `releases`.
+    pub source: &'static str,
+    /// `release_gap`.
+    pub rule: &'static str,
 }
 
 /// A release that heads rows of the window, as Landed's release heads
@@ -908,6 +960,17 @@ pub struct PrStatus {
     /// Where it stands (NEX-438, `docs/specs/follow.md`): the one answer
     /// that the views show too.
     pub standing: Standing,
+    /// While `standing.stage` is `unreleased` (#669): how often the repo
+    /// publishes a stable release that holds commits of its default
+    /// branch. `unknown`, with `release_rhythm_unknown` saying why, where
+    /// ngt has no number. Left out at every other stage, and for a repo
+    /// that has no release and no tag.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub release_rhythm: Option<OrUnknown<ReleaseRhythm>>,
+    /// Why `release_rhythm` is `unknown`: as in a landed `branch` record.
+    /// `null` when known; left out with `release_rhythm`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub release_rhythm_unknown: Option<Option<&'static str>>,
     /// What landed on the PR's base branch since its merge base
     /// (NEX-387): `"unknown"` until read for its head and base (`--sync`).
     pub drift: OrUnknown<Drift>,

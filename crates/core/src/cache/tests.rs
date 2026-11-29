@@ -9359,6 +9359,92 @@ mod left_states {
         assert_eq!(view.detail.unwrap().fetched_at_ms, T + MIN);
     }
 
+    /// #669: the PR view's read gives a merged PR its repo's release
+    /// rhythm from the stored releases: "not read" before a read of
+    /// releases, never "no releases"; then the gaps of the stable ones.
+    #[tokio::test]
+    async fn a_merged_pr_reads_its_repos_release_rhythm() {
+        use crate::landed::PrLink;
+        use crate::release_rhythm::Rhythm;
+        let (_dir, cache) = left("left-rhythm").await;
+        let commit = (9, T + MIN, "Land it", PrLink::Pr(1));
+        search_more::landed(&cache, &[commit], T + 2 * MIN).await;
+        read(&cache, T + 3 * MIN, PrState::Merged).await;
+        let rhythm = || async {
+            let view = cache.get_pr(id(1, 1)).await.unwrap().unwrap();
+            view.landing.expect("a merged PR").rhythm
+        };
+        assert_eq!(rhythm().await, Some(Rhythm::NotRead));
+        const DAY: i64 = 86_400_000;
+        let read_at = T + 4 * MIN;
+        cache
+            .call(move |conn| {
+                let mut insert = conn
+                    .prepare(
+                        "INSERT INTO release_tags (repo_db_id, name, commit_oid, at_ms,
+                           prerelease, moving, base_seq)
+                         VALUES (1, ?1, ?2, ?3, ?4, 0, 1)",
+                    )
+                    .unwrap();
+                for i in 0..5i64 {
+                    let at = T - (4 - i) * 7 * DAY;
+                    insert
+                        .execute(rusqlite::params![
+                            format!("v1.{i}.0"),
+                            "b".repeat(40),
+                            at,
+                            false
+                        ])
+                        .unwrap();
+                }
+                insert
+                    .execute(rusqlite::params!["v1.5.0-rc.1", "b".repeat(40), T, true])
+                    .unwrap();
+                conn.execute(
+                    "UPDATE landed_sync SET tags_source = 'releases', tags_complete_from_ms = ?1,
+                       tags_attempt_ms = ?2, tags_success_ms = ?2
+                     WHERE repo_db_id = 1",
+                    rusqlite::params![T - 31 * DAY, read_at],
+                )
+                .unwrap();
+                Ok(())
+            })
+            .await
+            .unwrap();
+        match rhythm().await {
+            Some(Rhythm::Usual(u)) => {
+                assert_eq!((u.p50_ms, u.gaps(), u.read_ms), (7 * DAY, 4, read_at));
+                assert_eq!(
+                    (u.last_tag.as_str(), u.left_out("prerelease")),
+                    ("v1.4.0", 1)
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// #669: the PR view reads a repo's releases by their primary key,
+    /// never the whole table.
+    #[tokio::test]
+    async fn a_repos_releases_are_read_by_its_key() {
+        let (_dir, cache) = left("left-rhythm-plan").await;
+        let plan: Vec<String> = cache
+            .read(|conn| {
+                let mut s = conn
+                    .prepare(&format!("EXPLAIN QUERY PLAN {}", read::RELEASE_TAGS_SQL))
+                    .unwrap();
+                let rows = s.query_map([1], |r| r.get(3)).unwrap();
+                Ok(rows.map(Result::unwrap).collect())
+            })
+            .await
+            .unwrap();
+        assert!(
+            plan[0].contains("SEARCH release_tags USING PRIMARY KEY (repo_db_id=?)"),
+            "{plan:?}"
+        );
+        assert!(!plan.iter().any(|p| p.starts_with("SCAN")), "{plan:?}");
+    }
+
     /// The closing links read before the merge are not for the PR's last
     /// update: Landed names no issue from them, and a release's list is
     /// not whole.

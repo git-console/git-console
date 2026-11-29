@@ -1452,7 +1452,7 @@ impl LandedView {
         });
         let mut lines: Vec<Line<'static>> = std::iter::once(Line::from(spans))
             .chain(self.red_line(f, ctx))
-            .chain(self.unreleased_line(f, ctx))
+            .chain(self.unreleased_line(f, ctx, cols))
             .chain(notes)
             .collect();
         // The notes say how far to trust the data: they rank above the
@@ -1651,8 +1651,9 @@ impl LandedView {
     /// why that is not known; with more, the repos that wait, the oldest
     /// wait first, and how many are not known. A repo with no release
     /// says nothing, as a repo where nothing landed in reach.
-    fn unreleased_line(&self, f: &Feed, ctx: &Ctx<'_>) -> Option<Line<'static>> {
+    fn unreleased_line(&self, f: &Feed, ctx: &Ctx<'_>, cols: usize) -> Option<Line<'static>> {
         use ngt_core::landed::{NotKnown, Unreleased};
+        use ngt_core::release_rhythm::{Fit, Rhythm};
         let t = ctx.theme;
         let releases = &f.facts.as_ref()?.releases;
         // One repo in scope: a filter, or a world of one. A world where
@@ -1722,7 +1723,20 @@ impl LandedView {
         if one {
             let r = releases.first()?;
             match &r.unreleased {
-                Unreleased::Known(w) => spans.extend(since(&r.repo, w, r.read_failed)),
+                Unreleased::Known(w) => {
+                    spans.extend(since(&r.repo, w, r.read_failed));
+                    // How often the repo releases, beside the commits that
+                    // wait (#669): the widest words that fit on the line,
+                    // else none.
+                    if let (true, Rhythm::Usual(u)) = (w.commits > 0, &r.rhythm) {
+                        let used: usize = spans.iter().map(super::text::span_width).sum();
+                        let words = [Fit::Whole, Fit::NoSource, Fit::CountOnly]
+                            .into_iter()
+                            .map(|fit| Span::styled(format!(" · {}", u.words(fit)), t.muted))
+                            .find(|s| used + super::text::span_width(s) <= cols);
+                        spans.extend(words);
+                    }
+                }
                 Unreleased::NoReleases | Unreleased::Unknown(NotKnown::Quiet) => return None,
                 Unreleased::Unknown(why) => {
                     let why = match why {

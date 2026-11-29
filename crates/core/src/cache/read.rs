@@ -2793,7 +2793,12 @@ fn get_pr_in(conn: &Connection, host: &Host, id: &PrId) -> Result<Option<PrView>
         None => Ok(None),
         Some((summary, body, pk, node_id)) => {
             let since_review = since_review(conn, pk, summary.details.as_ref())?;
-            let (detail, landing) = standing_facts(conn, id, &summary, pk, Words::Read)?;
+            let (detail, mut landing) = standing_facts(conn, id, &summary, pk, Words::Read)?;
+            // How often the repo releases, beside "not released" (#669):
+            // only for a change that landed. Following does not read it.
+            if let Some(l) = landing.as_mut().filter(|l| !l.commits.is_empty()) {
+                l.rhythm = Some(repo_rhythm(conn, to_i64(id.repo_db_id, "repo ID")?)?);
+            }
             // Parsed here, off the UI loop (NEX-161, NEX-243).
             let doc = std::sync::Arc::new(crate::markdown::Doc::parse(&body));
             let code = std::sync::Arc::new(bodies_code(detail.as_ref()));
@@ -3209,7 +3214,20 @@ pub(super) fn pr_landing(
         synced: read_ms.is_some(),
         read_ms,
         rollup,
+        rhythm: None,
     })
+}
+
+/// How often a repo releases (#669), from its stored releases: the reads
+/// `tag_state` and `release_tags` that Landed uses too.
+fn repo_rhythm(conn: &Connection, repo: i64) -> Result<crate::release_rhythm::Rhythm> {
+    let state = tag_state(conn, repo)?;
+    let tags = release_tags(conn, repo)?;
+    let id = u64::try_from(repo).map_err(|_| corrupt("repo ID", &repo.to_string()))?;
+    Ok(crate::release_rhythm::of(
+        tags.iter().map(|t| (id, t)),
+        &state,
+    ))
 }
 
 /// What is stored about commit `oid` of a repo (NEX-234 part 2): the
@@ -8798,29 +8816,32 @@ fn run_lists(conn: &Connection, repo: i64) -> Result<RunLists> {
     .map_err(|e| Error::cache("read the runs lists", e))
 }
 
+/// A repo's stored releases, earliest first: by its primary key, as the
+/// PR view reads it for a merged PR too (#669, `a_repos_releases_are_read_by_its_key`).
+pub(super) const RELEASE_TAGS_SQL: &str =
+    "SELECT name, commit_oid, at_ms, prerelease, moving, base_seq
+         FROM release_tags WHERE repo_db_id = ?1 ORDER BY at_ms, name";
+
 /// A repo's stored releases, earliest first (NEX-65).
 pub(super) fn release_tags(conn: &Connection, repo: i64) -> Result<Vec<crate::landed::StoredTag>> {
     use crate::landed::{StoredTag, Tag};
-    conn.prepare_cached(
-        "SELECT name, commit_oid, at_ms, prerelease, moving, base_seq
-         FROM release_tags WHERE repo_db_id = ?1 ORDER BY at_ms, name",
-    )
-    .and_then(|mut s| {
-        s.query_map([repo], |r| {
-            Ok(StoredTag {
-                tag: Tag {
-                    name: r.get(0)?,
-                    commit_oid: r.get(1)?,
-                    at_ms: r.get(2)?,
-                    prerelease: r.get(3)?,
-                },
-                moving: r.get(4)?,
-                base_seq: r.get(5)?,
-            })
-        })?
-        .collect()
-    })
-    .map_err(|e| Error::cache("read releases", e))
+    conn.prepare_cached(RELEASE_TAGS_SQL)
+        .and_then(|mut s| {
+            s.query_map([repo], |r| {
+                Ok(StoredTag {
+                    tag: Tag {
+                        name: r.get(0)?,
+                        commit_oid: r.get(1)?,
+                        at_ms: r.get(2)?,
+                        prerelease: r.get(3)?,
+                    },
+                    moving: r.get(4)?,
+                    base_seq: r.get(5)?,
+                })
+            })?
+            .collect()
+        })
+        .map_err(|e| Error::cache("read releases", e))
 }
 
 /// Stored workflows for an exact commit, also when no landing is stored.
@@ -10042,6 +10063,8 @@ fn repo_releases(
         .cloned()
         .collect();
     let fixed = release_fixes(tx, repo, reach, &placed, &tags, &state, since_ms, reverts)?;
+    let id = u64::try_from(repo).map_err(|_| corrupt("repo ID", &repo.to_string()))?;
+    let rhythm = crate::release_rhythm::of(tags.iter().map(|t| (id, t)), &state);
     Ok(Some(RepoReleases {
         repo: name,
         source: state.source,
@@ -10050,6 +10073,7 @@ fn repo_releases(
         read_failed,
         tip,
         fixed,
+        rhythm,
     }))
 }
 

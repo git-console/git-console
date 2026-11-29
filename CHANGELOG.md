@@ -7,6 +7,14 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- Release rhythm beside "not released" (#669 item 2): `pr status` gives
+  a merged change that waits for a release its repo's
+  `release_rhythm`, the median gap between stable GitHub Releases that
+  hold commits of the default branch, with its count, window and
+  source; `ngt landed`'s `branch` records give it while commits wait.
+  Prereleases are left out and counted apart. Under 5 releases, uneven
+  gaps, a list never read, or a repo with only git tags: `"unknown"`
+  and why, never a number. A repo with no releases says nothing.
 - Landed takes the `:ci` board's `ci:retried` (#870): the commit passes,
   and a workflow's newest attempt passed after a failed attempt on the
   same commit. A commit whose CI is not known, or whose re-run passed
