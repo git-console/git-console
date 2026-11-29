@@ -6,6 +6,11 @@ this part that the next agent needs. Keep it short, factual and
 actionable.
 
 ## Learned so far
+- `PrView::main_ci_time` (#669) is filled only by `read::get_pr`, and
+  only when the standing is `main_ci`. Every other reader leaves it
+  `None`, and `pr status` then says `not_read`. The Following read
+  (`Cache::followed`) does not fill it yet: a Following line needs it
+  read there too.
 - Time preview SQL and parsing inside the reader for cost probes. Core
   unit tests add a blocking reply wait to hold paused clocks; that wait
   is not production reader work. Report 64 records repeated-read cost,

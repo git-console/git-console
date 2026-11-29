@@ -17633,6 +17633,101 @@ mod flow_rows {
         assert_eq!(said.journey, "v1.1.0 false");
     }
 
+    /// #669: PR #7 landed as `b`, and its CI on main runs. Before ngt read
+    /// the repo's push runs list, how long main CI usually takes is not
+    /// read: no number, in the view's read and in `pr status`. After, the
+    /// read says when it is usually done, from the 20 newest green first
+    /// attempts; a run first seen at attempt 2 is not known, not a sample.
+    #[tokio::test]
+    async fn a_pr_at_main_ci_says_when_main_ci_is_usually_done() {
+        use crate::main_ci_time::Expected;
+        use crate::standing::Stage;
+        const MIN: i64 = 60_000;
+        const DAY: i64 = 86_400_000;
+        let main = "refs/heads/main";
+        let (_dir, cache) = setup("main-ci-usual", vec![ev(21, "push", main, 'b')]).await;
+        let mut running = run(1, 1, "CI", 'b', "success", 1);
+        (running.status, running.conclusion, running.updated_at_ms) =
+            ("in_progress".into(), None, None);
+        let read = |runs: Vec<WorkflowRun>| {
+            landed(
+                vec![commit(21, 'b', 0, PrLink::Pr(7), Some("Land"))],
+                &[21],
+                runs,
+            )
+        };
+        cache
+            .record_landed(read(vec![running.clone()]), T, T)
+            .await
+            .unwrap();
+        merged_prs(&cache, &[(7, 'b')]).await;
+        let usual = async || {
+            let view = cache.get_pr(id(1, 7)).await.unwrap().unwrap();
+            assert_eq!(view.standing.as_ref().map(|s| s.stage), Some(Stage::MainCi));
+            let status = crate::agent::pr_status_row(&view, T, &Default::default());
+            let json = serde_json::to_value(&status).unwrap()["standing"].clone();
+            (view, json)
+        };
+        let (view, json) = usual().await;
+        assert_eq!(view.main_ci_time, Some(Expected::NotRead));
+        assert_eq!(json["main_ci_usual"], "unknown");
+        assert_eq!(json["main_ci_usual_unknown"], "not_read");
+        // 20 green landings, 10m to 13m 10s; and a newer one first seen at
+        // attempt 2, with a short re-run.
+        let mut runs: Vec<WorkflowRun> = (0..20)
+            .map(|i| {
+                let at = T - DAY - i * 3_600_000;
+                WorkflowRun {
+                    run_id: 100 + i as u64,
+                    head_sha: format!("{:040x}", 100 + i),
+                    created_at_ms: at,
+                    started_at_ms: Some(at + 5_000),
+                    updated_at_ms: Some(at + 10 * MIN + i * 10_000),
+                    ..run(0, 1, "CI", 'b', "success", 1)
+                }
+            })
+            .collect();
+        runs.push(WorkflowRun {
+            run_id: 99,
+            head_sha: format!("{:040x}", 99),
+            created_at_ms: T - 3_600_000,
+            started_at_ms: Some(T - 1_800_000),
+            updated_at_ms: Some(T - 1_700_000),
+            ..run(0, 1, "CI", 'b', "success", 2)
+        });
+        runs.push(running);
+        cache
+            .record_landed(listed(read(runs), T - 40 * DAY), T, T)
+            .await
+            .unwrap();
+        let (view, json) = usual().await;
+        let Some(Expected::Usual(u)) = &view.main_ci_time else {
+            panic!("{:?}", view.main_ci_time)
+        };
+        // Nearest rank of 20: the 10th and the 18th.
+        assert_eq!(
+            (u.p50_ms, u.p90_ms),
+            (10 * MIN + 90_000, 10 * MIN + 170_000)
+        );
+        assert_eq!((u.measure.n, u.measure.unknown), (20, 1));
+        let landed = view.landing.as_ref().unwrap().commits[0].landed_at_ms;
+        assert_eq!(u.done_by_ms, Some(landed.max(T - 50 * MIN) + u.within_ms));
+        let n = &json["main_ci_usual"];
+        assert_eq!(json["main_ci_usual_unknown"], serde_json::Value::Null);
+        assert_eq!(n["landings"], 20);
+        assert_eq!(n["first_not_seen"], 1);
+        assert_eq!(n["within_ms"], u.within_ms);
+        assert_eq!(n["done_by_ms"], u.done_by_ms.unwrap());
+        assert_eq!(
+            (n["from_ms"].as_i64(), n["to_ms"].as_i64()),
+            (Some(T - DAY - 19 * 3_600_000), Some(T))
+        );
+        assert_eq!(
+            (n["source"].as_str(), n["rule"].as_str()),
+            (Some("actions_first_attempts"), Some("main_ci_time"))
+        );
+    }
+
     /// A chain of `rows` (oldest first, numbered from 1) and release
     /// v1.0.0 at `tag`'s place, for the #831 tests.
     fn chain_and_v1(read: &mut RepoLanded, rows: &[char], tag: char) {
@@ -33014,6 +33109,70 @@ async fn the_run_again_read_walks_one_repos_runs() {
                     .query_map(rusqlite::params![1, 0, r#"["CI"]"#], |r| {
                         r.get::<_, String>(3)
                     })
+                    .unwrap()
+                    .map(Result::unwrap)
+                    .collect::<Vec<_>>())
+            })
+            .await
+            .unwrap()
+    }
+    let check = |plan: Vec<String>| {
+        assert!(
+            plan.iter()
+                .any(|l| l == "SEARCH workflow_runs USING INDEX runs_by_commit (repo_db_id=?)"),
+            "{plan:?}"
+        );
+        assert!(
+            !plan.iter().any(|l| l.starts_with("SCAN workflow_runs")),
+            "{plan:?}"
+        );
+    };
+    check(plan(&cache).await);
+    // A busy cache: 40,000 push runs of 20 workflows in 8 repos.
+    cache
+        .call(|conn| {
+            conn.execute_batch(
+                "INSERT INTO repos (repo_db_id, node_id, full_name, is_private, fetched_at_ms)
+                   SELECT value, 'R_' || value, 'org/r' || value, 0, 1
+                   FROM json_each('[2,3,4,5,6,7,8]');
+                 WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 40000)
+                 INSERT INTO workflow_runs (run_id, repo_db_id, workflow_id, name, event,
+                   head_sha, status, conclusion, attempt, created_at_ms, fetched_at_ms,
+                   first_started_ms, first_ended_ms, first_conclusion)
+                 SELECT i, 1 + i % 8, 1 + i % 20, 'wf ' || (i % 20), 'push',
+                        printf('%040d', i / 20), 'completed',
+                        CASE WHEN i % 7 = 0 THEN 'failure' ELSE 'success' END,
+                        1 + (i % 11 = 0), 1000 + i, 2000,
+                        1000 + i, 1500 + i,
+                        CASE WHEN i % 5 = 0 THEN 'failure' ELSE 'success' END
+                 FROM n;
+                 ANALYZE;",
+            )
+            .map_err(|e| crate::Error::cache("busy runs", e))
+        })
+        .await
+        .unwrap();
+    check(plan(&cache).await);
+}
+
+/// #669: the read of main CI's usual time walks one repo's runs by
+/// `runs_by_commit`, never every run of the cache, also on a busy cache
+/// with its statistics.
+#[tokio::test]
+async fn the_main_ci_time_read_walks_one_repos_runs() {
+    let dir = Dir::new("main-ci-time-plan");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let mut d = detail(vec![check("run:1", "FAILURE")], vec![]);
+    d.pr = with_ci(pr(1, 1, "a", 10), None, None);
+    cache.record_pr_detail(1_800_000_000_000, d).await.unwrap();
+    async fn plan(cache: &Cache) -> Vec<String> {
+        cache
+            .read(|conn| {
+                let mut stmt = conn
+                    .prepare(&format!("EXPLAIN QUERY PLAN {}", read::MAIN_CI_TIME_SQL))
+                    .unwrap();
+                Ok(stmt
+                    .query_map(rusqlite::params![1, 0], |r| r.get::<_, String>(3))
                     .unwrap()
                     .map(Result::unwrap)
                     .collect::<Vec<_>>())

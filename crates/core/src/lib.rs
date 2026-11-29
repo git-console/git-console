@@ -41,6 +41,7 @@ pub mod landed;
 pub mod life;
 pub mod links;
 pub mod local_repo;
+pub mod main_ci_time;
 pub mod markdown;
 pub mod merge;
 pub mod next;

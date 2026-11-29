@@ -1272,6 +1272,7 @@ fn detail_80x24_with_body() {
         files: None,
         overlap: None,
         checked: None,
+        main_ci_time: None,
     })));
     insta::assert_snapshot!(h.screen(80, 24));
 }
@@ -1800,6 +1801,7 @@ fn with_detail(fetched_ago: i64) -> PrView {
         files: None,
         overlap: None,
         checked: None,
+        main_ci_time: None,
     }
 }
 

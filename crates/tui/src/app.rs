@@ -6865,6 +6865,7 @@ mod tests {
                 files: None,
                 overlap: None,
                 checked: None,
+                main_ci_time: None,
             })));
         }
         view

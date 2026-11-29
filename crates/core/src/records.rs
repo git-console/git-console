@@ -1101,6 +1101,58 @@ pub struct Standing {
     pub ci: &'static str,
     /// The first release that holds it, with `released`; else `null`.
     pub release: Option<String>,
+    /// At `main_ci` (#669): how long the first attempt of CI on the default
+    /// branch usually takes on its repo, and when the PR's is usually done.
+    /// `unknown`, with `main_ci_usual_unknown` saying why, where ngt has no
+    /// number. Left out at the other stages.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub main_ci_usual: Option<OrUnknown<MainCiUsual>>,
+    /// Why `main_ci_usual` is `unknown`: `not_read` (ngt never read the
+    /// repo's push runs list, or not for this answer), `no_actions` (the
+    /// list holds no GitHub Actions push run in the last 30 days: other
+    /// apps' checks have no time here), `too_few` (under 20 green first
+    /// attempts) or `too_wide` (their 90th percentile is over 3 times the
+    /// median). `null` when known; left out with `main_ci_usual`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub main_ci_usual_unknown: Option<Option<&'static str>>,
+}
+
+/// How long CI on a repo's default branch usually takes (#669,
+/// `main_ci_time`): the newest 20 landings in the 30 days before the push
+/// runs list's read whose GitHub Actions first attempts all passed. A
+/// landing's time spans its workflows, from its first run's creation to
+/// its last run's end (as `ci_took_ms`). Only first attempts that ngt saw:
+/// a re-run never counts, and a run whose first attempt ngt did not see
+/// leaves its landing out (`first_not_seen`). Percentiles by nearest rank
+/// (`rule` `main_ci_time`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct MainCiUsual {
+    /// 1.25 times `p90_ms`: CI is usually done this long after its first
+    /// run is created.
+    pub within_ms: i64,
+    /// When the PR's CI on the default branch is usually done: `within_ms`
+    /// after its first push run was created, or after it landed when no
+    /// run is stored yet. `null`: its landed commit is not stored.
+    pub done_by_ms: Option<i64>,
+    pub p50_ms: i64,
+    pub p90_ms: i64,
+    /// The green landings measured: 20.
+    pub landings: u64,
+    /// Newer landings left out, by reason: `failed`, `cancelled`,
+    /// `skipped`, `running`, `not_settled`, `expired` or `not_known`, as
+    /// `landed`'s `ci_took_unknown`.
+    pub left_out: std::collections::BTreeMap<String, u64>,
+    /// Newer landings left out as not known: ngt did not see the first
+    /// attempt of one of their runs.
+    pub first_not_seen: u64,
+    /// When the oldest landing measured had its first run, and when ngt
+    /// read the push runs list.
+    pub from_ms: i64,
+    pub to_ms: i64,
+    /// `actions_first_attempts`.
+    pub source: &'static str,
+    /// `main_ci_time`.
+    pub rule: &'static str,
 }
 
 /// One stage of the journey.

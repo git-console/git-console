@@ -2044,6 +2044,7 @@ fn standing_record(pr: &crate::cache::PrView, now_ms: i64) -> r::Standing {
         Track::Off(why) => ("off", Some(why.as_str())),
         Track::Unknown(why) => ("unknown", Some(why.as_str())),
     };
+    let main_ci_usual = main_ci_usual_record(pr, s.stage);
     r::Standing {
         stage: s.stage.as_str(),
         track,
@@ -2053,6 +2054,48 @@ fn standing_record(pr: &crate::cache::PrView, now_ms: i64) -> r::Standing {
         old_ms: s.old_ms,
         ci: s.ci.as_str(),
         release: s.release.as_deref().map(clean),
+        main_ci_usual: main_ci_usual.0,
+        main_ci_usual_unknown: main_ci_usual.1,
+    }
+}
+
+/// How long main CI usually takes (#669), at `main_ci` only: the record of
+/// `main_ci_time::Expected`, as the PR's read filled it.
+fn main_ci_usual_record(
+    pr: &crate::cache::PrView,
+    stage: crate::standing::Stage,
+) -> (
+    Option<OrUnknown<r::MainCiUsual>>,
+    Option<Option<&'static str>>,
+) {
+    use crate::main_ci_time::Expected;
+    if stage != crate::standing::Stage::MainCi {
+        return (None, None);
+    }
+    match &pr.main_ci_time {
+        Some(Expected::Usual(u)) => (
+            Some(OrUnknown::Known(r::MainCiUsual {
+                within_ms: u.within_ms,
+                done_by_ms: u.done_by_ms,
+                p50_ms: u.p50_ms,
+                p90_ms: u.p90_ms,
+                landings: u.measure.n,
+                left_out: (u.measure.excluded.iter())
+                    .map(|(k, n)| ((*k).to_owned(), *n))
+                    .collect(),
+                first_not_seen: u.measure.unknown,
+                from_ms: u.oldest_ms,
+                to_ms: u.measure.window.map_or(u.oldest_ms, |w| w.to_ms),
+                source: u.measure.source,
+                rule: u.measure.rule.name,
+            })),
+            Some(None),
+        ),
+        Some(other) => (
+            Some(OrUnknown::UNKNOWN),
+            Some(Some(other.unknown_code().unwrap_or("not_read"))),
+        ),
+        None => (Some(OrUnknown::UNKNOWN), Some(Some("not_read"))),
     }
 }
 
@@ -5836,6 +5879,7 @@ mod golden {
             files: None,
             overlap: None,
             checked: None,
+            main_ci_time: None,
         };
         let rec = pr_status(&view, 10, &vis);
         let r = &rec["checked_on_head"]["reviews"];
@@ -5895,6 +5939,7 @@ mod golden {
             files: None,
             overlap: None,
             checked: None,
+            main_ci_time: None,
         };
         let long = |what: &str, i: usize| format!("@acme-platform-organisation/{what}-team-{i:02}");
         let mut checked = crate::checked::of(&view, None, None);
@@ -6015,6 +6060,7 @@ mod golden {
             files: None,
             overlap: None,
             checked: None,
+            main_ci_time: None,
         };
         let vis = Visibility::default();
         let rec = pr_status(&view, 10, &vis);
@@ -6269,6 +6315,7 @@ mod golden {
                 files: None,
                 overlap: None,
                 checked: None,
+                main_ci_time: None,
             },
             stored: Default::default(),
             a: Picked {
@@ -6381,6 +6428,7 @@ mod golden {
             files: None,
             overlap: None,
             checked: None,
+            main_ci_time: None,
         };
         let both = |view: &PrView| {
             let show = pr_show_records("me@github.com", view, (10_000, false), 10, &vis);
@@ -6427,6 +6475,7 @@ mod golden {
             files: None,
             overlap: None,
             checked: None,
+            main_ci_time: None,
         };
         let head = view.summary.details.as_ref().unwrap().head_sha.clone();
         let auto = |view: &PrView| pr_status(view, 10, &vis)["auto_merge"].clone();
@@ -6646,6 +6695,7 @@ mod golden {
                 files: None,
                 overlap: None,
                 checked: None,
+                main_ci_time: None,
             }
         };
         let status = pr_status(&view(Release::NotYet, Some(of(&tags))), read + DAY, &vis);
@@ -6762,6 +6812,7 @@ mod golden {
                 files: None,
                 overlap: None,
                 checked: None,
+                main_ci_time: None,
             }
         };
         // Only the check with a time runs: the PR waits on it, past half
@@ -6869,6 +6920,7 @@ mod golden {
             files: None,
             overlap: None,
             checked: None,
+            main_ci_time: None,
         };
         assert_eq!(
             pr_status(&view, 10, &vis)["required_checks"],
@@ -7994,6 +8046,7 @@ mod golden {
             files: None,
             overlap: None,
             checked: None,
+            main_ci_time: None,
         };
         out.push(pr_status_meta("me@github.com", &view, 10, &vis));
         out.push(pr_status(&view, 10, &vis));

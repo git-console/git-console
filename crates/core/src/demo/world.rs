@@ -1154,6 +1154,7 @@ pub fn pr_view(now: Time, number: u64) -> PrView {
         overlap,
         summary: summary(now, p),
         checked: None,
+        main_ci_time: None,
     }
     // Where it stands, by the one rule of the real cache (NEX-438).
     .with_standing(now.ms())

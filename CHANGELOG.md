@@ -7,6 +7,15 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- Expected main CI time (#669 item 1, doc 72 §3): for a merged PR whose
+  CI on the default branch has not settled, `pr status` gives
+  `standing.main_ci_usual`: when the first attempt of main CI is usually
+  done (1.25 times the 90th percentile of the repo's 20 newest landings
+  whose GitHub Actions first attempts all passed, in 30 days), with the
+  count, the window and the source. Only first attempts that ngt saw
+  count; a re-run never does. Under 20, a spread over 3 times the
+  median, no Actions push run, or a runs list never read: `"unknown"`
+  with `main_ci_usual_unknown`. No schema step. The views follow.
 - Release rhythm beside "not released" (#669 item 2): `pr status` gives
   a merged change that waits for a release its repo's
   `release_rhythm`, the median gap between stable GitHub Releases that

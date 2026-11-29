@@ -903,6 +903,7 @@ mod tests {
             drift: None,
             standing: None,
             checked: None,
+            main_ci_time: None,
         }
     }
 

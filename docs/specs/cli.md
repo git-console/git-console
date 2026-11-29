@@ -976,6 +976,26 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   `ci` (how CI on main ended: `passed`, `failed`, `no_checks`,
   `not_known`) and `release`. Never a guess: what was not read is
   `unknown` or `null`.
+  At `main_ci` only, `standing.main_ci_usual` (#669) says how long the
+  first attempt of CI on the default branch usually takes on the PR's
+  repo: `{within_ms, done_by_ms, p50_ms, p90_ms, landings, left_out,
+  first_not_seen, from_ms, to_ms, source, rule}`. `within_ms` is 1.25
+  times the 90th percentile of the 20 newest landings, in the 30 days
+  before ngt last read the repo's push runs list, whose GitHub Actions
+  first attempts all passed; a landing's time spans its workflows, from
+  its first run's creation to its last run's end (`landed`'s
+  `ci_took_ms`). `done_by_ms` is `within_ms` after the PR's commit's
+  first push run was created, or after it landed when no run is stored
+  yet (`null`: its landed commit is not stored). `left_out` counts the
+  newer landings by reason (as `ci_took_unknown`); `first_not_seen` the
+  newer landings with a run whose first attempt ngt did not see: a
+  re-run never stands in for it. `source` is `actions_first_attempts`,
+  `rule` `main_ci_time`. `"unknown"` where ngt has no number, and
+  `standing.main_ci_usual_unknown` says why: `not_read` (the push runs
+  list was never read), `no_actions` (it holds no Actions push run in
+  the window: another app's checks have no time here), `too_few` (under
+  20) or `too_wide` (the 90th percentile is over 3 times the median).
+  Both are left out at the other stages.
   `checks_end` (#669), while the PR's checks run: the running check
   that usually ends last (the one past its 90th percentile, else the
   one whose 90th percentile ends last), as `{name, workflow,

@@ -2275,6 +2275,29 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   start), while a workflow waits for approval, while GitHub cut the
   list, or for checks of an older head. `time_left` in `core` is the
   rule; `ngt ci <PR>` and `pr status` give the same numbers.
+- Expected main CI time (#669 item 1, doc 72 section 3): when a
+  followed PR has merged and its stage is `main_ci`, the line of that
+  stage says when CI on the default branch is usually done, beside the
+  thing that waits, with its count, window and source:
+  `usually done by 24m (20 landings, 6 days, Actions first attempts)`.
+  At 80 columns the source goes first, then the window; the count
+  stays. The rule is `core::main_ci_time`: the repo's push runs of the
+  default branch in the 30 days before ngt last read that list, one
+  landing per commit, its time as #663's (`landed::CiTiming::of`, from
+  its first run's creation to its last workflow's end) over the first
+  attempts that ngt saw (schema step 98). Only landings whose first
+  attempts all passed are samples; the newest 20 count (`stats::Measure`,
+  nearest rank), and "usually done by" is 1.25 times their 90th
+  percentile, from the commit's first run (doc 72: true for 90 to 98%
+  of later runs in six repos). A run whose first attempt ngt did not
+  see leaves its landing out, as not known; it is never filled in with
+  a re-run. No line under 20, for a 90th percentile over 3 times the
+  median, for a repo with no Actions push run (another app's checks
+  have no time here), or before the push runs list was read. A number
+  about one repo's CI, never about a person. Read with the PR in
+  `get_pr`, off the frame, only at `main_ci`; `pr status` gives it as
+  `standing.main_ci_usual`. The PR view's Path and the Following tab
+  show it after #863.
 - Release rhythm beside "not released" (#669 item 2, doc 70 part 1, doc
   72 section 3): how often the repo publishes a stable release that
   holds commits of its default branch, as the mockup's `last gaps 7 7 6

@@ -338,6 +338,7 @@ pub fn every_review_view() -> ngt_core::cache::PrView {
         files: None,
         overlap: None,
         checked: None,
+        main_ci_time: None,
     };
     // Found off the UI loop, as the cache read does.
     view.code = std::sync::Arc::new(ngt_core::cache::bodies_code(view.detail.as_ref()));
@@ -519,6 +520,7 @@ fn every_thread_of(
         files: None,
         overlap: None,
         checked: None,
+        main_ci_time: None,
     })));
     (app, term)
 }

@@ -700,7 +700,7 @@
           "description": "What the host says was checked on a PR's head (#672). Each part is\n`\"unknown\"` when ngt did not read it, and its `_unknown` field says\nwhy: `not_read`, `old_read` (read for another head), `before_update`\n(the reviews were read before the PR's last update), `cut` (GitHub\nlisted only part), `rules_not_read`, `files_not_read`,\n`owners_not_read`, `owners_other_branch`, `owners_unreadable`,\n`owners_skipped`, `base_not_read`, `not_open`; else `null`.",
           "properties": {
             "base": {
-              "$ref": "#/$defs/OrUnknown23"
+              "$ref": "#/$defs/OrUnknown24"
             },
             "base_unknown": {
               "type": [
@@ -709,7 +709,7 @@
               ]
             },
             "owners": {
-              "$ref": "#/$defs/OrUnknown22"
+              "$ref": "#/$defs/OrUnknown23"
             },
             "owners_unknown": {
               "type": [
@@ -718,7 +718,7 @@
               ]
             },
             "required_checks": {
-              "$ref": "#/$defs/OrUnknown20"
+              "$ref": "#/$defs/OrUnknown21"
             },
             "required_checks_unknown": {
               "type": [
@@ -727,7 +727,7 @@
               ]
             },
             "reviews": {
-              "$ref": "#/$defs/OrUnknown19"
+              "$ref": "#/$defs/OrUnknown20"
             },
             "reviews_unknown": {
               "type": [
@@ -736,7 +736,7 @@
               ]
             },
             "tests": {
-              "$ref": "#/$defs/OrUnknown21"
+              "$ref": "#/$defs/OrUnknown22"
             },
             "tests_unknown": {
               "type": [
@@ -2115,6 +2115,84 @@
           ],
           "type": "object"
         },
+        "MainCiUsual": {
+          "description": "How long CI on a repo's default branch usually takes (#669,\n`main_ci_time`): the newest 20 landings in the 30 days before the push\nruns list's read whose GitHub Actions first attempts all passed. A\nlanding's time spans its workflows, from its first run's creation to\nits last run's end (as `ci_took_ms`). Only first attempts that ngt saw:\na re-run never counts, and a run whose first attempt ngt did not see\nleaves its landing out (`first_not_seen`). Percentiles by nearest rank\n(`rule` `main_ci_time`).",
+          "properties": {
+            "done_by_ms": {
+              "description": "When the PR's CI on the default branch is usually done: `within_ms`\nafter its first push run was created, or after it landed when no\nrun is stored yet. `null`: its landed commit is not stored.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "first_not_seen": {
+              "description": "Newer landings left out as not known: ngt did not see the first\nattempt of one of their runs.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "from_ms": {
+              "description": "When the oldest landing measured had its first run, and when ngt\nread the push runs list.",
+              "format": "int64",
+              "type": "integer"
+            },
+            "landings": {
+              "description": "The green landings measured: 20.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "left_out": {
+              "additionalProperties": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "description": "Newer landings left out, by reason: `failed`, `cancelled`,\n`skipped`, `running`, `not_settled`, `expired` or `not_known`, as\n`landed`'s `ci_took_unknown`.",
+              "type": "object"
+            },
+            "p50_ms": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "p90_ms": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "rule": {
+              "description": "`main_ci_time`.",
+              "type": "string"
+            },
+            "source": {
+              "description": "`actions_first_attempts`.",
+              "type": "string"
+            },
+            "to_ms": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "within_ms": {
+              "description": "1.25 times `p90_ms`: CI is usually done this long after its first\nrun is created.",
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "within_ms",
+            "done_by_ms",
+            "p50_ms",
+            "p90_ms",
+            "landings",
+            "left_out",
+            "first_not_seen",
+            "from_ms",
+            "to_ms",
+            "source",
+            "rule"
+          ],
+          "type": "object"
+        },
         "MergedStage": {
           "description": "One stage of the journey.",
           "properties": {
@@ -2357,7 +2435,7 @@
         "OrUnknown17": {
           "anyOf": [
             {
-              "$ref": "#/$defs/ReleaseRhythm"
+              "$ref": "#/$defs/MainCiUsual"
             },
             {
               "$ref": "#/$defs/UnknownWord"
@@ -2368,7 +2446,7 @@
         "OrUnknown18": {
           "anyOf": [
             {
-              "$ref": "#/$defs/Drift"
+              "$ref": "#/$defs/ReleaseRhythm"
             },
             {
               "$ref": "#/$defs/UnknownWord"
@@ -2379,7 +2457,7 @@
         "OrUnknown19": {
           "anyOf": [
             {
-              "$ref": "#/$defs/CheckedReviews"
+              "$ref": "#/$defs/Drift"
             },
             {
               "$ref": "#/$defs/UnknownWord"
@@ -2403,7 +2481,7 @@
         "OrUnknown20": {
           "anyOf": [
             {
-              "$ref": "#/$defs/CheckedChecks"
+              "$ref": "#/$defs/CheckedReviews"
             },
             {
               "$ref": "#/$defs/UnknownWord"
@@ -2414,7 +2492,7 @@
         "OrUnknown21": {
           "anyOf": [
             {
-              "$ref": "#/$defs/CheckedTests"
+              "$ref": "#/$defs/CheckedChecks"
             },
             {
               "$ref": "#/$defs/UnknownWord"
@@ -2425,7 +2503,7 @@
         "OrUnknown22": {
           "anyOf": [
             {
-              "$ref": "#/$defs/CheckedOwners"
+              "$ref": "#/$defs/CheckedTests"
             },
             {
               "$ref": "#/$defs/UnknownWord"
@@ -2434,6 +2512,17 @@
           "description": "A value, or `\"unknown\"`."
         },
         "OrUnknown23": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckedOwners"
+            },
+            {
+              "$ref": "#/$defs/UnknownWord"
+            }
+          ],
+          "description": "A value, or `\"unknown\"`."
+        },
+        "OrUnknown24": {
           "anyOf": [
             {
               "$ref": "#/$defs/CheckedBase"
@@ -2707,7 +2796,7 @@
               "type": "boolean"
             },
             "drift": {
-              "$ref": "#/$defs/OrUnknown18",
+              "$ref": "#/$defs/OrUnknown19",
               "description": "What landed on the PR's base branch since its merge base\n(NEX-387): `\"unknown\"` until read for its head and base (`--sync`)."
             },
             "drift_error": {
@@ -2753,7 +2842,7 @@
             "release_rhythm": {
               "anyOf": [
                 {
-                  "$ref": "#/$defs/OrUnknown17"
+                  "$ref": "#/$defs/OrUnknown18"
                 },
                 {
                   "type": "null"
@@ -3476,6 +3565,24 @@
             "ci": {
               "description": "How CI on its commit on the default branch ended: `passed`,\n`failed`, `no_checks` (GitHub's rollup has none) or `not_known`.\nFrom `unreleased` on; before, `not_known`.",
               "type": "string"
+            },
+            "main_ci_usual": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/OrUnknown17"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "At `main_ci` (#669): how long the first attempt of CI on the default\nbranch usually takes on its repo, and when the PR's is usually done.\n`unknown`, with `main_ci_usual_unknown` saying why, where ngt has no\nnumber. Left out at the other stages."
+            },
+            "main_ci_usual_unknown": {
+              "description": "Why `main_ci_usual` is `unknown`: `not_read` (ngt never read the\nrepo's push runs list, or not for this answer), `no_actions` (the\nlist holds no GitHub Actions push run in the last 30 days: other\napps' checks have no time here), `too_few` (under 20 green first\nattempts) or `too_wide` (their 90th percentile is over 3 times the\nmedian). `null` when known; left out with `main_ci_usual`.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "old_ms": {
               "description": "Set when a fact is older than its limit: this is the last standing,\nas of this time. `null`: not old.",
@@ -13305,7 +13412,7 @@
           "description": "What the host says was checked on a PR's head (#672). Each part is\n`\"unknown\"` when ngt did not read it, and its `_unknown` field says\nwhy: `not_read`, `old_read` (read for another head), `before_update`\n(the reviews were read before the PR's last update), `cut` (GitHub\nlisted only part), `rules_not_read`, `files_not_read`,\n`owners_not_read`, `owners_other_branch`, `owners_unreadable`,\n`owners_skipped`, `base_not_read`, `not_open`; else `null`.",
           "properties": {
             "base": {
-              "$ref": "#/$defs/OrUnknown21"
+              "$ref": "#/$defs/OrUnknown22"
             },
             "base_unknown": {
               "type": [
@@ -13314,7 +13421,7 @@
               ]
             },
             "owners": {
-              "$ref": "#/$defs/OrUnknown20"
+              "$ref": "#/$defs/OrUnknown21"
             },
             "owners_unknown": {
               "type": [
@@ -13323,7 +13430,7 @@
               ]
             },
             "required_checks": {
-              "$ref": "#/$defs/OrUnknown18"
+              "$ref": "#/$defs/OrUnknown19"
             },
             "required_checks_unknown": {
               "type": [
@@ -13332,7 +13439,7 @@
               ]
             },
             "reviews": {
-              "$ref": "#/$defs/OrUnknown17"
+              "$ref": "#/$defs/OrUnknown18"
             },
             "reviews_unknown": {
               "type": [
@@ -13341,7 +13448,7 @@
               ]
             },
             "tests": {
-              "$ref": "#/$defs/OrUnknown19"
+              "$ref": "#/$defs/OrUnknown20"
             },
             "tests_unknown": {
               "type": [
@@ -13950,6 +14057,84 @@
           ],
           "type": "object"
         },
+        "MainCiUsual": {
+          "description": "How long CI on a repo's default branch usually takes (#669,\n`main_ci_time`): the newest 20 landings in the 30 days before the push\nruns list's read whose GitHub Actions first attempts all passed. A\nlanding's time spans its workflows, from its first run's creation to\nits last run's end (as `ci_took_ms`). Only first attempts that ngt saw:\na re-run never counts, and a run whose first attempt ngt did not see\nleaves its landing out (`first_not_seen`). Percentiles by nearest rank\n(`rule` `main_ci_time`).",
+          "properties": {
+            "done_by_ms": {
+              "description": "When the PR's CI on the default branch is usually done: `within_ms`\nafter its first push run was created, or after it landed when no\nrun is stored yet. `null`: its landed commit is not stored.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "first_not_seen": {
+              "description": "Newer landings left out as not known: ngt did not see the first\nattempt of one of their runs.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "from_ms": {
+              "description": "When the oldest landing measured had its first run, and when ngt\nread the push runs list.",
+              "format": "int64",
+              "type": "integer"
+            },
+            "landings": {
+              "description": "The green landings measured: 20.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "left_out": {
+              "additionalProperties": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "description": "Newer landings left out, by reason: `failed`, `cancelled`,\n`skipped`, `running`, `not_settled`, `expired` or `not_known`, as\n`landed`'s `ci_took_unknown`.",
+              "type": "object"
+            },
+            "p50_ms": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "p90_ms": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "rule": {
+              "description": "`main_ci_time`.",
+              "type": "string"
+            },
+            "source": {
+              "description": "`actions_first_attempts`.",
+              "type": "string"
+            },
+            "to_ms": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "within_ms": {
+              "description": "1.25 times `p90_ms`: CI is usually done this long after its first\nrun is created.",
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "within_ms",
+            "done_by_ms",
+            "p50_ms",
+            "p90_ms",
+            "landings",
+            "left_out",
+            "first_not_seen",
+            "from_ms",
+            "to_ms",
+            "source",
+            "rule"
+          ],
+          "type": "object"
+        },
         "MergedStage": {
           "description": "One stage of the journey.",
           "properties": {
@@ -14171,7 +14356,7 @@
         "OrUnknown15": {
           "anyOf": [
             {
-              "$ref": "#/$defs/ReleaseRhythm"
+              "$ref": "#/$defs/MainCiUsual"
             },
             {
               "$ref": "#/$defs/UnknownWord"
@@ -14182,7 +14367,7 @@
         "OrUnknown16": {
           "anyOf": [
             {
-              "$ref": "#/$defs/Drift"
+              "$ref": "#/$defs/ReleaseRhythm"
             },
             {
               "$ref": "#/$defs/UnknownWord"
@@ -14193,7 +14378,7 @@
         "OrUnknown17": {
           "anyOf": [
             {
-              "$ref": "#/$defs/CheckedReviews"
+              "$ref": "#/$defs/Drift"
             },
             {
               "$ref": "#/$defs/UnknownWord"
@@ -14204,7 +14389,7 @@
         "OrUnknown18": {
           "anyOf": [
             {
-              "$ref": "#/$defs/CheckedChecks"
+              "$ref": "#/$defs/CheckedReviews"
             },
             {
               "$ref": "#/$defs/UnknownWord"
@@ -14215,7 +14400,7 @@
         "OrUnknown19": {
           "anyOf": [
             {
-              "$ref": "#/$defs/CheckedTests"
+              "$ref": "#/$defs/CheckedChecks"
             },
             {
               "$ref": "#/$defs/UnknownWord"
@@ -14237,7 +14422,7 @@
         "OrUnknown20": {
           "anyOf": [
             {
-              "$ref": "#/$defs/CheckedOwners"
+              "$ref": "#/$defs/CheckedTests"
             },
             {
               "$ref": "#/$defs/UnknownWord"
@@ -14246,6 +14431,17 @@
           "description": "A value, or `\"unknown\"`."
         },
         "OrUnknown21": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckedOwners"
+            },
+            {
+              "$ref": "#/$defs/UnknownWord"
+            }
+          ],
+          "description": "A value, or `\"unknown\"`."
+        },
+        "OrUnknown22": {
           "anyOf": [
             {
               "$ref": "#/$defs/CheckedBase"
@@ -14526,7 +14722,7 @@
               "type": "boolean"
             },
             "drift": {
-              "$ref": "#/$defs/OrUnknown16",
+              "$ref": "#/$defs/OrUnknown17",
               "description": "What landed on the PR's base branch since its merge base\n(NEX-387): `\"unknown\"` until read for its head and base (`--sync`)."
             },
             "drift_error": {
@@ -14572,7 +14768,7 @@
             "release_rhythm": {
               "anyOf": [
                 {
-                  "$ref": "#/$defs/OrUnknown15"
+                  "$ref": "#/$defs/OrUnknown16"
                 },
                 {
                   "type": "null"
@@ -15137,6 +15333,24 @@
             "ci": {
               "description": "How CI on its commit on the default branch ended: `passed`,\n`failed`, `no_checks` (GitHub's rollup has none) or `not_known`.\nFrom `unreleased` on; before, `not_known`.",
               "type": "string"
+            },
+            "main_ci_usual": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/OrUnknown15"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "At `main_ci` (#669): how long the first attempt of CI on the default\nbranch usually takes on its repo, and when the PR's is usually done.\n`unknown`, with `main_ci_usual_unknown` saying why, where ngt has no\nnumber. Left out at the other stages."
+            },
+            "main_ci_usual_unknown": {
+              "description": "Why `main_ci_usual` is `unknown`: `not_read` (ngt never read the\nrepo's push runs list, or not for this answer), `no_actions` (the\nlist holds no GitHub Actions push run in the last 30 days: other\napps' checks have no time here), `too_few` (under 20 green first\nattempts) or `too_wide` (their 90th percentile is over 3 times the\nmedian). `null` when known; left out with `main_ci_usual`.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "old_ms": {
               "description": "Set when a fact is older than its limit: this is the last standing,\nas of this time. `null`: not old.",

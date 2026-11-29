@@ -304,6 +304,10 @@ pub struct PrView {
     /// What the host says was checked on the head (#672), from this same
     /// read. `None`: not filled; the views then say not known.
     pub checked: Option<crate::checked::Checked>,
+    /// How long main CI usually takes on its repo (#669), for a merged PR
+    /// whose standing is `main_ci`, from this same read. `None`: another
+    /// stage, or not filled.
+    pub main_ci_time: Option<crate::main_ci_time::Expected>,
 }
 
 /// A preview's stored facts. Full PR reads also load files, comparisons,
@@ -535,6 +539,81 @@ fn run_again(
             (w, a)
         })
         .collect())
+}
+
+/// The push runs of a repo's default branch that main CI's usual time
+/// reads (#669, `main_ci_time`): of one repo, created from a time. It
+/// walks the repo's runs by `runs_by_commit`
+/// (`the_main_ci_time_read_walks_one_repos_runs`).
+pub(super) const MAIN_CI_TIME_SQL: &str =
+    "SELECT run_id, workflow_id, head_sha, created_at_ms, attempt, status,
+            first_started_ms, first_ended_ms, first_conclusion
+     FROM workflow_runs
+     WHERE repo_db_id = ?1 AND event = 'push' AND created_at_ms >= ?2";
+
+/// How long main CI usually takes on repo `repo_db_id` (#669), for the
+/// merged PR whose `landing` waits on it: one read of the repo's push runs
+/// list and its runs in the window.
+pub(super) fn main_ci_time(
+    conn: &Connection,
+    repo_db_id: u64,
+    landing: Option<&crate::landed::PrLanding>,
+    now_ms: i64,
+) -> Result<crate::main_ci_time::Expected> {
+    use crate::main_ci_time::{Expected, PushList, PushRun, Waiting};
+    let repo = to_i64(repo_db_id, "repo ID")?;
+    type Stored = (Option<i64>, Option<i64>, Option<i64>);
+    let stored: Option<Stored> = conn
+        .prepare_cached(
+            "SELECT coalesce(s.push_kept_ms, s.push_since_ms), s.push_read_ms,
+                    r.ci_retention_days
+             FROM landed_sync s LEFT JOIN repos r ON r.repo_db_id = s.repo_db_id
+             WHERE s.repo_db_id = ?1",
+        )
+        .and_then(|mut s| {
+            s.query_row([repo], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .optional()
+        })
+        .map_err(|e| Error::cache("read the push runs list", e))?;
+    let Some((start_ms, read_ms, days)) = stored else {
+        return Ok(Expected::NotRead);
+    };
+    let list = PushList {
+        start_ms,
+        read_ms,
+        retention: retention(days)?,
+    };
+    let Some(from_ms) = list.from_ms() else {
+        return Ok(Expected::NotRead);
+    };
+    let runs = conn
+        .prepare_cached(MAIN_CI_TIME_SQL)
+        .and_then(|mut s| {
+            s.query_map(params![repo, from_ms], |r| {
+                Ok(PushRun {
+                    repo_db_id,
+                    // The schema holds both above 0, and the attempt too.
+                    run_id: r.get::<_, i64>(0)?.unsigned_abs(),
+                    workflow_id: r.get::<_, i64>(1)?.unsigned_abs(),
+                    head_sha: r.get(2)?,
+                    created_at_ms: r.get(3)?,
+                    attempt: u32::try_from(r.get::<_, i64>(4)?).unwrap_or(u32::MAX),
+                    status: r.get(5)?,
+                    first_started_ms: r.get(6)?,
+                    first_ended_ms: r.get(7)?,
+                    first_conclusion: r.get(8)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .map_err(|e| Error::cache("read the push runs of main CI", e))?;
+    // The commit main CI runs on: the newest of the landing, or the tip of
+    // the push it came inside.
+    let waiting = landing.and_then(|l| l.commits.first()).map(|tip| Waiting {
+        ci_oid: tip.ci_on.clone().unwrap_or_else(|| tip.oid.clone()),
+        landed_at_ms: tip.landed_at_ms,
+    });
+    Expected::of(&runs, list, waiting.as_ref(), now_ms).map_err(|e| Error::Internal(e.to_string()))
 }
 
 /// The finished check runs stored for `heads` of a repo (NEX-386), from
@@ -2596,10 +2675,19 @@ pub(super) fn get_pr(
         None => None,
         Some(v) => {
             let (commits, owners) = checked_inputs(&tx, id)?;
-            Some(
-                v.with_standing(now_ms)
-                    .with_checked(commits.as_ref(), owners.as_ref()),
-            )
+            let mut v = v
+                .with_standing(now_ms)
+                .with_checked(commits.as_ref(), owners.as_ref());
+            // How long main CI usually takes (#669): only at that stage.
+            if v.standing.as_ref().map(|s| s.stage) == Some(crate::standing::Stage::MainCi) {
+                v.main_ci_time = Some(main_ci_time(
+                    &tx,
+                    id.repo_db_id,
+                    v.landing.as_ref(),
+                    now_ms,
+                )?);
+            }
+            Some(v)
         }
     };
     tx.commit().map_err(|e| Error::cache("end read", e))?;
@@ -2825,6 +2913,7 @@ fn get_pr_in(conn: &Connection, host: &Host, id: &PrId) -> Result<Option<PrView>
                 // `get_pr` fills it; `ci_board` keeps only the detail.
                 standing: None,
                 checked: None,
+                main_ci_time: None,
             }))
         }
     }
