@@ -244,11 +244,16 @@ pub fn last<'a>(
     head: Option<&str>,
     waiting: Option<u64>,
 ) -> Option<Last<'a>> {
-    let running: Vec<&CheckRecord> = newest
+    // Every check that has not finished: one that waits ends later than
+    // its start, which is not there yet (#876).
+    let mut running: Vec<(Outcome, &CheckRecord)> = newest
         .iter()
-        .filter(|(o, _)| *o == Outcome::Running)
-        .map(|(_, c)| *c)
+        .filter(|(o, _)| o.not_finished())
+        .copied()
         .collect();
+    // By name, as when all three were one outcome: the first check ngt
+    // has no number for says why, and the split must not change it.
+    running.sort_by(|a, b| a.1.name.cmp(&b.1.name));
     if running.is_empty() {
         return None;
     }
@@ -263,8 +268,14 @@ pub fn last<'a>(
         return Some(Last::Unknown("list_cut"));
     }
     let mut usual = Vec::with_capacity(running.len());
-    for c in running {
-        match of_check(d, Outcome::Running, c) {
+    for (o, c) in running {
+        let left = match o {
+            // A run that waits has not started, whatever time it holds.
+            Outcome::Waiting => Left::NoStart,
+            // A commit status that is pending: `NotARun`.
+            _ => of_check(d, Outcome::Running, c),
+        };
+        match left {
             Left::Usual(u) => usual.push((c, u)),
             other => return Some(Last::Unknown(other.unknown_code().unwrap_or("not_read"))),
         }
@@ -485,5 +496,32 @@ mod tests {
         let done = detail(vec![checks[2].clone()], vec![usual[2]]);
         let newest_done = crate::checks::worst_first(&done.checks, true).0;
         assert_eq!(last(&done, &newest_done, Some(&head), None), None);
+    }
+
+    /// #876: a queued run waits; it does not run. It gets no "so far",
+    /// also when GitHub gave it a start time. Beside a running check, the
+    /// PR's end is not known: the queued run has not started.
+    #[test]
+    fn a_queued_run_gets_no_time_so_far() {
+        let m = median(6 * MIN, Some(9 * MIN), 23);
+        let queued = check("e2e", "QUEUED", Some(READ - 4 * MIN));
+        let o = crate::checks::outcome(&queued);
+        assert_eq!(o, Outcome::Waiting);
+        assert_eq!(of(o, &queued, Some(Some(&m)), READ), Left::NotRunning);
+        let lint = check("lint", "IN_PROGRESS", Some(READ - MIN));
+        let d = detail(vec![lint, queued], vec![Some(m), Some(m)]);
+        let newest = crate::checks::worst_first(&d.checks, true).0;
+        let head = "a".repeat(40);
+        assert_eq!(
+            last(&d, &newest, Some(&head), Some(0)),
+            Some(Last::Unknown("no_start"))
+        );
+        // A queued run alone: still not known, never "nothing runs".
+        let alone = detail(vec![d.checks[1].clone()], vec![Some(m)]);
+        let newest_alone = crate::checks::worst_first(&alone.checks, true).0;
+        assert_eq!(
+            last(&alone, &newest_alone, Some(&head), Some(0)),
+            Some(Last::Unknown("no_start"))
+        );
     }
 }

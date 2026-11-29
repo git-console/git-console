@@ -335,7 +335,7 @@ author or a label. `-` before a term excludes. `|` inside a term is OR:
 | `author-kind:bot`, `author-kind:user` | the author's account type as GitHub gives it (NEX-237; also in `:next`): `bot` is an app (Copilot, Dependabot), `user` a person's account, a user from an import, or a deleted account (GitHub's `ghost`). Never read from the login |
 | `is:conflict` | GitHub says the head conflicts with the base (an open PR only) |
 | `ci:fail`, `ci:pending`, `ci:pass`, `ci:none`, `ci:unknown` | the CI the list shows: `fail` is failure or error, `pending` also counts workflows that wait for approval, `none` is no checks, `unknown` also holds a head not checked for those workflows yet (#658) |
-| `ci:running`, `ci:waiting` | the parts of `ci:pending`, as the `:ci` board names them (#671): `running` is checks that run, `waiting` is checks expected (a workflow that waits for approval). `f` offers `ci:pending` |
+| `ci:running`, `ci:waiting` | the parts of `ci:pending`, as the `:ci` board names them (#671), only from a check run's own status (#876): `running` when a check run of the head is `IN_PROGRESS`; `waiting` when each check that has not finished is a run that is `QUEUED`, `WAITING`, `REQUESTED` or `PENDING`, or when workflows wait for approval (`expected`). Only checks read for the PR's head, no earlier than its CI, decide. GitHub's `PENDING` rollup holds both: where no run status says which, the PR is `ci:pending` only, on neither side of `ci:running` and `ci:waiting`. `f` offers `ci:pending` |
 | `review:changes`, `review:required`, `review:approved`, `review:unknown` | the review state the list shows: GitHub's decision; with none, what reviewers said (there, a bot's approval alone is not `approved`, NEX-237) |
 
 A value ngt does not know matches neither a term nor its negation:
@@ -460,8 +460,7 @@ that every counted row has is not offered, because its term keeps all
 rows; it stays when its term is in the `/` text, so Enter can take it
 out. An alias is not offered (#671): `is:bot` keeps the rows of
 `author-kind:bot`, the list's and landed's `ci:running` and
-`ci:waiting` are parts of `ci:pending` (#870), the board's
-`ci:pending` is `ci:running|waiting`, and the issues view's
+`ci:waiting` are parts of `ci:pending` (#870), and the issues view's
 `is:released` and `is:unreleased` are its `ship:` words. `/` still
 takes them.
 
@@ -512,8 +511,8 @@ alias. A view whose rows do not have a fact does not take its word:
 | `@x` | the row's person holds `x`: the author (`author:`), in activity the actor (`actor:`). An activity row is an event (a push, a merge, a comment) and has no PR author: its person is who did it (#870) | all |
 | `author-kind:bot\|user` | the kind of that person, as GitHub types the account; not known: no side. In activity the actor's kind | all |
 | `is:bot` | `author-kind:bot`; in activity the actor is a bot | all (added: activity, issues, `:ci`) |
-| `ci:pending` | CI that has not finished | list, `:next`, `:overlap`, landed; `:ci` (as `ci:running\|waiting`) |
-| `ci:running`, `ci:waiting` | checks that run; checks that wait to start, such as a workflow that waits for approval. Landed reads them from the stored runs (#870): `running` when the newest run of a workflow is `in_progress`; `waiting` when none is, and one is `queued`, `waiting`, `requested` or `pending`. A landing that has not finished where ngt does not know which (a run status ngt does not know, or GitHub's rollup says pending where no stored run says why) is `pending` only: in `ci:pending`, and on neither side of `ci:running` and `ci:waiting` | `:ci`; list, `:next`, `:overlap`, landed (added) |
+| `ci:pending` | CI that has not finished: it runs, waits, or ngt does not know which (#876) | list, `:next`, `:overlap`, landed, `:ci` |
+| `ci:running`, `ci:waiting` | checks that run; checks that wait to start, such as a workflow that waits for approval. Only a check run's own status says which (#876): GitHub's `PENDING` rollup holds both. A PR (list, `:next`, `:overlap`, `:ci`) is `running` when a check run of its head is `IN_PROGRESS`, and `waiting` when each check that has not finished is a run that is `QUEUED`, `WAITING`, `REQUESTED` or `PENDING`, or its workflows wait for approval; only checks read for its head, no earlier than its CI, decide; else it is `pending` only. Landed reads them from the stored runs (#870): `running` when the newest run of a workflow is `in_progress`; `waiting` when none is, and one is `queued`, `waiting`, `requested` or `pending`. A landing that has not finished where ngt does not know which (a run status ngt does not know, GitHub's rollup says pending where no stored run says why, or runs that wait beside a pending rollup: another app's check or a status can run, #876) is `pending` only: in `ci:pending`, and on neither side of `ci:running` and `ci:waiting` | `:ci`; list, `:next`, `:overlap`, landed (added) |
 | `ci:retried` | the newest attempt passed after a failed attempt on the same commit: its CI passes, and a workflow passed on retry. Not known (CI not known, or a re-run that passed whose earlier attempt ngt has not read yet): no side | `:ci`; landed (added, #870) |
 | `ci:none`, `ci:unknown` | no checks; CI not read or maybe expired | list, `:next`, `:overlap`, landed; `:ci` (added) |
 | `is:released`, `is:unreleased` | a release holds the change; the repo makes releases and none holds it yet. Not known: no side | landed; issues (added, as `ship:released`, `ship:unreleased`) |
@@ -1240,7 +1239,10 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
 - **`ci`** (NEX-403) prints the TUI's CI board from the cache, by the
   same core read: `pr` records for my open PRs whose CI fails, runs or
   waits (`ci: expected`: workflows wait for approval, or a required
-  check has not reported yet; failing first; `checks` lists the checks
+  check has not reported yet; `ci: pending` with `ci_runs`: `running`
+  or `waiting` where the head's stored checks say so, from a check
+  run's own status, else `null`, and the human board says `pending`
+  (#876); failing first; `checks` lists the checks
   that need a look, worst first, as the last detail read gave them, at
   most 10: `checks_left_out` counts the rest, which `ci <PR>` lists
   (NEX-404), and the human board says `and N more: ngt ci <PR>`
@@ -1324,13 +1326,18 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   PR's head. No check records with `meta.ci: "unknown"` is not "no
   checks". Without a stored detail it is `not_found` (4); `--sync` reads
   the detail first (about 1 point). `--needs-look` (NEX-404) prints only
-  the checks that need a look (failing, running, unknown, cancelled),
-  as the board lists them; `meta.needs_look` says so, and
-  `meta.counts` (`failing`, `running`, `unknown`, `cancelled`,
-  `passing`, `skipped`) counts every check either way. With
-  `--needs-look` (NEX-416), so that a large PR's checks fit an MCP
-  result, at most 20 running checks are printed, and the list stops
-  after 48 KiB of check rows, in its order (failing, running, unknown,
+  the checks that need a look (failing, running, waiting, pending,
+  unknown, cancelled), as the board lists them; `meta.needs_look` says
+  so, and `meta.counts` (`failing`, `running`, `waiting`, `pending`,
+  `unknown`, `cancelled`, `passing`, `skipped`) counts every check
+  either way. A check's `state` is `running` only for a check run that
+  is `IN_PROGRESS`, `waiting` for one that is `QUEUED`, `WAITING`,
+  `REQUESTED` or `PENDING`, and `pending` for a commit status that is
+  `PENDING` or `EXPECTED`: it has no run status (#876; before, all
+  three were `running`). With `--needs-look` (NEX-416), so that a
+  large PR's checks fit an MCP result, at most 20 checks that have not
+  finished are printed, and the list stops after 48 KiB of check rows,
+  in its order (failing, running, waiting, pending, unknown,
   cancelled; then by name). `meta.left_out` counts every check that
   needs a look and was not printed; per state, it is `meta.counts`
   less the printed checks of that state. Human output says them per

@@ -871,8 +871,24 @@ pub(crate) fn ci_word(ci: Option<CiState>) -> &'static str {
         Some(CiState::Failure) => "failing",
         // One set of CI words in every view (founder, 2026-11-02).
         Some(CiState::Error) => "failing",
-        Some(CiState::Pending) => "running",
+        // GitHub's pending rollup holds checks that run and checks that
+        // wait (#876): `row_ci_word` says which where a run's own status
+        // does.
+        Some(CiState::Pending) => "pending",
         Some(CiState::Expected) => "expected",
+    }
+}
+
+/// A PR row's CI in words (#876): `ci_word`, but `running` or `waiting`
+/// for a pending rollup where the head's stored checks say so
+/// (`PrDetailsView::runs`).
+pub(crate) fn row_ci_word(
+    ci: Option<CiState>,
+    runs: Option<ngt_core::checks::Runs>,
+) -> &'static str {
+    match (ci, runs) {
+        (Some(CiState::Pending), Some(r)) => r.word(),
+        (ci, _) => ci_word(ci),
     }
 }
 
@@ -1641,7 +1657,11 @@ impl PrDetailView {
                 let (glyph, words) = match d.ci(now) {
                     ngt_core::ci::CiNow::Known(state) => (
                         t.ci(Some(state)),
-                        format!(" {} (as of {}{host})", ci_word(state), ago(now, d.ci_at_ms)),
+                        format!(
+                            " {} (as of {}{host})",
+                            row_ci_word(state, d.runs),
+                            ago(now, d.ci_at_ms)
+                        ),
                     ),
                     // NEX-231: "checking" only while a read runs. A walk
                     // or a read that failed left them unread.
@@ -3719,8 +3739,8 @@ impl Component for PrDetailView {
     /// when it last changed.
     fn facts(&self, ctx: &Ctx<'_>) -> Vec<Fact> {
         let p = &self.pr;
-        let ci = match p.details.as_ref().map(|d| d.ci(ctx.now_ms)) {
-            Some(ngt_core::ci::CiNow::Known(state)) => ci_word(state).to_owned(),
+        let ci = match p.details.as_ref().map(|d| (d.ci(ctx.now_ms), d.runs)) {
+            Some((ngt_core::ci::CiNow::Known(state), runs)) => row_ci_word(state, runs).to_owned(),
             _ => NOT_KNOWN.to_owned(),
         };
         vec![

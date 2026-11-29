@@ -5021,9 +5021,10 @@ pub const BOARD_CHECKS_CUT: usize = 5;
 /// checks each grew from about 45.6 KB to 50,102 bytes.
 pub const BOARD_MAX_BYTES: usize = 52 * 1024;
 
-/// The running checks `ngt ci <PR> --needs-look` lists at most (NEX-416):
-/// 400 running pytorch checks were 171,754 bytes, over an MCP result's
-/// 64 KiB. `meta.left_out` counts the rest.
+/// The checks that have not finished (running, waiting or pending,
+/// #876) `ngt ci <PR> --needs-look` lists at most (NEX-416): 400 running
+/// pytorch checks were 171,754 bytes, over an MCP result's 64 KiB.
+/// `meta.left_out` counts the rest.
 pub const NEEDS_LOOK_RUNNING: usize = 20;
 
 /// The JSON bytes the check rows of `ngt ci <PR> --needs-look` hold at
@@ -5221,6 +5222,10 @@ pub fn ci_board_records(
             checks_stale: checks_stale(head.as_deref(), checks_head.as_deref()),
             head,
             ci: row.ci.as_str(),
+            ci_runs: (row.ci == ngt_proto::CiState::Pending)
+                .then(|| details.and_then(|d| d.runs))
+                .flatten()
+                .map(crate::checks::Runs::word),
             ci_at_ms: ci_at(details),
             waiting: details.and_then(|d| d.waiting),
             facts_read_at_ms: details.map(|d| d.fetched_at_ms),
@@ -5455,6 +5460,8 @@ pub fn ci_checks_records(
         *match o {
             Outcome::Failed => &mut counts.failing,
             Outcome::Running => &mut counts.running,
+            Outcome::Waiting => &mut counts.waiting,
+            Outcome::Pending => &mut counts.pending,
             Outcome::Unknown => &mut counts.unknown,
             Outcome::Cancelled => &mut counts.cancelled,
             Outcome::Passed => &mut counts.passing,
@@ -5463,11 +5470,12 @@ pub fn ci_checks_records(
     }
     if needs_look {
         sorted.retain(|(o, _)| o.needs_look());
-        // NEX-416: at most `NEEDS_LOOK_RUNNING` running checks, in the
-        // list's order.
+        // NEX-416: at most `NEEDS_LOOK_RUNNING` checks that have not
+        // finished (running, waiting or pending, #876), in the list's
+        // order.
         let mut running = 0;
         sorted.retain(|(o, _)| {
-            if *o != Outcome::Running {
+            if !o.not_finished() {
                 return true;
             }
             running += 1;
@@ -5517,7 +5525,12 @@ pub fn ci_checks_records(
             })
             .count();
         checks.truncate(fit);
-        let look = counts.failing + counts.running + counts.unknown + counts.cancelled;
+        let look = counts.failing
+            + counts.running
+            + counts.waiting
+            + counts.pending
+            + counts.unknown
+            + counts.cancelled;
         left_out = look - checks.len();
     }
     let count = checks.len();
@@ -6167,6 +6180,7 @@ mod golden {
             updated_at_ms: 2,
             fetched_at_ms: 3,
             details: details.then(|| PrDetailsView {
+                runs: None,
                 stack: None,
                 read_by_viewer: None,
                 base_ref: None,
@@ -6638,7 +6652,10 @@ mod golden {
             _ => ("IN_PROGRESS", None),
         });
         let queued = checks_detail(150, |_| ("QUEUED", None));
-        for (detail, failing, running) in [(running, 3, 400), (queued, 0, 150)] {
+        // #876: queued checks wait; the cap holds for them too.
+        for (detail, failing, state, running) in
+            [(running, 3, "running", 400), (queued, 0, "waiting", 150)]
+        {
             let look = ci_checks_records("me@github.com", &pr, &detail, true, 10, &vis);
             assert!(json_bytes(&look) < RESULT_MAX, "{}", json_bytes(&look));
             let states: Vec<&str> = look[1..look.len() - 1]
@@ -6647,8 +6664,8 @@ mod golden {
                 .collect();
             let listed = |s: &str| states.iter().filter(|x| **x == s).count();
             assert_eq!(listed("failing"), failing);
-            assert_eq!(listed("running"), NEEDS_LOOK_RUNNING);
-            assert_eq!(look[0]["counts"]["running"], running);
+            assert_eq!(listed(state), NEEDS_LOOK_RUNNING);
+            assert_eq!(look[0]["counts"][state], running);
             assert_eq!(look[0]["left_out"], running - NEEDS_LOOK_RUNNING);
             assert_eq!(look.last().unwrap()["count"], failing + NEEDS_LOOK_RUNNING);
             // Without `--needs-look` every check is listed.

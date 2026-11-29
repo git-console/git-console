@@ -1023,10 +1023,13 @@ pub fn ci_with(actions: Ci, cancelled: bool, rollup: Rollup, others: bool) -> Ci
         Rollup::Failure if cancelled => actions,
         Rollup::Failure => Ci::Fail,
         _ if actions == Ci::Fail => Ci::Fail,
-        // The runs say whether CI runs or waits (#870). Where they do not,
-        // the rollup says only that it has not finished.
+        // A run in progress says CI runs (#870). Runs that wait do not
+        // say that the rollup waits (#876): it also holds other apps'
+        // checks and commit statuses, and ngt stores no run status for
+        // those. One of them can run. Elsewhere the rollup says only that
+        // CI has not finished.
         Rollup::Pending => match actions {
-            Ci::Running | Ci::Waiting | Ci::Pending => actions,
+            Ci::Running => Ci::Running,
             _ => Ci::Pending,
         },
         Rollup::Success => match actions {
@@ -1718,7 +1721,12 @@ impl WorkflowRun {
         use crate::checks::Outcome;
         match (self.status.as_str(), self.conclusion.as_deref()) {
             (_, Some("failure" | "timed_out" | "startup_failure")) => Outcome::Failed,
-            (status, _) if status != "completed" => Outcome::Running,
+            // As `ci_of` (#870, #876): only the run's own status says
+            // whether it runs or waits; a status ngt does not know says
+            // neither.
+            ("in_progress", _) => Outcome::Running,
+            (status, _) if WAITS.contains(&status) => Outcome::Waiting,
+            (status, _) if status != "completed" => Outcome::Pending,
             (_, Some("cancelled")) => Outcome::Cancelled,
             (_, Some("success")) => Outcome::Passed,
             (_, Some("neutral" | "skipped")) => Outcome::Skipped,
@@ -4690,8 +4698,8 @@ mod tests {
 
     /// NEX-290: a run's row and its landing's CI never disagree: one run
     /// alone gives the CI its outcome says, and a conclusion ngt does
-    /// not know is not a pass. A run that has not finished is "running"
-    /// on its row, and its landing says whether it runs or waits (#870).
+    /// not know is not a pass. A run that has not finished runs, waits,
+    /// or is pending on its row, as its landing says (#870, #876).
     #[test]
     fn a_runs_outcome_agrees_with_its_landings_ci() {
         use crate::checks::Outcome;
@@ -4705,7 +4713,9 @@ mod tests {
                 Ci::Fail,
             ),
             ("in_progress", None, Outcome::Running, Ci::Running),
-            ("queued", None, Outcome::Running, Ci::Waiting),
+            ("queued", None, Outcome::Waiting, Ci::Waiting),
+            ("waiting", None, Outcome::Waiting, Ci::Waiting),
+            ("something_new", None, Outcome::Pending, Ci::Pending),
             (
                 "completed",
                 Some("cancelled"),
@@ -4865,10 +4875,13 @@ mod tests {
             ((Unknown, false, Success, false), Pass),
             ((Waiting, false, Success, false), Waiting),
             ((Pending, false, Success, false), Pending),
-            // #870: the runs say whether it runs or waits; a rollup that
-            // says pending where no run says why is not finished only.
+            // #870: a run in progress says it runs; a rollup that says
+            // pending where no run says why is not finished only.
             ((Running, false, Rollup::Pending, false), Running),
-            ((Waiting, false, Rollup::Pending, false), Waiting),
+            // #876: runs that wait do not explain the rollup: another
+            // app's check or a status, with no run status stored, can run.
+            ((Waiting, false, Rollup::Pending, false), Pending),
+            ((Pending, false, Rollup::Pending, false), Pending),
             ((Pass, false, Rollup::Pending, false), Pending),
             ((NoRuns, false, Rollup::Pending, false), Pending),
             ((Unknown, false, Rollup::Pending, false), Pending),

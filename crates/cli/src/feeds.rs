@@ -1880,10 +1880,13 @@ fn ci_board_human(records: &[Value], now_ms: i64, account: &str, synced: bool) -
     for r in records {
         match r["type"].as_str() {
             Some("pr") => {
-                let state = match r["ci"].as_str() {
-                    Some("failure" | "error") => "failing",
-                    Some("expected") => "waiting",
-                    _ => "running",
+                // `running` and `waiting` only where a check run's own
+                // status says so (#876).
+                let state = match (r["ci"].as_str(), r["ci_runs"].as_str()) {
+                    (Some("failure" | "error"), _) => "failing",
+                    (Some("expected"), _) => "waiting",
+                    (_, Some(runs @ ("running" | "waiting"))) => runs,
+                    _ => "pending",
                 };
                 let read = match (&r["checks"], ago(&r["checks_at_ms"])) {
                     (Value::String(_), _) | (_, None) => {
@@ -2071,6 +2074,8 @@ pub async fn ci_checks(
         let others = [
             "failing",
             "running",
+            "waiting",
+            "pending",
             "unknown",
             "cancelled",
             "passing",

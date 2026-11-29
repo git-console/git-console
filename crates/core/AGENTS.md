@@ -565,7 +565,7 @@ actionable.
   is `NULL`, so `NOT` keeps it out too.
 - A filter word means the same in every view (#671). A view that says
   a fact with its own word takes the shared word through
-  `Fields::ALIASES` (`IS_BOT`, `CI_PENDING`, …), never a second arm in
+  `Fields::ALIASES` (`IS_BOT`, `CI_RUNNING_PART`, …), never a second arm in
   `value()`: the parse reads the alias as its words, and `f` does not
   offer it. List the alias's value in `FIELDS` too, so completion, the
   error text and the chips know it. Update the table in `cli.md`.
@@ -1432,3 +1432,13 @@ actionable.
   code means "not finished", use `Ci::not_finished()`, never
   `Ci::Running` alone. `Pending` is on neither side of `ci:running` and
   `ci:waiting`.
+- #876: `running` and `waiting` come only from a check run's own
+  status, in every view. A PR row's are `PrDetailsView::runs`
+  (`runs_of_head!` in `cache/read.rs`, the SQL twin of
+  `checks::Runs::of`; a cache test compares them for every state). It
+  is read only for a pending rollup, from checks of the row's head read
+  no earlier than its `ci_at_ms`. Ask `ci::unfinished`, never
+  `CiState::Pending` alone, for running or waiting. `checks::Outcome` has `Running`, `Waiting`
+  (queued) and `Pending` (a commit status); use `not_finished()` where
+  code means "not finished". Landed's pending rollup beside runs that
+  wait is `Pending`: other apps' checks have no stored status.

@@ -145,7 +145,9 @@ impl State {
             passed: count(Check::Passed) + count(Check::Skipped),
             failed: count(Check::Failed),
             cancelled: count(Check::Cancelled),
-            running: count(Check::Running),
+            // Every check that has not finished (#876): `--until checks`
+            // waits for a queued check too.
+            running: count(Check::Running) + count(Check::Waiting) + count(Check::Pending),
             unknown: count(Check::Unknown),
             checks_complete: d.is_some_and(|d| d.checks.len() as u64 >= d.checks_total),
             waiting: pr.summary.details.as_ref().and_then(|r| r.waiting),

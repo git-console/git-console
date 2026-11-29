@@ -621,6 +621,7 @@ fn summary(now: Time, p: &Pr) -> PrSummary {
         updated_at_ms: now - p.upd,
         fetched_at_ms: now.read(MIN),
         details: Some(PrDetailsView {
+            runs: None,
             stack: Some(None),
             read_by_viewer: Some(true),
             base_ref: Some("main".into()),

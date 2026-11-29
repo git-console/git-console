@@ -225,6 +225,7 @@ mod tests {
         size: Option<u64>,
     ) -> PrDetailsView {
         PrDetailsView {
+            runs: None,
             review_decision: review,
             review_known: true,
             ci_state: ci,

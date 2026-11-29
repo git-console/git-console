@@ -16,7 +16,8 @@ use crossterm::event::KeyCode;
 use jiff::tz::TimeZone;
 use ngt_core::changes::Change;
 use ngt_core::checks::Outcome;
-use ngt_core::ci::{BoardRow, BranchRow, CiBoard, QueueRow, RedSince};
+use ngt_core::checks::Runs;
+use ngt_core::ci::{BoardRow, BranchRow, CiBoard, CiNow, QueueRow, RedSince, Unfinished};
 use ngt_core::filter::{BoardItem, Query};
 use ngt_core::scope::People;
 use ngt_core::session::{Command, Update};
@@ -606,12 +607,9 @@ impl CiBoardView {
                 // no longer put the PR on the board.
                 let ci = r.pr.details.as_ref().map(|d| d.ci(now));
                 if let Some((_, ci)) = ci.and_then(ngt_core::ci::board_rank) {
-                    let (failing, word) = Self::pr_state(ci);
-                    let (mark, style) = match (failing, ci) {
-                        (true, _) => (t.icons.bad, t.alert),
-                        (_, CiState::Expected) => (t.icons.expected, t.pending),
-                        _ => (t.icons.pending, t.pending),
-                    };
+                    let runs = r.pr.details.as_ref().and_then(|d| d.runs);
+                    let (_, word) = Self::pr_state(ci, runs);
+                    let (mark, style) = Self::pr_mark(ci, runs, t);
                     lines.extend(fact(
                         "Board",
                         vec![Span::styled(format!("{mark} {word}"), style)],
@@ -1027,7 +1025,11 @@ impl CiBoardView {
         let repos = b.mine.iter().map(|r| r.pr.pr_ref.full_name.as_str());
         let repos = repos.chain(b.queue.iter().map(|q| q.pr.pr_ref.full_name.as_str()));
         let repos = repos.chain(b.red.iter().chain(&b.retried).map(|r| r.tip.repo.as_str()));
-        let states = b.mine.iter().map(|r| Self::pr_state(r.ci).1.len());
+        let states = b.mine.iter().map(|r| {
+            Self::pr_state(r.ci, r.pr.details.as_ref().and_then(|d| d.runs))
+                .1
+                .len()
+        });
         let states = states.chain(branches.map(|(r, red)| {
             super::text::width(&Self::branch_state(r, red, &|_| "m".repeat(AGO_W)))
         }));
@@ -1214,33 +1216,42 @@ impl CiBoardView {
         let (word, when) = (checks::word(o, c), checks::when(o, c, now));
         match (o, when.is_empty()) {
             (_, true) => word,
-            (Outcome::Running, false) => format!("{word}, {when}"),
+            (Outcome::Running | Outcome::Pending, false) => format!("{word}, {when}"),
             _ => format!("{word} {when}"),
         }
     }
 
-    /// A PR's CI: whether it fails, and the word for it.
-    fn pr_state(ci: CiState) -> (bool, &'static str) {
-        match ci {
-            CiState::Failure | CiState::Error => (true, "failing"),
-            CiState::Expected => (false, "waiting"),
-            _ => (false, "running"),
+    /// A PR's CI: whether it fails, and the word for it. `running` and
+    /// `waiting` only where a check run's own status says so (#876);
+    /// else `pending`.
+    fn pr_state(ci: CiState, runs: Option<Runs>) -> (bool, &'static str) {
+        match (ci, ngt_core::ci::unfinished(CiNow::Known(Some(ci)), runs)) {
+            (CiState::Failure | CiState::Error, _) => (true, "failing"),
+            (_, Some(u)) => (false, u.word()),
+            (_, None) => (false, "pending"),
+        }
+    }
+
+    /// The mark of a PR's CI on the board: waiting has its own (#876).
+    fn pr_mark(ci: CiState, runs: Option<Runs>, t: &crate::theme::Theme) -> (&'static str, Style) {
+        match ngt_core::ci::unfinished(CiNow::Known(Some(ci)), runs) {
+            _ if Self::pr_state(ci, runs).0 => (t.icons.bad, t.alert),
+            Some(Unfinished::Waiting) => (t.icons.expected, t.pending),
+            _ => (t.icons.pending, t.pending),
         }
     }
 
     fn pr_line(row: &BoardRow, c: &Columns, repos: &Repos, ctx: &Ctx<'_>) -> Line<'static> {
         let t = ctx.theme;
-        let (mark, style) = match (Self::pr_state(row.ci), row.ci) {
-            ((true, _), _) => (t.icons.bad, t.alert),
-            (_, CiState::Expected) => (t.icons.expected, t.pending),
-            _ => (t.icons.pending, t.pending),
-        };
+        let runs = row.pr.details.as_ref().and_then(|d| d.runs);
+        let state = Self::pr_state(row.ci, runs);
+        let (mark, style) = Self::pr_mark(row.ci, runs, t);
         let number = format!("#{}", row.pr.pr_ref.number);
         c.line(
             (mark, style),
             (repos, &row.pr.pr_ref.full_name),
             [&number, &row.pr.title],
-            (Self::pr_state(row.ci).1.to_owned(), style),
+            (state.1.to_owned(), style),
             (UPDATED, ago(ctx.now_ms, row.pr.updated_at_ms)),
             t,
         )
@@ -1378,16 +1389,26 @@ impl CiBoardView {
                 None => super::form::waiting(&self.wait, "the board", ctx),
             }];
         };
-        let count = |f: fn(&CiState) -> bool| b.mine.iter().filter(|r| f(&r.ci)).count();
-        let failing = count(|s| matches!(s, CiState::Failure | CiState::Error));
-        let waiting = count(|s| *s == CiState::Expected);
-        let running = b.mine.len() - failing - waiting;
+        // Each row's word (#876): `running` and `waiting` only from a
+        // check run's own status, else `pending`.
+        let count = |word: &str| {
+            b.mine
+                .iter()
+                .filter(|r| {
+                    Self::pr_state(r.ci, r.pr.details.as_ref().and_then(|d| d.runs)).1 == word
+                })
+                .count()
+        };
+        let (failing, running) = (count("failing"), count("running"));
         let mut mine = format!(
             "my {}: {failing} failing, {running} running",
             if b.mine_total == 1 { "PR" } else { "PRs" }
         );
-        if waiting > 0 {
-            mine.push_str(&format!(", {waiting} waiting"));
+        for word in ["waiting", "pending"] {
+            let n = count(word);
+            if n > 0 {
+                mine.push_str(&format!(", {n} {word}"));
+            }
         }
         if b.mine_unknown > 0 {
             mine.push_str(&format!(", {} not known", b.mine_unknown));

@@ -598,6 +598,8 @@ impl RunsView {
         let summary: Vec<String> = [
             Outcome::Failed,
             Outcome::Running,
+            Outcome::Waiting,
+            Outcome::Pending,
             Outcome::Unknown,
             Outcome::Cancelled,
             Outcome::Passed,

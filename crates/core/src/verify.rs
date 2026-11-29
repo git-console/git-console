@@ -388,6 +388,7 @@ mod tests {
     fn unknown_details_are_not_drift() {
         let (id, mut s) = stored(1, 10);
         s.details = Some(PrDetailsView {
+            runs: None,
             stack: None,
             read_by_viewer: None,
             review_decision: None,

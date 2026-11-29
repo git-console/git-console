@@ -45,6 +45,7 @@ pub fn pr(i: u64) -> PrSummary {
         updated_at_ms: NOW - i as i64 * 60_000,
         fetched_at_ms: NOW,
         details: (!i.is_multiple_of(10)).then(|| PrDetailsView {
+            runs: None,
             stack: Some(None),
             read_by_viewer: None,
             base_ref: None,

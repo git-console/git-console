@@ -693,11 +693,11 @@ impl PathView {
     /// never GitHub's (NEX-259).
     fn open_facts(pr: &PrSummary, now_ms: i64) -> String {
         let d = pr.details.as_ref();
-        let ci = match d.map(|d| d.ci(now_ms)) {
-            Some(ngt_core::ci::CiNow::Known(Some(c))) => {
-                format!("CI {}", super::pr_detail::ci_word(Some(c)))
+        let ci = match d.map(|d| (d.ci(now_ms), d.runs)) {
+            Some((ngt_core::ci::CiNow::Known(Some(c)), runs)) => {
+                format!("CI {}", super::pr_detail::row_ci_word(Some(c), runs))
             }
-            Some(ngt_core::ci::CiNow::Known(None)) => "no CI".to_owned(),
+            Some((ngt_core::ci::CiNow::Known(None), _)) => "no CI".to_owned(),
             _ => "CI not known".to_owned(),
         };
         let review = match d.map(|d| d.review_now()) {

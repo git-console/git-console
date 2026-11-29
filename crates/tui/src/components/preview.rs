@@ -45,7 +45,7 @@ use std::sync::Arc;
 
 use super::Ctx;
 use super::checks;
-use super::pr_detail::{by_kind, ci_word, no_decision, review_word};
+use super::pr_detail::{by_kind, no_decision, review_word, row_ci_word};
 use super::status::{Wait, count};
 use super::text::{clean, line_width, wrap_line, wrap_line_to};
 use crate::event::AppEvent;
@@ -1441,7 +1441,7 @@ impl Preview {
             ];
         };
         let (glyph, words) = match d.ci(now) {
-            CiNow::Known(state) => (t.ci(Some(state)), ci_word(state).to_owned()),
+            CiNow::Known(state) => (t.ci(Some(state)), row_ci_word(state, d.runs).to_owned()),
             CiNow::Unknown(why) => (t.ci(None), format!("not known ({})", why.words())),
         };
         let mut spans = vec![
@@ -1452,6 +1452,8 @@ impl Preview {
             let counts: Vec<String> = [
                 Outcome::Failed,
                 Outcome::Running,
+                Outcome::Waiting,
+                Outcome::Pending,
                 Outcome::Unknown,
                 Outcome::Cancelled,
                 Outcome::Passed,
@@ -2226,6 +2228,7 @@ mod tests {
 
     fn details() -> PrDetailsView {
         PrDetailsView {
+            runs: None,
             stack: None,
             read_by_viewer: None,
             base_ref: None,

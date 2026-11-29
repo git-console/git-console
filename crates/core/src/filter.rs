@@ -130,14 +130,6 @@ const IS_BOT: Alias = Alias {
     means: &[("author-kind", "bot")],
 };
 
-/// `ci:pending` where CI runs and waits apart (the `:ci` board): CI that
-/// has not finished, as the PR list's `ci:pending` (#671).
-const CI_PENDING: Alias = Alias {
-    field: "ci",
-    value: "pending",
-    means: &[("ci", "running"), ("ci", "waiting")],
-};
-
 /// `ci:running` and `ci:waiting` where `ci:pending` holds both (the PR
 /// list, `:next`, `:overlap`, landed): the board's words, read from the
 /// same CI (#671, #870). The picker offers `pending`.
@@ -694,7 +686,11 @@ impl Fields for PrSummary {
         match field {
             "is" => is(value, self),
             "author-kind" => kind_is(value, self.author_kind),
-            "ci" => ci_is(value, self.details.as_ref().map(|d| d.ci(now_ms))),
+            "ci" => ci_is(
+                value,
+                self.details.as_ref().map(|d| d.ci(now_ms)),
+                self.details.as_ref().and_then(|d| d.runs),
+            ),
             "review" => review_is(
                 value,
                 self.details
@@ -735,25 +731,40 @@ fn kind_is(value: &str, kind: AuthorKind) -> Option<bool> {
     }
 }
 
-/// The CI the list shows (`PrDetailsView::ci`), never the stored field.
-fn ci_is(value: &str, ci: Option<CiNow>) -> Option<bool> {
-    let known = match ci {
+/// The CI the list shows (`PrDetailsView::ci`), never the stored field,
+/// and what the head's stored checks say of it (`runs`, #876).
+fn ci_is(value: &str, ci: Option<CiNow>, runs: Option<crate::checks::Runs>) -> Option<bool> {
+    let (ci, known) = match ci {
         None | Some(CiNow::Unknown(_)) => return (value == "unknown").then_some(true),
-        Some(CiNow::Known(state)) => state,
+        Some(ci @ CiNow::Known(state)) => (ci, state),
     };
     Some(match value {
         "unknown" => false,
         "none" => known.is_none(),
         "pass" => known == Some(CiState::Success),
         "fail" => matches!(known, Some(CiState::Failure | CiState::Error)),
-        // Workflows that wait for approval: their checks did not run yet
-        // (NEX-89).
-        "pending" => matches!(known, Some(CiState::Pending | CiState::Expected)),
-        // The parts of `pending`, as the `:ci` board says them (#671).
-        "running" => known == Some(CiState::Pending),
-        "waiting" => known == Some(CiState::Expected),
+        // The parts of `pending`, as the `:ci` board says them (#671),
+        // and as landed does (#870, #876).
+        "pending" | "running" | "waiting" => {
+            return unfinished_is(value, crate::ci::unfinished(ci, runs));
+        }
         _ => return None,
     })
+}
+
+/// `ci:pending`, `ci:running` or `ci:waiting` of CI that has not
+/// finished as `ci::unfinished` says it (#876), in every view. Pending
+/// is on neither side of `ci:running` and `ci:waiting`: ngt does not
+/// know which one is true.
+fn unfinished_is(value: &str, ci: Option<crate::ci::Unfinished>) -> Option<bool> {
+    use crate::ci::Unfinished;
+    match (value, ci) {
+        ("pending", ci) => Some(ci.is_some()),
+        ("running" | "waiting", Some(Unfinished::Pending)) => None,
+        ("running", ci) => Some(ci == Some(Unfinished::Running)),
+        ("waiting", ci) => Some(ci == Some(Unfinished::Waiting)),
+        _ => None,
+    }
 }
 
 /// The review state the list shows (NEX-151). With no decision from
@@ -1560,7 +1571,9 @@ impl BoardItem<'_> {
 impl Fields for BoardItem<'_> {
     const FIELDS: &'static [Field] = BOARD_FIELDS;
     const AT: &'static str = "author";
-    const ALIASES: &'static [Alias] = &[IS_BOT, CI_PENDING];
+    // `ci:pending` is no alias of `ci:running` and `ci:waiting` (#876):
+    // a pending rollup no run status explains is neither.
+    const ALIASES: &'static [Alias] = &[IS_BOT];
 
     fn facet_texts<'a>(&'a self, field: &str, out: &mut Vec<Cow<'a, str>>) {
         match field {
@@ -1593,10 +1606,11 @@ impl Fields for BoardItem<'_> {
 
     fn value(&self, field: &str, value: &str, now_ms: i64) -> Option<bool> {
         use CiState::{Error, Expected, Failure, Pending, Success};
+        // `pending`, `running` and `waiting` go by `ci::unfinished`
+        // (#876).
         let state = |s: Option<CiState>| match s {
             Some(Failure | Error) => "fail",
-            Some(Pending) => "running",
-            Some(Expected) => "waiting",
+            Some(Pending | Expected) => "pending",
             Some(Success) => "pass",
             None => "none",
         };
@@ -1605,12 +1619,21 @@ impl Fields for BoardItem<'_> {
             ("kind", Self::Mine(_)) => Some(value == "pr"),
             ("kind", Self::Branch { .. }) => Some(value == "branch"),
             ("kind", Self::Queue(_)) => Some(value == "queue"),
-            ("ci", Self::Mine(r)) => Some(state(Some(r.ci)) == value),
+            ("ci", Self::Mine(r)) => match value {
+                "pending" | "running" | "waiting" => unfinished_is(value, r.unfinished()),
+                _ => Some(state(Some(r.ci)) == value),
+            },
             // Red now, or green on a retry that ngt saw fail first.
             ("ci", Self::Branch { red: true, .. }) => Some(value == "fail"),
             ("ci", Self::Branch { red: false, .. }) => Some(matches!(value, "pass" | "retried")),
             ("ci", Self::Queue(q)) => match q.pr.details.as_ref().map(|d| d.ci(now_ms)) {
-                Some(CiNow::Known(s)) => Some(state(s) == value),
+                Some(ci @ CiNow::Known(s)) => match value {
+                    "pending" | "running" | "waiting" => unfinished_is(
+                        value,
+                        crate::ci::unfinished(ci, q.pr.details.as_ref().and_then(|d| d.runs)),
+                    ),
+                    _ => Some(state(s) == value),
+                },
                 // As the PR list's `ci:unknown` (#671).
                 None | Some(CiNow::Unknown(_)) => (value == "unknown").then_some(true),
             },
@@ -2452,6 +2475,7 @@ mod tests {
         mergeable: Option<Mergeable>,
     ) -> PrDetailsView {
         PrDetailsView {
+            runs: None,
             review_decision: review,
             review_known: true,
             ci_state: ci,
@@ -3794,7 +3818,9 @@ mod tests {
             })
         };
         assert_eq!(ids("kind:branch|queue"), [2, 3]);
-        assert_eq!(ids("ci:running"), [1]);
+        assert_eq!(ids("ci:pending"), [1]);
+        // #876: GitHub's PENDING rollup, and no run status read.
+        assert_eq!(ids("ci:running|waiting"), [] as [u64; 0]);
         assert_eq!(ids("-ci:fail"), [1], "the queued PR's CI is not read");
         assert_eq!(ids("@mkoenig"), [2]);
         assert_eq!(ids("org:org"), [1, 2]);
@@ -3950,42 +3976,55 @@ mod tests {
             .collect()
     }
 
-    /// #671: the PR list, `:next` and `:overlap` take the board's
-    /// `ci:running` (checks run) and `ci:waiting` (checks expected, a
-    /// workflow that waits for approval), the parts of `ci:pending`. CI
-    /// not read is on no side; `f` offers `pending` only.
+    /// #671, #876: the PR list, `:next` and `:overlap` take the board's
+    /// `ci:running` and `ci:waiting`, the parts of `ci:pending`, from a
+    /// check run's own status (`PrDetailsView::runs`). A workflow that
+    /// waits for approval (`expected`) waits. A pending rollup no run
+    /// status explains is `ci:pending` only: on neither side of the
+    /// other two, as CI not read. `f` offers `pending` only.
     #[test]
     fn pr_rows_take_the_boards_ci_words() {
-        let prs = prs_of_each_ci();
-        assert_eq!(hits_in(&prs, "ci:running"), [1]);
+        use crate::checks::Runs;
+        let mut prs = prs_of_each_ci();
+        let none: [u64; 0] = [];
+        // 1: GitHub's PENDING rollup, and no run status read.
+        assert_eq!(hits_in(&prs, "ci:running"), none);
         assert_eq!(hits_in(&prs, "ci:waiting"), [2]);
+        assert_eq!(
+            hits_in(&prs, "-ci:running"),
+            [2, 3, 4, 5],
+            "1 neither, 6 not read"
+        );
+        assert_eq!(
+            hits_in(&prs, "-ci:waiting"),
+            [3, 4, 5],
+            "1 neither, 6 not read"
+        );
+        assert_eq!(hits_in(&prs, "ci:running|waiting"), [2]);
+        assert_eq!(hits_in(&prs, "ci:pending"), [1, 2]);
+        assert_eq!(hits_in(&prs, "-ci:pending"), [3, 4, 5]);
+        // 1: a check run is in progress.
+        prs[0].details.as_mut().unwrap().runs = Some(Runs::Running);
+        assert_eq!(hits_in(&prs, "ci:running"), [1]);
         assert_eq!(hits_in(&prs, "-ci:running"), [2, 3, 4, 5], "6 not read");
-        assert_eq!(hits_in(&prs, "ci:running|waiting"), [1, 2]);
-        assert_eq!(hits_in(&prs, "ci:pending"), [1, 2], "the old meaning");
+        assert_eq!(hits_in(&prs, "ci:waiting"), [2]);
         same_rows(&prs, "ci:pending", "ci:running|waiting");
         same_rows(&prs, "-ci:pending", "-ci:running|waiting");
+        // 1: each check that has not finished is a queued run.
+        prs[0].details.as_mut().unwrap().runs = Some(Runs::Waiting);
+        assert_eq!(hits_in(&prs, "ci:running"), none);
+        assert_eq!(hits_in(&prs, "ci:waiting"), [1, 2]);
         let facets = Facets::for_rows(&prs, NOW);
         let ci: Vec<&str> = facets.field("ci").iter().map(|(v, _)| v.as_str()).collect();
         assert_eq!(ci, ["fail", "pending", "pass", "none", "unknown"]);
         facets_hold_no_alias(&prs);
+        let number = |r: &crate::next::NextRow| r.pr.id.number;
         let next: Vec<_> = prs.iter().cloned().map(next_row).collect();
-        assert_eq!(
-            query(&next, "ci:running", |r: &crate::next::NextRow| r
-                .pr
-                .id
-                .number),
-            [1]
-        );
-        assert_eq!(
-            query(&next, "ci:waiting", |r: &crate::next::NextRow| r
-                .pr
-                .id
-                .number),
-            [2]
-        );
+        assert_eq!(query(&next, "ci:running", number), none);
+        assert_eq!(query(&next, "ci:waiting", number), [1, 2]);
         let overlap: Vec<_> = prs.iter().map(overlap_pr).collect();
-        assert_eq!(query(&overlap, "ci:running", |r| r.pr.id.number), [1]);
-        assert_eq!(query(&overlap, "ci:waiting", |r| r.pr.id.number), [2]);
+        assert_eq!(query(&overlap, "ci:running", |r| r.pr.id.number), none);
+        assert_eq!(query(&overlap, "ci:waiting", |r| r.pr.id.number), [1, 2]);
     }
 
     fn next_row(pr: PrSummary) -> crate::next::NextRow {
@@ -4025,9 +4064,11 @@ mod tests {
         }
     }
 
-    /// #671: the `:ci` board takes `ci:pending` (running or waiting),
-    /// `ci:none`, `ci:unknown` and `is:bot`, as the PR list does. A
-    /// queued PR whose CI is not read is on no side of the other words.
+    /// #671: the `:ci` board takes `ci:pending` (CI that has not
+    /// finished), `ci:none`, `ci:unknown` and `is:bot`, as the PR list
+    /// does. A queued PR whose CI is not read is on no side of the other
+    /// words. #876: `ci:pending` is no alias of `ci:running|waiting`: a
+    /// pending rollup no run status explains is neither.
     #[test]
     fn board_items_take_the_shared_words() {
         use crate::ci::{BoardRow, BranchRow, RedSince};
@@ -4060,7 +4101,7 @@ mod tests {
         };
         assert_eq!(ids("ci:pending"), [1, 2]);
         assert_eq!(ids("-ci:pending"), [7, 3, 4, 5], "6 not read");
-        same_rows(&items, "ci:pending", "ci:running|waiting");
+        assert_eq!(ids("ci:running|waiting"), [2], "1: pending only");
         assert_eq!(ids("ci:none"), [5]);
         assert_eq!(ids("ci:unknown"), [6]);
         assert_eq!(ids("-ci:unknown"), [1, 2, 7, 3, 4, 5]);
@@ -4154,35 +4195,57 @@ mod tests {
         }
     }
 
-    /// #870: the same CI facts under the PR list's, the board's and
-    /// landed's parsers give the same rows for `ci:running`,
-    /// `ci:waiting` and `ci:pending`, and their negations: checks that
-    /// run (1), that wait (2), that passed (3), that failed (4).
+    /// #870, #876: the same CI facts under the parsers of the PR list,
+    /// the board, `:next`, `:overlap` and landed give the same rows for
+    /// `ci:running`, `ci:waiting` and `ci:pending`, and their negations.
+    /// A pending rollup no run status explains (4) is `ci:pending` alone
+    /// in each, as a landing whose runs do not say (#870).
     #[test]
     fn ci_running_waiting_and_pending_mean_the_same_in_every_view() {
+        use crate::checks::Runs;
         use crate::ci::BoardRow;
-        let prs: Vec<PrSummary> = prs_of_each_ci().into_iter().take(4).collect();
-        let mine: Vec<BoardRow> = [
-            CiState::Pending,
-            CiState::Expected,
-            CiState::Success,
-            CiState::Failure,
-        ]
-        .iter()
-        .zip(&prs)
-        .map(|(ci, pr)| BoardRow {
-            pr: pr.clone(),
-            ci: *ci,
-            detail: None,
-        })
-        .collect();
-        let board: Vec<_> = mine.iter().map(BoardItem::Mine).collect();
-        let landed_rows = vec![
-            landed(1, "org/api", PrLink::Pr(1), LandedCi::Running),
-            landed(2, "org/api", PrLink::Pr(2), LandedCi::Waiting),
-            landed(3, "org/api", PrLink::Pr(3), LandedCi::Pass),
-            landed(4, "org/api", PrLink::Pr(4), LandedCi::Fail),
+        // The same facts in each view: a check run in progress; runs
+        // that all wait; a workflow that waits for approval; GitHub's
+        // PENDING rollup with no run status (#876); a pass; a failure.
+        let facts = [
+            (CiState::Pending, Some(Runs::Running), LandedCi::Running),
+            (CiState::Pending, Some(Runs::Waiting), LandedCi::Waiting),
+            (CiState::Expected, None, LandedCi::Waiting),
+            (CiState::Pending, None, LandedCi::Pending),
+            (CiState::Success, None, LandedCi::Pass),
+            (CiState::Failure, None, LandedCi::Fail),
         ];
+        let prs: Vec<PrSummary> = facts
+            .iter()
+            .enumerate()
+            .map(|(i, (ci, runs, _))| {
+                let mut p = pr("org/api", i as u64 + 1, "t", "lena", &[]);
+                let mut d = details(Some(*ci), None, None);
+                d.runs = *runs;
+                p.details = Some(d);
+                p
+            })
+            .collect();
+        let mine: Vec<BoardRow> = facts
+            .iter()
+            .zip(&prs)
+            .map(|((ci, ..), pr)| BoardRow {
+                pr: pr.clone(),
+                ci: *ci,
+                detail: None,
+            })
+            .collect();
+        let board: Vec<_> = mine.iter().map(BoardItem::Mine).collect();
+        let next: Vec<_> = prs.iter().cloned().map(next_row).collect();
+        let overlap: Vec<_> = prs.iter().map(overlap_pr).collect();
+        let landed_rows: Vec<LandedRow> = facts
+            .iter()
+            .enumerate()
+            .map(|(i, (.., ci))| {
+                let n = i as u64 + 1;
+                landed(n, "org/api", PrLink::Pr(n), *ci)
+            })
+            .collect();
         let number = |r: &BoardItem| match r {
             BoardItem::Mine(r) => r.pr.id.number,
             _ => 0,
@@ -4190,15 +4253,22 @@ mod tests {
         let oid = |r: &LandedRow| r.oid.trim_start_matches('0').parse().unwrap();
         for (line, want) in [
             ("ci:running", vec![1]),
-            ("-ci:running", vec![2, 3, 4]),
-            ("ci:waiting", vec![2]),
-            ("-ci:waiting", vec![1, 3, 4]),
-            ("ci:pending", vec![1, 2]),
-            ("-ci:pending", vec![3, 4]),
-            ("ci:running|waiting", vec![1, 2]),
+            ("-ci:running", vec![2, 3, 5, 6]),
+            ("ci:waiting", vec![2, 3]),
+            ("-ci:waiting", vec![1, 5, 6]),
+            ("ci:pending", vec![1, 2, 3, 4]),
+            ("-ci:pending", vec![5, 6]),
+            ("ci:running|waiting", vec![1, 2, 3]),
         ] {
             assert_eq!(hits_in(&prs, line), want, "list {line}");
             assert_eq!(query(&board, line, number), want, "board {line}");
+            let n = |r: &crate::next::NextRow| r.pr.id.number;
+            assert_eq!(query(&next, line, n), want, ":next {line}");
+            assert_eq!(
+                query(&overlap, line, |r| r.pr.id.number),
+                want,
+                ":overlap {line}"
+            );
             assert_eq!(query(&landed_rows, line, oid), want, "landed {line}");
         }
     }

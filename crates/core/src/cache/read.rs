@@ -30,6 +30,11 @@ pub struct PrDetailsView {
     /// Why `waiting` does not say whether workflows wait on this head
     /// (#658): `NotChecked` or `NotCounted`. `None`: it does.
     pub waiting_not_known: Option<crate::ci::Why>,
+    /// What the head's stored checks say while GitHub's rollup is
+    /// pending (#876, `checks::Runs::of`): read for this head, and no
+    /// earlier than `ci_at_ms`. `None`: they do not say, or were not read
+    /// so. Read it through `ci::unfinished`.
+    pub runs: Option<crate::checks::Runs>,
     /// The head commit's date; `None` when not known.
     pub head_at_ms: Option<i64>,
     /// How long the repo keeps CI history.
@@ -791,6 +796,50 @@ macro_rules! approval_answered {
     };
 }
 
+/// What the stored checks of the PR row `p` say while its rollup is
+/// pending (#876): `running`, `waiting`, or NULL (they do not say). The
+/// rule of `checks::Runs::of`, over each check's `checks::outcome`; a
+/// test compares the two. Only checks read for the row's head, and no
+/// earlier than the row's CI, decide: an older read can say "waits" of a
+/// run that runs now. A check's state counts as `Pending` or `Unknown`
+/// (it keeps a head from `waiting`) unless it is one `outcome` knows as
+/// finished, running or waiting.
+macro_rules! runs_of_head {
+    () => {
+        "CASE WHEN p.ci_known = 1 AND p.ci_state = 'pending' THEN (
+           SELECT CASE
+             WHEN max(c.kind = 'run' AND c.status IS 'IN_PROGRESS') THEN 'running'
+             WHEN count(*) >= d.checks_total
+              AND max(c.kind = 'run'
+                      AND c.status IN ('QUEUED', 'WAITING', 'PENDING', 'REQUESTED'))
+              AND NOT max(NOT coalesce(
+                    (c.kind = 'run'
+                     AND (c.status IN ('IN_PROGRESS', 'QUEUED', 'WAITING', 'PENDING', 'REQUESTED')
+                          OR (c.status = 'COMPLETED'
+                              AND c.conclusion IN ('SUCCESS', 'FAILURE', 'TIMED_OUT',
+                                                   'STARTUP_FAILURE', 'ACTION_REQUIRED',
+                                                   'CANCELLED', 'SKIPPED', 'NEUTRAL',
+                                                   'STALE'))))
+                    OR (c.kind = 'status' AND c.conclusion IN ('SUCCESS', 'FAILURE', 'ERROR')),
+                    0))
+             THEN 'waiting' END
+           FROM pr_detail_state d JOIN pr_checks c ON c.pr_pk = d.pr_pk
+           WHERE d.pr_pk = p.pk AND d.head_oid = p.head_sha
+             AND coalesce(d.checks_at_ms, d.fetched_at_ms)
+                 >= coalesce(p.ci_at_ms, p.detail_fetched_at_ms))
+         END"
+    };
+}
+
+/// `runs_of_head!` for one PR row, by its `pk` (?1): its query plan is
+/// tested (#876).
+#[cfg(test)]
+pub(super) const RUNS_OF_HEAD_SQL: &str = concat!(
+    "SELECT ",
+    runs_of_head!(),
+    " FROM pull_requests p WHERE p.pk = ?1"
+);
+
 /// The columns `linked_ci` reads, of the PR row `p` (which may be absent)
 /// and its repo `r`: the CI a linked PR shows comes from them (#714).
 macro_rules! linked_ci_columns {
@@ -1030,7 +1079,8 @@ macro_rules! pr_columns {
       WHERE l.pr_pk = p.pk AND l.updated_ms = p.updated_at_ms),
     CASE WHEN ",
             approval_answered!(),
-            " THEN 1 ELSE 0 END"
+            " THEN 1 ELSE 0 END, ",
+            runs_of_head!()
         )
     };
 }
@@ -1040,7 +1090,7 @@ const COLUMNS: &str =
 const LIST_COLUMNS: &str = pr_columns!("NULL");
 /// How many columns `COLUMNS` and `LIST_COLUMNS` hold: a read's extra
 /// column comes next.
-const COLUMN_COUNT: usize = 49;
+const COLUMN_COUNT: usize = 50;
 
 pub(super) fn section(
     conn: &Connection,
@@ -6220,6 +6270,8 @@ struct Raw {
     links: Option<String>,
     /// The approval check answered for the row's head (#658).
     approval_answered: bool,
+    /// `runs_of_head!`: `running`, `waiting` or NULL (#876).
+    runs: Option<String>,
 }
 
 fn raw(row: &Row<'_>) -> Result<Raw> {
@@ -6274,6 +6326,7 @@ fn raw(row: &Row<'_>) -> Result<Raw> {
         since: row.get(46).map_err(e)?,
         links: row.get(47).map_err(e)?,
         approval_answered: row.get(48).map_err(e)?,
+        runs: row.get(49).map_err(e)?,
     })
 }
 
@@ -6496,6 +6549,12 @@ impl Raw {
                 ci_at_ms: self.ci_at_ms.unwrap_or(fetched_at_ms),
                 waiting,
                 waiting_not_known: waiting_not_known(self.approval_answered, waiting),
+                runs: match self.runs.as_deref() {
+                    None => None,
+                    Some("running") => Some(crate::checks::Runs::Running),
+                    Some("waiting") => Some(crate::checks::Runs::Waiting),
+                    Some(v) => return Err(corrupt("run statuses", v)),
+                },
                 head_at_ms: self.head_at_ms,
                 retention: retention(self.ci_retention_days)?,
                 stack,

@@ -95,6 +95,8 @@ pub(crate) fn summary_line(
     let summary: Vec<String> = [
         Outcome::Failed,
         Outcome::Running,
+        Outcome::Waiting,
+        Outcome::Pending,
         Outcome::Unknown,
         Outcome::Cancelled,
         Outcome::Passed,
@@ -257,7 +259,9 @@ pub(crate) fn cut_note(shown: usize, total: u64, what: &str, t: &Theme) -> Optio
 pub(crate) fn mark(o: Outcome, t: &Theme) -> (&'static str, Style) {
     match o {
         Outcome::Failed => (t.icons.bad, t.alert),
-        Outcome::Running => (t.icons.pending, t.pending),
+        // As landed (#870): one glyph for CI that has not finished; the
+        // word says which (#876).
+        Outcome::Running | Outcome::Waiting | Outcome::Pending => (t.icons.pending, t.pending),
         Outcome::Passed => (t.icons.ok, t.good),
         Outcome::Cancelled | Outcome::Skipped => (t.icons.none, t.muted),
         Outcome::Unknown => (t.icons.unknown, t.muted),
@@ -272,10 +276,13 @@ pub(crate) fn word(o: Outcome, c: &CheckRecord) -> String {
     }
 }
 
-/// When: `started 2m ago` while it runs, else when it ended or started.
+/// When: `started 2m ago` while it runs (or a commit status is
+/// pending: when it was posted), else when it ended or started. A run
+/// that waits has not started (#876): no time.
 pub(crate) fn when(o: Outcome, c: &CheckRecord, now: i64) -> String {
     match (o, c.completed_at_ms, c.started_at_ms) {
-        (Outcome::Running, _, Some(at)) => format!("started {}", ago(now, at)),
+        (Outcome::Waiting, None, _) => String::new(),
+        (Outcome::Running | Outcome::Pending, _, Some(at)) => format!("started {}", ago(now, at)),
         (_, Some(at), _) | (_, None, Some(at)) => ago(now, at),
         _ => String::new(),
     }

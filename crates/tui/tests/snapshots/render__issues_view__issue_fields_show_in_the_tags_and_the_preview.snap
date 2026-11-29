@@ -27,7 +27,7 @@ expression: screen
 " Fix     ✗ #4812 by max-ochre · CI failing                   Labels  bug · area/auth                                    "
 "         review required                                     Fields  Priority P1 · Effort 3 · Area auth, api · Start    "
 "         ◦ #4829 by nina-ochre · draft                               2026-11-20 · 1 more                                "
-"         review required · CI running                        Assign  max-ochre                                          "
+"         review required · CI pending                        Assign  max-ochre                                          "
 " Ship    not merged                                                                                                     "
 " Under load.                                                                                                            "
 " updated 12m ago · 9 comments · data from 1m ago                                                                        "

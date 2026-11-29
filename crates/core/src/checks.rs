@@ -8,7 +8,14 @@ use crate::cache::{CheckKind, CheckRecord};
 pub enum Outcome {
     // Order: what a reviewer needs to see first.
     Failed,
+    /// A check run whose own status is `IN_PROGRESS` (#876).
     Running,
+    /// A check run whose own status says it waits to start: `QUEUED`,
+    /// `WAITING`, `REQUESTED` or `PENDING` (#876).
+    Waiting,
+    /// Not finished, and no run status says whether it runs or waits
+    /// (#876): a commit status that is `PENDING` or `EXPECTED`.
+    Pending,
     Unknown,
     Cancelled,
     Passed,
@@ -21,6 +28,8 @@ impl Outcome {
             // One set of CI words in every view (founder, 2026-11-02).
             Self::Failed => "failing",
             Self::Running => "running",
+            Self::Waiting => "waiting",
+            Self::Pending => "pending",
             Self::Unknown => "not known",
             Self::Cancelled => "cancelled",
             Self::Passed => "passing",
@@ -40,10 +49,56 @@ impl Outcome {
     /// Whether a reviewer needs to look at a check of this outcome.
     /// GitHub's rollup can count a cancelled check as failing (NEX-303).
     pub fn needs_look(self) -> bool {
-        matches!(
-            self,
-            Self::Failed | Self::Running | Self::Unknown | Self::Cancelled
-        )
+        self.not_finished() || matches!(self, Self::Failed | Self::Unknown | Self::Cancelled)
+    }
+
+    /// The check has not finished: it runs, waits, or one of the two
+    /// (#876).
+    pub fn not_finished(self) -> bool {
+        matches!(self, Self::Running | Self::Waiting | Self::Pending)
+    }
+}
+
+/// What a head's stored checks say of CI that GitHub's rollup calls
+/// pending (#876), from each check run's own status. GitHub's `PENDING`
+/// rollup holds checks that run and checks that wait, so only a run's
+/// status tells them apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Runs {
+    /// A check run is `IN_PROGRESS`.
+    Running,
+    /// No check run is in progress, and each check that has not finished
+    /// is a run that waits to start. Every check of the head was read.
+    Waiting,
+}
+
+impl Runs {
+    /// From the outcomes of a head's checks. `complete`: every check of
+    /// the head was read. `None`: they do not say. No check has a run
+    /// status that says why CI has not finished, or one may run: a
+    /// commit status that is pending, a state ngt does not know, or a
+    /// check not read. Never `Waiting` on a guess. `cache/read.rs`
+    /// holds the same rule in SQL (`runs_of_head!`); a test compares
+    /// them.
+    pub fn of(outcomes: impl IntoIterator<Item = Outcome>, complete: bool) -> Option<Self> {
+        let (mut waits, mut other) = (false, !complete);
+        for o in outcomes {
+            match o {
+                Outcome::Running => return Some(Self::Running),
+                Outcome::Waiting => waits = true,
+                Outcome::Pending | Outcome::Unknown => other = true,
+                Outcome::Failed | Outcome::Cancelled | Outcome::Passed | Outcome::Skipped => {}
+            }
+        }
+        (waits && !other).then_some(Self::Waiting)
+    }
+
+    /// The word of `ci:` (#671).
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Running => "running",
+            Self::Waiting => "waiting",
+        }
     }
 }
 
@@ -57,15 +112,16 @@ pub fn outcome(c: &CheckRecord) -> Outcome {
             ) => Outcome::Failed,
             (Some("COMPLETED"), Some("CANCELLED")) => Outcome::Cancelled,
             (Some("COMPLETED"), Some("SKIPPED" | "NEUTRAL" | "STALE")) => Outcome::Skipped,
-            (Some("QUEUED" | "IN_PROGRESS" | "WAITING" | "PENDING" | "REQUESTED"), _) => {
-                Outcome::Running
-            }
+            (Some("IN_PROGRESS"), _) => Outcome::Running,
+            (Some("QUEUED" | "WAITING" | "PENDING" | "REQUESTED"), _) => Outcome::Waiting,
             _ => Outcome::Unknown,
         },
+        // A commit status has no run status: not finished is all ngt
+        // knows (#876).
         CheckKind::Status => match c.conclusion.as_deref() {
             Some("SUCCESS") => Outcome::Passed,
             Some("FAILURE" | "ERROR") => Outcome::Failed,
-            Some("PENDING" | "EXPECTED") => Outcome::Running,
+            Some("PENDING" | "EXPECTED") => Outcome::Pending,
             _ => Outcome::Unknown,
         },
     }
@@ -74,7 +130,7 @@ pub fn outcome(c: &CheckRecord) -> Outcome {
 /// When a check took its outcome (NEX-441): a run's end; a commit status
 /// is done when it is made. `None`: not done, or GitHub gave no time.
 pub fn ended_ms(c: &CheckRecord) -> Option<i64> {
-    if outcome(c) == Outcome::Running {
+    if outcome(c).not_finished() {
         return None;
     }
     match c.kind {
@@ -220,7 +276,7 @@ mod tests {
             Outcome::Cancelled
         );
         assert_eq!(outcome(&status("ERROR")), Outcome::Failed);
-        assert_eq!(outcome(&status("EXPECTED")), Outcome::Running);
+        assert_eq!(outcome(&status("EXPECTED")), Outcome::Pending);
         // Never a guess: a completed run without a conclusion, or a new value.
         assert_eq!(outcome(&run("COMPLETED", None)), Outcome::Unknown);
         let new = run("COMPLETED", Some("SOMETHING_NEW"));
@@ -288,6 +344,47 @@ mod tests {
         let old = [app(1, None, "FAILURE"), app(2, None, "SUCCESS")];
         let (kept, replaced) = newest(&old, true);
         assert_eq!((kept[0].key.as_str(), replaced), ("run:2", 1));
+    }
+
+    /// #876: only a check run's own status says whether a check runs or
+    /// waits. A commit status that is pending has none: it is pending.
+    #[test]
+    fn a_runs_own_status_says_whether_it_runs_or_waits() {
+        assert_eq!(outcome(&run("IN_PROGRESS", None)), Outcome::Running);
+        for s in ["QUEUED", "WAITING", "REQUESTED", "PENDING"] {
+            assert_eq!(outcome(&run(s, None)), Outcome::Waiting, "{s}");
+        }
+        for s in ["PENDING", "EXPECTED"] {
+            assert_eq!(outcome(&status(s)), Outcome::Pending, "{s}");
+        }
+        for o in [Outcome::Running, Outcome::Waiting, Outcome::Pending] {
+            assert!(o.not_finished() && o.needs_look(), "{o:?}");
+        }
+        assert_eq!(ended_ms(&run("QUEUED", None)), None);
+    }
+
+    /// #876: a head's checks say "running" when a run is in progress, and
+    /// "waiting" only when each check that has not finished is a run that
+    /// waits and every check was read. Else they do not say: a pending
+    /// commit status, a state ngt does not know, or a cut list can be a
+    /// check that runs.
+    #[test]
+    fn a_heads_checks_run_or_wait_only_by_their_runs_status() {
+        use Outcome::{Cancelled, Failed, Passed, Pending, Running, Skipped, Unknown, Waiting};
+        let of = |o: &[Outcome], complete| Runs::of(o.iter().copied(), complete);
+        assert_eq!(of(&[Passed, Running, Waiting], true), Some(Runs::Running));
+        assert_eq!(of(&[Pending, Running], false), Some(Runs::Running));
+        assert_eq!(of(&[Passed, Waiting, Waiting], true), Some(Runs::Waiting));
+        assert_eq!(
+            of(&[Failed, Cancelled, Skipped, Waiting], true),
+            Some(Runs::Waiting)
+        );
+        assert_eq!(of(&[Waiting, Pending], true), None, "a status can run");
+        assert_eq!(of(&[Waiting, Unknown], true), None, "not known");
+        assert_eq!(of(&[Waiting], false), None, "a check not read");
+        assert_eq!(of(&[Pending], true), None);
+        assert_eq!(of(&[Passed], true), None, "nothing has not finished");
+        assert_eq!(of(&[], true), None);
     }
 
     #[test]

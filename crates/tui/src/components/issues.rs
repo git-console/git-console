@@ -1433,7 +1433,9 @@ pub(super) fn ci_words(pr: &FixPr, now: i64) -> &'static str {
         CiNow::Known(None) => "no checks",
         CiNow::Known(Some(CiState::Success)) => "CI passing",
         CiNow::Known(Some(CiState::Failure | CiState::Error)) => "CI failing",
-        CiNow::Known(Some(CiState::Pending)) => "CI running",
+        // A fix PR's rollup alone: no run status says runs or waits
+        // (#876).
+        CiNow::Known(Some(CiState::Pending)) => "CI pending",
         // Also where workflows wait for approval.
         CiNow::Known(Some(CiState::Expected)) => "CI expected",
     }

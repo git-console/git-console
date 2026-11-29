@@ -1671,6 +1671,40 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- `running` and `waiting` come only from a check run's own status
+  (#876). GitHub's `PENDING` rollup holds checks that run and checks
+  that are queued, so it no longer reads as `running`:
+  - The PR list, `:next`, `:overlap` and the `:ci` board say `running`
+    when a check run of the PR's head is `IN_PROGRESS`, and `waiting`
+    when each check that has not finished is a run that is `QUEUED`,
+    `WAITING`, `REQUESTED` or `PENDING`, or its workflows wait for
+    approval. Only checks read for the head, no earlier than its CI,
+    decide. Else the PR is `pending`: in `ci:pending`, and on neither
+    side of `ci:running` and `ci:waiting`. The board's `ci:pending` is
+    no longer `ci:running|waiting`, and its `f` picker can offer
+    `pending`.
+  - Words: the board's PR rows and their pane, the PR view's CI line,
+    the preview and the `:overlap` facts say `pending` where they said
+    `running` for a rollup (the board marks `waiting` with the expected
+    glyph). An issue's fix PR says `CI pending`, not `CI running`. The
+    human `ngt ci` board says `pending`, `running` or `waiting` the
+    same way.
+  - The checks view, the runs view, the preview's counts, the CI
+    board's check rows and `ngt ci <PR>` give a queued check run
+    `waiting` and a pending commit status `pending`, not `running`. A
+    check's JSON `state` can be `waiting` or `pending`; `meta.counts`
+    adds `waiting` and `pending`, and `running` counts only check runs
+    in progress. `--needs-look`'s cap of 20 holds for every check that
+    has not finished. A waiting run says no start time and has no
+    `time_left` ("so far"); the PR's `checks_end` stays unknown
+    (`no_start`) while a run waits.
+  - Landed: runs that wait beside a pending rollup read `pending`, not
+    `waiting`: another app's check or a commit status in the rollup has
+    no stored status and can run.
+  - `ngt ci`'s `pr` records add `ci_runs` (`running`, `waiting` or
+    `null`).
+  - `ngt watch pr`'s `checks.running` still counts every check that has
+    not finished.
 - `ci:running` means one thing in every view (#870). Landed now tells
   CI that runs from CI that waits, from the run status ngt already
   stores: `running` when a workflow's newest run is in progress,

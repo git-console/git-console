@@ -481,6 +481,7 @@ mod tests {
 
     fn details(ci: Option<CiState>, review: Option<ReviewDecision>, head: &str) -> PrDetailsView {
         PrDetailsView {
+            runs: None,
             stack: None,
             read_by_viewer: None,
             base_ref: None,

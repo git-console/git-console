@@ -1827,6 +1827,7 @@ mod tests {
             updated_at_ms: number as i64,
             fetched_at_ms: 1,
             details: Some(PrDetailsView {
+                runs: None,
                 stack: None,
                 read_by_viewer: None,
                 base_ref: None,

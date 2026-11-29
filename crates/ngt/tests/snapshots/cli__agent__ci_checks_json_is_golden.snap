@@ -263,9 +263,11 @@ expression: v
       "cancelled": 0,
       "failing": 3,
       "passing": 8,
+      "pending": 0,
       "running": 0,
       "skipped": 0,
-      "unknown": 0
+      "unknown": 0,
+      "waiting": 0
     },
     "head": "2537a3b6931a787d6b4b0ab686cd4cf7eda0dfda",
     "left_out": 0,

@@ -608,7 +608,7 @@ pub fn required_checks(r: &BaseRules, checks: &[CheckRecord], events: bool) -> R
             failing.push(name.to_owned());
         } else if absent {
             missing.push(name.to_owned());
-        } else if outcomes.contains(&Outcome::Running) {
+        } else if outcomes.iter().any(|o| o.not_finished()) {
             pending.push(name.to_owned());
         }
     }

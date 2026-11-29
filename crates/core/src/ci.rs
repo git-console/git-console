@@ -37,6 +37,51 @@ pub enum CiNow {
     Unknown(Why),
 }
 
+/// CI that has not finished, in the words of `ci:` (#876). Running and
+/// waiting come only from what ngt read: a check run's own status, or
+/// the workflows that wait for approval.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unfinished {
+    /// A check run's own status is `IN_PROGRESS`.
+    Running,
+    /// Each check that has not finished is a run whose own status says
+    /// it waits to start; or GitHub's rollup is `EXPECTED`, as where
+    /// workflows wait for a maintainer's approval (NEX-89).
+    Waiting,
+    /// GitHub's rollup is `PENDING`, and no run status says whether its
+    /// checks run or wait. On neither side of `ci:running` and
+    /// `ci:waiting`.
+    Pending,
+}
+
+impl Unfinished {
+    /// The word of `ci:`, and of the views.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Running => "running",
+            Self::Waiting => "waiting",
+            Self::Pending => "pending",
+        }
+    }
+}
+
+/// The head's CI that has not finished (#876), from the CI a view shows
+/// (`ci`) and what the head's stored checks say (`runs`,
+/// `PrDetailsView::runs`). `None`: CI finished, or is not known.
+pub fn unfinished(ci: CiNow, runs: Option<crate::checks::Runs>) -> Option<Unfinished> {
+    use crate::checks::Runs;
+    use ngt_proto::CiState;
+    match ci {
+        CiNow::Known(Some(CiState::Expected)) => Some(Unfinished::Waiting),
+        CiNow::Known(Some(CiState::Pending)) => Some(match runs {
+            Some(Runs::Running) => Unfinished::Running,
+            Some(Runs::Waiting) => Unfinished::Waiting,
+            None => Unfinished::Pending,
+        }),
+        _ => None,
+    }
+}
+
 /// A PR head's CI as its row in the cache holds it: what `at` needs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HeadCi {
@@ -227,6 +272,14 @@ pub struct BoardRow {
     pub ci: ngt_proto::CiState,
     /// The last detail read: its checks name what fails.
     pub detail: Option<crate::cache::PrDetailView>,
+}
+
+impl BoardRow {
+    /// Its CI that has not finished, as the PR list says it (#876).
+    pub fn unfinished(&self) -> Option<Unfinished> {
+        let runs = self.pr.details.as_ref().and_then(|d| d.runs);
+        unfinished(CiNow::Known(Some(self.ci)), runs)
+    }
 }
 
 /// A default branch on the board: its newest landed commit with settled
@@ -659,6 +712,7 @@ mod board_tests {
             updated_at_ms: NOW - number as i64,
             fetched_at_ms: NOW,
             details: Some(PrDetailsView {
+                runs: None,
                 stack: None,
                 read_by_viewer: None,
                 base_ref: None,

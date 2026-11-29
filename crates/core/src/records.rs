@@ -378,7 +378,8 @@ pub struct Landed {
     /// `no_runs` or `unknown`. `running`: a workflow's newest run is in
     /// progress; `waiting`: none is, and one waits to start (queued, or
     /// waiting for an approval); `pending`: not finished, and ngt does not
-    /// know whether it runs or waits (#870).
+    /// know whether it runs or waits (#870), as for runs that wait beside
+    /// a pending rollup: another app's check in it can run (#876).
     pub ci: &'static str,
     /// The tip of the push it came inside, when `ci` and `failed` are the
     /// tip's (NEX-335): GitHub runs push workflows only on a push's newest
@@ -2258,8 +2259,12 @@ pub struct CheckFacts {
     pub event: Option<String>,
     /// `run` (a check run) or `status` (a commit status).
     pub kind: &'static str,
-    /// `failing`, `running`, `unknown` (a value ngt does not know: see
-    /// `status` and `conclusion`), `cancelled`, `passing` or `skipped`.
+    /// `failing`, `running` (a check run that is `IN_PROGRESS`),
+    /// `waiting` (a check run that is `QUEUED`, `WAITING`, `REQUESTED` or
+    /// `PENDING`), `pending` (a commit status that is `PENDING` or
+    /// `EXPECTED`: not finished, no run status says more; #876),
+    /// `unknown` (a value ngt does not know: see `status` and
+    /// `conclusion`), `cancelled`, `passing` or `skipped`.
     pub state: &'static str,
     /// A check run's status, verbatim; `null` for a commit status.
     pub status: Option<String>,
@@ -2309,9 +2314,17 @@ pub struct CiPr {
     /// The PR's head now; `null`: not known.
     pub head: Option<String>,
     /// Its CI, as `pr list` gives it: `failure` or `error` (failing),
-    /// `pending` (running) or `expected` (waiting: workflows wait for
-    /// approval, or a required check has not reported yet).
+    /// `pending` (not finished: see `ci_runs`) or `expected` (waiting:
+    /// workflows wait for approval, or a required check has not reported
+    /// yet).
     pub ci: &'static str,
+    /// With `ci` `pending`, what the head's stored checks say (#876):
+    /// `running` (a check run is `IN_PROGRESS`) or `waiting` (each check
+    /// that has not finished is a run that waits to start). Only checks
+    /// read for `head`, no earlier than `ci_at_ms`, say it. `null`: they
+    /// do not say, so ngt does not know whether the checks run or wait;
+    /// or `ci` is not `pending`.
+    pub ci_runs: Option<&'static str>,
     /// When ngt last saw this `ci` state from GitHub. It can be much older
     /// than the row's other times: GitHub deletes old CI history, and for
     /// a head with a stored state ngt then keeps that state, with the time
@@ -2324,8 +2337,8 @@ pub struct CiPr {
     pub waiting: Option<u64>,
     /// When its CI was read; `null`: never.
     pub facts_read_at_ms: Option<i64>,
-    /// The checks that need a look (failing, running, unknown or
-    /// cancelled), worst first, from its last detail read, at most
+    /// The checks that need a look (failing, running, waiting, pending,
+    /// unknown or cancelled), worst first, from its last detail read, at most
     /// `agent::BOARD_CHECKS` of them (`agent::BOARD_CHECKS_CUT` on a
     /// board over `agent::BOARD_MAX_BYTES`, see `meta.mine_left_out`).
     /// `"unknown"`: no detail read yet.
@@ -2459,9 +2472,11 @@ pub struct CiChecksMeta {
     pub needs_look: bool,
     /// Checks that need a look but were not printed (NEX-416), so that a
     /// large PR's checks fit an MCP result: with `--needs-look`, at most
-    /// `agent::NEEDS_LOOK_RUNNING` running checks are printed, and the
-    /// list stops after `agent::NEEDS_LOOK_MAX_BYTES` of check rows, in
-    /// its order (failing, running, unknown, cancelled; then by name).
+    /// `agent::NEEDS_LOOK_RUNNING` checks that have not finished
+    /// (running, waiting or pending) are printed, and the list stops
+    /// after `agent::NEEDS_LOOK_MAX_BYTES` of check rows, in its order
+    /// (failing, running, waiting, pending, unknown, cancelled; then by
+    /// name).
     /// Per state: `counts.<state>` less the printed checks of that state.
     /// `0` without `--needs-look`: every check is printed.
     pub left_out: usize,
@@ -2483,7 +2498,15 @@ pub struct CiChecksMeta {
 #[derive(Debug, Clone, Default, Serialize, JsonSchema)]
 pub struct CheckCounts {
     pub failing: usize,
+    /// Check runs whose own status is `IN_PROGRESS` (#876).
     pub running: usize,
+    /// Check runs whose own status says they wait to start: `QUEUED`,
+    /// `WAITING`, `REQUESTED` or `PENDING` (#876).
+    pub waiting: usize,
+    /// Checks that have not finished with no run status that says
+    /// whether they run or wait: commit statuses that are `PENDING` or
+    /// `EXPECTED` (#876).
+    pub pending: usize,
     pub unknown: usize,
     pub cancelled: usize,
     pub passing: usize,
@@ -2499,8 +2522,8 @@ pub struct CiCheck {
     pub event: Option<String>,
     /// `run` or `status`.
     pub kind: &'static str,
-    /// `failing`, `running`, `unknown`, `cancelled`, `passing` or
-    /// `skipped`.
+    /// As `CheckFacts::state`: `failing`, `running`, `waiting`,
+    /// `pending`, `unknown`, `cancelled`, `passing` or `skipped`.
     pub state: &'static str,
     pub status: Option<String>,
     pub conclusion: Option<String>,
@@ -3129,6 +3152,8 @@ pub struct WatchChecks {
     pub passed: usize,
     pub failed: usize,
     pub cancelled: usize,
+    /// Checks that have not finished: they run, wait to start, or are
+    /// pending (#876).
     pub running: usize,
     /// A state ngt does not know.
     pub unknown: usize,

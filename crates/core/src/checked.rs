@@ -753,6 +753,7 @@ mod tests {
             updated_at_ms: 2,
             fetched_at_ms: 3,
             details: Some(PrDetailsView {
+                runs: None,
                 stack: None,
                 read_by_viewer: None,
                 base_ref: Some("main".into()),

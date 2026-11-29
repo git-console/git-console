@@ -69,6 +69,7 @@ fn pr(
         updated_at_ms: NOW - updated_ago,
         fetched_at_ms: NOW - 2 * MIN,
         details: details.map(|(ci, review)| PrDetailsView {
+            runs: None,
             stack: Some(None),
             read_by_viewer: None,
             base_ref: None,
@@ -7731,6 +7732,7 @@ mod since_review {
         let mut view = normal();
         for (i, pr) in view.prs.iter_mut().enumerate().take(2) {
             let d = pr.details.get_or_insert(PrDetailsView {
+                runs: None,
                 stack: Some(None),
                 read_by_viewer: None,
                 base_ref: None,
@@ -23891,6 +23893,47 @@ mod ci_board {
         insta::assert_snapshot!(super::diff_view::painted(&h, 150, 26));
     }
 
+    /// #876: a PR on the board runs or waits only by a check run's own
+    /// status (`runs`): GitHub's PENDING rollup alone says `pending`, in
+    /// its row and in the header. Runs that wait take the waiting mark.
+    #[test]
+    fn a_pending_rollup_runs_or_waits_only_by_its_runs() {
+        use ngt_core::checks::Runs;
+        let number = board().mine[2].pr.pr_ref.number;
+        for (runs, word, mark, head) in [
+            (
+                None,
+                "pending",
+                "◉",
+                "2 failing, 0 running, 1 waiting, 1 pending, 2 not known",
+            ),
+            (
+                Some(Runs::Running),
+                "running",
+                "◉",
+                "2 failing, 1 running, 1 waiting, 2 not known",
+            ),
+            (
+                Some(Runs::Waiting),
+                "waiting",
+                "◦",
+                "2 failing, 0 running, 2 waiting, 2 not known",
+            ),
+        ] {
+            let mut b = board();
+            b.mine[2].pr.details.as_mut().unwrap().runs = runs;
+            let mut h = asked(IconSet::Unicode);
+            h.app.update(&Update::CiBoard(std::sync::Arc::new(b)));
+            let screen = h.no_preview().screen(200, 50);
+            assert!(screen.contains(head), "{word}: {screen}");
+            let row = screen
+                .lines()
+                .find(|l| l.contains(&format!("#{number} ")))
+                .unwrap_or_else(|| panic!("{screen}"));
+            assert!(row.contains(word) && row.contains(mark), "{row}");
+        }
+    }
+
     #[test]
     fn ci_board_80x24() {
         insta::assert_snapshot!(shown(IconSet::Unicode).screen(80, 24));
@@ -23980,7 +24023,9 @@ mod ci_board {
         let screen = shown(IconSet::Unicode).no_preview().screen(200, 50);
         for want in [
             "2 of 5 branches red, 1 not known",
-            "my PRs: 2 failing, 1 running, 1 waiting, 2 not known",
+            // #876: the running PR's checks are for an older commit:
+            // no run status says it runs.
+            "my PRs: 2 failing, 0 running, 1 waiting, 1 pending, 2 not known",
             "1 in a merge queue",
             " MY PRS",
             " DEFAULT BRANCHES",
@@ -42160,7 +42205,7 @@ mod change_tints {
     #[test]
     fn a_read_tints_the_pr_facts_it_changed_then_they_fade() {
         let mut h = pr_view(toned());
-        let calm = bg_of(&h, "running (as of", 20);
+        let calm = bg_of(&h, "pending (as of", 20);
         assert_eq!(calm, Color::Reset, "a first read tints nothing");
         assert_eq!(bg_of(&h, "head abc", 20), Color::Reset);
 
@@ -42168,7 +42213,7 @@ mod change_tints {
         let mut other = after();
         other.summary = queue()[2].clone();
         h.app.update(&Update::Pr(Box::new(other)));
-        assert_eq!(bg_of(&h, "running (as of", 20), Color::Reset);
+        assert_eq!(bg_of(&h, "pending (as of", 20), Color::Reset);
 
         h.app.update(&Update::Pr(Box::new(after())));
         let t = toned();

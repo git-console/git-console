@@ -3568,10 +3568,13 @@ async fn summary_reads_skip_bodies_and_detail() {
         cache.get_pr_summary(id(1, 1)).await.unwrap(),
         Some(expected.clone())
     );
+    // #876: a summary takes one word of its head's checks while its
+    // rollup is pending (`runs_of_head!`), never the checks or the rest
+    // of the detail: without the threads only the full read fails.
     let conn = Connection::open(cache.path()).unwrap();
     conn.execute_batch(
         "ALTER TABLE pr_bodies RENAME TO pr_bodies_unused;
-        ALTER TABLE pr_checks RENAME TO pr_checks_unused",
+        ALTER TABLE review_threads RENAME TO review_threads_unused",
     )
     .unwrap();
     assert!(cache.get_pr(id(1, 1)).await.is_err());
@@ -4143,6 +4146,198 @@ async fn each_apps_check_shows_against_its_own_median() {
             ("run:4", Some(7_000)),
         ]
     );
+}
+
+/// #876: while a PR row's rollup is pending, its head's stored checks
+/// say whether CI runs or waits (`PrDetailsView::runs`), by the rule of
+/// `checks::Runs::of` over each check's `checks::outcome`: the SQL
+/// agrees for every state ngt knows, and for states it does not know,
+/// alone and beside a run that waits or runs. Only checks read for the
+/// row's head and no earlier than its CI say it; a cut list never says
+/// "waiting"; a rollup that is not pending has none.
+#[tokio::test]
+async fn a_pending_rows_runs_come_from_its_checks_own_status() {
+    use crate::checks::{Outcome, Runs, outcome};
+    let dir = Dir::new("runs-of-head");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let states: Vec<(CheckKind, Option<&str>, Option<&str>)> = [
+        "IN_PROGRESS",
+        "QUEUED",
+        "WAITING",
+        "REQUESTED",
+        "PENDING",
+        "SOMETHING_NEW",
+    ]
+    .into_iter()
+    .map(|s| (CheckKind::Run, Some(s), None))
+    .chain([
+        (CheckKind::Run, None, None),
+        (CheckKind::Run, Some("COMPLETED"), None),
+    ])
+    .chain(
+        [
+            "SUCCESS",
+            "FAILURE",
+            "TIMED_OUT",
+            "STARTUP_FAILURE",
+            "ACTION_REQUIRED",
+            "CANCELLED",
+            "SKIPPED",
+            "NEUTRAL",
+            "STALE",
+            "SOMETHING_NEW",
+        ]
+        .into_iter()
+        .map(|c| (CheckKind::Run, Some("COMPLETED"), Some(c))),
+    )
+    .chain(
+        [
+            "SUCCESS", "FAILURE", "ERROR", "PENDING", "EXPECTED", "WEIRD",
+        ]
+        .into_iter()
+        .map(|c| (CheckKind::Status, None, Some(c))),
+    )
+    .chain([(CheckKind::Status, None, None)])
+    .collect();
+    let make = |i: usize, (kind, status, conclusion): (CheckKind, Option<&str>, Option<&str>)| {
+        let prefix = if kind == CheckKind::Run {
+            "run"
+        } else {
+            "status"
+        };
+        CheckRecord {
+            kind,
+            status: status.map(str::to_owned),
+            conclusion: conclusion.map(str::to_owned),
+            completed_at_ms: None,
+            ..check(&format!("{prefix}:{i}"), "x")
+        }
+    };
+    // Each state alone, beside a queued run, beside a run in progress.
+    let mut sets: Vec<Vec<CheckRecord>> = Vec::new();
+    for st in &states {
+        sets.push(vec![make(1, *st)]);
+        sets.push(vec![
+            make(1, *st),
+            make(2, (CheckKind::Run, Some("QUEUED"), None)),
+        ]);
+        sets.push(vec![
+            make(1, *st),
+            make(2, (CheckKind::Run, Some("IN_PROGRESS"), None)),
+        ]);
+    }
+    const AT: i64 = 5_000;
+    let record = |number: u64, checks: Vec<CheckRecord>, total: u64, ci: CiState| {
+        let mut d = detail(checks, vec![]);
+        d.checks_total = total;
+        d.pr = with_ci(pr(1, number, "a", 10), Some(ci), None);
+        d
+    };
+    let mut want = Vec::new();
+    for (n, checks) in sets.iter().enumerate() {
+        let number = n as u64 + 1;
+        want.push(Runs::of(checks.iter().map(outcome), true));
+        let d = record(
+            number,
+            checks.clone(),
+            checks.len() as u64,
+            CiState::Pending,
+        );
+        cache.record_pr_detail(AT, d).await.unwrap();
+    }
+    let runs = |number: u64| {
+        let cache = cache.clone();
+        async move {
+            let v = cache.get_pr(id(1, number)).await.unwrap().unwrap();
+            v.summary.details.unwrap().runs
+        }
+    };
+    for (n, want) in want.iter().enumerate() {
+        let number = n as u64 + 1;
+        assert_eq!(runs(number).await, *want, "{:?}", sets[n]);
+    }
+    // The rule's answers, as a reader sees them.
+    let queued = sets
+        .iter()
+        .position(|c| c.len() == 1 && outcome(&c[0]) == Outcome::Waiting);
+    let in_progress = sets
+        .iter()
+        .position(|c| c.len() == 1 && outcome(&c[0]) == Outcome::Running);
+    let pending = sets
+        .iter()
+        .position(|c| c.len() == 1 && outcome(&c[0]) == Outcome::Pending);
+    let n = |p: Option<usize>| p.unwrap() as u64 + 1;
+    assert_eq!(runs(n(queued)).await, Some(Runs::Waiting));
+    assert_eq!(runs(n(in_progress)).await, Some(Runs::Running));
+    assert_eq!(runs(n(pending)).await, None, "a pending status");
+    // A cut list: a check not read can run. A run in progress still runs.
+    let wait = vec![make(1, (CheckKind::Run, Some("QUEUED"), None))];
+    let run = vec![make(1, (CheckKind::Run, Some("IN_PROGRESS"), None))];
+    cache
+        .record_pr_detail(AT, record(900, wait.clone(), 2, CiState::Pending))
+        .await
+        .unwrap();
+    cache
+        .record_pr_detail(AT, record(901, run.clone(), 2, CiState::Pending))
+        .await
+        .unwrap();
+    assert_eq!(runs(900).await, None);
+    assert_eq!(runs(901).await, Some(Runs::Running));
+    // A rollup that is not pending: CI finished, or waits for approval.
+    for (number, ci) in [(902, CiState::Success), (903, CiState::Expected)] {
+        cache
+            .record_pr_detail(AT, record(number, run.clone(), 1, ci))
+            .await
+            .unwrap();
+        assert_eq!(runs(number).await, None, "{ci:?}");
+    }
+    // A later list read of the same pending rollup: the checks are older
+    // than the CI the row shows, and can say "waits" of a run that runs.
+    let q = n(queued);
+    let row = with_ci(pr(1, q, "a", 10), Some(CiState::Pending), None);
+    assert_eq!(runs(q).await, Some(Runs::Waiting));
+    cache
+        .record_section_fetch(fetch("s", AT + 1_000, true, vec![row]))
+        .await
+        .unwrap();
+    assert_eq!(runs(q).await, None, "checks older than the row's CI");
+    // A new head: the stored checks are another commit's.
+    let r = n(in_progress);
+    cache
+        .record_pr_detail(AT + 2_000, record(r, run, 1, CiState::Pending))
+        .await
+        .unwrap();
+    assert_eq!(runs(r).await, Some(Runs::Running));
+    let conn = Connection::open(cache.path()).unwrap();
+    conn.execute(
+        "UPDATE pr_detail_state SET head_oid = ?1
+         WHERE pr_pk = (SELECT pk FROM pull_requests WHERE number = ?2)",
+        rusqlite::params!["b".repeat(40), r as i64],
+    )
+    .unwrap();
+    drop(conn);
+    assert_eq!(runs(r).await, None, "checks of another head");
+    // One read of the PR's state row and one of its checks, by key.
+    let plan = cache
+        .read(|conn| {
+            let mut stmt = conn
+                .prepare(&format!("EXPLAIN QUERY PLAN {}", read::RUNS_OF_HEAD_SQL))
+                .unwrap();
+            Ok(stmt
+                .query_map([1], |r| r.get::<_, String>(3))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect::<Vec<_>>())
+        })
+        .await
+        .unwrap();
+    assert!(plan.iter().all(|l| !l.starts_with("SCAN")), "{plan:?}");
+    for read in [
+        "SEARCH d USING INTEGER PRIMARY KEY (rowid=?)",
+        "SEARCH c USING PRIMARY KEY (pr_pk=?)",
+    ] {
+        assert!(plan.iter().any(|l| l == read), "{read}: {plan:?}");
+    }
 }
 
 /// #669: a running check's time left rests on the passing runs of its
@@ -5158,6 +5353,7 @@ fn no_checks_on_an_old_head_is_unknown() {
     use crate::ci::{CiNow, DAY_MS, Retention, Why};
     const NOW: i64 = 1_800_000_000_000;
     let view = |head_ago: Option<i64>, retention| PrDetailsView {
+        runs: None,
         stack: None,
         read_by_viewer: None,
         review_decision: None,

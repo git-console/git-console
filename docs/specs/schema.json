@@ -4047,7 +4047,7 @@
               ]
             },
             "state": {
-              "description": "`failing`, `running`, `unknown` (a value ngt does not know: see\n`status` and `conclusion`), `cancelled`, `passing` or `skipped`.",
+              "description": "`failing`, `running` (a check run that is `IN_PROGRESS`),\n`waiting` (a check run that is `QUEUED`, `WAITING`, `REQUESTED` or\n`PENDING`), `pending` (a commit status that is `PENDING` or\n`EXPECTED`: not finished, no run status says more; #876),\n`unknown` (a value ngt does not know: see `status` and\n`conclusion`), `cancelled`, `passing` or `skipped`.",
               "type": "string"
             },
             "status": {
@@ -4347,7 +4347,7 @@
             },
             "checks": {
               "$ref": "#/$defs/OrUnknown",
-              "description": "The checks that need a look (failing, running, unknown or\ncancelled), worst first, from its last detail read, at most\n`agent::BOARD_CHECKS` of them (`agent::BOARD_CHECKS_CUT` on a\nboard over `agent::BOARD_MAX_BYTES`, see `meta.mine_left_out`).\n`\"unknown\"`: no detail read yet.\n`[]`: that read showed none."
+              "description": "The checks that need a look (failing, running, waiting, pending,\nunknown or cancelled), worst first, from its last detail read, at most\n`agent::BOARD_CHECKS` of them (`agent::BOARD_CHECKS_CUT` on a\nboard over `agent::BOARD_MAX_BYTES`, see `meta.mine_left_out`).\n`\"unknown\"`: no detail read yet.\n`[]`: that read showed none."
             },
             "checks_at_ms": {
               "description": "When the checks were read; `null`: no detail.",
@@ -4385,7 +4385,7 @@
               "type": "boolean"
             },
             "ci": {
-              "description": "Its CI, as `pr list` gives it: `failure` or `error` (failing),\n`pending` (running) or `expected` (waiting: workflows wait for\napproval, or a required check has not reported yet).",
+              "description": "Its CI, as `pr list` gives it: `failure` or `error` (failing),\n`pending` (not finished: see `ci_runs`) or `expected` (waiting:\nworkflows wait for approval, or a required check has not reported\nyet).",
               "type": "string"
             },
             "ci_at_ms": {
@@ -4393,6 +4393,13 @@
               "format": "int64",
               "type": [
                 "integer",
+                "null"
+              ]
+            },
+            "ci_runs": {
+              "description": "With `ci` `pending`, what the head's stored checks say (#876):\n`running` (a check run is `IN_PROGRESS`) or `waiting` (each check\nthat has not finished is a run that waits to start). Only checks\nread for `head`, no earlier than `ci_at_ms`, say it. `null`: they\ndo not say, so ngt does not know whether the checks run or wait;\nor `ci` is not `pending`.",
+              "type": [
+                "string",
                 "null"
               ]
             },
@@ -4455,6 +4462,7 @@
             "draft",
             "head",
             "ci",
+            "ci_runs",
             "ci_at_ms",
             "waiting",
             "facts_read_at_ms",
@@ -4830,7 +4838,14 @@
               "minimum": 0,
               "type": "integer"
             },
+            "pending": {
+              "description": "Checks that have not finished with no run status that says\nwhether they run or wait: commit statuses that are `PENDING` or\n`EXPECTED` (#876).",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
             "running": {
+              "description": "Check runs whose own status is `IN_PROGRESS` (#876).",
               "format": "uint",
               "minimum": 0,
               "type": "integer"
@@ -4844,11 +4859,19 @@
               "format": "uint",
               "minimum": 0,
               "type": "integer"
+            },
+            "waiting": {
+              "description": "Check runs whose own status says they wait to start: `QUEUED`,\n`WAITING`, `REQUESTED` or `PENDING` (#876).",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
             }
           },
           "required": [
             "failing",
             "running",
+            "waiting",
+            "pending",
             "unknown",
             "cancelled",
             "passing",
@@ -4964,7 +4987,7 @@
               ]
             },
             "state": {
-              "description": "`failing`, `running`, `unknown`, `cancelled`, `passing` or\n`skipped`.",
+              "description": "As `CheckFacts::state`: `failing`, `running`, `waiting`,\n`pending`, `unknown`, `cancelled`, `passing` or `skipped`.",
               "type": "string"
             },
             "status": {
@@ -5111,7 +5134,7 @@
               ]
             },
             "left_out": {
-              "description": "Checks that need a look but were not printed (NEX-416), so that a\nlarge PR's checks fit an MCP result: with `--needs-look`, at most\n`agent::NEEDS_LOOK_RUNNING` running checks are printed, and the\nlist stops after `agent::NEEDS_LOOK_MAX_BYTES` of check rows, in\nits order (failing, running, unknown, cancelled; then by name).\nPer state: `counts.<state>` less the printed checks of that state.\n`0` without `--needs-look`: every check is printed.",
+              "description": "Checks that need a look but were not printed (NEX-416), so that a\nlarge PR's checks fit an MCP result: with `--needs-look`, at most\n`agent::NEEDS_LOOK_RUNNING` checks that have not finished\n(running, waiting or pending) are printed, and the list stops\nafter `agent::NEEDS_LOOK_MAX_BYTES` of check rows, in its order\n(failing, running, waiting, pending, unknown, cancelled; then by\nname).\nPer state: `counts.<state>` less the printed checks of that state.\n`0` without `--needs-look`: every check is printed.",
               "format": "uint",
               "minimum": 0,
               "type": "integer"
@@ -9140,7 +9163,7 @@
               "type": "array"
             },
             "ci": {
-              "description": "`pass`, `fail`, `running`, `waiting`, `pending`, `cancelled`,\n`no_runs` or `unknown`. `running`: a workflow's newest run is in\nprogress; `waiting`: none is, and one waits to start (queued, or\nwaiting for an approval); `pending`: not finished, and ngt does not\nknow whether it runs or waits (#870).",
+              "description": "`pass`, `fail`, `running`, `waiting`, `pending`, `cancelled`,\n`no_runs` or `unknown`. `running`: a workflow's newest run is in\nprogress; `waiting`: none is, and one waits to start (queued, or\nwaiting for an approval); `pending`: not finished, and ngt does not\nknow whether it runs or waits (#870), as for runs that wait beside\na pending rollup: another app's check in it can run (#876).",
               "type": "string"
             },
             "ci_on": {
@@ -16957,6 +16980,7 @@
               "type": "integer"
             },
             "running": {
+              "description": "Checks that have not finished: they run, wait to start, or are\npending (#876).",
               "format": "uint",
               "minimum": 0,
               "type": "integer"
