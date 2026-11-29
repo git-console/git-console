@@ -3015,15 +3015,35 @@ pub(super) fn followed(
     choices: &crate::follows::Choices,
     now_ms: i64,
 ) -> Result<crate::followed::FollowedView> {
-    use crate::followed::{FollowedRow, FollowedView, What};
-    use crate::follows::Key;
-    use crate::standing::Follow;
     let tx = conn
         .unchecked_transaction()
         .map_err(|e| Error::cache("begin read", e))?;
+    let view = followed_in(&tx, host, login, choices, now_ms, &mut Vec::new())?;
+    tx.commit().map_err(|e| Error::cache("end read", e))?;
+    Ok(view)
+}
+
+/// What a read found of one followed change for the log's pass
+/// (`follow_log::Found`): an issue's is its fix's.
+pub(super) type ChangeFacts = (crate::follows::Key, crate::follow_log::Found);
+
+/// `followed`, inside a transaction the caller holds: the log's pass reads
+/// it in its own write. The facts of each row it reads a standing for go
+/// to `facts` (not muted, not held out unread).
+pub(super) fn followed_in(
+    tx: &Connection,
+    host: &Host,
+    login: &str,
+    choices: &crate::follows::Choices,
+    now_ms: i64,
+    facts: &mut Vec<ChangeFacts>,
+) -> Result<crate::followed::FollowedView> {
+    use crate::followed::{FollowedRow, FollowedView, What};
+    use crate::follows::Key;
+    use crate::standing::Follow;
     let window = now_ms - FOLLOWED_AFTER_END_MS;
     let limit = crate::followed::LIMIT;
-    let mine = my_prs(&tx, host, login, window, 2 * limit)?;
+    let mine = my_prs(tx, host, login, window, 2 * limit)?;
     // Another host's key names nothing in this cache.
     let on_host = |k: &Key| match k {
         Key::Pr(id) => id.host == *host,
@@ -3056,7 +3076,7 @@ pub(super) fn followed(
         }
         let row = match key {
             Key::Pr(id) => {
-                let (pr, standing, past_end) = match followed_pr(&tx, host, &id, now_ms, !muted)? {
+                let (pr, standing, past_end) = match followed_pr(tx, host, &id, now_ms, !muted)? {
                     Some(f) => {
                         // 30 days after its end its path ended; mine is
                         // then no longer followed, a chosen one stays.
@@ -3064,13 +3084,16 @@ pub(super) fn followed(
                         if past_end && follow != Follow::Chosen {
                             continue;
                         }
+                        if let Some(found) = f.found {
+                            facts.push((Key::Pr(id.clone()), found));
+                        }
                         (Some(Box::new(f.pr)), f.standing, past_end)
                     }
                     None => (None, None, false),
                 };
                 let repo = match &pr {
                     Some(pr) => pr.pr_ref.full_name.clone(),
-                    None => repo_name(&tx, id.repo_db_id)?.unwrap_or_default(),
+                    None => repo_name(tx, id.repo_db_id)?.unwrap_or_default(),
                 };
                 FollowedRow {
                     what: What::Pr(id, pr),
@@ -3081,7 +3104,7 @@ pub(super) fn followed(
                 }
             }
             Key::Issue(id) => {
-                let issue = super::issues::issue(&tx, host, &id)?;
+                let issue = super::issues::issue(tx, host, &id)?;
                 // An issue follows its fix (`issues::fix_of`).
                 let fix = issue.as_ref().and_then(|i| {
                     let fixes = i.record.fixes.as_ref()?;
@@ -3097,7 +3120,11 @@ pub(super) fn followed(
                             repo_db_id: fix.repo.db_id,
                             number: fix.number,
                         };
-                        match followed_pr(&tx, host, &pr, now_ms, true)? {
+                        let f = followed_pr(tx, host, &pr, now_ms, true)?;
+                        if let Some(found) = f.as_ref().and_then(|f| f.found.clone()) {
+                            facts.push((Key::Issue(id.clone()), found));
+                        }
+                        match f {
                             Some(f) => (f.standing, f.ended_ms.is_some_and(|at| at < window)),
                             None => (None, false),
                         }
@@ -3106,7 +3133,7 @@ pub(super) fn followed(
                 };
                 let repo = match &issue {
                     Some(i) => i.record.repo.full_name.clone(),
-                    None => repo_name(&tx, id.repo_db_id)?.unwrap_or_default(),
+                    None => repo_name(tx, id.repo_db_id)?.unwrap_or_default(),
                 };
                 FollowedRow {
                     what: What::Issue(id, issue.map(Box::new)),
@@ -3119,7 +3146,6 @@ pub(super) fn followed(
         };
         rows.push(row);
     }
-    tx.commit().map_err(|e| Error::cache("end read", e))?;
     let held_out = hold_out(&mut rows) + unread;
     let key = |r: &FollowedRow| match &r.what {
         What::Pr(id, _) => Key::Pr(id.clone()),
@@ -3179,6 +3205,9 @@ struct FollowedPr {
     pr: PrSummary,
     /// `None`: not asked (a muted row).
     standing: Option<crate::standing::Standing>,
+    /// What the log's pass stores of it (`follow_log::Found`). `None`: no
+    /// standing was read.
+    found: Option<crate::follow_log::Found>,
     /// When it merged or closed: the host's time, else when ngt read the
     /// state that ended it (ngt's clock, #661: a state read stores no
     /// host time). `None`: open, or not known.
@@ -3226,6 +3255,7 @@ fn followed_pr(
         return Ok(Some(FollowedPr {
             pr,
             standing: None,
+            found: None,
             ended_ms: None,
         }));
     }
@@ -3251,9 +3281,16 @@ fn followed_pr(
             now_ms,
         })
     });
+    let found = standing.as_ref().map(|s| crate::follow_log::Found {
+        pr: id.clone(),
+        facts: crate::follow_log::facts(&pr, detail.as_ref(), landing.as_ref(), s, now_ms),
+        decision: crate::follow_log::decision(&pr),
+        standing: s.clone(),
+    });
     Ok(Some(FollowedPr {
         pr,
         standing,
+        found,
         ended_ms,
     }))
 }

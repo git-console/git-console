@@ -45,6 +45,33 @@ watch per PR that ends at the merge.
   work. 60 s, 5 minutes after a quiet hour, an end time. It amends ADR
   0015 when it is built, with a measured API budget.
 
+## As built (NEX-438, slice 6)
+- The tables are `changes` (`key`, `began_ms`, `passed_ms`,
+  `standing_json`, `gone_ms`) and `change_events` (`seq`, `key`, `pr`,
+  `kind`, `subject`, `host_ms`, `seen_ms`, `silent`), schema step 100;
+  `docs/specs/follow.md`, section 3.
+- An event is a fact (`follow_log::facts`) that no pass stored before,
+  not a difference of two standings: the unique key makes one event of
+  one fact, whatever process finds it, and needs no compare of old and
+  new. The review decision is the one compare (review of #866): it
+  belongs to the whole PR, so `approved` and `changes_requested` are
+  events when it changes from the stored one. A merge or close is a
+  fact once its host time is known.
+- "After the follow began" is per stretch the log saw (review of #866):
+  a pass marks each change it did not find (`gone_ms`), and the next pass
+  that finds it begins its log again with a silent baseline. A mark per
+  change, set only when one leaves, and not a last-pass time compared
+  with each change's `passed_ms`: that needs a write per change per pass,
+  and a pass writes an unchanged standing at most daily.
+- The pass is a job of the cache's writer after the sync's writes, never
+  in the session's answers: the view of what is followed is the
+  reader's. A follow file that cannot be read runs no pass.
+- `seq` restarts after a rebuild: a cursor names the cache's ID, and one
+  of another cache answers `cursor_gone`.
+- Kept: a change stays 90 days after its last pass, with its events;
+  the events of a change still followed are not pruned, or a pruned fact
+  would come back as news.
+
 ## Alternatives
 - An event in each write path: five paths, five chances to miss one.
 - The log in a state file or kept over a rebuild: it repeats facts of a

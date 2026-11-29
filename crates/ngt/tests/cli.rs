@@ -1040,9 +1040,11 @@ mod agent {
         while Path::new(&wal).exists() && std::time::Instant::now() < end {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        // SQLite keeps `user_version` in bytes 60..64 of the header.
+        // SQLite keeps `user_version` in bytes 60..64 of the header: one
+        // step past this build's newest.
         let mut bytes = std::fs::read(&db).unwrap();
-        bytes[60..64].copy_from_slice(&9_999u32.to_be_bytes());
+        let newest = u32::from_be_bytes(bytes[60..64].try_into().unwrap());
+        bytes[60..64].copy_from_slice(&(newest + 1).to_be_bytes());
         std::fs::write(&db, &bytes).unwrap();
 
         for cmd in [&["activity", "--json"][..], &["landed", "--json"][..]] {

@@ -2745,6 +2745,49 @@ UPDATE workflow_runs SET
 CREATE INDEX IF NOT EXISTS landed_by_pr ON landed_commits (repo_db_id, pr_number)
   WHERE pr_state = 'pr';
 "#,
+    // Step 100 (NEX-438, ADR 0036): the event log of what is followed.
+    // Derived state: a rebuild drops it (it is not in `KEPT`), and the
+    // first pass after it is a silent baseline. `changes`: one row per
+    // followed change, by its key (`follows::Key` as text), with when its
+    // log began, its last standing and review decision (`standing_json`),
+    // when a pass last wrote it (`passed_ms`: on a change, else at most
+    // daily), and `gone_ms`: when a pass did not find it (muted,
+    // unfollowed, or past the read cap of twice the limit, left unread;
+    // a row the limit holds out after it was read is found); NULL: the
+    // last pass found it. A change
+    // that comes back begins again, with a silent baseline. An event is a
+    // fact of a change that one pass found and no pass before it, or a
+    // change of its review decision. `pr`: the PR it is about, the change
+    // itself or an issue's fix. `(key, pr, kind, subject)` is unique, so
+    // the same facts twice, or two processes at once, make one event.
+    // `seq` is never reused (AUTOINCREMENT) while the cache lives: a
+    // reader's cursor stays valid until the rows before it are pruned. A
+    // rebuild starts it again, so a cursor names its cache too. `silent`:
+    // found by a baseline, or with a host time before the log began: it
+    // is no news. Times: the host's when it gave one, and when ngt saw it.
+    r#"
+CREATE TABLE changes (
+  key               TEXT PRIMARY KEY CHECK (key GLOB 'pr:*' OR key GLOB 'issue:*'),
+  began_ms          INTEGER NOT NULL,
+  passed_ms         INTEGER NOT NULL CHECK (passed_ms >= began_ms),
+  standing_json     TEXT CHECK (standing_json IS NULL OR json_valid(standing_json)),
+  gone_ms           INTEGER
+) STRICT, WITHOUT ROWID;
+CREATE TABLE change_events (
+  seq        INTEGER PRIMARY KEY AUTOINCREMENT,
+  key        TEXT NOT NULL REFERENCES changes ON DELETE CASCADE,
+  pr         TEXT NOT NULL CHECK (pr GLOB 'pr:*'),
+  kind       TEXT NOT NULL CHECK (kind IN ('opened', 'ready', 'approved',
+               'changes_requested', 'checks_failed', 'checks_passed', 'queued',
+               'left_queue', 'merged', 'closed', 'main_passed', 'main_failed',
+               'reverted', 'released')),
+  subject    TEXT NOT NULL CHECK (subject <> ''),
+  host_ms    INTEGER,
+  seen_ms    INTEGER NOT NULL,
+  silent     INTEGER NOT NULL CHECK (silent IN (0, 1)),
+  UNIQUE (key, pr, kind, subject)
+) STRICT;
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

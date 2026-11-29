@@ -1,0 +1,282 @@
+//! The event log of what is followed (NEX-438, ADR 0036,
+//! `docs/specs/follow.md`, section 3). A pass after each sync reads the
+//! facts of each followed change from the cache and stores the ones no
+//! pass found before: those are its events. Facts come from stored reads
+//! only: a failed, partial or held fetch changes no fact, so it makes no
+//! event. A fact that is not known makes none either.
+
+use crate::cache::{PrDetailView, PrSummary};
+use crate::landed::{PrLanding, RevertLink};
+use crate::life::ItemKind;
+use crate::standing::{MainCi, Off, Standing, Track};
+use ngt_proto::{CiState, PrState, ReviewDecision};
+
+/// What happened to a change. The codes are the schema's (`change_events`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Kind {
+    Opened,
+    Ready,
+    Approved,
+    ChangesRequested,
+    ChecksFailed,
+    ChecksPassed,
+    Queued,
+    LeftQueue,
+    Merged,
+    Closed,
+    MainPassed,
+    MainFailed,
+    Reverted,
+    Released,
+}
+
+impl Kind {
+    pub const ALL: [Self; 14] = [
+        Self::Opened,
+        Self::Ready,
+        Self::Approved,
+        Self::ChangesRequested,
+        Self::ChecksFailed,
+        Self::ChecksPassed,
+        Self::Queued,
+        Self::LeftQueue,
+        Self::Merged,
+        Self::Closed,
+        Self::MainPassed,
+        Self::MainFailed,
+        Self::Reverted,
+        Self::Released,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Opened => "opened",
+            Self::Ready => "ready",
+            Self::Approved => "approved",
+            Self::ChangesRequested => "changes_requested",
+            Self::ChecksFailed => "checks_failed",
+            Self::ChecksPassed => "checks_passed",
+            Self::Queued => "queued",
+            Self::LeftQueue => "left_queue",
+            Self::Merged => "merged",
+            Self::Closed => "closed",
+            Self::MainPassed => "main_passed",
+            Self::MainFailed => "main_failed",
+            Self::Reverted => "reverted",
+            Self::Released => "released",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|k| k.as_str() == text)
+    }
+}
+
+/// One fact of a change: its kind and what it is about (the head oid, the
+/// revert or tip oid, the tag, the host's event time, or the kind itself
+/// for what happens once: a merge, a close), with the host's time when it
+/// gave one. IDs, oids and tag names: never a title.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Fact {
+    pub kind: Kind,
+    pub subject: String,
+    pub host_ms: Option<i64>,
+}
+
+impl Fact {
+    fn new(kind: Kind, subject: impl Into<String>, host_ms: Option<i64>) -> Option<Self> {
+        let subject = subject.into();
+        (!subject.is_empty()).then_some(Self {
+            kind,
+            subject,
+            host_ms,
+        })
+    }
+}
+
+/// GitHub's review decision for a PR: the whole PR's, not a head's. The
+/// log stores an event when it changes (`cache::write::follow_pass`), so
+/// a push to an approved PR is no new approval.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Decision {
+    Approved,
+    ChangesRequested,
+    /// GitHub gives none (no review is required, or none is given yet).
+    Neither,
+}
+
+impl Decision {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Approved => "approved",
+            Self::ChangesRequested => "changes_requested",
+            Self::Neither => "neither",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        [Self::Approved, Self::ChangesRequested, Self::Neither]
+            .into_iter()
+            .find(|d| d.as_str() == text)
+    }
+
+    /// The event when the decision becomes this one.
+    pub fn kind(self) -> Option<Kind> {
+        match self {
+            Self::Approved => Some(Kind::Approved),
+            Self::ChangesRequested => Some(Kind::ChangesRequested),
+            Self::Neither => None,
+        }
+    }
+}
+
+/// An open PR's review decision as stored. `None`: not known, or not
+/// open (a decision after the end is no news).
+pub fn decision(summary: &PrSummary) -> Option<Decision> {
+    if summary.state != PrState::Open {
+        return None;
+    }
+    match summary.details.as_ref()?.review_now() {
+        crate::review::ReviewNow::Decision(ReviewDecision::Approved) => Some(Decision::Approved),
+        crate::review::ReviewNow::Decision(ReviewDecision::ChangesRequested) => {
+            Some(Decision::ChangesRequested)
+        }
+        crate::review::ReviewNow::Decision(ReviewDecision::ReviewRequired)
+        | crate::review::ReviewNow::NoDecision(_) => Some(Decision::Neither),
+        crate::review::ReviewNow::Unknown => None,
+    }
+}
+
+/// The facts of a stored PR, by the rules its standing reads (`standing::of`
+/// gives `standing` from the same facts): CI on main, a revert and a
+/// release are the standing's own, so one rule says them. In kind order.
+/// The review decision is not one: see [`decision`].
+pub fn facts(
+    summary: &PrSummary,
+    detail: Option<&PrDetailView>,
+    landing: Option<&PrLanding>,
+    standing: &Standing,
+    now_ms: i64,
+) -> Vec<Fact> {
+    let mut out: Vec<Fact> = Vec::new();
+    let mut add = |f: Option<Fact>| out.extend(f);
+    add(Fact::new(
+        Kind::Opened,
+        summary.created_at_ms.to_string(),
+        Some(summary.created_at_ms),
+    ));
+    let row = summary.details.as_ref();
+    let head = row.and_then(|r| r.head_sha.clone()).unwrap_or_default();
+    let life = detail.and_then(|d| d.life.as_ref());
+    if let Some(items) = life.and_then(|l| l.journey.as_ref()).map(|j| &j.items) {
+        for item in items {
+            let kind = match item.kind {
+                ItemKind::Ready => Kind::Ready,
+                ItemKind::Queued => Kind::Queued,
+                ItemKind::Unqueued { .. } => Kind::LeftQueue,
+                ItemKind::Draft | ItemKind::Dismissed { .. } => continue,
+            };
+            add(Fact::new(kind, item.at_ms.to_string(), Some(item.at_ms)));
+        }
+    }
+    if summary.state == PrState::Open
+        && !summary.is_draft
+        && let Some(r) = row
+    {
+        match r.ci(now_ms) {
+            crate::ci::CiNow::Known(Some(CiState::Failure | CiState::Error)) => {
+                add(Fact::new(Kind::ChecksFailed, head.clone(), None));
+            }
+            crate::ci::CiNow::Known(Some(CiState::Success)) => {
+                add(Fact::new(Kind::ChecksPassed, head.clone(), None));
+            }
+            _ => {}
+        }
+    }
+    // A PR merges once: one subject. Only with the host's time: a state
+    // read (#661) knows the end and not when, and a later detail read
+    // would date it; the log waits for that read, and a merge from before
+    // the log began is then no news.
+    let tip = landing.and_then(|l| l.commits.first());
+    match summary.state {
+        PrState::Merged => {
+            let at = (life.and_then(|l| l.merged_at_ms)).or_else(|| tip.map(|t| t.landed_at_ms));
+            if let Some(at) = at {
+                add(Fact::new(Kind::Merged, Kind::Merged.as_str(), Some(at)));
+            }
+        }
+        PrState::Closed => {
+            if let Some(at) = life.and_then(|l| l.closed_at_ms) {
+                add(Fact::new(Kind::Closed, Kind::Closed.as_str(), Some(at)));
+            }
+        }
+        PrState::Open => {}
+    }
+    // What the standing says of main, a revert and a release.
+    if let Some(tip) = tip {
+        match standing.ci {
+            MainCi::Passed => add(Fact::new(Kind::MainPassed, tip.oid.clone(), None)),
+            MainCi::Failed => add(Fact::new(Kind::MainFailed, tip.oid.clone(), None)),
+            MainCi::NoChecks | MainCi::NotKnown => {}
+        }
+        if let Track::Off(Off::Reverted(_)) = &standing.track
+            && let RevertLink::Commit { oid, .. } = &tip.reverted_by
+        {
+            add(Fact::new(Kind::Reverted, oid.clone(), None));
+        }
+        if let Some(tag) = &standing.release {
+            let at = tip.released_after_ms.map(|after| tip.landed_at_ms + after);
+            add(Fact::new(Kind::Released, tag.clone(), at));
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// A standing as the log keeps it: its stage, track and why, and the
+/// review decision the log last knew (`None`: not known yet).
+pub fn standing_json(s: &Standing, decision: Option<Decision>) -> String {
+    let (track, why) = match &s.track {
+        Track::On => ("on", None),
+        Track::Off(why) => ("off", Some(why.as_str())),
+        Track::Unknown(why) => ("unknown", Some(why.as_str())),
+    };
+    serde_json::json!({
+        "stage": s.stage.as_str(),
+        "track": track,
+        "why": why,
+        "ci": s.ci.as_str(),
+        "release": s.release,
+        "review": decision.map(Decision::as_str),
+    })
+    .to_string()
+}
+
+/// What one pass did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Pass {
+    /// Events stored that are news: not silent.
+    pub events: u64,
+    /// Facts stored silent: a first pass of a change (its baseline), or a
+    /// host time before its log began.
+    pub silent: u64,
+}
+
+/// The decision a stored [`standing_json`] holds. `None`: none known, or
+/// no JSON.
+pub fn stored_decision(json: Option<&str>) -> Option<Decision> {
+    let v: serde_json::Value = serde_json::from_str(json?).ok()?;
+    Decision::parse(v.get("review")?.as_str()?)
+}
+
+/// What one read found of a followed change for the log: its facts and
+/// review decision, of the PR they are about (the change itself, or an
+/// issue's fix), with its standing.
+#[derive(Debug, Clone)]
+pub struct Found {
+    pub pr: ngt_proto::PrId,
+    pub facts: Vec<Fact>,
+    pub decision: Option<Decision>,
+    pub standing: Standing,
+}

@@ -1961,6 +1961,20 @@ impl Cache {
         Ok(inputs)
     }
 
+    /// The log's pass (NEX-438, ADR 0036): each new fact of what is
+    /// followed stored as an event, on the write path, after the writes
+    /// before it. See [`write::follow_pass`].
+    pub async fn follow_pass(
+        &self,
+        choices: crate::follows::Choices,
+        now_ms: i64,
+    ) -> Result<crate::follow_log::Pass> {
+        let host = self.account.host.clone();
+        let login = self.login.clone();
+        self.call(move |conn| write::follow_pass(conn, &host, &login, &choices, now_ms))
+            .await
+    }
+
     /// What is followed, with where each stands as of `now_ms` (NEX-438).
     /// See [`read::followed`].
     pub async fn followed(

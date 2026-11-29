@@ -3651,6 +3651,31 @@ No CLI or MCP command starts this optional work.
     - On a copy of a real cache (2,276 landed rows in one repo), 200
       landings took about 110 ms before and under 10 ms after
       (sqlite3 3.51, wall clock with the process start).
+100. The change log of what is followed (schema step 100, NEX-438, ADR
+    0036; `docs/specs/follow.md`, section 3).
+    `changes`: one row per followed change, by its key (`pr:` or `issue:` with the host's IDs),
+    with `began_ms` (when its log began), `passed_ms` (when a pass last
+    wrote it: on a change, else at most daily), `gone_ms` (when a pass did
+    not find it; NULL: the last one did) and its last standing and review
+    decision (`standing_json`: stage, track, why, CI on main, release,
+    review). `change_events`: one row per fact a pass found, or change of
+    the review decision, `(key, pr, kind, subject)` unique, with `seq`
+    (AUTOINCREMENT: never reused while the cache lives; a rebuild starts
+    it again), `pr` (the PR it is about: the change, or an issue's fix),
+    the host's time when it gave one (`host_ms`), when ngt saw it
+    (`seen_ms`) and `silent`.
+    - One writer: the log's pass (`write::follow_pass`), one IMMEDIATE
+      transaction after a sync, from stored reads only. The same facts
+      twice, or two processes, store one event (`ON CONFLICT DO
+      NOTHING`).
+    - `silent`: a change's first pass is its baseline, and so is the first
+      pass that finds it after one that did not (`gone_ms`: it begins
+      again); a fact the host dates before `began_ms` is no news.
+    - Derived state: not kept over a rebuild (not in `KEPT`); the first
+      pass after one is a silent baseline. The daily prune drops a change
+      90 days after its last pass, with its events (ON DELETE CASCADE);
+      the events of a change still followed stay, or a pruned fact would
+      come back as news.
 
 ## Tests the implementation must have
 
@@ -3684,6 +3709,10 @@ No CLI or MCP command starts this optional work.
   them; a run first seen at attempt 2, or with no attempt from the host,
   does not know attempt 1; a cancelled attempt 1 says so; a resync keeps
   the first-seen values; step 98's upgrade keeps them (rule 98).
+- The change log stores each fact once, two passes at once included; a
+  push to an approved PR is no new approval; a merge is one event, once
+  its time is known; a change back after a pass that did not find it
+  begins with a silent baseline (rule 100).
 - Two account directories never see each other's rows.
 - DB, WAL and SHM files are 0600 on Unix.
 - Every exported ID round-trips through the parser.

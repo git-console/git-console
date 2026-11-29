@@ -36,19 +36,29 @@ fn newer_than_any_step() -> i64 {
     i64::try_from(schema::STEPS.len()).unwrap() + 1
 }
 
-/// Undoes step 98 (NEX-440): no first attempt of a run. Run it first in a
-/// test that sets `user_version` to 97. The other `UNDO_` texts undo it
-/// too.
+/// Undoes step 100 (NEX-438): no change log. Run it first in a test that
+/// sets `user_version` to the step before it. The other `UNDO_` texts
+/// undo it too.
+const UNDO_99: &str = "
+DROP TABLE change_events; DROP TABLE changes;
+";
+
+/// Undoes steps 100 and 98 (NEX-438, NEX-440): no change log, no first
+/// attempt of a run (step 99's index stays: the step runs again, `IF NOT
+/// EXISTS`). Run it first in a test that sets `user_version` to 97. The
+/// other `UNDO_` texts undo them too.
 const UNDO_97: &str = "
+DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
 ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
 ";
 
-/// Undoes steps 98 and 97 (NEX-440, #831): no first attempt of a run, no
-/// lists of the commits a squash of several reverts reverts. Run it first
-/// in a test that sets `user_version` to 96. The other `UNDO_` texts undo
-/// them too.
+/// Undoes step 100 and steps 98 and 97 (NEX-438, NEX-440, #831): no
+/// change log, no first attempt of a run, no lists of the commits a squash
+/// of several reverts reverts. Run it first in a test that sets
+/// `user_version` to 96. The other `UNDO_` texts undo them too.
 const UNDO_96: &str = "
+DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
 ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
 DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
@@ -60,6 +70,7 @@ DROP TABLE landed_revert_targets; DROP TABLE chain_revert_targets;
 /// status. Run it first in a test that sets `user_version` to 94. The
 /// other `UNDO_` texts undo them too.
 const UNDO_95: &str = "
+DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
 ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
 DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
@@ -72,6 +83,7 @@ ALTER TABLE issues DROP COLUMN status_json;
 /// first in a test that sets `user_version` to 93. The other `UNDO_` texts
 /// undo it too.
 const UNDO_94: &str = "
+DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
 ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
 DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
@@ -85,6 +97,7 @@ ALTER TABLE issue_fixes DROP COLUMN head_oid;
 /// a test that sets `user_version` to 92. The other `UNDO_` texts undo
 /// them too.
 const UNDO_93: &str = "
+DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
 ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
 DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
@@ -100,6 +113,7 @@ ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 /// other `UNDO_` texts undo step 93 too, as for `UNDO_85`; step 92 needs
 /// no undo: it runs again (`IF NOT EXISTS`).
 const UNDO_91: &str = "
+DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
 ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
 DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
@@ -116,6 +130,7 @@ ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP C
 /// that sets `user_version` to 89. The other `UNDO_` texts undo it too, as
 /// for `UNDO_85`.
 const UNDO_90: &str = "
+DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
 ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
 DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
@@ -134,6 +149,7 @@ ALTER TABLE main_chain DROP COLUMN reverts_oid; ALTER TABLE main_chain DROP COLU
 /// first in a test that sets `user_version` to 88. The other `UNDO_` texts
 /// undo it too, as for `UNDO_85`.
 const UNDO_89: &str = "
+DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
 ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
 DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
@@ -153,6 +169,7 @@ ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
 /// first in a test that sets `user_version` to 87. The other `UNDO_` texts
 /// undo it too, as for `UNDO_85`.
 const UNDO_88: &str = "
+DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
 ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
 DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
@@ -176,6 +193,7 @@ ALTER TABLE pull_requests DROP COLUMN state_read_ms;
 /// Run it first in a test that sets `user_version` to 86. The other
 /// `UNDO_` texts undo it too, as for `UNDO_85`.
 const UNDO_87: &str = "
+DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
 ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
 DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
@@ -200,6 +218,7 @@ DROP TABLE issue_state_reads; ALTER TABLE issue_triage_facts DROP COLUMN updated
 /// check. Run it first in a test that sets `user_version` to 85. The other
 /// `UNDO_` texts undo it too, as for `UNDO_85`.
 const UNDO_86: &str = "
+DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
 ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
 DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
@@ -229,6 +248,7 @@ ALTER TABLE pr_checks DROP COLUMN is_required;
 /// Step 92's index holds `app_id`: each text that drops the column drops
 /// the index first, and the step makes it again.
 const UNDO_85: &str = "
+DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
 ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
 DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
@@ -255,6 +275,7 @@ ALTER TABLE pr_checks DROP COLUMN app_id; DROP INDEX IF EXISTS check_history_ok;
 /// digest of a PR's words. Run it first in a test that sets
 /// `user_version` to 82. The other `UNDO_` texts undo it too.
 const UNDO_83: &str = "
+DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
 ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
 DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
@@ -283,6 +304,7 @@ ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 /// a PR at a base change. Run it first in a test that sets
 /// `user_version` to 81. The other `UNDO_` texts undo it too.
 const UNDO_82: &str = "
+DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
 ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
 DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
@@ -313,6 +335,7 @@ DROP TABLE pr_base_change_left; DROP TABLE pr_base_change_reads;
 /// of landed PRs. Run it first in a test that sets `user_version` to 80.
 /// The other `UNDO_` texts undo it too.
 const UNDO_81: &str = "
+DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
 ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
 DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
@@ -344,6 +367,7 @@ DROP TABLE landed_pr_closes; DROP TABLE landed_pr_closes_failed;
 /// and no update time with an issue's detail. Run it first in a test
 /// that sets `user_version` to 79. The other `UNDO_` texts undo it too.
 const UNDO_80: &str = "
+DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
 ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
 DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
@@ -375,6 +399,7 @@ ALTER TABLE issues DROP COLUMN fields_json; ALTER TABLE issue_details DROP COLUM
 /// fix titles. Run it first in a test that sets `user_version` to 78.
 /// The other `UNDO_` texts undo it too.
 const UNDO_79: &str = "
+DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
 ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
 DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
@@ -408,6 +433,7 @@ DROP TABLE issue_related; ALTER TABLE issue_fixes DROP COLUMN title;
 /// sets `user_version` to 77. The other `UNDO_` texts drop these tables
 /// too.
 const UNDO_78: &str = "
+DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
 ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
 DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
@@ -442,6 +468,7 @@ DROP TABLE issue_triage_asked; DROP TABLE issue_triage_facts; DROP TABLE triage_
 /// first in a test that sets `user_version` below 77 and does not run
 /// `UNDO_76`, `UNDO_70` or `UNDO_58` (they hold it).
 const UNDO_77: &str = "
+DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
 ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
 DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
@@ -480,6 +507,7 @@ ALTER TABLE pr_checks DROP COLUMN attempt;
 /// and does not run `UNDO_70` or `UNDO_58` (they hold it), before
 /// `UNDO_75`.
 const UNDO_76: &str = "
+DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
 ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
 DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
@@ -544,6 +572,7 @@ DROP TABLE issue_bodies; DROP TABLE issue_fixes; DROP TABLE issues;
 /// NEX-384), no base commit with a detail (step 70, NEX-382). Run it
 /// first in a test that sets `user_version` below 70.
 const UNDO_70: &str = "
+DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
 ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
 DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
@@ -616,6 +645,7 @@ DELETE FROM meta WHERE key = 'landed_seq';
 /// the body in the PR row (here last), and the search indexes read it
 /// there.
 const UNDO_58: &str = "
+DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
 ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
 DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
@@ -2109,7 +2139,8 @@ async fn an_open_says_when_it_rebuilt_the_cache() {
 
     // A newer ngt's cache: this one cannot write its newer rules.
     let conn = Connection::open(&path).unwrap();
-    conn.pragma_update(None, "user_version", 999).unwrap();
+    conn.pragma_update(None, "user_version", newer_than_any_step())
+        .unwrap();
     drop(conn);
     let c = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
     assert_eq!(c.rebuilt(), Some(Rebuilt::Version));
@@ -2211,7 +2242,8 @@ async fn a_rebuild_keeps_the_viewers_triage_decisions() {
         [],
     )
     .unwrap();
-    conn.pragma_update(None, "user_version", 999).unwrap();
+    conn.pragma_update(None, "user_version", newer_than_any_step())
+        .unwrap();
     drop(conn);
     let c = Cache::open(&dir.0, &owner(1, "read:org,repo")).unwrap();
     assert_eq!(c.rebuilt(), Some(Rebuilt::Version));
@@ -2325,10 +2357,13 @@ async fn open_existing_never_creates_or_rebuilds() {
     let other = Cache::open_existing(&dir.0, &owner(1, "read:org,repo"));
     assert!(other.is_err(), "other scopes are refused");
 
-    // A newer ngt's cache.
+    // A newer ngt's cache: one step past this build's newest.
     let conn = Connection::open(&path).unwrap();
-    conn.execute_batch("CREATE TABLE newer (x); PRAGMA user_version = 9999;")
-        .unwrap();
+    let version = newer_than_any_step();
+    conn.execute_batch(&format!(
+        "CREATE TABLE newer (x); PRAGMA user_version = {version};"
+    ))
+    .unwrap();
     let state = |conn: &Connection| -> (i64, String, i64, i64) {
         (
             conn.query_row("PRAGMA user_version", [], |r| r.get(0))
@@ -2355,7 +2390,7 @@ async fn open_existing_never_creates_or_rebuilds() {
     assert!(hint.contains("--sync"), "{hint}");
     let conn = Connection::open(&path).unwrap();
     assert_eq!(state(&conn), before, "the newer cache is unchanged");
-    assert_eq!(before.0, 9999);
+    assert_eq!(before.0, version);
 }
 
 #[cfg(unix)]
@@ -14948,6 +14983,29 @@ async fn following_reads_500_of_mine() {
     t.sort();
     eprintln!(
         "  followed repos, 500     median {:>8.2?}  p95 {:>8.2?}",
+        t[20], t[37]
+    );
+    // The log's pass (ADR 0036, on the write path): the first is the
+    // baseline of 500 changes; each one after finds the same facts.
+    let start = Instant::now();
+    let first = cache.follow_pass(Default::default(), now).await.unwrap();
+    eprintln!(
+        "  the log's first pass    {:>8.2?}  ({first:?})",
+        start.elapsed()
+    );
+    let mut t = Vec::new();
+    for i in 0..40 {
+        let start = Instant::now();
+        let pass = cache
+            .follow_pass(Default::default(), now + 1 + i)
+            .await
+            .unwrap();
+        assert_eq!(pass.events, 0);
+        t.push(start.elapsed());
+    }
+    t.sort();
+    eprintln!(
+        "  the log's pass, 500     median {:>8.2?}  p95 {:>8.2?}",
         t[20], t[37]
     );
 }
@@ -33143,6 +33201,531 @@ mod path_reviewers {
         assert_eq!(found, 40);
         assert!(times[10].as_millis() < 100, "{times:?}");
     }
+}
+
+/// The log's events as stored: `(kind, subject, silent)`, by `seq`.
+fn change_events(cache: &Cache) -> Vec<(String, String, bool)> {
+    let conn = Connection::open(cache.path()).unwrap();
+    let mut stmt = conn
+        .prepare("SELECT kind, subject, silent FROM change_events ORDER BY seq")
+        .unwrap();
+    stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap()
+}
+
+/// Each event's change and the PR it is about, in `seq` order.
+fn change_event_prs(cache: &Cache) -> Vec<(String, String)> {
+    let conn = Connection::open(cache.path()).unwrap();
+    let mut stmt = conn
+        .prepare("SELECT key, pr FROM change_events ORDER BY seq")
+        .unwrap();
+    stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap()
+}
+
+/// NEX-438, ADR 0036: the log's pass. A change's first pass is a silent
+/// baseline; the same facts again store nothing; a new fact (changes
+/// requested) is one event, not silent, about the PR itself.
+#[tokio::test]
+async fn the_logs_pass_stores_each_fact_once() {
+    const DAY: i64 = 24 * 60 * 60 * 1000;
+    let now = 100 * DAY;
+    let dir = Dir::new("log-pass");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let mine = |review| {
+        let mut p = with_ci(pr(1, 1, "mine", now - DAY), Some(CiState::Failure), review);
+        p.author_login = Some("user1".into());
+        p
+    };
+    let review = Some(ReviewDecision::ReviewRequired);
+    cache
+        .record_section_fetch(fetch("s", now - DAY, true, vec![mine(review)]))
+        .await
+        .unwrap();
+    let first = cache.follow_pass(Default::default(), now).await.unwrap();
+    // Opened, and its CI failing (no host time): known before, no news.
+    assert_eq!((first.events, first.silent), (0, 2), "the baseline");
+    let again = cache
+        .follow_pass(Default::default(), now + 1)
+        .await
+        .unwrap();
+    assert_eq!(
+        (again.events, again.silent),
+        (0, 0),
+        "the same facts store nothing"
+    );
+    let changes = Some(ReviewDecision::ChangesRequested);
+    cache
+        .record_section_fetch(fetch("s", now - 1, true, vec![mine(changes)]))
+        .await
+        .unwrap();
+    let asked = cache
+        .follow_pass(Default::default(), now + 2)
+        .await
+        .unwrap();
+    assert_eq!((asked.events, asked.silent), (1, 0));
+    // The decision is the whole PR's: the pass that saw it change names it.
+    let events = vec![
+        ("opened".to_owned(), (1_000).to_string(), true),
+        ("checks_failed".to_owned(), "a".repeat(40), true),
+        ("changes_requested".to_owned(), (now + 2).to_string(), false),
+    ];
+    assert_eq!(change_events(&cache), events);
+    let key = "pr:gh:1:1".to_owned();
+    assert_eq!(change_event_prs(&cache), vec![(key.clone(), key); 3]);
+    // Still followed 91 days on: the daily prune keeps its events (a
+    // pruned fact would come back as news), and the next pass stores none.
+    let later = now + 91 * DAY;
+    cache.follow_pass(Default::default(), later).await.unwrap();
+    cache.prune(later, vec!["s".into()]).await.unwrap();
+    let kept = cache
+        .follow_pass(Default::default(), later + 1)
+        .await
+        .unwrap();
+    assert_eq!((kept.events, change_events(&cache)), (0, events));
+}
+
+/// Review of #866, H1: GitHub's review decision is the whole PR's, not a
+/// head's. A push to an approved PR is no new approval; a dismissal is no
+/// event; an approval after it is one.
+#[tokio::test]
+async fn a_push_to_an_approved_pr_is_no_new_approval() {
+    const DAY: i64 = 24 * 60 * 60 * 1000;
+    let now = 100 * DAY;
+    let dir = Dir::new("log-approved");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let mine = |head: char, review| {
+        let mut p = with_ci(pr(1, 1, "mine", now - DAY), None, Some(review));
+        p.author_login = Some("user1".into());
+        p.details.as_mut().unwrap().head_sha = Some(head.to_string().repeat(40));
+        p
+    };
+    let at = |cache: &Cache, at: i64, p: PrRecord| {
+        let cache = cache.clone();
+        async move {
+            let f = fetch("s", at, true, vec![p]);
+            cache.record_section_fetch(f).await.unwrap();
+            cache.follow_pass(Default::default(), at + 1).await.unwrap()
+        }
+    };
+    let first = at(&cache, now, mine('a', ReviewDecision::Approved)).await;
+    assert_eq!((first.events, first.silent), (0, 2), "opened, approved");
+    let pushed = at(&cache, now + 10, mine('b', ReviewDecision::Approved)).await;
+    assert_eq!(pushed.events, 0, "a new head, still approved");
+    let dismissed = at(&cache, now + 20, mine('b', ReviewDecision::ReviewRequired)).await;
+    assert_eq!(dismissed.events, 0, "no event for none");
+    let again = at(&cache, now + 30, mine('b', ReviewDecision::Approved)).await;
+    assert_eq!(again.events, 1, "approved again");
+    let approvals: Vec<_> = (change_events(&cache).into_iter())
+        .filter(|(k, ..)| k == "approved")
+        .map(|(_, subject, silent)| (subject, silent))
+        .collect();
+    assert_eq!(
+        approvals,
+        [
+            ((now + 1).to_string(), true),
+            ((now + 31).to_string(), false)
+        ]
+    );
+}
+
+/// Review of #866, H2: a merge is one event, once its time is known. A
+/// state read (#661) knows the merge and not when: no event. The detail
+/// read that dates it after the log began: one event, not silent. And
+/// none more after it.
+#[tokio::test]
+async fn a_merge_is_one_event_once_its_time_is_known() {
+    const DAY: i64 = 24 * 60 * 60 * 1000;
+    let now = 100 * DAY;
+    let dir = Dir::new("log-merge");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let mut open = pr(1, 1, "mine", now - DAY);
+    open.author_login = Some("user1".into());
+    let node = open.node_id.clone();
+    cache
+        .record_section_fetch(fetch("s", now - DAY, true, vec![open.clone()]))
+        .await
+        .unwrap();
+    cache.follow_pass(Default::default(), now).await.unwrap();
+    let read = now + 10;
+    let states = vec![(node.clone(), PrState::Merged)];
+    let left = cache
+        .drop_members("s".into(), vec![node], read, states, Vec::new(), read)
+        .await
+        .unwrap();
+    assert_eq!(left, 1);
+    let state_read = cache
+        .follow_pass(Default::default(), now + 20)
+        .await
+        .unwrap();
+    assert_eq!(
+        (state_read.events, state_read.silent),
+        (0, 0),
+        "merged, not when"
+    );
+    let mut d = detail(vec![], vec![]);
+    d.pr = PrRecord {
+        state: PrState::Merged,
+        ..open
+    };
+    d.life = Some(crate::life::Life {
+        merged_at_ms: Some(now + 5),
+        closed_at_ms: Some(now + 5),
+        reviews: vec![],
+        reviews_total: 0,
+        journey: None,
+    });
+    cache.record_pr_detail(now + 30, d).await.unwrap();
+    let dated = cache
+        .follow_pass(Default::default(), now + 40)
+        .await
+        .unwrap();
+    assert_eq!((dated.events, dated.silent), (1, 0));
+    let after = cache
+        .follow_pass(Default::default(), now + 50)
+        .await
+        .unwrap();
+    assert_eq!(after.events, 0);
+    let merges: Vec<_> = (change_events(&cache).into_iter())
+        .filter(|(k, ..)| k == "merged")
+        .collect();
+    assert_eq!(merges, [("merged".to_owned(), "merged".to_owned(), false)]);
+}
+
+/// Review of #866, M1: a change that a pass did not find (muted, then
+/// unmuted after its facts moved) begins again with a silent baseline:
+/// what moved while the log did not look is no news.
+#[tokio::test]
+async fn a_change_back_after_a_pass_without_it_is_a_baseline() {
+    use crate::follows::{Choice, Choices, How};
+    const DAY: i64 = 24 * 60 * 60 * 1000;
+    let now = 100 * DAY;
+    let dir = Dir::new("log-back");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let mine = |ci| {
+        let mut p = with_ci(pr(1, 1, "mine", now - DAY), Some(ci), None);
+        p.author_login = Some("user1".into());
+        p
+    };
+    let section = |at, ci| fetch("s", at, true, vec![mine(ci)]);
+    cache
+        .record_section_fetch(section(now - DAY, CiState::Pending))
+        .await
+        .unwrap();
+    cache.follow_pass(Default::default(), now).await.unwrap();
+    let mut muted = Choices::new();
+    let key = PrId {
+        host: Host::github_com(),
+        repo_db_id: 1,
+        number: 1,
+    };
+    let mute = Choice {
+        how: How::Mute,
+        at_ms: now,
+    };
+    muted.insert(key.to_string(), mute);
+    cache.follow_pass(muted, now + 10).await.unwrap();
+    cache
+        .record_section_fetch(section(now + 20, CiState::Failure))
+        .await
+        .unwrap();
+    let back = cache
+        .follow_pass(Default::default(), now + 30)
+        .await
+        .unwrap();
+    assert_eq!((back.events, back.silent), (0, 1), "a baseline");
+    let failed: Vec<_> = (change_events(&cache).into_iter())
+        .filter(|(k, ..)| k == "checks_failed")
+        .collect();
+    assert_eq!(failed, [("checks_failed".to_owned(), "a".repeat(40), true)]);
+    // Found by the pass before: news again.
+    let mut pushed = mine(CiState::Failure);
+    pushed.details.as_mut().unwrap().head_sha = Some("b".repeat(40));
+    cache
+        .record_section_fetch(fetch("s", now + 50, true, vec![pushed]))
+        .await
+        .unwrap();
+    let news = cache
+        .follow_pass(Default::default(), now + 60)
+        .await
+        .unwrap();
+    assert_eq!(news.events, 1, "a failure on the new head");
+}
+
+/// Review of #866, M3: an issue's events are its fix's, and each names
+/// the fix PR it is about.
+#[tokio::test]
+async fn an_issues_events_name_its_fix() {
+    use crate::follows::{Choice, Choices, How};
+    const DAY: i64 = 24 * 60 * 60 * 1000;
+    let now = 100 * DAY;
+    let dir = Dir::new("log-issue");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    // `issues::issue(1, 70, _)` is fixed by #71 of the same repo.
+    let mut fix = with_ci(
+        pr(1, 71, "the fix", now - DAY),
+        Some(CiState::Failure),
+        None,
+    );
+    fix.author_login = Some("octocat".into());
+    cache
+        .record_section_fetch(fetch("s", now - DAY, true, vec![fix]))
+        .await
+        .unwrap();
+    let tab = issues::tab("t", 100, true, vec![issues::issue(1, 70, 100)]);
+    cache.record_issue_tab(tab).await.unwrap();
+    let issue = ngt_proto::IssueId {
+        host: Host::github_com(),
+        repo_db_id: 1,
+        number: 70,
+    };
+    let fix = PrId {
+        host: Host::github_com(),
+        repo_db_id: 1,
+        number: 71,
+    };
+    let mut choices = Choices::new();
+    let follow = Choice {
+        how: How::Follow,
+        at_ms: 1,
+    };
+    choices.insert(issue.to_string(), follow);
+    let pass = cache.follow_pass(choices, now).await.unwrap();
+    assert!(pass.silent > 0, "{pass:?}");
+    let prs = change_event_prs(&cache);
+    assert_eq!(
+        prs,
+        vec![(issue.to_string(), fix.to_string()); prs.len()],
+        "{prs:?}"
+    );
+}
+
+/// Review of #866, LOW-1: a decision first known after the baseline is no
+/// news. The baseline saw the PR closed (no decision); it reopens, already
+/// approved: silent. Dismissed, then approved again: news.
+#[tokio::test]
+async fn a_decision_first_known_after_the_baseline_is_silent() {
+    const DAY: i64 = 24 * 60 * 60 * 1000;
+    let now = 100 * DAY;
+    let dir = Dir::new("log-first-decision");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let mine = |state, review| {
+        let mut p = with_ci(pr(1, 1, "mine", now - DAY), None, Some(review));
+        p.author_login = Some("user1".into());
+        p.state = state;
+        p
+    };
+    let at = |at: i64, p: PrRecord| {
+        let cache = cache.clone();
+        async move {
+            let f = fetch("s", at, true, vec![p]);
+            cache.record_section_fetch(f).await.unwrap();
+            cache.follow_pass(Default::default(), at + 1).await.unwrap()
+        }
+    };
+    at(now, mine(PrState::Closed, ReviewDecision::Approved)).await;
+    let reopened = at(now + 10, mine(PrState::Open, ReviewDecision::Approved)).await;
+    assert_eq!(
+        (reopened.events, reopened.silent),
+        (0, 1),
+        "approved before ngt knew a decision"
+    );
+    at(
+        now + 20,
+        mine(PrState::Open, ReviewDecision::ReviewRequired),
+    )
+    .await;
+    let again = at(now + 30, mine(PrState::Open, ReviewDecision::Approved)).await;
+    assert_eq!(again.events, 1, "approved again");
+}
+
+/// Review of #866, LOW-2: an issue whose fix moves from #71 to #72. What
+/// #72 knows with no host time (its CI failing) is no news while the log
+/// has no event about #72; a failure on #72's next head is.
+#[tokio::test]
+async fn a_fix_that_moved_brings_no_old_news() {
+    use crate::follows::{Choice, Choices, How};
+    const DAY: i64 = 24 * 60 * 60 * 1000;
+    let now = 100 * DAY;
+    let dir = Dir::new("log-fix-moved");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let fix = |n, head: char| {
+        let mut p = with_ci(pr(1, n, "a fix", now - DAY), Some(CiState::Failure), None);
+        p.author_login = Some("octocat".into());
+        p.details.as_mut().unwrap().head_sha = Some(head.to_string().repeat(40));
+        p
+    };
+    let prs = |at, b: char| fetch("s", at, true, vec![fix(71, 'a'), fix(72, b)]);
+    cache
+        .record_section_fetch(prs(now - DAY, 'b'))
+        .await
+        .unwrap();
+    // `issues::issue(1, 70, _)` is fixed by #71.
+    let mut issue = issues::issue(1, 70, 100);
+    let tab = issues::tab("t", 100, true, vec![issue.clone()]);
+    cache.record_issue_tab(tab).await.unwrap();
+    let mut choices = Choices::new();
+    let id = issues::id(1, 70);
+    let follow = Choice {
+        how: How::Follow,
+        at_ms: 1,
+    };
+    choices.insert(id.to_string(), follow);
+    cache.follow_pass(choices.clone(), now).await.unwrap();
+    // The fix is #72 now.
+    let moved_to = &mut issue.fixes.as_mut().unwrap().prs[0];
+    (moved_to.number, moved_to.node_id) = (72, "PR_72".into());
+    (issue.updated_at_ms, issue.host_updated_at) = (200, "2026-11-17T00:00:00Z".into());
+    let tab = issues::tab("t", 200, true, vec![issue]);
+    cache.record_issue_tab(tab).await.unwrap();
+    let moved = cache.follow_pass(choices.clone(), now + 10).await.unwrap();
+    assert_eq!(moved.events, 0, "#72's CI failed before: {moved:?}");
+    assert!(moved.silent > 0, "{moved:?}");
+    let prs_of: Vec<_> = (change_event_prs(&cache).into_iter())
+        .map(|(_, pr)| pr)
+        .collect();
+    assert!(prs_of.iter().any(|p| p.ends_with(":72")), "{prs_of:?}");
+    // #72's next head fails: news.
+    cache
+        .record_section_fetch(prs(now + 20, 'c'))
+        .await
+        .unwrap();
+    let pushed = cache.follow_pass(choices, now + 30).await.unwrap();
+    assert_eq!(pushed.events, 1, "{pushed:?}");
+}
+
+/// NEX-438, ADR 0036: two processes pass at once over the same new fact:
+/// one event.
+#[tokio::test]
+async fn two_passes_at_once_store_one_event() {
+    const DAY: i64 = 24 * 60 * 60 * 1000;
+    let now = 100 * DAY;
+    let dir = Dir::new("log-two");
+    let one = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let mine = |ci| {
+        let mut p = with_ci(pr(1, 1, "mine", now - DAY), ci, None);
+        p.author_login = Some("user1".into());
+        p
+    };
+    one.record_section_fetch(fetch(
+        "s",
+        now - DAY,
+        true,
+        vec![mine(Some(CiState::Pending))],
+    ))
+    .await
+    .unwrap();
+    one.follow_pass(Default::default(), now).await.unwrap();
+    one.record_section_fetch(fetch(
+        "s",
+        now - 1,
+        true,
+        // A failing rollup is known at once (a green one waits for the
+        // approval check, #658).
+        vec![mine(Some(CiState::Failure))],
+    ))
+    .await
+    .unwrap();
+    let two = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let (a, b) = tokio::join!(
+        one.follow_pass(Default::default(), now + 1),
+        two.follow_pass(Default::default(), now + 1)
+    );
+    let (a, b) = (a.unwrap(), b.unwrap());
+    assert_eq!(a.events + b.events, 1, "{a:?} {b:?}");
+    let passed: Vec<_> = (change_events(&one).into_iter())
+        .filter(|(k, ..)| k == "checks_failed")
+        .collect();
+    assert_eq!(passed.len(), 1);
+}
+
+/// NEX-438, ADR 0036: a fact the host dates before the change's log began
+/// is no news (a merge read late), and one after it is. The log keeps 90
+/// days.
+#[tokio::test]
+async fn a_fact_from_before_the_log_began_is_silent_and_an_old_change_goes() {
+    const DAY: i64 = 24 * 60 * 60 * 1000;
+    let now = 100 * DAY;
+    let dir = Dir::new("log-before");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let mut open = pr(1, 1, "mine", now - DAY);
+    open.author_login = Some("user1".into());
+    cache
+        .record_section_fetch(fetch("s", now - DAY, true, vec![open.clone()]))
+        .await
+        .unwrap();
+    cache.follow_pass(Default::default(), now).await.unwrap();
+    // Read later: it merged an hour before the log began.
+    let merged = |at: i64| {
+        let mut p = open.clone();
+        p.state = PrState::Merged;
+        let mut d = detail(vec![], vec![]);
+        d.pr = p;
+        d.merge_oid = Some(format!("{at:040}"));
+        d.life = Some(crate::life::Life {
+            merged_at_ms: Some(at),
+            closed_at_ms: Some(at),
+            reviews: vec![],
+            reviews_total: 0,
+            journey: None,
+        });
+        d
+    };
+    cache
+        .record_pr_detail(now + 10, merged(now - 3_600_000))
+        .await
+        .unwrap();
+    let late = cache
+        .follow_pass(Default::default(), now + 20)
+        .await
+        .unwrap();
+    assert_eq!(
+        (late.events, late.silent),
+        (0, 1),
+        "merged before the log began"
+    );
+    let events = change_events(&cache);
+    assert!(
+        events.iter().any(|(k, _, silent)| k == "merged" && *silent),
+        "{events:?}"
+    );
+    // No longer followed 30 days after its merge: the daily prune drops
+    // the change 90 days after its last pass, with its events.
+    cache.prune(now + 91 * DAY, vec!["s".into()]).await.unwrap();
+    assert_eq!(change_events(&cache), vec![]);
+}
+
+/// Step 100 (NEX-438): a cache from before upgrades in place, with its
+/// data, and its first pass is a silent baseline. The step is the last.
+#[tokio::test]
+async fn step_100_adds_the_change_log() {
+    const DAY: i64 = 24 * 60 * 60 * 1000;
+    let now = 100 * DAY;
+    let dir = Dir::new("step-100");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let mut mine = pr(1, 1, "mine", now - DAY);
+    mine.author_login = Some("user1".into());
+    cache
+        .record_section_fetch(fetch("s", now - DAY, true, vec![mine]))
+        .await
+        .unwrap();
+    let path = cache.path().to_owned();
+    drop(cache);
+    wait_until_closed(&path);
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch(UNDO_99).unwrap();
+    let before = newer_than_any_step() - 2;
+    conn.pragma_update(None, "user_version", before).unwrap();
+    drop(conn);
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let view = cache.followed(Default::default(), now).await.unwrap();
+    assert_eq!(view.rows.len(), 1, "the data stays");
+    let pass = cache.follow_pass(Default::default(), now).await.unwrap();
+    assert_eq!((pass.events, pass.silent), (0, 1));
 }
 
 /// NEX-438, 5c: the repos of what is followed and has not ended: mine

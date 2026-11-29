@@ -1169,6 +1169,22 @@ Accepted: a person can leave `ngt demo` open and another person can
 take its made-up PRs for real ones at a glance. The mark is in the top
 line; ngt does no more.
 
+### The change log (NEX-438, ADR 0036)
+
+- **What it holds:** for each followed change, its key (`pr:` or
+  `issue:` with the host's numeric IDs), its last standing (stage, track,
+  why, CI on main, the release's tag name, GitHub's review decision),
+  and its events: a kind, the PR's key, a subject (a head or revert oid,
+  a tag name, a time, or the kind itself) and two times. No title, body, login or comment text. A tag name is host text:
+  a reader cleans it as `pr status`'s `standing.release` is cleaned.
+- **Where:** in the cache file (0600, T5). It is derived state: a
+  rebuild drops it, and its first pass after that is a silent baseline.
+  A change goes 90 days after its last pass, with its events.
+- **Who writes it:** one pass on the cache's write path, in one IMMEDIATE
+  transaction, from stored reads only. It sends no request. A failed,
+  partial or held fetch changes no stored fact, so it makes no event.
+  Test `two_passes_at_once_store_one_event`.
+
 ## Out of scope and accepted risks
 
 - An attacker who runs as the user: that attacker can read the token

@@ -4013,6 +4013,178 @@ pub(super) fn mark_opened(conn: &Connection, host: &Host, id: &PrId, now_ms: i64
     Ok(())
 }
 
+/// How long the change log keeps an event, and a change that no pass saw
+/// (ADR 0036).
+pub const LOG_KEPT_MS: i64 = 90 * 24 * 60 * 60 * 1000;
+
+/// How long a change's unchanged standing goes unwritten: a pass rewrites
+/// it only when it changed, or after this (its `passed_ms`, which the
+/// prune reads).
+const LOG_PASSED_EVERY_MS: i64 = 24 * 60 * 60 * 1000;
+
+/// The log's pass (NEX-438, ADR 0036, `follow.md`, section 3): one
+/// IMMEDIATE transaction on the write path, never the reader nor the
+/// session's loop. It reads what is followed and each change's facts
+/// (`read::followed_in`), stores each fact no pass stored before, and each
+/// change's standing. The first pass of a change is its baseline: its facts
+/// are silent. So is the first pass after one that did not find it (it
+/// was muted, unfollowed, or past the read cap of twice the limit, left
+/// unread: `gone_ms`; a row the limit holds out after it was read is
+/// found): what moved while the log did not look is no news. A fact with a host time before the
+/// change's log began is silent too, and so is one with no host time about
+/// a PR the change has no event about yet (an issue's fix that moved). A
+/// review decision is an event when it changes from the one stored; the
+/// first one known after the baseline is silent. `(key, pr, kind, subject)` is unique:
+/// the same facts twice, or two processes at once, store one event. A
+/// pass stores its events in the order of their host times, those with
+/// none last.
+pub(super) fn follow_pass(
+    conn: &mut Connection,
+    host: &Host,
+    login: &str,
+    choices: &crate::follows::Choices,
+    now_ms: i64,
+) -> Result<crate::follow_log::Pass> {
+    use crate::follow_log::{Fact, standing_json, stored_decision};
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| Error::cache("begin the log's pass", e))?;
+    let mut found = Vec::new();
+    super::read::followed_in(&tx, host, login, choices, now_ms, &mut found)?;
+    let mut pass = crate::follow_log::Pass::default();
+    {
+        let e = |what: &'static str| move |e| Error::cache(what, e);
+        let mut log_of = tx
+            .prepare_cached(
+                "SELECT began_ms, standing_json, gone_ms IS NOT NULL FROM changes WHERE key = ?1",
+            )
+            .map_err(e("prepare a change's log"))?;
+        let mut about = tx
+            .prepare_cached(
+                "SELECT EXISTS (SELECT 1 FROM change_events WHERE key = ?1 AND pr = ?2)",
+            )
+            .map_err(e("prepare a change's log"))?;
+        let mut begin = tx
+            .prepare_cached(
+                "INSERT INTO changes (key, began_ms, passed_ms, standing_json)
+                 VALUES (?1, ?2, ?2, ?3)
+                 ON CONFLICT (key) DO UPDATE SET
+                   began_ms = ?2, passed_ms = ?2, standing_json = ?3, gone_ms = NULL",
+            )
+            .map_err(e("prepare a change's log"))?;
+        // Unchanged and written in the last day: no write.
+        let mut passed = tx
+            .prepare_cached(
+                "UPDATE changes SET passed_ms = max(passed_ms, ?2), standing_json = ?3
+                 WHERE key = ?1 AND (standing_json IS NOT ?3 OR passed_ms < ?4)",
+            )
+            .map_err(e("prepare a change's log"))?;
+        let mut event = tx
+            .prepare_cached(
+                "INSERT INTO change_events (key, pr, kind, subject, host_ms, seen_ms, silent)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                 ON CONFLICT (key, pr, kind, subject) DO NOTHING",
+            )
+            .map_err(e("prepare an event"))?;
+        // (key, the PR it is about, the fact, silent).
+        let mut news: Vec<(String, String, Fact, bool)> = Vec::new();
+        let mut keys = Vec::with_capacity(found.len());
+        for (key, f) in found {
+            let key = key.to_string();
+            let log: Option<(i64, Option<String>, bool)> = log_of
+                .query_row([&key], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .optional()
+                .map_err(e("read a change's log"))?;
+            let stored = log
+                .as_ref()
+                .and_then(|(_, json, _)| stored_decision(json.as_deref()));
+            // A decision not known keeps the one stored.
+            let decision = f.decision.or(stored);
+            let json = standing_json(&f.standing, decision);
+            let (began, baseline) = match log {
+                Some((began, _, false)) => {
+                    let every = now_ms - LOG_PASSED_EVERY_MS;
+                    passed
+                        .execute(params![key, now_ms, json, every])
+                        .map_err(e("store a change's pass"))?;
+                    (began, false)
+                }
+                // New, or back after a pass that did not find it.
+                _ => {
+                    begin
+                        .execute(params![key, now_ms, json])
+                        .map_err(e("begin a change's log"))?;
+                    (now_ms, true)
+                }
+            };
+            let pr = crate::follows::Key::Pr(f.pr).to_string();
+            // A PR this change has no event about yet: an issue's fix moved
+            // to it. What it knows with no host time is no news.
+            let new_pr = !baseline
+                && !about
+                    .query_row(params![key, pr], |r| r.get::<_, bool>(0))
+                    .map_err(e("read a change's log"))?;
+            for fact in f.facts {
+                let silent = baseline || fact.host_ms.map_or(new_pr, |at| at < began);
+                news.push((key.clone(), pr.clone(), fact, silent));
+            }
+            let changed = (f.decision)
+                .filter(|d| Some(*d) != stored)
+                .and_then(|d| d.kind());
+            if let Some(kind) = changed {
+                // A decision first known now (the baseline knew none: the PR
+                // was closed, or its review not read) is no news either.
+                let silent = baseline || stored.is_none() || new_pr;
+                let fact = Fact {
+                    kind,
+                    subject: now_ms.to_string(),
+                    host_ms: None,
+                };
+                news.push((key.clone(), pr.clone(), fact, silent));
+            }
+            keys.push(key);
+        }
+        // In the order of their host times; those with none last.
+        news.sort_by(|a, b| {
+            let at = |n: &(String, String, Fact, bool)| (n.2.host_ms.is_none(), n.2.host_ms);
+            at(a)
+                .cmp(&at(b))
+                .then_with(|| (&a.0, &a.2).cmp(&(&b.0, &b.2)))
+        });
+        for (key, pr, f, silent) in news {
+            let stored = event
+                .execute(params![
+                    key,
+                    pr,
+                    f.kind.as_str(),
+                    f.subject,
+                    f.host_ms,
+                    now_ms,
+                    silent
+                ])
+                .map_err(e("store an event"))?;
+            if stored > 0 {
+                if silent {
+                    pass.silent += 1;
+                } else {
+                    pass.events += 1;
+                }
+            }
+        }
+        // What this pass did not find: its next pass is a baseline.
+        let keys = serde_json::to_string(&keys).map_err(|e| Error::Internal(e.to_string()))?;
+        tx.execute(
+            "UPDATE changes SET gone_ms = ?1
+             WHERE gone_ms IS NULL AND key NOT IN (SELECT value FROM json_each(?2))",
+            params![now_ms, keys],
+        )
+        .map_err(e("mark the changes no pass found"))?;
+    }
+    tx.commit()
+        .map_err(|e| Error::cache("end the log's pass", e))?;
+    Ok(pass)
+}
+
 pub(super) fn prune(
     conn: &mut Connection,
     now_ms: i64,
@@ -4209,6 +4381,12 @@ fn prune_in(
     if !tabs.is_empty() {
         super::issues::forget_tabs(tx, tabs)?;
     }
+    // The log keeps a change 90 days after its last pass (ADR 0036), and
+    // its events with it (ON DELETE CASCADE). The events of a change still
+    // followed stay: a fact pruned would be found again, as news.
+    let kept = now_ms - LOG_KEPT_MS;
+    tx.execute("DELETE FROM changes WHERE passed_ms < ?1", [kept])
+        .map_err(|e| Error::cache("prune the followed changes", e))?;
     // A repo leaves my world `STAY` after its last PR left my sections.
     tx.execute(
         "DELETE FROM world WHERE last_in_world_ms < ?1",

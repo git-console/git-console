@@ -27,6 +27,7 @@ pub mod events;
 pub mod failures;
 pub mod files;
 pub mod filter;
+pub mod follow_log;
 pub mod followed;
 pub mod follows;
 pub mod gh_dash;

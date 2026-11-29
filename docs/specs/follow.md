@@ -9,8 +9,10 @@ block; auto-merge (#758): `queue` and `blocked`, from the detail;
 section 2's set (`follows`, `Cache::followed`): the session sends
 `Update::Followed` when it connects, after each section and `:next`
 sync, and after `*` (`Command::Follow`, saved in the follow file first);
-a followed repo stays in my world (the world sync, also `ngt sync`). The
-pass with its log comes later.
+a followed repo stays in my world (the world sync, also `ngt sync`);
+section 3's log and its pass (`follow_log`, `Cache::follow_pass`), a job
+of the cache's writer after each sync. The readers of the log (`ngt
+changes`) and the alerts come later.
 
 ## 1. Standing
 
@@ -205,9 +207,57 @@ Muted rows are in it, so that a view can wake one. The tab leaves them out.
 Tables and the pass: ADR 0036. `kind`: `opened`, `ready`, `approved`,
 `changes_requested`, `checks_failed`, `checks_passed`, `queued`,
 `left_queue`, `merged`, `closed`, `main_passed`, `main_failed`,
-`reverted`, `released`. `subject`: the head oid, merge oid, revert oid,
-tag, or the host's event time. Alerts on by default: `main_failed` with
+`reverted`, `released`. `subject`: the head oid, revert oid, tip oid,
+tag, the host's event time, the pass's time (a review decision), or the
+kind itself (a merge, a close: once). Alerts on by default: `main_failed` with
 `main_red_since`, `left_queue`, `reverted`, `released`.
+
+As built (schema step 100, `follow_log`):
+- **The facts** of a change (`follow_log::facts`), from stored reads
+  only: `opened` (its creation time), `ready`, `queued`, `left_queue`
+  (the detail's journey events, by their times), `checks_failed` and
+  `checks_passed` (the row's CI of the head as of now, not of a draft),
+  `merged` and `closed` (once, with the host's time: a state read alone
+  knows the end and not when, so the log waits for the read that dates
+  it), and, by the standing's own rules, `main_passed` and `main_failed`
+  (`ci`), `reverted` (off, `reverted`, with the reverting oid) and
+  `released` (`release`). An issue's are its fix's, and each event names
+  the PR it is about (`pr`). A fact that is not known is none.
+- **The review decision** is the whole PR's, not a head's: `approved`
+  and `changes_requested` are events when GitHub's decision changes from
+  the one the log stored (in `standing_json`), with the pass's time as
+  the subject. A push to an approved PR is no new approval; a dismissal
+  is no event; a decision that is not known keeps the stored one, and
+  the first one known after the baseline (the PR was closed, or its
+  review not read) is silent. When an issue's fix moves to another PR,
+  what that PR knows with no host time is silent until the log has an
+  event about it.
+- **The pass** (`write::follow_pass`): one IMMEDIATE transaction on the
+  cache's write path, never the reader that serves the views nor the
+  session's loop. It reads what is followed with each change's facts, and
+  stores each fact that no pass stored: `(key, pr, kind, subject)` is
+  unique, so the same facts twice, or two processes at once, store one
+  event. A change's first pass is its baseline: its facts are `silent`.
+  So is the first pass after one that did not find it (muted,
+  unfollowed, or past the read cap of twice the limit, left unread:
+  `gone_ms`): what moved while the log did not look is no news. A row
+  the limit of 500 holds out after it was read is found: its facts are
+  stored. A fact the host dates before the change's log
+  began (`began_ms`) is `silent` too. A pass stores its events in the
+  order of their host times, those with none last; a reader orders by
+  `seq`. An unchanged standing is written at most daily (`passed_ms`).
+  The session runs the pass where it sends `Followed` (after it
+  connects, after each section and `:next` sync, and after `*`) as a job
+  of the cache's writer, after the sync's writes, never in the answers'
+  queue: `Followed` is the reader's. With a follow file it cannot read,
+  it runs none.
+- **Kept:** a change 90 days after its last pass, with its events (a
+  pruned fact of a change still followed would come back as news). A
+  rebuild drops the log (it is not kept over one): its first pass is a
+  silent baseline. `seq` is never reused (AUTOINCREMENT) while the cache
+  lives; a rebuild starts it again, so a reader's cursor names the
+  cache's ID too (`meta` `cache_id`), and a cursor of another cache
+  answers `cursor_gone`.
 
 ## 4. Where it shows
 

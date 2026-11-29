@@ -3228,6 +3228,9 @@ struct Session<P> {
     /// The user asked for another sync since the running one started: it
     /// ends its approval checks (#658).
     slot_wanted: Arc<std::sync::atomic::AtomicBool>,
+    /// A log's pass is queued or runs (review of #866): a burst of
+    /// `send_followed` costs one pass, not one each.
+    log_pass: Arc<std::sync::atomic::AtomicBool>,
     updates: mpsc::Sender<Update>,
     clock: Clock,
     provider: Option<Arc<P>>,
@@ -5835,6 +5838,7 @@ impl<P: Provider + Send + Sync> Session<P> {
     ) -> Option<impl Future<Output = Option<Update>> + Send + Sync + 'static> {
         let (cache, _) = self.shown.clone()?;
         let now = (self.clock)();
+        let busy = self.log_pass.clone();
         // After the saves before it (`StateFiles::read`). `None`: the read
         // did not end (its job was lost): no "none chosen" either.
         let read = self.follow_file().map(|p| {
@@ -5856,6 +5860,37 @@ impl<P: Provider + Send + Sync> Session<P> {
                 Ok(c) => (c, None),
                 Err(problem) => (Default::default(), Some(problem)),
             };
+            // The log's pass (ADR 0036): a job of the cache's writer, after
+            // the sync's writes, and never in the answers' queue: the view
+            // below is the reader's. With no choices read, no pass: it
+            // would find every chosen change gone. One pass at a time
+            // (review of #866): while one is queued or runs, a burst of
+            // sends adds none; a fact it did not see waits for the next.
+            use std::sync::atomic::Ordering;
+            if problem.is_none() && !busy.swap(true, Ordering::AcqRel) {
+                let (writer, choices) = (cache.clone(), choices.clone());
+                tokio::spawn(async move {
+                    /// Frees the flag however the pass ends.
+                    struct Done(Arc<std::sync::atomic::AtomicBool>);
+                    impl Drop for Done {
+                        fn drop(&mut self) {
+                            self.0.store(false, Ordering::Release);
+                        }
+                    }
+                    let _done = Done(busy);
+                    match writer.follow_pass(choices, now).await {
+                        Ok(pass) if pass.events > 0 => {
+                            tracing::debug!(events = pass.events, "the log's pass stored events");
+                        }
+                        Ok(_) => {}
+                        Err(e) => tracing::warn!(
+                            code = e.code().as_str(),
+                            "the log's pass failed: {}",
+                            e.log_text()
+                        ),
+                    }
+                });
+            }
             match cache.followed(choices, now).await {
                 Ok(mut view) => {
                     view.problem = problem;
@@ -8777,6 +8812,7 @@ async fn run_loop<P, C, F>(
         visible: 0,
         screen: Arc::default(),
         slot_wanted: Arc::default(),
+        log_pass: Arc::default(),
         updates,
         clock,
         provider: None,

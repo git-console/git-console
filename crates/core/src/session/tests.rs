@@ -30084,6 +30084,81 @@ async fn the_session_sends_what_is_followed() {
     STATE_DIR.with(|s| *s.borrow_mut() = None);
 }
 
+/// Review of #866 (H3, M2): the log's pass runs after each sync as a job
+/// of the cache's writer, never in the answers' queue. It stores a silent
+/// baseline, then a new fact (CI failed) as news. A follow file that
+/// cannot be read runs no pass: no chosen change is found gone.
+#[tokio::test(start_paused = true)]
+async fn the_sessions_pass_stores_what_moved() {
+    use crate::follows::{Choice, How, Key};
+    fresh_clock();
+    let state_dir = Dir::new("pass-state");
+    STATE_DIR.with(|s| *s.borrow_mut() = Some(state_dir.0.clone()));
+    let file = crate::follows::file(&state_dir.0, &owner().account);
+    let chosen = Choice {
+        how: How::Follow,
+        at_ms: 1,
+    };
+    crate::follows::choose(&file, &Key::Pr(pr_id(2)), Some(chosen)).unwrap();
+    let dir = Dir::new("pass");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let mine = |ci| {
+        let mut p = waiting_pr(1);
+        p.author_login = Some("me".into());
+        p.details.as_mut().unwrap().ci_state = Some(ci);
+        p
+    };
+    seed(&cache, vec![mine(CiState::Pending), pr(2)], 10 * MIN).await;
+    let state = Arc::new(State::default());
+    *state.fallback.lock().unwrap() = Some(vec![mine(CiState::Pending), pr(2)]);
+    let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+    let mut run = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+    let path = cache.path().to_owned();
+    let events = || -> Vec<(String, bool)> {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        let mut s = conn
+            .prepare("SELECT kind, silent FROM change_events ORDER BY seq")
+            .unwrap();
+        s.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    };
+    let gone = || -> i64 {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.query_row(
+            "SELECT count(*) FROM changes WHERE gone_ms IS NOT NULL",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    run.sync_done().await;
+    run.until(|u| matches!(u, Update::Followed(_))).await;
+    saved(|| events().len() >= 2).await;
+    assert!(events().iter().all(|(_, silent)| *silent), "{:?}", events());
+    *state.fallback.lock().unwrap() = Some(vec![mine(CiState::Failure), pr(2)]);
+    run.send(Command::Refresh).await;
+    run.sync_done().await;
+    run.until(|u| matches!(u, Update::Followed(_))).await;
+    saved(|| events().contains(&("checks_failed".to_owned(), false))).await;
+    // No choices read: no pass, so #2 is not found gone.
+    std::fs::write(&file, [0xff, 0xfe]).unwrap();
+    run.send(Command::Refresh).await;
+    run.sync_done().await;
+    let Update::Followed(view) = run.until(|u| matches!(u, Update::Followed(_))).await else {
+        unreachable!()
+    };
+    assert!(view.problem.is_some());
+    // A pass would be queued before this write; it ends after it.
+    for _ in 0..10 {
+        tokio::task::yield_now().await;
+    }
+    cache.mark_opened(pr_id(1), clock()).await.unwrap();
+    assert_eq!(gone(), 0);
+    STATE_DIR.with(|s| *s.borrow_mut() = None);
+}
+
 /// NEX-438 (review of #857): `*` (`Command::Follow`) is decided by core:
 /// mine (by the cache's author) mutes and unmutes, another's follows and
 /// unfollows, against the file, whatever the TUI last saw. Each answer is
