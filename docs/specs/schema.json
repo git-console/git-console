@@ -2785,6 +2785,13 @@
                 "null"
               ]
             },
+            "ci_runs": {
+              "description": "With `ci` `pending`, what the head's stored checks say (#881), as\n`ci_runs` in `ngt ci`'s `pr` records: `running` (a check run is\n`IN_PROGRESS`) or `waiting` (each check that has not finished is a\nrun that waits to start). Only checks read for the head, no\nearlier than `ci_at_ms`, say it. `null`: they do not say, so ngt\ndoes not know whether the checks run or wait; or `ci` is not\n`pending`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "ci_unknown": {
               "description": "As in `pr list`.",
               "type": [
@@ -2920,6 +2927,7 @@
             "ci",
             "ci_unknown",
             "ci_at_ms",
+            "ci_runs",
             "checked_at_ms",
             "journey",
             "standing",
@@ -10967,6 +10975,13 @@
                 "null"
               ]
             },
+            "ci_runs": {
+              "description": "With `ci` `pending`, what the head's stored checks say (#881), as\n`ci_runs` in `ngt ci`'s `pr` records: `running` (a check run is\n`IN_PROGRESS`) or `waiting` (each check that has not finished is a\nrun that waits to start). Only checks read for the head, no\nearlier than `ci_at_ms`, say it. `null`: they do not say, so ngt\ndoes not know whether the checks run or wait; or `ci` is not\n`pending`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "ci_unknown": {
               "description": "As in `pr list`.",
               "type": [
@@ -11110,6 +11125,7 @@
             "ci",
             "ci_unknown",
             "ci_at_ms",
+            "ci_runs",
             "review",
             "approvals",
             "approvals_by_people",
@@ -11923,6 +11939,13 @@
                 "null"
               ]
             },
+            "ci_runs": {
+              "description": "With `ci` `pending`, what the head's stored checks say (#881), as\n`ci_runs` in `ngt ci`'s `pr` records: `running` (a check run is\n`IN_PROGRESS`) or `waiting` (each check that has not finished is a\nrun that waits to start). Only checks read for the head, no\nearlier than `ci_at_ms`, say it. `null`: they do not say, so ngt\ndoes not know whether the checks run or wait; or `ci` is not\n`pending`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "ci_unknown": {
               "description": "Why `ci` is `unknown` (#658): `not_checked` (GitHub's rollup says\npassing or no checks, and ngt did not check the head for workflows\nthat wait for approval yet), `not_counted` (it could not count\nthem), `may_have_expired` (no checks on a head older than the repo\nkeeps CI history) or `not_read`.",
               "type": [
@@ -12035,6 +12058,7 @@
             "ci",
             "ci_unknown",
             "ci_at_ms",
+            "ci_runs",
             "review",
             "approvals",
             "changes_requested",
@@ -14734,6 +14758,13 @@
                 "null"
               ]
             },
+            "ci_runs": {
+              "description": "With `ci` `pending`, what the head's stored checks say (#881), as\n`ci_runs` in `ngt ci`'s `pr` records: `running` (a check run is\n`IN_PROGRESS`) or `waiting` (each check that has not finished is a\nrun that waits to start). Only checks read for the head, no\nearlier than `ci_at_ms`, say it. `null`: they do not say, so ngt\ndoes not know whether the checks run or wait; or `ci` is not\n`pending`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "ci_unknown": {
               "description": "As in `pr list`.",
               "type": [
@@ -14869,6 +14900,7 @@
             "ci",
             "ci_unknown",
             "ci_at_ms",
+            "ci_runs",
             "checked_at_ms",
             "journey",
             "standing",
@@ -16967,11 +16999,17 @@
               "type": "integer"
             },
             "not_done": {
-              "description": "Why `--until checks` has not come (#692), as fixed codes: what has\nnot finished (`no_checks`, `running`, `workflows_waiting_approval`,\n`required_checks_missing`, `required_checks_pending`) and what ngt\ncannot tell (`check_state_not_known`, `checks_not_all_read`,\n`workflows_waiting_not_known`, `required_checks_not_known`).\nEmpty: every check of the head finished.",
+              "description": "Why `--until checks` has not come (#692), as fixed codes: what has\nnot finished (`no_checks`, `running`: a check has not finished, as\n`not_finished` counts, `workflows_waiting_approval`,\n`required_checks_missing`, `required_checks_pending`) and what ngt\ncannot tell (`check_state_not_known`, `checks_not_all_read`,\n`workflows_waiting_not_known`, `required_checks_not_known`).\nEmpty: every check of the head finished.",
               "items": {
                 "type": "string"
               },
               "type": "array"
+            },
+            "not_finished": {
+              "description": "Every check that has not finished: `running + queued + pending`\n(#881). `--until checks` waits until it is 0.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
             },
             "passed": {
               "description": "Passed or skipped.",
@@ -16979,8 +17017,20 @@
               "minimum": 0,
               "type": "integer"
             },
+            "pending": {
+              "description": "Checks with no run status that have not finished: a commit status\nthat is pending or expected (#881).",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "queued": {
+              "description": "Check runs that wait to start: `QUEUED`, `WAITING`, `REQUESTED` or\n`PENDING` (#881). Not `waiting`: that counts workflows that wait\nfor approval.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
             "running": {
-              "description": "Checks that have not finished: they run, wait to start, or are\npending (#876).",
+              "description": "Check runs in progress (`IN_PROGRESS`), and only them (#881). Up\nto #876 it counted every check that had not finished: use\n`not_finished` for that.",
               "format": "uint",
               "minimum": 0,
               "type": "integer"
@@ -17012,6 +17062,9 @@
             "failed",
             "cancelled",
             "running",
+            "queued",
+            "pending",
+            "not_finished",
             "unknown",
             "complete",
             "waiting",

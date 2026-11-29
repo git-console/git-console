@@ -425,12 +425,20 @@ pub fn watch_line(record: &serde_json::Value, out: OutputMode) -> Option<String>
                 })
                 .filter(|a| !a.is_empty())
                 .map_or(String::new(), |a| format!(" ({})", a.join("; ")));
+            // What has not finished, apart as `ngt ci` says it (#881):
+            // only the parts that are not 0.
+            let open: String = ["running", "queued", "pending"]
+                .iter()
+                .filter_map(|word| {
+                    let n = c[*word].as_u64().filter(|n| *n > 0)?;
+                    Some(format!(", {n} {word}"))
+                })
+                .collect();
             Some(format!(
-                "{} · checks: {} passed, {} failed{failed}, {} running of {}{not_done} · {}",
+                "{} · checks: {} passed, {} failed{failed}{open} of {}{not_done} · {}",
                 record["pr_state"].as_str().unwrap_or_default(),
                 c["passed"],
                 c["failed"],
-                c["running"],
                 c["total"],
                 record["verdict"].as_str().unwrap_or_default()
             ))
@@ -1196,12 +1204,41 @@ mod tests {
         let line = |not_done: &[&str]| watch_line(&state(not_done), OutputMode::Human).unwrap();
         assert_eq!(
             line(&["workflows_waiting_approval", "required_checks_missing"]),
-            "open · checks: 2 passed, 0 failed, 0 running of 2 (workflows wait for approval; \
+            "open · checks: 2 passed, 0 failed of 2 (workflows wait for approval; \
              a required check has not reported) · blocked"
         );
-        let plain = "open · checks: 2 passed, 0 failed, 0 running of 2 · blocked";
+        let plain = "open · checks: 2 passed, 0 failed of 2 · blocked";
         assert_eq!(line(&[]), plain);
         assert_eq!(line(&["running"]), plain);
+    }
+
+    /// #881: the line says what runs, waits to start and is pending
+    /// apart, as `ngt ci` does, and only the parts that are not 0.
+    #[test]
+    fn a_watch_state_line_splits_running_queued_and_pending() {
+        let line = |running: u64, queued: u64, pending: u64| {
+            let record = serde_json::json!({
+                "type": "state", "pr_state": "open", "verdict": "blocked",
+                "failed_checks": [],
+                "checks": { "passed": 1, "failed": 0, "running": running,
+                            "queued": queued, "pending": pending, "total": 5,
+                            "not_finished": running + queued + pending,
+                            "not_done": ["running"] },
+            });
+            watch_line(&record, OutputMode::Human).unwrap()
+        };
+        assert_eq!(
+            line(1, 2, 1),
+            "open · checks: 1 passed, 0 failed, 1 running, 2 queued, 1 pending of 5 · blocked"
+        );
+        assert_eq!(
+            line(0, 4, 0),
+            "open · checks: 1 passed, 0 failed, 4 queued of 5 · blocked"
+        );
+        assert_eq!(
+            line(0, 0, 4),
+            "open · checks: 1 passed, 0 failed, 4 pending of 5 · blocked"
+        );
     }
     use clap::CommandFactory;
 

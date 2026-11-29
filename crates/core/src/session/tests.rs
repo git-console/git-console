@@ -23437,6 +23437,78 @@ async fn watch_checks_go_on_until_nothing_is_left_to_run() {
     assert_eq!(end["polls"], 9, "it went on through every read");
 }
 
+/// #881: `checks.running` counts only check runs in progress. A read
+/// whose one check is queued, then one whose check is a pending commit
+/// status, keeps `--until checks` going: `not_finished` holds it, as
+/// `Outcome::not_finished` says, while `running` is 0.
+#[tokio::test(start_paused = true)]
+async fn watch_checks_wait_while_only_queued_checks_are_left() {
+    use crate::watch::{Outcome, Plan, Until};
+    fresh_clock();
+    let dir = Dir::new("watch-queued");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let state = Arc::new(State::default());
+    let done = watched(detail_of(1, "SUCCESS"));
+    let mut queued = done.clone();
+    queued.checks[0].status = Some("QUEUED".into());
+    queued.checks[0].conclusion = None;
+    let mut pending = done.clone();
+    pending.checks[0].kind = crate::cache::CheckKind::Status;
+    pending.checks[0].key = "status:ci".into();
+    pending.checks[0].status = None;
+    pending.checks[0].conclusion = Some("PENDING".into());
+    state
+        .by_number
+        .lock()
+        .unwrap()
+        .extend([Ok(queued), Ok(pending), Ok(done)]);
+    let target = crate::grammar::PrTarget::parse("org/app#1").unwrap();
+    let plan = Plan {
+        until: Until::Checks,
+        interval_ms: 30_000,
+        timeout_ms: 1_500_000,
+    };
+    let mut lines = Vec::new();
+    let outcome = crate::watch::run(
+        ok(&state, &cache, "me@github.com")().unwrap(),
+        || std::future::ready(Err(Error::Internal("connected again".into()))),
+        &target,
+        plan,
+        clock,
+        |v| lines.push(v),
+    )
+    .await;
+    assert_eq!(outcome.unwrap(), Outcome::Reached);
+    let counts: Vec<_> = lines
+        .iter()
+        .filter(|l| l["type"] == "state")
+        .map(|l| {
+            let c = &l["checks"];
+            (
+                [
+                    &c["running"],
+                    &c["queued"],
+                    &c["pending"],
+                    &c["not_finished"],
+                ]
+                .map(|n| n.as_u64().unwrap()),
+                c["not_done"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        counts,
+        [
+            ([0, 1, 0, 1], serde_json::json!(["running"])),
+            ([0, 0, 1, 1], serde_json::json!(["running"])),
+            ([0, 0, 0, 0], serde_json::json!([])),
+        ],
+        "{lines:#?}"
+    );
+    let end = lines.last().unwrap();
+    assert_eq!(end["polls"], 3, "it went on through the queued check");
+}
+
 /// NEX-81: `watch pr` prints a state only when it changes, rides out a
 /// network hiccup, and ends when the checks finish.
 #[tokio::test(start_paused = true)]

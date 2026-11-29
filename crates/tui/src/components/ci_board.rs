@@ -1381,7 +1381,7 @@ impl CiBoardView {
         )
     }
 
-    fn header(&self, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
+    fn header(&self, ctx: &Ctx<'_>, cols: usize) -> Vec<Line<'static>> {
         let t = ctx.theme;
         let Some(b) = &self.board else {
             return vec![match &self.error {
@@ -1399,45 +1399,54 @@ impl CiBoardView {
                 })
                 .count()
         };
-        let (failing, running) = (count("failing"), count("running"));
-        let mut mine = format!(
-            "my {}: {failing} failing, {running} running",
-            if b.mine_total == 1 { "PR" } else { "PRs" }
-        );
-        for word in ["waiting", "pending"] {
-            let n = count(word);
-            if n > 0 {
-                mine.push_str(&format!(", {n} {word}"));
+        // Only the parts that are not 0 (#881), so the line fits.
+        let parts: Vec<(usize, &str)> = ["failing", "running", "waiting", "pending"]
+            .into_iter()
+            .map(|word| (count(word), word))
+            .filter(|(n, _)| *n > 0)
+            .collect();
+        // `short`: "N ?" for "N not known", as the context panel says it.
+        let words = |short: bool| {
+            let unknown = |n: usize| {
+                if short {
+                    format!("{n} ?")
+                } else {
+                    format!("{n} not known")
+                }
+            };
+            let mine = if !mine_read(b) {
+                "my PRs not read yet".to_owned()
+            } else {
+                let mut said: Vec<String> = parts.iter().map(|(n, w)| format!("{n} {w}")).collect();
+                if b.mine_unknown > 0 {
+                    said.push(unknown(b.mine_unknown));
+                }
+                let said = if said.is_empty() {
+                    "none failing, running or waiting".to_owned()
+                } else {
+                    said.join(", ")
+                };
+                let prs = if b.mine_total == 1 { "PR" } else { "PRs" };
+                format!("my {prs}: {said}")
+            };
+            let mut branches = if b.branches == 0 {
+                "no default branch read yet".to_owned()
+            } else {
+                format!(
+                    "{} of {} red",
+                    b.red.len(),
+                    plural(b.branches as u64, "branch", "branches")
+                )
+            };
+            if b.branches_unknown > 0 {
+                branches.push_str(&format!(", {}", unknown(b.branches_unknown)));
             }
-        }
-        if b.mine_unknown > 0 {
-            mine.push_str(&format!(", {} not known", b.mine_unknown));
-        }
-        if !mine_read(b) {
-            mine = "my PRs not read yet".into();
-        }
-        let mut branches = if b.branches == 0 {
-            "no default branch read yet".to_owned()
-        } else {
-            format!(
-                "{} of {} red",
-                b.red.len(),
-                plural(b.branches as u64, "branch", "branches")
-            )
+            (branches, mine)
         };
-        if b.branches_unknown > 0 {
-            branches.push_str(&format!(", {} not known", b.branches_unknown));
-        }
-        let mut spans = vec![Span::styled(" CI", t.title), Span::raw(" · ")];
-        // Red first, so a narrow terminal cuts the rest, not this.
-        if !b.red.is_empty() {
-            spans.push(Span::styled(branches, t.alert));
-        } else {
-            spans.push(Span::raw(branches));
-        }
-        spans.push(Span::raw(format!(" · {mine}")));
+        // What follows "my PRs", in order.
+        let mut tail = Vec::new();
         if !b.queue.is_empty() {
-            spans.push(Span::raw(format!(" · {} in a merge queue", b.queue.len())));
+            tail.push(Span::raw(format!(" · {} in a merge queue", b.queue.len())));
         }
         // What the scope leaves off the board (NEX-321).
         let hidden = [
@@ -1445,15 +1454,39 @@ impl CiBoardView {
             (b.mine_outside as u64, "PR", "PRs"),
         ];
         if let Some(hidden) = super::outside_scope(&self.scope, &hidden) {
-            spans.push(Span::styled(format!(" · {hidden}"), t.muted));
+            tail.push(Span::styled(format!(" · {hidden}"), t.muted));
         }
         // NEX-255: a read changed too many items to tint them.
         if self.burst && !self.marks.is_empty() {
-            spans.push(Span::styled(
+            tail.push(Span::styled(
                 format!(" · {} {} new", t.icons.mark, self.marks.len()),
                 t.new,
             ));
         }
+        let mut spans = vec![Span::styled(" CI", t.title), Span::raw(" · ")];
+        // The short form only where the long one does not fit on one line
+        // (#881).
+        let width = |(branches, mine): &(String, String)| {
+            let rest: usize = tail.iter().map(super::text::span_width).sum();
+            spans.iter().map(super::text::span_width).sum::<usize>()
+                + super::text::width(branches)
+                + super::text::width(&format!(" · {mine}"))
+                + rest
+        };
+        let long = words(false);
+        let (branches, mine) = if width(&long) > cols {
+            words(true)
+        } else {
+            long
+        };
+        // Red first, so a narrow terminal cuts the rest, not this.
+        if !b.red.is_empty() {
+            spans.push(Span::styled(branches, t.alert));
+        } else {
+            spans.push(Span::raw(branches));
+        }
+        spans.push(Span::raw(format!(" · {mine}")));
+        spans.extend(tail);
         let mut out = vec![Line::from(spans)];
         // The header says it failed; here is why, and how long a rate
         // limit holds the next sync.
@@ -1872,7 +1905,7 @@ impl Component for CiBoardView {
         self.now_ms.set(ctx.now_ms);
         let cols = usize::from(area.width.max(1));
         let head: Vec<Line<'static>> = self
-            .header(ctx)
+            .header(ctx, cols)
             .iter()
             .flat_map(|l| wrap_indented(l, cols))
             .collect();

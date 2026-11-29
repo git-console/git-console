@@ -3,8 +3,8 @@ source: crates/tui/tests/render.rs
 expression: "on_a_bot_branch(IconSet::Unicode).screen(80, 24)"
 ---
 " ngt · ci                                                        STALE · 2m ago "
-" CI · 2 of 5 branches red, 1 not known · my PRs: 2 failing, 0 running, 1        "
-" waiting, 1 pending, 2 not known · 1 in a merge queue                           "
+" CI · 2 of 5 branches red, 1 ? · my PRs: 2 failing, 1 waiting, 1 pending, 2 ? · "
+" 1 in a merge queue                                                             "
 "                                                                                "
 "   REPO        REF      TITLE                        STATE             WHEN     "
 " ✗ org/billing #1204    Handle Stripe webhook retri⋯ failing           23h ago  "

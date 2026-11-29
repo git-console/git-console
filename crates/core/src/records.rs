@@ -941,6 +941,14 @@ pub struct PrStatus {
     /// the time of GitHub's rollup, which the approval check waits for
     /// (#658). `null`: no CI state was read.
     pub ci_at_ms: Option<i64>,
+    /// With `ci` `pending`, what the head's stored checks say (#881), as
+    /// `ci_runs` in `ngt ci`'s `pr` records: `running` (a check run is
+    /// `IN_PROGRESS`) or `waiting` (each check that has not finished is a
+    /// run that waits to start). Only checks read for the head, no
+    /// earlier than `ci_at_ms`, say it. `null`: they do not say, so ngt
+    /// does not know whether the checks run or wait; or `ci` is not
+    /// `pending`.
+    pub ci_runs: Option<&'static str>,
     pub checked_at_ms: Option<i64>,
     /// While the PR's checks run (#669): the running check that usually
     /// ends last (`time_left::last`), from the detail read at
@@ -1561,6 +1569,14 @@ pub struct NextPr {
     /// the time of GitHub's rollup, which the approval check waits for
     /// (#658). `null`: no CI state was read.
     pub ci_at_ms: Option<i64>,
+    /// With `ci` `pending`, what the head's stored checks say (#881), as
+    /// `ci_runs` in `ngt ci`'s `pr` records: `running` (a check run is
+    /// `IN_PROGRESS`) or `waiting` (each check that has not finished is a
+    /// run that waits to start). Only checks read for the head, no
+    /// earlier than `ci_at_ms`, say it. `null`: they do not say, so ngt
+    /// does not know whether the checks run or wait; or `ci` is not
+    /// `pending`.
+    pub ci_runs: Option<&'static str>,
     /// GitHub's review decision, as in `pr list` (NEX-345): `approved`,
     /// `changes_requested` or `review_required`; `unknown` also when
     /// GitHub gives none.
@@ -3152,9 +3168,20 @@ pub struct WatchChecks {
     pub passed: usize,
     pub failed: usize,
     pub cancelled: usize,
-    /// Checks that have not finished: they run, wait to start, or are
-    /// pending (#876).
+    /// Check runs in progress (`IN_PROGRESS`), and only them (#881). Up
+    /// to #876 it counted every check that had not finished: use
+    /// `not_finished` for that.
     pub running: usize,
+    /// Check runs that wait to start: `QUEUED`, `WAITING`, `REQUESTED` or
+    /// `PENDING` (#881). Not `waiting`: that counts workflows that wait
+    /// for approval.
+    pub queued: usize,
+    /// Checks with no run status that have not finished: a commit status
+    /// that is pending or expected (#881).
+    pub pending: usize,
+    /// Every check that has not finished: `running + queued + pending`
+    /// (#881). `--until checks` waits until it is 0.
+    pub not_finished: usize,
     /// A state ngt does not know.
     pub unknown: usize,
     /// Every check of the head was read.
@@ -3163,7 +3190,8 @@ pub struct WatchChecks {
     /// checks did not start. `null`: not known for this head.
     pub waiting: Option<u64>,
     /// Why `--until checks` has not come (#692), as fixed codes: what has
-    /// not finished (`no_checks`, `running`, `workflows_waiting_approval`,
+    /// not finished (`no_checks`, `running`: a check has not finished, as
+    /// `not_finished` counts, `workflows_waiting_approval`,
     /// `required_checks_missing`, `required_checks_pending`) and what ngt
     /// cannot tell (`check_state_not_known`, `checks_not_all_read`,
     /// `workflows_waiting_not_known`, `required_checks_not_known`).
@@ -3452,6 +3480,14 @@ pub struct PrListPr {
     /// the time of GitHub's rollup, which the approval check waits for
     /// (#658). `null`: no CI state was read.
     pub ci_at_ms: Option<i64>,
+    /// With `ci` `pending`, what the head's stored checks say (#881), as
+    /// `ci_runs` in `ngt ci`'s `pr` records: `running` (a check run is
+    /// `IN_PROGRESS`) or `waiting` (each check that has not finished is a
+    /// run that waits to start). Only checks read for the head, no
+    /// earlier than `ci_at_ms`, say it. `null`: they do not say, so ngt
+    /// does not know whether the checks run or wait; or `ci` is not
+    /// `pending`.
+    pub ci_runs: Option<&'static str>,
     /// GitHub's review decision: `approved`, `changes_requested` or
     /// `review_required`. GitHub gives none also where a rule asks for an
     /// approval: then `unknown`, and `approvals` and `changes_requested`

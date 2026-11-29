@@ -23793,6 +23793,56 @@ mod ci_board {
         h
     }
 
+    /// #881: the header is one line at 120 columns. It leaves out the
+    /// parts that are 0, and where the long form does not fit it says
+    /// "N ?" for "N not known"; wide enough, it keeps the long form.
+    #[test]
+    fn the_header_fits_one_line_at_120_columns() {
+        let header = |b: CiBoard, cols: u16| {
+            let mut h = asked(IconSet::Unicode);
+            h.app.update(&Update::CiBoard(std::sync::Arc::new(b)));
+            let screen = h.screen(cols, 40);
+            let lines: Vec<&str> = screen.lines().collect();
+            let at = lines
+                .iter()
+                .position(|l| l.contains(" CI · "))
+                .unwrap_or_else(|| panic!("{screen}"));
+            assert_eq!(
+                lines[at + 1].trim_matches(|c| c == ' ' || c == '"'),
+                "",
+                "one line: {screen}"
+            );
+            lines[at].trim_matches('"').trim_end().to_owned()
+        };
+        assert_eq!(
+            header(board(), 120),
+            " CI · 2 of 5 branches red, 1 not known · my PRs: 2 failing, 1 waiting, \
+             1 pending, 2 not known · 1 in a merge queue"
+        );
+        // A PR whose check run is in progress: the long form is 126 cells.
+        let mut running = board();
+        let mut pr = running.mine[2].pr.clone();
+        pr.id.number = 77;
+        pr.pr_ref.number = 77;
+        pr.details.as_mut().unwrap().runs = Some(ngt_core::checks::Runs::Running);
+        running.mine.push(BoardRow {
+            pr,
+            ci: CiState::Pending,
+            detail: None,
+        });
+        running.mine_total += 1;
+        assert_eq!(
+            header(running.clone(), 120),
+            " CI · 2 of 5 branches red, 1 ? · my PRs: 2 failing, 1 running, 1 waiting, \
+             1 pending, 2 ? · 1 in a merge queue"
+        );
+        assert_eq!(
+            header(running, 150),
+            " CI · 2 of 5 branches red, 1 not known · my PRs: 2 failing, 1 running, \
+             1 waiting, 1 pending, 2 not known · 1 in a merge queue"
+        );
+    }
+
     /// NEX-283: from 160 columns the title stops at 72 cells, cut with
     /// the ellipsis, and REPO takes its cells past a fifth of the width.
     #[test]
@@ -23905,7 +23955,7 @@ mod ci_board {
                 None,
                 "pending",
                 "◉",
-                "2 failing, 0 running, 1 waiting, 1 pending, 2 not known",
+                "2 failing, 1 waiting, 1 pending, 2 not known",
             ),
             (
                 Some(Runs::Running),
@@ -23917,7 +23967,7 @@ mod ci_board {
                 Some(Runs::Waiting),
                 "waiting",
                 "◦",
-                "2 failing, 0 running, 2 waiting, 2 not known",
+                "2 failing, 2 waiting, 2 not known",
             ),
         ] {
             let mut b = board();
@@ -24025,7 +24075,7 @@ mod ci_board {
             "2 of 5 branches red, 1 not known",
             // #876: the running PR's checks are for an older commit:
             // no run status says it runs.
-            "my PRs: 2 failing, 0 running, 1 waiting, 1 pending, 2 not known",
+            "my PRs: 2 failing, 1 waiting, 1 pending, 2 not known",
             "1 in a merge queue",
             " MY PRS",
             " DEFAULT BRANCHES",

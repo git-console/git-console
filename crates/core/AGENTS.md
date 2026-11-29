@@ -1442,3 +1442,9 @@ actionable.
   (queued) and `Pending` (a commit status); use `not_finished()` where
   code means "not finished". Landed's pending rollup beside runs that
   wait is `Pending`: other apps' checks have no stored status.
+- #881: `watch::State` counts `running`, `queued` and `pending` apart,
+  as `ngt ci <PR>` does. `not_done` and `--until checks` ask
+  `not_finished` (every check that `Outcome::not_finished` calls not
+  finished), never `running`: a queued check holds the watch. A PR
+  record's `ci_runs` comes from `PrDetailsView::runs` only while `ci`
+  is `pending` (`agent::ci_runs`).

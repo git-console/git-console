@@ -161,6 +161,7 @@ pub fn row_fields(command: &str) -> &'static [&'static str] {
             "ci",
             "ci_unknown",
             "ci_at_ms",
+            "ci_runs",
             "review",
             "approvals",
             "changes_requested",
@@ -1367,6 +1368,7 @@ pub fn next_row(
         ci: ci_code(details, now_ms),
         ci_unknown: ci_unknown(details, now_ms),
         ci_at_ms: ci_at(details),
+        ci_runs: ci_runs(details, now_ms),
         review: review_code(details),
         approvals: details.and_then(|d| d.opinions).map(|o| o.approved),
         approvals_by_people: details.and_then(|d| d.opinions?.approved_by_people()),
@@ -1812,6 +1814,7 @@ pub fn pr_status_row(pr: &crate::cache::PrView, now_ms: i64, vis: &Visibility) -
         ci: ci_code(row, now_ms),
         ci_unknown: ci_unknown(row, now_ms),
         ci_at_ms: ci_at(row),
+        ci_runs: ci_runs(row, now_ms),
         checked_at_ms: pr.detail.as_ref().map(|d| d.fetched_at_ms),
         checks_end: checks_end.0,
         checks_end_unknown: checks_end.1,
@@ -3294,6 +3297,9 @@ pub fn watch_state(s: &crate::watch::State, now_ms: i64, trust: Trust) -> Value 
             failed: s.failed,
             cancelled: s.cancelled,
             running: s.running,
+            queued: s.queued,
+            pending: s.pending,
+            not_finished: s.not_finished,
             unknown: s.unknown,
             complete: s.checks_complete,
             waiting: s.waiting,
@@ -4807,6 +4813,18 @@ fn ci_at(row: Option<&crate::cache::PrDetailsView>) -> Option<i64> {
     row.filter(|r| r.ci_known).map(|r| r.ci_at_ms)
 }
 
+/// With `ci` `pending`, whether the head's stored checks say they run or
+/// wait (#881): the `runs_of_head!` column of the row read, as the `ngt
+/// ci` board gives it. `None`: they do not say, or `ci` is not `pending`.
+fn ci_runs(row: Option<&crate::cache::PrDetailsView>, now_ms: i64) -> Option<&'static str> {
+    use crate::ci::CiNow;
+    let r = row?;
+    match r.ci(now_ms) {
+        CiNow::Known(Some(ngt_proto::CiState::Pending)) => r.runs.map(crate::checks::Runs::word),
+        _ => None,
+    }
+}
+
 /// GitHub's review decision as its code; no decision is `unknown`
 /// (NEX-168): only the PR's detail can say "none".
 fn review_code(row: Option<&crate::cache::PrDetailsView>) -> OrUnknown<&'static str> {
@@ -4949,6 +4967,7 @@ pub fn pr_list_row(
         ci: ci_code(row, now_ms),
         ci_unknown: ci_unknown(row, now_ms),
         ci_at_ms: ci_at(row),
+        ci_runs: ci_runs(row, now_ms),
         review: review_code(row),
         approvals: row.and_then(|r| r.opinions).map(|o| o.approved),
         changes_requested: row.and_then(|r| r.opinions).map(|o| o.changes_requested),
@@ -7629,6 +7648,77 @@ mod golden {
         );
     }
 
+    /// #881: `pr list`, `pr status` and `next` give `ci_runs` from the
+    /// row's `runs` (the `runs_of_head!` column) while `ci` is `pending`,
+    /// as the `ngt ci` board does. Runs that say nothing, CI not pending
+    /// or CI not read give `null`, never a guess.
+    #[test]
+    fn ci_runs_come_from_the_rows_runs_while_ci_is_pending() {
+        use crate::checks::Runs;
+        use ngt_proto::CiState;
+        let vis = Visibility::default();
+        let snoozes = crate::next::snooze::Snoozes::default();
+        let words = |ci: Option<CiState>, known: bool, runs: Option<Runs>| {
+            let mut pr = summary(8, true);
+            if let Some(d) = pr.details.as_mut() {
+                d.ci_known = known;
+                d.ci_state = ci;
+                d.runs = runs;
+            }
+            let row = crate::next::NextRow {
+                pr: pr.clone(),
+                reasons: vec![crate::next::Reason::ReadyToMerge],
+                facts_at_ms: None,
+                not_seen_since_ms: None,
+                gates: vec![],
+                looked: None,
+                stale: false,
+                reply_mark: None,
+                ask_mark: None,
+                unsent_mark: None,
+                move_since_ms: None,
+                approvals: Default::default(),
+            };
+            let view = PrView {
+                drift: None,
+                standing: None,
+                summary: pr.clone(),
+                body: String::new(),
+                code: Default::default(),
+                doc: std::sync::Arc::new(crate::markdown::Doc::parse("")),
+                node_id: "PR_8".into(),
+                detail: None,
+                since_review: None,
+                landing: None,
+                files: None,
+                overlap: None,
+                checked: None,
+                main_ci_time: None,
+            };
+            [
+                pr_list_row(&pr, None, 10, &vis),
+                next_row(&row, 10, &vis, &snoozes),
+                pr_status(&view, 10, &vis),
+            ]
+            .map(|r| r["ci_runs"].clone())
+        };
+        let all = |w: Value| [w.clone(), w.clone(), w];
+        let pending = Some(CiState::Pending);
+        assert_eq!(
+            words(pending, true, Some(Runs::Running)),
+            all("running".into())
+        );
+        assert_eq!(
+            words(pending, true, Some(Runs::Waiting)),
+            all("waiting".into())
+        );
+        assert_eq!(words(pending, true, None), all(Value::Null));
+        // Not pending, or not read: the runs say nothing of `ci`.
+        let failing = Some(CiState::Failure);
+        assert_eq!(words(failing, true, Some(Runs::Running)), all(Value::Null));
+        assert_eq!(words(pending, false, Some(Runs::Running)), all(Value::Null));
+    }
+
     #[test]
     fn every_record_shape_is_golden() {
         let mut out: Vec<Value> = Vec::new();
@@ -8063,6 +8153,13 @@ mod golden {
             });
         }
         out.push(next_row(&asked, 10, &vis, &snoozes));
+        // #881: CI pending, and the head's stored runs all wait to start.
+        let mut queued = asked.clone();
+        if let Some(d) = queued.pr.details.as_mut() {
+            d.ci_state = Some(ngt_proto::CiState::Pending);
+            d.runs = Some(crate::checks::Runs::Waiting);
+        }
+        out.push(next_row(&queued, 10, &vis, &snoozes));
         out.push(next_end(queue.rows.len(), false));
 
         let view = PrView {
@@ -8087,6 +8184,15 @@ mod golden {
         merged.summary.state = PrState::Merged;
         merged.summary.details = summary(8, true).details;
         out.push(pr_status(&merged, 10, &vis));
+        // #881: CI pending, and a check run of the head is in progress.
+        let mut running = view.clone();
+        running.summary.details = summary(8, true).details;
+        if let Some(d) = running.summary.details.as_mut() {
+            d.ci_known = true;
+            d.ci_state = Some(ngt_proto::CiState::Pending);
+            d.runs = Some(crate::checks::Runs::Running);
+        }
+        out.push(pr_status(&running, 10, &vis));
         // M4 of #661: the PR ended after its stored detail. The queue, the
         // merge state, mergeable and the blockers were an open PR's.
         {
@@ -8784,10 +8890,27 @@ mod golden {
                 timeout_ms: 1_500_000,
             };
             out.push(watch_meta("me@github.com", &view, plan, 10, &vis));
+            let trust = Trust::host_text(vis.of_id(view.summary.id.repo_db_id));
+            out.push(watch_state(&State::of(&merged), 11, trust));
+            // #881: one check runs, two wait to start, a commit status is
+            // pending: `running` counts only the first.
             out.push(watch_state(
-                &State::of(&merged),
-                11,
-                Trust::host_text(vis.of_id(view.summary.id.repo_db_id)),
+                &State {
+                    pr_state: "open",
+                    verdict: "blocked",
+                    total: 5,
+                    passed: 1,
+                    running: 1,
+                    queued: 2,
+                    pending: 1,
+                    not_finished: 4,
+                    checks_complete: true,
+                    waiting: Some(0),
+                    required_open: Some((false, false)),
+                    ..State::of(&merged)
+                },
+                12,
+                trust,
             ));
             for outcome in [
                 Outcome::Reached,

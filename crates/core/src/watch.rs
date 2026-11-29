@@ -94,7 +94,17 @@ pub struct State {
     pub passed: usize,
     pub failed: usize,
     pub cancelled: usize,
+    /// Check runs in progress (`IN_PROGRESS`), and only them (#881).
     pub running: usize,
+    /// Check runs that wait to start: `QUEUED`, `WAITING`, `REQUESTED`
+    /// or `PENDING` (#881).
+    pub queued: usize,
+    /// Checks with no run status that have not finished: a commit status
+    /// that is pending or expected (#881).
+    pub pending: usize,
+    /// Every check that has not finished (`Outcome::not_finished`):
+    /// `running + queued + pending`. `--until checks` waits on it.
+    pub not_finished: usize,
     /// A state GitHub gave that ngt does not know.
     pub unknown: usize,
     /// Every check of the head was read.
@@ -145,9 +155,15 @@ impl State {
             passed: count(Check::Passed) + count(Check::Skipped),
             failed: count(Check::Failed),
             cancelled: count(Check::Cancelled),
-            // Every check that has not finished (#876): `--until checks`
-            // waits for a queued check too.
-            running: count(Check::Running) + count(Check::Waiting) + count(Check::Pending),
+            // Only a run's own status says it runs or waits (#876, #881).
+            running: count(Check::Running),
+            queued: count(Check::Waiting),
+            pending: count(Check::Pending),
+            // `--until checks` waits for a queued or pending check too.
+            not_finished: checks
+                .iter()
+                .filter(|c| crate::checks::outcome(c).not_finished())
+                .count(),
             unknown: count(Check::Unknown),
             checks_complete: d.is_some_and(|d| d.checks.len() as u64 >= d.checks_total),
             waiting: pr.summary.details.as_ref().and_then(|r| r.waiting),
@@ -182,7 +198,9 @@ impl State {
         if self.total == 0 {
             why.push("no_checks");
         }
-        if self.running > 0 {
+        // Any check that has not finished, not only one that runs
+        // (#881): a queued check still ends as it ends.
+        if self.not_finished > 0 {
             why.push("running");
         }
         if self.unknown > 0 {
@@ -215,7 +233,7 @@ impl State {
 pub fn not_done_words(code: &str) -> &str {
     match code {
         "no_checks" => "no checks yet",
-        "running" => "checks run",
+        "running" => "checks have not finished",
         "check_state_not_known" => "a check's state is not known",
         "checks_not_all_read" => "not every check was read",
         "workflows_waiting_approval" => "workflows wait for approval",
@@ -388,6 +406,9 @@ mod tests {
             failed: 0,
             cancelled: 0,
             running: 2,
+            queued: 0,
+            pending: 0,
+            not_finished: 2,
             unknown: 0,
             checks_complete: true,
             waiting: Some(0),
@@ -415,6 +436,7 @@ mod tests {
             assert_eq!(ends(until, &first, &now), None, "{until:?}");
         }
         now.running = 0;
+        now.not_finished = 0;
         now.passed = 3;
         assert_eq!(ends(Until::Checks, &first, &now), Some(Outcome::Reached));
         assert_eq!(
@@ -442,6 +464,7 @@ mod tests {
         let mut fresh = state();
         fresh.total = 0;
         fresh.running = 0;
+        fresh.not_finished = 0;
         assert_eq!(ends(Until::Checks, &first, &fresh), None);
         assert_eq!(fresh.not_done(), ["no_checks"]);
 
@@ -479,6 +502,7 @@ mod tests {
     fn checks_come_only_when_nothing_is_left_to_run() {
         let listed_done = || State {
             running: 0,
+            not_finished: 0,
             passed: 3,
             ..state()
         };
@@ -508,6 +532,7 @@ mod tests {
             ("running", |s| {
                 s.passed = 2;
                 s.running = 1;
+                s.not_finished = 1;
             }),
         ];
         for (code, change) in cases {
@@ -528,6 +553,7 @@ mod tests {
         let all = State {
             total: 0,
             running: 1,
+            not_finished: 1,
             unknown: 1,
             checks_complete: false,
             waiting: None,
@@ -546,5 +572,32 @@ mod tests {
                 "required_checks_pending"
             ]
         );
+    }
+
+    /// #881: `running` counts only check runs in progress. With only
+    /// queued checks left, `--until checks` still waits: it asks
+    /// `not_finished`, not `running`.
+    #[test]
+    fn checks_wait_while_only_queued_checks_are_left() {
+        let first = state();
+        let queued = State {
+            passed: 1,
+            running: 0,
+            queued: 2,
+            not_finished: 2,
+            ..state()
+        };
+        assert_eq!(queued.not_done(), ["running"]);
+        assert_eq!(ends(Until::Checks, &first, &queued), None);
+        // A pending commit status alone holds it too.
+        let pending = State {
+            passed: 2,
+            running: 0,
+            pending: 1,
+            not_finished: 1,
+            ..state()
+        };
+        assert_eq!(pending.not_done(), ["running"]);
+        assert_eq!(ends(Until::Checks, &first, &pending), None);
     }
 }

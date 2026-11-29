@@ -7,6 +7,11 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `pr list`, `pr status` and `next` give `ci_runs` (#881), as `ngt ci`'s
+  `pr` records do: with `ci` `pending`, `running` when a check run of
+  the head is `IN_PROGRESS`, `waiting` when each check that has not
+  finished is a run that waits to start, else `null` (ngt does not know
+  which). From the same stored column as the board: no new read.
 - Expected main CI time (#669 item 1, doc 72 §3): for a merged PR whose
   CI on the default branch has not settled, `pr status` gives
   `standing.main_ci_usual`: when the first attempt of main CI is usually
@@ -1671,6 +1676,22 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- `ngt watch pr`: `checks.running` now counts only check runs in
+  progress (#881). Before, it counted every check that had not
+  finished. A script that waits while `running > 0` now stops while
+  checks are still queued: wait on the new `checks.not_finished`
+  instead. New fields: `checks.queued` (check runs that wait to start:
+  `QUEUED`, `WAITING`, `REQUESTED` or `PENDING`), `checks.pending`
+  (checks with no run status that have not finished: a pending or
+  expected commit status) and `checks.not_finished` (`running + queued
+  + pending`). `checks.waiting` keeps its meaning: workflows that wait
+  for approval. `--until checks` still waits until no check is
+  unfinished, also when only queued checks are left. The line for
+  people says `N running, M queued, K pending`, only the parts that
+  are not 0.
+- The `:ci` board header leaves out the counts that are 0 (`0
+  running`), and says `N ?` for `N not known` where the long form does
+  not fit on one line (#881). At 120 columns it is one line again.
 - `running` and `waiting` come only from a check run's own status
   (#876). GitHub's `PENDING` rollup holds checks that run and checks
   that are queued, so it no longer reads as `running`:
@@ -1703,8 +1724,8 @@ tool copies the matching section into the GitHub release notes.
     no stored status and can run.
   - `ngt ci`'s `pr` records add `ci_runs` (`running`, `waiting` or
     `null`).
-  - `ngt watch pr`'s `checks.running` still counts every check that has
-    not finished.
+  - `ngt watch pr`'s `checks.running` now splits the same way: see the
+    #881 line above.
 - `ci:running` means one thing in every view (#870). Landed now tells
   CI that runs from CI that waits, from the run status ngt already
   stores: `running` when a workflow's newest run is in progress,
