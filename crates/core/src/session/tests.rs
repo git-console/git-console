@@ -97,6 +97,9 @@ struct State {
     rerun_answers: Mutex<VecDeque<Result<()>>>,
     /// Answered when the queue is empty.
     fallback: Mutex<Option<Vec<PrRecord>>>,
+    /// Answered before `fallback` when the query holds the text: the
+    /// PRs of one search alone.
+    fallback_of: Mutex<Vec<(&'static str, Vec<PrRecord>)>>,
     /// `clock()` at every search call.
     calls: Mutex<Vec<i64>>,
     /// Holds the next search call until the sender fires.
@@ -1333,7 +1336,11 @@ impl Provider for Fake {
             let _ = gate.await;
         }
         let next = self.0.answers.lock().unwrap().pop_front();
-        let mut result = next.unwrap_or_else(|| match self.0.fallback.lock().unwrap().clone() {
+        let of = (self.0.fallback_of.lock().unwrap().iter())
+            .find(|(text, _)| query.contains(text))
+            .map(|(_, prs)| prs.clone());
+        let fallback = || of.or_else(|| self.0.fallback.lock().unwrap().clone());
+        let mut result = next.unwrap_or_else(|| match fallback() {
             Some(prs) => found(prs),
             None => Err(Error::Internal("no more answers".into())),
         });
@@ -8943,7 +8950,11 @@ mod diffs {
         let state_dir = Dir::new("next-looked-order-state");
         STATE_DIR.with(|s| *s.borrow_mut() = Some(state_dir.0.clone()));
         let (mut run, state, dir) = open_session("next-looked-order").await;
-        *state.fallback.lock().unwrap() = Some(vec![pr(1), pr(2)]);
+        // PR 1 and PR 2 ask my review and are not mine. A PR of mine
+        // with no state known has no row, so a "mine" search that also
+        // brought PR 1 would drop its row once `:next`'s sync stored it.
+        (state.fallback_of.lock().unwrap()).push(("review-requested:@me", vec![pr(1), pr(2)]));
+        *state.fallback.lock().unwrap() = Some(Vec::new());
         let next = async |run: &mut Run| loop {
             let Update::Next { shown, syncing, .. } =
                 run.until(|u| matches!(u, Update::Next { .. })).await
@@ -8955,6 +8966,10 @@ mod diffs {
             }
         };
         run.send(Command::Next { sync: false }).await;
+        // The read starts `:next`'s sync. Its end comes first, so the ask
+        // below reads the searches it stored: PR 1 asks my review.
+        run.until(|u| matches!(u, Update::Next { syncing: true, .. }))
+            .await;
         next(&mut run).await;
         let cache = Cache::open(&dir.0, &owner()).unwrap();
         let shown_diff = async |run: &mut Run, head: &str| {
