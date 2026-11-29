@@ -16164,7 +16164,7 @@ mod flow_rows {
             .collect();
         let rows_own = Took {
             from_ms: Some(T - 86_400_000),
-            ..Took::of(&own)
+            ..Took::of(1, &own)
         };
         assert_eq!(*took, rows_own, "the rows' own rule");
         assert_eq!((took.median_ms, took.p90_ms), (minutes(6), minutes(11)));
@@ -20279,7 +20279,7 @@ mod flow_rows {
                     .filter(|r| r.repo == repo && r.ci_on.is_none())
                     .map(|r| r.timing_at(T))
                     .collect();
-                let want = Took::of(&timings);
+                let want = Took::of(1, &timings);
                 let took = facts.took.get(repo).cloned().unwrap_or_default();
                 assert_eq!(
                     (took.n, took.median_ms, &took.excluded),
@@ -20845,7 +20845,7 @@ mod flow_rows {
         // the times, never a median of 20 s.
         let mut ten: Vec<CiTiming> = (0..7).map(|_| timing(&[push("cancelled", 0, 1)])).collect();
         ten.extend([18, 19, 20].map(|m| timing(&[push("success", 0, m)])));
-        let took = Took::of(&ten);
+        let took = Took::of(1, &ten);
         assert_eq!((took.n, took.median_ms), (3, Some(19 * M)));
         assert_eq!(took.excluded, [("cancelled", 7)].into());
         // Under the minimum: no figure, and every reason counted.
@@ -20857,7 +20857,7 @@ mod flow_rows {
             timing(&[queue("success", -9, -1)]),
             timing(&[]),
         ];
-        let took = Took::of(&few);
+        let took = Took::of(1, &few);
         assert_eq!((took.n, took.median_ms, took.p90_ms), (1, None, None));
         let reasons = [("failed", 1), ("queue", 1), ("rerun", 1), ("skipped", 1)];
         assert_eq!(took.excluded, reasons.into());
@@ -20924,7 +20924,7 @@ mod flow_rows {
                 actions: Actions::Green,
                 ..Default::default()
             };
-            Took::of(&took.into_iter().map(green).collect::<Vec<_>>())
+            Took::of(1, &took.into_iter().map(green).collect::<Vec<_>>())
         };
         assert_eq!(of(vec![]), Took::default());
         let two = of(vec![5, 1]);

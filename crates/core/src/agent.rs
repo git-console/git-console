@@ -7083,13 +7083,14 @@ mod golden {
                     "o/r".to_owned(),
                     crate::landed::Took {
                         from_ms: Some(3),
-                        ..crate::landed::Took::of(&[60_000, 120_000, 540_000].map(|ms| {
-                            crate::landed::CiTiming {
+                        ..crate::landed::Took::of(
+                            1,
+                            &[60_000, 120_000, 540_000].map(|ms| crate::landed::CiTiming {
                                 took_ms: Some(ms),
                                 actions: crate::landed::Actions::Green,
                                 ..Default::default()
-                            }
-                        }))
+                            }),
+                        )
                     },
                 )]
                 .into(),

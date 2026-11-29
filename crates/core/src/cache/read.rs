@@ -10143,7 +10143,7 @@ pub(super) fn window_tooks(
         if landings.peek().is_none() {
             continue;
         }
-        let mut took = RepoTook::new(lists(*repo)?, r.retention_days, window)?;
+        let mut took = RepoTook::new(*repo, lists(*repo)?, r.retention_days, window)?;
         let of = LandingRunsOf {
             repo: *repo,
             on: chain.by_seq(*repo),
@@ -10154,13 +10154,14 @@ pub(super) fn window_tooks(
             let (runs, cut) = of.of(l);
             took.add(l, runs, cut);
         }
-        out.insert(r.name.clone(), took.took());
+        out.insert(r.name.clone(), took.took()?);
     }
     Ok(out)
 }
 
 /// One repo's landings of a window, for `window_took`.
 struct RepoTook {
+    repo_db_id: i64,
     lists: RunLists,
     retention: crate::ci::Retention,
     now_ms: i64,
@@ -10176,13 +10177,19 @@ struct RepoTook {
 }
 
 impl RepoTook {
-    fn new(lists: RunLists, days: Option<i64>, (since_ms, now_ms): (i64, i64)) -> Result<Self> {
+    fn new(
+        repo_db_id: i64,
+        lists: RunLists,
+        days: Option<i64>,
+        (since_ms, now_ms): (i64, i64),
+    ) -> Result<Self> {
         let days = days
             .map(|d| u32::try_from(d).map_err(|_| corrupt("retention", &d.to_string())))
             .transpose()?;
         let kept = days.map(|d| now_ms - i64::from(d) * 86_400_000);
         let start = lists.0.start_ms;
         Ok(Self {
+            repo_db_id,
             lists,
             retention: crate::ci::Retention { days },
             now_ms,
@@ -10217,15 +10224,17 @@ impl RepoTook {
         self.timings.push(timing);
     }
 
-    fn took(self) -> crate::landed::Took {
+    fn took(self) -> Result<crate::landed::Took> {
         let from = match (self.oldest_gone, self.oldest_run) {
             (Some(gone), Some(run)) if gone < run => self.from_ms.map(|f| f.max(run)),
             _ => self.from_ms,
         };
-        crate::landed::Took {
+        let repo = u64::try_from(self.repo_db_id)
+            .map_err(|_| corrupt("repo ID", &self.repo_db_id.to_string()))?;
+        Ok(crate::landed::Took {
             from_ms: from,
-            ..crate::landed::Took::of(&self.timings)
-        }
+            ..crate::landed::Took::of(repo, &self.timings)
+        })
     }
 }
 

@@ -2041,7 +2041,7 @@ pub fn landed(now: Time) -> Feed {
             }
             by_repo
                 .into_iter()
-                .map(|(repo, t)| (repo, Took::of(&t)))
+                .map(|(repo, t)| (repo.clone(), Took::of(repo_id(&repo), &t)))
                 .collect()
         },
         main: crate::landed::MainState {

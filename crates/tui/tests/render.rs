@@ -17693,7 +17693,7 @@ mod landed_view {
             actions: ngt_core::landed::Actions::Green,
             ..Default::default()
         };
-        ngt_core::landed::Took::of(&times.map(green).collect::<Vec<_>>())
+        ngt_core::landed::Took::of(1, &times.map(green).collect::<Vec<_>>())
     }
     use ngt_core::landed::{Ci, Feed, Filter, LandedRow, PrLink, Release};
 

@@ -3181,7 +3181,10 @@ fn open_full_landed_with(app: &mut ngt_tui::app::App, outside: u64) -> ngt_core:
                         ..Default::default()
                     };
                     let times: Vec<_> = (1..=25).map(green).collect();
-                    (format!("org/repo-{r}"), ngt_core::landed::Took::of(&times))
+                    (
+                        format!("org/repo-{r}"),
+                        ngt_core::landed::Took::of(r, &times),
+                    )
                 })
                 .collect(),
             reverted: 3,

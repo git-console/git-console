@@ -2076,9 +2076,19 @@ pub struct Took {
 pub const TOOK_MEDIAN_FROM: u64 = 3;
 pub const TOOK_P90_FROM: u64 = 10;
 
+/// The rule of `Took` (NEX-440): one repo's green first attempts, the
+/// median from `TOOK_MEDIAN_FROM`, the 90th percentile from
+/// `TOOK_P90_FROM`, by nearest rank (`stats::Measure`).
+pub const TOOK_RULE: crate::stats::Rule = crate::stats::Rule {
+    name: "ci_took",
+    value_from: TOOK_MEDIAN_FROM,
+    spread_from: TOOK_MEDIAN_FROM,
+    p90_from: TOOK_P90_FROM,
+};
+
 impl Took {
-    /// From each commit's timing, in any order.
-    pub fn of(timings: &[CiTiming]) -> Self {
+    /// From each commit's timing of one repo, in any order.
+    pub fn of(repo_db_id: u64, timings: &[CiTiming]) -> Self {
         let mut took = Vec::new();
         let mut excluded = BTreeMap::new();
         for t in timings {
@@ -2088,16 +2098,13 @@ impl Took {
                 (reason, _) => *excluded.entry(reason.key()).or_default() += 1,
             }
         }
-        took.sort_unstable();
-        let n = took.len() as u64;
-        // Nearest rank: the smallest value with at least p of them at or
-        // below it.
-        let rank = |p: u64| took[usize::try_from((p * n).div_ceil(100)).unwrap_or(1).max(1) - 1];
+        let m = crate::stats::Measure::of_repo(TOOK_RULE, "landed_ci", repo_db_id, took)
+            .with_excluded(excluded);
         Self {
-            n,
-            median_ms: (n >= TOOK_MEDIAN_FROM).then(|| rank(50)),
-            p90_ms: (n >= TOOK_P90_FROM).then(|| rank(90)),
-            excluded,
+            n: m.n,
+            median_ms: m.value,
+            p90_ms: m.p90,
+            excluded: m.excluded,
             from_ms: None,
         }
     }

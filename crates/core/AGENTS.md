@@ -1404,3 +1404,11 @@ actionable.
   those words, so a renamed limit fails it. The flow nesting limit
   (`recursion limit exceeded`, at 256) is the parser's own, not the
   budget's.
+
+- A median or percentile that ngt shows goes through `stats::Measure`
+  (NEX-440, doc 72 section 5): one repo's samples (`Measure::of` refuses
+  two repos), nearest rank, each value only from its `Rule`'s count
+  (`None` below it: too few), no mean, and with its window, coverage,
+  source and the cases not known or left out. `landed::Took` is the
+  first number on it (`TOOK_RULE`); the checks view's medians
+  (`check_history`) and `timing.rs` still have their own rules.
