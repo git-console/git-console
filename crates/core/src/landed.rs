@@ -240,8 +240,12 @@ pub struct RepoReverts {
     /// The numbers of the chain commits whose message was not read, lowest
     /// first.
     pub gaps: Vec<i64>,
-    /// It holds a landing whose revert link was not read (NEX-69).
-    pub landing_unread: bool,
+    /// When the newest landing whose revert link was not read landed,
+    /// on the host's clock (NEX-69). `None`: it holds none. A revert
+    /// lands after the change it reverts, so such a landing makes only
+    /// the changes that landed before it, or with it, not known (#898).
+    /// `i64::MAX`: one whose time is not stored, which could be any.
+    pub landing_unread_ms: Option<i64>,
     /// The commits of its releases that are on the stored chain. Another
     /// release is cut from a branch, which can hold a backported revert.
     pub chain_tags: HashSet<String>,
@@ -315,7 +319,9 @@ impl RepoReverts {
                 _ => RevertState::None,
             };
             // A commit not read yet could name it: unknown, not "none".
-            let by = match self.landing_unread || self.unread_above(seq) {
+            // A landing not read that landed before it cannot (#898).
+            let unread_after = self.landing_unread_ms.is_some_and(|at| at >= landed_ms);
+            let by = match unread_after || self.unread_above(seq) {
                 true => RevertLink::Unknown,
                 false => RevertLink::None,
             };

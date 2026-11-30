@@ -2739,6 +2739,12 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- An old landing whose revert link was never read no longer makes every
+  change of its repo "revert not known" (#898). A revert lands after the
+  change it reverts, so such a landing now leaves the changes that landed
+  after it known. On one account, 53 landings from a repo's first week
+  made 433 of 451 landed PRs read "whether it was reverted later is not
+  known", in Landed, the PR's path, Following and `ngt shipped`.
 - Following follows my PRs that no section stored (#897). A PR opened
   and merged between two syncs, or while no TUI ran, was never followed;
   on one account that was 301 of 582 recent PRs. A landing whose PR's

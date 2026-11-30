@@ -7911,15 +7911,21 @@ pub(super) fn pushes_to_read(
 }
 
 /// The repos that hold a landing whose revert link was not read (rule 23),
-/// from its own index (rule 90): the rows that say so, never every landing.
-/// A landing with a chain row is left out: the chain row says it (read, or
-/// a gap that makes only the changes below it not known, #726). Else one
-/// such landing made "reverted by" unknown on every row of its repo.
+/// with the newest time such a landing landed, from its own index (rule
+/// 90): the rows that say so, never every landing. A landing with a chain
+/// row is left out: the chain row says it (read, or a gap that makes only
+/// the changes below it not known, #726). A revert lands after what it
+/// reverts, so the time keeps the newer changes known (#898): before, one
+/// old landing made "reverted by" unknown on every row of its repo. A
+/// landing whose event is not stored has no time: it could be any.
 pub(super) const REVERTS_UNREAD_SQL: &str = "
-SELECT DISTINCT c.repo_db_id FROM landed_commits c INDEXED BY landed_reverts_unread
+SELECT c.repo_db_id, max(coalesce(e.occurred_at_ms, 9223372036854775807))
+FROM landed_commits c INDEXED BY landed_reverts_unread
+LEFT JOIN events e ON e.event_key = c.event_key
 WHERE c.reverts_known = 0
   AND NOT EXISTS (SELECT 1 FROM main_chain m
-                  WHERE m.repo_db_id = c.repo_db_id AND m.oid = c.oid)";
+                  WHERE m.repo_db_id = c.repo_db_id AND m.oid = c.oid)
+GROUP BY c.repo_db_id";
 
 /// The order of landed rows: newest landing first. The row ID last:
 /// `Reach::branch_rows` picks by the same order (NEX-378).
@@ -8970,12 +8976,12 @@ pub(super) fn all_reverts(conn: &Connection) -> Result<crate::landed::AllReverts
     for (repo, seq) in gaps {
         out.repos.entry(repo).or_default().gaps.push(seq);
     }
-    let unread: Vec<i64> = conn
+    let unread: Vec<(i64, i64)> = conn
         .prepare_cached(REVERTS_UNREAD_SQL)
-        .and_then(|mut s| s.query_map([], |r| r.get(0))?.collect())
+        .and_then(|mut s| s.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect())
         .map_err(|e| Error::cache("read the unread revert links", e))?;
-    for repo in unread {
-        out.repos.entry(repo).or_default().landing_unread = true;
+    for (repo, at) in unread {
+        out.repos.entry(repo).or_default().landing_unread_ms = Some(at);
     }
     let on_chain: Vec<(i64, String)> = conn
         .prepare_cached(

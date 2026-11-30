@@ -16276,8 +16276,9 @@ mod landed {
 
     /// #726: the push `b` names a revert ngt cannot read. Only the changes
     /// below it may be reverted: the merge `c` above it keeps "reverted by
-    /// none". A landing without a chain row says nothing of its place: then
-    /// every row's "reverted by" is unknown.
+    /// none". A landing without a chain row says nothing of its place, but
+    /// its time does (#898): a revert lands after what it reverts, so `c`,
+    /// which landed after `b`, stays known, and `b` itself is not.
     #[tokio::test(start_paused = true)]
     async fn a_revert_ngt_cannot_read_leaves_the_commits_above_it_known() {
         use crate::landed::{RevertLink, RevertRead};
@@ -16328,7 +16329,7 @@ mod landed {
         assert_eq!(
             links().await,
             [
-                ('c', RevertLink::None, RevertLink::Unknown),
+                ('c', RevertLink::None, RevertLink::None),
                 ('b', RevertLink::Unknown, RevertLink::Unknown),
             ]
         );

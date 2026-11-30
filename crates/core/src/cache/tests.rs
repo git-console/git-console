@@ -18929,6 +18929,83 @@ mod flow_rows {
         );
     }
 
+    /// #898: a landing whose revert link was not read makes only the
+    /// changes that landed before it, or with it, not known. A revert
+    /// lands after what it reverts: an old unread landing leaves every
+    /// newer change known (one of 2026-09 made 433 of 451 of the
+    /// founder's landed PRs "revert not known").
+    #[tokio::test]
+    async fn an_unread_landing_leaves_newer_changes_known() {
+        use crate::landed::RevertLink;
+        let main = "refs/heads/main";
+        // Event 3 is the oldest, event 1 the newest (`ev`).
+        let events = vec![
+            ev(3, "push", main, 'a'),
+            ev(2, "push", main, 'b'),
+            ev(1, "push", main, 'c'),
+        ];
+        let (_dir, cache) = setup("unread-landing-time", events).await;
+        let commits = vec![
+            commit(3, 'a', 0, PrLink::None, None),
+            commit(2, 'b', 0, PrLink::None, None),
+            commit(1, 'c', 0, PrLink::None, None),
+        ];
+        cache
+            .record_landed(landed(commits, &[3, 2, 1], vec![]), T, T)
+            .await
+            .unwrap();
+        let unread = |c: char| {
+            let cache = cache.clone();
+            async move {
+                cache
+                    .call(move |conn| {
+                        conn.execute(
+                            "UPDATE landed_commits SET reverts_known = 0 WHERE oid = ?1",
+                            [oid(c)],
+                        )
+                        .map_err(|e| Error::cache("test", e))
+                    })
+                    .await
+                    .unwrap();
+            }
+        };
+        let not_known = || async {
+            let filter = crate::landed::Filter {
+                since: crate::events::Since::Ago(crate::landed::REACH),
+                ..Default::default()
+            };
+            let feed = cache
+                .landed_feed(filter, T - 30 * 86_400_000, T, vec![1], true)
+                .await
+                .unwrap();
+            let mut said: Vec<(char, bool)> = ['a', 'b', 'c']
+                .into_iter()
+                .map(|c| {
+                    let row = feed.rows.iter().find(|r| r.oid == oid(c)).unwrap();
+                    (c, row.reverted_by == RevertLink::Unknown)
+                })
+                .collect();
+            said.sort();
+            said
+        };
+        assert_eq!(
+            not_known().await,
+            vec![('a', false), ('b', false), ('c', false)]
+        );
+        // The oldest landing not read: no newer change is touched.
+        unread('a').await;
+        assert_eq!(
+            not_known().await,
+            vec![('a', true), ('b', false), ('c', false)]
+        );
+        // The newest not read: it could revert every change before it.
+        unread('c').await;
+        assert_eq!(
+            not_known().await,
+            vec![('a', true), ('b', true), ('c', true)]
+        );
+    }
+
     /// #662: the unread revert links of a repo come from their own index,
     /// also in a cache with statistics; a cache from before step 90 gets
     /// it.
@@ -23060,9 +23137,11 @@ mod flow_rows {
         let scope = std::sync::Arc::new(Scope::parse(None, "-@dependabot").unwrap());
         let board = cache.ci_board(vec![1], Some(scope), 50, T).await.unwrap();
         assert_eq!(board.red, facts.main.red, "the board keeps the red main");
-        // #662: a landing whose revert link was not read could revert any
-        // other: those are not known to be reverted, and not known not to
-        // be. The count holds the known one alone, under people too.
+        // #662: a landing whose revert link was not read could revert the
+        // others: those are not known to be reverted, and not known not to
+        // be. The count holds the known one alone, under people too. #898:
+        // only the ones that landed before it or with it (`e` and `f`); a
+        // revert lands after what it reverts, so `b` and `d` stay known.
         cache
             .call(|conn| {
                 conn.execute(
@@ -23074,12 +23153,12 @@ mod flow_rows {
             .await
             .unwrap();
         use crate::landed::RevertLink;
-        for (filter, reverted, not_known) in [
-            (None, 1, 4),
-            (Some("@lena"), 1, 0),
-            (Some("-@lena"), 0, 4),
-            (Some("-author-kind:bot"), 1, 3),
-            (Some("author-kind:bot"), 0, 1),
+        for (filter, reverted, not_known, none) in [
+            (None, 1, 2, 2),
+            (Some("@lena"), 1, 0, 0),
+            (Some("-@lena"), 0, 2, 2),
+            (Some("-author-kind:bot"), 1, 2, 1),
+            (Some("author-kind:bot"), 0, 0, 1),
         ] {
             let feed = read(filter).await;
             let said = |f: &dyn Fn(&RevertLink) -> bool| {
@@ -23092,7 +23171,7 @@ mod flow_rows {
                     said(&|l| matches!(l, RevertLink::Unknown)),
                     said(&|l| matches!(l, RevertLink::None)),
                 ),
-                (reverted, reverted, not_known, 0),
+                (reverted, reverted, not_known, none),
                 "{filter:?}"
             );
         }
