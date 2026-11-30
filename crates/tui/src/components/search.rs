@@ -207,6 +207,9 @@ fn commit_end(c: &CommitHit) -> String {
 /// the cells of its org and no others.
 #[derive(Debug, Clone, Copy)]
 struct Columns {
+    /// The star's cells after the ref (NEX-438), once what is followed
+    /// is known.
+    star: bool,
     refs: usize,
     title: usize,
     state: usize,
@@ -214,14 +217,14 @@ struct Columns {
 }
 
 impl Columns {
-    fn new(cols: usize, w: &Widths) -> Self {
+    fn new(cols: usize, w: &Widths, star: bool) -> Self {
         let Grid {
             title,
             cols: [state, when, refs],
         } = columns::fit(
             cols,
             cols,
-            LEAD,
+            LEAD + if star { super::follow::MARK_W } else { 0 },
             [
                 Col::new(w.state, "STATE".len(), 10).least(),
                 // The last one ends the row.
@@ -230,6 +233,7 @@ impl Columns {
             ],
         );
         Self {
+            star,
             refs,
             title,
             state,
@@ -248,6 +252,8 @@ impl Columns {
         let mut text = " ".repeat(LEAD);
         for (w, name) in [
             (self.refs, "REF"),
+            // Over the star's cells, if any: blank.
+            (if self.star { super::follow::MARK_W } else { 0 }, ""),
             (self.title, "TITLE"),
             (self.state, "STATE"),
             (self.when, "WHEN"),
@@ -260,7 +266,12 @@ impl Columns {
     }
 
     /// A hit's first line. The ref is whole and one piece, for its link.
-    fn line(&self, values: [&str; 4], t: &crate::theme::Theme) -> Line<'static> {
+    fn line(
+        &self,
+        values: [&str; 4],
+        star: Vec<Span<'static>>,
+        t: &crate::theme::Theme,
+    ) -> Line<'static> {
         let ell = t.icons.ellipsis;
         let [refs, title, state, when] = values;
         let mut spans = vec![Span::raw(" ".repeat(LEAD))];
@@ -268,6 +279,9 @@ impl Columns {
         let refs = clean(refs);
         let pad = " ".repeat(self.refs.saturating_sub(width(&refs)));
         spans.push(Span::styled(format!("{refs}{pad}"), t.body));
+        if self.star {
+            spans.extend(star);
+        }
         if self.title > 0 {
             spans.push(Span::raw(cell(title, self.title, ell)));
         }
@@ -756,7 +770,16 @@ impl SearchView {
         // The age of the text that matched (#693), not of the row.
         let age = format!("read {}", ago(ctx.now_ms, hit.read_at_ms));
         let pr_ref = pr_text(hit, repos, c.ref_cells(), ctx.theme.icons.ellipsis);
-        c.line([&pr_ref, &pr.title, Self::pr_state(hit), &age], ctx.theme)
+        // NEX-438: followed, as the set says; else its blank.
+        let star = match ctx.follows.filter(|_| c.star) {
+            Some(f) => super::follow::mark(f.pr(&pr.id), ctx.theme),
+            None => Vec::new(),
+        };
+        c.line(
+            [&pr_ref, &pr.title, Self::pr_state(hit), &age],
+            star,
+            ctx.theme,
+        )
     }
 
     /// `org/repo c0ffeec`.
@@ -780,7 +803,19 @@ impl SearchView {
     fn commit_line(c: &CommitHit, cols: &Columns, repos: &Repos, ctx: &Ctx<'_>) -> Line<'static> {
         let age = format!("landed {}", ago(ctx.now_ms, c.landed_at_ms));
         let text = commit_text(c, repos, cols.ref_cells(), ctx.theme.icons.ellipsis);
-        cols.line([&text, &c.headline, &Self::commit_pr(c), &age], ctx.theme)
+        let number = match c.pr {
+            ngt_core::landed::PrLink::Pr(n) => Some(n),
+            ngt_core::landed::PrLink::None | ngt_core::landed::PrLink::Unknown => None,
+        };
+        let star = match ctx.follows {
+            Some(f) => super::follow::mark_of_ref(f, &c.repo, number, ctx.theme),
+            None => Vec::new(),
+        };
+        cols.line(
+            [&text, &c.headline, &Self::commit_pr(c), &age],
+            star,
+            ctx.theme,
+        )
     }
 
     /// Where the terms show in a PR, marked; empty when no term shows as
@@ -1211,7 +1246,7 @@ impl Component for SearchView {
         }
         let cols = usize::from(body.width.max(1));
         let len = self.len();
-        let c = Columns::new(cols, &self.widths);
+        let c = Columns::new(cols, &self.widths, ctx.follows.is_some());
         // The column heads over the hits, as landed's (NEX-288).
         let body = if len > 0 {
             let [heads, body] =

@@ -546,7 +546,7 @@ impl Columns {
     /// holds it whole.
     fn new(cols: usize, w: &Widest, now_ms: i64, star: bool) -> Self {
         // The cursor, the glyphs and their gaps, and the star's cells.
-        let lead = 1 + 6 + 1 + if star { super::follow::STAR_W } else { 0 };
+        let lead = 1 + 6 + 1 + if star { super::follow::MARK_W } else { 0 };
         let age = w.ages.width(now_ms);
         let refs = Col::new(w.refs, 2, REF_CAP);
         let why = Col::new(w.why, "WHY IT IS HERE".len(), WHY_CAP)
@@ -1795,16 +1795,20 @@ impl NextView {
             Span::raw(" "),
             Span::styled(fit(&pr_text(row, w, c.pr, ell), c.pr, ell), dim(t.muted)),
             Span::raw("  "),
-            // NEX-438: followed, as the set says; else its blank.
-            if c.star {
-                super::follow::star(ctx.follows.and_then(|f| f.pr(&row.pr.id)), t)
-            } else {
-                Span::raw("")
-            },
+        ];
+        // NEX-438: followed, as the set says: its star and path; else its
+        // blank.
+        if c.star {
+            spans.extend(super::follow::mark(
+                ctx.follows.and_then(|f| f.pr(&row.pr.id)),
+                t,
+            ));
+        }
+        spans.extend([
             Span::styled(tag, dim(t.body)),
             Span::styled(title, dim(Style::default())),
             Span::raw(if c.why > 0 { "  " } else { "" }),
-        ];
+        ]);
         // The parts, ` · ` between them, cut to the column and padded.
         let mut why: Vec<Span<'static>> = Vec::new();
         for (i, (text, tone)) in Self::why(row).into_iter().enumerate() {
@@ -1862,14 +1866,17 @@ impl NextView {
             Span::raw("  "),
             Span::styled(fit(&issue_text(row, w, c.pr, ell), c.pr, ell), t.muted),
             Span::raw("  "),
-            if c.star {
-                super::follow::star(ctx.follows.and_then(|f| f.issue(&row.issue.id)), t)
-            } else {
-                Span::raw("")
-            },
+        ];
+        if c.star {
+            spans.extend(super::follow::mark(
+                ctx.follows.and_then(|f| f.issue(&row.issue.id)),
+                t,
+            ));
+        }
+        spans.extend([
             Span::styled(fit(&clean(&r.title), c.title, ell), Style::default()),
             Span::raw(if c.why > 0 { "  " } else { "" }),
-        ];
+        ]);
         let mut why: Vec<Span<'static>> = Vec::new();
         for (i, (text, tone)) in issue_why(row).into_iter().enumerate() {
             if i > 0 {
@@ -2120,7 +2127,7 @@ impl NextView {
         // columns on a narrow screen.
         let ell = t.icons.ellipsis;
         // Over the star's cells, if any: blank.
-        let star = if c.star { super::follow::STAR_W } else { 0 };
+        let star = if c.star { super::follow::MARK_W } else { 0 };
         let mut text = format!(
             "{:7}{}  {:star$}{}",
             "",

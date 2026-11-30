@@ -23135,6 +23135,21 @@ mod ci_view {
         assert!(screen.contains("No check matches"), "{screen}");
     }
 
+    /// Review of #862: a PR not in this account's cache says it as the PR
+    /// view does, with the key that helps.
+    #[test]
+    fn checks_of_a_pr_not_stored_say_so_in_the_form() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.press(KeyCode::Char('C'));
+        h.app.update(&Update::PrMissing(queue()[0].id.clone()));
+        let screen = h.screen(100, 24);
+        let words = screen.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            words.contains("Not in this account's cache · esc goes back, where r syncs"),
+            "{screen}"
+        );
+    }
+
     #[test]
     fn ci_before_the_checks_load() {
         let mut h = Harness::new(IconSet::Unicode).with(normal());
@@ -56633,16 +56648,72 @@ mod star {
         assert_eq!(title(&unknown), title(&before), "{unknown}");
         // No cells for a star: the title right after the number.
         assert!(line(&unknown, "TITLE").contains("# TITLE"), "{unknown}");
+        // A followed PR whose standing is known: its path's cells.
+        let mut rows = set();
+        rows[2].standing = Some(ngt_core::standing::Standing {
+            stage: ngt_core::standing::Stage::Queue,
+            track: ngt_core::standing::Track::On,
+            ci: ngt_core::standing::MainCi::Passed,
+            since_ms: None,
+            as_of_ms: Some(NOW - MIN),
+            old_ms: None,
+            release: None,
+            via: Some(ngt_core::standing::Via::MergeQueue),
+        });
+        let mut on_way = Harness::new(IconSet::Unicode).with(normal());
+        sent(&mut on_way, rows, Some(NOW - MIN), 0);
+        let screen = on_way.screen(120, 35);
+        assert!(
+            line(&screen, "#4807").contains("✶ ✓◉◦◦ Add rate"),
+            "{screen}"
+        );
+        // Off track at main CI, and a track not known from the stage on.
+        let standing = |stage, track| {
+            Some(ngt_core::standing::Standing {
+                stage,
+                track,
+                ci: ngt_core::standing::MainCi::Passed,
+                since_ms: None,
+                as_of_ms: Some(NOW - MIN),
+                old_ms: None,
+                release: None,
+                via: None,
+            })
+        };
+        let mut rows = set();
+        use ngt_core::standing::{Off, Stage, Track, Unknown};
+        rows[0].standing = standing(Stage::Unreleased, Track::Off(Off::MainRedSince));
+        rows[2].standing = standing(Stage::Queue, Track::Unknown(Unknown::Hidden));
+        let mut mixed = Harness::new(IconSet::Unicode).with(normal());
+        sent(&mut mixed, rows, Some(NOW - MIN), 0);
+        let screen = mixed.screen(120, 35);
+        assert!(
+            line(&screen, "#4812").contains("✶ ✓✓✗◦ Fix token"),
+            "{screen}"
+        );
+        assert!(
+            line(&screen, "#4807").contains("✶ ✓??? Add rate"),
+            "{screen}"
+        );
         sent(&mut h, set(), Some(NOW - MIN), 3);
         assert!(!h.screen(120, 35).contains('✶'), "held out");
         sent(&mut h, set(), Some(NOW - MIN), 0);
         let known = h.screen(120, 35);
-        assert!(line(&known, "#4812").contains("✶ Fix token"), "{known}");
+        // Its star, its path's four cells (no standing: not known) and a
+        // space before the title.
+        assert!(
+            line(&known, "#4812").contains("✶ ???? Fix token"),
+            "{known}"
+        );
         assert!(!line(&known, "#9921").contains('✶'), "muted: {known}");
         assert!(line(&known, "#4807").contains("✶ "), "mine: {known}");
         assert!(!line(&known, "#311").contains('✶'), "{known}");
         let heads = line(&known, "TITLE");
-        assert!(heads.contains("#   TITLE"), "{known}");
+        // The number's gap, then the mark's seven cells, blank.
+        assert!(
+            heads.contains(&format!("#{}TITLE", " ".repeat(8))),
+            "{known}"
+        );
         assert_eq!(at(heads, "TITLE"), title(&known), "{known}");
         let star = at(line(&known, "#4812"), "✶");
         assert!(heads.chars().nth(star) == Some(' '), "{known}");
@@ -56650,7 +56721,10 @@ mod star {
         let mut h = Harness::new(IconSet::Ascii).with(normal());
         sent(&mut h, set(), Some(NOW - MIN), 0);
         let ascii = h.screen(120, 35);
-        assert!(line(&ascii, "#4812").contains("& Fix token"), "{ascii}");
+        assert!(
+            line(&ascii, "#4812").contains("& ???? Fix token"),
+            "{ascii}"
+        );
     }
 
     /// Another account: the old account's stars go with its views (review
@@ -56670,6 +56744,112 @@ mod star {
         let screen = h.screen(120, 35);
         assert!(line(&screen, "#4812").contains("Fix token"), "{screen}");
         assert!(!screen.contains('✶'), "{screen}");
+    }
+
+    /// Activity, search and the issues view: the same mark, a PR found by
+    /// its ID or by its repo and number, an issue by its ID.
+    #[test]
+    fn activity_search_and_issues_star_what_is_followed() {
+        // Activity's event of #14437, by its repo and number.
+        let feed = super::activity_view::feed();
+        let mut pr = queue()[0].clone();
+        pr.id.number = 14437;
+        pr.pr_ref.full_name = feed.rows[1].repo.clone();
+        let mut h = super::activity_view::opened(IconSet::Unicode);
+        sent(
+            &mut h,
+            vec![followed(&pr, Follow::Chosen)],
+            Some(NOW - MIN),
+            0,
+        );
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("✶ ????"), "{screen}");
+        // Search's hit of #4812.
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        sent(&mut h, set(), Some(NOW - MIN), 0);
+        super::search_view::search_for(&mut h, "token refresh");
+        let _ = super::search_view::searches(&mut h);
+        super::search_view::answered(&mut h, 1, super::search_view::found());
+        let screen = h.screen(160, 40);
+        assert!(line(&screen, "4812").contains("✶ ????"), "{screen}");
+        // Activity at 80 columns: the mark after the time still.
+        let mut h = super::activity_view::opened(IconSet::Unicode);
+        sent(
+            &mut h,
+            vec![followed(&pr, Follow::Chosen)],
+            Some(NOW - MIN),
+            0,
+        );
+        let narrow = h.screen(80, 24);
+        assert!(narrow.contains("✶ ????"), "{narrow}");
+        // The issues view's #4788, by its ID.
+        let issue = super::issues_view::rows().remove(0);
+        let mut h = super::issues_view::open(IconSet::Unicode);
+        let row = FollowedRow {
+            what: What::Issue(issue.id.clone(), Some(Box::new(issue.clone()))),
+            repo: issue.record.repo.full_name.clone(),
+            follow: Follow::Chosen,
+            past_end: false,
+            standing: None,
+            waits: None,
+        };
+        sent(&mut h, vec![row.clone()], Some(NOW - MIN), 0);
+        let screen = h.screen(160, 40);
+        assert!(line(&screen, "#4788").contains("✶ ????"), "{screen}");
+        // An issue that no PR closes has no path (review of #887): the
+        // star and blanks, as its FIX cell and the Following tab say.
+        let mut no_fix = issue.clone();
+        no_fix.record.fixes = Some(ngt_core::issues::Fixes {
+            total: 0,
+            prs: Vec::new(),
+        });
+        let mut h = super::issues_view::open(IconSet::Unicode);
+        let row = FollowedRow {
+            what: What::Issue(no_fix.id.clone(), Some(Box::new(no_fix))),
+            ..row
+        };
+        sent(&mut h, vec![row], Some(NOW - MIN), 0);
+        let screen = h.screen(160, 40);
+        let shown = line(&screen, "#4788");
+        assert!(shown.contains("✶      "), "{screen}");
+        assert!(!shown.contains("????"), "{screen}");
+    }
+
+    /// #885: an ended PR of mine. Within its 30 days the set holds it,
+    /// followed by itself: its mark, and `*` mutes it. Past them it is not
+    /// in the set: no mark, and `*` follows it. The mark and the label say
+    /// the same.
+    #[test]
+    fn an_ended_pr_of_mine_has_the_mark_while_star_mutes_it() {
+        let mut mine = queue()[0].clone();
+        mine.author_login = Some("torben".into());
+        mine.state = ngt_proto::PrState::Merged;
+        let mut list = normal();
+        list.prs[0] = mine.clone();
+        let label = |h: &mut Harness| {
+            h.press(KeyCode::Char('?'));
+            type_text(h, "*");
+            let help = h.screen(120, 35);
+            h.press(KeyCode::Esc);
+            h.press(KeyCode::Esc);
+            let words = help.split_whitespace().collect::<Vec<_>>().join(" ");
+            ["unfollow", "unmute", "mute", "follow"]
+                .into_iter()
+                .find(|w| words.contains(&format!("* {w} ")))
+                .unwrap_or_else(|| panic!("{help}"))
+        };
+        for (held, mark, says) in [(true, true, "mute"), (false, false, "follow")] {
+            let mut h = Harness::new(IconSet::Unicode).with(list.clone());
+            let rows = if held {
+                vec![followed(&mine, Follow::Auto)]
+            } else {
+                Vec::new()
+            };
+            sent(&mut h, rows, Some(NOW - MIN), 0);
+            let screen = h.screen(120, 35);
+            assert_eq!(line(&screen, "#4812").contains('✶'), mark, "{screen}");
+            assert_eq!(label(&mut h), says, "held {held}");
+        }
     }
 
     /// `?` names the star in its legend, by the icon set: `&` in ascii,
@@ -56716,7 +56896,7 @@ mod star {
         let screen = h.screen(160, 34);
         // The row, not the preview beside it, which names the PR too.
         let row = line(&screen, "refresh [reverted]");
-        assert!(row.contains("#14437  ✶ Fix the lock"), "{screen}");
+        assert!(row.contains("#14437  ✶ ???? Fix the lock"), "{screen}");
         assert_eq!(screen.matches('✶').count(), 1, "{screen}");
     }
 

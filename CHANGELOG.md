@@ -162,8 +162,10 @@ tool copies the matching section into the GitHub release notes.
   or issue under the cursor, or mutes one of yours. The choices are kept
   per account in the state directory (`follows/`), so a cache rebuild
   keeps them.
-- What you follow has a star (NEX-438): `✶` (ascii `&`) before the title
-  in the PR list, `:next` and landed, and the PR view says `✶ following`
+- What you follow has a star (NEX-438): `✶` (ascii `&`) and the four cells
+  of its path (review, merge, main CI, release) before the title in the PR
+  list, `:next`, landed, search and the issues view, after the time in
+  Activity, and the PR view says `✶ following`
   (`(yours)` for your own). A muted PR of yours has none. The star shows
   once ngt has read the whole set; before that the list has no cells for
   it. `*` says what it will do: follow, unfollow, mute or unmute.
@@ -1924,7 +1926,8 @@ tool copies the matching section into the GitHub release notes.
   (NEX-441).
 - One form for a view with no rows (NEX-441): what is so, then the keys
   that help, in one line. The words changed in the PR list, issues,
-  Triage, the feeds, `:next`, the CI board, overlap, search and the log.
+  Triage, the feeds, `:next`, the CI board, overlap, search and the log,
+  and in the PR view, the issue view and the checks.
 - Search says how old the oldest of what it read is, and what of it was
   never read (NEX-441).
 - A sync that changes both a PR's title and its body writes the search

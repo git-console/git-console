@@ -279,14 +279,21 @@ only sign.
 | | done | now | off | later | not known | star |
 | --- | --- | --- | --- | --- | --- | --- |
 | unicode | `✓` | `◉` | `✗` | `◦` | `?` | `✶` |
-| ascii | `o` | `>` | `x` | `.` | `?` | `&` |
+| ascii | `+` | `*` | `x` | `o` | `?` | `&` |
 
-The ascii star is `&`: `*` is CI running in that set (review of #863).
+The cells are the set's own CI glyphs (review of #887): done is the pass
+mark, now the running one, off the failing one, later the expected one, so
+a cell never means another thing than the same glyph in the row's C and R
+columns. The ascii star is `&`: `*` is CI running in that set (review of
+#863). Old facts draw their cells in the muted tone: the words say their
+age (review of #887).
 
 Each is one cell wide, also where a terminal draws East Asian Ambiguous
 glyphs wide (the mockup's `●`, `○`, `★` are). The star and its blank take
 two cells, so no column moves. In lists the star and the cells show for
-followed rows only; in `:next` each row has cells.
+followed rows only; in `:next` each row is to have cells (the goal; see
+below). An issue that no PR closes has no path: its star, and blanks for
+its cells, never four `?` (`follow::has_path`, one rule for every view).
 
 The star shows only what the set says, and only once the set is whole: a
 pass ended (`read_at_ms`), the limit held nothing out (`held_out` is 0)
@@ -296,6 +303,15 @@ no blank says "not followed". A muted PR of mine has none. The PR view
 says `✶ following` after its reference, and `(yours)` when it is mine.
 Landed finds a landing's PR by its repo name and number: a renamed repo, or
 a landing whose PR is not known (`PrLink::Unknown`), shows the blank.
+
+In a list a followed row's mark is its star and the four cells of its path
+before the title (`✶ ✓◉◦◦`, seven cells with the space after them; one
+function, `follow::mark`): the PR list, `:next` (PR and issue rows),
+landed, Activity (after the time, also on By PR), search (PR hits by ID,
+landed commits by repo and number) and the issues view (an issue by its
+ID). For now `:next` has cells on its followed rows only; every row gets
+cells once core computes a path for every row of the queue (a core task,
+#883). The Stack line counts layers; it has no row to mark.
 
 The cells
 - Before the stage: done. At it: now. After it: later.

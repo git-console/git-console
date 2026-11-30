@@ -1181,7 +1181,7 @@ impl ActivityView {
     /// The "By PR" columns at `cols` (NEX-314, `columns::fit`). What
     /// happened gives its cells first; from 160 columns the title stops
     /// at 72.
-    fn group_widths(&self, cols: usize) -> GroupWidths {
+    fn group_widths(&self, cols: usize, star: bool) -> GroupWidths {
         let w = self.group_widest.unwrap_or_default();
         let Grid {
             title,
@@ -1189,8 +1189,9 @@ impl ActivityView {
         } = columns::fit(
             cols,
             cols,
-            // The cursor, the mark and their gap.
-            3,
+            // The cursor, the mark and their gap; the star's cells
+            // (NEX-438), once what is followed is known.
+            3 + if star { super::follow::MARK_W } else { 0 },
             [
                 Col::new(w.what, "WHAT HAPPENED".len(), WHAT_CAP)
                     .shrinks(WHAT_MIN)
@@ -1206,6 +1207,7 @@ impl ActivityView {
             ],
         );
         GroupWidths {
+            star,
             repo,
             pr,
             title,
@@ -1220,6 +1222,8 @@ impl ActivityView {
         for (head, width) in [
             ("REPO", w.repo),
             ("PR", w.pr),
+            // Over the star's cells, if any: blank.
+            ("", if w.star { super::follow::MARK_W } else { 0 }),
             ("TITLE", w.title),
             ("WHAT HAPPENED", w.what),
         ] {
@@ -1260,6 +1264,15 @@ impl ActivityView {
         // A PR not known has no number: the ref, and that it is not known.
         if group.pr().is_some() {
             spans.push(Span::raw(format!("{} ", fit(&said.pr, w.pr - 1, ell))));
+            // NEX-438: its PR followed, as the set says; else its blank.
+            if let (true, Some(follows)) = (w.star, ctx.follows) {
+                spans.extend(super::follow::mark_of_ref(
+                    follows,
+                    group.repo(),
+                    group.pr(),
+                    t,
+                ));
+            }
             let title = if said.title.is_empty() {
                 Span::styled(
                     format!(
@@ -1281,6 +1294,10 @@ impl ActivityView {
                 format!("{} ", fit("?", w.pr - 1, ell)),
                 t.muted,
             ));
+            // No number to find it by: the star's blank.
+            if w.star {
+                spans.push(Span::raw(" ".repeat(super::follow::MARK_W)));
+            }
             let room = w.title.saturating_sub(1);
             let note = " · PR not known";
             let name = clean(&said.title);
@@ -1439,8 +1456,12 @@ impl ActivityView {
     /// shown), `columns::fit`. The title takes what is left; with no
     /// TITLE column, the ref does. `one_repo`: the feed reads one repo by
     /// name, which the summary names: no REPO column (NEX-340).
-    fn widths(cols: usize, w: &Widest, one_repo: bool) -> Widths {
+    fn widths(cols: usize, w: &Widest, one_repo: bool, star: bool) -> Widths {
         let time = if cols >= 35 { 10 } else { 0 };
+        // The star's cells after the time (NEX-438), in both layouts; with
+        // no time column, none.
+        let star = star && time > 0;
+        let lead = time + if star { super::follow::MARK_W } else { 0 };
         let repo = w
             .repos
             .col("REPO", REPO_W, REPO_MIN)
@@ -1467,7 +1488,7 @@ impl ActivityView {
                 columns::fit(
                     cols,
                     cols,
-                    time,
+                    lead,
                     [shas, git_ref, repo, who, size, links(l), kind],
                 )
             };
@@ -1478,6 +1499,7 @@ impl ActivityView {
             } = whole(grids, columns::TITLE_GOOD);
             if title >= columns::TITLE_MIN {
                 return Widths {
+                    star,
                     time,
                     repo,
                     kind,
@@ -1501,7 +1523,7 @@ impl ActivityView {
             columns::fit_for(
                 cols,
                 cols,
-                time,
+                lead,
                 rest,
                 [shas, who, size, repo, links(l), kind],
             )
@@ -1512,6 +1534,7 @@ impl ActivityView {
             cols: [shas, who, size, repo, links, kind],
         } = whole(grids, rest.good);
         Widths {
+            star,
             time,
             repo,
             kind,
@@ -1531,6 +1554,10 @@ impl ActivityView {
         let mut text = String::new();
         if w.time > 0 {
             text.push_str(&format!("   {:<7}", "TIME"));
+        }
+        // Over the star's cells, if any: blank.
+        if w.star {
+            text.push_str(&" ".repeat(super::follow::MARK_W));
         }
         for (head, width) in [
             ("REPO", w.repo),
@@ -1597,6 +1624,10 @@ impl ActivityView {
                 Span::raw("  ")
             });
             spans.push(Span::styled(format!("{time}  "), t.muted));
+        }
+        // NEX-438: the event's PR followed, as the set says; else its blank.
+        if let (true, Some(follows)) = (w.star, ctx.follows) {
+            spans.extend(super::follow::mark_of_ref(follows, &r.repo, r.pr, t));
         }
         if repo_w > 0 {
             let repo = widest.repos.cell(&r.repo, repo_w - 1, t.icons.ellipsis);
@@ -1981,6 +2012,8 @@ fn who_in_text(login: Option<&str>, kind: AuthorKind, me: Option<&str>) -> Strin
 /// The widths of a group row's columns (`ActivityView::group_widths`).
 #[derive(Debug, Clone, Copy)]
 struct GroupWidths {
+    /// The star's cells before the title (NEX-438).
+    star: bool,
     repo: usize,
     pr: usize,
     title: usize,
@@ -1991,6 +2024,8 @@ struct GroupWidths {
 /// The widths of an event row's columns (`ActivityView::widths`).
 #[derive(Debug, Clone, Copy)]
 struct Widths {
+    /// The star's cells after the time (NEX-438).
+    star: bool,
     time: usize,
     repo: usize,
     kind: usize,
@@ -2778,8 +2813,9 @@ impl Component for ActivityView {
             return;
         }
         let t = ctx.theme;
-        let w = Self::widths(cols, &self.widest, self.one_repo());
-        let gw = self.group_widths(cols);
+        let star = ctx.follows.is_some();
+        let w = Self::widths(cols, &self.widest, self.one_repo(), star);
+        let gw = self.group_widths(cols, star);
         let [heads, body] =
             Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(body);
         if self.tab == BY_PR {

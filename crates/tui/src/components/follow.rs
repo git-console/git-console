@@ -89,14 +89,27 @@ pub fn cells(standing: Option<&Standing>) -> [Cell; CELLS] {
 
 /// The path's cells as drawn, one cell each.
 pub fn path(standing: Option<&Standing>, t: &Theme) -> [Span<'static>; CELLS] {
-    let p = &t.icons.path;
-    cells(standing).map(|c| match c {
-        Cell::Done => Span::styled(p.done, t.good),
-        Cell::Now => Span::styled(p.now, t.pending),
-        Cell::Off => Span::styled(p.off, t.alert),
-        Cell::Later => Span::styled(p.later, t.faint),
-        Cell::Unknown => Span::styled(p.unknown, t.muted),
+    let p = t.icons.path();
+    // Old facts (review of #887): the cells in the muted tone, so an old
+    // read does not look fresh; the words say its age.
+    let old = standing.is_some_and(|s| s.old_ms.is_some());
+    cells(standing).map(|c| {
+        let (glyph, tone) = match c {
+            Cell::Done => (p.done, t.good),
+            Cell::Now => (p.now, t.pending),
+            Cell::Off => (p.off, t.alert),
+            Cell::Later => (p.later, t.faint),
+            Cell::Unknown => (p.unknown, t.muted),
+        };
+        Span::styled(glyph, if old { t.muted } else { tone })
     })
+}
+
+/// Whether a followed row has a path (review of #887): a standing, or one
+/// that is not known. An issue that no PR closes has none: its cells are
+/// blank, never four `?`. The one rule for every view.
+pub fn has_path(row: &ngt_core::followed::FollowedRow) -> bool {
+    row.standing.is_some() || row.not_known()
 }
 
 /// The tone of a change's words.
@@ -287,8 +300,10 @@ pub fn block(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Followed {
     pub follow: Follow,
-    /// `None`: not known.
+    /// `None`: not known, or no path (`path`).
     pub standing: Option<Standing>,
+    /// It has a path (`has_path`): false for an issue that no PR closes.
+    pub path: bool,
 }
 
 /// What is followed, for every view: a lookup per row, never a search.
@@ -296,9 +311,9 @@ pub struct Followed {
 pub struct Follows {
     pub prs: HashMap<PrId, Followed>,
     pub issues: HashMap<IssueId, Followed>,
-    /// Each PR by its repo (lower case) and number, for rows that name it
-    /// so (landed).
-    refs: HashMap<(String, u64), Follow>,
+    /// Each PR by its number, with its repo (matched in any case), for
+    /// rows that name it so (landed, activity, a commit in search).
+    refs: HashMap<u64, Vec<(String, PrId)>>,
 }
 
 impl Follows {
@@ -316,11 +331,14 @@ impl Follows {
             let followed = Followed {
                 follow: row.follow,
                 standing: row.standing.clone(),
+                path: has_path(row),
             };
             match &row.what {
                 ngt_core::followed::What::Pr(id, _) => {
-                    let key = (row.repo.to_ascii_lowercase(), id.number);
-                    out.refs.insert(key, row.follow);
+                    // By number, then the repo in any case: a lookup
+                    // allocates nothing (review of #887).
+                    let refs = out.refs.entry(id.number).or_default();
+                    refs.push((row.repo.clone(), id.clone()));
                     out.prs.insert(id.clone(), followed);
                 }
                 ngt_core::followed::What::Issue(id, _) => {
@@ -338,8 +356,14 @@ impl Follows {
 
     /// The PR `repo#number` is followed, not muted.
     pub fn follows_ref(&self, repo: &str, number: u64) -> bool {
-        let key = (repo.to_ascii_lowercase(), number);
-        self.refs.get(&key).is_some_and(|f| *f != Follow::Muted)
+        self.by_ref(repo, number).is_some()
+    }
+
+    /// The followed PR `repo#number`; `None`: not followed, or muted.
+    pub fn by_ref(&self, repo: &str, number: u64) -> Option<&Followed> {
+        let refs = self.refs.get(&number)?;
+        let (_, id) = refs.iter().find(|(r, _)| r.eq_ignore_ascii_case(repo))?;
+        self.pr(id)
     }
 
     /// The followed PR; `None`: not followed, or muted.
@@ -352,14 +376,38 @@ impl Follows {
     }
 }
 
-/// The star of a row named by its repo and number, or its blank.
-pub fn star_of_ref(follows: &Follows, repo: &str, number: Option<u64>, t: &Theme) -> Span<'static> {
-    match number {
-        Some(n) if follows.follows_ref(repo, n) => {
-            Span::styled(format!("{} ", t.icons.star), t.accent)
+/// Cells of a row's mark in a list: the star, the four cells of its path
+/// and a space (follow.md section 4: in lists both show for followed rows
+/// only, from one function).
+pub const MARK_W: usize = STAR_W + CELLS + 1;
+
+/// A list row's mark: a followed change's star and the cells of its path;
+/// else, muted or not followed, its blank. Always `MARK_W` cells.
+pub fn mark(followed: Option<&Followed>, t: &Theme) -> Vec<Span<'static>> {
+    match followed {
+        Some(f) if f.follow != Follow::Muted => {
+            let mut out = vec![star(Some(f), t)];
+            if f.path {
+                out.extend(path(f.standing.as_ref(), t));
+                out.push(Span::raw(" "));
+            } else {
+                // No path: the star, and blanks for its cells.
+                out.push(Span::raw(" ".repeat(CELLS + 1)));
+            }
+            out
         }
-        _ => Span::raw(" ".repeat(STAR_W)),
+        _ => vec![Span::raw(" ".repeat(MARK_W))],
     }
+}
+
+/// `mark` of a row named by its repo and number.
+pub fn mark_of_ref(
+    follows: &Follows,
+    repo: &str,
+    number: Option<u64>,
+    t: &Theme,
+) -> Vec<Span<'static>> {
+    mark(number.and_then(|n| follows.by_ref(repo, n)), t)
 }
 
 /// The star of a row, or its blank: it always takes `STAR_W` cells, so no
@@ -675,7 +723,7 @@ mod tests {
     fn the_cells_differ_without_colour() {
         for set in [IconSet::Unicode, IconSet::Nerd, IconSet::Ascii] {
             let t = Theme::new(set, false);
-            let p = t.icons.path;
+            let p = t.icons.path();
             let all = [p.done, p.now, p.off, p.later, p.unknown];
             for (i, a) in all.iter().enumerate() {
                 assert_eq!(width(a), 1, "{set:?} {a:?}");
@@ -695,6 +743,7 @@ mod tests {
         let of = |follow| Followed {
             follow,
             standing: None,
+            path: true,
         };
         for (f, shown) in [
             (Some(of(Follow::Auto)), true),
@@ -743,7 +792,14 @@ mod tests {
         let mut f = Follows::default();
         for (n, follow) in [(1, Follow::Auto), (2, Follow::Muted)] {
             let standing = None;
-            f.prs.insert(id(n), Followed { follow, standing });
+            f.prs.insert(
+                id(n),
+                Followed {
+                    follow,
+                    standing,
+                    path: true,
+                },
+            );
         }
         assert!(f.pr(&id(1)).is_some());
         assert!(f.pr(&id(2)).is_none());
@@ -754,6 +810,7 @@ mod tests {
 #[cfg(test)]
 mod follows_tests {
     use super::*;
+    use ngt_core::config::IconSet;
     use ngt_core::followed::{FollowedRow, FollowedView, What};
 
     fn row(number: u64, follow: Follow) -> FollowedRow {
@@ -783,6 +840,48 @@ mod follows_tests {
             held_out,
             problem: None,
         }
+    }
+
+    /// Review of #887: an issue that no PR closes has no path: its mark is
+    /// the star and blanks, never four `?`. Old facts draw muted cells.
+    #[test]
+    fn no_path_is_blank_and_old_facts_are_muted() {
+        let t = Theme::new(IconSet::Unicode, true);
+        let text = |spans: Vec<Span<'static>>| {
+            spans
+                .iter()
+                .map(|s| s.content.to_string())
+                .collect::<String>()
+        };
+        let no_path = Followed {
+            follow: Follow::Chosen,
+            standing: None,
+            path: false,
+        };
+        let drawn = text(mark(Some(&no_path), &t));
+        assert_eq!(drawn, format!("{} {}", t.icons.star, " ".repeat(CELLS + 1)));
+        assert_eq!(width(&drawn), MARK_W);
+        let not_known = Followed {
+            path: true,
+            ..no_path
+        };
+        assert_eq!(
+            text(mark(Some(&not_known), &t)),
+            format!("{} ???? ", t.icons.star)
+        );
+        let mut s = Standing {
+            stage: Stage::Queue,
+            track: Track::On,
+            ci: MainCi::Passed,
+            since_ms: None,
+            as_of_ms: Some(1_800_000_000_000),
+            old_ms: None,
+            release: None,
+            via: None,
+        };
+        assert!(path(Some(&s), &t).iter().any(|c| c.style != t.muted));
+        s.old_ms = Some(1_800_000_000_000);
+        assert!(path(Some(&s), &t).iter().all(|c| c.style == t.muted));
     }
 
     /// NEX-438: only a whole set says what is not followed: no pass yet, a

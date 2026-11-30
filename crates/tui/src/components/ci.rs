@@ -566,16 +566,17 @@ impl CiView {
         ])];
         // The header says it failed; here is why.
         if let Some(e) = &self.error {
-            out.push(Line::styled(
-                format!(" {} detail sync failed: {}", t.icons.bad, clean(e)),
-                t.alert,
-            ));
+            out.push(super::form::failed(&format!("detail sync failed: {e}"), t));
         }
         let Some(d) = &self.detail else {
+            // As the PR view says it (review of #862).
             if self.missing {
-                out.push(Line::styled(
-                    " This PR is not in this account's cache.",
-                    t.warn,
+                let back = ("esc", "goes back, where r syncs");
+                out.extend(super::form::missing(
+                    "Not in this account's cache",
+                    back,
+                    cols,
+                    t,
                 ));
             } else if self.error.is_none() {
                 out.push(super::form::waiting(&self.wait, "the checks", ctx));

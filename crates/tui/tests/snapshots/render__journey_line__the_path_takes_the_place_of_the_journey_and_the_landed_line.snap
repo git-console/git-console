@@ -15,7 +15,7 @@ queued 200 Unicode
          · queued +20m · in queue 18m · last commit 2m ago
 
 queued 80 Ascii
- Path    o review - > merge - . main CI - . release
+ Path    + review - * merge - o main CI - o release
          in the merge queue · 14m ago
          ready +5h · first review +2d (bot +9h) · approved +1d · queued +20m
          · in queue 18m · last commit 2m ago
@@ -35,7 +35,7 @@ red 200 Unicode
          · CI on main ✗ · Actions +22m · not released yet
 
 red 80 Ascii
- Path    o review - o merge - x main CI - . release
+ Path    + review - + merge - x main CI - o release
          main is red since it landed · 14m ago · landed as bbbbbbb
          · failing: Lint
          first review +1d · approved +3h · merged +10m by lena-s
@@ -55,7 +55,7 @@ released 200 Unicode
          · CI on main ✓ · Actions +18m · v2.102.0 +3d
 
 released 80 Ascii
- Path    o review - o merge - o main CI - o release
+ Path    + review - + merge - + main CI - + release
          released in v2.102.0 · 14m ago · landed as aaaaaaa
          ready +5h · first review +2d (bot +9h) · approved +1d · queued +20m
          · merged +42m by alice · CI on main passed · Actions +18m
@@ -76,7 +76,7 @@ not known 200 Unicode
          · CI on main ✗ · Actions +22m · not released yet
 
 not known 80 Ascii
- Path    o review - o merge - ? main CI - ? release
+ Path    + review - + merge - ? main CI - ? release
          its default branch is not synced · 14m ago · landed as bbbbbbb
          · failing: Lint
          first review +1d · approved +3h · merged +10m by lena-s

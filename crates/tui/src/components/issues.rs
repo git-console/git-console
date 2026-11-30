@@ -280,6 +280,9 @@ enum Read {
 /// Column widths for a list width.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Columns {
+    /// The star's cells before the title (NEX-438), once what is
+    /// followed is known.
+    star: bool,
     /// `#4812+2`: the FIX column's number and count of others.
     fix: usize,
     repo: usize,
@@ -312,14 +315,20 @@ impl Columns {
             .sum::<usize>()
     }
 
+    #[cfg(test)]
     fn of(total: u16, terminal: u16, one_repo: bool, w: &Widest) -> Self {
+        Self::of_with(total, terminal, one_repo, w, false)
+    }
+
+    /// `of`, with the star's cells in the lead when `star` (#643).
+    fn of_with(total: u16, terminal: u16, one_repo: bool, w: &Widest, star: bool) -> Self {
         let total = usize::from(total);
         let wide = total >= 140;
         let Grid { title, cols } = columns::fit(
             total,
             usize::from(terminal),
             // A space after the title too.
-            LEAD + 1,
+            LEAD + 1 + if star { super::follow::MARK_W } else { 0 },
             [
                 w.repos
                     .col("REPO", REPO_CAP, 14)
@@ -333,6 +342,7 @@ impl Columns {
         );
         let [repo, fix, number, updated] = cols.map(|c| c.saturating_sub(1));
         Self {
+            star,
             fix,
             repo,
             number,
@@ -1408,6 +1418,13 @@ fn row(i: &StoredIssue, c: &Columns, repos: &Repos, cols: usize, ctx: &Ctx<'_>) 
     };
     let title_w = c.title.saturating_sub(tags_w);
     let title = clean(&i.record.title);
+    // NEX-438: followed, as the set says; else its blank.
+    if c.star {
+        spans.extend(super::follow::mark(
+            ctx.follows.and_then(|f| f.issue(&i.id)),
+            t,
+        ));
+    }
     spans.push(Span::styled(
         title_before_note(&title, cols, title_w, ell),
         t.body,
@@ -2385,7 +2402,8 @@ impl Component for IssuesView {
         // The repo, when every row the tab holds is in it (NEX-160): `/`
         // moves no column (#643).
         let one_repo = self.widest.repos.only();
-        let c = Columns::of(body.width, terminal, one_repo.is_some(), &self.widest);
+        let star = ctx.follows.is_some();
+        let c = Columns::of_with(body.width, terminal, one_repo.is_some(), &self.widest, star);
         let ell = t.icons.ellipsis;
         let mut header = String::from(" S ");
         header.push_str(&fit("FIX", c.fix + 2, ell));
@@ -2396,6 +2414,9 @@ impl Component for IssuesView {
         }
         header.push_str(&right("#", c.number, ell));
         header.push(' ');
+        if c.star {
+            header.push_str(&" ".repeat(super::follow::MARK_W));
+        }
         let title = match one_repo.filter(|_| c.repo == 0) {
             Some(repo) => format!("TITLE in {}", clean(repo)),
             None => "TITLE".into(),

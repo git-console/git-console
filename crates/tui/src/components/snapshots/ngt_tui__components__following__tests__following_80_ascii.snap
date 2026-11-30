@@ -4,18 +4,18 @@ expression: "table(80, IconSet::Ascii)"
 ---
 |  PR                TITLE                    PATH  WHERE IT IS NOW        SINCE|
 |  OFF TRACK  3|
-|  web-app#9921      Move settings to new r~  oox.  main red since       14m ago|
-|  billing#1204      Retry Stripe webhooks ~  >x..  left queue           22m ago|
-|  docs#90           Reverted, and not read~  ooox  reverted (2h ago)     3h ago|
+|  web-app#9921      Move settings to new r~  ++xo  main red since       14m ago|
+|  billing#1204      Retry Stripe webhooks ~  *xoo  left queue           22m ago|
+|  docs#90           Reverted, and not read~  +++x  reverted (2h ago)     3h ago|
 |  ON THE WAY  7|
 |  docs#78           Say why a retry waits    ????  hidden                5m ago|
-|  api-gateway#4801  Split the middleware     o>..  in the merge queue    6m ago|
-|  api-gateway#803   [issue] Requests time ~  o>..  fix · in queue        6m ago|
-|  mobile-ios#2210   Cache avatar images on~  ooo>  not released          1h ago|
+|  api-gateway#4801  Split the middleware     +*oo  in the merge queue    6m ago|
+|  api-gateway#803   [issue] Requests time ~  +*oo  fix · in queue        6m ago|
+|  mobile-ios#2210   Cache avatar images on~  +++*  not released          1h ago|
 |  docs#77           Explain the retry rules  ????  not read yet                |
 |  api-gateway#801   [issue] Requests time ~        no linked PR read           |
 |  api-gateway#802   [issue] Requests time ~  ????  fixes not read              |
 |  ARRIVED  3|
-|  infra#311         Bump aws provider to 6~  oooo  in v6.14.0            2h ago|
-|  infra#312         title not read           oooo  in v6.14.0 ?          2h ago|
+|  infra#311         Bump aws provider to 6~  ++++  in v6.14.0            2h ago|
+|  infra#312         title not read           ++++  in v6.14.0 ?          2h ago|
 |  api-gateway#804   [issue] Requests time ~        not planned                 |

@@ -1477,7 +1477,7 @@ fn columns(total: u16, terminal: u16, one_repo: bool, w: &Widest) -> Columns {
     columns_with(total, terminal, one_repo, w, false)
 }
 
-/// `columns`, with the star's cells (`follow::STAR_W`) in the lead when
+/// `columns`, with the star's and path's cells (`follow::MARK_W`) in the lead when
 /// `star`: a column that only adds gives way first (#643).
 fn columns_with(total: u16, terminal: u16, one_repo: bool, w: &Widest, star: bool) -> Columns {
     let total = usize::from(total);
@@ -1488,7 +1488,7 @@ fn columns_with(total: u16, terminal: u16, one_repo: bool, w: &Widest, star: boo
         total,
         usize::from(terminal),
         // A space after the title too.
-        Columns::lead_of(wide) + 1 + if star { super::follow::STAR_W } else { 0 },
+        Columns::lead_of(wide) + 1 + if star { super::follow::MARK_W } else { 0 },
         [
             col(w.area, 4, AREA_CAP).good().when(total >= AREA_FROM),
             col(w.files.max(1), 5, 5).good().when(full),
@@ -2113,7 +2113,7 @@ impl Component for PrListView {
         header.push_str(&right("#", c.number, ell));
         header.push(' ');
         if c.star {
-            header.push_str(&" ".repeat(super::follow::STAR_W));
+            header.push_str(&" ".repeat(super::follow::MARK_W));
         }
         let title = match one_repo.filter(|_| c.repo == 0) {
             Some(repo) => format!("TITLE in {repo}"),
@@ -2439,7 +2439,7 @@ fn row(
     // NEX-438: followed, as the set says; muted or not followed, its blank.
     if c.star {
         let followed = ctx.follows.and_then(|f| f.pr(&pr.id));
-        spans.push(super::follow::star(followed, t));
+        spans.extend(super::follow::mark(followed, t));
     }
     // A draft's title is quieter than a ready PR's.
     let base = if pr.is_draft { t.muted } else { t.body };

@@ -2288,7 +2288,7 @@ impl LandedView {
         } = columns::fit(
             cols,
             cols,
-            LEAD + ci + if star { super::follow::STAR_W } else { 0 },
+            LEAD + ci + if star { super::follow::MARK_W } else { 0 },
             [
                 Col::fixed(7).good().when(cols >= OID_FROM),
                 first,
@@ -2333,7 +2333,7 @@ impl LandedView {
             (c.repo, "REPO"),
             (c.pr, "PR"),
             // Over the star's cells, if any: blank.
-            (if c.star { super::follow::STAR_W } else { 0 }, ""),
+            (if c.star { super::follow::MARK_W } else { 0 }, ""),
             (c.title, "TITLE"),
             (c.author, "AUTHOR"),
             (c.release, "RELEASE"),
@@ -2401,7 +2401,7 @@ impl LandedView {
                 PrLink::Pr(n) => Some(n),
                 PrLink::None | PrLink::Unknown => None,
             };
-            spans.push(super::follow::star_of_ref(follows, &r.repo, number, t));
+            spans.extend(super::follow::mark_of_ref(follows, &r.repo, number, t));
         }
         let text = clean(match &r.pr_facts {
             Some(f) if r.position == 0 => &f.title,
