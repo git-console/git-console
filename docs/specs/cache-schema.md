@@ -875,7 +875,9 @@ only when the stored field of its own direction is 0.
    unless they hold a decision (`triage::forget_unseen`), but only after a
    sync whose state read was whole.
    Then delete PRs that are in no section and
-   were neither fetched nor opened in the last 30 days, and `world` rows
+   were neither fetched nor opened in the last 30 days, except those the
+   change log holds as followed (rule 100: a change the last pass found,
+   and the PRs its events are about; #867), and `world` rows
    older than 14 days. Then delete blobs no stored diff names (NEX-107),
    commits' files that no stored commit list of their repo names (NEX-33),
    and repos that no PR, event or `world` row references. A prune that
@@ -2929,7 +2931,8 @@ only when the stored field of its own direction is 0.
       PRs are stored as a list read stores them.
     - Retention: the daily prune deletes an issue in no tab that no read
       or open touched for 30 days, with its body, fixes, comments and
-      search terms, as for PRs (rule 5). A repo with a stored issue stays, and one whose
+      search terms, as for PRs (rule 5); one the change log holds as
+      followed stays (#867). A repo with a stored issue stays, and one whose
       `triage_repos` row is at most 30 days old (#747).
       Members of a tab that the config no longer has are not forgotten
       yet: the TUI's tabs come with NEX-420 step 2.
@@ -3385,8 +3388,11 @@ No CLI or MCP command starts this optional work.
     read its row again, and search, the preview, `pr status` and x-ray
     said "open" while Landed said it merged.
     - After a section's sync, the pass reads by node ID the state of the
-      rows that no section holds, that are not merged (merged is final),
-      that were fetched within the retention (30 days) and that are due:
+      rows that no section holds, that are not merged (merged is final)
+      and that are due, however old their fetch: the daily prune bounds
+      what is stored, and a row it keeps past the retention because the
+      change log holds it as followed (#867) must not keep a stale state
+      (review of #890):
       at most 100 in one request (1 point), never asked first (the last
       fetched first), then the longest due. No row due: no request.
     - `pull_requests.state_next_ms`: not asked again before then. 15

@@ -2183,9 +2183,10 @@ impl Cache {
     }
 
     /// Forget sections that are not in `sections` (the configured keys)
-    /// and issue tabs that are not kept (`keep_issue_tabs`), then delete PRs that are in no section and were not fetched or
-    /// opened within the retention window (NEX-36). Returns the number of
-    /// PRs deleted.
+    /// and issue tabs that are not kept (`keep_issue_tabs`), then delete
+    /// PRs (and issues) that are in no section (tab) and were not fetched
+    /// or opened within the retention window (NEX-36), except those the
+    /// change log holds as followed (#867). Returns the number deleted.
     pub async fn prune(&self, now_ms: i64, sections: Vec<String>) -> Result<usize> {
         let tabs = self.kept_tabs.get().cloned().unwrap_or_default();
         self.call(move |conn| write::prune(conn, now_ms, &sections, &tabs))

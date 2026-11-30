@@ -9530,8 +9530,9 @@ mod left_states {
         assert_eq!(state(&cache).await, PrState::Closed);
     }
 
-    /// Only an open PR that no section holds, fetched within the
-    /// retention and not asked for before its next time. PRs never asked
+    /// Only an open PR that no section holds and not asked for before its
+    /// next time, however old its fetch: one the prune keeps because it is
+    /// followed is asked for too (review of #890). PRs never asked
     /// for come first, the last fetched first; then the longest due. A
     /// next time far ahead is from before a backward clock step.
     #[tokio::test]
@@ -9555,14 +9556,17 @@ mod left_states {
         assert_eq!(due(now, 1).await, [node(3)]);
         let first = due(now, 10).await;
         assert_eq!(first[0], node(3));
-        assert_eq!(first.len(), 3, "#1, #2 and #3: {first:?}");
+        // #8 too, fetched 40 days ago: a row the prune keeps is asked
+        // for, last (review of #890).
+        assert_eq!(first.len(), 4, "#1, #2, #3 and #8: {first:?}");
+        assert_eq!(first[3], node(8));
         let asked = vec![(node(1), now + 20 * MIN), (node(2), now + 10 * MIN)];
         cache.record_left_states(asked, vec![], now).await.unwrap();
         // No answer changed no state, and no read time.
         assert_eq!(state(&cache).await, PrState::Open);
-        assert_eq!(due(now, 10).await, [node(3)]);
-        assert_eq!(due(now + 10 * MIN, 10).await, [node(3), node(2)]);
-        let all = [node(3), node(2), node(1)];
+        assert_eq!(due(now, 10).await, [node(3), node(8)]);
+        assert_eq!(due(now + 10 * MIN, 10).await, [node(3), node(8), node(2)]);
+        let all = [node(3), node(8), node(2), node(1)];
         assert_eq!(due(now + 20 * MIN, 10).await, all);
         assert_eq!(due(now - 3 * day, 10).await, all, "the clock stepped back");
     }
@@ -9576,7 +9580,7 @@ mod left_states {
                 let mut s = conn
                     .prepare(&format!("EXPLAIN QUERY PLAN {}", read::LEFT_STATES_SQL))
                     .unwrap();
-                let rows = s.query_map([1, 1, 1, 1, 1], |r| r.get(3)).unwrap();
+                let rows = s.query_map([1, 1, 1, 1], |r| r.get(3)).unwrap();
                 Ok(rows.map(Result::unwrap).collect())
             })
             .await
@@ -35226,6 +35230,143 @@ async fn step_100_adds_the_change_log() {
     assert_eq!(view.rows.len(), 1, "the data stays");
     let pass = cache.follow_pass(Default::default(), now).await.unwrap();
     assert_eq!((pass.events, pass.silent), (0, 1));
+}
+
+/// #867: what the change log holds as followed stays through the prune,
+/// with its title and standing: a chosen PR in no section, last fetched 31
+/// days ago, a followed issue in no tab with its fix, and one whose fix is
+/// not stored (review of #890). Unfollowed, the next pass marks them gone
+/// and the prune drops them. A row no pass found goes as before.
+#[tokio::test]
+async fn the_prune_keeps_what_is_followed() {
+    use crate::follows::{Choice, Choices, How};
+    const DAY: i64 = 24 * 60 * 60 * 1000;
+    let now = 100 * DAY;
+    let then = now - 31 * DAY;
+    let dir = Dir::new("prune-followed");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    cache.keep_issue_tabs(vec!["kept".into()]);
+    let theirs = |n| {
+        let mut p = pr(1, n, "theirs", then);
+        p.author_login = Some("octocat".into());
+        p
+    };
+    // In a section and a tab that are no longer configured. #4 is chosen,
+    // #5 is not followed, #71 fixes issue 70 (`issues::issue`).
+    let prs = vec![theirs(4), theirs(5), theirs(71)];
+    cache
+        .record_section_fetch(fetch("gone", then, true, prs))
+        .await
+        .unwrap();
+    // Issue 80's fix (#81) is not stored.
+    let tab = issues::tab(
+        "gone",
+        then,
+        true,
+        vec![issues::issue(1, 70, then), issues::issue(1, 80, then)],
+    );
+    cache.record_issue_tab(tab).await.unwrap();
+    let stored = |table: &str| -> Vec<i64> {
+        let conn = Connection::open(cache.path()).unwrap();
+        let mut stmt = conn
+            .prepare(&format!("SELECT number FROM {table} ORDER BY number"))
+            .unwrap();
+        stmt.query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    };
+    let pr4 = PrId {
+        host: Host::github_com(),
+        repo_db_id: 1,
+        number: 4,
+    };
+    let mut chosen = Choices::new();
+    for key in [
+        pr4.to_string(),
+        issues::id(1, 70).to_string(),
+        issues::id(1, 80).to_string(),
+    ] {
+        let follow = Choice {
+            how: How::Follow,
+            at_ms: 1,
+        };
+        chosen.insert(key, follow);
+    }
+    cache.follow_pass(chosen, now).await.unwrap();
+    cache.prune(now, vec!["s".into()]).await.unwrap();
+    assert_eq!(stored("pull_requests"), [4, 71], "#5 was not followed");
+    assert_eq!(stored("issues"), [70, 80], "80 waits for a fix");
+    // Kept past the retention, its state is still read, and moves (review
+    // of #890): a stale "open" would keep it followed for good.
+    let due = cache.left_states_due(now, 10).await.unwrap();
+    assert!(due.contains(&"PR_1_4".to_owned()), "{due:?}");
+    let merged = vec![("PR_1_4".to_owned(), PrState::Merged)];
+    let moved = cache.record_left_states(vec![], merged, now).await.unwrap();
+    assert_eq!(moved, 1);
+    let conn = Connection::open(cache.path()).unwrap();
+    let state: String = conn
+        .query_row(
+            "SELECT state FROM pull_requests WHERE number = 4",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(state, "merged");
+    // Unfollowed: the next pass marks them gone, and the prune drops them.
+    cache.follow_pass(Choices::new(), now + 1).await.unwrap();
+    cache.prune(now + 2, vec!["s".into()]).await.unwrap();
+    assert_eq!(stored("pull_requests"), Vec::<i64>::new());
+    assert_eq!(stored("issues"), Vec::<i64>::new());
+}
+
+/// Review of #890: an issue that comes back as a row with no fix read
+/// keeps no standing of before, so a decision its fix got while the issue
+/// was muted is no news when the fix is read again.
+#[tokio::test]
+async fn a_bare_issue_back_keeps_no_old_standing() {
+    use crate::follows::{Choice, Choices, How};
+    const DAY: i64 = 24 * 60 * 60 * 1000;
+    let now = 100 * DAY;
+    let dir = Dir::new("log-bare-back");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    // `issues::issue(1, 70, _)` is fixed by #71.
+    let fix = |review| {
+        let mut p = with_ci(pr(1, 71, "the fix", now - DAY), None, Some(review));
+        p.author_login = Some("octocat".into());
+        p
+    };
+    let store = |at, review| fetch("s", at, true, vec![fix(review)]);
+    (cache.record_section_fetch(store(now - DAY, ReviewDecision::Approved)))
+        .await
+        .unwrap();
+    let tab = issues::tab("t", 100, true, vec![issues::issue(1, 70, 100)]);
+    cache.record_issue_tab(tab).await.unwrap();
+    let with = |how| {
+        let mut c = Choices::new();
+        c.insert(issues::id(1, 70).to_string(), Choice { how, at_ms: 1 });
+        c
+    };
+    cache.follow_pass(with(How::Follow), now).await.unwrap();
+    cache.follow_pass(with(How::Mute), now + 10).await.unwrap();
+    // Back with its fix not stored: a row with no fix read.
+    let conn = Connection::open(cache.path()).unwrap();
+    conn.execute("DELETE FROM pull_requests WHERE number = 71", [])
+        .unwrap();
+    let bare = cache
+        .follow_pass(with(How::Follow), now + 20)
+        .await
+        .unwrap();
+    assert_eq!((bare.events, bare.silent), (0, 0));
+    // The fix read again, its decision changed meanwhile: no news.
+    (cache.record_section_fetch(store(now + 30, ReviewDecision::ChangesRequested)))
+        .await
+        .unwrap();
+    let read = cache
+        .follow_pass(with(How::Follow), now + 40)
+        .await
+        .unwrap();
+    assert_eq!(read.events, 0, "{read:?}");
 }
 
 /// NEX-438, 5c: the repos of what is followed and has not ended: mine

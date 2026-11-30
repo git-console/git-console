@@ -4089,8 +4089,32 @@ pub(super) fn follow_pass(
         // (key, the PR it is about, the fact, silent).
         let mut news: Vec<(String, String, Fact, bool)> = Vec::new();
         let mut keys = Vec::with_capacity(found.len());
+        // An issue with no fix read: a row, no facts (review of #890). It
+        // begins again when it comes back after a pass that did not find
+        // it, as a change with facts does.
+        let mut bare = tx
+            .prepare_cached(
+                "INSERT INTO changes (key, began_ms, passed_ms) VALUES (?1, ?2, ?2)
+                 ON CONFLICT (key) DO UPDATE SET
+                   began_ms = CASE WHEN gone_ms IS NULL THEN began_ms ELSE ?2 END,
+                   passed_ms = CASE WHEN gone_ms IS NOT NULL OR passed_ms < ?3
+                                    THEN ?2 ELSE passed_ms END,
+                   -- Back after a pass that did not find it: no standing
+                   -- of before, or a decision made meanwhile would be news
+                   -- (review of #890).
+                   standing_json = CASE WHEN gone_ms IS NULL THEN standing_json END,
+                   gone_ms = NULL",
+            )
+            .map_err(e("prepare a change's log"))?;
         for (key, f) in found {
             let key = key.to_string();
+            let Some(f) = f else {
+                let every = now_ms - LOG_PASSED_EVERY_MS;
+                bare.execute(params![key, now_ms, every])
+                    .map_err(e("store an issue with no fix read"))?;
+                keys.push(key);
+                continue;
+            };
             let log: Option<(i64, Option<String>, bool)> = log_of
                 .query_row([&key], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
                 .optional()
@@ -4349,6 +4373,36 @@ pub(super) fn prune_if_due(
     Ok(Some(deleted))
 }
 
+/// The PRs and issues that the change log holds as followed (#867), as JSON
+/// arrays of `[repo_db_id, number]` for the prune: each change the last
+/// pass found (`gone_ms IS NULL`), and of an issue, the PRs its events are
+/// about (its fix, also one it had before). A row that no pass found is
+/// not in them: the log is all the prune knows of the follow file.
+fn followed_rows(tx: &Connection) -> Result<(String, String)> {
+    let mut stmt = tx
+        .prepare_cached(
+            "SELECT key FROM changes WHERE gone_ms IS NULL
+             UNION
+             SELECT e.pr FROM change_events e JOIN changes c ON c.key = e.key
+              WHERE c.gone_ms IS NULL",
+        )
+        .map_err(|e| Error::cache("prepare the followed rows", e))?;
+    let keys = stmt
+        .query_map([], |r| r.get::<_, String>(0))
+        .map_err(|e| Error::cache("read the followed rows", e))?;
+    let (mut prs, mut issues) = (Vec::new(), Vec::new());
+    for key in keys {
+        let key = key.map_err(|e| Error::cache("read a followed row", e))?;
+        match crate::follows::Key::parse(&key) {
+            Some(crate::follows::Key::Pr(id)) => prs.push([id.repo_db_id, id.number]),
+            Some(crate::follows::Key::Issue(id)) => issues.push([id.repo_db_id, id.number]),
+            None => {}
+        }
+    }
+    let json = |rows: Vec<[u64; 2]>| serde_json::to_string(&rows).expect("numbers serialize");
+    Ok((json(prs), json(issues)))
+}
+
 /// Returns the PRs deleted, and the other rows with host text deleted
 /// (commit files, NEX-33): either makes the WAL hold pruned text.
 fn prune_in(
@@ -4393,12 +4447,17 @@ fn prune_in(
         [now_ms - crate::events::STAY.as_millis() as i64],
     )
     .map_err(|e| Error::cache("prune the world", e))?;
+    // What the log holds as followed stays, with its detail and landing,
+    // or Following would show it as "title not read" (#867).
+    let (followed_prs, followed_issues) = followed_rows(tx)?;
     let deleted = tx
         .execute(
             "DELETE FROM pull_requests
              WHERE pk NOT IN (SELECT pr_pk FROM section_members)
-               AND max(fetched_at_ms, coalesce(last_opened_ms, 0)) < ?1",
-            [cutoff],
+               AND max(fetched_at_ms, coalesce(last_opened_ms, 0)) < ?1
+               AND (repo_db_id, number) NOT IN
+                   (SELECT f.value ->> 0, f.value ->> 1 FROM json_each(?2) f)",
+            params![cutoff, followed_prs],
         )
         .map_err(|e| Error::cache("prune pull requests", e))?;
     // Issues in no tab leave as PRs do (NEX-421), with their bodies,
@@ -4412,8 +4471,11 @@ fn prune_in(
                -- row: the Triage tab shows it (review of #655).
                AND NOT EXISTS (SELECT 1 FROM issue_triage d
                                WHERE d.kind IN ('staged', 'sending')
-                                 AND d.issue_id GLOB '*:' || repo_db_id || ':' || number)",
-            [cutoff],
+                                 AND d.issue_id GLOB '*:' || repo_db_id || ':' || number)
+               -- A followed issue stays, as a followed PR does (#867).
+               AND (repo_db_id, number) NOT IN
+                   (SELECT f.value ->> 0, f.value ->> 1 FROM json_each(?2) f)",
+            params![cutoff, followed_issues],
         )
         .map_err(|e| Error::cache("prune issues", e))?;
     // The files of their diffs went with them; their text goes too

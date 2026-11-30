@@ -2767,6 +2767,14 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- A PR or issue you follow keeps its title and where it stands when no
+  section or tab holds it any more (#867): the daily prune keeps what the
+  last pass of the change log found followed (also an issue that waits
+  for a fix), and an issue's fix, and their PRs' states are still read.
+  Before, 30 days after its last read it showed as "title not read". A
+  kept issue's own state and fixes stay as last read until a tab or
+  opening it reads them again (#900 will re-read them). A pass runs after
+  each sync of the TUI; with `ngt sync` alone, none does.
 - "Main red since 11 Nov" no longer stays for good when a red workflow
   stops running on push (#907), and a failure of a check outside the
   push runs no longer keeps a merged PR off track for good (#905). See

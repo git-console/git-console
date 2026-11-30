@@ -239,7 +239,25 @@ sync takes the stored repos of what is followed and has not ended, not
 muted (an issue's own repo and its fix's), as it takes the sections'
 repos, so each keeps its 14 days (`events::STAY`) from its last day
 followed. A repo that is not stored is left out: the sync reads a repo by
-its stored name.
+its stored name. A followed change keeps its rows too (#867): the daily
+prune keeps each PR and issue that the change log holds as followed (the
+last pass found it, `gone_ms IS NULL`; an issue with no fix read has a
+row too), and every PR a still-followed issue's events ever named (its
+fix, also one it had before). That is at most twice the limit of 500
+changes (rows past the limit that the read cap still reads count as
+found), plus those PRs. A kept PR's state is still read after it leaves
+its sections, however old its fetch (cache rule 88; review of #890). A
+kept issue is not read again: its own state and fix list stay as last
+read until a tab or opening the issue reads them again (review of #890;
+#900 adds a bounded re-read of followed issues). An issue that comes
+back as a row with no fix read (after a pass that did not find it)
+keeps no standing of before; the first fix read after such a row is not
+a baseline: its facts dated after `began_ms` are news. The log is all
+the prune knows of the follow file: a row that no pass has found yet is
+pruned as before, 30 days after its last fetch or open (review of the
+plan for #867). A pass runs after each sync of the TUI; `ngt sync` alone
+runs none, so for a user with no TUI the `changes` rows expire 90 days
+after their last pass, and their PRs and issues are pruned again.
 
 `Update::Followed(FollowedView)` (`core::followed`) is one whole read of
 it. What a field says when it is not known:

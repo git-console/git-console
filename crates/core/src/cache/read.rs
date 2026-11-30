@@ -3354,8 +3354,11 @@ fn followed_waits(
 }
 
 /// What a read found of one followed change for the log's pass
-/// (`follow_log::Found`): an issue's is its fix's.
-pub(super) type ChangeFacts = (crate::follows::Key, crate::follow_log::Found);
+/// (`follow_log::Found`): an issue's is its fix's. `None`: an issue that
+/// is read and not muted, with no fix whose facts were read: the pass
+/// keeps a row for it all the same, so the prune keeps the issue (review
+/// of #890).
+pub(super) type ChangeFacts = (crate::follows::Key, Option<crate::follow_log::Found>);
 
 /// `followed`, inside a transaction the caller holds: the log's pass reads
 /// it in its own write. The facts of each row it reads a standing for go
@@ -3433,7 +3436,7 @@ fn followed_rows(
                                 need.0.insert(Key::Pr(id.clone()), need.1);
                             }
                             if let Some(found) = f.found {
-                                facts.push((Key::Pr(id.clone()), found));
+                                facts.push((Key::Pr(id.clone()), Some(found)));
                             }
                             (Some(Box::new(f.pr)), f.standing, past_end, None)
                         }
@@ -3480,6 +3483,7 @@ fn followed_rows(
                         _ => None,
                     }
                 });
+                let mut logged = false;
                 let (standing, past_end) = match fix {
                     Some(fix) if !muted => {
                         let pr = PrId {
@@ -3489,7 +3493,8 @@ fn followed_rows(
                         };
                         let f = followed_pr(tx, host, &pr, now_ms, true, &mut row_facts)?;
                         if let Some(found) = f.as_ref().and_then(|f| f.found.clone()) {
-                            facts.push((Key::Issue(id.clone()), found));
+                            facts.push((Key::Issue(id.clone()), Some(found)));
+                            logged = true;
                         }
                         match f {
                             Some(f) => {
@@ -3513,6 +3518,9 @@ fn followed_rows(
                     }
                     _ => (None, false),
                 };
+                if !muted && !logged {
+                    facts.push((Key::Issue(id.clone()), None));
+                }
                 let repo = match &issue {
                     Some(i) => i.record.repo.full_name.clone(),
                     None => repo_name(tx, id.repo_db_id)?.unwrap_or_default(),
@@ -4494,18 +4502,21 @@ pub(super) fn unseen_members(
 
 pub(super) const LEFT_STATES_SQL: &str = "
 SELECT p.node_id FROM pull_requests p INDEXED BY pr_state_due
-WHERE p.state <> 'merged' AND p.fetched_at_ms >= ?2
+WHERE p.state <> 'merged'
   AND (CASE WHEN p.state = 'open' THEN coalesce(p.state_next_ms, 0)
-            ELSE coalesce(p.state_next_ms, p.fetched_at_ms + ?5) END <= ?1
-       OR p.state_next_ms > ?3)
+            ELSE coalesce(p.state_next_ms, p.fetched_at_ms + ?4) END <= ?1
+       OR p.state_next_ms > ?2)
   AND NOT EXISTS (SELECT 1 FROM section_members m WHERE m.pr_pk = p.pk)
 ORDER BY p.state_next_ms, p.fetched_at_ms DESC
-LIMIT ?4";
+LIMIT ?3";
 
 /// See `Cache::left_states_due`. An open PR is due at once, a closed one
-/// a day after its fetch: it can be opened again. A PR with an older fetch is not asked
-/// for: retention deletes it (rule 7). A next time further ahead than any
-/// wait is from before a backward clock step (NEX-91).
+/// a day after its fetch: it can be opened again. Every stored row is
+/// asked for, however old its fetch: the daily prune bounds what is
+/// stored, and a row it keeps because the change log holds it as
+/// followed (#867) must not keep a stale state (review of #890). A next
+/// time further ahead than any wait is from before a backward clock step
+/// (NEX-91).
 pub(super) fn left_states_due(conn: &Connection, now_ms: i64, limit: usize) -> Result<Vec<String>> {
     let mut stmt = conn
         .prepare_cached(LEFT_STATES_SQL)
@@ -4514,13 +4525,7 @@ pub(super) fn left_states_due(conn: &Connection, now_ms: i64, limit: usize) -> R
     let latest = now_ms + crate::session::STATE_ENDED_MS + crate::time::CLOCK_STEP_MS;
     let rows = stmt
         .query_map(
-            params![
-                now_ms,
-                now_ms - super::write::RETENTION_MS,
-                latest,
-                limit,
-                crate::session::STATE_ENDED_MS
-            ],
+            params![now_ms, latest, limit, crate::session::STATE_ENDED_MS],
             |r| r.get(0),
         )
         .map_err(|e| Error::cache("read the PR states due", e))?;
