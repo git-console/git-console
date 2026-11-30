@@ -119,6 +119,9 @@ pub enum Why {
     /// Whether the change was reverted, or the revert undone, is not
     /// known (#662), as the issue path says it.
     Ship(crate::issues::ShipUnknown),
+    /// A force push dropped its commit from the default branch (#902):
+    /// the CI and release ngt holds are of a commit the branch lost.
+    Rewritten,
 }
 
 impl Why {
@@ -131,6 +134,7 @@ impl Why {
             Self::NotLanded => "not_landed",
             Self::LandedUnknown => "landed_unknown",
             Self::Ship(why) => why.key(),
+            Self::Rewritten => "branch_rewritten",
         }
     }
 
@@ -144,6 +148,7 @@ impl Why {
             Self::NotLanded => "not in :landed, which holds 30 days",
             Self::LandedUnknown => ":landed has not read it yet",
             Self::Ship(why) => why.words(),
+            Self::Rewritten => "its default branch was rewritten",
         }
     }
 }
@@ -541,6 +546,10 @@ pub fn of(input: &Input<'_>) -> Journey {
                 } else {
                     (State::Unknown(Why::NotLanded), None)
                 };
+                (not, not)
+            }
+            Some(tip) if tip.rewritten => {
+                let not = (State::Unknown(Why::Rewritten), None);
                 (not, not)
             }
             Some(tip) => {
@@ -1019,6 +1028,7 @@ mod tests {
             mapped_seq: 1,
             new: false,
             seq: None,
+            rewritten: false,
             released_after_ms: None,
             fetched_at_ms: 0,
             repo: "o/r".into(),

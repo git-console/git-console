@@ -564,7 +564,11 @@ fn merged_words(standing: Option<&Standing>, release_unknown: bool) -> Vec<Word>
     let mut out = vec![part];
     match &s.track {
         Track::Off(Off::Reverted(_)) => out.push(Word::Reverted),
-        Track::Unknown(Unknown::RevertNotKnown) => out.push(Word::RevertNotKnown),
+        // The branch lost its commit (#902): what came of its change on
+        // the branch is not known, a revert too.
+        Track::Unknown(Unknown::RevertNotKnown | Unknown::Rewritten) => {
+            out.push(Word::RevertNotKnown)
+        }
         _ => {}
     }
     out

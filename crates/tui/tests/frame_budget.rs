@@ -3077,6 +3077,7 @@ fn open_full_landed_with(app: &mut ngt_tui::app::App, outside: u64) -> ngt_core:
             new: false,
             // NEX-313: on each repo's chain, newest highest.
             seq: Some(full_landed_seq(i)),
+            rewritten: false,
             released_after_ms: (i % 4 == 0).then_some(i as i64 * 60_000),
             fetched_at_ms: 0,
             repo: format!("org/repo-{}", i % 23),
@@ -3609,6 +3610,7 @@ fn a_keystroke_in_a_full_runs_view_repaints_within_budget() {
             mapped_seq: 1,
             new: false,
             seq: None,
+            rewritten: false,
             released_after_ms: None,
             fetched_at_ms: 0,
             repo: "org/repo".into(),
@@ -4620,6 +4622,7 @@ fn a_keystroke_in_a_full_ci_board_repaints_within_budget() {
         mapped_seq: 1,
         new: false,
         seq: None,
+        rewritten: false,
         released_after_ms: None,
         fetched_at_ms: 0,
         repo: format!("org/repo-{i}"),

@@ -541,6 +541,7 @@ mod tests {
                 mapped_seq: 1,
                 new: false,
                 seq: Some(1),
+                rewritten: false,
                 released_after_ms: after,
                 fetched_at_ms: 0,
                 repo: "o/r".into(),

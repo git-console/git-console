@@ -242,6 +242,9 @@ pub enum Unknown {
     /// Its CI on main was read and is not known: it can have expired, or
     /// its runs were not read whole.
     CiNotKnown,
+    /// As the journey says: a force push dropped its commit from the
+    /// default branch (#902).
+    Rewritten,
 }
 
 impl Unknown {
@@ -256,6 +259,7 @@ impl Unknown {
             Self::ReleaseNotKnown => "release_not_known",
             Self::RevertNotKnown => "revert_not_known",
             Self::CiNotKnown => "ci_not_known",
+            Self::Rewritten => journey::Why::Rewritten.as_str(),
         }
     }
 }
@@ -665,6 +669,11 @@ fn merged(
     // Landed commits that no landed sync read whole: an old copy's.
     if read.is_none() {
         return unknown(Unknown::NotSynced, ages());
+    }
+    // The branch lost its commit (#902): its CI and its release are of a
+    // commit the branch no longer holds. Never off, never "not released".
+    if tip.rewritten {
+        return unknown(Unknown::Rewritten, ages());
     }
     let now = match tip.ci_at(now_ms) {
         // "No run" alone is not settled: another app's check can exist, or

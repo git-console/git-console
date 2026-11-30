@@ -1119,8 +1119,9 @@ pub struct Standing {
     /// `left_queue`, `checks_fail`, `changes_requested`, `conflict` or
     /// `blocked`. With `unknown`: `not_read`, `not_synced`, `not_landed`,
     /// `cut`, `hidden`, `release_not_known`, `revert_not_known` (released;
-    /// whether a commit reverted it later is not known) or `ci_not_known`.
-    /// `null` with `on`.
+    /// whether a commit reverted it later is not known), `ci_not_known` or
+    /// `branch_rewritten` (a force push dropped its commit from the
+    /// default branch, #902). `null` with `on`.
     pub why: Option<&'static str>,
     /// When it came to this stage. With `off`: since when its off fact
     /// holds (the queue removal, the end of the first failing check, the
@@ -1272,7 +1273,9 @@ pub struct Stage {
     /// branch is not synced in Landed), `not_landed` (the landed store
     /// does not hold the PR's commit: merged more than 30 days ago, or
     /// not mapped yet), `landed_unknown` (the landed store does not know
-    /// it), and for `release` (#662) `revert_not_known`, `revert_reverted`,
+    /// it), `branch_rewritten` (for `ci_on_base` and `release`: a force
+    /// push dropped its commit from the default branch, #902), and for
+    /// `release` (#662) `revert_not_known`, `revert_reverted`,
     /// `revert_undone_not_known` or `revert_release_not_known`, as an
     /// issue's `ship_unknown`. `null` otherwise.
     pub unknown_reason: Option<&'static str>,

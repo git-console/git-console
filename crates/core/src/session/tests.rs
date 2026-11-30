@@ -18362,6 +18362,288 @@ mod landed {
         );
     }
 
+    /// Event `key`, a force push to main from `from` to `to`, whose
+    /// history is `commits`, and the tag list after it.
+    fn force_push_sync(
+        state: &State,
+        key: u64,
+        from: char,
+        to: char,
+        commits: Vec<MainCommit>,
+        tags: Vec<crate::landed::Tag>,
+    ) {
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Ok(ActivityPage::Page {
+                events: vec![ev(key, "force_push", "refs/heads/main", from, to, MIN)],
+                next: None,
+                etag: Some("E3".into()),
+            }));
+        state.history.lock().unwrap().push_back(Ok(MainHistory {
+            branch: "main".into(),
+            tip: o(to),
+            commits,
+            next: Some("older".into()),
+        }));
+        state.merged.lock().unwrap().push_back(Ok(MergedPrs {
+            prs: vec![],
+            complete: true,
+        }));
+        state
+            .commit_prs
+            .lock()
+            .unwrap()
+            .push_back(Ok(vec![(o(to), PrLink::None)]));
+        state
+            .runs
+            .lock()
+            .unwrap()
+            .extend([Ok(RunsPage::NotModified), Ok(RunsPage::NotModified)]);
+        state.tags.lock().unwrap().push_back(releases(tags));
+    }
+
+    /// #902: a force push that drops `c` (an amended tip: one commit) and
+    /// re-points v1.0.0 from `c` to its new commit `x`. #42 landed as `c`,
+    /// whose CI failed: the branch lost it, so where it stands is not
+    /// known, never "its CI on main fails". v1.0.0 is not moving: the
+    /// rewrite moved it (#901), and it holds `x`.
+    #[tokio::test(start_paused = true)]
+    async fn a_rewrite_leaves_the_lost_landings_not_known_and_its_tags_whole() {
+        use crate::standing::{Stage, Track, Unknown};
+        fresh_clock();
+        let (_dir, cache, state) = setup("landed-rewrite").await;
+        first_sync(&state);
+        state
+            .tags
+            .lock()
+            .unwrap()
+            .push_back(releases(vec![tag("v1.0.0", 'c', 10 * MIN)]));
+        let world = |state: &std::sync::Arc<State>| {
+            let fake = Fake(state.clone());
+            let cache = cache.clone();
+            async move {
+                let w = crate::events::sync_world(
+                    &fake,
+                    &cache,
+                    &[],
+                    &crate::follows::Choices::new(),
+                    clock,
+                )
+                .await
+                .unwrap();
+                assert!(w.failed.is_empty(), "{:?}", w.failed);
+            }
+        };
+        world(&state).await;
+        merged(&cache, 42, Some('c')).await;
+        let standing = || {
+            let cache = cache.clone();
+            async move {
+                let pr = cache.get_pr(pr_id(42)).await.unwrap().unwrap();
+                crate::standing::of_view(&pr, clock())
+            }
+        };
+        let s = standing().await;
+        assert_eq!(
+            (s.stage, s.release.as_deref()),
+            (Stage::Released, Some("v1.0.0"))
+        );
+
+        tokio::time::sleep(5 * MIN).await;
+        force_push_sync(
+            &state,
+            5,
+            'c',
+            'x',
+            vec![commit('x', 'b'), commit('b', 'a')],
+            vec![tag("v1.0.0", 'x', 15 * MIN)],
+        );
+        world(&state).await;
+        let s = standing().await;
+        assert_eq!(
+            (s.stage, s.track, s.ci),
+            (
+                Stage::MainCi,
+                Track::Unknown(Unknown::Rewritten),
+                crate::standing::MainCi::NotKnown
+            )
+        );
+        let pr = cache.get_pr(pr_id(42)).await.unwrap().unwrap();
+        let j = crate::journey::of_view(&pr, clock());
+        for kind in [
+            crate::journey::Kind::CiOnBase,
+            crate::journey::Kind::Release,
+        ] {
+            assert_eq!(
+                j.stage(kind).state,
+                crate::journey::State::Unknown(crate::journey::Why::Rewritten),
+                "{kind:?}"
+            );
+        }
+        let f = feed(&cache).await;
+        assert_eq!(
+            release_of(&f),
+            [
+                (o('x'), released("v1.0.0")),
+                (o('c'), crate::landed::Release::Unknown),
+                (o('b'), released("v1.0.0")),
+            ]
+        );
+        let lost: Vec<(String, bool)> = f
+            .rows
+            .iter()
+            .map(|r| (r.oid.clone(), r.rewritten))
+            .collect();
+        assert_eq!(lost, [(o('x'), false), (o('c'), true), (o('b'), false)]);
+        assert_eq!(moving(&cache).await, [("v1.0.0".into(), false)]);
+    }
+
+    /// #901: a rewrite re-points the tags published before it, also when
+    /// ngt reads the new commit a sync later; and a tag marked moving
+    /// before the rewrite is not moving after it (a move of a tag
+    /// published before a rewrite is not told apart from the rewrite's).
+    #[tokio::test(start_paused = true)]
+    async fn tags_published_before_a_rewrite_are_not_moving() {
+        fresh_clock();
+        let (_dir, cache, state) = setup("landed-rewrite-tags").await;
+        first_sync(&state);
+        state.tags.lock().unwrap().push_back(releases(vec![
+            tag("v1.0.0", 'c', 10 * MIN),
+            tag("v0.9.0", 'a', 20 * MIN),
+        ]));
+        let world = |state: &std::sync::Arc<State>| {
+            let fake = Fake(state.clone());
+            let cache = cache.clone();
+            async move {
+                let w = crate::events::sync_world(
+                    &fake,
+                    &cache,
+                    &[],
+                    &crate::follows::Choices::new(),
+                    clock,
+                )
+                .await
+                .unwrap();
+                assert!(w.failed.is_empty(), "{:?}", w.failed);
+            }
+        };
+        world(&state).await;
+        // v0.9.0 moves from a to b, with no rewrite: moving.
+        tokio::time::sleep(5 * MIN).await;
+        force_push_sync(
+            &state,
+            5,
+            'c',
+            'e',
+            vec![commit('e', 'c'), commit('c', 'b')],
+            vec![tag("v1.0.0", 'c', 15 * MIN), tag("v0.9.0", 'b', 25 * MIN)],
+        );
+        world(&state).await;
+        assert_eq!(
+            moving(&cache).await,
+            [("v0.9.0".into(), true), ("v1.0.0".into(), false)]
+        );
+        // The rewrite drops c and e; the tags still name c and b.
+        tokio::time::sleep(5 * MIN).await;
+        force_push_sync(
+            &state,
+            6,
+            'e',
+            'x',
+            vec![commit('x', 'b'), commit('b', 'a')],
+            vec![tag("v1.0.0", 'c', 20 * MIN), tag("v0.9.0", 'b', 30 * MIN)],
+        );
+        // c is off the new chain: placed by its merge base with x.
+        state.bases.lock().unwrap().push_back(Ok(o('b')));
+        world(&state).await;
+        // A sync later, when the releases are due again, v1.0.0 names
+        // its new commit x.
+        tokio::time::sleep(crate::landed::TAGS_EVERY).await;
+        quiet_sync(&state, 'x', vec![commit('x', 'b'), commit('b', 'a')]);
+        state.tags.lock().unwrap().push_back(releases(vec![
+            tag("v1.0.0", 'x', 35 * MIN),
+            tag("v0.9.0", 'b', 45 * MIN),
+        ]));
+        world(&state).await;
+        assert_eq!(
+            moving(&cache).await,
+            [("v0.9.0".into(), false), ("v1.0.0".into(), false)]
+        );
+        assert_eq!(
+            release_of(&feed(&cache).await)[0],
+            (o('x'), released("v1.0.0"))
+        );
+    }
+
+    /// Each stored release with whether it is moving.
+    async fn moving(cache: &Cache) -> Vec<(String, bool)> {
+        let w = cache.landed_work(7, 0, clock()).await.unwrap();
+        let mut tags: Vec<(String, bool)> = (w.tags.iter())
+            .map(|t| (t.tag.name.clone(), t.moving))
+            .collect();
+        tags.sort();
+        tags
+    }
+
+    /// #902: a force push that only adds commits (`c` is under its new tip
+    /// `e`) changes nothing: #42 stays released, and a tag at another
+    /// commit is still moving.
+    #[tokio::test(start_paused = true)]
+    async fn a_force_push_that_only_adds_commits_changes_nothing() {
+        use crate::standing::{Stage, Track};
+        fresh_clock();
+        let (_dir, cache, state) = setup("landed-forward").await;
+        first_sync(&state);
+        state.tags.lock().unwrap().push_back(releases(vec![
+            tag("v1.0.0", 'c', 10 * MIN),
+            tag("v0.9.0", 'b', 20 * MIN),
+        ]));
+        crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
+        merged(&cache, 42, Some('c')).await;
+
+        tokio::time::sleep(5 * MIN).await;
+        force_push_sync(
+            &state,
+            5,
+            'c',
+            'e',
+            vec![commit('e', 'c'), commit('c', 'b')],
+            vec![tag("v1.0.0", 'c', 15 * MIN), tag("v0.9.0", 'a', 25 * MIN)],
+        );
+        let w = crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
+        assert!(w.failed.is_empty(), "{:?}", w.failed);
+        let pr = cache.get_pr(pr_id(42)).await.unwrap().unwrap();
+        let s = crate::standing::of_view(&pr, clock());
+        assert_eq!(
+            (s.stage, s.track, s.release.as_deref()),
+            (Stage::Released, Track::On, Some("v1.0.0"))
+        );
+        assert!(feed(&cache).await.rows.iter().all(|r| !r.rewritten));
+        // v0.9.0 moved from b to a with no rewrite: moving.
+        assert_eq!(
+            moving(&cache).await,
+            [("v0.9.0".into(), true), ("v1.0.0".into(), false)]
+        );
+    }
+
     /// A merged PR as a detail fetch stores it, with the host's merge
     /// commit.
     async fn merged(cache: &Cache, number: u64, merge: Option<char>) {

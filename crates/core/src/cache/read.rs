@@ -7651,6 +7651,7 @@ pub(super) fn landed_work(
         .and_then(|mut s| s.query_row([repo], |r| r.get(0)).optional())
         .map_err(|e| Error::cache("read the chain's unread commits", e))?;
     let tags = release_tags(&tx, repo)?;
+    let rewritten_ms = rewrites(&tx)?.get(&repo).copied();
     // A stored run in reach that failed or has not finished (NEX-91).
     let runs_unsettled: bool = tx
         .query_row(
@@ -7924,6 +7925,7 @@ pub(super) fn landed_work(
         chain_unread,
         tags,
         tags_attempt_ms,
+        rewritten_ms,
         runs_unsettled,
         run_states,
         queue_runs,
@@ -8051,6 +8053,30 @@ WHERE c.reverts_known = 0
   AND NOT EXISTS (SELECT 1 FROM main_chain m
                   WHERE m.repo_db_id = c.repo_db_id AND m.oid = c.oid)
 GROUP BY c.repo_db_id";
+
+/// When each repo's default branch was last rewritten (#902): the newest
+/// force push to it that dropped commits. It dropped them when the stored
+/// chain, read after it, holds its new tip and not its old one: a push
+/// that only adds commits keeps the old tip below the new one (rule 90
+/// keeps the chain from the oldest landing in reach). A commit that
+/// landed before it and is not on the chain is one the branch lost.
+pub(super) const REWRITES_SQL: &str = "
+SELECT f.repo_db_id, max(f.occurred_at_ms) FROM events f
+JOIN landed_sync s ON s.repo_db_id = f.repo_db_id
+WHERE f.kind IN ('push', 'pr_merge', 'merge_queue_merge', 'force_push')
+  AND f.kind = 'force_push' AND f.git_ref = 'refs/heads/' || s.branch
+  AND f.before_oid GLOB '*[^0]*'
+  AND EXISTS (SELECT 1 FROM main_chain a
+              WHERE a.repo_db_id = f.repo_db_id AND a.oid = f.after_oid)
+  AND NOT EXISTS (SELECT 1 FROM main_chain b
+                  WHERE b.repo_db_id = f.repo_db_id AND b.oid = f.before_oid)
+GROUP BY f.repo_db_id";
+
+pub(super) fn rewrites(conn: &Connection) -> Result<std::collections::HashMap<i64, i64>> {
+    conn.prepare_cached(REWRITES_SQL)
+        .and_then(|mut s| s.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect())
+        .map_err(|e| Error::cache("read the rewrites of default branches", e))
+}
 
 /// The order of landed rows: newest landing first. The row ID last:
 /// `Reach::branch_rows` picks by the same order (NEX-378).
@@ -8305,6 +8331,7 @@ fn landed_rows<P: rusqlite::Params>(
         }
     }
     let reverts_now = facts.reverts(conn)?;
+    let rewrites = facts.rewrites(conn)?;
     let several = facts.several(conn)?;
     // Each repo's two runs lists.
     let mut lists: std::collections::HashMap<i64, RunLists> = Default::default();
@@ -8552,6 +8579,9 @@ fn landed_rows<P: rusqlite::Params>(
             failed_checks,
             release,
             seq,
+            // Off the chain, and landed before a force push that dropped
+            // commits (#902): the branch lost it.
+            rewritten: seq.is_none() && rewrites.get(&repo_id).is_some_and(|f| at < *f),
             released_after_ms,
             fetched_at_ms: fetched,
             repo_db_id: positive(repo_id, "repo ID")?,
@@ -9151,6 +9181,8 @@ struct RowFacts<'a> {
         std::collections::HashMap<i64, (Vec<crate::landed::StoredTag>, crate::landed::TagState)>,
     /// What reverts each repo's commits (#662).
     reverts: Option<std::rc::Rc<crate::landed::AllReverts>>,
+    /// Each repo's newest rewrite of its default branch (#902).
+    rewrites: Option<std::rc::Rc<std::collections::HashMap<i64, i64>>>,
     /// The commits each squash of several reverts reverts (#831).
     several: Option<std::rc::Rc<SeveralReverted>>,
     /// Each commit's red streaks, by repo and commit.
@@ -9187,6 +9219,20 @@ impl<'a> RowFacts<'a> {
             None => self
                 .reverts
                 .insert(std::rc::Rc::new(all_reverts(conn)?))
+                .clone(),
+        })
+    }
+
+    /// Each repo's newest rewrite of its default branch (#902).
+    fn rewrites(
+        &mut self,
+        conn: &Connection,
+    ) -> Result<std::rc::Rc<std::collections::HashMap<i64, i64>>> {
+        Ok(match &self.rewrites {
+            Some(r) => r.clone(),
+            None => self
+                .rewrites
+                .insert(std::rc::Rc::new(rewrites(conn)?))
                 .clone(),
         })
     }

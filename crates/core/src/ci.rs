@@ -869,6 +869,7 @@ mod board_tests {
             mapped_seq: 1,
             new: false,
             seq: None,
+            rewritten: false,
             released_after_ms: None,
             fetched_at_ms: 0,
             repo: repo.into(),

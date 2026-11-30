@@ -1054,7 +1054,7 @@
               ]
             },
             "unknown_reason": {
-              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit), and for `release` (#662) `revert_not_known`, `revert_reverted`,\n`revert_undone_not_known` or `revert_release_not_known`, as an\nissue's `ship_unknown`. `null` otherwise.",
+              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit), `branch_rewritten` (for `ci_on_base` and `release`: a force\npush dropped its commit from the default branch, #902), and for\n`release` (#662) `revert_not_known`, `revert_reverted`,\n`revert_undone_not_known` or `revert_release_not_known`, as an\nissue's `ship_unknown`. `null` otherwise.",
               "type": [
                 "string",
                 "null"
@@ -2223,7 +2223,7 @@
               "type": "string"
             },
             "unknown_reason": {
-              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit), and for `release` (#662) `revert_not_known`, `revert_reverted`,\n`revert_undone_not_known` or `revert_release_not_known`, as an\nissue's `ship_unknown`. `null` otherwise.",
+              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit), `branch_rewritten` (for `ci_on_base` and `release`: a force\npush dropped its commit from the default branch, #902), and for\n`release` (#662) `revert_not_known`, `revert_reverted`,\n`revert_undone_not_known` or `revert_release_not_known`, as an\nissue's `ship_unknown`. `null` otherwise.",
               "type": [
                 "string",
                 "null"
@@ -2296,7 +2296,7 @@
               "type": "string"
             },
             "unknown_reason": {
-              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit), and for `release` (#662) `revert_not_known`, `revert_reverted`,\n`revert_undone_not_known` or `revert_release_not_known`, as an\nissue's `ship_unknown`. `null` otherwise.",
+              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit), `branch_rewritten` (for `ci_on_base` and `release`: a force\npush dropped its commit from the default branch, #902), and for\n`release` (#662) `revert_not_known`, `revert_reverted`,\n`revert_undone_not_known` or `revert_release_not_known`, as an\nissue's `ship_unknown`. `null` otherwise.",
               "type": [
                 "string",
                 "null"
@@ -3091,7 +3091,7 @@
               "type": "string"
             },
             "unknown_reason": {
-              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit), and for `release` (#662) `revert_not_known`, `revert_reverted`,\n`revert_undone_not_known` or `revert_release_not_known`, as an\nissue's `ship_unknown`. `null` otherwise.",
+              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit), `branch_rewritten` (for `ci_on_base` and `release`: a force\npush dropped its commit from the default branch, #902), and for\n`release` (#662) `revert_not_known`, `revert_reverted`,\n`revert_undone_not_known` or `revert_release_not_known`, as an\nissue's `ship_unknown`. `null` otherwise.",
               "type": [
                 "string",
                 "null"
@@ -3179,7 +3179,7 @@
               "type": "string"
             },
             "unknown_reason": {
-              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit), and for `release` (#662) `revert_not_known`, `revert_reverted`,\n`revert_undone_not_known` or `revert_release_not_known`, as an\nissue's `ship_unknown`. `null` otherwise.",
+              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit), `branch_rewritten` (for `ci_on_base` and `release`: a force\npush dropped its commit from the default branch, #902), and for\n`release` (#662) `revert_not_known`, `revert_reverted`,\n`revert_undone_not_known` or `revert_release_not_known`, as an\nissue's `ship_unknown`. `null` otherwise.",
               "type": [
                 "string",
                 "null"
@@ -3346,7 +3346,7 @@
               ]
             },
             "unknown_reason": {
-              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit), and for `release` (#662) `revert_not_known`, `revert_reverted`,\n`revert_undone_not_known` or `revert_release_not_known`, as an\nissue's `ship_unknown`. `null` otherwise.",
+              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit), `branch_rewritten` (for `ci_on_base` and `release`: a force\npush dropped its commit from the default branch, #902), and for\n`release` (#662) `revert_not_known`, `revert_reverted`,\n`revert_undone_not_known` or `revert_release_not_known`, as an\nissue's `ship_unknown`. `null` otherwise.",
               "type": [
                 "string",
                 "null"
@@ -3619,7 +3619,7 @@
               "type": "string"
             },
             "unknown_reason": {
-              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit), and for `release` (#662) `revert_not_known`, `revert_reverted`,\n`revert_undone_not_known` or `revert_release_not_known`, as an\nissue's `ship_unknown`. `null` otherwise.",
+              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit), `branch_rewritten` (for `ci_on_base` and `release`: a force\npush dropped its commit from the default branch, #902), and for\n`release` (#662) `revert_not_known`, `revert_reverted`,\n`revert_undone_not_known` or `revert_release_not_known`, as an\nissue's `ship_unknown`. `null` otherwise.",
               "type": [
                 "string",
                 "null"
@@ -3739,7 +3739,7 @@
               "type": "string"
             },
             "why": {
-              "description": "With `off`: `reverted`, `main_red_since`, `main_failing`,\n`left_queue`, `checks_fail`, `changes_requested`, `conflict` or\n`blocked`. With `unknown`: `not_read`, `not_synced`, `not_landed`,\n`cut`, `hidden`, `release_not_known`, `revert_not_known` (released;\nwhether a commit reverted it later is not known) or `ci_not_known`.\n`null` with `on`.",
+              "description": "With `off`: `reverted`, `main_red_since`, `main_failing`,\n`left_queue`, `checks_fail`, `changes_requested`, `conflict` or\n`blocked`. With `unknown`: `not_read`, `not_synced`, `not_landed`,\n`cut`, `hidden`, `release_not_known`, `revert_not_known` (released;\nwhether a commit reverted it later is not known), `ci_not_known` or\n`branch_rewritten` (a force push dropped its commit from the\ndefault branch, #902). `null` with `on`.",
               "type": [
                 "string",
                 "null"
@@ -14310,7 +14310,7 @@
               ]
             },
             "unknown_reason": {
-              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit), and for `release` (#662) `revert_not_known`, `revert_reverted`,\n`revert_undone_not_known` or `revert_release_not_known`, as an\nissue's `ship_unknown`. `null` otherwise.",
+              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit), `branch_rewritten` (for `ci_on_base` and `release`: a force\npush dropped its commit from the default branch, #902), and for\n`release` (#662) `revert_not_known`, `revert_reverted`,\n`revert_undone_not_known` or `revert_release_not_known`, as an\nissue's `ship_unknown`. `null` otherwise.",
               "type": [
                 "string",
                 "null"
@@ -14709,7 +14709,7 @@
               "type": "string"
             },
             "unknown_reason": {
-              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit), and for `release` (#662) `revert_not_known`, `revert_reverted`,\n`revert_undone_not_known` or `revert_release_not_known`, as an\nissue's `ship_unknown`. `null` otherwise.",
+              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit), `branch_rewritten` (for `ci_on_base` and `release`: a force\npush dropped its commit from the default branch, #902), and for\n`release` (#662) `revert_not_known`, `revert_reverted`,\n`revert_undone_not_known` or `revert_release_not_known`, as an\nissue's `ship_unknown`. `null` otherwise.",
               "type": [
                 "string",
                 "null"
@@ -14765,7 +14765,7 @@
               "type": "string"
             },
             "unknown_reason": {
-              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit), and for `release` (#662) `revert_not_known`, `revert_reverted`,\n`revert_undone_not_known` or `revert_release_not_known`, as an\nissue's `ship_unknown`. `null` otherwise.",
+              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit), `branch_rewritten` (for `ci_on_base` and `release`: a force\npush dropped its commit from the default branch, #902), and for\n`release` (#662) `revert_not_known`, `revert_reverted`,\n`revert_undone_not_known` or `revert_release_not_known`, as an\nissue's `ship_unknown`. `null` otherwise.",
               "type": [
                 "string",
                 "null"
@@ -15555,7 +15555,7 @@
               "type": "string"
             },
             "unknown_reason": {
-              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit), and for `release` (#662) `revert_not_known`, `revert_reverted`,\n`revert_undone_not_known` or `revert_release_not_known`, as an\nissue's `ship_unknown`. `null` otherwise.",
+              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit), `branch_rewritten` (for `ci_on_base` and `release`: a force\npush dropped its commit from the default branch, #902), and for\n`release` (#662) `revert_not_known`, `revert_reverted`,\n`revert_undone_not_known` or `revert_release_not_known`, as an\nissue's `ship_unknown`. `null` otherwise.",
               "type": [
                 "string",
                 "null"
@@ -15609,7 +15609,7 @@
               "type": "string"
             },
             "unknown_reason": {
-              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit), and for `release` (#662) `revert_not_known`, `revert_reverted`,\n`revert_undone_not_known` or `revert_release_not_known`, as an\nissue's `ship_unknown`. `null` otherwise.",
+              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit), `branch_rewritten` (for `ci_on_base` and `release`: a force\npush dropped its commit from the default branch, #902), and for\n`release` (#662) `revert_not_known`, `revert_reverted`,\n`revert_undone_not_known` or `revert_release_not_known`, as an\nissue's `ship_unknown`. `null` otherwise.",
               "type": [
                 "string",
                 "null"
@@ -15776,7 +15776,7 @@
               ]
             },
             "unknown_reason": {
-              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit), and for `release` (#662) `revert_not_known`, `revert_reverted`,\n`revert_undone_not_known` or `revert_release_not_known`, as an\nissue's `ship_unknown`. `null` otherwise.",
+              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit), `branch_rewritten` (for `ci_on_base` and `release`: a force\npush dropped its commit from the default branch, #902), and for\n`release` (#662) `revert_not_known`, `revert_reverted`,\n`revert_undone_not_known` or `revert_release_not_known`, as an\nissue's `ship_unknown`. `null` otherwise.",
               "type": [
                 "string",
                 "null"
@@ -15931,7 +15931,7 @@
               "type": "string"
             },
             "unknown_reason": {
-              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit), and for `release` (#662) `revert_not_known`, `revert_reverted`,\n`revert_undone_not_known` or `revert_release_not_known`, as an\nissue's `ship_unknown`. `null` otherwise.",
+              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit), `branch_rewritten` (for `ci_on_base` and `release`: a force\npush dropped its commit from the default branch, #902), and for\n`release` (#662) `revert_not_known`, `revert_reverted`,\n`revert_undone_not_known` or `revert_release_not_known`, as an\nissue's `ship_unknown`. `null` otherwise.",
               "type": [
                 "string",
                 "null"
@@ -16051,7 +16051,7 @@
               "type": "string"
             },
             "why": {
-              "description": "With `off`: `reverted`, `main_red_since`, `main_failing`,\n`left_queue`, `checks_fail`, `changes_requested`, `conflict` or\n`blocked`. With `unknown`: `not_read`, `not_synced`, `not_landed`,\n`cut`, `hidden`, `release_not_known`, `revert_not_known` (released;\nwhether a commit reverted it later is not known) or `ci_not_known`.\n`null` with `on`.",
+              "description": "With `off`: `reverted`, `main_red_since`, `main_failing`,\n`left_queue`, `checks_fail`, `changes_requested`, `conflict` or\n`blocked`. With `unknown`: `not_read`, `not_synced`, `not_landed`,\n`cut`, `hidden`, `release_not_known`, `revert_not_known` (released;\nwhether a commit reverted it later is not known), `ci_not_known` or\n`branch_rewritten` (a force push dropped its commit from the\ndefault branch, #902). `null` with `on`.",
               "type": [
                 "string",
                 "null"
@@ -17859,7 +17859,7 @@
               "type": "string"
             },
             "why": {
-              "description": "With `off`: `reverted`, `main_red_since`, `main_failing`,\n`left_queue`, `checks_fail`, `changes_requested`, `conflict` or\n`blocked`. With `unknown`: `not_read`, `not_synced`, `not_landed`,\n`cut`, `hidden`, `release_not_known`, `revert_not_known` (released;\nwhether a commit reverted it later is not known) or `ci_not_known`.\n`null` with `on`.",
+              "description": "With `off`: `reverted`, `main_red_since`, `main_failing`,\n`left_queue`, `checks_fail`, `changes_requested`, `conflict` or\n`blocked`. With `unknown`: `not_read`, `not_synced`, `not_landed`,\n`cut`, `hidden`, `release_not_known`, `revert_not_known` (released;\nwhether a commit reverted it later is not known), `ci_not_known` or\n`branch_rewritten` (a force push dropped its commit from the\ndefault branch, #902). `null` with `on`.",
               "type": [
                 "string",
                 "null"

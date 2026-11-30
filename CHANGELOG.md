@@ -2776,6 +2776,13 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- A rewritten default branch no longer leaves its old landings off track
+  for good (#902). When a force push drops commits from the default
+  branch, a PR whose commit the branch lost reads "its default branch
+  was rewritten" (not known), never "its CI on main fails" or "not
+  released"; Shipped counts it as release and revert not known. Release
+  tags published before the rewrite, which it re-points, are no longer
+  marked moving and skipped (#901).
 - A PR or issue you follow keeps its title and where it stands when no
   section or tab holds it any more (#867): the daily prune keeps what the
   last pass of the change log found followed (also an issue that waits

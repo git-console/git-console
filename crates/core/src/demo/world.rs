@@ -1943,6 +1943,7 @@ fn landed_row(now: Time, landing: usize) -> LandedRow {
         },
         release: release(p),
         seq: Some(10_000 - p.upd / MIN),
+        rewritten: false,
         released_after_ms: None,
         fetched_at_ms: now - p.upd + 20_000,
         red: if red(number) {

@@ -1414,6 +1414,10 @@ pub struct LandedRow {
     /// Its number on the stored first-parent chain (NEX-65); `None`: not
     /// on it. Release heads go between rows by it (NEX-313).
     pub seq: Option<i64>,
+    /// The default branch no longer holds it (#902): a later force push
+    /// dropped it (the cache's `REWRITES_SQL`). Its CI and release are of
+    /// a commit the branch lost: where its change stands is not known.
+    pub rewritten: bool,
     /// How long after it landed its first release was published: only a
     /// GitHub Release has a publish time (NEX-313). `None` for a tag, an
     /// unreleased or unknown commit, one reverted before its release, or
@@ -2557,6 +2561,10 @@ pub struct LandedWork {
     pub tags: Vec<StoredTag>,
     /// The last read of the tag list, successful or not.
     pub tags_attempt_ms: Option<i64>,
+    /// When the default branch was last rewritten (#902): the newest force
+    /// push to it that dropped commits, as the cache's `REWRITES_SQL` finds
+    /// it. `None`: none stored.
+    pub rewritten_ms: Option<i64>,
     /// A stored run in reach failed or has not finished: a re-run of it
     /// may be hidden behind a 304 (NEX-91).
     pub runs_unsettled: bool,
@@ -4204,23 +4212,34 @@ async fn releases<P: crate::provider::Provider>(
     let stored: HashMap<&str, &StoredTag> =
         work.tags.iter().map(|t| (t.tag.name.as_str(), t)).collect();
     // A name without a digit, or a tag seen at another commit before.
-    let moves = |t: &Tag| {
-        moving_name(&t.name)
-            || stored
-                .get(t.name.as_str())
-                .is_some_and(|b| b.moving || b.tag.commit_oid != t.commit_oid)
+    // A rewrite of the default branch re-points the tags published before
+    // it (#902, #901): such a tag is not moving for that, and a move of
+    // one is not told apart from the rewrite's. A rewrite this read finds
+    // (the chain cut or replaced) counts as well, below.
+    let before_rewrite = |t: &Tag| work.rewritten_ms.is_some_and(|f| t.at_ms < f);
+    let changed = |t: &Tag| {
+        stored
+            .get(t.name.as_str())
+            .is_some_and(|b| b.tag.commit_oid != t.commit_oid)
     };
+    let moved_before = |t: &Tag| {
+        moving_name(&t.name)
+            || (stored.get(t.name.as_str())).is_some_and(|b| b.moving && !before_rewrite(t))
+    };
+    let moves =
+        |t: &Tag, rewrite: bool| moved_before(t) || (changed(t) && !rewrite && !before_rewrite(t));
     let placed = |t: &Tag| stored.get(t.name.as_str()).and_then(|b| b.base_seq);
-    // Nothing to place and nothing new read: keep the chain as it is.
+    // Nothing to place and nothing new read: keep the chain as it is. A
+    // tag at another commit reads the chain: a rewrite can have moved it.
     if reader.is_none()
         && !work.chain.is_empty()
-        && list.tags.iter().all(|t| moves(t) || placed(t).is_some())
+        && (list.tags.iter()).all(|t| !changed(t) && (moved_before(t) || placed(t).is_some()))
     {
         let tags = list
             .tags
             .into_iter()
             .map(|tag| {
-                let moving = moves(&tag);
+                let moving = moved_before(&tag);
                 StoredTag {
                     base_seq: placed(&tag).filter(|_| !moving),
                     tag,
@@ -4276,10 +4295,15 @@ async fn releases<P: crate::provider::Provider>(
     // Newest first: the newest landings wait on the newest releases.
     let mut places = PLACES_PER_SYNC;
     let mut tags = Vec::with_capacity(list.tags.len());
+    // The read met the stored chain below its top, or not at all: a force
+    // push dropped commits, and its tags may point elsewhere now.
+    let rewrite = update.reset || update.cut_above.is_some();
     for tag in list.tags {
-        let moving = moves(&tag);
-        let kept = placed(&tag)
-            .filter(|s| !moving && !update.reset && update.cut_above.is_none_or(|c| *s <= c));
+        let moving = moves(&tag, rewrite);
+        // A tag at another commit is placed again: the rewrite moved it.
+        let kept = placed(&tag).filter(|s| {
+            !moving && !changed(&tag) && !update.reset && update.cut_above.is_none_or(|c| *s <= c)
+        });
         let base_seq = if moving {
             None
         } else if kept.is_some() {

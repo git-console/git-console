@@ -1141,7 +1141,8 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   `at_ms`, `wait_ms` and `wait_from` (the wait since the nearest stage
   before it, in that order, with a time no later than its own) and
   `unknown_reason` (`not_read`, `cut`, `no_time`, `not_synced`,
-  `not_landed`, `landed_unknown`). `not_read` also says that the stored
+  `not_landed`, `landed_unknown`, `branch_rewritten`: a force push
+  dropped its commit from the default branch, #902). `not_read` also says that the stored
   detail is from before the PR merged or closed (#661): the stage can
   have happened since. Then `blockers` is empty, and `queue`,
   `merge_state` and `mergeable` are `"unknown"`: they were of an open

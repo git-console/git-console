@@ -191,6 +191,7 @@ fn both(standing: Option<&Standing>) -> (String, String) {
                     "revert not known",
                 ),
                 Unknown::CiNotKnown => pair("its CI on main is not known", "main CI unknown"),
+                Unknown::Rewritten => pair(journey::Why::Rewritten.words(), "branch rewritten"),
             };
             // A release that is known stays: the rest of it is not.
             match (s.stage, &s.release) {
