@@ -1,0 +1,27 @@
+---
+source: crates/core/src/shipped/tests.rs
+expression: "md(&all, Local::UTC, \"github.com\")"
+---
+## 17 to 24 November (UTC)
+Read 24 November 00:00
+
+3 opened, 7+ merged, 5+ released, 1+ reverted, 0 closed, 4 open (3 on me, 1 not known)
+1 not seen in a release · 1 release not known · 1 revert not known
+
+**Released**
+- org/my\_repo v1\_\[x\]\(y\): https://github.com/org/my_repo/pull/7 (reverted)
+- org/repo1 v2.4.0: https://github.com/org/repo1/pull/1, https://github.com/org/repo1/pull/2, https://github.com/org/repo1/pull/5 (revert not known)
+- org/repo6 v1/\!\[i\]\(x\)\<img src=x\>\@acme/everyone: https://github.com/org/repo6/pull/8
+
+**Merged, not released**
+- org/repo1: https://github.com/org/repo1/pull/3
+
+**Release not known**
+- org/repo3: https://github.com/org/repo3/pull/4
+
+**Waits**
+- on me: 1 conflict, 2 failing checks
+- https://github.com/org/repo1/pull/10: failing checks
+- https://github.com/org/repo2/pull/30: failing checks
+- https://github.com/org/repo1/pull/20: conflict
+- not known: https://github.com/org/repo1/pull/11

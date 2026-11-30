@@ -251,6 +251,7 @@ expression: synced
       "head_prefix": null,
       "label": null,
       "not_known": 0,
+      "public": false,
       "repo": null
     },
     "from_ms": "[time]",

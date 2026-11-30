@@ -883,6 +883,14 @@ Controls:
   of the cache drops it. The daily prune keeps the repos it names. Its
   records clean branch and label names and list them in
   `untrusted_fields`.
+  `ngt shipped --format md` and `--receipt` make text to share (NEX-440):
+  md holds repo names, release tags and PR URLs, also of private repos
+  unless `--public`; the receipt holds counts only. No titles (doc 72
+  section 2). ngt sends neither anywhere: the user copies it. Pasted
+  md is read as Markdown, so its host text is escaped (`md_text`):
+  a tag cannot make a link, an image, HTML or a mention (`@team`), and
+  each PR link is built from the host, the repo and the number, never
+  the host's own URL (`shipped::text`).
   `secure_delete=ON` zeroes freed pages (`mod.rs:1053`). A prune rewrites
   the search indexes (FTS5 `optimize`, `write.rs:2103`) and empties the
   WAL (`write.rs:2137`). Test `pruned_text_leaves_the_file`.

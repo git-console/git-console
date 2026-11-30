@@ -17496,6 +17496,10 @@
               "minimum": 0,
               "type": "integer"
             },
+            "public": {
+              "description": "`--public`: PRs of private repos are left out of every count.",
+              "type": "boolean"
+            },
             "repo": {
               "type": [
                 "string",
@@ -17507,6 +17511,7 @@
             "repo",
             "head_prefix",
             "label",
+            "public",
             "not_known"
           ],
           "type": "object"

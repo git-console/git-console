@@ -354,8 +354,20 @@ fn filters_choose_rows() {
         repo: repo.map(Into::into),
         head_prefix: head.map(Into::into),
         label: label.map(Into::into),
+        public: false,
     };
     assert_eq!(f(None, None, None).holds(&p), Some(true));
+    // `--public` leaves a private repo's PR out.
+    let mut private = p.clone();
+    private.repo.is_private = true;
+    let public = Filter {
+        public: true,
+        ..Filter::default()
+    };
+    assert_eq!(
+        (public.holds(&p), public.holds(&private)),
+        (Some(true), Some(false))
+    );
     assert_eq!(
         f(Some("ORG/Repo1"), Some("codex/"), Some("AGENT")).holds(&p),
         Some(true)
@@ -589,4 +601,180 @@ fn a_row_the_filter_cannot_decide_makes_its_counts_a_floor() {
     );
     assert_eq!(out[0]["filter"]["not_known"], 1);
     assert_eq!(out.last().unwrap()["complete"], false);
+}
+
+mod text {
+    use super::*;
+    use crate::shipped::text::{Local, heading, md, receipt};
+
+    const NOV_17: i64 = 1_794_873_600_000; // 2026-11-17T00:00:00Z
+
+    /// The window in local dates with the end's offset; months and years
+    /// only where they differ.
+    #[test]
+    fn the_heading_says_the_local_dates() {
+        let week = 7 * DAY;
+        assert_eq!(
+            heading(NOV_17, NOV_17 + week, Local::UTC),
+            "17 to 24 November (UTC)"
+        );
+        let plus_one = Local {
+            from_offset_s: 3_600,
+            to_offset_s: 3_600,
+        };
+        // 23:30 UTC is the next day at UTC+1.
+        assert_eq!(
+            heading(NOV_17 - 1_800_000, NOV_17 + week, plus_one),
+            "17 to 24 November (UTC+1)"
+        );
+        assert_eq!(
+            heading(NOV_17 - 30 * DAY, NOV_17, Local::UTC),
+            "18 October to 17 November (UTC)"
+        );
+        assert_eq!(
+            heading(
+                NOV_17 + 40 * DAY,
+                NOV_17 + 50 * DAY,
+                Local {
+                    from_offset_s: -12_600,
+                    to_offset_s: -12_600
+                }
+            ),
+            "26 December 2026 to 5 January 2027 (UTC-3:30)"
+        );
+    }
+
+    fn released(n: u64, repo: u64, tag: &str) -> Row {
+        let mut s = standing(Stage::Released, Track::On);
+        s.release = Some(tag.into());
+        row(pr(repo, n, PrState::Merged), MERGED, Some(s))
+    }
+
+    /// The md and the receipt of one census: the window, the read time
+    /// and the filter; counts in order with a floor, releases by repo and
+    /// tag, not seen and not known apart, what waits with its reasons
+    /// counted, links only (no titles), each built from its parts and
+    /// marked when reverted or when a revert is not known; host text
+    /// escaped for Markdown. A search not read is `?`, never 0;
+    /// `--public` leaves private repos out and says so.
+    #[test]
+    fn md_and_receipt_say_counts_and_links_only() {
+        let search = |kind, total, read| Search {
+            kind,
+            total,
+            read,
+            hidden: 0,
+        };
+        let mut private = pr(2, 30, PrState::Open);
+        private.repo.is_private = true;
+        let failing = standing(Stage::Review, Track::Off(Off::ChecksFail(Some(2))));
+        let before = Listed {
+            open_before: true,
+            ..Listed::default()
+        };
+        // A repo name and a tag with Markdown in them, a host link that
+        // points elsewhere, and a revert: the link is built from its parts.
+        let mut odd = pr(5, 7, PrState::Merged);
+        odd.repo.full_name = "org/my_repo".into();
+        odd.url = "https://evil.example/phish".into();
+        let mut reverted = standing(Stage::Released, Track::Off(Off::Reverted(Some(9))));
+        reverted.release = Some("v1_[x](y)".into());
+        // A tag that would be an image, HTML and a team mention, and a
+        // host link with a heading in it.
+        let mut hostile = pr(6, 8, PrState::Merged);
+        hostile.url = "https://github.com/org/repo6/pull/8\n## x".into();
+        let mut ping = standing(Stage::Released, Track::On);
+        ping.release = Some("v1/![i](x)<img src=x>@acme/everyone".into());
+        let mut unsure = standing(Stage::Released, Track::Unknown(Unknown::RevertNotKnown));
+        unsure.release = Some("v2.4.0".into());
+        let stored = Stored {
+            days: 7,
+            from_ms: NOV_17,
+            to_ms: NOV_17 + 7 * DAY,
+            read_at_ms: NOV_17 + 7 * DAY,
+            scopes: "repo".into(),
+            // The merged search read 4 of 5: its counts are floors.
+            searches: vec![
+                search(Kind::Merged, 5, 4),
+                search(Kind::Closed, 0, 0),
+                search(Kind::Created, 3, 3),
+                search(Kind::OpenBefore, 1, 1),
+            ],
+            rows: vec![
+                released(1, 1, "v2.4.0"),
+                released(2, 1, "v2.4.0"),
+                row(odd, MERGED, Some(reverted)),
+                row(hostile, MERGED, Some(ping)),
+                row(pr(1, 5, PrState::Merged), MERGED, Some(unsure)),
+                row(
+                    pr(1, 3, PrState::Merged),
+                    MERGED,
+                    Some(standing(Stage::Unreleased, Track::On)),
+                ),
+                row(pr(3, 4, PrState::Merged), MERGED, None),
+                row(pr(1, 10, PrState::Open), CREATED, Some(failing.clone())),
+                row(pr(1, 11, PrState::Open), CREATED, None),
+                row(private, CREATED, Some(failing.clone())),
+                row(
+                    pr(1, 20, PrState::Open),
+                    before,
+                    Some(standing(Stage::Review, Track::Off(Off::Conflict))),
+                ),
+            ],
+        };
+        let all = View::of(&stored, &Filter::default());
+        insta::assert_snapshot!("shipped_md", md(&all, Local::UTC, "github.com"));
+        insta::assert_snapshot!("shipped_receipt", receipt(&all, Local::UTC));
+        let public = Filter {
+            public: true,
+            ..Filter::default()
+        };
+        let md_all = md(&all, Local::UTC, "github.com");
+        assert!(md_all.contains("Read 24 November 00:00\n"), "{md_all}");
+        assert!(!md_all.contains("evil.example"), "{md_all}");
+        assert!(!md_all.contains("\n## x"), "{md_all}");
+        assert!(
+            md_all.contains(
+                "- org/repo6 v1/\\!\\[i\\]\\(x\\)\\<img src=x\\>\\@acme/everyone: https://github.com/org/repo6/pull/8\n"
+            ),
+            "{md_all}"
+        );
+        assert!(
+            md_all.contains("- org/my\\_repo v1\\_\\[x\\]\\(y\\): https://github.com/org/my_repo/pull/7 (reverted)"),
+            "{md_all}"
+        );
+        assert!(
+            md_all.contains("https://github.com/org/repo1/pull/5 (revert not known)"),
+            "{md_all}"
+        );
+        let r = receipt(&all, Local::UTC);
+        assert!(r.contains("│ 17 to 24 November (UTC)"), "{r}");
+        assert!(r.contains("│ read 24 November 00:00"), "{r}");
+        let text = md(&View::of(&stored, &public), Local::UTC, "github.com");
+        assert!(
+            text.contains("Read 24 November 00:00 · public repos only\n"),
+            "{text}"
+        );
+        assert!(receipt(&View::of(&stored, &public), Local::UTC).contains("│ public repos only"));
+        assert!(!text.contains("repo2"), "{text}");
+        assert!(text.contains("3 open (2 on me, 1 not known)"), "{text}");
+        // No title anywhere: rows carry none, and no field of a title is
+        // read; only URLs, repo names and tags.
+        assert!(!md(&all, Local::UTC, "github.com").contains("Title"));
+        // A search not read is "?", never 0.
+        let unread = Stored {
+            searches: vec![search(Kind::Merged, 5, 5)],
+            ..stored.clone()
+        };
+        let text = receipt(&View::of(&unread, &Filter::default()), Local::UTC);
+        assert!(text.contains("opened      ? "), "{text}");
+        assert!(text.ends_with("? not known\n"), "{text}");
+        let text = md(
+            &View::of(&unread, &Filter::default()),
+            Local::UTC,
+            "github.com",
+        );
+        assert!(text.contains("? opened"), "{text}");
+        assert!(text.contains("? open (? on me"), "{text}");
+    }
 }

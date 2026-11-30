@@ -594,6 +594,21 @@ pub async fn next(limit: Option<usize>, out: OutputMode, src: &Source) -> Result
     ))
 }
 
+/// The system zone's UTC offsets at the two ends of a window (ADR 0020);
+/// UTC when the zone cannot be read.
+fn local_offsets(from_ms: i64, to_ms: i64) -> ngt_core::shipped::text::Local {
+    let tz = jiff::tz::TimeZone::try_system().unwrap_or(jiff::tz::TimeZone::UTC);
+    let at = |ms: i64| {
+        jiff::Timestamp::from_millisecond(ms)
+            .map(|t| tz.to_offset(t).seconds())
+            .unwrap_or(0)
+    };
+    ngt_core::shipped::text::Local {
+        from_offset_s: at(from_ms),
+        to_offset_s: at(to_ms),
+    }
+}
+
 /// `next --following` (NEX-438, ADR 0036): what changed on what the user
 /// follows, from the change log: the news after `after`, or of the last
 /// 24 hours, oldest first, at most `limit` (1 to 2000, default 500). A
@@ -699,7 +714,27 @@ pub async fn shipped(
         repo: args.repo.clone(),
         head_prefix: args.head_prefix.clone(),
         label: args.label.clone(),
+        public: args.public,
     };
+    // Text to share: `--format md` and `--receipt` print it whatever the
+    // terminal (`run` refuses them with --json and --ndjson).
+    if args.format == Some(ngt_core::grammar::ShippedFormat::Md) {
+        let view = shipped::View::of(&stored, &filter);
+        // The links are the account's host's (`login@host`).
+        let host = (src.account.rsplit_once('@')).map_or("github.com", |(_, h)| h);
+        return Ok(shipped::text::md(
+            &view,
+            local_offsets(stored.from_ms, stored.to_ms),
+            host,
+        ));
+    }
+    if args.receipt {
+        let view = shipped::View::of(&stored, &filter);
+        return Ok(shipped::text::receipt(
+            &view,
+            local_offsets(stored.from_ms, stored.to_ms),
+        ));
+    }
     let vis = src.cache.visibility().await?;
     let mut records = shipped::records(&stored, &filter, &src.account, src.now_ms, &vis);
     if out != OutputMode::Human {

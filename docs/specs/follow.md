@@ -16,9 +16,9 @@ changes`) and the alerts come later.
 Section 5's census read and `ngt shipped --json` (NEX-440, slice 3 of
 doc 72; no tab yet): the four searches by date window, split over 1,000
 rows, stored whole (cache rule 101); counts and rows as
-`docs/specs/cli.md` says. Not built yet: the tab, `--format md`,
-`--receipt`, `--public`, `ngt status --line`, and the read of only what
-changed since the last whole read.
+`docs/specs/cli.md` says; `--format md`, `--receipt` and `--public`
+(slice 4, part 1). Not built yet: the tab, `ngt status --line`, and the
+read of only what changed since the last whole read.
 
 ## 1. Standing
 

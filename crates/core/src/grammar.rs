@@ -382,7 +382,9 @@ const SHIPPED_HELP: &str = "My PRs of a window: what I opened, merged and closed
 
 From the cache; --sync reads it from GitHub first: four searches for my PRs (merged, closed without a merge, opened in the window, and still open from before it), 100 a page, about 1 point and 1.5 s a page, with state, times, branches, merge commit, repo and URL only. A search is complete only when the rows equal GitHub's count and none is hidden from the token; else it says how many of how many it read. Complete means complete for what this token can see: GitHub leaves the repos a token cannot reach out of its count, and the meta record says the token's reach. A window that holds more than the 1,000 rows a search lists is read in parts.
 
-The counts come in this order: opened, merged, released, reverted, closed, open, and how many of the open ones wait on me; then my PRs still open from before the window, with their own split. A draft never waits on me. Each count keeps its PRs. Not known is a count of its own, never a guess: whether a release holds a merged PR (the repo is not in my world, or its CI on main has not settled), whether a commit reverted it, and whether an open PR waits on me. Release, revert and CI on main come from Landed, for repos in my world. --repo, --head-prefix and --label choose rows (an agent's branch prefix or label); ngt never guesses who typed the code, and never estimates cost. Each PR has its stable URL.";
+The counts come in this order: opened, merged, released, reverted, closed, open, and how many of the open ones wait on me; then my PRs still open from before the window, with their own split. A draft never waits on me. Each count keeps its PRs. Not known is a count of its own, never a guess: whether a release holds a merged PR (the repo is not in my world, or its CI on main has not settled), whether a commit reverted it, and whether an open PR waits on me. Release, revert and CI on main come from Landed, for repos in my world. --repo, --head-prefix and --label choose rows (an agent's branch prefix or label); ngt never guesses who typed the code, and never estimates cost. Each PR has its stable URL.
+
+To share: --format md prints Markdown with local dates, the counts and each PR's link by outcome; --receipt prints the counts and bars in a box. Neither has titles. --public leaves private repos out, of the records too.";
 
 const SEARCH_HELP: &str = "Find cached PRs (title, body, comments, commits) and landed commits.
 
@@ -405,6 +407,22 @@ pub struct ShippedArgs {
     /// Only PRs with this label.
     #[arg(long, value_name = "NAME")]
     pub label: Option<String>,
+    /// md: Markdown to share: the counts and each PR's link, no titles.
+    #[arg(long, value_enum, conflicts_with = "receipt")]
+    pub format: Option<ShippedFormat>,
+    /// Counts and bars only, in a box, to share: no titles, no links.
+    #[arg(long)]
+    pub receipt: bool,
+    /// Leave out PRs of private repos.
+    #[arg(long)]
+    pub public: bool,
+}
+
+/// How `shipped` prints text to share.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum ShippedFormat {
+    /// Markdown: the counts and each PR's link, no titles.
+    Md,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
@@ -749,8 +767,11 @@ const EXAMPLES_SHIPPED: &str = "Examples:
   # My PRs of the last 30 days, read from GitHub first
   ngt shipped --sync --json
 
-  # The last 7 days, only PRs from branches that start with codex/
-  ngt shipped --since 7d --head-prefix codex/ --json";
+  # Markdown for a stand-up: counts and links, public repos only
+  ngt shipped --since 7d --format md --public
+
+  # Counts only, in a box
+  ngt shipped --receipt";
 
 const EXAMPLES_CI: &str = "Examples:
   # What is red in my work

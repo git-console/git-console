@@ -6662,11 +6662,32 @@ if [ -e "{called}" ]; then echo "{later}"; else : > "{called}"; echo "{first}"; 
         assert_eq!(counts(&none, "merged"), 0);
         assert_eq!(none["end"]["prs"], 0);
         assert_eq!(none["meta"]["filter"]["repo"], "other/repo");
+        // Text to share (NEX-440, C1): links and counts, no titles; never
+        // with --json or --ndjson.
+        let out = run(&["--format", "md"], &[("TZ", "UTC")]);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        let md = String::from_utf8(out.stdout).unwrap();
+        assert!(md.starts_with("## ") && md.contains("(UTC)\n"), "{md}");
+        assert!(
+            md.contains("3 merged") && md.contains("**Release not known**"),
+            "{md}"
+        );
+        assert!(md.contains("https://github.com/cli/cli/pull/14451"), "{md}");
+        let out = run(&["--receipt"], &[]);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        let receipt = String::from_utf8(out.stdout).unwrap();
+        assert!(
+            receipt.contains("merged      3 ") && !receipt.contains("https://"),
+            "{receipt}"
+        );
         // Flags it does not take.
         for bad in [
             &["--limit", "3"][..],
             &["--after", "x"],
             &["--since", "14d"],
+            &["--format", "md", "--json"],
+            &["--receipt", "--ndjson"],
+            &["--receipt", "--format", "md"],
         ] {
             let out = run(bad, &[]);
             assert_eq!(out.status.code(), Some(2), "{bad:?}: {out:?}");

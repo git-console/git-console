@@ -346,6 +346,8 @@ pub struct Filter {
     pub head_prefix: Option<String>,
     /// A label's name, any case.
     pub label: Option<String>,
+    /// Leave out PRs of private repos (`--public`).
+    pub public: bool,
 }
 
 impl Filter {
@@ -354,8 +356,9 @@ impl Filter {
     /// labels were not read whole is not known to lack a label: such a
     /// row is in no count, and `meta.filter.not_known` counts it.
     pub fn holds(&self, pr: &CensusPr) -> Option<bool> {
-        let repo =
-            (self.repo.as_deref()).is_none_or(|r| r.eq_ignore_ascii_case(&pr.repo.full_name));
+        let repo = (self.repo.as_deref())
+            .is_none_or(|r| r.eq_ignore_ascii_case(&pr.repo.full_name))
+            && !(self.public && pr.repo.is_private);
         let head = match (self.head_prefix.as_deref(), pr.head_ref.as_deref()) {
             (None, _) => Some(true),
             (Some(p), Some(h)) => Some(h.starts_with(p)),
@@ -587,6 +590,62 @@ pub fn counts<'a>(rows: &[&'a Row]) -> Vec<(Word, Vec<&'a Row>)> {
     out
 }
 
+/// The rows a filter keeps, and how complete each count of them is: the
+/// one selection the records, `--format md` and `--receipt` read.
+pub struct View<'a> {
+    pub stored: &'a Stored,
+    /// The rows that pass, in the stored order (newest opened first).
+    pub rows: Vec<&'a Row>,
+    /// Rows the filter cannot decide (`Filter::holds` is `None`).
+    pub not_known: u64,
+    /// The searches that listed such a row: their counts are floors.
+    undecided: std::collections::HashSet<Kind>,
+    /// The filter it passed: the texts to share say it.
+    pub filter: Filter,
+}
+
+impl<'a> View<'a> {
+    pub fn of(stored: &'a Stored, filter: &Filter) -> Self {
+        let rows = (stored.rows.iter())
+            .filter(|row| filter.holds(&row.pr) == Some(true))
+            .collect();
+        let open: Vec<&Row> = (stored.rows.iter())
+            .filter(|row| filter.holds(&row.pr).is_none())
+            .collect();
+        let undecided = (open.iter())
+            .flat_map(|row| {
+                let l = row.listed;
+                [
+                    (l.merged, Kind::Merged),
+                    (l.closed, Kind::Closed),
+                    (l.created, Kind::Created),
+                    (l.open_before, Kind::OpenBefore),
+                ]
+                .into_iter()
+                .filter(|(listed, _)| *listed)
+                .map(|(_, k)| k)
+            })
+            .collect();
+        Self {
+            stored,
+            rows,
+            not_known: open.len() as u64,
+            undecided,
+            filter: filter.clone(),
+        }
+    }
+
+    /// A count of this search is complete: the search is, and the filter
+    /// left none of its rows out as not known. Else the count is a floor.
+    pub fn complete(&self, kind: Kind) -> bool {
+        self.stored.search(kind).is_some_and(Search::complete) && !self.undecided.contains(&kind)
+    }
+
+    pub fn counts(&self) -> Vec<(Word, Vec<&'a Row>)> {
+        counts(&self.rows)
+    }
+}
+
 /// Fields of `shipped` records that hold host text.
 pub const UNTRUSTED: &[&str] = &[
     "repo", "head_ref", "base_ref", "labels", "release", "filter", "url", "prs",
@@ -603,40 +662,16 @@ pub fn records(
 ) -> Vec<serde_json::Value> {
     use crate::records::{self as r, OrUnknown, ShippedRecord, Trust, value};
     use crate::text::clean;
-    let rows: Vec<&Row> = stored
-        .rows
-        .iter()
-        .filter(|row| filter.holds(&row.pr) == Some(true))
-        .collect();
-    let not_known = (stored.rows.iter())
-        .filter(|row| filter.holds(&row.pr).is_none())
-        .count() as u64;
+    let view = View::of(stored, filter);
+    let rows = &view.rows;
+    let not_known = view.not_known;
     let scopes: Vec<String> = (stored.scopes.split(','))
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(clean)
         .collect();
     let trust_of = |row: &Row| vis.host_text([row.pr.repo.full_name.as_str()]);
-    // A count is complete only when its search is, and the filter left
-    // none of that search's rows out as not known: else the count is a
-    // floor.
-    let undecided: std::collections::HashSet<Kind> = (stored.rows.iter())
-        .filter(|row| filter.holds(&row.pr).is_none())
-        .flat_map(|row| {
-            let l = row.listed;
-            [
-                (l.merged, Kind::Merged),
-                (l.closed, Kind::Closed),
-                (l.created, Kind::Created),
-                (l.open_before, Kind::OpenBefore),
-            ]
-            .into_iter()
-            .filter(|(listed, _)| *listed)
-            .map(|(_, k)| k)
-        })
-        .collect();
-    let complete =
-        |kind| stored.search(kind).is_some_and(Search::complete) && !undecided.contains(&kind);
+    let complete = |kind| view.complete(kind);
     let mut out = vec![value(ShippedRecord::Meta(Box::new(r::ShippedMeta {
         schema: crate::agent::SCHEMA,
         command: "shipped",
@@ -650,6 +685,7 @@ pub fn records(
             repo: filter.repo.as_deref().map(clean),
             head_prefix: filter.head_prefix.as_deref().map(clean),
             label: filter.label.as_deref().map(clean),
+            public: filter.public,
             not_known,
         },
         // No scopes is no proof of a fine-grained token: a classic token
@@ -683,7 +719,7 @@ pub fn records(
         untrusted_fields: UNTRUSTED,
         trust: Trust::strictest(rows.iter().map(|row| trust_of(row))),
     })))];
-    for (word, list) in counts(&rows) {
+    for (word, list) in view.counts() {
         out.push(value(ShippedRecord::Count(r::ShippedCount {
             word: word.as_str(),
             count: list.len() as u64,
@@ -691,7 +727,7 @@ pub fn records(
             prs: list.iter().map(|row| row.pr.url.clone()).collect(),
         })));
     }
-    for row in &rows {
+    for row in rows {
         let pr = &row.pr;
         out.push(value(ShippedRecord::Pr(Box::new(r::ShippedPr {
             id: row.id.to_string(),
@@ -737,6 +773,8 @@ pub fn records(
     })));
     out
 }
+
+pub mod text;
 
 #[cfg(test)]
 mod tests;

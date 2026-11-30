@@ -2051,6 +2051,8 @@ pub struct ShippedFilter {
     pub repo: Option<String>,
     pub head_prefix: Option<String>,
     pub label: Option<String>,
+    /// `--public`: PRs of private repos are left out of every count.
+    pub public: bool,
     /// PRs the filter cannot decide: no head branch name for
     /// `head_prefix`, or labels not read whole for `label`. They are in
     /// no count and no `pr` record.

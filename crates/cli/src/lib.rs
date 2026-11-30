@@ -1168,6 +1168,13 @@ where
                 .map(Printed::from)
         }
         Command::Shipped(args) => {
+            if (args.format.is_some() || args.receipt) && (cli.json || cli.feed.ndjson) {
+                return Err(Error::Usage(
+                    "`shipped --format md` and `--receipt` print text to share: drop --json \
+                     and --ndjson, or drop them for records"
+                        .into(),
+                ));
+            }
             let src = source(if cli.feed.sync {
                 Fetch::Shipped(args.since)
             } else {

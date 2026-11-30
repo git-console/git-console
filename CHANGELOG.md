@@ -7,6 +7,14 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `ngt shipped --format md` and `--receipt` (NEX-440): text to share
+  from the census. The md has local dates, the counts and each PR's
+  link by outcome (released by repo and release, not released, release
+  not known, what waits on me and why); the receipt has counts and bars
+  only. No titles in either. Both say when the census was read and the
+  filters given. `--public` leaves private repos out, also of the JSON.
+  Links are built from the repo and number, names are escaped for
+  Markdown, and a reverted PR or one whose revert is not known is marked.
 - `pr status`'s `standing.ci_unknown` says why `standing.ci` is
   `not_known` (#900, #907): `cancelled`, `not_settled`, `expired` or
   `not_read`; `null` when known; left out before the merge. Red
