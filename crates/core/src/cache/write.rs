@@ -4464,6 +4464,20 @@ fn prune_in(
             .execute(sql, [cut])
             .map_err(|e| Error::cache("prune merged PRs", e))?;
     }
+    // The review wait (#891): PRs merged over 30 days ago go, and a
+    // window moves up with them; a read that ended before goes whole.
+    let wait_cutoff = now_ms - crate::review_wait::WINDOW_DAYS * 86_400_000;
+    for sql in [
+        "DELETE FROM review_wait_reads WHERE read_ms < ?1",
+        "DELETE FROM review_wait_prs WHERE merged_at_ms < ?1",
+        // A not whole read's window from an older read.
+        "UPDATE review_wait_reads SET from_ms = NULL, to_ms = NULL WHERE to_ms < ?1",
+        "UPDATE review_wait_reads SET from_ms = ?1 WHERE from_ms < ?1",
+    ] {
+        path_rows += tx
+            .execute(sql, [wait_cutoff])
+            .map_err(|e| Error::cache("prune review waits", e))?;
+    }
     tx.execute(
         "DELETE FROM repos WHERE repo_db_id NOT IN (SELECT repo_db_id FROM pull_requests)
            AND repo_db_id NOT IN (SELECT repo_db_id FROM events)
@@ -5959,4 +5973,159 @@ pub(super) fn record_drift_prs_failed(
     tx.commit()
         .map_err(|e| Error::cache("commit a merged PRs failure", e))?;
     Ok(written > 0)
+}
+
+/// One whole read of a repo's merged PRs for the review wait (#891,
+/// `review_wait::read`): the newest PRs merged into `branch` from
+/// `from_ms` to `to_ms`, every one of them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewWaitRead {
+    pub branch: String,
+    pub from_ms: i64,
+    pub to_ms: i64,
+    pub prs: Vec<crate::review_wait::MergedPr>,
+    pub fetched_at_ms: i64,
+}
+
+/// The guard of a review wait read: a read that started before the
+/// stored one changes nothing. `step`: the parameter that holds
+/// `CLOCK_STEP_MS` (a stored time far ahead is from before a clock step).
+fn review_wait_newer(step: u8) -> String {
+    format!(
+        "WHERE excluded.read_ms >= review_wait_reads.read_ms
+           OR review_wait_reads.read_ms > excluded.read_ms + ?{step}"
+    )
+}
+
+/// Store a whole read of a repo's merged PRs (#891), in one transaction:
+/// the window, and the PRs in place of the repo's stored ones. `false`:
+/// a newer read is stored.
+pub(super) fn record_review_waits(
+    conn: &mut Connection,
+    repo_db_id: u64,
+    read: &ReviewWaitRead,
+) -> Result<bool> {
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| Error::cache("begin write", e))?;
+    let repo = to_i64(repo_db_id, "repo ID")?;
+    let written = tx
+        .execute(
+            &format!(
+                "INSERT INTO review_wait_reads (repo_db_id, branch, read_ms, whole, from_ms, to_ms, error)
+                 VALUES (?1, ?2, ?3, 1, ?4, ?5, NULL)
+                 ON CONFLICT (repo_db_id) DO UPDATE SET
+                   branch = excluded.branch, read_ms = excluded.read_ms, whole = 1,
+                   from_ms = excluded.from_ms, to_ms = excluded.to_ms, error = NULL
+                 {}",
+                review_wait_newer(6)
+            ),
+            params![
+                repo,
+                read.branch,
+                read.fetched_at_ms,
+                read.from_ms,
+                read.to_ms,
+                CLOCK_STEP_MS
+            ],
+        )
+        .map_err(|e| Error::cache("store a review wait read", e))?;
+    if written == 0 {
+        return Ok(false);
+    }
+    tx.execute("DELETE FROM review_wait_prs WHERE repo_db_id = ?1", [repo])
+        .map_err(|e| Error::cache("drop a review wait read", e))?;
+    {
+        let mut row = tx
+            .prepare_cached(
+                "INSERT INTO review_wait_prs (repo_db_id, number, created_at_ms, merged_at_ms,
+                   author_login, switches_json, switches_total, reviews_json, reviews_total)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                 ON CONFLICT (repo_db_id, number) DO NOTHING",
+            )
+            .map_err(|e| Error::cache("prepare review waits", e))?;
+        for pr in &read.prs {
+            let switches: Vec<serde_json::Value> = pr
+                .switches
+                .iter()
+                .map(|s| {
+                    serde_json::json!({
+                        "kind": if s.ready { "ready" } else { "draft" },
+                        "at_ms": s.at_ms,
+                    })
+                })
+                .collect();
+            let reviews: Vec<serde_json::Value> = pr
+                .reviews
+                .iter()
+                .map(|r| {
+                    serde_json::json!({
+                        "login": r.login,
+                        "kind": kind_param(r.login.as_deref(), r.kind),
+                        "state": r.state,
+                        "at_ms": r.at_ms,
+                    })
+                })
+                .collect();
+            row.execute(params![
+                repo,
+                to_i64(pr.number, "PR number")?,
+                pr.created_at_ms,
+                pr.merged_at_ms,
+                pr.author.as_deref().filter(|a| !a.is_empty()),
+                serde_json::Value::Array(switches).to_string(),
+                to_i64(pr.switches_total, "event count")?,
+                serde_json::Value::Array(reviews).to_string(),
+                to_i64(pr.reviews_total, "review count")?,
+            ])
+            .map_err(|e| Error::cache(format!("store review wait of PR {}", pr.number), e))?;
+        }
+    }
+    tx.commit()
+        .map_err(|e| Error::cache("commit a review wait read", e))?;
+    Ok(true)
+}
+
+/// A review wait read that failed or was partial (#891): the window is
+/// not whole, with `code`. The PRs of the read before stay, unless they
+/// are of another branch. `false`: a newer read is stored.
+pub(super) fn record_review_waits_failed(
+    conn: &mut Connection,
+    repo_db_id: u64,
+    branch: &str,
+    code: &str,
+    read_ms: i64,
+) -> Result<bool> {
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| Error::cache("begin write", e))?;
+    let repo = to_i64(repo_db_id, "repo ID")?;
+    let written = tx
+        .execute(
+            &format!(
+                "INSERT INTO review_wait_reads (repo_db_id, branch, read_ms, whole, error)
+                 VALUES (?1, ?2, ?3, 0, ?4)
+                 ON CONFLICT (repo_db_id) DO UPDATE SET
+                   from_ms = CASE WHEN branch = excluded.branch THEN from_ms END,
+                   to_ms = CASE WHEN branch = excluded.branch THEN to_ms END,
+                   branch = excluded.branch, read_ms = excluded.read_ms, whole = 0,
+                   error = excluded.error
+                 {}",
+                review_wait_newer(5)
+            ),
+            params![repo, branch, read_ms, code, CLOCK_STEP_MS],
+        )
+        .map_err(|e| Error::cache("store a failed review wait read", e))?;
+    if written == 0 {
+        return Ok(false);
+    }
+    tx.execute(
+        "DELETE FROM review_wait_prs WHERE repo_db_id = ?1
+           AND (SELECT from_ms FROM review_wait_reads WHERE repo_db_id = ?1) IS NULL",
+        [repo],
+    )
+    .map_err(|e| Error::cache("drop review waits of another branch", e))?;
+    tx.commit()
+        .map_err(|e| Error::cache("commit a failed review wait read", e))?;
+    Ok(true)
 }

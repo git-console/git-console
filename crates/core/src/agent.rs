@@ -2042,7 +2042,12 @@ fn release_rhythm_record(
 fn standing_record(pr: &crate::cache::PrView, now_ms: i64) -> r::Standing {
     let s = standing_of(pr, now_ms);
     let usual = main_ci_usual_record(pr, s.stage);
-    standing_record_of(&s, usual)
+    let review_wait = review_wait_record(pr, s.stage);
+    r::Standing {
+        review_wait_usual: review_wait.0,
+        review_wait_usual_unknown: review_wait.1,
+        ..standing_record_of(&s, usual)
+    }
 }
 
 /// When main CI is usually done, as `r::Standing` holds it.
@@ -2074,6 +2079,50 @@ pub(crate) fn standing_record_of(
         release: s.release.as_deref().map(clean),
         main_ci_usual: main_ci_usual.0,
         main_ci_usual_unknown: main_ci_usual.1,
+        // Shipped's rows do not read it: left out.
+        review_wait_usual: None,
+        review_wait_usual_unknown: None,
+    }
+}
+
+/// How long the repo's merged PRs waited for review (#891), only while
+/// the PR waits for one: the record of `review_wait::Wait`, as the PR's
+/// read filled it.
+fn review_wait_record(
+    pr: &crate::cache::PrView,
+    stage: crate::standing::Stage,
+) -> (
+    Option<OrUnknown<r::ReviewWaitUsual>>,
+    Option<Option<&'static str>>,
+) {
+    use crate::review_wait::{NO_PERSON_REVIEW, REVIEWED_AS_DRAFT, Wait};
+    let decision = (pr.summary.details.as_ref()).and_then(|d| d.review().flatten());
+    if !crate::review_wait::waits(stage, decision) {
+        return (None, None);
+    }
+    match &pr.review_wait {
+        Some(Wait::Usual(u)) => (
+            Some(OrUnknown::Known(r::ReviewWaitUsual {
+                p25_ms: u.p25_ms,
+                p50_ms: u.p50_ms,
+                p75_ms: u.p75_ms,
+                prs: u.measure.n,
+                merged: u.total,
+                no_person_review: u.left_out(NO_PERSON_REVIEW),
+                reviewed_as_draft: u.left_out(REVIEWED_AS_DRAFT),
+                cut: u.measure.unknown,
+                from_ms: u.measure.window.map_or(0, |w| w.from_ms),
+                to_ms: u.measure.window.map_or(0, |w| w.to_ms),
+                source: u.measure.source,
+                rule: u.measure.rule.name,
+            })),
+            Some(None),
+        ),
+        Some(other) => (
+            Some(OrUnknown::UNKNOWN),
+            Some(Some(other.unknown_code().unwrap_or("not_read"))),
+        ),
+        None => (Some(OrUnknown::UNKNOWN), Some(Some("not_read"))),
     }
 }
 
@@ -5943,6 +5992,7 @@ mod golden {
             overlap: None,
             checked: None,
             main_ci_time: None,
+            review_wait: None,
         };
         let rec = pr_status(&view, 10, &vis);
         let r = &rec["checked_on_head"]["reviews"];
@@ -6003,6 +6053,7 @@ mod golden {
             overlap: None,
             checked: None,
             main_ci_time: None,
+            review_wait: None,
         };
         let long = |what: &str, i: usize| format!("@acme-platform-organisation/{what}-team-{i:02}");
         let mut checked = crate::checked::of(&view, None, None);
@@ -6124,6 +6175,7 @@ mod golden {
             overlap: None,
             checked: None,
             main_ci_time: None,
+            review_wait: None,
         };
         let vis = Visibility::default();
         let rec = pr_status(&view, 10, &vis);
@@ -6380,6 +6432,7 @@ mod golden {
                 overlap: None,
                 checked: None,
                 main_ci_time: None,
+                review_wait: None,
             },
             stored: Default::default(),
             a: Picked {
@@ -6493,6 +6546,7 @@ mod golden {
             overlap: None,
             checked: None,
             main_ci_time: None,
+            review_wait: None,
         };
         let both = |view: &PrView| {
             let show = pr_show_records("me@github.com", view, (10_000, false), 10, &vis);
@@ -6540,6 +6594,7 @@ mod golden {
             overlap: None,
             checked: None,
             main_ci_time: None,
+            review_wait: None,
         };
         let head = view.summary.details.as_ref().unwrap().head_sha.clone();
         let auto = |view: &PrView| pr_status(view, 10, &vis)["auto_merge"].clone();
@@ -6763,6 +6818,7 @@ mod golden {
                 overlap: None,
                 checked: None,
                 main_ci_time: None,
+                review_wait: None,
             }
         };
         let status = pr_status(&view(Release::NotYet, Some(of(&tags))), read + DAY, &vis);
@@ -6880,6 +6936,7 @@ mod golden {
                 overlap: None,
                 checked: None,
                 main_ci_time: None,
+                review_wait: None,
             }
         };
         // Only the check with a time runs: the PR waits on it, past half
@@ -6988,6 +7045,7 @@ mod golden {
             overlap: None,
             checked: None,
             main_ci_time: None,
+            review_wait: None,
         };
         assert_eq!(
             pr_status(&view, 10, &vis)["required_checks"],
@@ -7709,6 +7767,7 @@ mod golden {
                 overlap: None,
                 checked: None,
                 main_ci_time: None,
+                review_wait: None,
             };
             [
                 pr_list_row(&pr, None, 10, &vis),
@@ -8192,6 +8251,7 @@ mod golden {
             overlap: None,
             checked: None,
             main_ci_time: None,
+            review_wait: None,
         };
         out.push(pr_status_meta("me@github.com", &view, 10, &vis));
         out.push(pr_status(&view, 10, &vis));

@@ -3676,7 +3676,6 @@ No CLI or MCP command starts this optional work.
       90 days after its last pass, with its events (ON DELETE CASCADE);
       the events of a change still followed stay, or a pruned fact would
       come back as news.
-
 101. Shipped's census (schema step 101, NEX-440, `docs/specs/follow.md`
     section 5). One census at a time, stored whole by `record_census`:
     a new read deletes the old rows and writes its own in one
@@ -3714,6 +3713,45 @@ No CLI or MCP command starts this optional work.
       from the track: a failing CI on main comes first in the track.
     - The daily prune keeps every repo that `census_prs` names (its rows
       would go with the repo).
+102. The review wait in place (schema step 102, #891; `review_wait` in
+    core, `docs/specs/design.md`).
+    ```sql
+    CREATE TABLE review_wait_reads (       -- a repo's last read, at most daily
+      repo_db_id INTEGER PRIMARY KEY REFERENCES repos ON DELETE CASCADE,
+      branch TEXT NOT NULL,                -- the base the PRs merged into
+      read_ms INTEGER NOT NULL,            -- when the last read started
+      whole INTEGER NOT NULL,              -- 1: every page, no error
+      from_ms INTEGER, to_ms INTEGER,      -- the window read whole; NULL: none
+      error TEXT);                         -- the last read's error; NULL when whole
+    CREATE TABLE review_wait_prs (         -- PRs merged in that window
+      repo_db_id INTEGER NOT NULL REFERENCES review_wait_reads ON DELETE CASCADE,
+      number INTEGER NOT NULL, created_at_ms INTEGER NOT NULL,
+      merged_at_ms INTEGER NOT NULL, author_login TEXT,
+      switches_json TEXT NOT NULL,         -- first ready and draft events: kind, at_ms
+      switches_total INTEGER NOT NULL,     -- GitHub's count; more than listed: cut
+      reviews_json TEXT NOT NULL,          -- first reviews: login, kind, state, at_ms
+      reviews_total INTEGER NOT NULL,      -- GitHub's count; more than listed: cut
+      PRIMARY KEY (repo_db_id, number));
+    CREATE INDEX review_wait_prs_time ON review_wait_prs (repo_db_id, merged_at_ms);
+    ```
+    - One writer per outcome: a whole read (`write::record_review_waits`)
+      replaces the repo's PRs and its window in one IMMEDIATE
+      transaction. A failed or partial read
+      (`write::record_review_waits_failed`) stores no PR, keeps the PRs
+      and the window of the read before, and sets `whole` to 0 with its
+      error: the read gives no number from part of a window. A failed
+      read for another branch drops the window and the PRs. A read that
+      started before the stored one changes nothing.
+    - `read_ms` holds the read to once a day per repo, failed reads too.
+    - The read (`read::REVIEW_WAIT_SQL`) walks `review_wait_prs_time`
+      (`INDEXED BY`) for one repo's window
+      (`the_review_wait_read_walks_one_repos_prs`, fresh and with a busy
+      cache's statistics). Only `get_pr` reads it, for a PR that waits
+      for review.
+    - The daily prune drops PRs merged over 30 days ago and moves
+      `from_ms` up with them, and drops a read that started over 30 days
+      ago. A repo's rows go with the repo (ON DELETE CASCADE).
+    - Host data, not derived: not in `KEPT`; a rebuild reads it again.
 
 ## Tests the implementation must have
 

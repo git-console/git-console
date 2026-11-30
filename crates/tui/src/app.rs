@@ -6986,6 +6986,7 @@ mod tests {
                 overlap: None,
                 checked: None,
                 main_ci_time: None,
+                review_wait: None,
             })));
         }
         view

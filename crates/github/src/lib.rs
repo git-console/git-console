@@ -28,6 +28,7 @@ pub mod links;
 mod notices;
 pub mod paths;
 pub mod review_since;
+pub mod review_waits;
 pub mod rollups;
 pub mod search;
 pub mod since;
@@ -723,6 +724,18 @@ impl Provider for GitHub {
         after: Option<String>,
     ) -> Result<ngt_core::shipped::CensusPage> {
         census::page(&self.client, kind, from_ms, to_ms, after).await
+    }
+
+    async fn merged_review_waits(
+        &self,
+        full_name: &str,
+        branch: &str,
+        from_ms: i64,
+        to_ms: i64,
+        after: Option<String>,
+    ) -> Result<ngt_core::review_wait::Page> {
+        review_waits::merged_review_waits(&self.client, full_name, branch, from_ms, to_ms, after)
+            .await
     }
 
     async fn blame(

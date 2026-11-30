@@ -193,6 +193,8 @@ expression: v
         "ci": "not_known",
         "old_ms": null,
         "release": null,
+        "review_wait_usual": "unknown",
+        "review_wait_usual_unknown": "not_read",
         "since_ms": null,
         "stage": "review",
         "track": "unknown",

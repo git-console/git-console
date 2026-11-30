@@ -7,6 +7,16 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- The PR view says how long the repo's merged PRs usually waited for a
+  first review (#891 item 5), on a muted row under the Path while the
+  PR waits for review: `merged PRs here: half within 6h, 1 in 4 over
+  9h (93 of 101, 8 had no person review, 30 d, merged PRs here)`. The wait runs from ready for review to the first review by a
+  person who is not the author; bots never count. PRs with no person
+  review, reviewed while a draft, or cut are left out and counted
+  apart. A background read per repo, at most once a day, takes the
+  newest 100 PRs merged in 30 days (1 point a page of 50). Under 40
+  waits, or a read that failed or was partial: no line. `pr status`
+  says it as `standing.review_wait_usual` (additive).
 - `ngt shipped --sync --json` (NEX-440): my PRs of the last 7, 30 or 90
   days, with counts in this order: opened, merged, released, reverted,
   closed, open, and how many wait on me. Each count names its PRs by

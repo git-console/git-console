@@ -1918,9 +1918,10 @@ is the form for a column or a cut line; wide is the form for text.
 - The PR view's Path block takes the place of the Journey's track and of
   the Landed line where the PR's standing is known (NEX-438, `follow.md`,
   section 4). Under its words, the number of the stage that waits, on
-  its own muted row (#669, doc 69's "Stats in place"): at `main_ci`
-  when CI on main is usually done, while `unreleased` how often the
-  repo releases. No number, too few, any reason it is not known, or
+  its own muted row (#669, doc 69's "Stats in place"): in `review`, how
+  long the repo's merged PRs waited for a first review (#891); at
+  `main_ci` when CI on main is usually done, while `unreleased` how
+  often the repo releases. No number, too few, any reason it is not known, or
   another stage: no row. Both come with the PR's read; the frame reads
   nothing.
 - Base drift on the Base line (NEX-387; founder 2026-11-14, doc 59's
@@ -2400,6 +2401,42 @@ is the form for a column or a cut line; wide is the form for text.
   `unreleased`, on a muted row under the Path, as main CI's usual time;
   the row says nothing. The read measures each repo once for all its
   rows that wait on a release.
+- Review wait in place (#891 item 5, #669 item 5, doc 70 part 1; the
+  rule is from the coordinating agents' review of #891, founder review
+  pending): beside a PR that waits for review, how long the repo's
+  merged PRs waited for a first review, with the spread:
+  ```
+   Path    ◉ review ─ ◦ merge ─ ◦ main CI ─ ◦ release
+           in review · 14m ago
+           merged PRs here: half within 6h, 1 in 4 over 9h (93 of 101, 8 had no person review, 30 d, merged PRs here)
+  ```
+  The wait runs from ready for review (the creation of a PR opened
+  ready, else its first "ready for review": `journey`'s rule) to the
+  first review by a person who is not the author (`life::first_of`; a
+  bot never counts, NEX-237). Only merged PRs: that is survivorship
+  (doc 72 section 4 dropped "merges within X" for it), so the words say
+  whose waits these are and promise nothing: no 90th percentile, no
+  "you will get a review by". A PR merged with no person review, and a
+  PR a person reviewed while it was a draft, are left out and counted
+  apart (never "no wait", never "waited forever"); `93 of 101` says how
+  many of the merged PRs were measured. A PR whose events or reviews
+  GitHub holds more of than the read lists is cut: not known, left out.
+  The median and the 25th and 75th percentiles by nearest rank
+  (`stats::Measure`, rule `review_wait`), from 40 waits (doc 72 section
+  3, n ≥ 40). It is the repo's number: no reviewer names, no ranking,
+  no score. "Waits for review": stage `review`, neither approved nor
+  sent back with changes requested.
+  The samples come from one background read per repo of my world, at
+  most once a day, after a PR that waits for review is shown in the
+  PR view: the newest 100 PRs merged into its base in the 30 days
+  before the read (a search of 50 a page, 1 point a page; a busier repo
+  narrows to the newest days). Never in the frame, never in `get_pr`,
+  which reads only what is stored. A read that fails or gets a partial
+  page leaves the window not whole: no line until a whole read. Too
+  few, not read, not whole, or another stage: no line. At 80 columns
+  the source goes first, then the window, then the count with no
+  person review; `93 of 101` stays. `pr status` gives the same number
+  (`standing.review_wait_usual`).
 - Popups: a box over a statically dimmed view, at once, with no
   transition (built, NEX-259; the theme picker does not dim, since the
   view is its preview). The title names the popup (`copy`, `sort`,

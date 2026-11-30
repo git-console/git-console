@@ -56,6 +56,7 @@ pub mod records;
 pub mod release_rhythm;
 pub mod rerun;
 pub mod review;
+pub mod review_wait;
 pub mod run_again;
 pub mod scope;
 pub mod search;

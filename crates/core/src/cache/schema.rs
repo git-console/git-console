@@ -2834,6 +2834,48 @@ CREATE TABLE census_prs (
   PRIMARY KEY (repo_db_id, number)
 ) STRICT, WITHOUT ROWID;
 "#,
+    // Step 102 (#891): the review wait in place (`review_wait`). One
+    // background read per repo, at most daily: the newest 100 PRs merged
+    // into `branch` in the 30 days before the read, each with its
+    // creation, its first ready and draft events (`switches_json`: kind
+    // `ready` or `draft`, `at_ms`) and its first reviews (`reviews_json`:
+    // login, kind, state, at_ms), with how many GitHub holds of each
+    // (fewer listed: cut). `review_wait_reads`: the repo's last read.
+    // `read_ms`: when it started. `whole`: it read every page with no
+    // error, and `from_ms`..`to_ms` is the window it covered. A failed or
+    // partial read keeps the PRs and the window of the read before but
+    // sets `whole` to 0 with its `error`: no number from part of a
+    // window. A whole read replaces the repo's PRs. The daily prune drops
+    // PRs merged over 30 days ago and moves `from_ms` up with them.
+    r#"
+CREATE TABLE review_wait_reads (
+  repo_db_id  INTEGER PRIMARY KEY REFERENCES repos ON DELETE CASCADE,
+  branch      TEXT NOT NULL CHECK (branch <> ''),
+  read_ms     INTEGER NOT NULL,
+  whole       INTEGER NOT NULL CHECK (whole IN (0, 1)),
+  from_ms     INTEGER,
+  to_ms       INTEGER,
+  error       TEXT CHECK (error IS NULL OR error <> ''),
+  CHECK ((from_ms IS NULL) = (to_ms IS NULL) AND (to_ms IS NULL OR to_ms >= from_ms)),
+  CHECK ((whole = 1) = (error IS NULL)),
+  CHECK (whole = 0 OR from_ms IS NOT NULL)
+) STRICT;
+CREATE TABLE review_wait_prs (
+  repo_db_id     INTEGER NOT NULL REFERENCES review_wait_reads ON DELETE CASCADE,
+  number         INTEGER NOT NULL CHECK (number > 0),
+  created_at_ms  INTEGER NOT NULL,
+  merged_at_ms   INTEGER NOT NULL,
+  author_login   TEXT CHECK (author_login <> ''),
+  switches_json  TEXT NOT NULL
+                 CHECK (json_valid(switches_json) AND json_type(switches_json) = 'array'),
+  switches_total INTEGER NOT NULL CHECK (switches_total >= json_array_length(switches_json)),
+  reviews_json   TEXT NOT NULL
+                 CHECK (json_valid(reviews_json) AND json_type(reviews_json) = 'array'),
+  reviews_total  INTEGER NOT NULL CHECK (reviews_total >= json_array_length(reviews_json)),
+  PRIMARY KEY (repo_db_id, number)
+) STRICT;
+CREATE INDEX review_wait_prs_time ON review_wait_prs (repo_db_id, merged_at_ms);
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

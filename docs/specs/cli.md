@@ -1003,6 +1003,26 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   the window: another app's checks have no time here), `too_few` (under
   20) or `too_wide` (the 90th percentile is over 3 times the median).
   Both are left out at the other stages.
+  While the PR waits for review (#891: `standing.stage` `review`,
+  neither approved nor sent back with changes requested),
+  `standing.review_wait_usual` says how long the repo's merged PRs
+  waited for a first review: `{p25_ms, p50_ms, p75_ms, prs, merged,
+  no_person_review, reviewed_as_draft, cut, from_ms, to_ms, source,
+  rule}`. The samples are the newest 100 PRs merged into the PR's base
+  in the 30 days before ngt's last read (fewer days when more merged),
+  from ready for review (creation, or the first "ready for review" of a
+  PR opened as a draft) to the first review by a person who is not the
+  author; a bot never counts. `prs` is the waits measured, `merged`
+  every merged PR in the window; `no_person_review`,
+  `reviewed_as_draft` and `cut` (GitHub holds more events or reviews
+  than the read lists) are left out, never "no wait". Only merged PRs:
+  it promises nothing about this PR. `source` is `merged_prs_here`,
+  `rule` `review_wait`; percentiles by nearest rank from 40 waits, no
+  90th percentile. `"unknown"` where ngt has no number, and
+  `standing.review_wait_usual_unknown` says why: `not_read` (not read
+  yet: the TUI's PR view reads it in the background, at most daily per
+  repo), `not_whole` (the last read failed or got a partial page) or
+  `too_few`. Both are left out at the other stages.
   `checks_end` (#669), while the PR's checks run: the running check
   that usually ends last (the one past its 90th percentile, else the
   one whose 90th percentile ends last), as `{name, workflow,

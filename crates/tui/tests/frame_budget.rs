@@ -3764,6 +3764,7 @@ fn a_keystroke_in_a_long_pr_view_repaints_within_budget() {
             overlap: None,
             checked: None,
             main_ci_time: None,
+            review_wait: None,
         },
     )));
     let keys = [
@@ -3956,8 +3957,9 @@ fn a_keystroke_in_a_pr_view_with_every_review_repaints_within_budget() {
     }
 }
 
-/// #669: the PR view with every review at its limit, merged, at main CI
-/// and while unreleased, with the number of each stage under its Path.
+/// #669, #891: the PR view with every review at its limit, in review
+/// (beside the review wait of 100 merged PRs), merged at main CI and
+/// while unreleased, with the number of each stage under its Path.
 /// The rows above the threads, that row with them, are built again in
 /// each new second; here every frame is in one. The numbers come with
 /// the read: the frame reads nothing.
@@ -4028,6 +4030,48 @@ fn a_pr_view_with_the_numbers_that_wait_repaints_within_budget() {
         complete_from_ms: Some(read - 31 * DAY),
     };
     let rhythm = ngt_core::release_rhythm::of(tags.iter().map(|t| (1, t)), &state);
+    // #891: the newest 100 merged PRs, the most one read takes.
+    let review = {
+        use ngt_core::review_wait::{MergedPr, Read, Review, StoredPr, Wait};
+        let prs: Vec<StoredPr> = (1..=100u64)
+            .map(|i| {
+                let created = read - DAY - i as i64 * 3_600_000;
+                StoredPr {
+                    repo_db_id: 1,
+                    pr: MergedPr {
+                        number: i,
+                        created_at_ms: created,
+                        merged_at_ms: created + DAY / 2,
+                        author: Some("author".into()),
+                        switches: Vec::new(),
+                        switches_total: 0,
+                        reviews: vec![Review {
+                            login: Some("reviewer".into()),
+                            kind: ngt_proto::AuthorKind::User,
+                            state: "APPROVED".into(),
+                            at_ms: Some(created + i as i64 * 60_000),
+                        }],
+                        reviews_total: 1,
+                    },
+                }
+            })
+            .collect();
+        let window = ngt_core::stats::Window {
+            from_ms: read - 30 * DAY,
+            to_ms: read,
+        };
+        let last = Read {
+            branch: "main".into(),
+            window: Some(window),
+            whole: true,
+            read_ms: read,
+        };
+        Wait::of(&prs, Some(&last), "main").unwrap()
+    };
+    assert!(
+        matches!(review, ngt_core::review_wait::Wait::Usual(_)),
+        "{review:?}"
+    );
     let keys = [
         KeyCode::Char('j'),
         KeyCode::PageDown,
@@ -4035,11 +4079,16 @@ fn a_pr_view_with_the_numbers_that_wait_repaints_within_budget() {
         KeyCode::Char('g'),
     ];
     for (stage, says) in [
+        (Stage::Review, "merged PRs here"),
         (Stage::MainCi, "usually done by"),
         (Stage::Unreleased, "stable releases about every"),
     ] {
         let mut view = queue::every_review_view();
-        view.summary.state = ngt_proto::PrState::Merged;
+        if stage == Stage::Review {
+            view.review_wait = Some(review.clone());
+        } else {
+            view.summary.state = ngt_proto::PrState::Merged;
+        }
         view.standing = Some(Standing {
             stage,
             track: Track::On,
@@ -4193,6 +4242,7 @@ fn a_keystroke_in_a_full_ci_view_repaints_within_budget() {
         overlap: None,
         checked: None,
         main_ci_time: None,
+        review_wait: None,
     };
     let arrivals: Vec<Duration> = (0..20)
         .map(|_| {
@@ -4802,6 +4852,7 @@ fn job_log_budget(text: String, filter: Option<(&str, &str)>) {
             overlap: None,
             checked: None,
             main_ci_time: None,
+            review_wait: None,
         },
     )));
     app.handle_key(KeyEvent::from(KeyCode::Char('l')));
@@ -5816,6 +5867,7 @@ fn tree_app(with_versions: bool) -> (ngt_tui::app::App, queue::Sink, ngt_core::s
         overlap: None,
         checked: None,
         main_ci_time: None,
+        review_wait: None,
     };
     let mut detail = ngt_core::cache::PrDetailView {
         pending_review: None,
@@ -6216,6 +6268,7 @@ fn the_preview_of_a_long_pr_repaints_within_budget() {
         overlap: None,
         checked: None,
         main_ci_time: None,
+        review_wait: None,
     };
     let mut selected = 0;
     let times: Vec<Duration> = (0..300)
@@ -6319,6 +6372,7 @@ fn long_pr(summary: ngt_core::cache::PrSummary) -> ngt_core::cache::PrView {
         overlap: None,
         checked: None,
         main_ci_time: None,
+        review_wait: None,
     }
 }
 

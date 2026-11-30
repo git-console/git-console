@@ -2918,6 +2918,9 @@ enum Done<P> {
     RepoPaths(String, PathBuf, Result<Option<(Vec<String>, bool)>>),
     /// The open PR's base drift read (NEX-387), and the cache it wrote.
     DriftRead(PrId, PathBuf, Result<crate::drift::Outcome>),
+    /// The review wait read of the open PR's repo (#891), and the cache
+    /// it wrote.
+    ReviewWaitRead(PrId, PathBuf, Result<crate::review_wait::Outcome>),
     /// The diff's `/` (NEX-296), for the search sent as its number.
     DiffSearched(u64, std::result::Result<crate::diff::find::Found, String>),
     /// A cached preview and the account/scopes it was read with.
@@ -7412,6 +7415,125 @@ impl<P: Provider + Send + Sync> Session<P> {
         }))
     }
 
+    /// How long the merged PRs of the open PR's repo waited for a first
+    /// review (#891), read in the background lane: only for a PR that
+    /// waits for review, in a repo of my world, at most once a day per
+    /// repo (`review_wait::READ_EVERY_MS`, failed reads too). Not while a
+    /// rate limit holds, nor when the GraphQL budget is low. Never in the
+    /// frame, never in `get_pr`: the PR's read only reads what is stored.
+    async fn read_open_review_wait<'a>(&self) -> Option<Pending<'a, P>>
+    where
+        P: 'a,
+    {
+        let (cache, _) = self.shown.clone()?;
+        let provider = self.provider.clone()?;
+        let (id, _) = self.open_pr.clone()?;
+        let now = (self.clock)();
+        if self.backoff_until_ms.is_some_and(|until| until > now) {
+            return None;
+        }
+        let warn = |e: Error| {
+            tracing::warn!("cannot plan the review wait read: {}", e.log_text());
+        };
+        match crate::events::rate_limit_held(&cache, self.clock).await {
+            Ok(None) => {}
+            Ok(Some(_)) => return None,
+            Err(e) => {
+                warn(e);
+                return None;
+            }
+        }
+        let pr = match cache.get_pr(id.clone()).await {
+            Ok(Some(pr)) => pr,
+            Ok(None) => return None,
+            Err(e) => {
+                warn(e);
+                return None;
+            }
+        };
+        // Filled only while it waits for review.
+        pr.review_wait.as_ref()?;
+        let branch = pr.summary.details.as_ref()?.base_ref.clone()?;
+        let repo = id.repo_db_id;
+        let since = now - ms(crate::events::STAY);
+        match cache.world_repos(since).await {
+            Ok(world) if world.contains(&repo) => {}
+            Ok(_) => return None,
+            Err(e) => {
+                warn(e);
+                return None;
+            }
+        }
+        match cache.review_wait_read_ms(repo).await {
+            // A stored time far ahead is from before a clock step.
+            Ok(Some(last))
+                if last + crate::review_wait::READ_EVERY_MS > now
+                    && last <= now + crate::time::CLOCK_STEP_MS =>
+            {
+                return None;
+            }
+            Ok(_) => {}
+            Err(e) => {
+                warn(e);
+                return None;
+            }
+        }
+        if provider
+            .graphql_budget()
+            .is_some_and(|b| !b.allows_background(now))
+        {
+            tracing::info!("review wait: not read, the GraphQL budget is low");
+            return None;
+        }
+        let full_name = pr.summary.pr_ref.full_name.clone();
+        let clock = self.clock;
+        Some(Box::pin(async move {
+            let result =
+                crate::review_wait::read(&*provider, &cache, repo, &full_name, &branch, clock)
+                    .await;
+            Done::ReviewWaitRead(id, cache.path().to_owned(), result)
+        }))
+    }
+
+    /// The review wait of the open PR's repo was read (#891): show the PR
+    /// again. A host error is stored with the read; only a cache error is
+    /// here. A rate limit holds the account's reads, as the drift read's.
+    async fn review_wait_read(
+        &mut self,
+        id: PrId,
+        cache: PathBuf,
+        result: Result<crate::review_wait::Outcome>,
+    ) -> bool {
+        if self.shown.as_ref().is_none_or(|(c, _)| c.path() != cache) {
+            return true; // for an account no longer on screen
+        }
+        match result {
+            Err(e) => tracing::warn!(
+                code = e.code().as_str(),
+                "cannot store the review wait: {}",
+                e.log_text()
+            ),
+            Ok(crate::review_wait::Outcome {
+                retry_after_secs: Some(secs),
+                ..
+            }) => {
+                let until = (self.clock)().saturating_add(wait_ms(secs));
+                self.limit_met(until);
+                if let Some((cache, _)) = &self.shown
+                    && let Err(e) = cache.hold_sections(self.section().key.clone(), until).await
+                {
+                    tracing::warn!("cannot store the rate-limit wait: {}", e.log_text());
+                }
+            }
+            Ok(_) => {}
+        }
+        if self.open_pr.as_ref().is_some_and(|(o, _)| *o == id) {
+            self.show_open_pr().await
+        } else {
+            true
+        }
+    }
+
     /// The open PR's base drift was read (NEX-387): show the PR again.
     /// A host error is stored with the drift; only a cache error is here.
     /// A rate limit binds the whole account: extend the wait and store it
@@ -9034,6 +9156,8 @@ async fn run_loop<P, C, F>(
     // it names; an open of another PR replaces it.
     let mut drift_pending: Option<Pending<'_, P>> = None;
     let mut drift_for: Option<PrId> = None;
+    // The review wait of the open PR's repo (#891): one read at a time.
+    let mut review_wait_pending: Option<Pending<'_, P>> = None;
     // The issue view's read (NEX-423): the issue and the cache it writes.
     let mut issue_read_pending: Option<Pending<'_, P>> = None;
     let mut issue_read_for: Option<crate::grammar::IssueTarget> = None;
@@ -10216,6 +10340,7 @@ async fn run_loop<P, C, F>(
                     | Done::Searched(..)
                     | Done::RepoPaths(..)
                     | Done::DriftRead(..)
+                    | Done::ReviewWaitRead(..)
                     | Done::DiffSearched(..)
                     | Done::NextSynced(..)
                     | Done::IssuesSynced(..)
@@ -10627,6 +10752,13 @@ async fn run_loop<P, C, F>(
                     _ => unreachable!("only drift reads run here"),
                 }
             },
+            done = async { review_wait_pending.as_mut().expect("guarded").await }, if review_wait_pending.is_some() => {
+                review_wait_pending = None;
+                match done {
+                    Done::ReviewWaitRead(id, cache, result) => s.review_wait_read(id, cache, result).await,
+                    _ => unreachable!("only review wait reads run here"),
+                }
+            },
             done = async { viewed_pending.as_mut().expect("guarded").await }, if viewed_pending.is_some() => {
                 viewed_pending = None;
                 match done {
@@ -10685,6 +10817,11 @@ async fn run_loop<P, C, F>(
                         if read && open && drift_for.as_ref() != Some(&id) {
                             drift_pending = s.read_open_drift(detail_for_user).await;
                             drift_for = drift_pending.as_ref().map(|_| id.clone());
+                        }
+                        // And how long its repo's merged PRs waited for
+                        // review (#891), while it waits for one.
+                        if read && open && review_wait_pending.is_none() {
+                            review_wait_pending = s.read_open_review_wait().await;
                         }
                         // And the tree on screen its commits (NEX-33).
                         if xray_pending.is_none() {

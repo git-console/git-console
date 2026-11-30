@@ -1124,6 +1124,53 @@ pub struct Standing {
     /// median). `null` when known; left out with `main_ci_usual`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub main_ci_usual_unknown: Option<Option<&'static str>>,
+    /// While the PR waits for review (#891: `review`, neither approved
+    /// nor sent back with changes requested): how long the repo's merged
+    /// PRs into its base waited for a first review by a person who is not
+    /// the author. `unknown`, with `review_wait_usual_unknown` saying why,
+    /// where ngt has no number. Left out at the other stages.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub review_wait_usual: Option<OrUnknown<ReviewWaitUsual>>,
+    /// Why `review_wait_usual` is `unknown`: `not_read` (ngt has not read
+    /// the repo's merged PRs into this base yet, or not for this answer),
+    /// `not_whole` (the last read failed or did not get every page: no
+    /// number from part of it) or `too_few` (under 40 waits). `null` when
+    /// known; left out with `review_wait_usual`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub review_wait_usual_unknown: Option<Option<&'static str>>,
+}
+
+/// How long a repo's merged PRs waited for a first review (#891,
+/// `review_wait`): the newest 100 PRs merged into the base in the 30 days
+/// before the read (fewer days when more merged). The wait runs from
+/// ready for review (the creation of a PR opened ready, else its first
+/// "ready for review") to the first review by a person who is not the
+/// author; a bot never counts. Only merged PRs: it promises nothing about
+/// this PR. Percentiles by nearest rank (`rule` `review_wait`), from 40
+/// waits; no 90th percentile.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct ReviewWaitUsual {
+    pub p25_ms: i64,
+    pub p50_ms: i64,
+    pub p75_ms: i64,
+    /// The waits measured.
+    pub prs: u64,
+    /// Every merged PR in the window: `prs`, the ones left out, and `cut`.
+    pub merged: u64,
+    /// Merged PRs no person reviewed: left out, never "no wait".
+    pub no_person_review: u64,
+    /// Merged PRs a person first reviewed while they were drafts.
+    pub reviewed_as_draft: u64,
+    /// Merged PRs whose events or reviews GitHub holds more of than the
+    /// read lists: not known, left out.
+    pub cut: u64,
+    /// The window the read covered.
+    pub from_ms: i64,
+    pub to_ms: i64,
+    /// `merged_prs_here`.
+    pub source: &'static str,
+    /// `review_wait`.
+    pub rule: &'static str,
 }
 
 /// How long CI on a repo's default branch usually takes (#669,

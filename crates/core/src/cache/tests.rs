@@ -36,10 +36,18 @@ fn newer_than_any_step() -> i64 {
     i64::try_from(schema::STEPS.len()).unwrap() + 1
 }
 
+/// Undoes step 102 (#891): no review wait. Run it first in a test that
+/// sets `user_version` to the step before it. The other `UNDO_` texts
+/// undo it too.
+const UNDO_101: &str = "
+DROP TABLE review_wait_prs; DROP TABLE review_wait_reads;
+";
+
 /// Undoes steps 101 and 100 (NEX-440, NEX-438): no census of Shipped, no
 /// change log. Run it first in a test that sets `user_version` to 99. The
 /// other `UNDO_` texts undo them too.
 const UNDO_99: &str = "
+DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
 DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
 ";
@@ -49,6 +57,7 @@ DROP TABLE change_events; DROP TABLE changes;
 /// again, `IF NOT EXISTS`). Run it first in a test that sets `user_version` to 97. The
 /// other `UNDO_` texts undo them too.
 const UNDO_97: &str = "
+DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
 DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
@@ -60,6 +69,7 @@ ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs 
 /// of the commits a squash of several reverts reverts. Run it first in a test that sets
 /// `user_version` to 96. The other `UNDO_` texts undo them too.
 const UNDO_96: &str = "
+DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
 DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
@@ -73,6 +83,7 @@ DROP TABLE landed_revert_targets; DROP TABLE chain_revert_targets;
 /// status. Run it first in a test that sets `user_version` to 94. The
 /// other `UNDO_` texts undo them too.
 const UNDO_95: &str = "
+DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
 DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
@@ -87,6 +98,7 @@ ALTER TABLE issues DROP COLUMN status_json;
 /// first in a test that sets `user_version` to 93. The other `UNDO_` texts
 /// undo it too.
 const UNDO_94: &str = "
+DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
 DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
@@ -102,6 +114,7 @@ ALTER TABLE issue_fixes DROP COLUMN head_oid;
 /// a test that sets `user_version` to 92. The other `UNDO_` texts undo
 /// them too.
 const UNDO_93: &str = "
+DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
 DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
@@ -119,6 +132,7 @@ ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 /// other `UNDO_` texts undo step 93 too, as for `UNDO_85`; step 92 needs
 /// no undo: it runs again (`IF NOT EXISTS`).
 const UNDO_91: &str = "
+DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
 DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
@@ -137,6 +151,7 @@ ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP C
 /// that sets `user_version` to 89. The other `UNDO_` texts undo it too, as
 /// for `UNDO_85`.
 const UNDO_90: &str = "
+DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
 DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
@@ -157,6 +172,7 @@ ALTER TABLE main_chain DROP COLUMN reverts_oid; ALTER TABLE main_chain DROP COLU
 /// first in a test that sets `user_version` to 88. The other `UNDO_` texts
 /// undo it too, as for `UNDO_85`.
 const UNDO_89: &str = "
+DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
 DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
@@ -178,6 +194,7 @@ ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
 /// first in a test that sets `user_version` to 87. The other `UNDO_` texts
 /// undo it too, as for `UNDO_85`.
 const UNDO_88: &str = "
+DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
 DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
@@ -203,6 +220,7 @@ ALTER TABLE pull_requests DROP COLUMN state_read_ms;
 /// Run it first in a test that sets `user_version` to 86. The other
 /// `UNDO_` texts undo it too, as for `UNDO_85`.
 const UNDO_87: &str = "
+DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
 DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
@@ -229,6 +247,7 @@ DROP TABLE issue_state_reads; ALTER TABLE issue_triage_facts DROP COLUMN updated
 /// check. Run it first in a test that sets `user_version` to 85. The other
 /// `UNDO_` texts undo it too, as for `UNDO_85`.
 const UNDO_86: &str = "
+DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
 DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
@@ -260,6 +279,7 @@ ALTER TABLE pr_checks DROP COLUMN is_required;
 /// Step 92's index holds `app_id`: each text that drops the column drops
 /// the index first, and the step makes it again.
 const UNDO_85: &str = "
+DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
 DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
@@ -288,6 +308,7 @@ ALTER TABLE pr_checks DROP COLUMN app_id; DROP INDEX IF EXISTS check_history_ok;
 /// digest of a PR's words. Run it first in a test that sets
 /// `user_version` to 82. The other `UNDO_` texts undo it too.
 const UNDO_83: &str = "
+DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
 DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
@@ -318,6 +339,7 @@ ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 /// a PR at a base change. Run it first in a test that sets
 /// `user_version` to 81. The other `UNDO_` texts undo it too.
 const UNDO_82: &str = "
+DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
 DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
@@ -350,6 +372,7 @@ DROP TABLE pr_base_change_left; DROP TABLE pr_base_change_reads;
 /// of landed PRs. Run it first in a test that sets `user_version` to 80.
 /// The other `UNDO_` texts undo it too.
 const UNDO_81: &str = "
+DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
 DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
@@ -383,6 +406,7 @@ DROP TABLE landed_pr_closes; DROP TABLE landed_pr_closes_failed;
 /// and no update time with an issue's detail. Run it first in a test
 /// that sets `user_version` to 79. The other `UNDO_` texts undo it too.
 const UNDO_80: &str = "
+DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
 DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
@@ -416,6 +440,7 @@ ALTER TABLE issues DROP COLUMN fields_json; ALTER TABLE issue_details DROP COLUM
 /// fix titles. Run it first in a test that sets `user_version` to 78.
 /// The other `UNDO_` texts undo it too.
 const UNDO_79: &str = "
+DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
 DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
@@ -451,6 +476,7 @@ DROP TABLE issue_related; ALTER TABLE issue_fixes DROP COLUMN title;
 /// sets `user_version` to 77. The other `UNDO_` texts drop these tables
 /// too.
 const UNDO_78: &str = "
+DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
 DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
@@ -487,6 +513,7 @@ DROP TABLE issue_triage_asked; DROP TABLE issue_triage_facts; DROP TABLE triage_
 /// first in a test that sets `user_version` below 77 and does not run
 /// `UNDO_76`, `UNDO_70` or `UNDO_58` (they hold it).
 const UNDO_77: &str = "
+DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
 DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
@@ -527,6 +554,7 @@ ALTER TABLE pr_checks DROP COLUMN attempt;
 /// and does not run `UNDO_70` or `UNDO_58` (they hold it), before
 /// `UNDO_75`.
 const UNDO_76: &str = "
+DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
 DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
@@ -568,6 +596,7 @@ ALTER TABLE pr_timeline_events DROP COLUMN from_ref;
 /// first in a test that sets `user_version` below 75 and does not run
 /// `UNDO_70` or `UNDO_58` (they hold it).
 const UNDO_75: &str = "
+DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
 DROP TABLE IF EXISTS pr_base_change_left; DROP TABLE IF EXISTS pr_base_change_reads;
 DROP TABLE IF EXISTS landed_pr_closes; DROP TABLE IF EXISTS landed_pr_closes_failed;
 ALTER TABLE review_comments DROP COLUMN published_at_ms;
@@ -576,6 +605,7 @@ ALTER TABLE review_comments DROP COLUMN published_at_ms;
 /// Undoes step 74 (NEX-421): no issues. Run it first in a test that
 /// sets `user_version` below 74, after `UNDO_75`.
 const UNDO_74: &str = "
+DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
 DROP TABLE IF EXISTS pr_base_change_left; DROP TABLE IF EXISTS pr_base_change_reads;
 DROP TABLE IF EXISTS landed_pr_closes; DROP TABLE IF EXISTS landed_pr_closes_failed;
 DROP TABLE issue_triage; DROP TABLE issue_members;
@@ -593,6 +623,7 @@ DROP TABLE issue_bodies; DROP TABLE issue_fixes; DROP TABLE issues;
 /// NEX-384), no base commit with a detail (step 70, NEX-382). Run it
 /// first in a test that sets `user_version` below 70.
 const UNDO_70: &str = "
+DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
 DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
@@ -642,6 +673,7 @@ ALTER TABLE pr_detail_state DROP COLUMN base_oid;
 /// Undoes step 69 (NEX-380): no mapping numbers on landed commits. Run
 /// it first in a test that sets `user_version` below 69, after `UNDO_70`.
 const UNDO_69: &str = "
+DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
 DROP TABLE IF EXISTS pr_base_change_left; DROP TABLE IF EXISTS pr_base_change_reads;
 DROP TABLE IF EXISTS landed_pr_closes; DROP TABLE IF EXISTS landed_pr_closes_failed;
 DROP TRIGGER landed_mapped_seq_stays; DROP TRIGGER landed_mapped_seq_required;
@@ -667,6 +699,7 @@ DELETE FROM meta WHERE key = 'landed_seq';
 /// the body in the PR row (here last), and the search indexes read it
 /// there.
 const UNDO_58: &str = "
+DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
 DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
@@ -779,6 +812,7 @@ PRAGMA user_version = 57;
 /// without `not_utf8`. Step 45 (NEX-237): `author_is_bot` flags and
 /// `bot` in stored reviews and comments.
 const UNDO_57: &str = "
+DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
 DROP TABLE IF EXISTS landed_pr_closes; DROP TABLE IF EXISTS landed_pr_closes_failed;
 DROP TABLE IF EXISTS issue_triage_asked; DROP TABLE IF EXISTS issue_triage_facts;
 DROP TABLE IF EXISTS triage_repos;
@@ -34177,7 +34211,8 @@ async fn a_fact_from_before_the_log_began_is_silent_and_an_old_change_goes() {
 
 /// Step 100 (NEX-438): a cache from before upgrades in place, with its
 /// data, and its first pass is a silent baseline. `UNDO_99` undoes the
-/// later steps too (101, the census, NEX-440), and the open runs them.
+/// later steps too (101, the census, NEX-440; 102, the review wait,
+/// #891), and the open runs them.
 #[tokio::test]
 async fn step_100_adds_the_change_log() {
     const DAY: i64 = 24 * 60 * 60 * 1000;
@@ -34861,4 +34896,339 @@ async fn the_main_ci_time_read_walks_one_repos_runs() {
         .await
         .unwrap();
     check(plan(&cache).await);
+}
+
+/// #891: merged PRs for the review wait, `n` of them, each opened ready
+/// `i` minutes before a person's first review, merged a day before `at`.
+fn review_wait_read(n: u64, at: i64, branch: &str) -> ReviewWaitRead {
+    use crate::review_wait::{MergedPr, Review};
+    const DAY: i64 = 86_400_000;
+    ReviewWaitRead {
+        branch: branch.into(),
+        from_ms: at - 30 * DAY,
+        to_ms: at,
+        prs: (1..=n)
+            .map(|i| MergedPr {
+                number: i,
+                created_at_ms: at - 2 * DAY,
+                merged_at_ms: at - DAY,
+                author: Some("author".into()),
+                switches: Vec::new(),
+                switches_total: 0,
+                reviews: vec![
+                    Review {
+                        login: Some("copilot".into()),
+                        kind: ngt_proto::AuthorKind::Bot,
+                        state: "COMMENTED".into(),
+                        at_ms: Some(at - 2 * DAY + 1),
+                    },
+                    Review {
+                        login: Some("reviewer".into()),
+                        kind: ngt_proto::AuthorKind::User,
+                        state: "APPROVED".into(),
+                        at_ms: Some(at - 2 * DAY + i as i64 * 60_000),
+                    },
+                ],
+                reviews_total: 2,
+            })
+            .collect(),
+        fetched_at_ms: at,
+    }
+}
+
+async fn review_wait_repo(cache: &Cache, repo: u64) {
+    cache
+        .record_repo(
+            RepoRecord {
+                db_id: repo,
+                node_id: format!("R_{repo}"),
+                full_name: format!("org/repo{repo}"),
+                is_private: false,
+            },
+            1,
+        )
+        .await
+        .unwrap();
+}
+
+/// #891: the review wait reads one repo's merged PRs in its window by
+/// `review_wait_prs_time`, on a fresh cache and on a busy one with
+/// statistics: never a scan.
+#[tokio::test]
+async fn the_review_wait_read_walks_one_repos_prs() {
+    let dir = Dir::new("review-wait-plan");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    async fn plan(cache: &Cache) -> Vec<String> {
+        cache
+            .read(|conn| {
+                let mut stmt = conn
+                    .prepare(&format!("EXPLAIN QUERY PLAN {}", read::REVIEW_WAIT_SQL))
+                    .unwrap();
+                Ok(stmt
+                    .query_map(rusqlite::params![1, 0, 10], |r| r.get::<_, String>(3))
+                    .unwrap()
+                    .map(Result::unwrap)
+                    .collect::<Vec<_>>())
+            })
+            .await
+            .unwrap()
+    }
+    let check = |plan: Vec<String>| {
+        assert_eq!(
+            plan,
+            ["SEARCH review_wait_prs USING INDEX review_wait_prs_time \
+              (repo_db_id=? AND merged_at_ms>? AND merged_at_ms<?)"],
+        );
+    };
+    check(plan(&cache).await);
+    // A busy cache: 100 PRs in each of 40 repos.
+    cache
+        .call(|conn| {
+            conn.execute_batch(
+                "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 40)
+                 INSERT INTO repos (repo_db_id, node_id, full_name, is_private, fetched_at_ms)
+                   SELECT i, 'R_' || i, 'org/r' || i, 0, 1 FROM n;
+                 INSERT INTO review_wait_reads (repo_db_id, branch, read_ms, whole, from_ms, to_ms)
+                   SELECT repo_db_id, 'main', 5000, 1, 0, 5000 FROM repos;
+                 WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 3999)
+                 INSERT INTO review_wait_prs (repo_db_id, number, created_at_ms, merged_at_ms,
+                   switches_json, switches_total, reviews_json, reviews_total)
+                 SELECT 1 + i % 40, 1 + i, i, 10 + i, '[]', 0, '[]', 0 FROM n;
+                 ANALYZE;",
+            )
+            .map_err(|e| crate::Error::cache("busy review waits", e))
+        })
+        .await
+        .unwrap();
+    check(plan(&cache).await);
+}
+
+/// #891: a whole read replaces the repo's PRs; a failed or partial one
+/// keeps them but leaves the window not whole; a read that started
+/// before the stored one changes nothing; a failed read of another
+/// branch drops the PRs of the old one.
+#[tokio::test]
+async fn a_review_wait_read_is_whole_or_not_whole() {
+    use crate::review_wait::Wait;
+    let at = 1_800_000_000_000;
+    let dir = Dir::new("review-wait-store");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    review_wait_repo(&cache, 1).await;
+    assert_eq!(
+        cache.review_wait(1, "main".into()).await.unwrap(),
+        Wait::NotRead
+    );
+    assert!(
+        cache
+            .record_review_waits(1, review_wait_read(45, at, "main"))
+            .await
+            .unwrap()
+    );
+    let Wait::Usual(u) = cache.review_wait(1, "main".into()).await.unwrap() else {
+        panic!("usual")
+    };
+    // The bot's review a millisecond after creation never counts.
+    assert_eq!((u.measure.n, u.p50_ms), (45, 23 * 60_000));
+    assert!(
+        cache
+            .record_review_waits(1, review_wait_read(40, at + 1, "main"))
+            .await
+            .unwrap()
+    );
+    async fn rows(cache: &Cache) -> Result<i64> {
+        cache
+            .read(|conn| {
+                conn.query_row("SELECT count(*) FROM review_wait_prs", [], |r| {
+                    r.get::<_, i64>(0)
+                })
+                .map_err(|e| crate::Error::cache("count", e))
+            })
+            .await
+    }
+    assert_eq!(rows(&cache).await.unwrap(), 40, "replaced, not added");
+    // An older read changes nothing.
+    assert!(
+        !cache
+            .record_review_waits(1, review_wait_read(10, at, "main"))
+            .await
+            .unwrap()
+    );
+    assert!(
+        !cache
+            .record_review_waits_failed(1, "main".into(), "host", at)
+            .await
+            .unwrap()
+    );
+    assert!(matches!(
+        cache.review_wait(1, "main".into()).await.unwrap(),
+        Wait::Usual(_)
+    ));
+    // A failed read: not whole, the rows stay.
+    assert!(
+        cache
+            .record_review_waits_failed(1, "main".into(), "host", at + 2)
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        cache.review_wait(1, "main".into()).await.unwrap(),
+        Wait::NotWhole
+    );
+    assert_eq!(rows(&cache).await.unwrap(), 40);
+    assert_eq!(cache.review_wait_read_ms(1).await.unwrap(), Some(at + 2));
+    // Another branch: not read for `main`, and the old PRs go.
+    assert!(
+        cache
+            .record_review_waits_failed(1, "dev".into(), "partial", at + 3)
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        cache.review_wait(1, "main".into()).await.unwrap(),
+        Wait::NotRead
+    );
+    assert_eq!(rows(&cache).await.unwrap(), 0);
+}
+
+/// #891: `get_pr` fills the review wait only while the PR waits for
+/// review, from what is stored: never at another stage, never once it is
+/// approved.
+#[tokio::test]
+async fn get_pr_fills_the_review_wait_only_while_it_waits() {
+    use crate::review_wait::Wait;
+    let at = 1_800_000_000_000;
+    let dir = Dir::new("review-wait-get-pr");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let mut p = with_ci(pr(1, 1, "a", 10), Some(CiState::Success), None);
+    if let Some(d) = p.details.as_mut() {
+        d.base_ref = Some("main".into());
+    }
+    let mut approved = with_ci(
+        pr(1, 2, "b", 10),
+        Some(CiState::Success),
+        Some(ReviewDecision::Approved),
+    );
+    approved.details.as_mut().unwrap().base_ref = Some("main".into());
+    let mut draft = p.clone();
+    (draft.number, draft.node_id, draft.is_draft) = (3, "PR_1_3".into(), true);
+    cache
+        .record_section_fetch(fetch("s", at, true, vec![p, approved, draft]))
+        .await
+        .unwrap();
+    let standing = |view: &PrView| {
+        let status = crate::agent::pr_status_row(view, at, &Default::default());
+        serde_json::to_value(&status).unwrap()["standing"].clone()
+    };
+    let view = cache.get_pr(id(1, 1)).await.unwrap().unwrap();
+    assert_eq!(
+        view.standing.as_ref().map(|s| s.stage),
+        Some(crate::standing::Stage::Review)
+    );
+    assert_eq!(view.review_wait, Some(Wait::NotRead));
+    let json = standing(&view);
+    assert_eq!(json["review_wait_usual"], "unknown");
+    assert_eq!(json["review_wait_usual_unknown"], "not_read");
+    review_wait_repo(&cache, 1).await;
+    cache
+        .record_review_waits(1, review_wait_read(40, at, "main"))
+        .await
+        .unwrap();
+    let view = cache.get_pr(id(1, 1)).await.unwrap().unwrap();
+    assert!(
+        matches!(view.review_wait, Some(Wait::Usual(_))),
+        "{:?}",
+        view.review_wait
+    );
+    let json = standing(&view);
+    assert_eq!(json["review_wait_usual_unknown"], serde_json::Value::Null);
+    let n = &json["review_wait_usual"];
+    assert_eq!(
+        (n["prs"].as_u64(), n["merged"].as_u64()),
+        (Some(40), Some(40))
+    );
+    assert_eq!(
+        (n["p50_ms"].as_i64(), n["source"].as_str()),
+        (Some(20 * 60_000), Some("merged_prs_here"))
+    );
+    for n in [2, 3] {
+        let view = cache.get_pr(id(1, n)).await.unwrap().unwrap();
+        assert_eq!(view.review_wait, None, "{n}: {:?}", view.standing);
+        let json = standing(&view);
+        assert!(json.get("review_wait_usual").is_none(), "{n}: {json}");
+        assert!(json.get("review_wait_usual_unknown").is_none(), "{n}");
+    }
+}
+
+/// #891: the daily prune drops PRs merged over 30 days ago and moves the
+/// window up with them; a read from before goes whole.
+#[tokio::test]
+async fn the_prune_drops_review_waits_over_30_days() {
+    const DAY: i64 = 86_400_000;
+    let at = 1_800_000_000_000;
+    let dir = Dir::new("review-wait-prune");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    // A repo stays while one of its PRs does.
+    let open = vec![pr(1, 1, "a", at), pr(2, 1, "b", at)];
+    cache
+        .record_section_fetch(fetch("s", at, true, open))
+        .await
+        .unwrap();
+    let mut read = review_wait_read(3, at, "main");
+    read.prs[0].merged_at_ms = at - 20 * DAY;
+    cache.record_review_waits(1, read).await.unwrap();
+    cache
+        .record_review_waits_failed(2, "main".into(), "host", at - 31 * DAY)
+        .await
+        .unwrap();
+    cache.prune(at + 15 * DAY, vec!["s".into()]).await.unwrap();
+    let left = cache
+        .read(|conn| {
+            type Left = (Vec<i64>, Vec<(i64, Option<i64>)>);
+            let all = || -> rusqlite::Result<Left> {
+                let prs = conn
+                    .prepare("SELECT number FROM review_wait_prs ORDER BY number")?
+                    .query_map([], |r| r.get(0))?
+                    .collect::<rusqlite::Result<_>>()?;
+                let reads = conn
+                    .prepare("SELECT repo_db_id, from_ms FROM review_wait_reads")?
+                    .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                    .collect::<rusqlite::Result<_>>()?;
+                Ok((prs, reads))
+            };
+            all().map_err(|e| crate::Error::cache("read review waits", e))
+        })
+        .await
+        .unwrap();
+    assert_eq!(left, (vec![2, 3], vec![(1, Some(at - 15 * DAY))]));
+}
+
+/// Step 102 (#891) upgrades a cache in place: its data stays, and a
+/// review wait read can be stored.
+#[tokio::test]
+async fn step_102_upgrades_in_place() {
+    let at = 1_800_000_000_000;
+    let dir = Dir::new("step-102");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    cache
+        .record_section_fetch(fetch("s", at, true, vec![pr(1, 1, "a", 10)]))
+        .await
+        .unwrap();
+    let path = cache.path().to_owned();
+    drop(cache);
+    wait_until_closed(&path);
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch(UNDO_101).unwrap();
+    conn.pragma_update(None, "user_version", 101).unwrap();
+    drop(conn);
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    assert!(
+        cache.get_pr(id(1, 1)).await.unwrap().is_some(),
+        "the data stays"
+    );
+    assert!(
+        cache
+            .record_review_waits(1, review_wait_read(2, at, "main"))
+            .await
+            .unwrap()
+    );
 }

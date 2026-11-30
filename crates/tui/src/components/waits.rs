@@ -1,10 +1,11 @@
 //! When the thing a change waits on usually comes (#669 items 1 and 2,
-//! doc 72 section 3): the muted row under the Path. The PR view and the
-//! Following tab's preview draw it through this one function, so the
-//! words are the same in both.
+//! #891 item 5, doc 72 section 3): the muted row under the Path. The PR
+//! view and the Following tab's preview draw it through this one
+//! function, so the words are the same in both.
 
 use ngt_core::main_ci_time::{self as main_ci, Expected};
 use ngt_core::release_rhythm::{self as rhythm, Rhythm};
+use ngt_core::review_wait::{self as review, Wait};
 use ngt_core::standing::Stage;
 use ratatui::text::Span;
 
@@ -21,11 +22,15 @@ pub struct Usual<'a> {
     pub branch: Option<&'a str>,
     /// How often the repo releases.
     pub rhythm: Option<&'a Rhythm>,
+    /// How long the repo's merged PRs waited for a first review, filled
+    /// only while the change waits for review (`review_wait::waits`).
+    pub review: Option<&'a Wait>,
 }
 
-/// The row for a change at `stage`: at `main_ci`, when CI on main is
-/// usually done, as a clock time in `tz`; while unreleased, how often the
-/// repo releases. Muted, with its count, window and source: in `room`
+/// The row for a change at `stage`: in review, how long the repo's merged
+/// PRs waited for a first review, when the read filled it; at `main_ci`,
+/// when CI on main is usually done, as a clock time in `tz`; while
+/// unreleased, how often the repo releases. Muted, with its count, window and source: in `room`
 /// the source goes first, then the window; the count stays. No number,
 /// no commit that waits, or another stage: `None`. Nothing is read here.
 pub fn line(
@@ -36,7 +41,13 @@ pub fn line(
     tz: &jiff::tz::TimeZone,
     t: &Theme,
 ) -> Option<Vec<Span<'static>>> {
-    let words: [String; 3] = match stage {
+    let words: Vec<String> = match stage {
+        Stage::Review => {
+            let Some(Wait::Usual(u)) = usual.review else {
+                return None;
+            };
+            review::Fit::ALL.iter().map(|fit| u.words(*fit)).collect()
+        }
         Stage::MainCi => {
             let Some(Expected::Usual(u)) = usual.main_ci else {
                 return None;
@@ -54,6 +65,7 @@ pub fn line(
                 main_ci::Fit::CountOnly,
             ]
             .map(|fit| format!("{ci} usually done by {by} {}", u.basis(fit)))
+            .into()
         }
         Stage::Unreleased => {
             let Some(Rhythm::Usual(u)) = usual.rhythm else {
@@ -65,14 +77,18 @@ pub fn line(
                 rhythm::Fit::CountOnly,
             ]
             .map(|fit| u.words(fit))
+            .into()
         }
         _ => return None,
     };
-    let [whole, no_source, count] = words;
-    let text = [whole, no_source]
-        .into_iter()
+    // The widest that fits; the last, the count, always.
+    let last = words.len().saturating_sub(1);
+    let text = words
+        .iter()
+        .take(last)
         .find(|w| width(w) <= room)
-        .unwrap_or(count);
+        .or(words.last())?
+        .clone();
     Some(vec![Span::styled(text, t.muted)])
 }
 

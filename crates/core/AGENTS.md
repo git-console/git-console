@@ -6,6 +6,13 @@ this part that the next agent needs. Keep it short, factual and
 actionable.
 
 ## Learned so far
+- `PrView::review_wait` (#891) is filled only by `read::get_pr`, only
+  while the PR waits for review (`review_wait::waits`). Its host read
+  is never in `get_pr`: the session reads it after the open PR's detail
+  (`read_open_review_wait`), at most daily per repo by
+  `review_wait_reads.read_ms`, failed reads too. A failed or partial
+  read keeps the PRs but sets `whole` to 0: `Wait::NotWhole`, no number.
+  Shipped's `standing_record_of` leaves the review wait out.
 - `PrView::main_ci_time` (#669) is filled only by `read::get_pr`, and
   only when the standing is `main_ci`. Every other reader leaves it
   `None`, and `pr status` then says `not_read`. The Following read

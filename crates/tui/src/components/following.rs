@@ -914,7 +914,7 @@ fn usual_wait(
         Waits::MainCi { expected, branch } => super::waits::Usual {
             main_ci: Some(&**expected),
             branch: branch.as_deref(),
-            rhythm: None,
+            ..Default::default()
         },
         Waits::Release(rhythm) => super::waits::Usual {
             rhythm: Some(rhythm),

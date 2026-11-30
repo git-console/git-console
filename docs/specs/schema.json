@@ -700,7 +700,7 @@
           "description": "What the host says was checked on a PR's head (#672). Each part is\n`\"unknown\"` when ngt did not read it, and its `_unknown` field says\nwhy: `not_read`, `old_read` (read for another head), `before_update`\n(the reviews were read before the PR's last update), `cut` (GitHub\nlisted only part), `rules_not_read`, `files_not_read`,\n`owners_not_read`, `owners_other_branch`, `owners_unreadable`,\n`owners_skipped`, `base_not_read`, `not_open`; else `null`.",
           "properties": {
             "base": {
-              "$ref": "#/$defs/OrUnknown24"
+              "$ref": "#/$defs/OrUnknown25"
             },
             "base_unknown": {
               "type": [
@@ -709,7 +709,7 @@
               ]
             },
             "owners": {
-              "$ref": "#/$defs/OrUnknown23"
+              "$ref": "#/$defs/OrUnknown24"
             },
             "owners_unknown": {
               "type": [
@@ -718,7 +718,7 @@
               ]
             },
             "required_checks": {
-              "$ref": "#/$defs/OrUnknown21"
+              "$ref": "#/$defs/OrUnknown22"
             },
             "required_checks_unknown": {
               "type": [
@@ -727,7 +727,7 @@
               ]
             },
             "reviews": {
-              "$ref": "#/$defs/OrUnknown20"
+              "$ref": "#/$defs/OrUnknown21"
             },
             "reviews_unknown": {
               "type": [
@@ -736,7 +736,7 @@
               ]
             },
             "tests": {
-              "$ref": "#/$defs/OrUnknown22"
+              "$ref": "#/$defs/OrUnknown23"
             },
             "tests_unknown": {
               "type": [
@@ -2446,7 +2446,7 @@
         "OrUnknown18": {
           "anyOf": [
             {
-              "$ref": "#/$defs/ReleaseRhythm"
+              "$ref": "#/$defs/ReviewWaitUsual"
             },
             {
               "$ref": "#/$defs/UnknownWord"
@@ -2457,7 +2457,7 @@
         "OrUnknown19": {
           "anyOf": [
             {
-              "$ref": "#/$defs/Drift"
+              "$ref": "#/$defs/ReleaseRhythm"
             },
             {
               "$ref": "#/$defs/UnknownWord"
@@ -2481,7 +2481,7 @@
         "OrUnknown20": {
           "anyOf": [
             {
-              "$ref": "#/$defs/CheckedReviews"
+              "$ref": "#/$defs/Drift"
             },
             {
               "$ref": "#/$defs/UnknownWord"
@@ -2492,7 +2492,7 @@
         "OrUnknown21": {
           "anyOf": [
             {
-              "$ref": "#/$defs/CheckedChecks"
+              "$ref": "#/$defs/CheckedReviews"
             },
             {
               "$ref": "#/$defs/UnknownWord"
@@ -2503,7 +2503,7 @@
         "OrUnknown22": {
           "anyOf": [
             {
-              "$ref": "#/$defs/CheckedTests"
+              "$ref": "#/$defs/CheckedChecks"
             },
             {
               "$ref": "#/$defs/UnknownWord"
@@ -2514,7 +2514,7 @@
         "OrUnknown23": {
           "anyOf": [
             {
-              "$ref": "#/$defs/CheckedOwners"
+              "$ref": "#/$defs/CheckedTests"
             },
             {
               "$ref": "#/$defs/UnknownWord"
@@ -2523,6 +2523,17 @@
           "description": "A value, or `\"unknown\"`."
         },
         "OrUnknown24": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckedOwners"
+            },
+            {
+              "$ref": "#/$defs/UnknownWord"
+            }
+          ],
+          "description": "A value, or `\"unknown\"`."
+        },
+        "OrUnknown25": {
           "anyOf": [
             {
               "$ref": "#/$defs/CheckedBase"
@@ -2803,7 +2814,7 @@
               "type": "boolean"
             },
             "drift": {
-              "$ref": "#/$defs/OrUnknown19",
+              "$ref": "#/$defs/OrUnknown20",
               "description": "What landed on the PR's base branch since its merge base\n(NEX-387): `\"unknown\"` until read for its head and base (`--sync`)."
             },
             "drift_error": {
@@ -2849,7 +2860,7 @@
             "release_rhythm": {
               "anyOf": [
                 {
-                  "$ref": "#/$defs/OrUnknown18"
+                  "$ref": "#/$defs/OrUnknown19"
                 },
                 {
                   "type": "null"
@@ -3487,6 +3498,85 @@
           ],
           "type": "object"
         },
+        "ReviewWaitUsual": {
+          "description": "How long a repo's merged PRs waited for a first review (#891,\n`review_wait`): the newest 100 PRs merged into the base in the 30 days\nbefore the read (fewer days when more merged). The wait runs from\nready for review (the creation of a PR opened ready, else its first\n\"ready for review\") to the first review by a person who is not the\nauthor; a bot never counts. Only merged PRs: it promises nothing about\nthis PR. Percentiles by nearest rank (`rule` `review_wait`), from 40\nwaits; no 90th percentile.",
+          "properties": {
+            "cut": {
+              "description": "Merged PRs whose events or reviews GitHub holds more of than the\nread lists: not known, left out.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "from_ms": {
+              "description": "The window the read covered.",
+              "format": "int64",
+              "type": "integer"
+            },
+            "merged": {
+              "description": "Every merged PR in the window: `prs`, the ones left out, and `cut`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "no_person_review": {
+              "description": "Merged PRs no person reviewed: left out, never \"no wait\".",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "p25_ms": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "p50_ms": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "p75_ms": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "prs": {
+              "description": "The waits measured.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "reviewed_as_draft": {
+              "description": "Merged PRs a person first reviewed while they were drafts.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "rule": {
+              "description": "`review_wait`.",
+              "type": "string"
+            },
+            "source": {
+              "description": "`merged_prs_here`.",
+              "type": "string"
+            },
+            "to_ms": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "p25_ms",
+            "p50_ms",
+            "p75_ms",
+            "prs",
+            "merged",
+            "no_person_review",
+            "reviewed_as_draft",
+            "cut",
+            "from_ms",
+            "to_ms",
+            "source",
+            "rule"
+          ],
+          "type": "object"
+        },
         "Size": {
           "description": "A PR's size as GitHub counts it, against the merge base (NEX-160).",
           "properties": {
@@ -3602,6 +3692,24 @@
             },
             "release": {
               "description": "The first release that holds it, with `released`; else `null`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "review_wait_usual": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/OrUnknown18"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "While the PR waits for review (#891: `review`, neither approved\nnor sent back with changes requested): how long the repo's merged\nPRs into its base waited for a first review by a person who is not\nthe author. `unknown`, with `review_wait_usual_unknown` saying why,\nwhere ngt has no number. Left out at the other stages."
+            },
+            "review_wait_usual_unknown": {
+              "description": "Why `review_wait_usual` is `unknown`: `not_read` (ngt has not read\nthe repo's merged PRs into this base yet, or not for this answer),\n`not_whole` (the last read failed or did not get every page: no\nnumber from part of it) or `too_few` (under 40 waits). `null` when\nknown; left out with `review_wait_usual`.",
               "type": [
                 "string",
                 "null"
@@ -13459,7 +13567,7 @@
           "description": "What the host says was checked on a PR's head (#672). Each part is\n`\"unknown\"` when ngt did not read it, and its `_unknown` field says\nwhy: `not_read`, `old_read` (read for another head), `before_update`\n(the reviews were read before the PR's last update), `cut` (GitHub\nlisted only part), `rules_not_read`, `files_not_read`,\n`owners_not_read`, `owners_other_branch`, `owners_unreadable`,\n`owners_skipped`, `base_not_read`, `not_open`; else `null`.",
           "properties": {
             "base": {
-              "$ref": "#/$defs/OrUnknown22"
+              "$ref": "#/$defs/OrUnknown23"
             },
             "base_unknown": {
               "type": [
@@ -13468,7 +13576,7 @@
               ]
             },
             "owners": {
-              "$ref": "#/$defs/OrUnknown21"
+              "$ref": "#/$defs/OrUnknown22"
             },
             "owners_unknown": {
               "type": [
@@ -13477,7 +13585,7 @@
               ]
             },
             "required_checks": {
-              "$ref": "#/$defs/OrUnknown19"
+              "$ref": "#/$defs/OrUnknown20"
             },
             "required_checks_unknown": {
               "type": [
@@ -13486,7 +13594,7 @@
               ]
             },
             "reviews": {
-              "$ref": "#/$defs/OrUnknown18"
+              "$ref": "#/$defs/OrUnknown19"
             },
             "reviews_unknown": {
               "type": [
@@ -13495,7 +13603,7 @@
               ]
             },
             "tests": {
-              "$ref": "#/$defs/OrUnknown20"
+              "$ref": "#/$defs/OrUnknown21"
             },
             "tests_unknown": {
               "type": [
@@ -14414,7 +14522,7 @@
         "OrUnknown16": {
           "anyOf": [
             {
-              "$ref": "#/$defs/ReleaseRhythm"
+              "$ref": "#/$defs/ReviewWaitUsual"
             },
             {
               "$ref": "#/$defs/UnknownWord"
@@ -14425,7 +14533,7 @@
         "OrUnknown17": {
           "anyOf": [
             {
-              "$ref": "#/$defs/Drift"
+              "$ref": "#/$defs/ReleaseRhythm"
             },
             {
               "$ref": "#/$defs/UnknownWord"
@@ -14436,7 +14544,7 @@
         "OrUnknown18": {
           "anyOf": [
             {
-              "$ref": "#/$defs/CheckedReviews"
+              "$ref": "#/$defs/Drift"
             },
             {
               "$ref": "#/$defs/UnknownWord"
@@ -14447,7 +14555,7 @@
         "OrUnknown19": {
           "anyOf": [
             {
-              "$ref": "#/$defs/CheckedChecks"
+              "$ref": "#/$defs/CheckedReviews"
             },
             {
               "$ref": "#/$defs/UnknownWord"
@@ -14469,7 +14577,7 @@
         "OrUnknown20": {
           "anyOf": [
             {
-              "$ref": "#/$defs/CheckedTests"
+              "$ref": "#/$defs/CheckedChecks"
             },
             {
               "$ref": "#/$defs/UnknownWord"
@@ -14480,7 +14588,7 @@
         "OrUnknown21": {
           "anyOf": [
             {
-              "$ref": "#/$defs/CheckedOwners"
+              "$ref": "#/$defs/CheckedTests"
             },
             {
               "$ref": "#/$defs/UnknownWord"
@@ -14489,6 +14597,17 @@
           "description": "A value, or `\"unknown\"`."
         },
         "OrUnknown22": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckedOwners"
+            },
+            {
+              "$ref": "#/$defs/UnknownWord"
+            }
+          ],
+          "description": "A value, or `\"unknown\"`."
+        },
+        "OrUnknown23": {
           "anyOf": [
             {
               "$ref": "#/$defs/CheckedBase"
@@ -14776,7 +14895,7 @@
               "type": "boolean"
             },
             "drift": {
-              "$ref": "#/$defs/OrUnknown17",
+              "$ref": "#/$defs/OrUnknown18",
               "description": "What landed on the PR's base branch since its merge base\n(NEX-387): `\"unknown\"` until read for its head and base (`--sync`)."
             },
             "drift_error": {
@@ -14822,7 +14941,7 @@
             "release_rhythm": {
               "anyOf": [
                 {
-                  "$ref": "#/$defs/OrUnknown16"
+                  "$ref": "#/$defs/OrUnknown17"
                 },
                 {
                   "type": "null"
@@ -15302,6 +15421,85 @@
           ],
           "type": "object"
         },
+        "ReviewWaitUsual": {
+          "description": "How long a repo's merged PRs waited for a first review (#891,\n`review_wait`): the newest 100 PRs merged into the base in the 30 days\nbefore the read (fewer days when more merged). The wait runs from\nready for review (the creation of a PR opened ready, else its first\n\"ready for review\") to the first review by a person who is not the\nauthor; a bot never counts. Only merged PRs: it promises nothing about\nthis PR. Percentiles by nearest rank (`rule` `review_wait`), from 40\nwaits; no 90th percentile.",
+          "properties": {
+            "cut": {
+              "description": "Merged PRs whose events or reviews GitHub holds more of than the\nread lists: not known, left out.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "from_ms": {
+              "description": "The window the read covered.",
+              "format": "int64",
+              "type": "integer"
+            },
+            "merged": {
+              "description": "Every merged PR in the window: `prs`, the ones left out, and `cut`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "no_person_review": {
+              "description": "Merged PRs no person reviewed: left out, never \"no wait\".",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "p25_ms": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "p50_ms": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "p75_ms": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "prs": {
+              "description": "The waits measured.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "reviewed_as_draft": {
+              "description": "Merged PRs a person first reviewed while they were drafts.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "rule": {
+              "description": "`review_wait`.",
+              "type": "string"
+            },
+            "source": {
+              "description": "`merged_prs_here`.",
+              "type": "string"
+            },
+            "to_ms": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "p25_ms",
+            "p50_ms",
+            "p75_ms",
+            "prs",
+            "merged",
+            "no_person_review",
+            "reviewed_as_draft",
+            "cut",
+            "from_ms",
+            "to_ms",
+            "source",
+            "rule"
+          ],
+          "type": "object"
+        },
         "Size": {
           "description": "A PR's size as GitHub counts it, against the merge base (NEX-160).",
           "properties": {
@@ -15417,6 +15615,24 @@
             },
             "release": {
               "description": "The first release that holds it, with `released`; else `null`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "review_wait_usual": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/OrUnknown16"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "While the PR waits for review (#891: `review`, neither approved\nnor sent back with changes requested): how long the repo's merged\nPRs into its base waited for a first review by a person who is not\nthe author. `unknown`, with `review_wait_usual_unknown` saying why,\nwhere ngt has no number. Left out at the other stages."
+            },
+            "review_wait_usual_unknown": {
+              "description": "Why `review_wait_usual` is `unknown`: `not_read` (ngt has not read\nthe repo's merged PRs into this base yet, or not for this answer),\n`not_whole` (the last read failed or did not get every page: no\nnumber from part of it) or `too_few` (under 40 waits). `null` when\nknown; left out with `review_wait_usual`.",
               "type": [
                 "string",
                 "null"
@@ -16724,6 +16940,96 @@
           ],
           "description": "A value, or `\"unknown\"`."
         },
+        "OrUnknown4": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReviewWaitUsual"
+            },
+            {
+              "$ref": "#/$defs/UnknownWord"
+            }
+          ],
+          "description": "A value, or `\"unknown\"`."
+        },
+        "ReviewWaitUsual": {
+          "description": "How long a repo's merged PRs waited for a first review (#891,\n`review_wait`): the newest 100 PRs merged into the base in the 30 days\nbefore the read (fewer days when more merged). The wait runs from\nready for review (the creation of a PR opened ready, else its first\n\"ready for review\") to the first review by a person who is not the\nauthor; a bot never counts. Only merged PRs: it promises nothing about\nthis PR. Percentiles by nearest rank (`rule` `review_wait`), from 40\nwaits; no 90th percentile.",
+          "properties": {
+            "cut": {
+              "description": "Merged PRs whose events or reviews GitHub holds more of than the\nread lists: not known, left out.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "from_ms": {
+              "description": "The window the read covered.",
+              "format": "int64",
+              "type": "integer"
+            },
+            "merged": {
+              "description": "Every merged PR in the window: `prs`, the ones left out, and `cut`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "no_person_review": {
+              "description": "Merged PRs no person reviewed: left out, never \"no wait\".",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "p25_ms": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "p50_ms": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "p75_ms": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "prs": {
+              "description": "The waits measured.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "reviewed_as_draft": {
+              "description": "Merged PRs a person first reviewed while they were drafts.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "rule": {
+              "description": "`review_wait`.",
+              "type": "string"
+            },
+            "source": {
+              "description": "`merged_prs_here`.",
+              "type": "string"
+            },
+            "to_ms": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "p25_ms",
+            "p50_ms",
+            "p75_ms",
+            "prs",
+            "merged",
+            "no_person_review",
+            "reviewed_as_draft",
+            "cut",
+            "from_ms",
+            "to_ms",
+            "source",
+            "rule"
+          ],
+          "type": "object"
+        },
         "ShippedCount": {
           "description": "One count, in this order: `opened`, `merged`, `released`,\n`reverted`, `revert_not_known`, `not_seen_in_release`,\n`merged_elsewhere`, `release_not_known`, `closed`, `open`,\n`waiting_on_you`, `waiting_not_known`, `open_before`,\n`waiting_on_you_before`, `waiting_not_known_before`. `merged` is the\nsum of `released`, `not_seen_in_release`, `merged_elsewhere` and\n`release_not_known`. A draft never waits on me.",
           "properties": {
@@ -17110,6 +17416,24 @@
             },
             "release": {
               "description": "The first release that holds it, with `released`; else `null`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "review_wait_usual": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/OrUnknown4"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "While the PR waits for review (#891: `review`, neither approved\nnor sent back with changes requested): how long the repo's merged\nPRs into its base waited for a first review by a person who is not\nthe author. `unknown`, with `review_wait_usual_unknown` saying why,\nwhere ngt has no number. Left out at the other stages."
+            },
+            "review_wait_usual_unknown": {
+              "description": "Why `review_wait_usual` is `unknown`: `not_read` (ngt has not read\nthe repo's merged PRs into this base yet, or not for this answer),\n`not_whole` (the last read failed or did not get every page: no\nnumber from part of it) or `too_few` (under 40 waits). `null` when\nknown; left out with `review_wait_usual`.",
               "type": [
                 "string",
                 "null"

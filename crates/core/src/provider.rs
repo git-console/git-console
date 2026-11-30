@@ -682,6 +682,21 @@ pub trait Provider {
         async { Err(crate::Error::NotImplemented("shipped")) }
     }
 
+    /// One search page of PRs merged into `branch` from `from_ms` to
+    /// `to_ms`, each with its creation, its first ready and draft events
+    /// and its first reviews (#891, `review_wait`). `after`: the cursor of
+    /// the page before.
+    fn merged_review_waits(
+        &self,
+        _full_name: &str,
+        _branch: &str,
+        _from_ms: i64,
+        _to_ms: i64,
+        _after: Option<String>,
+    ) -> impl Future<Output = Result<crate::review_wait::Page>> + Send {
+        async { Err(crate::Error::NotImplemented("review wait")) }
+    }
+
     /// The blame of file `path` at commit `oid` (NEX-234 part 2): every
     /// line, as the host has no line range. `started_ms`: the read's
     /// start, kept with it. A commit the host does not have is
@@ -1292,6 +1307,18 @@ impl<P: Provider> Provider for Guarded<P> {
         after: Option<String>,
     ) -> impl Future<Output = Result<crate::shipped::CensusPage>> + Send {
         self.inner.census_page(kind, from_ms, to_ms, after)
+    }
+
+    fn merged_review_waits(
+        &self,
+        full_name: &str,
+        branch: &str,
+        from_ms: i64,
+        to_ms: i64,
+        after: Option<String>,
+    ) -> impl Future<Output = Result<crate::review_wait::Page>> + Send {
+        self.inner
+            .merged_review_waits(full_name, branch, from_ms, to_ms, after)
     }
 
     fn blame(

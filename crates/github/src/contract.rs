@@ -1096,6 +1096,17 @@ fn cases() -> Vec<Case> {
                 }),
             ),
         },
+        // #891: merged PRs with their ready events and first reviews.
+        Case {
+            fixtures: &["review_waits_cli.json"],
+            replay: Replay::Graphql(
+                crate::review_waits::QUERY.into(),
+                json!({
+                    "q": "repo:cli/cli is:pr is:merged base:trunk merged:2026-11-10T00:00:00Z..2026-11-24T00:00:00Z",
+                    "after": null,
+                }),
+            ),
+        },
         // NEX-156: the viewer's Viewed marks of a PR's files.
         Case {
             fixtures: &["viewed_cli_14578.json"],

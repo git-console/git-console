@@ -313,6 +313,10 @@ pub struct PrView {
     /// whose standing is `main_ci`, from this same read. `None`: another
     /// stage, or not filled.
     pub main_ci_time: Option<crate::main_ci_time::Expected>,
+    /// How long the repo's merged PRs waited for a first review (#891),
+    /// for a PR that waits for review (`review_wait::waits`), from this
+    /// same read. `None`: another stage, or not filled.
+    pub review_wait: Option<crate::review_wait::Wait>,
 }
 
 /// A preview's stored facts. Full PR reads also load files, comparisons,
@@ -643,6 +647,136 @@ fn push_runs(
         })
         .map_err(|e| Error::cache("read the push runs of main CI", e))?;
     Ok(Some((runs, list)))
+}
+
+/// The merged PRs of a repo that the review wait reads (#891,
+/// `review_wait`): of one repo, merged in the read's window. It walks
+/// `review_wait_prs_time` (`the_review_wait_read_walks_one_repos_prs`).
+pub(super) const REVIEW_WAIT_SQL: &str =
+    "SELECT number, created_at_ms, merged_at_ms, author_login, switches_json, switches_total,
+            reviews_json, reviews_total
+     FROM review_wait_prs INDEXED BY review_wait_prs_time
+     WHERE repo_db_id = ?1 AND merged_at_ms >= ?2 AND merged_at_ms <= ?3";
+
+/// When the repo's last review wait read started (#891). `None`: never.
+pub(super) fn review_wait_read_ms(conn: &Connection, repo_db_id: u64) -> Result<Option<i64>> {
+    let repo = to_i64(repo_db_id, "repo ID")?;
+    conn.prepare_cached("SELECT read_ms FROM review_wait_reads WHERE repo_db_id = ?1")
+        .and_then(|mut s| s.query_row([repo], |r| r.get(0)).optional())
+        .map_err(|e| Error::cache("read the review wait read", e))
+}
+
+/// How long the merged PRs of repo `repo_db_id` into `branch` waited for
+/// a first review (#891): one read of its last read and its PRs in the
+/// window.
+pub(super) fn review_wait(
+    conn: &Connection,
+    repo_db_id: u64,
+    branch: &str,
+) -> Result<crate::review_wait::Wait> {
+    use crate::review_wait::{MergedPr, Read, Review, StoredPr, Switch, Wait};
+    let repo = to_i64(repo_db_id, "repo ID")?;
+    type Stored = (String, i64, i64, Option<i64>, Option<i64>);
+    let stored: Option<Stored> = conn
+        .prepare_cached(
+            "SELECT branch, read_ms, whole, from_ms, to_ms FROM review_wait_reads
+             WHERE repo_db_id = ?1",
+        )
+        .and_then(|mut s| {
+            s.query_row([repo], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            })
+            .optional()
+        })
+        .map_err(|e| Error::cache("read the review wait read", e))?;
+    let Some((stored_branch, read_ms, whole, from_ms, to_ms)) = stored else {
+        return Ok(Wait::NotRead);
+    };
+    let window = from_ms
+        .zip(to_ms)
+        .map(|(from_ms, to_ms)| crate::stats::Window { from_ms, to_ms });
+    let read = Read {
+        branch: stored_branch,
+        window,
+        whole: whole == 1,
+        read_ms,
+    };
+    let prs = match window.filter(|_| read.whole && read.branch == branch) {
+        None => Vec::new(),
+        Some(w) => {
+            let bad = |what: &'static str| move |_| corrupt(what, "JSON");
+            let rows = conn
+                .prepare_cached(REVIEW_WAIT_SQL)
+                .and_then(|mut s| {
+                    s.query_map(params![repo, w.from_ms, w.to_ms], |r| {
+                        Ok((
+                            r.get::<_, i64>(0)?,
+                            r.get::<_, i64>(1)?,
+                            r.get::<_, i64>(2)?,
+                            r.get::<_, Option<String>>(3)?,
+                            r.get::<_, String>(4)?,
+                            r.get::<_, i64>(5)?,
+                            r.get::<_, String>(6)?,
+                            r.get::<_, i64>(7)?,
+                        ))
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()
+                })
+                .map_err(|e| Error::cache("read the review waits", e))?;
+            let mut prs = Vec::with_capacity(rows.len());
+            for (number, created, merged, author, switches, s_total, reviews, r_total) in rows {
+                let switches: Vec<serde_json::Value> =
+                    serde_json::from_str(&switches).map_err(bad("review wait events"))?;
+                let switches = switches
+                    .iter()
+                    .map(|v| {
+                        let ready = match v["kind"].as_str() {
+                            Some("ready") => true,
+                            Some("draft") => false,
+                            _ => return Err(corrupt("review wait event", "kind")),
+                        };
+                        let at_ms = v["at_ms"]
+                            .as_i64()
+                            .ok_or_else(|| corrupt("review wait event", "time"))?;
+                        Ok(Switch { ready, at_ms })
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                let reviews: Vec<serde_json::Value> =
+                    serde_json::from_str(&reviews).map_err(bad("review wait reviews"))?;
+                let reviews = reviews
+                    .iter()
+                    .map(|v| {
+                        Ok(Review {
+                            login: v["login"].as_str().map(str::to_owned),
+                            kind: json_kind(&v["kind"])
+                                .ok_or_else(|| corrupt("review wait review", "kind"))?,
+                            state: v["state"]
+                                .as_str()
+                                .ok_or_else(|| corrupt("review wait review", "state"))?
+                                .to_owned(),
+                            at_ms: v["at_ms"].as_i64(),
+                        })
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                prs.push(StoredPr {
+                    repo_db_id,
+                    pr: MergedPr {
+                        // The schema holds them at 0 or above.
+                        number: number.unsigned_abs(),
+                        created_at_ms: created,
+                        merged_at_ms: merged,
+                        author,
+                        switches,
+                        switches_total: s_total.unsigned_abs(),
+                        reviews,
+                        reviews_total: r_total.unsigned_abs(),
+                    },
+                });
+            }
+            prs
+        }
+    };
+    Wait::of(&prs, Some(&read), branch).map_err(|e| Error::Internal(e.to_string()))
 }
 
 /// The finished check runs stored for `heads` of a repo (NEX-386), from
@@ -2761,6 +2895,18 @@ pub(super) fn get_pr(
                     now_ms,
                 )?);
             }
+            // How long merged PRs waited for review (#891): only while
+            // it waits for one.
+            let details = v.summary.details.as_ref();
+            let decision = details.and_then(|d| d.review().flatten());
+            if let Some(s) = &v.standing
+                && crate::review_wait::waits(s.stage, decision)
+            {
+                v.review_wait = Some(match details.and_then(|d| d.base_ref.as_deref()) {
+                    Some(base) => review_wait(&tx, id.repo_db_id, base)?,
+                    None => crate::review_wait::Wait::NotRead,
+                });
+            }
             Some(v)
         }
     };
@@ -3029,6 +3175,7 @@ fn get_pr_in(conn: &Connection, host: &Host, id: &PrId) -> Result<Option<PrView>
                 standing: None,
                 checked: None,
                 main_ci_time: None,
+                review_wait: None,
             }))
         }
     }

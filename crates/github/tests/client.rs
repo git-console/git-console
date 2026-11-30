@@ -14998,3 +14998,190 @@ mod line_to_pr {
         }
     }
 }
+
+mod review_waits {
+    //! #891: a repo's merged PRs with their ready events and first
+    //! reviews, from a real answer (cli/cli, 10 to 24 November 2026),
+    //! stored through core. A failed or partial read stores no PR and
+    //! keeps the read before.
+
+    use super::*;
+    use ngt_core::cache::{Cache, Owner, RepoRecord};
+    use ngt_core::review_wait::{self, One, Wait};
+
+    /// 2026-11-24T00:00:00Z: the fixture's window ends here.
+    const NOW: i64 = 1_795_478_400_000;
+    const DAY: i64 = 86_400_000;
+    const REPO: u64 = 212_613_049;
+
+    fn fixture(name: &str) -> Value {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join(name);
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    fn clock() -> i64 {
+        NOW
+    }
+
+    /// The fixture's times, in ms.
+    fn ms(at: &str) -> i64 {
+        match at {
+            "2026-11-16T14:10:58Z" => 1_794_838_258_000,
+            "2026-11-17T12:42:36Z" => 1_794_919_356_000,
+            "2026-11-18T17:25:05Z" => 1_795_022_705_000,
+            _ => panic!("{at}"),
+        }
+    }
+
+    async fn scratch(name: &str) -> (Cache, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!(
+            "ngt-github-review-waits-{name}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let owner = Owner {
+            account: ngt_proto::AccountId {
+                host: ngt_proto::Host::github_com(),
+                user_db_id: 1,
+            },
+            login: "user1".into(),
+            scopes: "repo".into(),
+        };
+        let cache = Cache::open(&dir, &owner).unwrap();
+        cache
+            .record_repo(
+                RepoRecord {
+                    db_id: REPO,
+                    node_id: "R_cli".into(),
+                    full_name: "cli/cli".into(),
+                    is_private: false,
+                },
+                NOW,
+            )
+            .await
+            .unwrap();
+        (cache, dir)
+    }
+
+    /// One page: each PR with its creation, its ready events and its
+    /// first reviews with GitHub's account types. A draft made ready waits
+    /// from its "ready for review"; a person's review before it was given
+    /// to the draft. A name the search cannot hold is never sent.
+    #[tokio::test]
+    async fn a_page_gives_ready_times_and_first_reviews() {
+        let (server, gh) = setup().await;
+        server
+            .mock_async(|when, then| {
+                when.method("POST").body_includes("firstReviews");
+                then.status(200).json_body(fixture("review_waits_cli.json"));
+            })
+            .await;
+        let page = gh
+            .merged_review_waits("cli/cli", "trunk", NOW - 14 * DAY, NOW, None)
+            .await
+            .unwrap();
+        assert_eq!(
+            (page.count, page.listed, page.prs.len(), page.next),
+            (29, 29, 29, None)
+        );
+        let pr = |n: u64| page.prs.iter().find(|p| p.number == n).unwrap();
+        let draft = pr(15065);
+        assert_eq!(draft.created_at_ms, ms("2026-11-16T14:10:58Z"));
+        assert_eq!(
+            draft.switches,
+            [review_wait::Switch {
+                ready: true,
+                at_ms: ms("2026-11-17T12:42:36Z")
+            }]
+        );
+        assert_eq!((draft.switches_total, draft.reviews_total), (1, 2));
+        // The bot's review came first; the person's counts.
+        assert_eq!(draft.reviews[0].kind, ngt_proto::AuthorKind::Bot);
+        assert_eq!(
+            review_wait::one(draft),
+            One::Waited(ms("2026-11-18T17:25:05Z") - ms("2026-11-17T12:42:36Z"))
+        );
+        // Changes asked 11 seconds before it was made ready.
+        assert_eq!(
+            review_wait::one(pr(15009)),
+            One::LeftOut(review_wait::REVIEWED_AS_DRAFT)
+        );
+        assert_eq!(pr(15145).author.as_deref(), Some("dependabot"));
+        for (repo, branch) in [
+            ("cli/cli is:open", "trunk"),
+            ("cli/cli", "trunk x"),
+            ("cli", "trunk"),
+        ] {
+            assert!(
+                gh.merged_review_waits(repo, branch, 0, NOW, None)
+                    .await
+                    .is_err()
+            );
+        }
+    }
+
+    /// A whole read stores every PR and its window; 29 PRs are too few.
+    /// Then a failed read and a page with a `null` node (a timeout) store
+    /// no PR and mark the window not whole: no number from part of it.
+    #[tokio::test]
+    async fn a_failed_or_partial_read_keeps_the_rows_and_says_not_whole() {
+        let (cache, dir) = scratch("whole").await;
+        let (server, gh) = setup().await;
+        let good = server
+            .mock_async(|when, then| {
+                when.method("POST").body_includes("firstReviews");
+                then.status(200).json_body(fixture("review_waits_cli.json"));
+            })
+            .await;
+        let out = review_wait::read(&gh, &cache, REPO, "cli/cli", "trunk", clock)
+            .await
+            .unwrap();
+        assert_eq!((out.pages, out.whole, out.error), (1, true, None));
+        let Wait::TooFew(m) = cache.review_wait(REPO, "trunk".into()).await.unwrap() else {
+            panic!("too few")
+        };
+        assert_eq!(m.excluded.get(review_wait::REVIEWED_AS_DRAFT), Some(&1));
+        assert_eq!(m.n + m.unknown + m.excluded.values().sum::<u64>(), 29);
+        assert_eq!(cache.review_wait_read_ms(REPO).await.unwrap(), Some(NOW));
+        good.delete_async().await;
+
+        // A host error: the window is not whole, the read is stored.
+        let fail = server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.status(502);
+            })
+            .await;
+        let out = review_wait::read(&gh, &cache, REPO, "cli/cli", "trunk", clock)
+            .await
+            .unwrap();
+        assert_eq!((out.whole, out.error), (false, Some(ErrorCode::Host)));
+        assert_eq!(
+            cache.review_wait(REPO, "trunk".into()).await.unwrap(),
+            Wait::NotWhole
+        );
+        fail.delete_async().await;
+
+        // A partial page: one node GitHub left null.
+        let mut partial = fixture("review_waits_cli.json");
+        partial["data"]["search"]["nodes"][3] = Value::Null;
+        server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.status(200).json_body(partial.clone());
+            })
+            .await;
+        let out = review_wait::read(&gh, &cache, REPO, "cli/cli", "trunk", clock)
+            .await
+            .unwrap();
+        assert_eq!((out.whole, out.error), (false, None));
+        assert_eq!(
+            cache.review_wait(REPO, "trunk".into()).await.unwrap(),
+            Wait::NotWhole
+        );
+        drop(cache);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

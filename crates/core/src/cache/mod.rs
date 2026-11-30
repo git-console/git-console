@@ -36,8 +36,8 @@ pub use triage::{Looked, QueueAsk, repo_key as triage_key};
 pub use write::{
     CHECK_HISTORY_DAYS, CheckKind, CheckRecord, CommentRecord, CommitMessage, Conversation,
     ConversationComment, FetchResult, Label, Opinionated, PendingReviewRecord, PrCommits,
-    PrDetailRecord, PrDetails, PrRecord, RepoRecord, ReviewRecord, ReviewWord, ReviewWords,
-    SETTLES_MS, SectionFetch, Size, ThreadRecord, WaitingDue,
+    PrDetailRecord, PrDetails, PrRecord, RepoRecord, ReviewRecord, ReviewWaitRead, ReviewWord,
+    ReviewWords, SETTLES_MS, SectionFetch, Size, ThreadRecord, WaitingDue,
 };
 
 use std::path::{Path, PathBuf};
@@ -1640,6 +1640,47 @@ impl Cache {
         slice: crate::xray::path::Slice,
     ) -> Result<bool> {
         self.call(move |conn| write::record_merged_slice(conn, repo_db_id, &slice))
+            .await
+    }
+
+    /// A whole read of a repo's merged PRs for the review wait (#891).
+    /// See [`write::record_review_waits`].
+    pub async fn record_review_waits(&self, repo_db_id: u64, read: ReviewWaitRead) -> Result<bool> {
+        self.call(move |conn| write::record_review_waits(conn, repo_db_id, &read))
+            .await
+    }
+
+    /// A review wait read that failed or was partial (#891). See
+    /// [`write::record_review_waits_failed`].
+    pub async fn record_review_waits_failed(
+        &self,
+        repo_db_id: u64,
+        branch: String,
+        code: &'static str,
+        read_ms: i64,
+    ) -> Result<bool> {
+        self.call(move |conn| {
+            write::record_review_waits_failed(conn, repo_db_id, &branch, code, read_ms)
+        })
+        .await
+    }
+
+    /// How long the repo's merged PRs into `branch` waited for a first
+    /// review (#891), as stored: the read `get_pr` makes for a PR that
+    /// waits for review.
+    pub async fn review_wait(
+        &self,
+        repo_db_id: u64,
+        branch: String,
+    ) -> Result<crate::review_wait::Wait> {
+        self.read(move |conn| read::review_wait(conn, repo_db_id, &branch))
+            .await
+    }
+
+    /// When the repo's last review wait read started (#891). `None`:
+    /// never.
+    pub async fn review_wait_read_ms(&self, repo_db_id: u64) -> Result<Option<i64>> {
+        self.read(move |conn| read::review_wait_read_ms(conn, repo_db_id))
             .await
     }
 

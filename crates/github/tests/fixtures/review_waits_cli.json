@@ -1,0 +1,1184 @@
+{
+ "data": {
+  "search": {
+   "issueCount": 29,
+   "pageInfo": {
+    "hasNextPage": false,
+    "endCursor": "Y3Vyc29yOjI5"
+   },
+   "nodes": [
+    {
+     "__typename": "PullRequest",
+     "number": 15145,
+     "createdAt": "2026-11-23T14:03:33Z",
+     "mergedAt": "2026-11-23T18:24:25Z",
+     "baseRefName": "trunk",
+     "author": {
+      "__typename": "Bot",
+      "login": "dependabot"
+     },
+     "switches": {
+      "filteredCount": 0,
+      "nodes": []
+     },
+     "firstReviews": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "author": {
+         "__typename": "Bot",
+         "login": "copilot-pull-request-reviewer"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-11-23T14:05:15Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "sergiou87"
+        },
+        "state": "APPROVED",
+        "submittedAt": "2026-11-23T18:24:17Z"
+       }
+      ]
+     }
+    },
+    {
+     "__typename": "PullRequest",
+     "number": 15144,
+     "createdAt": "2026-11-23T14:03:30Z",
+     "mergedAt": "2026-11-23T15:08:34Z",
+     "baseRefName": "trunk",
+     "author": {
+      "__typename": "Bot",
+      "login": "dependabot"
+     },
+     "switches": {
+      "filteredCount": 0,
+      "nodes": []
+     },
+     "firstReviews": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "author": {
+         "__typename": "Bot",
+         "login": "copilot-pull-request-reviewer"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-11-23T14:05:21Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "tidy-dev"
+        },
+        "state": "APPROVED",
+        "submittedAt": "2026-11-23T15:08:26Z"
+       }
+      ]
+     }
+    },
+    {
+     "__typename": "PullRequest",
+     "number": 15143,
+     "createdAt": "2026-11-23T14:03:24Z",
+     "mergedAt": "2026-11-23T15:07:41Z",
+     "baseRefName": "trunk",
+     "author": {
+      "__typename": "Bot",
+      "login": "dependabot"
+     },
+     "switches": {
+      "filteredCount": 0,
+      "nodes": []
+     },
+     "firstReviews": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "author": {
+         "__typename": "Bot",
+         "login": "copilot-pull-request-reviewer"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-11-23T14:07:23Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "tidy-dev"
+        },
+        "state": "APPROVED",
+        "submittedAt": "2026-11-23T15:07:34Z"
+       }
+      ]
+     }
+    },
+    {
+     "__typename": "PullRequest",
+     "number": 15142,
+     "createdAt": "2026-11-23T14:03:20Z",
+     "mergedAt": "2026-11-23T15:07:13Z",
+     "baseRefName": "trunk",
+     "author": {
+      "__typename": "Bot",
+      "login": "dependabot"
+     },
+     "switches": {
+      "filteredCount": 0,
+      "nodes": []
+     },
+     "firstReviews": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "author": {
+         "__typename": "Bot",
+         "login": "copilot-pull-request-reviewer"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-11-23T14:04:44Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "tidy-dev"
+        },
+        "state": "APPROVED",
+        "submittedAt": "2026-11-23T15:07:07Z"
+       }
+      ]
+     }
+    },
+    {
+     "__typename": "PullRequest",
+     "number": 15141,
+     "createdAt": "2026-11-23T14:03:19Z",
+     "mergedAt": "2026-11-23T16:21:58Z",
+     "baseRefName": "trunk",
+     "author": {
+      "__typename": "Bot",
+      "login": "dependabot"
+     },
+     "switches": {
+      "filteredCount": 0,
+      "nodes": []
+     },
+     "firstReviews": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "author": {
+         "__typename": "Bot",
+         "login": "copilot-pull-request-reviewer"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-11-23T14:05:14Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "tidy-dev"
+        },
+        "state": "APPROVED",
+        "submittedAt": "2026-11-23T15:08:56Z"
+       }
+      ]
+     }
+    },
+    {
+     "__typename": "PullRequest",
+     "number": 15140,
+     "createdAt": "2026-11-23T14:03:13Z",
+     "mergedAt": "2026-11-23T14:56:15Z",
+     "baseRefName": "trunk",
+     "author": {
+      "__typename": "Bot",
+      "login": "dependabot"
+     },
+     "switches": {
+      "filteredCount": 0,
+      "nodes": []
+     },
+     "firstReviews": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "author": {
+         "__typename": "Bot",
+         "login": "copilot-pull-request-reviewer"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-11-23T14:04:52Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "tidy-dev"
+        },
+        "state": "APPROVED",
+        "submittedAt": "2026-11-23T14:56:04Z"
+       }
+      ]
+     }
+    },
+    {
+     "__typename": "PullRequest",
+     "number": 15117,
+     "createdAt": "2026-11-20T14:03:23Z",
+     "mergedAt": "2026-11-23T12:45:23Z",
+     "baseRefName": "trunk",
+     "author": {
+      "__typename": "Bot",
+      "login": "dependabot"
+     },
+     "switches": {
+      "filteredCount": 0,
+      "nodes": []
+     },
+     "firstReviews": {
+      "totalCount": 3,
+      "nodes": [
+       {
+        "author": {
+         "__typename": "Bot",
+         "login": "copilot-pull-request-reviewer"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-11-20T14:06:33Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "sergiou87"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-11-23T12:38:07Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "sergiou87"
+        },
+        "state": "APPROVED",
+        "submittedAt": "2026-11-23T12:45:13Z"
+       }
+      ]
+     }
+    },
+    {
+     "__typename": "PullRequest",
+     "number": 15109,
+     "createdAt": "2026-11-19T18:04:57Z",
+     "mergedAt": "2026-11-19T18:46:29Z",
+     "baseRefName": "trunk",
+     "author": {
+      "__typename": "User",
+      "login": "BagToad"
+     },
+     "switches": {
+      "filteredCount": 0,
+      "nodes": []
+     },
+     "firstReviews": {
+      "totalCount": 4,
+      "nodes": [
+       {
+        "author": {
+         "__typename": "Bot",
+         "login": "copilot-pull-request-reviewer"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-11-19T18:11:04Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "babakks"
+        },
+        "state": "APPROVED",
+        "submittedAt": "2026-11-19T18:28:25Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "BagToad"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-11-19T18:43:56Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "BagToad"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-11-19T18:43:56Z"
+       }
+      ]
+     }
+    },
+    {
+     "__typename": "PullRequest",
+     "number": 15095,
+     "createdAt": "2026-11-18T14:03:17Z",
+     "mergedAt": "2026-11-20T13:14:16Z",
+     "baseRefName": "trunk",
+     "author": {
+      "__typename": "Bot",
+      "login": "dependabot"
+     },
+     "switches": {
+      "filteredCount": 0,
+      "nodes": []
+     },
+     "firstReviews": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "author": {
+         "__typename": "Bot",
+         "login": "copilot-pull-request-reviewer"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-11-18T14:05:03Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "babakks"
+        },
+        "state": "APPROVED",
+        "submittedAt": "2026-11-20T13:14:08Z"
+       }
+      ]
+     }
+    },
+    {
+     "__typename": "PullRequest",
+     "number": 15094,
+     "createdAt": "2026-11-18T12:10:58Z",
+     "mergedAt": "2026-11-18T16:49:36Z",
+     "baseRefName": "trunk",
+     "author": {
+      "__typename": "User",
+      "login": "babakks"
+     },
+     "switches": {
+      "filteredCount": 0,
+      "nodes": []
+     },
+     "firstReviews": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "author": {
+         "__typename": "Bot",
+         "login": "copilot-pull-request-reviewer"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-11-18T12:12:35Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "BagToad"
+        },
+        "state": "APPROVED",
+        "submittedAt": "2026-11-18T16:18:41Z"
+       }
+      ]
+     }
+    },
+    {
+     "__typename": "PullRequest",
+     "number": 15085,
+     "createdAt": "2026-11-17T19:19:51Z",
+     "mergedAt": "2026-11-17T23:35:14Z",
+     "baseRefName": "trunk",
+     "author": {
+      "__typename": "Bot",
+      "login": "dependabot"
+     },
+     "switches": {
+      "filteredCount": 0,
+      "nodes": []
+     },
+     "firstReviews": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "author": {
+         "__typename": "Bot",
+         "login": "copilot-pull-request-reviewer"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-11-17T19:21:13Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "BagToad"
+        },
+        "state": "APPROVED",
+        "submittedAt": "2026-11-17T23:34:59Z"
+       }
+      ]
+     }
+    },
+    {
+     "__typename": "PullRequest",
+     "number": 15086,
+     "createdAt": "2026-11-17T19:19:51Z",
+     "mergedAt": "2026-11-17T23:35:09Z",
+     "baseRefName": "trunk",
+     "author": {
+      "__typename": "Bot",
+      "login": "dependabot"
+     },
+     "switches": {
+      "filteredCount": 0,
+      "nodes": []
+     },
+     "firstReviews": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "author": {
+         "__typename": "Bot",
+         "login": "copilot-pull-request-reviewer"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-11-17T19:21:37Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "BagToad"
+        },
+        "state": "APPROVED",
+        "submittedAt": "2026-11-17T23:34:59Z"
+       }
+      ]
+     }
+    },
+    {
+     "__typename": "PullRequest",
+     "number": 15084,
+     "createdAt": "2026-11-17T19:19:50Z",
+     "mergedAt": "2026-11-17T23:35:19Z",
+     "baseRefName": "trunk",
+     "author": {
+      "__typename": "Bot",
+      "login": "dependabot"
+     },
+     "switches": {
+      "filteredCount": 0,
+      "nodes": []
+     },
+     "firstReviews": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "author": {
+         "__typename": "Bot",
+         "login": "copilot-pull-request-reviewer"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-11-17T19:21:27Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "BagToad"
+        },
+        "state": "APPROVED",
+        "submittedAt": "2026-11-17T23:34:59Z"
+       }
+      ]
+     }
+    },
+    {
+     "__typename": "PullRequest",
+     "number": 15071,
+     "createdAt": "2026-11-17T17:11:13Z",
+     "mergedAt": "2026-11-17T19:18:14Z",
+     "baseRefName": "trunk",
+     "author": {
+      "__typename": "User",
+      "login": "babakks"
+     },
+     "switches": {
+      "filteredCount": 0,
+      "nodes": []
+     },
+     "firstReviews": {
+      "totalCount": 6,
+      "nodes": [
+       {
+        "author": {
+         "__typename": "Bot",
+         "login": "copilot-pull-request-reviewer"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-11-17T17:18:11Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "babakks"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-11-17T17:44:56Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "BagToad"
+        },
+        "state": "APPROVED",
+        "submittedAt": "2026-11-17T18:59:36Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "Benz1993com"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-11-18T11:06:21Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "Benz1993com"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-11-18T11:07:11Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "thatswuwu2u-ai"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-11-23T20:13:11Z"
+       }
+      ]
+     }
+    },
+    {
+     "__typename": "PullRequest",
+     "number": 15068,
+     "createdAt": "2026-11-17T12:42:21Z",
+     "mergedAt": "2026-11-18T17:08:27Z",
+     "baseRefName": "trunk",
+     "author": {
+      "__typename": "User",
+      "login": "babakks"
+     },
+     "switches": {
+      "filteredCount": 0,
+      "nodes": []
+     },
+     "firstReviews": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "author": {
+         "__typename": "Bot",
+         "login": "copilot-pull-request-reviewer"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-11-17T12:44:11Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "BagToad"
+        },
+        "state": "APPROVED",
+        "submittedAt": "2026-11-18T17:08:17Z"
+       }
+      ]
+     }
+    },
+    {
+     "__typename": "PullRequest",
+     "number": 15065,
+     "createdAt": "2026-11-16T14:10:58Z",
+     "mergedAt": "2026-11-18T17:25:29Z",
+     "baseRefName": "trunk",
+     "author": {
+      "__typename": "User",
+      "login": "babakks"
+     },
+     "switches": {
+      "filteredCount": 1,
+      "nodes": [
+       {
+        "__typename": "ReadyForReviewEvent",
+        "createdAt": "2026-11-17T12:42:36Z"
+       }
+      ]
+     },
+     "firstReviews": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "author": {
+         "__typename": "Bot",
+         "login": "copilot-pull-request-reviewer"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-11-16T14:11:09Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "BagToad"
+        },
+        "state": "APPROVED",
+        "submittedAt": "2026-11-18T17:25:05Z"
+       }
+      ]
+     }
+    },
+    {
+     "__typename": "PullRequest",
+     "number": 15064,
+     "createdAt": "2026-11-16T14:04:05Z",
+     "mergedAt": "2026-11-16T14:15:28Z",
+     "baseRefName": "trunk",
+     "author": {
+      "__typename": "Bot",
+      "login": "dependabot"
+     },
+     "switches": {
+      "filteredCount": 0,
+      "nodes": []
+     },
+     "firstReviews": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "author": {
+         "__typename": "Bot",
+         "login": "copilot-pull-request-reviewer"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-11-16T14:05:45Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "babakks"
+        },
+        "state": "APPROVED",
+        "submittedAt": "2026-11-16T14:15:16Z"
+       }
+      ]
+     }
+    },
+    {
+     "__typename": "PullRequest",
+     "number": 15052,
+     "createdAt": "2026-11-13T16:00:21Z",
+     "mergedAt": "2026-11-16T16:39:17Z",
+     "baseRefName": "trunk",
+     "author": {
+      "__typename": "User",
+      "login": "BagToad"
+     },
+     "switches": {
+      "filteredCount": 1,
+      "nodes": [
+       {
+        "__typename": "ReadyForReviewEvent",
+        "createdAt": "2026-11-16T15:20:17Z"
+       }
+      ]
+     },
+     "firstReviews": {
+      "totalCount": 3,
+      "nodes": [
+       {
+        "author": {
+         "__typename": "Bot",
+         "login": "copilot-pull-request-reviewer"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-11-13T16:04:48Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "BagToad"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-11-16T16:22:40Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "babakks"
+        },
+        "state": "APPROVED",
+        "submittedAt": "2026-11-16T16:33:14Z"
+       }
+      ]
+     }
+    },
+    {
+     "__typename": "PullRequest",
+     "number": 15049,
+     "createdAt": "2026-11-13T14:03:16Z",
+     "mergedAt": "2026-11-16T12:19:09Z",
+     "baseRefName": "trunk",
+     "author": {
+      "__typename": "Bot",
+      "login": "dependabot"
+     },
+     "switches": {
+      "filteredCount": 0,
+      "nodes": []
+     },
+     "firstReviews": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "author": {
+         "__typename": "Bot",
+         "login": "copilot-pull-request-reviewer"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-11-13T14:04:49Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "babakks"
+        },
+        "state": "APPROVED",
+        "submittedAt": "2026-11-16T12:18:56Z"
+       }
+      ]
+     }
+    },
+    {
+     "__typename": "PullRequest",
+     "number": 15048,
+     "createdAt": "2026-11-13T14:02:51Z",
+     "mergedAt": "2026-11-16T12:40:41Z",
+     "baseRefName": "trunk",
+     "author": {
+      "__typename": "Bot",
+      "login": "dependabot"
+     },
+     "switches": {
+      "filteredCount": 0,
+      "nodes": []
+     },
+     "firstReviews": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "author": {
+         "__typename": "Bot",
+         "login": "copilot-pull-request-reviewer"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-11-13T14:04:34Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "babakks"
+        },
+        "state": "APPROVED",
+        "submittedAt": "2026-11-16T12:19:02Z"
+       }
+      ]
+     }
+    },
+    {
+     "__typename": "PullRequest",
+     "number": 15041,
+     "createdAt": "2026-11-12T17:25:58Z",
+     "mergedAt": "2026-11-12T18:12:46Z",
+     "baseRefName": "trunk",
+     "author": {
+      "__typename": "User",
+      "login": "BagToad"
+     },
+     "switches": {
+      "filteredCount": 0,
+      "nodes": []
+     },
+     "firstReviews": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "author": {
+         "__typename": "Bot",
+         "login": "copilot-pull-request-reviewer"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-11-12T17:28:15Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "tidy-dev"
+        },
+        "state": "APPROVED",
+        "submittedAt": "2026-11-12T18:11:44Z"
+       }
+      ]
+     }
+    },
+    {
+     "__typename": "PullRequest",
+     "number": 15040,
+     "createdAt": "2026-11-12T14:03:59Z",
+     "mergedAt": "2026-11-12T18:04:27Z",
+     "baseRefName": "trunk",
+     "author": {
+      "__typename": "Bot",
+      "login": "dependabot"
+     },
+     "switches": {
+      "filteredCount": 0,
+      "nodes": []
+     },
+     "firstReviews": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "author": {
+         "__typename": "Bot",
+         "login": "copilot-pull-request-reviewer"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-11-12T14:05:56Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "BagToad"
+        },
+        "state": "APPROVED",
+        "submittedAt": "2026-11-12T18:04:11Z"
+       }
+      ]
+     }
+    },
+    {
+     "__typename": "PullRequest",
+     "number": 15039,
+     "createdAt": "2026-11-12T14:03:45Z",
+     "mergedAt": "2026-11-12T18:24:59Z",
+     "baseRefName": "trunk",
+     "author": {
+      "__typename": "Bot",
+      "login": "dependabot"
+     },
+     "switches": {
+      "filteredCount": 0,
+      "nodes": []
+     },
+     "firstReviews": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "author": {
+         "__typename": "Bot",
+         "login": "copilot-pull-request-reviewer"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-11-12T14:11:15Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "BagToad"
+        },
+        "state": "APPROVED",
+        "submittedAt": "2026-11-12T18:24:55Z"
+       }
+      ]
+     }
+    },
+    {
+     "__typename": "PullRequest",
+     "number": 15028,
+     "createdAt": "2026-11-11T14:15:34Z",
+     "mergedAt": "2026-11-11T14:26:40Z",
+     "baseRefName": "trunk",
+     "author": {
+      "__typename": "Bot",
+      "login": "github-actions"
+     },
+     "switches": {
+      "filteredCount": 0,
+      "nodes": []
+     },
+     "firstReviews": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "author": {
+         "__typename": "User",
+         "login": "babakks"
+        },
+        "state": "APPROVED",
+        "submittedAt": "2026-11-11T14:17:06Z"
+       },
+       {
+        "author": {
+         "__typename": "Bot",
+         "login": "copilot-pull-request-reviewer"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-11-11T14:17:30Z"
+       }
+      ]
+     }
+    },
+    {
+     "__typename": "PullRequest",
+     "number": 15010,
+     "createdAt": "2026-11-10T14:03:20Z",
+     "mergedAt": "2026-11-12T18:04:33Z",
+     "baseRefName": "trunk",
+     "author": {
+      "__typename": "Bot",
+      "login": "dependabot"
+     },
+     "switches": {
+      "filteredCount": 0,
+      "nodes": []
+     },
+     "firstReviews": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "author": {
+         "__typename": "Bot",
+         "login": "copilot-pull-request-reviewer"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-11-10T14:05:25Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "BagToad"
+        },
+        "state": "APPROVED",
+        "submittedAt": "2026-11-12T18:04:11Z"
+       }
+      ]
+     }
+    },
+    {
+     "__typename": "PullRequest",
+     "number": 15009,
+     "createdAt": "2026-11-10T09:42:00Z",
+     "mergedAt": "2026-11-10T15:45:36Z",
+     "baseRefName": "trunk",
+     "author": {
+      "__typename": "Bot",
+      "login": "copilot-swe-agent"
+     },
+     "switches": {
+      "filteredCount": 1,
+      "nodes": [
+       {
+        "__typename": "ReadyForReviewEvent",
+        "createdAt": "2026-11-10T10:09:19Z"
+       }
+      ]
+     },
+     "firstReviews": {
+      "totalCount": 5,
+      "nodes": [
+       {
+        "author": {
+         "__typename": "Bot",
+         "login": "copilot-pull-request-reviewer"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-11-10T09:42:08Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "babakks"
+        },
+        "state": "CHANGES_REQUESTED",
+        "submittedAt": "2026-11-10T10:09:08Z"
+       },
+       {
+        "author": {
+         "__typename": "Bot",
+         "login": "copilot-swe-agent"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-11-10T10:13:21Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "babakks"
+        },
+        "state": "APPROVED",
+        "submittedAt": "2026-11-10T10:30:09Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "BagToad"
+        },
+        "state": "APPROVED",
+        "submittedAt": "2026-11-10T15:34:25Z"
+       }
+      ]
+     }
+    },
+    {
+     "__typename": "PullRequest",
+     "number": 15001,
+     "createdAt": "2026-11-09T20:57:10Z",
+     "mergedAt": "2026-11-10T17:21:49Z",
+     "baseRefName": "trunk",
+     "author": {
+      "__typename": "User",
+      "login": "BagToad"
+     },
+     "switches": {
+      "filteredCount": 0,
+      "nodes": []
+     },
+     "firstReviews": {
+      "totalCount": 4,
+      "nodes": [
+       {
+        "author": {
+         "__typename": "Bot",
+         "login": "copilot-pull-request-reviewer"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-11-09T21:01:34Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "BagToad"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-11-10T14:53:22Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "BagToad"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-11-10T14:53:22Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "babakks"
+        },
+        "state": "APPROVED",
+        "submittedAt": "2026-11-10T17:13:42Z"
+       }
+      ]
+     }
+    },
+    {
+     "__typename": "PullRequest",
+     "number": 14964,
+     "createdAt": "2026-11-06T14:03:12Z",
+     "mergedAt": "2026-11-12T18:04:39Z",
+     "baseRefName": "trunk",
+     "author": {
+      "__typename": "Bot",
+      "login": "dependabot"
+     },
+     "switches": {
+      "filteredCount": 0,
+      "nodes": []
+     },
+     "firstReviews": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "author": {
+         "__typename": "Bot",
+         "login": "copilot-pull-request-reviewer"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-11-06T14:04:52Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "BagToad"
+        },
+        "state": "APPROVED",
+        "submittedAt": "2026-11-12T18:04:11Z"
+       }
+      ]
+     }
+    },
+    {
+     "__typename": "PullRequest",
+     "number": 14845,
+     "createdAt": "2026-10-27T17:35:19Z",
+     "mergedAt": "2026-11-10T15:29:02Z",
+     "baseRefName": "trunk",
+     "author": {
+      "__typename": "User",
+      "login": "babakks"
+     },
+     "switches": {
+      "filteredCount": 0,
+      "nodes": []
+     },
+     "firstReviews": {
+      "totalCount": 3,
+      "nodes": [
+       {
+        "author": {
+         "__typename": "Bot",
+         "login": "copilot-pull-request-reviewer"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-10-27T17:40:39Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "babakks"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-10-27T17:47:17Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "BagToad"
+        },
+        "state": "APPROVED",
+        "submittedAt": "2026-11-02T20:07:58Z"
+       }
+      ]
+     }
+    }
+   ]
+  }
+ }
+}

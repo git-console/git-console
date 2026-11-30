@@ -88,6 +88,8 @@ struct State {
     /// asked.
     drift_bases: Mutex<VecDeque<Result<Option<crate::drift::MergeBase>>>>,
     drift_asked: Mutex<Vec<(String, String)>>,
+    review_wait_pages: Mutex<VecDeque<Result<crate::review_wait::Page>>>,
+    review_waits_asked: Mutex<Vec<(String, String)>>,
     /// Runs `rerun_failed` was sent for, and its answers.
     reruns: Mutex<Vec<u64>>,
     /// The Viewed marks of each `set_viewed`, and its answers (NEX-297);
@@ -788,6 +790,23 @@ impl Provider for Fake {
             .push((branch.to_owned(), head.to_owned()));
         let next = self.0.drift_bases.lock().unwrap().pop_front();
         next.unwrap_or_else(|| Err(Error::Internal("no merge base answer".into())))
+    }
+
+    async fn merged_review_waits(
+        &self,
+        full_name: &str,
+        branch: &str,
+        _from_ms: i64,
+        _to_ms: i64,
+        _after: Option<String>,
+    ) -> Result<crate::review_wait::Page> {
+        self.0
+            .review_waits_asked
+            .lock()
+            .unwrap()
+            .push((full_name.to_owned(), branch.to_owned()));
+        let next = self.0.review_wait_pages.lock().unwrap().pop_front();
+        next.unwrap_or_else(|| Err(Error::Internal("no review wait answer".into())))
     }
 
     async fn runs_for_head(
@@ -30367,4 +30386,97 @@ async fn what_is_followed_is_sent_again_after_each_sync() {
         "sent by a section sync, not by the `:next` sync"
     );
     STATE_DIR.with(|s| *s.borrow_mut() = None);
+}
+
+/// #891: merged PRs for the review wait: `n` opened ready, each reviewed
+/// by a person `i` minutes later.
+fn review_wait_page(n: u64) -> crate::review_wait::Page {
+    use crate::review_wait::{MergedPr, Page, Review};
+    let at = clock() - 2 * 86_400_000;
+    Page {
+        prs: (1..=n)
+            .map(|i| MergedPr {
+                number: 100 + i,
+                created_at_ms: at,
+                merged_at_ms: at + 86_400_000,
+                author: Some("author".into()),
+                switches: Vec::new(),
+                switches_total: 0,
+                reviews: vec![Review {
+                    login: Some("reviewer".into()),
+                    kind: ngt_proto::AuthorKind::User,
+                    state: "APPROVED".into(),
+                    at_ms: Some(at + i as i64 * 60_000),
+                }],
+                reviews_total: 1,
+            })
+            .collect(),
+        count: n,
+        listed: n,
+        next: None,
+    }
+}
+
+/// #891: opening a PR that waits for review reads its repo's merged PRs
+/// in the background after the detail, and shows the PR again with the
+/// review wait. The read is not made again within a day, also not for
+/// another open; a PR that does not wait for review (approved) reads
+/// nothing.
+#[tokio::test(start_paused = true)]
+async fn an_open_pr_in_review_reads_the_review_wait_once_a_day() {
+    use crate::review_wait::Wait;
+    use ngt_proto::ReviewDecision;
+    fresh_clock();
+    let (mut run, state, _dir) = open_session("review-wait").await;
+    let detail = |decision: Option<ReviewDecision>| {
+        let mut d = detail_of(1, "SUCCESS");
+        let mut p = waiting_pr(1);
+        let details = p.details.as_mut().unwrap();
+        (details.base_ref, details.review_decision) = (Some("main".into()), decision);
+        d.pr = p;
+        Ok(d)
+    };
+    for _ in 0..4 {
+        state.details.lock().unwrap().push_back(detail(None));
+    }
+    state
+        .review_wait_pages
+        .lock()
+        .unwrap()
+        .push_back(Ok(review_wait_page(45)));
+    run.send(Command::Open(pr_id(1))).await;
+    let read = run
+        .until(|u| matches!(u, Update::Pr(p) if matches!(p.review_wait, Some(Wait::Usual(_)))))
+        .await;
+    let Update::Pr(p) = read else { unreachable!() };
+    let Some(Wait::Usual(u)) = &p.review_wait else {
+        unreachable!()
+    };
+    assert_eq!((u.measure.n, u.p50_ms), (45, 23 * 60_000));
+    let asked = || state.review_waits_asked.lock().unwrap().clone();
+    assert_eq!(asked(), [("org/app".to_owned(), "main".to_owned())]);
+    // Open again: within a day, no new read.
+    run.send(Command::Open(pr_id(1))).await;
+    tokio::time::sleep(Duration::from_secs(20)).await;
+    assert_eq!(asked().len(), 1);
+    // Approved: it no longer waits for review, so no line and no read.
+    {
+        let mut details = state.details.lock().unwrap();
+        details.clear();
+        for _ in 0..4 {
+            details.push_back(detail(Some(ReviewDecision::Approved)));
+        }
+    }
+    run.send(Command::Open(pr_id(1))).await;
+    let approved = run
+        .until(|u| {
+            matches!(u, Update::Pr(p) if p.summary.details.as_ref()
+                .is_some_and(|d| d.review_decision == Some(ReviewDecision::Approved)))
+        })
+        .await;
+    let Update::Pr(p) = approved else {
+        unreachable!()
+    };
+    assert_eq!(p.review_wait, None);
+    assert_eq!(asked().len(), 1);
 }

@@ -1274,6 +1274,7 @@ fn detail_80x24_with_body() {
         overlap: None,
         checked: None,
         main_ci_time: None,
+        review_wait: None,
     })));
     insta::assert_snapshot!(h.screen(80, 24));
 }
@@ -1803,6 +1804,7 @@ fn with_detail(fetched_ago: i64) -> PrView {
         overlap: None,
         checked: None,
         main_ci_time: None,
+        review_wait: None,
     }
 }
 
@@ -3281,6 +3283,115 @@ mod journey_line {
         u.done_by_ms = None;
         let said = path_words(&at_main_ci(Some(Expected::Usual(u)), None), 120);
         assert!(!said.contains("usually"), "{said}");
+    }
+
+    // #891 item 5: how long the repo's merged PRs waited for a first
+    // review, beside a PR that waits for one.
+
+    use ngt_core::review_wait::{self as review_wait, Wait};
+
+    /// The repo's merged PRs: `n` that a person reviewed 7m, 14m, …
+    /// after they were ready, and 8 that no person reviewed, in 30 days.
+    fn usual_review(n: u64) -> Wait {
+        use review_wait::{MergedPr, Read, Review, StoredPr};
+        let pr = |i: u64, wait: Option<i64>| {
+            let created = NOW - DAY - i as i64 * HOUR;
+            StoredPr {
+                repo_db_id: 1,
+                pr: MergedPr {
+                    number: i,
+                    created_at_ms: created,
+                    merged_at_ms: created + 12 * HOUR,
+                    author: Some("author".into()),
+                    switches: Vec::new(),
+                    switches_total: 0,
+                    reviews: (wait.into_iter())
+                        .map(|w| Review {
+                            login: Some("reviewer".into()),
+                            kind: ngt_proto::AuthorKind::User,
+                            state: "COMMENTED".into(),
+                            at_ms: Some(created + w),
+                        })
+                        .collect(),
+                    reviews_total: u64::from(wait.is_some()),
+                },
+            }
+        };
+        let mut prs: Vec<StoredPr> = (1..=n).map(|i| pr(i, Some(i as i64 * 7 * MIN))).collect();
+        prs.extend((n + 1..=n + 8).map(|i| pr(i, None)));
+        let read = Read {
+            branch: "main".into(),
+            window: Some(ngt_core::stats::Window {
+                from_ms: NOW - 30 * DAY,
+                to_ms: NOW,
+            }),
+            whole: true,
+            read_ms: NOW,
+        };
+        Wait::of(&prs, Some(&read), "main").expect("one repo")
+    }
+
+    /// Opened 2d ago onto `main`, in review, with `wait` as its read
+    /// filled it.
+    fn in_review(wait: Option<Wait>) -> PrView {
+        let mut v = on_path(
+            view(2 * DAY, "main", Life::default()),
+            Stage::Review,
+            Track::On,
+        );
+        v.review_wait = wait;
+        v
+    }
+
+    /// The review wait at 80, 120 and 200 columns (two panes: the facts
+    /// column is narrow again): where it is narrow the source goes first,
+    /// then the window, then the count with no person review; the count
+    /// stays.
+    #[test]
+    fn the_review_wait_sits_under_the_path() {
+        let v = in_review(Some(usual_review(93)));
+        let mut out = String::new();
+        for w in [80, 120, 200] {
+            let rows = path_rows(&in_zone(plus_two(), &v, w));
+            out.push_str(&format!("in review {w}\n{rows}\n\n"));
+        }
+        insta::assert_snapshot!(out);
+        assert!(
+            path_words(&v, 120).contains(
+                "merged PRs here: half within 6h, 1 in 4 over 9h \
+                 (93 of 101, 8 had no person review, 30 d, merged PRs here)"
+            ),
+            "{}",
+            path_words(&v, 120)
+        );
+        assert!(
+            path_words(&v, 80).contains("1 in 4 over 9h (93 of 101)"),
+            "{}",
+            path_words(&v, 80)
+        );
+    }
+
+    /// Too few, not read, not whole, or another stage: no row, and never
+    /// a default in its place.
+    #[test]
+    fn no_review_wait_no_row() {
+        assert!(matches!(usual_review(39), Wait::TooFew(_)));
+        let mut main_ci = at_main_ci(None, None);
+        main_ci.review_wait = Some(usual_review(93));
+        let cases = [
+            ("none", in_review(None)),
+            ("too few", in_review(Some(usual_review(39)))),
+            ("not read", in_review(Some(Wait::NotRead))),
+            ("not whole", in_review(Some(Wait::NotWhole))),
+            ("main CI", main_ci),
+        ];
+        for (name, v) in cases {
+            for w in [80, 120] {
+                let said = path_words(&v, w);
+                assert!(!said.contains("merged PRs here"), "{name} {w}: {said}");
+                assert!(!said.contains("half within"), "{name} {w}: {said}");
+            }
+        }
     }
 }
 

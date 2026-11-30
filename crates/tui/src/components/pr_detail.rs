@@ -486,6 +486,9 @@ pub struct PrDetailView {
     /// How long CI on main usually takes (#669), of the same read: filled
     /// only at the `main_ci` stage.
     main_ci_time: Option<ngt_core::main_ci_time::Expected>,
+    /// How long the repo's merged PRs waited for a first review (#891),
+    /// as the PR's read filled it.
+    review_wait: Option<ngt_core::review_wait::Wait>,
     /// The local time zone (ADR 0020): a clock time is said in it.
     tz: jiff::tz::TimeZone,
     /// `B`: the list of PRs since the merge base, when open.
@@ -840,6 +843,7 @@ impl PrDetailView {
             standing: None,
             checked: None,
             main_ci_time: None,
+            review_wait: None,
             tz: jiff::tz::TimeZone::UTC,
             drift_list: None,
             issue_picker: None,
@@ -2400,6 +2404,7 @@ impl PrDetailView {
             main_ci: self.main_ci_time.as_ref(),
             branch: self.landing.as_ref().and_then(|l| l.branch.as_deref()),
             rhythm: self.landing.as_ref().and_then(|l| l.rhythm.as_ref()),
+            review: self.review_wait.as_ref(),
         };
         let waits = super::waits::line(standing.stage, usual, room, ctx.now_ms, &self.tz, t);
         if let Some(waits) = waits {
@@ -4098,6 +4103,7 @@ impl Component for PrDetailView {
                 self.standing = view.standing.clone();
                 self.checked = view.checked.clone();
                 self.main_ci_time = view.main_ci_time.clone();
+                self.review_wait = view.review_wait.clone();
                 if self.drift_rows().is_empty() {
                     self.drift_list = None;
                 } else if let Some(mut list) = self.drift_list.take() {
@@ -4470,6 +4476,7 @@ mod tests {
             overlap: None,
             checked: None,
             main_ci_time: None,
+            review_wait: None,
         }
     }
 

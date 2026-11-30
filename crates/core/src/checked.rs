@@ -905,6 +905,7 @@ mod tests {
             standing: None,
             checked: None,
             main_ci_time: None,
+            review_wait: None,
         }
     }
 
