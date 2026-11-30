@@ -88,14 +88,7 @@ const GLOBAL: &[Entry] = &[
         group: Group::GoTo,
         short: "command",
     },
-    Entry {
-        keys: &[Key::char('[')],
-        hint: "[",
-        label: "back",
-        priority: HELP_ONLY,
-        group: Group::Navigate,
-        short: "back",
-    },
+    keys::GO_BACK,
     Entry {
         keys: &[Key::char(']')],
         hint: "]",
@@ -6062,6 +6055,20 @@ impl App {
     /// contract test compares the views' letters (NEX-441).
     pub fn keymap(&self) -> &'static [Entry] {
         self.top().keymap()
+    }
+
+    /// The keys `?` offers now, of the view and of every view, in its
+    /// order, as `hints` gives the footer's. Public for the contract
+    /// test: each key offered does something (review of #843).
+    pub fn help_keys(&self) -> Vec<&'static Entry> {
+        (self.help_rows("").into_iter())
+            .filter_map(|row| match row {
+                Row::View(i) => Some(&self.top().keymap()[i]),
+                Row::Global(i) if i == FOLLOW => Some(self.follow_entry()),
+                Row::Global(i) => Some(&GLOBAL[i]),
+                Row::Symbol(_) => None,
+            })
+            .collect()
     }
 
     /// The keys the header offers now (NEX-253), in order: the view's

@@ -25,7 +25,7 @@ pub const NAME: &str = "Base moved";
 
 /// The list's keys (#843, doc 73 rule 7: one meaning per key): while it
 /// is open, the only source for `?` and the header; `List::key` acts on
-/// each. `?` itself is the app's help.
+/// each. Every other key is the app's (review of #843): `?` its help.
 pub const KEYS: &[Entry] = &[
     Entry {
         keys: &[

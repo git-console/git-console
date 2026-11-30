@@ -2657,14 +2657,22 @@ impl PrDetailView {
         let Some(mut list) = self.drift_list.take() else {
             return Action::None;
         };
-        // `?` is the app's help, of the list's own keys (#843); in the
-        // filter it is a letter.
-        if key.code == KeyCode::Char('?') && !list.typing() {
-            self.drift_list = Some(list);
-            return Action::None;
-        }
         let prs = self.drift_rows();
         let keep = list.chosen(prs).map(|i| (prs[i].number, i));
+        // A key the list does not use is the app's (review of #843): a
+        // key of every view works here as anywhere, `?` the list's help.
+        // `[` closes the list first, then goes back. A letter the list
+        // uses is the list's; in its filter every letter is typed.
+        if !list.typing() && crate::keys::find(super::drift::KEYS, &key).is_none() {
+            if crate::keys::find(&[crate::keys::GO_BACK], &key).is_some() {
+                if let Some((n, i)) = keep {
+                    self.drift_memory.keep(n, i);
+                }
+            } else {
+                self.drift_list = Some(list);
+            }
+            return Action::None;
+        }
         match list.key(&key, prs) {
             Step::Open => {
                 self.drift_list = Some(list);

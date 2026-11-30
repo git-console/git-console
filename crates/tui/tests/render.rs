@@ -48091,6 +48091,83 @@ mod base_moved {
         assert!(!screen.contains("BASE MOVED ·"), "{screen}");
     }
 
+    /// Review of #843 (doc 73 rule 7): while the `B` list is open, every
+    /// key the footer or `?` offers does something when pressed, each of
+    /// its keys: the screen or the view stack changes, a command goes to
+    /// the session, or the app quits or suspends. A key of every view
+    /// passes the list; one the list uses for itself (`q`, Esc, `/`) is
+    /// the list's and not offered under EVERYWHERE. `[` closes the list,
+    /// then goes back.
+    #[test]
+    fn every_key_offered_over_the_b_list_does_something() {
+        let v = view(Drift::Read(Box::new(moved())));
+        // On the third row, so up, the first row and a page up move too.
+        let open = || {
+            let mut h = opened(IconSet::Unicode, &v);
+            h.press(KeyCode::Char('B'));
+            h.press(KeyCode::Char('j'));
+            h.press(KeyCode::Char('j'));
+            commands_of(&mut h);
+            h
+        };
+        let h = open();
+        let mut offered: Vec<&'static ngt_tui::keys::Entry> =
+            h.app.hints().into_iter().map(|(e, _)| e).collect();
+        offered.extend(h.app.help_keys());
+        offered.sort_by_key(|e| e.hint);
+        offered.dedup_by_key(|e| e.hint);
+        assert!(
+            offered.len() > 10,
+            "{:?}",
+            offered.iter().map(|e| e.hint).collect::<Vec<_>>()
+        );
+        for e in &offered {
+            for key in e.keys {
+                let mut h = open();
+                let before = (h.screen(80, 24), h.app.depth());
+                h.app.handle_key(KeyEvent::new(key.code, key.mods));
+                let sent = commands_of(&mut h);
+                let after = (h.screen(80, 24), h.app.depth());
+                let did = h.app.should_quit()
+                    || h.app.take_suspend()
+                    || !sent.is_empty()
+                    || after != before;
+                assert!(
+                    did,
+                    "{} ({:?}) does nothing over the list",
+                    e.hint, key.code
+                );
+            }
+        }
+        // The list's own `q` and `/` are not offered as every view's.
+        let everywhere: Vec<&str> = (h.app.help_keys().into_iter())
+            .filter(|e| matches!(e.hint, "q" | "/"))
+            .map(|e| e.label)
+            .collect();
+        assert_eq!(everywhere, ["close", "filter"], "the list's own");
+        // `[` closes the list, then goes back: forward shows the PR view
+        // without it.
+        let mut h = open();
+        let depth = h.app.depth();
+        h.press(KeyCode::Char('['));
+        assert_eq!(h.app.depth(), depth - 1);
+        h.press(KeyCode::Char(']'));
+        let screen = h.screen(80, 24);
+        assert!(!screen.contains("touch your files ·"), "closed: {screen}");
+        // `A` opens Activity, as anywhere.
+        let mut h = open();
+        h.press(KeyCode::Char('A'));
+        let screen = h.screen(80, 24);
+        assert!(
+            screen
+                .lines()
+                .next()
+                .is_some_and(|l| l.contains("ngt · activity")),
+            "{screen}"
+        );
+        assert!(!screen.contains("touch your files ·"), "{screen}");
+    }
+
     /// Review of #580: a drift read that ends while the list is open sorts
     /// the rows again; the list stays on its PR, and Enter opens it.
     #[test]

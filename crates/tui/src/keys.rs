@@ -182,6 +182,17 @@ pub const COPY: Entry = Entry {
     short: "copy",
 };
 
+/// `[`: back, in every view. A view's popup that takes the keys closes
+/// first, then the app goes back (review of #843).
+pub const GO_BACK: Entry = Entry {
+    keys: &[Key::char('[')],
+    hint: "[",
+    label: "back",
+    priority: HELP_ONLY,
+    group: Group::Navigate,
+    short: "back",
+};
+
 /// `d`: the diff of the chosen row's PR (NEX-158 in the list). Every
 /// view whose rows hold a PR takes it, through `Action::Diff`, or
 /// `Action::Find` with `Goal::Diff` when the row names the PR only by

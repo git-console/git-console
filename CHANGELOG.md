@@ -2701,7 +2701,10 @@ tool copies the matching section into the GitHub release notes.
   (#843): its keys (`j/k`, Enter, `d`, `/`, Esc, `q`, `g/G`, pages) and
   what a bot's mark is. It did nothing before. The header over the open
   list offers its keys too, where it offered the PR view's (approve,
-  comment, sync), which do nothing while the list has the keys.
+  comment, sync), which do nothing while the list has the keys. The
+  keys of every view work over the list too (review of #843): `:`,
+  `A`, `-` and the rest act as anywhere, and `[` closes the list, then
+  goes back. A letter the list uses (`q`, `/`, `d`) stays the list's.
 - `*` on my own PR that ended over 30 days ago now follows it, as the
   Following list counts it no longer mine (#865); before, it saved a mute
   that changed nothing and the header said it was muted. When ngt cannot
