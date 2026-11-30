@@ -280,3 +280,65 @@ pub struct Found {
     pub decision: Option<Decision>,
     pub standing: Standing,
 }
+
+/// How far back a read with no cursor goes (`ngt next --following`,
+/// review of the plan): the news of the last 24 hours.
+pub const NEWS_WINDOW_MS: i64 = 24 * 60 * 60 * 1000;
+
+/// One event of the log, as a reader gets it: news only, never a silent
+/// one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Logged {
+    /// Its place in the log, never reused while the log lives.
+    pub seq: i64,
+    /// The followed change.
+    pub change: crate::follows::Key,
+    /// The PR it is about: the change, or an issue's fix.
+    pub pr: ngt_proto::PrId,
+    /// That PR's repo, `owner/name` as stored (host text). `None`: the
+    /// repo is not stored.
+    pub repo: Option<String>,
+    pub kind: Kind,
+    pub subject: String,
+    pub host_ms: Option<i64>,
+    pub seen_ms: i64,
+    /// The change's last standing as the log keeps it (`standing_json`).
+    /// `None`: none stored.
+    pub standing: Option<StoredStanding>,
+    /// When a pass last found the change with that standing: the standing
+    /// is as old as that (review of the plan).
+    pub standing_read_ms: i64,
+    /// The last pass found it followed; `false`: unfollowed or muted
+    /// since, or past the read cap.
+    pub followed: bool,
+}
+
+/// A standing as the log stores it ([`standing_json`]).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+pub struct StoredStanding {
+    pub stage: String,
+    pub track: String,
+    pub why: Option<String>,
+    pub ci: String,
+    pub release: Option<String>,
+    pub review: Option<String>,
+}
+
+/// A page of the log for a reader.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LogPage {
+    /// The log's ID (`meta.change_log_id`), part of a cursor. `None`: no
+    /// pass has run in this cache, so there is no log yet.
+    pub log_id: Option<String>,
+    pub rows: Vec<Logged>,
+    /// More news after the last row.
+    pub more: bool,
+    /// The sequence the next page starts after: the last row's, or the
+    /// newest event's (silent ones too) when no more news matches.
+    pub next: i64,
+    /// The highest sequence the prune removed: a cursor below it may miss
+    /// events.
+    pub gone: i64,
+    /// When the last pass ended. `None`: no pass has run.
+    pub passed_ms: Option<i64>,
+}

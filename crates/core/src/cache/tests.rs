@@ -35101,6 +35101,127 @@ async fn a_fix_that_moved_brings_no_old_news() {
     assert_eq!(pushed.events, 1, "{pushed:?}");
 }
 
+/// NEX-438, ADR 0036: a reader's page of the change log (`ngt next
+/// --following`). News only, oldest first; a page cut by its limit goes on
+/// from its last row; past the news, `next` goes past the silent events
+/// too; with no cursor, the news of the window. A history resync renews
+/// the cache's ID, not the log's (re-review of #866, LOW-3). Events the
+/// prune removed make an older cursor gone.
+#[tokio::test]
+async fn the_change_log_reads_news_after_a_cursor() {
+    use crate::agent::Cursor;
+    use crate::follow_log::{Kind, NEWS_WINDOW_MS};
+    use crate::follows::{Choice, Choices, How};
+    const DAY: i64 = 24 * 60 * 60 * 1000;
+    let now = 100 * DAY;
+    let dir = Dir::new("log-reader");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let pass = |at: i64, ci, review, choices: Choices| {
+        let cache = cache.clone();
+        async move {
+            let mut p = with_ci(pr(1, 1, "mine", now - 4 * DAY), ci, Some(review));
+            p.author_login = Some("user1".into());
+            let f = fetch("s", at, true, vec![p]);
+            cache.record_section_fetch(f).await.unwrap();
+            cache.follow_pass(choices, at).await.unwrap()
+        }
+    };
+    let none = Choices::new;
+    // Opened, silent; then two decisions, news.
+    pass(now - 3 * DAY, None, ReviewDecision::ReviewRequired, none()).await;
+    pass(
+        now - 2 * DAY,
+        None,
+        ReviewDecision::ChangesRequested,
+        none(),
+    )
+    .await;
+    pass(now - 10, None, ReviewDecision::Approved, none()).await;
+    // Muted for a pass, then back with its CI failed: a silent baseline,
+    // after the last news.
+    let mut muted = Choices::new();
+    let key = PrId {
+        host: Host::github_com(),
+        repo_db_id: 1,
+        number: 1,
+    };
+    let mute = Choice {
+        how: How::Mute,
+        at_ms: now,
+    };
+    muted.insert(key.to_string(), mute);
+    pass(now - 6, None, ReviewDecision::Approved, muted).await;
+    let failed = Some(CiState::Failure);
+    let back = pass(now - 3, failed, ReviewDecision::Approved, none()).await;
+    assert_eq!((back.events, back.silent), (0, 1));
+    let kinds = |page: &crate::follow_log::LogPage| -> Vec<Kind> {
+        page.rows.iter().map(|r| r.kind).collect()
+    };
+    let all = cache.change_log(Some(0), 0, 500).await.unwrap();
+    assert_eq!(kinds(&all), [Kind::ChangesRequested, Kind::Approved]);
+    assert!(all.log_id.is_some());
+    // The page goes on past the silent events after its last news. A seq
+    // can skip numbers (an event found again takes one), never go back.
+    let newest = all.next;
+    assert!(!all.more);
+    assert!(newest > all.rows[1].seq, "past the silent baseline");
+    let row = &all.rows[1];
+    assert_eq!(all.passed_ms, Some(now - 3));
+    assert_eq!((row.standing_read_ms, row.followed), (now - 3, true));
+    assert_eq!(row.repo.as_deref(), Some("org/repo1"));
+    let stood = row.standing.as_ref().unwrap();
+    assert_eq!(stood.review.as_deref(), Some("approved"));
+    // No cursor: the news of the last 24 hours.
+    let window = cache
+        .change_log(None, now - NEWS_WINDOW_MS, 500)
+        .await
+        .unwrap();
+    assert_eq!(kinds(&window), [Kind::Approved]);
+    assert_eq!(window.next, newest);
+    // A page cut by its limit goes on from its last row.
+    let one = cache.change_log(Some(0), 0, 1).await.unwrap();
+    assert_eq!(kinds(&one), [Kind::ChangesRequested]);
+    assert_eq!((one.more, one.next), (true, one.rows[0].seq));
+    let two = cache.change_log(Some(one.next), 0, 1).await.unwrap();
+    assert_eq!(
+        (kinds(&two), two.more, two.next),
+        (vec![Kind::Approved], false, newest)
+    );
+    let past = cache.change_log(Some(two.next), 0, 1).await.unwrap();
+    assert_eq!((past.rows.len(), past.next), (0, newest));
+    // A history resync renews the cache's ID; the log keeps its own.
+    let conn = Connection::open(cache.path()).unwrap();
+    conn.execute(
+        "UPDATE meta SET value = lower(hex(randomblob(16))) WHERE key = 'cache_id'",
+        [],
+    )
+    .unwrap();
+    let after = cache.change_log(Some(newest), 0, 500).await.unwrap();
+    assert_eq!(after.log_id, all.log_id);
+    let cursor = |seq| Cursor {
+        cache_id: all.log_id.clone().unwrap(),
+        seq,
+    };
+    assert!(cursor(newest).check_log(&after).is_ok());
+    // 91 days on, the prune removes the change and its events: a cursor
+    // below them is gone, one at them is not.
+    cache.prune(now + 91 * DAY, vec!["s".into()]).await.unwrap();
+    let pruned = cache.change_log(Some(1), 0, 500).await.unwrap();
+    assert_eq!(pruned.gone, newest);
+    let gone = cursor(1).check_log(&pruned).unwrap_err();
+    assert_eq!(gone.code(), crate::ErrorCode::CursorGone);
+    assert!(cursor(newest).check_log(&pruned).is_ok());
+    // A read with no cursor after the prune hands out one that is not
+    // gone (review of #909): an agent never loops on it.
+    let later = now + 91 * DAY;
+    let fresh = cache
+        .change_log(None, later - NEWS_WINDOW_MS, 500)
+        .await
+        .unwrap();
+    assert_eq!(fresh.rows.len(), 0);
+    assert!(cursor(fresh.next).check_log(&fresh).is_ok(), "{fresh:?}");
+}
+
 /// NEX-438, ADR 0036: two processes pass at once over the same new fact:
 /// one event.
 #[tokio::test]

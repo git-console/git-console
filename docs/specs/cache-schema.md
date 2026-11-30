@@ -271,7 +271,7 @@ code wins and this file must be fixed in the same change.
 
 ```sql
 CREATE TABLE meta (
-  key   TEXT PRIMARY KEY,           -- host, user_db_id, login, scopes, cache_version, event_seq, events_gone_seq, cache_id, last_prune_ms, optimized_at_ms, optimized_pages, optimized_rowid_<table>
+  key   TEXT PRIMARY KEY,           -- host, user_db_id, login, scopes, cache_version, event_seq, events_gone_seq, cache_id, change_log_id, change_log_passed_ms, change_events_gone_seq, last_prune_ms, optimized_at_ms, optimized_pages, optimized_rowid_<table>
   value TEXT NOT NULL
 ) STRICT, WITHOUT ROWID;
 

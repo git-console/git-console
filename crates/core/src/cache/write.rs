@@ -4203,6 +4203,23 @@ pub(super) fn follow_pass(
             params![now_ms, keys],
         )
         .map_err(e("mark the changes no pass found"))?;
+        // The log's own ID, for a reader's cursor: a rebuild starts the log
+        // again with a new one; a history resync, which renews the cache's
+        // ID, leaves the log as it is (re-review of #866, LOW-3). And when
+        // the last pass ended: what a reader's standings are as old as.
+        tx.execute(
+            "INSERT INTO meta (key, value) VALUES ('change_log_id', lower(hex(randomblob(16))))
+             ON CONFLICT (key) DO NOTHING",
+            [],
+        )
+        .map_err(e("store the log's ID"))?;
+        tx.execute(
+            "INSERT INTO meta (key, value) VALUES ('change_log_passed_ms', CAST(?1 AS TEXT))
+             ON CONFLICT (key) DO UPDATE SET value =
+               CAST(max(CAST(meta.value AS INTEGER), CAST(excluded.value AS INTEGER)) AS TEXT)",
+            [now_ms],
+        )
+        .map_err(e("store when the log's pass ended"))?;
     }
     tx.commit()
         .map_err(|e| Error::cache("end the log's pass", e))?;
@@ -4439,6 +4456,18 @@ fn prune_in(
     // its events with it (ON DELETE CASCADE). The events of a change still
     // followed stay: a fact pruned would be found again, as news.
     let kept = now_ms - LOG_KEPT_MS;
+    // A reader's cursor below the highest event removed may miss one: it
+    // is gone (`cursor_gone`), as the activity's (NEX-62).
+    tx.execute(
+        "INSERT INTO meta (key, value)
+           SELECT 'change_events_gone_seq', CAST(max(seq) AS TEXT) FROM change_events
+           WHERE key IN (SELECT key FROM changes WHERE passed_ms < ?1)
+           HAVING max(seq) IS NOT NULL
+         ON CONFLICT (key) DO UPDATE SET value =
+           CAST(max(CAST(meta.value AS INTEGER), CAST(excluded.value AS INTEGER)) AS TEXT)",
+        [kept],
+    )
+    .map_err(|e| Error::cache("record removed log events", e))?;
     tx.execute("DELETE FROM changes WHERE passed_ms < ?1", [kept])
         .map_err(|e| Error::cache("prune the followed changes", e))?;
     // A repo leaves my world `STAY` after its last PR left my sections.

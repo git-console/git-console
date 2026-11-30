@@ -299,7 +299,7 @@ const TOOLS: &[ToolDef] = &[
     ToolDef {
         name: "next",
         title: "What waits on me",
-        description: "The pull requests and issues that wait on the user, in the TUI's lanes and order, each with its reason codes and URL; PRs with CI and review.",
+        description: "The pull requests and issues that wait on the user, in the TUI's lanes and order, each with its reason codes and URL; PRs with CI and review. With `following`: what changed on what the user follows.",
         command: &["next"],
         params: &[
             param(
@@ -312,9 +312,22 @@ const TOOLS: &[ToolDef] = &[
                 Place::Flag("--limit"),
                 "At most this many rows, PRs and issues alike (end.count counts both).",
             ),
+            // NEX-438, ADR 0036: the change log, not the queue.
+            param(
+                "following",
+                Kind::Bool,
+                Place::Switch("--following"),
+                "The change log instead: what changed on the user's followed PRs and issues, oldest first; without `after`, the last 24 hours.",
+            ),
+            param(
+                "after",
+                Kind::Text,
+                Place::Flag("--after"),
+                "With `following`: the `end.next` of an earlier call; only the changes after it.",
+            ),
             SYNC,
         ],
-        records: &["next"],
+        records: &["next", "next --following"],
         open_world: true,
         sends: false,
     },

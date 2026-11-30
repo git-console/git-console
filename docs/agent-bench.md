@@ -69,6 +69,10 @@ The MCP server has no tool that lists my own PRs. Through MCP alone,
 q07 is not answerable: `next` leaves out a PR on which I have nothing to
 do.
 
+`next` with `following` (NEX-438) answers "what changed on what I
+follow" from the change log. No question asks it yet: the demo world
+runs no pass of the log, so the benchmark's cache holds none.
+
 ## Limits
 
 - The agent can run other tools, such as its own `gh`. The checker does

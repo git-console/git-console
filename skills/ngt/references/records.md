@@ -131,6 +131,21 @@ of at most 10 mentioned issues that changed.
 | `issue` | `id` (`issue:gh:<repo_id>:<number>`), `repo`, `number`, `title`, `author` (the reporter), `author_kind`, `lane` (`your_issues`), `reasons` (codes: `fix_ci_failed` (my PR that closes it failed CI), `fix_changes_requested` (changes asked on my PR that closes it), `fix_review_asked` (a PR that closes it asks my review), `asked` (someone asked me since my last reply: a word after my last one that names `@me` outside code)), `fixes` (`[{reason, repo, number}]`: each closing PR that needs me), `asked_by` (who asked me, oldest first; `null` for a word whose author GitHub did not give, never `ghost`), `asked_by_bots` (of them, the bots), `waits_since_ms` (the first word that asked me, or since when the row of a closing PR that needs me waits, the oldest; `null`: one of them is not known; NEX-441), `updated_at_ms`, `synced_at_ms`, `url`, `snoozed`, `trust` (the strictest of its repo's and each `fixes` repo's, #621). Only stored facts: an issue ngt could not tell is counted in `meta.issue_unknown` (`fix`, `asks`, `issues`), and `meta.issue_sources` (`assigned`, `mentioned`) says when each search last synced |
 | `end` | `count` (rows printed), `more` (true: `--limit` cut the queue), `next` (`null`) |
 
+## `ngt next --following [--after CURSOR] [--sync]` (NEX-438)
+
+What changed on what the user follows (their own PRs, and the PRs and
+issues they chose with `*` in the TUI), from the change log: one `change`
+record per event that is news, oldest first. Silent events (what was
+already so when ngt began to follow a change, or when it came back) never
+show. The log is filled by a pass after each sync of the TUI, or by
+`--sync`; a standing is as old as the pass that stored it, never live.
+
+| Record | Fields |
+|---|---|
+| `meta` | `schema`, `command` (`"next --following"`), `account`, `read_at_ms`, `passed_ms` (when the last pass ended; `null`: none has run in this cache), `since_ms` (without `--after`: the records are the news seen since then, 24 hours before the read; `null` with `--after`), `follows_error` (why the follow file could not be read, with no path: `--sync` then ran no pass; `null`: read, or not needed), `untrusted_fields` |
+| `change` | `seq` (its place in the log), `change` (the followed change: `pr:…` or `issue:…`), `pr` (`pr:…`: the PR it is about, the change or an issue's fix), `repo` (that PR's repo; `null`: not stored), `number`, `kind` (`opened`, `ready`, `approved`, `changes_requested`, `checks_failed`, `checks_passed`, `queued`, `left_queue`, `merged`, `closed`, `main_passed`, `main_failed`, `reverted`, `released`), `subject` (a head, revert or tip commit, a tag, a time, or the kind itself), `at_ms` (the host's time; `null`: none given), `seen_ms` (when a pass found it), `standing` (`{stage, track, why, ci, release, review}` as the log keeps it; `null`: none stored), `standing_read_ms` (when a pass last found the change with that standing; see `meta.passed_ms`), `followed` (`false`: unfollowed or muted since), `next` (`ngt pr status <pr>`: what it is now) |
+| `end` | `count`, `more` (call again with `next`), `next` (the cursor for `--after`, `v1.<log id>.<seq>`; it goes past silent events; `null` while the cache has no change log). A cursor of another log (a rebuilt cache), or one below events the prune removed, is `cursor_gone` (7): read again without `--after` |
+
 ## `ngt pr overlap [--repo OWNER/NAME]` (NEX-173)
 
 Open PRs in my sections that change the same files, from the cache. Only

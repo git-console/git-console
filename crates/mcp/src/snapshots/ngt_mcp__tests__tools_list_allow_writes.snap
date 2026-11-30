@@ -10,10 +10,18 @@ expression: now
         "readOnlyHint": true,
         "title": "What waits on me"
       },
-      "description": "The pull requests and issues that wait on the user, in the TUI's lanes and order, each with its reason codes and URL; PRs with CI and review.",
+      "description": "The pull requests and issues that wait on the user, in the TUI's lanes and order, each with its reason codes and URL; PRs with CI and review. With `following`: what changed on what the user follows.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "after": {
+            "description": "With `following`: the `end.next` of an earlier call; only the changes after it.",
+            "type": "string"
+          },
+          "following": {
+            "description": "The change log instead: what changed on the user's followed PRs and issues, oldest first; without `after`, the last 24 hours.",
+            "type": "boolean"
+          },
           "limit": {
             "default": 30,
             "description": "At most this many rows, PRs and issues alike (end.count counts both).",
@@ -58,7 +66,8 @@ expression: now
                 "type": {
                   "enum": [
                     "pr",
-                    "issue"
+                    "issue",
+                    "change"
                   ],
                   "type": "string"
                 }

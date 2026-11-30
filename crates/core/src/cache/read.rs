@@ -3996,6 +3996,126 @@ fn followed_repos_of(conn: &Connection, rows: &[crate::followed::FollowedRow]) -
     Ok(stored)
 }
 
+/// A page of the change log for a reader (`ngt next --following`, ADR
+/// 0036): the news after `after` (a sequence), oldest first, or with no
+/// cursor the news ngt saw since `since_ms`; at most `limit`. Silent
+/// events are left out, and the page's `next` goes past them.
+pub(super) fn change_log(
+    conn: &Connection,
+    after: Option<i64>,
+    since_ms: i64,
+    limit: usize,
+) -> Result<crate::follow_log::LogPage> {
+    use crate::follow_log::{Kind, LogPage, Logged, StoredStanding};
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| Error::cache("begin read", e))?;
+    let meta = |key: &str| -> Result<Option<String>> {
+        tx.query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0))
+            .optional()
+            .map_err(|e| Error::cache("read meta", e))
+    };
+    let log_id = meta("change_log_id")?;
+    let passed_ms: Option<i64> = meta("change_log_passed_ms")?.and_then(|v| v.parse().ok());
+    let gone: i64 = (meta("change_events_gone_seq")?)
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    // The log's high-water mark: the highest seq ever given, also of an
+    // event the prune removed since, never below its removed mark. A
+    // cursor ngt hands out is then never `cursor_gone` at once (review of
+    // #909).
+    let newest: i64 = tx
+        .query_row(
+            "SELECT max(coalesce((SELECT seq FROM sqlite_sequence
+                                   WHERE name = 'change_events'), 0),
+                        coalesce((SELECT max(seq) FROM change_events), 0))",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(|e| Error::cache("read the log's newest event", e))?;
+    let newest = newest.max(gone);
+    let since = if after.is_some() { i64::MIN } else { since_ms };
+    let room = i64::try_from(limit.saturating_add(1)).unwrap_or(i64::MAX);
+    // seq, key, pr, kind, subject, host_ms, seen_ms.
+    type Raw = (i64, String, String, String, String, Option<i64>, i64);
+    let raw: Vec<Raw> = {
+        let mut stmt = tx
+            .prepare_cached(
+                "SELECT e.seq, e.key, e.pr, e.kind, e.subject, e.host_ms, e.seen_ms
+                 FROM change_events e
+                 WHERE e.silent = 0 AND e.seq > ?1 AND e.seen_ms >= ?2
+                 ORDER BY e.seq LIMIT ?3",
+            )
+            .map_err(|e| Error::cache("prepare the log's page", e))?;
+        stmt.query_map(params![after.unwrap_or(0), since, room], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+                r.get(6)?,
+            ))
+        })
+        .and_then(|rows| rows.collect())
+        .map_err(|e| Error::cache("read the log's page", e))?
+    };
+    let mut rows = Vec::with_capacity(raw.len());
+    for (seq, key, pr, kind, subject, host_ms, seen_ms) in raw {
+        let change = crate::follows::Key::parse(&key).ok_or_else(|| corrupt("change key", &key))?;
+        let pr_id: PrId = pr.parse().map_err(|_| corrupt("PR key", &pr))?;
+        let kind = Kind::parse(&kind).ok_or_else(|| corrupt("event kind", &kind))?;
+        let (json, passed, followed): (Option<String>, i64, bool) = tx
+            .query_row(
+                "SELECT standing_json, passed_ms, gone_ms IS NULL FROM changes WHERE key = ?1",
+                [&key],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .map_err(|e| Error::cache("read a change of the log", e))?;
+        let standing = match json {
+            Some(j) => Some(
+                serde_json::from_str::<StoredStanding>(&j)
+                    .map_err(|_| corrupt("stored standing", &j))?,
+            ),
+            None => None,
+        };
+        rows.push(Logged {
+            seq,
+            change,
+            repo: repo_name(&tx, pr_id.repo_db_id)?,
+            pr: pr_id,
+            kind,
+            subject,
+            host_ms,
+            seen_ms,
+            standing,
+            // A change the last pass found has the standing that pass saw:
+            // it writes one that changed.
+            standing_read_ms: match (followed, passed_ms) {
+                (true, Some(at)) => at.max(passed),
+                _ => passed,
+            },
+            followed,
+        });
+    }
+    tx.commit().map_err(|e| Error::cache("end read", e))?;
+    let more = rows.len() > limit;
+    rows.truncate(limit);
+    let next = match (more, rows.last()) {
+        (true, Some(last)) => last.seq,
+        _ => newest.max(after.unwrap_or(0)),
+    };
+    Ok(LogPage {
+        log_id,
+        rows,
+        more,
+        next,
+        gone,
+        passed_ms,
+    })
+}
+
 /// A stored PR's state; `None`: not stored.
 fn pr_state(conn: &Connection, id: &PrId) -> Result<Option<PrState>> {
     let state: Option<String> = conn

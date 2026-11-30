@@ -338,8 +338,11 @@ fn every_tool_is_read_only_and_mirrors_a_command() {
             assert!(ngt_core::records::COMMANDS.contains(r), "{}: {r}", def.name);
         }
         // The record command is the one the tool runs; `ci <PR>` prints
-        // the records `ngt schema` names `ci checks` (NEX-403).
-        if !def.command.is_empty() && def.name != "ci_checks" {
+        // the records `ngt schema` names `ci checks` (NEX-403), and `next`
+        // with `following` those of `next --following` (NEX-438).
+        if def.name == "next" {
+            assert_eq!(def.records, ["next", "next --following"]);
+        } else if !def.command.is_empty() && def.name != "ci_checks" {
             assert_eq!(
                 def.records,
                 [def.command.join(" ").as_str()],
@@ -426,6 +429,11 @@ fn arguments_become_the_command_line() {
     assert_eq!(
         ok("next", json!({ "sync": false })),
         "ngt --json next --limit=30"
+    );
+    // NEX-438: the change log, with its cursor.
+    assert_eq!(
+        ok("next", json!({ "following": true, "after": "v1.x.1" })),
+        "ngt --json next --limit=30 --following --after=v1.x.1"
     );
     // NEX-230: an MCP-only client syncs through a tool.
     assert_eq!(ok("sync", json!({})), "ngt --json sync");
@@ -704,7 +712,7 @@ fn the_send_tool_runs_only_with_allow_writes() {
 fn bad_arguments_are_usage_errors() {
     for (name, v, says) in [
         ("nope", json!({}), "no tool"),
-        ("next", json!({ "after": "x" }), "no argument `after`"),
+        ("next", json!({ "since": "x" }), "no argument `since`"),
         ("pr_status", json!({}), "`pr` is required"),
         ("pr_status", json!({ "pr": 1 }), "a string"),
         ("next", json!({ "sync": "yes" }), "true or false"),
@@ -767,7 +775,10 @@ fn a_result_is_the_json_the_cli_prints() {
     let want: Value = serde_json::from_str(printed).unwrap();
     assert_eq!(result.structured_content, Some(want.clone()));
     assert_eq!(text(&result), want);
-    assert_eq!(seen.borrow().as_slice(), ["Some(Next)"]);
+    assert_eq!(
+        seen.borrow().as_slice(),
+        ["Some(Next(NextArgs { following: false }))"]
+    );
 
     // A dry run exits 6 in the shell; here it is the result.
     let run = |_: Cli| {

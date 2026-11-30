@@ -176,6 +176,13 @@ tool copies the matching section into the GitHub release notes.
   are), and the PR view's Path shows it. `ngt demo` follows its PRs: the
   Following tab shows where each stands. A repo that makes no releases ends
   at `landed`.
+- `ngt next --following` says what changed on what you follow (NEX-438):
+  one record per news event of the change log (CI failed or passed,
+  approved, changes requested, merged, released, reverted, main red),
+  oldest first, with where the change stands as of the last pass and the
+  command that shows it now. `--after` goes on from the last call; MCP
+  `next` takes `following` and `after`. `--sync` reads first and runs
+  the log's pass.
 - Following works outside `ngt demo` (NEX-438): your own PRs are followed
   by themselves, open or ended in the last 30 days, and `*` follows the PR
   or issue under the cursor, or mutes one of yours. The choices are kept

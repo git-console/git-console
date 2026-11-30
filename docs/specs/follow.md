@@ -342,8 +342,23 @@ As built (schema step 100, `follow_log`):
   rebuild drops the log (it is not kept over one): its first pass is a
   silent baseline. `seq` is never reused (AUTOINCREMENT) while the cache
   lives; a rebuild starts it again, so a reader's cursor names the
-  cache's ID too (`meta` `cache_id`), and a cursor of another cache
-  answers `cursor_gone`.
+  log's own ID too (`meta` `change_log_id`, set by the first pass): a
+  history resync renews the cache's ID and keeps the log's (re-review
+  of #866, LOW-3), and a cursor of another log answers `cursor_gone`.
+- **The reader** (`ngt next --following`, MCP `next` with `following`;
+  review of the plan): the news after a cursor, or of the last 24 hours,
+  oldest first, at most 2000 a page; silent events are left out and the
+  cursor goes past them. Each record has the change's standing as the log
+  keeps it, `standing_read_ms` (when a pass last found it so: never
+  live; `meta.passed_ms` is the last pass) and the command that shows it
+  now by the PR's ID. A cursor below events the prune removed with their
+  change (`meta` `change_events_gone_seq`) is `cursor_gone`. `--sync` runs
+  `:next`'s sync, the world sync with the follows, then a pass; with a
+  follow file it cannot read, no pass. So `ngt next --following --sync`
+  runs a pass as the TUI does after each sync; `ngt sync` alone runs
+  none. The cursor without `--after` is the log's high-water mark (the
+  highest seq ever given, never below the prune's removed mark), so a
+  cursor ngt hands out is never `cursor_gone` at once (review of #909).
 
 ## 4. Where it shows
 

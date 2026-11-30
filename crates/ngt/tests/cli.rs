@@ -90,6 +90,117 @@ fn json_error(out: &Output) -> serde_json::Value {
     serde_json::from_str(text.trim()).unwrap_or_else(|e| panic!("stderr is not JSON ({e}): {text}"))
 }
 
+/// NEX-438, ADR 0036: `next --following` prints the change log's news,
+/// never a silent event, each with its standing as of the last pass and
+/// the command that shows it now (by the PR's ID). Its cursor goes on from
+/// the last event; a cursor of another log is `cursor_gone` (7); one ngt
+/// did not give, and `--after` without `--following`, are usage errors
+/// (2).
+#[test]
+fn next_following_prints_the_change_logs_news() {
+    use ngt_core::cache::{PrDetails, PrRecord, RepoRecord, SectionFetch};
+    use ngt_proto::ReviewDecision;
+    let sb = Sandbox::new("next-following");
+    let ev = fixture::Events::new(&sb.root.join("cache"), &sb.root.join("state"));
+    let now = ngt_core::time::now_ms();
+    let mine = |review| PrRecord {
+        repo: RepoRecord {
+            db_id: 7,
+            node_id: "R_7".into(),
+            full_name: "org/app".into(),
+            is_private: false,
+        },
+        number: 5,
+        node_id: "PR_7_5".into(),
+        title: "a change".into(),
+        body: String::new(),
+        author_login: Some(fixture::LOGIN.into()),
+        author_kind: ngt_proto::AuthorKind::User,
+        state: ngt_proto::PrState::Open,
+        is_draft: false,
+        labels: vec![],
+        comments_count: 0,
+        created_at_ms: now - 3_600_000,
+        updated_at_ms: now - 3_600_000,
+        host_updated_at: "2026-11-29T10:00:00Z".into(),
+        details: Some(PrDetails {
+            stack: None,
+            read_by_viewer: None,
+            base_ref: None,
+            head_ref: None,
+            my_review: None,
+            review_decision: Some(review),
+            ci_state: None,
+            head_sha: Some("a".repeat(40)),
+            ci_known: true,
+            head_at_ms: None,
+            review_known: true,
+            opinions: None,
+            size: None,
+            mergeable: None,
+        }),
+    };
+    // A pass as the TUI runs one after a sync.
+    let pass = |at: i64, review| {
+        ev.rt_block(async {
+            let fetch = SectionFetch {
+                section_key: "mine".into(),
+                started_ms: at,
+                finished_ms: at,
+                complete: true,
+                total: 1,
+                prs: vec![mine(review)],
+                hidden: None,
+                read_all: true,
+            };
+            ev.cache.record_section_fetch(fetch).await.unwrap();
+            ev.cache.follow_pass(Default::default(), at).await.unwrap()
+        })
+    };
+    assert_eq!(pass(now - 60_000, ReviewDecision::ReviewRequired).events, 0);
+    assert_eq!(
+        pass(now - 30_000, ReviewDecision::ChangesRequested).events,
+        1
+    );
+    let read = |after: Option<&str>| {
+        let mut args = vec!["next", "--following", "--json"];
+        if let Some(after) = after {
+            args.extend(["--after", after]);
+        }
+        sb.run(&args, &[])
+    };
+    let out = read(None);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["meta"]["command"], "next --following", "{v}");
+    assert_eq!(v["meta"]["passed_ms"], now - 30_000, "{v}");
+    let items = v["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "the opened event is silent: {v}");
+    let change = &items[0];
+    assert_eq!(change["type"], "change");
+    assert_eq!(change["kind"], "changes_requested");
+    assert_eq!(change["change"], "pr:gh:7:5");
+    assert_eq!(change["repo"], "org/app");
+    assert_eq!(change["standing"]["review"], "changes_requested");
+    assert_eq!(change["standing_read_ms"], now - 30_000);
+    assert_eq!(change["next"], "ngt pr status pr:gh:7:5");
+    let next = v["end"]["next"].as_str().unwrap().to_owned();
+    // After its cursor: nothing new, and the cursor stays.
+    let out = read(Some(&next));
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["items"].as_array().unwrap().len(), 0, "{v}");
+    assert_eq!(v["end"]["next"], next.as_str());
+    // Another log's cursor (a rebuilt cache): gone.
+    let other = format!("v1.{}.1", "0".repeat(32));
+    let out = read(Some(&other));
+    assert_eq!(out.status.code(), Some(7), "{out:?}");
+    assert_eq!(json_error(&out)["error"]["code"], "cursor_gone");
+    assert_eq!(read(Some("x")).status.code(), Some(2));
+    let out = sb.run(&["next", "--json", "--after", &next], &[]);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+}
+
 #[test]
 fn no_command_without_terminal_is_a_usage_error() {
     let sb = Sandbox::new("bare");

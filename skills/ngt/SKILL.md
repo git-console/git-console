@@ -110,6 +110,12 @@ ngt issue comment|label|assign|close|reopen|transfer OWNER/NAME#N ... --ndjson [
   changes: mention it last, or leave it out if the user asks for what
   needs them now. `--limit N` keeps the first N rows; `end.more: true`
   says more wait.
+- **What changed on what I follow?** `ngt next --following --ndjson`: one
+  `change` record per news event (CI failed, approved, merged, released,
+  reverted…) on the user's own PRs and what they chose to follow, oldest
+  first, with the next command. Keep `end.next` and pass it with
+  `--after` next time; `cursor_gone` (7) means read again without it. A
+  `standing` is as of `standing_read_ms`, not now: run its `next`.
 - **What did I ship?** `ngt shipped --ndjson --sync`: my PRs of the
   window, counted (opened, merged, released, reverted, closed, open and
   what waits on me), each count with its PRs' URLs; a count with

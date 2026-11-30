@@ -112,6 +112,33 @@ impl Cursor {
     }
 }
 
+impl Cursor {
+    /// `check`, for the change log (`ngt next --following`): the cursor
+    /// must be of this log (its own ID: a rebuild starts a new one, a
+    /// history resync keeps it), and the prune must not have removed an
+    /// event after it.
+    pub fn check_log(&self, page: &crate::follow_log::LogPage) -> Result<()> {
+        let Some(id) = &page.log_id else {
+            return Err(Error::CursorGone(
+                "this cache has no change log yet (rebuilt since the cursor)".into(),
+            ));
+        };
+        if self.cache_id != *id {
+            return Err(Error::CursorGone(
+                "the cursor is from another change log (the cache was rebuilt, or another account)"
+                    .into(),
+            ));
+        }
+        if self.seq < page.gone {
+            return Err(Error::CursorGone(
+                "events after the cursor were removed with their change (90 days after its last pass)"
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// `--fields`: the row fields to keep. `type` and `trust` always stay: a
 /// label is never projected away (NEX-82).
 pub fn project(record: Value, fields: Option<&[String]>) -> Value {
@@ -1669,6 +1696,78 @@ pub fn next_issue(
         snoozed: crate::next::issues::holds(snoozes, row),
         trust: next_issue_trust(row, vis),
     })))
+}
+
+/// Fields of `next --following` that hold host text.
+pub const UNTRUSTED_FOLLOWING: &[&str] = &["repo", "subject", "release"];
+
+/// The `meta` record of `next --following` (NEX-438, ADR 0036).
+pub fn following_meta(
+    account: &str,
+    now_ms: i64,
+    page: &crate::follow_log::LogPage,
+    since_ms: Option<i64>,
+    follows_error: Option<&str>,
+    vis: &Visibility,
+) -> Value {
+    value(r::FollowingRecord::Meta(r::FollowingMeta {
+        schema: SCHEMA,
+        command: "next --following",
+        account: account.to_owned(),
+        read_at_ms: now_ms,
+        passed_ms: page.passed_ms,
+        since_ms,
+        follows_error: follows_error.map(clean),
+        untrusted_fields: UNTRUSTED_FOLLOWING,
+        trust: Trust::strictest(
+            page.rows
+                .iter()
+                .map(|row| Trust::host_text(vis.of_id(row.pr.repo_db_id))),
+        ),
+    }))
+}
+
+/// A `change` record of `next --following`: one event of the log.
+pub fn following_change(row: &crate::follow_log::Logged, vis: &Visibility) -> Value {
+    value(r::FollowingRecord::Change(Box::new(r::FollowingChange {
+        seq: row.seq,
+        change: row.change.to_string(),
+        pr: row.pr.to_string(),
+        repo: row.repo.as_deref().map(clean),
+        number: row.pr.number,
+        kind: row.kind.as_str(),
+        subject: clean(&row.subject),
+        at_ms: row.host_ms,
+        seen_ms: row.seen_ms,
+        standing: row.standing.as_ref().map(|s| r::FollowingStanding {
+            stage: s.stage.clone(),
+            track: s.track.clone(),
+            why: s.why.clone(),
+            ci: s.ci.clone(),
+            release: s.release.as_deref().map(clean),
+            review: s.review.clone(),
+        }),
+        standing_read_ms: row.standing_read_ms,
+        followed: row.followed,
+        next: format!("ngt pr status {}", row.pr),
+        trust: Trust::host_text(vis.of_id(row.pr.repo_db_id)),
+    })))
+}
+
+/// The `end` record of `next --following`: `next` is the cursor, `null`
+/// while the cache has no change log.
+pub fn following_end(page: &crate::follow_log::LogPage) -> Value {
+    value(r::FollowingRecord::End(r::OneEnd {
+        count: page.rows.len(),
+        more: page.more,
+        next: page.log_id.as_ref().map(|id| {
+            Cursor {
+                cache_id: id.clone(),
+                seq: page.next,
+            }
+            .encode()
+        }),
+    }))
 }
 
 /// The `end` record of `next`: the rows printed, and `more` when

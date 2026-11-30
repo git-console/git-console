@@ -2350,7 +2350,7 @@ impl App {
             grammar::Command::Issue(_) => {
                 return Err("issue runs in a shell: ngt issue list|comment|label|…".into());
             }
-            grammar::Command::Next => {
+            grammar::Command::Next(_) => {
                 self.bar = None;
                 // Opened, the view asks for the queue (`reopen`).
                 self.handle_action(self.next_view());

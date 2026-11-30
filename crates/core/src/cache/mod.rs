@@ -2032,6 +2032,19 @@ impl Cache {
             .await
     }
 
+    /// A page of the change log for a reader (`ngt next --following`):
+    /// news only, after `after` or seen since `since_ms`, at most `limit`.
+    /// See [`read::change_log`].
+    pub async fn change_log(
+        &self,
+        after: Option<i64>,
+        since_ms: i64,
+        limit: usize,
+    ) -> Result<crate::follow_log::LogPage> {
+        self.read(move |conn| read::change_log(conn, after, since_ms, limit))
+            .await
+    }
+
     /// What is followed, with where each stands as of `now_ms` (NEX-438).
     /// See [`read::followed`].
     pub async fn followed(

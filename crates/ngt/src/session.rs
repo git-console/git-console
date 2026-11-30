@@ -163,6 +163,7 @@ pub async fn source(
     let mut write = None;
     let mut failures = None;
     let mut issue_write = None;
+    let mut follows_error = None;
     let synced = fetch != ngt_cli::Fetch::Nothing;
     let (cache, account) = if synced {
         let host = gh_host.or(last.map(|o| o.account.host));
@@ -176,13 +177,15 @@ pub async fn source(
         // of them: the sync does not wait for it.
         let follows = {
             let file = ngt_core::follows::file(&state_dir, c.cache.account());
-            tokio::task::spawn_blocking(move || ngt_core::follows::load(&file))
+            let read = tokio::task::spawn_blocking(move || ngt_core::follows::load(&file))
                 .await
-                .map_err(|e| Error::stopped("reading the follow file", &e))?
-                .unwrap_or_else(|e| {
-                    tracing::warn!("{}", e.log_text());
-                    Default::default()
-                })
+                .map_err(|e| Error::stopped("reading the follow file", &e))?;
+            read.unwrap_or_else(|e| {
+                tracing::warn!("{}", e.log_text());
+                // Its words name no path.
+                follows_error = Some(e.to_string());
+                Default::default()
+            })
         };
         match &fetch {
             ngt_cli::Fetch::All(args) => {
@@ -340,6 +343,32 @@ pub async fn source(
             }
             ngt_cli::Fetch::Next => {
                 next_sync(&c.provider, &c.cache, &sections).await?;
+            }
+            // NEX-438, ADR 0036: what `next --following` reads, then the
+            // change log's pass. With no choices read, no pass: it would
+            // find every chosen change gone.
+            ngt_cli::Fetch::Following => {
+                next_sync(&c.provider, &c.cache, &sections).await?;
+                let w = ngt_core::events::sync_world(
+                    &c.provider,
+                    &c.cache,
+                    &repos,
+                    &follows,
+                    ngt_core::time::now_ms,
+                )
+                .await?;
+                tracing::info!(
+                    repos = w.repos,
+                    failed = w.failed.len(),
+                    "my PRs and my world synced for what is followed"
+                );
+                if follows_error.is_none() {
+                    let pass = c
+                        .cache
+                        .follow_pass(follows.clone(), ngt_core::time::now_ms())
+                        .await?;
+                    tracing::info!(events = pass.events, "the change log's pass ran");
+                }
             }
             // NEX-403: what the CI board's `r` reads: my PRs (with
             // their details), then my world's default branches.
@@ -516,6 +545,7 @@ pub async fn source(
         triage,
         issue_write,
         repo_from: None,
+        follows_error,
     })
 }
 

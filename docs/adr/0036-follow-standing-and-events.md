@@ -66,8 +66,14 @@ watch per PR that ends at the merge.
 - The pass is a job of the cache's writer after the sync's writes, never
   in the session's answers: the view of what is followed is the
   reader's. A follow file that cannot be read runs no pass.
-- `seq` restarts after a rebuild: a cursor names the cache's ID, and one
-  of another cache answers `cursor_gone`.
+- `seq` restarts after a rebuild: a cursor names the log's own ID
+  (`meta.change_log_id`, set by the first pass), and one of another log
+  answers `cursor_gone`. Not the cache's ID: a history resync renews that
+  one and leaves the log as it is (re-review of #866).
+- The reader for agents is `ngt next --following` and MCP `next` with
+  `following`, not a new tool (doc 69, section 6): the news after a
+  cursor, or of the last 24 hours, each with its standing as old as the
+  pass that stored it (review of the plan).
 - Kept: a change stays 90 days after its last pass, with its events;
   the events of a change still followed are not pruned, or a pruned fact
   would come back as news.

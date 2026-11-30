@@ -174,7 +174,7 @@ fn feed_flags_of(words: &[&str]) -> &'static [&'static str] {
         ["activity"] => &["after", "fields", "limit", "ndjson", "sync"],
         ["landed"] => &["fields", "ndjson", "sync"],
         ["search"] => &["fields", "limit", "ndjson"],
-        ["next"] => &["limit", "ndjson", "sync"],
+        ["next"] => &["after", "limit", "ndjson", "sync"],
         ["pr", "list"] => &["fields", "limit", "ndjson", "sync"],
         ["pr", "show" | "status"] | ["xray", "path"] | ["agent-context"] | ["ci"] | ["shipped"] => {
             &["ndjson", "sync"]
@@ -196,13 +196,17 @@ fn feed_flags_of(words: &[&str]) -> &'static [&'static str] {
 fn own_help(id: &str, words: &[&str]) -> Option<&'static str> {
     Some(match (id, words) {
         ("limit", ["activity"]) => "At most N rows per page, 1 to 2000 (default 500)",
-        ("limit", ["next"] | ["pr", "list"] | ["issue", "list"]) => {
-            "Only the first N rows, 1 to 2000"
+        ("limit", ["next"]) => {
+            "Only the first N rows, 1 to 2000; with --following, at most N per page (default 500)"
         }
+        ("limit", ["pr", "list"] | ["issue", "list"]) => "Only the first N rows, 1 to 2000",
         ("limit", ["issue", "triage"]) => "Only the first N rows, 1 to 1000",
         ("limit", ["search"]) => "At most N PRs, up to 200",
         ("limit", ["xray", "pr"]) => "At most N commits per page, 1 to 250",
         ("limit", ["xray", "compare"]) => "At most N files per page, 1 to 300",
+        ("after", ["next"]) => {
+            "With --following: only the changes after this cursor, the `next` of an `end` record"
+        }
         ("after", ["activity"]) => {
             "Only the events after this cursor: the `next` of an `end` record"
         }
@@ -315,6 +319,9 @@ pub enum Fetch {
     All(ngt_core::grammar::SyncArgs),
     /// `:next`'s three built-in searches, then my PRs' details (NEX-64).
     Next,
+    /// `next --following` (NEX-438): `Next`'s reads, then my world's with
+    /// the repos of what I follow, then the change log's pass.
+    Following,
     /// Shipped's census of this many days (`shipped --sync`, NEX-440).
     Shipped(u32),
     /// What the CI board shows (`ci --sync`, NEX-403), as its `r` in the
@@ -748,11 +755,13 @@ where
         ));
     }
     let search = matches!(command, Command::Search(_));
-    let next = matches!(command, Command::Next);
-    if next && (cli.feed.after.is_some() || cli.feed.fields.is_some()) {
+    let next = matches!(command, Command::Next(_));
+    let following = matches!(command, Command::Next(a) if a.following);
+    if next && (cli.feed.fields.is_some() || (cli.feed.after.is_some() && !following)) {
         return Err(Error::Usage(
-            "`next` prints the queue from the top: --limit N cuts it; --after and --fields \
-             work only with `activity`, `landed` and `search`"
+            "`next` prints the queue from the top: --limit N cuts it; --after works with \
+             `next --following` (and `activity`), --fields with `activity`, `landed` and \
+             `search`"
                 .into(),
         ));
     }
@@ -1131,7 +1140,23 @@ where
                 .await
                 .map(Printed::from)
         }
-        Command::Next => {
+        // What changed on what I follow (NEX-438, ADR 0036). A cursor that
+        // ngt did not give is a usage error before any read.
+        Command::Next(args) if args.following => {
+            let after = (cli.feed.after.as_deref())
+                .map(ngt_core::agent::Cursor::parse)
+                .transpose()?;
+            let src = source(if cli.feed.sync {
+                Fetch::Following
+            } else {
+                Fetch::Nothing
+            })
+            .await?;
+            feeds::following(after, cli.feed.limit, out, &src)
+                .await
+                .map(Printed::from)
+        }
+        Command::Next(_) => {
             let src = source(if cli.feed.sync {
                 Fetch::Next
             } else {
@@ -1273,7 +1298,7 @@ mod tests {
         ),
         (&["landed"], &["fields", "ndjson", "sync"]),
         (&["search", "x"], &["fields", "limit", "ndjson"]),
-        (&["next"], &["limit", "ndjson", "sync"]),
+        (&["next"], &["after", "limit", "ndjson", "sync"]),
         (&["pr", "list"], &["fields", "limit", "ndjson", "sync"]),
         (&["pr", "show", "o/r#1"], &["ndjson", "sync"]),
         (&["pr", "status", "o/r#1"], &["ndjson", "sync"]),
@@ -1388,6 +1413,10 @@ mod tests {
         };
         let next = help(&["next"]);
         assert!(next.contains("Only the first N rows, 1 to 2000"), "{next}");
+        assert!(
+            next.contains("With --following: only the changes after this cursor"),
+            "{next}"
+        );
         assert!(!next.contains("xray"), "{next}");
         let xray = help(&["xray", "pr"]);
         assert!(

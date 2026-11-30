@@ -59,6 +59,9 @@ pub struct Source {
     /// NEX-425), for `meta.repo_from`; `ngt_cli::run` sets it from the
     /// command line.
     pub repo_from: Option<String>,
+    /// Why the follow file could not be read (NEX-438), with no path.
+    /// `None`: it was read, or this command did not read it.
+    pub follows_error: Option<String>,
 }
 
 /// `meta.repo_from` (NEX-245, NEX-425): where the binary took the repo
@@ -587,6 +590,97 @@ pub async fn next(limit: Option<usize>, out: OutputMode, src: &Source) -> Result
         ),
         rows,
         agent::next_end(shown, shown < items.len()),
+        None,
+    ))
+}
+
+/// `next --following` (NEX-438, ADR 0036): what changed on what the user
+/// follows, from the change log: the news after `after`, or of the last
+/// 24 hours, oldest first, at most `limit` (1 to 2000, default 500). A
+/// cursor of another log, or into events the prune removed, is
+/// `cursor_gone`.
+pub async fn following(
+    after: Option<Cursor>,
+    limit: Option<usize>,
+    out: OutputMode,
+    src: &Source,
+) -> Result<String> {
+    use ngt_core::follow_log::NEWS_WINDOW_MS;
+    use ngt_core::text::clean;
+    let limit = limit.unwrap_or(agent::DEFAULT_LIMIT);
+    if !(1..=agent::MAX_LIMIT).contains(&limit) {
+        return Err(Error::Usage(format!(
+            "--limit must be 1 to {}",
+            agent::MAX_LIMIT
+        )));
+    }
+    let since = after.is_none().then(|| src.now_ms - NEWS_WINDOW_MS);
+    let page = (src.cache)
+        .change_log(after.as_ref().map(|c| c.seq), since.unwrap_or(0), limit)
+        .await?;
+    if let Some(cursor) = &after {
+        cursor.check_log(&page)?;
+    }
+    if out == OutputMode::Human {
+        let short = |subject: &str| match subject.len() {
+            40 if subject.bytes().all(|b| b.is_ascii_hexdigit()) => subject[..7].to_owned(),
+            _ => clean(subject),
+        };
+        let mut lines: Vec<String> = (page.rows.iter())
+            .map(|row| {
+                let at = ngt_core::time::ago(src.now_ms, row.host_ms.unwrap_or(row.seen_ms));
+                let place = match &row.repo {
+                    Some(repo) => format!("{}#{}", clean(repo), row.pr.number),
+                    None => format!("{} (repo not stored)", row.pr),
+                };
+                let stands = row
+                    .standing
+                    .as_ref()
+                    .map_or(String::new(), |s| format!("  ({} · {})", s.stage, s.track));
+                format!(
+                    "{at}  {}  {place}  {}{stands}",
+                    row.kind.as_str(),
+                    short(&row.subject)
+                )
+            })
+            .collect();
+        if let Some(e) = &src.follows_error {
+            lines.push(format!("{}: no pass ran", clean(e)));
+        }
+        let pass = match page.passed_ms {
+            Some(at) => format!("last pass {}", ngt_core::time::ago(src.now_ms, at)),
+            None => "no pass yet: the TUI runs one after each sync, or pass --sync".to_owned(),
+        };
+        let mut footer = vec![count(page.rows.len() as u64, "change", "changes"), pass];
+        if page.more
+            && let Some(id) = &page.log_id
+        {
+            let next = Cursor {
+                cache_id: id.clone(),
+                seq: page.next,
+            };
+            footer.push(format!("more: --after {}", next.encode()));
+        }
+        footer.push(src.account.clone());
+        lines.push(footer.join(" · "));
+        return Ok(lines.join("\n"));
+    }
+    let vis = src.cache.visibility().await?;
+    let rows = (page.rows.iter())
+        .map(|row| agent::following_change(row, &vis))
+        .collect();
+    Ok(render(
+        out,
+        agent::following_meta(
+            &src.account,
+            src.now_ms,
+            &page,
+            since,
+            src.follows_error.as_deref(),
+            &vis,
+        ),
+        rows,
+        agent::following_end(&page),
         None,
     ))
 }

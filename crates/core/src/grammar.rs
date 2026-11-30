@@ -35,7 +35,7 @@ pub enum Command {
     Landed(LandedArgs),
     /// The PRs that wait on me, each with its reasons.
     #[command(long_about = NEXT_HELP, after_long_help = EXAMPLES_NEXT)]
-    Next,
+    Next(NextArgs),
     /// My PRs of a window: what I opened, merged and closed, what shipped,
     /// what was reverted, and what waits.
     #[command(long_about = SHIPPED_HELP, after_long_help = EXAMPLES_SHIPPED)]
@@ -374,7 +374,9 @@ pub struct SchemaArgs {
 
 const NEXT_HELP: &str = "The PRs that wait on me, each with its reasons.
 
-Derived from what ngt stored, never guessed: review requested of me, new commits since my review, my PRs with changes requested or failing CI, my PRs blocked (and why), and my PRs ready to merge or in the merge queue. Others' PRs come first. Three built-in searches feed it; --sync reads them, and the details of my PRs, first. What ngt could not tell is counted in the meta record, never shown as a reason.";
+Derived from what ngt stored, never guessed: review requested of me, new commits since my review, my PRs with changes requested or failing CI, my PRs blocked (and why), and my PRs ready to merge or in the merge queue. Others' PRs come first. Three built-in searches feed it; --sync reads them, and the details of my PRs, first. What ngt could not tell is counted in the meta record, never shown as a reason.
+
+--following prints what changed on what I follow instead (my PRs, and the PRs and issues I chose with `*` in the TUI): one record per event of the change log, oldest first, each with the change's standing as of the last pass (meta.passed_ms) and the command that shows it now. With --after CURSOR (the `next` of an `end` record), the events after it; without, those of the last 24 hours. A cursor of another log (a rebuilt cache) is cursor_gone (exit 7). --sync reads the searches, then the repos of my world and of what I follow, then runs the log's pass.";
 
 const SHIPPED_HELP: &str = "My PRs of a window: what I opened, merged and closed, what shipped, what was reverted, and what waits.
 
@@ -480,6 +482,15 @@ pub struct CiRerunArgs {
     /// Send the re-runs the dry run named: pass the `plan_id` it printed.
     #[arg(long, value_name = "PLAN_ID")]
     pub confirm: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Args)]
+pub struct NextArgs {
+    // NEX-438, ADR 0036.
+    /// What changed on what I follow, from the change log: the news
+    /// after --after, or of the last 24 hours.
+    #[arg(long)]
+    pub following: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Args)]
@@ -729,7 +740,10 @@ const EXAMPLES_NEXT: &str = "Examples:
   ngt next
 
   # Read the searches from GitHub first; the first 10 only
-  ngt next --sync --limit 10";
+  ngt next --sync --limit 10
+
+  # What changed on what I follow since the last call
+  ngt next --following --json --after v1.0123456789abcdef0123456789abcdef.42";
 
 const EXAMPLES_SHIPPED: &str = "Examples:
   # My PRs of the last 30 days, read from GitHub first
@@ -1088,7 +1102,7 @@ impl Command {
             | Self::Sync(_)
             | Self::Activity(_)
             | Self::Landed(_)
-            | Self::Next
+            | Self::Next(_)
             | Self::Shipped(_)
             | Self::Issues
             | Self::Search(_)

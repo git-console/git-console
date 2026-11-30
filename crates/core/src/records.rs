@@ -1385,6 +1385,98 @@ pub struct OneEnd {
     pub next: Option<String>,
 }
 
+// `ngt next --following` (NEX-438, ADR 0036)
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum FollowingRecord {
+    Meta(FollowingMeta),
+    /// One event of the change log: news about what the user follows.
+    Change(Box<FollowingChange>),
+    /// `next`: the cursor for `--after` (`v1.<log id>.<seq>`); `null`
+    /// while the cache has no change log yet.
+    End(OneEnd),
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct FollowingMeta {
+    pub schema: u32,
+    /// `next --following`.
+    pub command: &'static str,
+    pub account: String,
+    pub read_at_ms: i64,
+    /// When the last pass of the change log ended: each record's
+    /// `standing` is as old as a pass, never live. `null`: no pass has run
+    /// in this cache (the TUI runs one after each sync; so does `--sync`).
+    pub passed_ms: Option<i64>,
+    /// With no cursor, the records are the news ngt saw since this time
+    /// (24 hours before the read). `null` with `--after`.
+    pub since_ms: Option<i64>,
+    /// Why the follow file could not be read, with no path: `--sync` then
+    /// ran no pass (it would find every chosen change gone). `null`: it
+    /// was read, or not needed.
+    pub follows_error: Option<String>,
+    pub untrusted_fields: Untrusted,
+    pub trust: Trust,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct FollowingChange {
+    /// Its place in the log, oldest first.
+    pub seq: i64,
+    /// The followed change: `pr:...` or `issue:...`.
+    pub change: String,
+    /// The PR it is about (`pr:...`): the change, or an issue's fix.
+    pub pr: String,
+    /// That PR's repo, `owner/name`. `null`: the repo is not stored.
+    pub repo: Option<String>,
+    pub number: u64,
+    /// `opened`, `ready`, `approved`, `changes_requested`,
+    /// `checks_failed`, `checks_passed`, `queued`, `left_queue`, `merged`,
+    /// `closed`, `main_passed`, `main_failed`, `reverted` or `released`
+    /// (`docs/specs/follow.md`, section 3).
+    pub kind: &'static str,
+    /// What it is about: a head, revert or tip commit, a tag (host text),
+    /// a time, or the kind itself (a merge, a close).
+    pub subject: String,
+    /// The host's time of it. `null`: the host gave none.
+    pub at_ms: Option<i64>,
+    /// When a pass of ngt found it.
+    pub seen_ms: i64,
+    /// The change's standing as the log keeps it. `null`: none stored.
+    pub standing: Option<FollowingStanding>,
+    /// When a pass last found the change with this standing: the standing
+    /// is as old as that, never live (review of the plan; see
+    /// `meta.passed_ms`). `pr status --sync` reads it now.
+    pub standing_read_ms: i64,
+    /// The last pass found it followed. `false`: unfollowed or muted
+    /// since, or past the read cap.
+    pub followed: bool,
+    /// The command that shows it now, by the PR's ID (no host text).
+    pub next: String,
+    pub trust: Trust,
+}
+
+/// A standing as the change log stores it (`follow_log::standing_json`).
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct FollowingStanding {
+    /// `draft`, `review`, `queue`, `main_ci`, `unreleased`, `released`,
+    /// `landed`, `closed` or `merged_elsewhere`.
+    pub stage: String,
+    /// `on`, `off` or `unknown`.
+    pub track: String,
+    /// Why it is off or not known. `null`: on its path.
+    pub why: Option<String>,
+    /// CI on its commit on the default branch: `passed`, `failed`,
+    /// `no_checks` or `not_known`.
+    pub ci: String,
+    /// The first release that holds it (a tag: host text). `null`: none.
+    pub release: Option<String>,
+    /// GitHub's review decision as the log last knew it: `approved`,
+    /// `changes_requested` or `neither`. `null`: not known.
+    pub review: Option<String>,
+}
+
 // `ngt next`
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]
@@ -4950,6 +5042,7 @@ pub const COMMANDS: &[&str] = &[
     "landed",
     "search",
     "next",
+    "next --following",
     "pr status",
     "pr show",
     "pr list",
@@ -5044,6 +5137,7 @@ pub fn schema_of(command: &str) -> Option<schemars::Schema> {
         "landed" => generator().into_root_schema_for::<LandedRecord>(),
         "search" => generator().into_root_schema_for::<SearchRecord>(),
         "next" => generator().into_root_schema_for::<NextRecord>(),
+        "next --following" => generator().into_root_schema_for::<FollowingRecord>(),
         "pr status" => generator().into_root_schema_for::<PrStatusRecord>(),
         "pr show" => generator().into_root_schema_for::<PrShowRecord>(),
         "pr list" => generator().into_root_schema_for::<PrListRecord>(),
