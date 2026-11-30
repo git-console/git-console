@@ -140,7 +140,7 @@ data.
 | Record | Fields |
 |---|---|
 | `meta` | `schema`, `command` (`"pr overlap"`), `account`, `read_at_ms`, `repo` (`--repo`, or `null`), `prs` (open PRs looked at), `repos`, `overlapping` (PRs in a group), `not_known` (PRs whose files are not known), `files_read_at_ms` (the oldest file list), `problems` (why a section's last file read failed), `untrusted_fields`, `trust` |
-| `group` | `repo`, `base`, `prs` (`[{id, number, title, author, author_kind, draft, mergeable, updated_at_ms, files_read_at_ms}]`, newest first; `mergeable` is GitHub's for the PR's own head against the base, or `"unknown"`, and says nothing about the other PRs), `paths` (the files every PR of the group changes) |
+| `group` | `repo`, `base`, `prs` (`[{id, number, title, author, author_kind, draft, mergeable, ci, ci_unknown, ci_at_ms, ci_runs, updated_at_ms, files_read_at_ms}]`, newest first; `mergeable` is GitHub's for the PR's own head against the base, or `"unknown"`, and says nothing about the other PRs; `ci`, `ci_unknown`, `ci_at_ms` and `ci_runs` as in `pr list` (#881): CI not read is `"unknown"`), `paths` (the files every PR of the group changes) |
 | `not_known` | `id`, `repo`, `number`, `title`, `base`, `why` (`not_read`, `cut`: more files than ngt read, `no_base`), `listed`, `total` (for `cut`). It may overlap: ngt cannot tell, never "no overlap" |
 | `end` | `count`, `more` (false), `next` (`null`) |
 

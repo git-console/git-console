@@ -408,7 +408,8 @@ impl Events {
     /// Open PRs on cli/cli's trunk in the review queue, at the heads of a
     /// real file-list answer (NEX-173), with those lists: #13017 (195
     /// files, cut at 100), #14564 and #11569. Titles are made up. A made-up
-    /// #1 changes one file of #14564 and one of its own.
+    /// #1 changes one file of #14564 and one of its own; its CI fails
+    /// (#881). The CI of the others is not read.
     pub fn store_overlap(&self) {
         let now = ngt_core::time::now_ms();
         let mut lists = ngt_github::file_lists::from_answer(
@@ -460,9 +461,10 @@ impl Events {
                     head_ref: None,
                     my_review: None,
                     review_decision: None,
-                    ci_state: None,
+                    // #881: the made-up #1 fails; the others' CI is not read.
+                    ci_state: (number == 1).then_some(ngt_proto::CiState::Failure),
                     head_sha: Some(list.head_oid.clone()),
-                    ci_known: false,
+                    ci_known: number == 1,
                     head_at_ms: None,
                     review_known: false,
                     opinions: None,

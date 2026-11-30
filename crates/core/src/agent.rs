@@ -1530,8 +1530,11 @@ pub fn overlap_meta(
     }))
 }
 
-/// The rows of `pr overlap`: each group, then each PR not known.
+/// The rows of `pr overlap`: each group, then each PR not known. A PR's
+/// `ci` comes from the row the map read, at the map's read time, as in
+/// `pr list` (#881): no second read.
 pub fn overlap_rows(map: &crate::overlap::Map, vis: &Visibility) -> Vec<Value> {
+    let now_ms = map.read_at_ms;
     let groups = map.groups.iter().map(|g| {
         value(r::OverlapRecord::Group(r::OverlapGroup {
             repo: clean(&g.repo),
@@ -1547,6 +1550,10 @@ pub fn overlap_rows(map: &crate::overlap::Map, vis: &Visibility) -> Vec<Value> {
                     author_kind: m.pr.author_kind.as_str(),
                     draft: m.pr.is_draft,
                     mergeable: mergeable_record(crate::merge::mergeable(&m.pr, None)),
+                    ci: ci_code(m.pr.details.as_ref(), now_ms),
+                    ci_unknown: ci_unknown(m.pr.details.as_ref(), now_ms),
+                    ci_at_ms: ci_at(m.pr.details.as_ref()),
+                    ci_runs: ci_runs(m.pr.details.as_ref(), now_ms),
                     updated_at_ms: m.pr.updated_at_ms,
                     files_read_at_ms: m.files_at_ms,
                 })
@@ -7791,6 +7798,79 @@ mod golden {
         let failing = Some(CiState::Failure);
         assert_eq!(words(failing, true, Some(Runs::Running)), all(Value::Null));
         assert_eq!(words(pending, false, Some(Runs::Running)), all(Value::Null));
+    }
+
+    /// #881: a `pr overlap` PR gives `ci`, `ci_unknown`, `ci_at_ms` and
+    /// `ci_runs` from the row the map read, with the same values and the
+    /// same rule as `pr list`. CI not read is `unknown`, never a guess.
+    #[test]
+    fn overlap_prs_give_ci_as_pr_list_does() {
+        use crate::checks::Runs;
+        use ngt_proto::CiState;
+        let vis = Visibility::default();
+        let fields = ["ci", "ci_unknown", "ci_at_ms", "ci_runs"];
+        let both = |pr: PrSummary| {
+            let map = crate::overlap::Map {
+                groups: vec![crate::overlap::Group {
+                    repo: "o/r".into(),
+                    base: "main".into(),
+                    prs: vec![crate::overlap::Member {
+                        pr: pr.clone(),
+                        files_at_ms: 1,
+                    }],
+                    paths: vec!["a.rs".into()],
+                }],
+                read_at_ms: 10,
+                ..Default::default()
+            };
+            let overlap = &overlap_rows(&map, &vis)[0]["prs"][0];
+            let list = pr_list_row(&pr, None, 10, &vis);
+            let pick = |r: &Value| fields.map(|f| r[f].clone());
+            assert_eq!(pick(overlap), pick(&list), "{overlap}");
+            pick(overlap)
+        };
+        let with = |ci: Option<CiState>, known: bool, runs: Option<Runs>| {
+            let mut pr = summary(8, true);
+            if let Some(d) = pr.details.as_mut() {
+                d.ci_known = known;
+                d.ci_state = ci;
+                d.runs = runs;
+            }
+            both(pr)
+        };
+        let pending = Some(CiState::Pending);
+        assert_eq!(
+            with(pending, true, Some(Runs::Running)),
+            ["pending".into(), Value::Null, 3.into(), "running".into()]
+        );
+        assert_eq!(
+            with(pending, true, Some(Runs::Waiting))[3],
+            Value::from("waiting")
+        );
+        assert_eq!(with(pending, true, None)[3], Value::Null);
+        assert_eq!(
+            with(Some(CiState::Failure), true, Some(Runs::Running)),
+            ["failure".into(), Value::Null, 3.into(), Value::Null]
+        );
+        // Not read: `unknown`, never a guess.
+        assert_eq!(
+            with(pending, false, Some(Runs::Running)),
+            [
+                "unknown".into(),
+                "not_read".into(),
+                Value::Null,
+                Value::Null
+            ]
+        );
+        assert_eq!(
+            both(summary(8, false)),
+            [
+                "unknown".into(),
+                "not_read".into(),
+                Value::Null,
+                Value::Null
+            ]
+        );
     }
 
     #[test]

@@ -2479,7 +2479,8 @@ mod agent {
 
     /// NEX-173: open PRs that change the same files, from real file
     /// lists of cli/cli: one group (#14564 and a made-up #1 that
-    /// conflicts with trunk), #13017 not known (100 of 195 files read).
+    /// conflicts with trunk and whose CI fails), #13017 not known (100
+    /// of 195 files read). #14564's CI is not read: `unknown` (#881).
     /// The shape is a contract: golden, with times masked. `--repo` names
     /// one repo; a repo not in the cache is not_found (4); a bad name and
     /// a paging flag are usage errors (2).
@@ -2503,6 +2504,9 @@ mod agent {
                 for p in prs {
                     p["updated_at_ms"] = "[time]".into();
                     p["files_read_at_ms"] = "[time]".into();
+                    if p["ci_at_ms"].is_i64() {
+                        p["ci_at_ms"] = "[time]".into();
+                    }
                 }
             }
         }

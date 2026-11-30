@@ -24211,33 +24211,8 @@ mod ci_board {
         h
     }
 
-    /// #881: the header is one line at 120 columns. It leaves out the
-    /// parts that are 0, and where the long form does not fit it says
-    /// "N ?" for "N not known"; wide enough, it keeps the long form.
-    #[test]
-    fn the_header_fits_one_line_at_120_columns() {
-        let header = |b: CiBoard, cols: u16| {
-            let mut h = asked(IconSet::Unicode);
-            h.app.update(&Update::CiBoard(std::sync::Arc::new(b)));
-            let screen = h.screen(cols, 40);
-            let lines: Vec<&str> = screen.lines().collect();
-            let at = lines
-                .iter()
-                .position(|l| l.contains(" CI · "))
-                .unwrap_or_else(|| panic!("{screen}"));
-            assert_eq!(
-                lines[at + 1].trim_matches(|c| c == ' ' || c == '"'),
-                "",
-                "one line: {screen}"
-            );
-            lines[at].trim_matches('"').trim_end().to_owned()
-        };
-        assert_eq!(
-            header(board(), 120),
-            " CI · 2 of 5 branches red, 1 not known · my PRs: 2 failing, 1 waiting, \
-             1 pending, 2 not known · 1 in a merge queue"
-        );
-        // A PR whose check run is in progress: the long form is 126 cells.
+    /// #881: the fixture with a PR whose check run is in progress too.
+    fn running_board() -> CiBoard {
         let mut running = board();
         let mut pr = running.mine[2].pr.clone();
         pr.id.number = 77;
@@ -24249,15 +24224,64 @@ mod ci_board {
             detail: None,
         });
         running.mine_total += 1;
+        running
+    }
+
+    /// The board's header at `cols`, which must be one line.
+    fn one_line_header(b: CiBoard, cols: u16) -> String {
+        let mut h = asked(IconSet::Unicode);
+        h.app.update(&Update::CiBoard(std::sync::Arc::new(b)));
+        let screen = h.screen(cols, 40);
+        let lines: Vec<&str> = screen.lines().collect();
+        let at = lines
+            .iter()
+            .position(|l| l.contains(" CI · "))
+            .unwrap_or_else(|| panic!("{screen}"));
         assert_eq!(
-            header(running.clone(), 120),
+            lines[at + 1].trim_matches(|c| c == ' ' || c == '"'),
+            "",
+            "one line: {screen}"
+        );
+        lines[at].trim_matches('"').trim_end().to_owned()
+    }
+
+    /// #881: the header is one line at 120 columns. It leaves out the
+    /// parts that are 0, and where the long form does not fit it says
+    /// "N ?" for "N not known" and "N in queue"; wide enough, it keeps
+    /// the long form.
+    #[test]
+    fn the_header_fits_one_line_at_120_columns() {
+        assert_eq!(
+            one_line_header(board(), 120),
+            " CI · 2 of 5 branches red, 1 not known · my PRs: 2 failing, 1 waiting, \
+             1 pending, 2 not known · 1 in a merge queue"
+        );
+        // With a running PR the long form is 126 cells.
+        assert_eq!(
+            one_line_header(running_board(), 120),
             " CI · 2 of 5 branches red, 1 ? · my PRs: 2 failing, 1 running, 1 waiting, \
-             1 pending, 2 ? · 1 in a merge queue"
+             1 pending, 2 ? · 1 in queue"
         );
         assert_eq!(
-            header(running, 150),
+            one_line_header(running_board(), 150),
             " CI · 2 of 5 branches red, 1 not known · my PRs: 2 failing, 1 running, \
              1 waiting, 1 pending, 2 not known · 1 in a merge queue"
+        );
+    }
+
+    /// #881: the header is one line at 80 columns too. There the
+    /// merge-queue count goes first (the MERGE QUEUE part lists those
+    /// PRs); then running, waiting and pending become one "N not
+    /// finished". `failing` always stays, and no word is cut.
+    #[test]
+    fn the_header_fits_one_line_at_80_columns() {
+        assert_eq!(
+            one_line_header(board(), 80),
+            " CI · 2 of 5 branches red, 1 ? · my PRs: 2 failing, 1 waiting, 1 pending, 2 ?"
+        );
+        assert_eq!(
+            one_line_header(running_board(), 80),
+            " CI · 2 of 5 branches red, 1 ? · my PRs: 2 failing, 3 not finished, 2 ?"
         );
     }
 
@@ -24420,6 +24444,36 @@ mod ci_board {
     #[test]
     fn ci_board_ascii_80x24() {
         insta::assert_snapshot!(shown(IconSet::Ascii).screen(80, 24));
+    }
+
+    /// #881: with a running PR too, each width has its header form: "N
+    /// not finished" with no queue count at 80, "N ?" and "N in queue"
+    /// at 120, the long form at 150. Each is one line.
+    fn running_shown(icons: IconSet) -> Harness {
+        let mut h = asked(icons);
+        h.app
+            .update(&Update::CiBoard(std::sync::Arc::new(running_board())));
+        h
+    }
+
+    #[test]
+    fn ci_board_running_80x24() {
+        insta::assert_snapshot!(running_shown(IconSet::Unicode).screen(80, 24));
+    }
+
+    #[test]
+    fn ci_board_running_ascii_80x24() {
+        insta::assert_snapshot!(running_shown(IconSet::Ascii).screen(80, 24));
+    }
+
+    #[test]
+    fn ci_board_running_120x35() {
+        insta::assert_snapshot!(running_shown(IconSet::Unicode).screen(120, 35));
+    }
+
+    #[test]
+    fn ci_board_running_150x40() {
+        insta::assert_snapshot!(running_shown(IconSet::Unicode).screen(150, 40));
     }
 
     /// NEX-259: nothing for 300 ms, then what it reads.

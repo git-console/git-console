@@ -44,6 +44,9 @@ tool copies the matching section into the GitHub release notes.
   gaps, 31 days, GitHub Releases)`. At 80 columns the source goes
   first, then the window; the count stays. Too few, not known, or
   another stage: no row. From the PR's read: no new read.
+- `pr overlap`'s PRs give `ci`, `ci_unknown`, `ci_at_ms` and `ci_runs`
+  (#881), with the same values and rule as `pr list`. CI not read is
+  `unknown`. From the row the map reads: no new read.
 - `pr list`, `pr status` and `next` give `ci_runs` (#881), as `ngt ci`'s
   `pr` records do: with `ci` `pending`, `running` when a check run of
   the head is `IN_PROGRESS`, `waiting` when each check that has not
@@ -1720,6 +1723,11 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- The `:ci` board header fits on one line at 80 columns (#881). Where a
+  form does not fit, it takes the next, shorter one: `N ?` and `N in
+  queue`; then no merge-queue count (the MERGE QUEUE part lists those
+  PRs); then running, waiting and pending as one `N not finished`.
+  `failing` always stays.
 - A cancelled check is no failure (founder, 2026-11-30 (#900)). This
   extends NEX-335 from cancelled Actions runs to every check in
   GitHub's rollup. GitHub's rollup counts a cancelled check run as

@@ -1400,25 +1400,37 @@ impl CiBoardView {
                 })
                 .count()
         };
-        // Only the parts that are not 0 (#881), so the line fits.
-        let parts: Vec<(usize, &str)> = ["failing", "running", "waiting", "pending"]
-            .into_iter()
-            .map(|word| (count(word), word))
-            .filter(|(n, _)| *n > 0)
-            .collect();
-        // `short`: "N ?" for "N not known", as the context panel says it.
-        let words = |short: bool| {
+        let [failing, running, waiting, pending] =
+            ["failing", "running", "waiting", "pending"].map(count);
+        let words = |say: Say| {
+            // "N ?" for "N not known", as the context panel says it.
             let unknown = |n: usize| {
-                if short {
-                    format!("{n} ?")
-                } else {
+                if say == Say::Long {
                     format!("{n} not known")
+                } else {
+                    format!("{n} ?")
                 }
             };
             let mine = if !mine_read(b) {
                 "my PRs not read yet".to_owned()
             } else {
-                let mut said: Vec<String> = parts.iter().map(|(n, w)| format!("{n} {w}")).collect();
+                let going = [
+                    (running, "running"),
+                    (waiting, "waiting"),
+                    (pending, "pending"),
+                ];
+                let mut parts = vec![(failing, "failing")];
+                if say == Say::Together && going.iter().filter(|(n, _)| *n > 0).count() > 1 {
+                    parts.push((running + waiting + pending, "not finished"));
+                } else {
+                    parts.extend(going);
+                }
+                // Only the parts that are not 0 (#881), so the line fits.
+                let mut said: Vec<String> = parts
+                    .iter()
+                    .filter(|(n, _)| *n > 0)
+                    .map(|(n, w)| format!("{n} {w}"))
+                    .collect();
                 if b.mine_unknown > 0 {
                     said.push(unknown(b.mine_unknown));
                 }
@@ -1445,40 +1457,49 @@ impl CiBoardView {
             (branches, mine)
         };
         // What follows "my PRs", in order.
-        let mut tail = Vec::new();
-        if !b.queue.is_empty() {
-            tail.push(Span::raw(format!(" · {} in a merge queue", b.queue.len())));
-        }
-        // What the scope leaves off the board (NEX-321).
-        let hidden = [
-            (b.outside as u64, "repo", "repos"),
-            (b.mine_outside as u64, "PR", "PRs"),
-        ];
-        if let Some(hidden) = super::outside_scope(&self.scope, &hidden) {
-            tail.push(Span::styled(format!(" · {hidden}"), t.muted));
-        }
-        // NEX-255: a read changed too many items to tint them.
-        if self.burst && !self.marks.is_empty() {
-            tail.push(Span::styled(
-                format!(" · {} {} new", t.icons.mark, self.marks.len()),
-                t.new,
-            ));
-        }
-        let mut spans = vec![Span::styled(" CI", t.title), Span::raw(" · ")];
-        // The short form only where the long one does not fit on one line
-        // (#881).
-        let width = |(branches, mine): &(String, String)| {
-            let rest: usize = tail.iter().map(super::text::span_width).sum();
-            spans.iter().map(super::text::span_width).sum::<usize>()
-                + super::text::width(branches)
-                + super::text::width(&format!(" · {mine}"))
-                + rest
+        let tail = |say: Say| {
+            let mut tail = Vec::new();
+            // The row's own words when short: "#2 in queue". Narrower,
+            // the board's MERGE QUEUE part lists them.
+            match say {
+                _ if b.queue.is_empty() => {}
+                Say::Long => tail.push(Span::raw(format!(" · {} in a merge queue", b.queue.len()))),
+                Say::Short => tail.push(Span::raw(format!(" · {} in queue", b.queue.len()))),
+                Say::NoQueue | Say::Together => {}
+            }
+            // What the scope leaves off the board (NEX-321).
+            let hidden = [
+                (b.outside as u64, "repo", "repos"),
+                (b.mine_outside as u64, "PR", "PRs"),
+            ];
+            if let Some(hidden) = super::outside_scope(&self.scope, &hidden) {
+                tail.push(Span::styled(format!(" · {hidden}"), t.muted));
+            }
+            // NEX-255: a read changed too many items to tint them.
+            if self.burst && !self.marks.is_empty() {
+                tail.push(Span::styled(
+                    format!(" · {} {} new", t.icons.mark, self.marks.len()),
+                    t.new,
+                ));
+            }
+            tail
         };
-        let long = words(false);
-        let (branches, mine) = if width(&long) > cols {
-            words(true)
-        } else {
-            long
+        let mut spans = vec![Span::styled(" CI", t.title), Span::raw(" · ")];
+        let start: usize = spans.iter().map(super::text::span_width).sum();
+        // The first form that fits on one line (#881); each is shorter
+        // than the one before. Wider than all of them, the last wraps.
+        let mut say = Say::Long;
+        let ((branches, mine), tail) = loop {
+            let (words, tail) = (words(say), tail(say));
+            let width = start
+                + super::text::width(&words.0)
+                + super::text::width(" · ")
+                + super::text::width(&words.1)
+                + tail.iter().map(super::text::span_width).sum::<usize>();
+            match say.shorter() {
+                Some(next) if width > cols => say = next,
+                _ => break (words, tail),
+            }
         };
         // Red first, so a narrow terminal cuts the rest, not this.
         if !b.red.is_empty() {
@@ -1500,6 +1521,33 @@ impl CiBoardView {
             out.extend(why.map(|why| Line::styled(why, t.warn)));
         }
         out
+    }
+}
+
+/// How the header says its counts (#881), longest first. A form is used
+/// only where the one before it does not fit on one line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Say {
+    /// "N not known", "N in a merge queue".
+    Long,
+    /// "N ?" for "N not known", "N in queue".
+    Short,
+    /// Short, and no merge-queue count: the board's MERGE QUEUE part
+    /// lists those PRs.
+    NoQueue,
+    /// NoQueue, and running, waiting and pending as one "N not finished"
+    /// where more than one of them is not 0. `failing` stays apart.
+    Together,
+}
+
+impl Say {
+    fn shorter(self) -> Option<Self> {
+        match self {
+            Self::Long => Some(Self::Short),
+            Self::Short => Some(Self::NoQueue),
+            Self::NoQueue => Some(Self::Together),
+            Self::Together => None,
+        }
     }
 }
 

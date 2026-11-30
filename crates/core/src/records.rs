@@ -1835,6 +1835,20 @@ pub struct OverlapPr {
     /// `MERGEABLE`, `CONFLICTING` or `UNKNOWN` (GitHub is still checking).
     /// It says nothing about the other PRs of the group.
     pub mergeable: OrUnknown<String>,
+    /// The head's CI, as in `pr list` (#881): `success`, `failure`,
+    /// `pending`, `error`, `expected`, `none` (no checks). `unknown`:
+    /// `ci_unknown` says why.
+    pub ci: OrUnknown<&'static str>,
+    /// As in `pr list`.
+    pub ci_unknown: Option<&'static str>,
+    /// As in `pr list`: when ngt last saw this `ci` state from GitHub.
+    /// `null`: no CI state was read.
+    pub ci_at_ms: Option<i64>,
+    /// As in `pr list` (#881): with `ci` `pending`, `running` (a check
+    /// run is `IN_PROGRESS`) or `waiting` (each check that has not
+    /// finished is a run that waits to start). `null`: the head's stored
+    /// checks do not say, or `ci` is not `pending`.
+    pub ci_runs: Option<&'static str>,
     pub updated_at_ms: i64,
     /// When its file list was read.
     pub files_read_at_ms: i64,

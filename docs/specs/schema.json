@@ -12535,6 +12535,32 @@
               "description": "As in `pr show` (NEX-237).",
               "type": "string"
             },
+            "ci": {
+              "$ref": "#/$defs/OrUnknown",
+              "description": "The head's CI, as in `pr list` (#881): `success`, `failure`,\n`pending`, `error`, `expected`, `none` (no checks). `unknown`:\n`ci_unknown` says why."
+            },
+            "ci_at_ms": {
+              "description": "As in `pr list`: when ngt last saw this `ci` state from GitHub.\n`null`: no CI state was read.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "ci_runs": {
+              "description": "As in `pr list` (#881): with `ci` `pending`, `running` (a check\nrun is `IN_PROGRESS`) or `waiting` (each check that has not\nfinished is a run that waits to start). `null`: the head's stored\nchecks do not say, or `ci` is not `pending`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "ci_unknown": {
+              "description": "As in `pr list`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "draft": {
               "type": "boolean"
             },
@@ -12571,6 +12597,10 @@
             "author_kind",
             "draft",
             "mergeable",
+            "ci",
+            "ci_unknown",
+            "ci_at_ms",
+            "ci_runs",
             "updated_at_ms",
             "files_read_at_ms"
           ],
