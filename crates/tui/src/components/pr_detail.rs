@@ -2652,6 +2652,12 @@ impl PrDetailView {
         let Some(mut list) = self.drift_list.take() else {
             return Action::None;
         };
+        // `?` is the app's help, of the list's own keys (#843); in the
+        // filter it is a letter.
+        if key.code == KeyCode::Char('?') && !list.typing() {
+            self.drift_list = Some(list);
+            return Action::None;
+        }
         let prs = self.drift_rows();
         let keep = list.chosen(prs).map(|i| (prs[i].number, i));
         match list.key(&key, prs) {
@@ -3703,13 +3709,23 @@ impl Component for PrDetailView {
 
     /// The merge key's note: the Merge line's verdict (NEX-257).
     fn note(&self, index: usize) -> Option<super::ActionNote> {
-        (index == MERGE)
+        (index == MERGE && self.drift_list.is_none())
             .then(|| super::merge_note(&self.pr, self.detail.as_ref()))
             .flatten()
     }
 
     fn name(&self) -> &'static str {
+        // The `B` list has the keys (#843): its own help.
+        if self.drift_list.is_some() {
+            return super::drift::NAME;
+        }
         NAME
+    }
+
+    /// The `B` list shows each PR's author (#843): `?` says what a bot's
+    /// mark is.
+    fn has_authors(&self) -> bool {
+        self.drift_list.is_some()
     }
 
     /// The wait label's next step, while the description or the detail
@@ -3832,10 +3848,18 @@ impl Component for PrDetailView {
     }
 
     fn keymap(&self) -> &'static [Entry] {
+        // While the `B` list is open it takes the keys: its table is the
+        // one `?` and the header read (#843, doc 73 rule 7).
+        if self.drift_list.is_some() {
+            return super::drift::KEYS;
+        }
         KEYS
     }
 
     fn available(&self, index: usize) -> bool {
+        if self.drift_list.is_some() {
+            return true;
+        }
         let loaded = self.node_id.is_some();
         let threads = self.threads().len();
         let offered = |kind| loaded && offered(kind, &self.pr);
@@ -3912,6 +3936,10 @@ impl Component for PrDetailView {
     }
 
     fn run(&mut self, index: usize, key: KeyEvent) -> Action {
+        // An entry of the `B` list's table (`keymap`), run from `?`.
+        if self.drift_list.is_some() {
+            return self.drift_key(key);
+        }
         let scroll = self.scroll.get();
         match index {
             SCROLL if matches!(key.code, KeyCode::Char('k') | KeyCode::Up) => {

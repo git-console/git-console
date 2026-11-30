@@ -2687,6 +2687,11 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- `?` over the PR view's base-moved list (`B`) opens the list's own help
+  (#843): its keys (`j/k`, Enter, `d`, `/`, Esc, `q`, `g/G`, pages) and
+  what a bot's mark is. It did nothing before. The header over the open
+  list offers its keys too, where it offered the PR view's (approve,
+  comment, sync), which do nothing while the list has the keys.
 - `*` on my own PR that ended over 30 days ago now follows it, as the
   Following list counts it no longer mine (#865); before, it saved a mute
   that changed nothing and the header said it was muted. When ngt cannot

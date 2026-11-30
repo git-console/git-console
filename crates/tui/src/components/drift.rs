@@ -16,9 +16,93 @@ use super::popup::{Choice, backdrop, centred, skip_to, with_cursor};
 use super::text::{author, author_cell, clean, fit, fit_middle, width};
 use crate::action::{Action, Goal};
 use crate::format::ago;
+use crate::keys::{Entry, Group, HELP_ONLY, Key};
 use crate::theme::Theme;
 
 /// The list's rows at most on screen, and its widest box.
+/// The list's name in the `?` help (#843).
+pub const NAME: &str = "Base moved";
+
+/// The list's keys (#843, doc 73 rule 7: one meaning per key): while it
+/// is open, the only source for `?` and the header; `List::key` acts on
+/// each. `?` itself is the app's help.
+pub const KEYS: &[Entry] = &[
+    Entry {
+        keys: &[
+            Key::char('j'),
+            Key::plain(KeyCode::Down),
+            Key::char('k'),
+            Key::plain(KeyCode::Up),
+        ],
+        hint: "j/k",
+        label: "move",
+        priority: 1,
+        group: Group::Navigate,
+        short: "move",
+    },
+    Entry {
+        keys: &[Key::plain(KeyCode::Enter)],
+        hint: "enter",
+        label: "open PR",
+        priority: 1,
+        group: Group::Navigate,
+        short: "open PR",
+    },
+    Entry {
+        keys: &[Key::char('d')],
+        hint: "d",
+        label: "diff",
+        priority: 2,
+        group: Group::GoTo,
+        short: "diff",
+    },
+    Entry {
+        keys: &[Key::char('/')],
+        hint: "/",
+        label: "filter",
+        priority: 2,
+        group: Group::View,
+        short: "filter",
+    },
+    Entry {
+        keys: &[Key::plain(KeyCode::Esc)],
+        hint: "esc",
+        label: "clear the filter, else close",
+        priority: 3,
+        group: Group::Navigate,
+        short: "close",
+    },
+    Entry {
+        keys: &[Key::char('q')],
+        hint: "q",
+        label: "close",
+        priority: HELP_ONLY,
+        group: Group::Navigate,
+        short: "close",
+    },
+    Entry {
+        keys: &[
+            Key::char('g'),
+            Key::plain(KeyCode::Home),
+            Key::char('G'),
+            Key::plain(KeyCode::End),
+        ],
+        hint: "g/G",
+        label: "first / last",
+        priority: HELP_ONLY,
+        group: Group::Navigate,
+        short: "ends",
+    },
+    Entry {
+        keys: &[Key::plain(KeyCode::PageDown), Key::plain(KeyCode::PageUp)],
+        hint: "pgdn/pgup",
+        label: "page",
+        priority: HELP_ONLY,
+        group: Group::Navigate,
+        short: "page",
+    },
+];
+
 const MAX_ROWS: usize = 20;
 const MAX_WIDTH: u16 = 110;
 /// Cells of the author column, and of the touched file at most.

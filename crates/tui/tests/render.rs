@@ -47912,6 +47912,74 @@ mod base_moved {
         assert!(chosen.contains('›'), "{screen}");
     }
 
+    /// #843 (doc 73 rule 7, one meaning per key): `?` over the open `B`
+    /// list is the list's help: its own keys, from its table, not the PR
+    /// view's, with a bot's mark under them as every view with an author
+    /// column. Esc closes the help on the list. Enter in the help runs the
+    /// list's key: it opens the chosen PR, as Enter in the list does. In
+    /// the list's filter `?` is a letter.
+    #[test]
+    fn help_over_the_b_list_names_the_lists_own_keys() {
+        let v = view(Drift::Read(Box::new(moved())));
+        let mut h = opened(IconSet::Unicode, &v);
+        h.press(KeyCode::Char('B'));
+        h.press(KeyCode::Char('?'));
+        let screen = h.screen(80, 40);
+        for line in [
+            "BASE MOVED · NAVIGATE",
+            "j/k        move",
+            "enter      open PR",
+            "esc        clear the filter, else close",
+            "BASE MOVED · VIEW",
+            "/          filter",
+            "BASE MOVED · GO TO",
+            "d          diff",
+            "BASE MOVED · SYMBOLS",
+            "b          bot, after its name; (bot) in a line",
+        ] {
+            assert!(screen.contains(line), "{line}: {screen}");
+        }
+        // The PR view's keys do nothing while the list has the keys.
+        for theirs in ["PULL REQUEST ·", "base moved: PRs merged", "approve"] {
+            assert!(!screen.contains(theirs), "{theirs}: {screen}");
+        }
+        h.press(KeyCode::Esc);
+        let screen = h.screen(80, 24);
+        assert!(!screen.contains("BASE MOVED ·"), "{screen}");
+        assert!(
+            screen.contains("touch your files"),
+            "the list stays: {screen}"
+        );
+        // Enter in the help runs the list's Enter: the chosen PR.
+        let found = |h: &mut Harness| -> Vec<u64> {
+            commands_of(h)
+                .into_iter()
+                .filter_map(|c| match c {
+                    Command::Find(ngt_core::grammar::PrTarget::Ref { number, .. }) => Some(number),
+                    _ => None,
+                })
+                .collect()
+        };
+        let mut direct = opened(IconSet::Unicode, &v);
+        direct.press(KeyCode::Char('B'));
+        commands_of(&mut direct);
+        direct.press(KeyCode::Enter);
+        let want = found(&mut direct);
+        assert_eq!(want.len(), 1, "{want:?}");
+        commands_of(&mut h);
+        h.press(KeyCode::Char('?'));
+        type_text(&mut h, "open PR");
+        h.press(KeyCode::Enter);
+        assert_eq!(found(&mut h), want);
+        // In the filter, `?` is typed.
+        let mut typed = opened(IconSet::Unicode, &v);
+        typed.press(KeyCode::Char('B'));
+        typed.press(KeyCode::Char('/'));
+        typed.press(KeyCode::Char('?'));
+        let screen = typed.screen(80, 24);
+        assert!(!screen.contains("BASE MOVED ·"), "{screen}");
+    }
+
     /// Review of #580: a drift read that ends while the list is open sorts
     /// the rows again; the list stays on its PR, and Enter opens it.
     #[test]
