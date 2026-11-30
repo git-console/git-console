@@ -54684,6 +54684,7 @@ mod following_tab {
             follow: Follow::Auto,
             past_end: false,
             standing,
+            waits: None,
         }
     }
 
@@ -54703,6 +54704,7 @@ mod following_tab {
             follow: Follow::Chosen,
             past_end: false,
             standing: None,
+            waits: None,
         }
     }
 
@@ -54987,6 +54989,7 @@ mod following_tab {
                     follow: Follow::Chosen,
                     past_end: false,
                     standing: at(Stage::Review, Track::On, 0),
+                    waits: None,
                 });
             }
             sent(&mut h, all, Some(NOW));
@@ -55829,6 +55832,247 @@ mod following_tab {
         }
         assert_eq!(reads(&mut h), [number("ochre-labs/api-gateway", 4829)]);
     }
+
+    // #669 items 1 and 2: when the thing a followed change waits on
+    // usually comes, in the row's preview under its Path.
+
+    use ngt_core::followed::Waits;
+    use ngt_core::main_ci_time::{Expected, PushList, PushRun, Waiting};
+    use ngt_core::release_rhythm::Rhythm;
+
+    /// The push runs list's and the releases' last read.
+    const READ: i64 = NOW - MIN;
+
+    /// Main CI's usual time over `n` green landings, one each 12h before
+    /// the read, the slowest last (10m, 10m 30s, …). Commit `b…` waits:
+    /// its first run was created 12m ago and runs. At 20 the 90th
+    /// percentile is 18m 30s, so its CI is usually done 23m 8s after that
+    /// run: 10:23 UTC, up to the minute (the PR view's fixture).
+    fn usual_ci(n: u64) -> Expected {
+        let green = |i: u64| {
+            let at = READ - (i as i64 + 1) * 12 * HOUR;
+            PushRun {
+                repo_db_id: 1,
+                run_id: i + 1,
+                workflow_id: 1,
+                head_sha: format!("{:040x}", i + 1),
+                created_at_ms: at,
+                attempt: 1,
+                status: "completed".into(),
+                first_started_ms: Some(at + 5_000),
+                first_ended_ms: Some(at + 10 * MIN + i as i64 * 30_000),
+                first_conclusion: Some("success".into()),
+            }
+        };
+        let mut runs: Vec<PushRun> = (0..n).map(green).collect();
+        runs.push(PushRun {
+            run_id: 999,
+            head_sha: "b".repeat(40),
+            created_at_ms: NOW - 12 * MIN,
+            status: "in_progress".into(),
+            first_started_ms: None,
+            first_ended_ms: None,
+            first_conclusion: None,
+            ..green(0)
+        });
+        let list = PushList {
+            start_ms: Some(READ - 40 * DAY),
+            read_ms: Some(READ),
+            retention: ngt_core::ci::Retention { days: Some(90) },
+        };
+        let waiting = Waiting {
+            ci_oid: "b".repeat(40),
+            landed_at_ms: NOW - 14 * MIN,
+        };
+        Expected::of(&runs, list, Some(&waiting), NOW).expect("one repo")
+    }
+
+    /// How often the repo releases: `n` stable releases a week apart, the
+    /// last 2 days before the read; the list read whole for 31 days.
+    fn usual_releases(n: i64) -> Rhythm {
+        use ngt_core::landed::{StoredTag, Tag, TagSource, TagState};
+        let tags: Vec<StoredTag> = (0..n)
+            .map(|i| StoredTag {
+                tag: Tag {
+                    name: format!("v2.9{i}.0"),
+                    commit_oid: "9".repeat(40),
+                    at_ms: READ - 2 * DAY - (n - 1 - i) * 7 * DAY,
+                    prerelease: false,
+                },
+                moving: false,
+                base_seq: Some(20 + i),
+            })
+            .collect();
+        let state = TagState {
+            source: Some(TagSource::Releases),
+            synced_ms: Some(READ),
+            complete_from_ms: Some(READ - 31 * DAY),
+        };
+        ngt_core::release_rhythm::of(tags.iter().map(|t| (1, t)), &state)
+    }
+
+    fn main_ci(e: Expected) -> Option<Waits> {
+        Some(Waits::MainCi {
+            expected: Box::new(e),
+            branch: Some("main".into()),
+        })
+    }
+
+    /// Merged 14m ago, at `stage`, with `waits`.
+    fn waiting(stage: Stage, waits: Option<Waits>) -> FollowedRow {
+        let mut r = row(
+            "web-app",
+            9921,
+            "Move settings to new router",
+            at(stage, Track::On, 14 * MIN),
+        );
+        r.waits = waits;
+        r
+    }
+
+    /// The tab with `rows` alone, in zone `tz`; the cursor on the first.
+    fn tab_of(rows: Vec<FollowedRow>, tz: jiff::tz::TimeZone) -> Harness {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.app.set_time_zone(tz);
+        sent(&mut h, rows, Some(NOW - 3 * MIN));
+        h.press(KeyCode::Char('F'));
+        super::next_view::answered(&mut h, super::next_view::shown(), false, None);
+        let _ = commands_of(&mut h);
+        h
+    }
+
+    fn says(row: FollowedRow, w: u16, h: u16) -> String {
+        tab_of(vec![row], jiff::tz::TimeZone::UTC).screen(w, h)
+    }
+
+    /// The preview says when the thing that waits usually comes, under
+    /// the Path, in the PR view's words: at main CI a clock time, while
+    /// unreleased the rhythm. In a narrow preview the source goes first,
+    /// then the window; the count stays. At 80 there is no preview, and
+    /// the row is too narrow even for the count: the row is as before.
+    #[test]
+    fn the_numbers_that_wait_sit_in_the_preview() {
+        let ci = || waiting(Stage::MainCi, main_ci(usual_ci(20)));
+        let released = || waiting(Stage::Unreleased, Some(Waits::Release(usual_releases(5))));
+        let mut out = String::new();
+        for (name, row) in [("main CI", ci()), ("not released", released())] {
+            for (w, h) in [(80, 24), (120, 35)] {
+                out.push_str(&format!("{name} {w}x{h}\n{}\n", says(row.clone(), w, h)));
+            }
+        }
+        // Beside the rows at 200 the source goes; below them at 120 the
+        // window goes too. The count stays.
+        let wide = says(ci(), 200, 50);
+        assert!(
+            wide.contains("CI on main usually done by 10:23 (20 landings, 10 days)"),
+            "{wide}"
+        );
+        let below = says(ci(), 120, 35);
+        assert!(
+            below.contains("CI on main usually done by 10:23 (20 landings)"),
+            "{below}"
+        );
+        let wide = says(released(), 200, 50);
+        assert!(
+            wide.contains("stable releases about every 7d · last one 2d before the read (4 gaps)"),
+            "{wide}"
+        );
+        // No row says it at 80: no room for the count.
+        for row in [ci(), released()] {
+            let narrow = says(row, 80, 24);
+            assert!(
+                !narrow.contains("usually") && !narrow.contains("about every"),
+                "{narrow}"
+            );
+        }
+        insta::assert_snapshot!(out);
+    }
+
+    /// Main CI's clock time is the local one: the app's zone reaches the
+    /// Following tab.
+    #[test]
+    fn main_ci_says_the_local_time() {
+        let plus2 = jiff::tz::Offset::from_seconds(2 * 3600).expect("offset");
+        let row = waiting(Stage::MainCi, main_ci(usual_ci(20)));
+        let h = tab_of(vec![row], jiff::tz::TimeZone::fixed(plus2));
+        let screen = h.screen(200, 50);
+        assert!(
+            screen.contains("CI on main usually done by 12:23 (20 landings"),
+            "{screen}"
+        );
+    }
+
+    /// No number, too few, any reason it is not known, no commit that
+    /// waits, or another stage: no line, and never a default in its place.
+    #[test]
+    fn no_number_no_line() {
+        let usual = || main_ci(usual_ci(20));
+        let rhythm = || Some(Waits::Release(usual_releases(5)));
+        assert!(says(waiting(Stage::MainCi, usual()), 200, 50).contains("usually done by"));
+        assert!(says(waiting(Stage::Unreleased, rhythm()), 200, 50).contains("about every"));
+        let Expected::Usual(mut no_commit) = usual_ci(20) else {
+            panic!("usual")
+        };
+        no_commit.done_by_ms = None;
+        let release = |r| Some(Waits::Release(r));
+        let cases = [
+            ("main CI, none", waiting(Stage::MainCi, None)),
+            ("unreleased, none", waiting(Stage::Unreleased, None)),
+            (
+                "main CI, too few",
+                waiting(Stage::MainCi, main_ci(usual_ci(19))),
+            ),
+            (
+                "unreleased, too few",
+                waiting(Stage::Unreleased, release(usual_releases(4))),
+            ),
+            (
+                "main CI, not read",
+                waiting(Stage::MainCi, main_ci(Expected::NotRead)),
+            ),
+            (
+                "main CI, no Actions",
+                waiting(Stage::MainCi, main_ci(Expected::NoActions)),
+            ),
+            (
+                "unreleased, not read",
+                waiting(Stage::Unreleased, release(Rhythm::NotRead)),
+            ),
+            (
+                "unreleased, uneven",
+                waiting(Stage::Unreleased, release(Rhythm::Uneven)),
+            ),
+            (
+                "unreleased, tags only",
+                waiting(Stage::Unreleased, release(Rhythm::TagsOnly)),
+            ),
+            (
+                "unreleased, none made",
+                waiting(Stage::Unreleased, release(Rhythm::NoReleases)),
+            ),
+            (
+                "main CI, no commit waits",
+                waiting(Stage::MainCi, main_ci(Expected::Usual(no_commit))),
+            ),
+            // The wrong stage: each number only beside its own wait.
+            ("main CI, a rhythm", waiting(Stage::MainCi, rhythm())),
+            ("unreleased, a CI time", waiting(Stage::Unreleased, usual())),
+            ("released, a CI time", waiting(Stage::Released, usual())),
+            ("released, a rhythm", waiting(Stage::Released, rhythm())),
+            ("in review, a CI time", waiting(Stage::Review, usual())),
+        ];
+        for (name, row) in cases {
+            for (w, h) in [(80, 24), (120, 35), (200, 50)] {
+                let said = says(row.clone(), w, h);
+                for word in ["usually", "about every", "landings", "gaps"] {
+                    assert!(!said.contains(word), "{name} {w}: {said}");
+                }
+            }
+        }
+        // Too few is what the rules say, not a fixture's slip.
+        assert!(matches!(usual_ci(19), Expected::TooFew(_)));
+        assert_eq!(usual_releases(4), Rhythm::TooFew);
+    }
 }
 
 /// NEX-441: every author column and line says "you" for the viewer's own
@@ -56337,6 +56581,7 @@ mod star {
             follow,
             standing: None,
             past_end: false,
+            waits: None,
         }
     }
 

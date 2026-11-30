@@ -1968,6 +1968,11 @@ fn when(now_ms: i64, then_ms: i64) -> String {
     format!(" ·{GLUE}{}", ago(now_ms, then_ms).replace(' ', GLUE))
 }
 
+/// The cells a `fact`'s value has on one row of `cols`.
+pub(crate) fn fact_room(cols: usize) -> usize {
+    cols.saturating_sub(LABEL + 1)
+}
+
 /// `label` in its column, then `value`, wrapped under the value. An
 /// empty label continues the fact above. A phrase joined with `GLUE`
 /// stays on one row, and shows plain spaces.

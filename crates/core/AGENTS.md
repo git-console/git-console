@@ -9,8 +9,11 @@ actionable.
 - `PrView::main_ci_time` (#669) is filled only by `read::get_pr`, and
   only when the standing is `main_ci`. Every other reader leaves it
   `None`, and `pr status` then says `not_read`. The Following read
-  (`Cache::followed`) does not fill it yet: a Following line needs it
-  read there too.
+  (`Cache::followed`) fills `FollowedRow::waits` instead: one measure
+  per repo, then `Expected::waiting` for each row's commit. Count a
+  per-repo read in a test with `StatementStatus::Run` of its cached
+  statement, after raising the statement cache's capacity (the default
+  16 drops it during a followed read).
 - Time preview SQL and parsing inside the reader for cost probes. Core
   unit tests add a blocking reply wait to hold paused clocks; that wait
   is not production reader work. Report 64 records repeated-read cost,

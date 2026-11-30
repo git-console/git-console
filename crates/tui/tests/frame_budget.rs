@@ -4990,6 +4990,7 @@ fn a_keystroke_in_a_full_following_tab_repaints_within_budget() {
                     release: None,
                     via: Some(ngt_core::standing::Via::MergeQueue),
                 }),
+                waits: None,
             }
         })
         .collect();
@@ -5031,6 +5032,157 @@ fn a_keystroke_in_a_full_following_tab_repaints_within_budget() {
         })
         .collect();
     within_budget("following: key to frame", times);
+}
+
+/// #669: the Following tab at its limit, every row waiting on main CI or
+/// on a release with its repo's number, which its preview says. The
+/// numbers come with the read: the frame reads nothing. Its arrival and
+/// every key fit the budget.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_following_tab_with_the_numbers_that_wait_repaints_within_budget() {
+    use ngt_core::followed::{FollowedRow, FollowedView, LIMIT, Waits, What};
+    use ngt_core::main_ci_time::{Expected, PushList, PushRun, Waiting};
+    use ngt_core::standing::{Follow, MainCi, Stage, Standing, Track};
+    let _serial = serial();
+    let (mut app, mut term) = queue::app_with_full_list();
+    const DAY: i64 = 86_400_000;
+    let read = queue::NOW - 60_000;
+    // 20 green landings in 10 days, and the waiting commit's run.
+    let mut runs: Vec<PushRun> = (0..20u64)
+        .map(|i| {
+            let at = read - (i as i64 + 1) * DAY / 2;
+            PushRun {
+                repo_db_id: 1,
+                run_id: i + 1,
+                workflow_id: 1,
+                head_sha: format!("{:040x}", i + 1),
+                created_at_ms: at,
+                attempt: 1,
+                status: "completed".into(),
+                first_started_ms: Some(at + 5_000),
+                first_ended_ms: Some(at + 600_000 + i as i64 * 30_000),
+                first_conclusion: Some("success".into()),
+            }
+        })
+        .collect();
+    runs.push(PushRun {
+        run_id: 999,
+        head_sha: "b".repeat(40),
+        created_at_ms: queue::NOW - 720_000,
+        status: "in_progress".into(),
+        first_started_ms: None,
+        first_ended_ms: None,
+        first_conclusion: None,
+        ..runs[0].clone()
+    });
+    let list = PushList {
+        start_ms: Some(read - 40 * DAY),
+        read_ms: Some(read),
+        retention: ngt_core::ci::Retention { days: Some(90) },
+    };
+    let waiting = Waiting {
+        ci_oid: "b".repeat(40),
+        landed_at_ms: queue::NOW - 840_000,
+    };
+    let ci = Expected::of(&runs, list, Some(&waiting), queue::NOW).unwrap();
+    assert!(matches!(ci, Expected::Usual(_)), "{ci:?}");
+    // 5 stable releases a week apart.
+    let tags: Vec<ngt_core::landed::StoredTag> = (0..5i64)
+        .map(|i| ngt_core::landed::StoredTag {
+            tag: ngt_core::landed::Tag {
+                name: format!("v2.9{i}.0"),
+                commit_oid: "9".repeat(40),
+                at_ms: read - 2 * DAY - (4 - i) * 7 * DAY,
+                prerelease: false,
+            },
+            moving: false,
+            base_seq: Some(20 + i),
+        })
+        .collect();
+    let state = ngt_core::landed::TagState {
+        source: Some(ngt_core::landed::TagSource::Releases),
+        synced_ms: Some(read),
+        complete_from_ms: Some(read - 31 * DAY),
+    };
+    let rhythm = ngt_core::release_rhythm::of(tags.iter().map(|t| (1, t)), &state);
+    let rows: Vec<FollowedRow> = (0..LIMIT as u64)
+        .map(|i| {
+            let mut pr = queue::pr(i);
+            pr.id.number = 10_000 + i;
+            pr.title = "Retry token refresh on 401 with a backoff that grows ".repeat(5);
+            let (stage, waits) = match i % 2 {
+                0 => (
+                    Stage::MainCi,
+                    Waits::MainCi {
+                        expected: Box::new(ci.clone()),
+                        branch: Some("main".into()),
+                    },
+                ),
+                _ => (Stage::Unreleased, Waits::Release(rhythm.clone())),
+            };
+            FollowedRow {
+                what: What::Pr(pr.id.clone(), Some(Box::new(pr))),
+                repo: format!("example-org-{}/service-{:02}", i % 7, i % 40),
+                follow: Follow::Chosen,
+                past_end: false,
+                standing: Some(Standing {
+                    stage,
+                    track: Track::On,
+                    ci: MainCi::NotKnown,
+                    since_ms: Some(queue::NOW - (i as i64 * 7_919 % 500) * 60_000),
+                    as_of_ms: Some(queue::NOW),
+                    old_ms: None,
+                    release: None,
+                    via: None,
+                }),
+                waits: Some(waits),
+            }
+        })
+        .collect();
+    let view = std::sync::Arc::new(FollowedView {
+        rows,
+        read_at_ms: Some(queue::NOW),
+        held_out: Some(0),
+        problem: None,
+    });
+    let update = ngt_core::session::Update::Followed(view);
+    app.update(&update);
+    app.handle_key(KeyEvent::from(KeyCode::Char('F')));
+    assert_eq!(app.view_name(), "Next");
+    let mut shown = ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 50)).unwrap();
+    shown.draw(|f| app.render(f)).unwrap();
+    let screen = shown.backend().to_string();
+    assert!(
+        screen.contains("usually done by") || screen.contains("stable releases about every"),
+        "{screen}"
+    );
+    let arrivals: Vec<Duration> = (0..20)
+        .map(|_| {
+            let start = Instant::now();
+            app.update(&update);
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    within_budget("following with its numbers: arrival", arrivals);
+    let keys = [
+        KeyCode::Char('j'),
+        KeyCode::PageDown,
+        KeyCode::Char('G'),
+        KeyCode::Char('k'),
+        KeyCode::Char('g'),
+    ];
+    let times: Vec<Duration> = (0..200)
+        .map(|i| {
+            app.set_now(queue::NOW + (i as i64 + 1) * 1_000);
+            let start = Instant::now();
+            app.handle_key(KeyEvent::from(keys[i % keys.len()]));
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    within_budget("following with its numbers: key to frame", times);
 }
 
 /// NEX-426: `:next` at its limit with YOUR ISSUES full too: both issue

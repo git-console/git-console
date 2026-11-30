@@ -2581,7 +2581,9 @@ impl App {
     /// `:next`, as `Q` and the bar open it.
     fn next_view(&self) -> Action {
         Action::Top(Box::new(
-            crate::components::next::NextView::new().with_viewer(self.account.as_deref()),
+            crate::components::next::NextView::new()
+                .with_viewer(self.account.as_deref())
+                .with_zone(self.tz.clone()),
         ))
     }
 
@@ -3590,6 +3592,7 @@ impl App {
         let at: Vec<(String, u64)> = issue.into_iter().chain(pr).collect();
         let next = crate::components::next::NextView::new()
             .with_viewer(self.account.as_deref())
+            .with_zone(self.tz.clone())
             .for_followed();
         self.handle_action(Action::Top(Box::new(next)));
         self.top_mut().show_followed(&at);
@@ -7236,6 +7239,7 @@ mod tests {
                     follow,
                     past_end: false,
                     standing: None,
+                    waits: None,
                 })
                 .into_iter()
                 .collect();

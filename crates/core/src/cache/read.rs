@@ -565,7 +565,37 @@ pub(super) fn main_ci_time(
     landing: Option<&crate::landed::PrLanding>,
     now_ms: i64,
 ) -> Result<crate::main_ci_time::Expected> {
-    use crate::main_ci_time::{Expected, PushList, PushRun, Waiting};
+    use crate::main_ci_time::Expected;
+    let Some((runs, list)) = push_runs(conn, repo_db_id)? else {
+        return Ok(Expected::NotRead);
+    };
+    let waiting = landing.and_then(waiting_of);
+    Expected::of(&runs, list, waiting.as_ref(), now_ms).map_err(|e| Error::Internal(e.to_string()))
+}
+
+/// The commit main CI runs on for a `landing`: its newest, or the tip of
+/// the push it came inside. `None`: nothing landed.
+fn waiting_of(landing: &crate::landed::PrLanding) -> Option<crate::main_ci_time::Waiting> {
+    let tip = landing.commits.first()?;
+    Some(crate::main_ci_time::Waiting {
+        ci_oid: tip.ci_on.clone().unwrap_or_else(|| tip.oid.clone()),
+        landed_at_ms: tip.landed_at_ms,
+    })
+}
+
+/// A repo's push runs list and its runs in the window that main CI's
+/// usual time measures (#669): two reads, of `landed_sync` and by
+/// `MAIN_CI_TIME_SQL`. `None`: the list was never read.
+fn push_runs(
+    conn: &Connection,
+    repo_db_id: u64,
+) -> Result<
+    Option<(
+        Vec<crate::main_ci_time::PushRun>,
+        crate::main_ci_time::PushList,
+    )>,
+> {
+    use crate::main_ci_time::{PushList, PushRun};
     let repo = to_i64(repo_db_id, "repo ID")?;
     type Stored = (Option<i64>, Option<i64>, Option<i64>);
     let stored: Option<Stored> = conn
@@ -581,7 +611,7 @@ pub(super) fn main_ci_time(
         })
         .map_err(|e| Error::cache("read the push runs list", e))?;
     let Some((start_ms, read_ms, days)) = stored else {
-        return Ok(Expected::NotRead);
+        return Ok(None);
     };
     let list = PushList {
         start_ms,
@@ -589,7 +619,7 @@ pub(super) fn main_ci_time(
         retention: retention(days)?,
     };
     let Some(from_ms) = list.from_ms() else {
-        return Ok(Expected::NotRead);
+        return Ok(None);
     };
     let runs = conn
         .prepare_cached(MAIN_CI_TIME_SQL)
@@ -612,13 +642,7 @@ pub(super) fn main_ci_time(
             .collect::<rusqlite::Result<Vec<_>>>()
         })
         .map_err(|e| Error::cache("read the push runs of main CI", e))?;
-    // The commit main CI runs on: the newest of the landing, or the tip of
-    // the push it came inside.
-    let waiting = landing.and_then(|l| l.commits.first()).map(|tip| Waiting {
-        ci_oid: tip.ci_on.clone().unwrap_or_else(|| tip.oid.clone()),
-        landed_at_ms: tip.landed_at_ms,
-    });
-    Expected::of(&runs, list, waiting.as_ref(), now_ms).map_err(|e| Error::Internal(e.to_string()))
+    Ok(Some((runs, list)))
 }
 
 /// The finished check runs stored for `heads` of a repo (NEX-386), from
@@ -3007,7 +3031,9 @@ pub const FOLLOWED_AFTER_END_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 /// `choices` on this host, each with its standing as of `now_ms`. At most
 /// `followed::LIMIT` followed: the ended ones leave first, the oldest end
 /// first; `held_out` counts the rest. Muted rows are in it, with no
-/// standing, and count toward neither.
+/// standing, and count toward neither. A row whose stage waits on main CI
+/// or on a release has how long that usually takes (`FollowedRow::waits`,
+/// #669), from one measure of its repo.
 pub(super) fn followed(
     conn: &Connection,
     host: &Host,
@@ -3015,12 +3041,120 @@ pub(super) fn followed(
     choices: &crate::follows::Choices,
     now_ms: i64,
 ) -> Result<crate::followed::FollowedView> {
+    followed_read(conn, host, login, choices, now_ms, true)
+}
+
+/// `followed`; with `waits`, each row's `FollowedRow::waits` too.
+fn followed_read(
+    conn: &Connection,
+    host: &Host,
+    login: &str,
+    choices: &crate::follows::Choices,
+    now_ms: i64,
+    waits: bool,
+) -> Result<crate::followed::FollowedView> {
     let tx = conn
         .unchecked_transaction()
         .map_err(|e| Error::cache("begin read", e))?;
-    let view = followed_in(&tx, host, login, choices, now_ms, &mut Vec::new())?;
+    let mut needs = waits.then(std::collections::HashMap::new);
+    let mut view = followed_rows(
+        &tx,
+        host,
+        login,
+        choices,
+        now_ms,
+        &mut Vec::new(),
+        needs.as_mut(),
+    )?;
+    if let Some(needs) = &needs {
+        followed_waits(&tx, &mut view.rows, needs, now_ms)?;
+    }
     tx.commit().map_err(|e| Error::cache("end read", e))?;
     Ok(view)
+}
+
+/// What a followed row waits on (#669): the stage, the repo it waits in
+/// (an issue's fix's) and, at `main_ci`, the commit that waits and the
+/// branch.
+struct WaitNeed {
+    repo_db_id: u64,
+    stage: crate::standing::Stage,
+    waiting: Option<crate::main_ci_time::Waiting>,
+    branch: Option<String>,
+}
+
+impl WaitNeed {
+    /// What row `f` waits on, as `followed_pr` read it in repo
+    /// `repo_db_id`: only a stage that waits on main CI or a release, and
+    /// not after its path ended.
+    fn of(repo_db_id: u64, f: &FollowedPr, now_ms: i64) -> Option<Self> {
+        use crate::standing::Stage;
+        let stage = f.standing.as_ref()?.stage;
+        let waits = matches!(stage, Stage::MainCi | Stage::Unreleased);
+        (waits && !f.past_end(now_ms)).then(|| Self {
+            repo_db_id,
+            stage,
+            waiting: f.waiting.clone(),
+            branch: f.branch.clone(),
+        })
+    }
+}
+
+/// Each row's `waits` (#669): its repo's main CI time at `main_ci`, its
+/// repo's release rhythm while `unreleased`. Each repo is measured once,
+/// for all its rows that need it: bounded reads per repo, never per row.
+fn followed_waits(
+    conn: &Connection,
+    rows: &mut [crate::followed::FollowedRow],
+    needs: &std::collections::HashMap<crate::follows::Key, WaitNeed>,
+    now_ms: i64,
+) -> Result<()> {
+    use crate::followed::{Waits, What};
+    use crate::follows::Key;
+    use crate::main_ci_time::{Expected, PushRun};
+    use crate::standing::Stage;
+    use std::collections::HashMap;
+    use std::collections::hash_map::Entry;
+    let mut main_ci: HashMap<u64, (Vec<PushRun>, Expected)> = HashMap::new();
+    let mut rhythm: HashMap<u64, crate::release_rhythm::Rhythm> = HashMap::new();
+    for row in rows {
+        let key = match &row.what {
+            What::Pr(id, _) => Key::Pr(id.clone()),
+            What::Issue(id, _) => Key::Issue(id.clone()),
+        };
+        let Some(need) = needs.get(&key) else {
+            continue;
+        };
+        let repo = need.repo_db_id;
+        row.waits = match need.stage {
+            Stage::MainCi => {
+                let (runs, expected) = match main_ci.entry(repo) {
+                    Entry::Occupied(e) => e.into_mut(),
+                    Entry::Vacant(e) => e.insert(match push_runs(conn, repo)? {
+                        Some((runs, list)) => {
+                            let e = Expected::of(&runs, list, None, now_ms)
+                                .map_err(|e| Error::Internal(e.to_string()))?;
+                            (runs, e)
+                        }
+                        None => (Vec::new(), Expected::NotRead),
+                    }),
+                };
+                Some(Waits::MainCi {
+                    expected: Box::new(expected.waiting(runs, need.waiting.as_ref())),
+                    branch: need.branch.clone(),
+                })
+            }
+            Stage::Unreleased => {
+                let rhythm = match rhythm.entry(repo) {
+                    Entry::Occupied(e) => e.into_mut(),
+                    Entry::Vacant(e) => e.insert(repo_rhythm(conn, to_i64(repo, "repo ID")?)?),
+                };
+                Some(Waits::Release(rhythm.clone()))
+            }
+            _ => None,
+        };
+    }
+    Ok(())
 }
 
 /// What a read found of one followed change for the log's pass
@@ -3029,7 +3163,7 @@ pub(super) type ChangeFacts = (crate::follows::Key, crate::follow_log::Found);
 
 /// `followed`, inside a transaction the caller holds: the log's pass reads
 /// it in its own write. The facts of each row it reads a standing for go
-/// to `facts` (not muted, not held out unread).
+/// to `facts` (not muted, not held out unread). No row has its `waits`.
 pub(super) fn followed_in(
     tx: &Connection,
     host: &Host,
@@ -3037,6 +3171,20 @@ pub(super) fn followed_in(
     choices: &crate::follows::Choices,
     now_ms: i64,
     facts: &mut Vec<ChangeFacts>,
+) -> Result<crate::followed::FollowedView> {
+    followed_rows(tx, host, login, choices, now_ms, facts, None)
+}
+
+/// `followed_in`; what each row read waits on goes to `needs`, when asked
+/// (`WaitNeed`).
+fn followed_rows(
+    tx: &Connection,
+    host: &Host,
+    login: &str,
+    choices: &crate::follows::Choices,
+    now_ms: i64,
+    facts: &mut Vec<ChangeFacts>,
+    mut needs: Option<&mut std::collections::HashMap<crate::follows::Key, WaitNeed>>,
 ) -> Result<crate::followed::FollowedView> {
     use crate::followed::{FollowedRow, FollowedView, What};
     use crate::follows::Key;
@@ -3097,6 +3245,11 @@ pub(super) fn followed_in(
                                 continue;
                             }
                         }
+                        if let Some(need) =
+                            needs.as_mut().zip(WaitNeed::of(id.repo_db_id, &f, now_ms))
+                        {
+                            need.0.insert(Key::Pr(id.clone()), need.1);
+                        }
                         if let Some(found) = f.found {
                             facts.push((Key::Pr(id.clone()), found));
                         }
@@ -3114,6 +3267,7 @@ pub(super) fn followed_in(
                     follow,
                     past_end,
                     standing,
+                    waits: None,
                 }
             }
             Key::Issue(id) => {
@@ -3139,6 +3293,11 @@ pub(super) fn followed_in(
                         }
                         match f {
                             Some(f) => {
+                                if let Some(need) =
+                                    needs.as_mut().zip(WaitNeed::of(pr.repo_db_id, &f, now_ms))
+                                {
+                                    need.0.insert(Key::Issue(id.clone()), need.1);
+                                }
                                 let past_end = f.past_end(now_ms);
                                 (f.standing, past_end)
                             }
@@ -3157,6 +3316,7 @@ pub(super) fn followed_in(
                     follow,
                     past_end,
                     standing,
+                    waits: None,
                 }
             }
         };
@@ -3230,6 +3390,11 @@ struct FollowedPr {
     ended_ms: Option<i64>,
     /// Its last change: the host's update, or ngt's read of its state.
     last_ms: i64,
+    /// The commit its main CI runs on (#669). `None`: nothing landed, or
+    /// no standing was read.
+    waiting: Option<crate::main_ci_time::Waiting>,
+    /// The branch it landed on, as stored. `None`: not stored.
+    branch: Option<String>,
 }
 
 impl FollowedPr {
@@ -3313,6 +3478,8 @@ fn followed_pr(
             found: None,
             ended_ms: None,
             last_ms,
+            waiting: None,
+            branch: None,
         }));
     }
     let (detail, landing) = standing_facts(conn, id, &pr, pk, Words::Standing)?;
@@ -3343,12 +3510,16 @@ fn followed_pr(
         decision: crate::follow_log::decision(&pr),
         standing: s.clone(),
     });
+    let waiting = landing.as_ref().and_then(waiting_of);
+    let branch = landing.and_then(|l| l.branch);
     Ok(Some(FollowedPr {
         pr,
         standing,
         found,
         ended_ms,
         last_ms,
+        waiting,
+        branch,
     }))
 }
 
@@ -3363,7 +3534,7 @@ pub(super) fn followed_repos(
     choices: &crate::follows::Choices,
     now_ms: i64,
 ) -> Result<Vec<u64>> {
-    let view = followed(conn, host, login, choices, now_ms)?;
+    let view = followed_read(conn, host, login, choices, now_ms, false)?;
     let mut repos: Vec<u64> = (view.rows.iter())
         .filter(|r| r.follow != crate::standing::Follow::Muted && !r.ended())
         .flat_map(|r| {

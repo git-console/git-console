@@ -1767,6 +1767,7 @@ pub fn followed(now: Time, choices: &crate::follows::Choices) -> crate::followed
                 follow,
                 past_end: false,
                 standing: view.standing,
+                waits: None,
             })
         })
         .collect();

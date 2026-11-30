@@ -2394,85 +2394,19 @@ impl PrDetailView {
         facts.extend(self.landing_facts(&said, t));
         let mut out = vec![Line::from(first)];
         out.extend(labelled_rows(pad(), facts, cols));
-        if let Some(waits) = self.usual_wait(standing, ctx, room) {
+        // When the thing that waits usually comes (#669): with the PR's
+        // read; nothing is read here.
+        let usual = super::waits::Usual {
+            main_ci: self.main_ci_time.as_ref(),
+            branch: self.landing.as_ref().and_then(|l| l.branch.as_deref()),
+            rhythm: self.landing.as_ref().and_then(|l| l.rhythm.as_ref()),
+        };
+        let waits = super::waits::line(standing.stage, usual, room, ctx.now_ms, &self.tz, t);
+        if let Some(waits) = waits {
             out.extend(labelled_rows(pad(), vec![waits], cols));
         }
         out.extend(labelled_rows(pad(), stages, cols));
         out
-    }
-
-    /// When the thing that waits usually comes (#669, doc 72 section 3):
-    /// at `main_ci`, when CI on main is usually done; while unreleased,
-    /// how often the repo releases. Muted, with its count, window and
-    /// source: in `room` the source goes first, then the window; the count
-    /// stays. No number, or another stage: no row. Both come with the
-    /// PR's read; nothing is read here.
-    fn usual_wait(
-        &self,
-        standing: &ngt_core::standing::Standing,
-        ctx: &Ctx<'_>,
-        room: usize,
-    ) -> Option<Vec<Span<'static>>> {
-        use ngt_core::main_ci_time::{self as main_ci, Expected};
-        use ngt_core::release_rhythm::{self as rhythm, Rhythm};
-        use ngt_core::standing::Stage;
-        let words: [String; 3] = match standing.stage {
-            Stage::MainCi => {
-                let Some(Expected::Usual(u)) = &self.main_ci_time else {
-                    return None;
-                };
-                // A clock time, from the waiting commit's first run, as
-                // doc 72 measured it. No commit waits: nothing to say.
-                let by = self.clock(u.done_by_ms?, ctx.now_ms)?;
-                let ci = match self.landing.as_ref().and_then(|l| l.branch.as_deref()) {
-                    Some(branch) => format!("CI on {}", clean(branch)),
-                    None => "main CI".to_owned(),
-                };
-                [
-                    main_ci::Fit::Whole,
-                    main_ci::Fit::NoSource,
-                    main_ci::Fit::CountOnly,
-                ]
-                .map(|fit| format!("{ci} usually done by {by} {}", u.basis(fit)))
-            }
-            Stage::Unreleased => {
-                let Some(Rhythm::Usual(u)) = self.landing.as_ref().and_then(|l| l.rhythm.as_ref())
-                else {
-                    return None;
-                };
-                [
-                    rhythm::Fit::Whole,
-                    rhythm::Fit::NoSource,
-                    rhythm::Fit::CountOnly,
-                ]
-                .map(|fit| u.words(fit))
-            }
-            _ => return None,
-        };
-        let [whole, no_source, count] = words;
-        let text = [whole, no_source]
-            .into_iter()
-            .find(|w| width(w) <= room)
-            .unwrap_or(count);
-        Some(vec![Span::styled(text, ctx.theme.muted)])
-    }
-
-    /// A time "by" in the local zone, up to the next whole minute so it
-    /// stays true (as `main_ci_time` rounds a duration): `14:32` today,
-    /// else with its day (`Tue 1 Dec 00:15`), as the feeds name days.
-    fn clock(&self, at_ms: i64, now_ms: i64) -> Option<String> {
-        let at_ms = at_ms.checked_add(59_999)?.div_euclid(60_000) * 60_000;
-        let at = jiff::Timestamp::from_millisecond(at_ms)
-            .ok()?
-            .to_zoned_datetime(self.tz.clone());
-        let today = jiff::Timestamp::from_millisecond(now_ms)
-            .ok()
-            .map(|t| t.to_zoned_datetime(self.tz.clone()).date());
-        let time = at.strftime("%H:%M").to_string();
-        Some(match today {
-            Some(d) if d == at.date() => time,
-            _ => format!("{} {time}", super::feed::day(at.date(), now_ms, &self.tz)),
-        })
     }
 
     /// What the Path's words (`said`) do not say of the landing: its

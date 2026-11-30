@@ -17997,6 +17997,192 @@ mod flow_rows {
         );
     }
 
+    /// #669: Following measures each repo once. PRs #7, #8 and #9 of repo
+    /// 1 landed as `b`, `c` and `d`, and wait on main CI: one read of the
+    /// repo's push runs gives each row the repo's number, with its own
+    /// commit's clock time, as the PR view's read gives it. Then their CI
+    /// passed and they wait on a release: one read of the repo's releases.
+    /// PR #43, mine, is in review, and #5, mine, is muted: neither has a
+    /// number, and neither reads one. The log's pass reads none.
+    #[tokio::test]
+    async fn followed_rows_measure_each_repo_once() {
+        use crate::followed::{FollowedView, Waits};
+        use crate::follows::{Choice, Choices, How};
+        use crate::main_ci_time::Expected;
+        use crate::release_rhythm::Rhythm;
+        use crate::standing::{Follow, Stage};
+        use rusqlite::StatementStatus;
+        const MIN: i64 = 60_000;
+        const DAY: i64 = 86_400_000;
+        let main = "refs/heads/main";
+        let events = vec![
+            ev(21, "push", main, 'b'),
+            ev(22, "push", main, 'c'),
+            ev(23, "push", main, 'd'),
+        ];
+        let (_dir, cache) = setup("followed-waits", events).await;
+        let commits = || {
+            vec![
+                commit(23, 'd', 0, PrLink::Pr(9), Some("Land")),
+                commit(22, 'c', 0, PrLink::Pr(8), Some("Land")),
+                commit(21, 'b', 0, PrLink::Pr(7), Some("Land")),
+            ]
+        };
+        // 20 green landings of 10m to 13m 10s.
+        let green: Vec<WorkflowRun> = (0..20)
+            .map(|i| {
+                let at = T - DAY - i * 3_600_000;
+                WorkflowRun {
+                    run_id: 100 + i as u64,
+                    head_sha: format!("{:040x}", 100 + i),
+                    created_at_ms: at,
+                    started_at_ms: Some(at + 5_000),
+                    updated_at_ms: Some(at + 10 * MIN + i * 10_000),
+                    ..run(0, 1, "CI", 'b', "success", 1)
+                }
+            })
+            .collect();
+        // Each landing's CI on main: created 20, 15 and 10 minutes ago,
+        // after the pushes (21 to 23 minutes ago).
+        let ci = |done: bool| -> Vec<WorkflowRun> {
+            [('b', 1, 20), ('c', 2, 15), ('d', 3, 10)]
+                .into_iter()
+                .map(|(sha, id, ago)| {
+                    let mut r = run(id, 1, "CI", sha, "success", 1);
+                    r.created_at_ms = T - ago * MIN;
+                    r.started_at_ms = Some(T - ago * MIN + 5_000);
+                    if !done {
+                        (r.status, r.conclusion, r.updated_at_ms) =
+                            ("in_progress".into(), None, None);
+                    }
+                    r
+                })
+                .collect()
+        };
+        let runs = |done| green.iter().cloned().chain(ci(done)).collect::<Vec<_>>();
+        let read = |done| listed(landed(commits(), &[21, 22, 23], runs(done)), T - 40 * DAY);
+        cache.record_landed(read(false), T, T).await.unwrap();
+        merged_prs(&cache, &[(7, 'b'), (8, 'c'), (9, 'd')]).await;
+        let mut choices = Choices::new();
+        for n in [7, 8, 9] {
+            let how = How::Follow;
+            choices.insert(id(1, n).to_string(), Choice { how, at_ms: 1 });
+        }
+        choices.insert(
+            id(1, 5).to_string(),
+            Choice {
+                how: How::Mute,
+                at_ms: 1,
+            },
+        );
+        // The view, and how often its numbers read the repo's push runs
+        // and its releases: the reads of the view less those of the log's
+        // pass, which reads each row's standing (and its releases) alone.
+        let followed = |choices: Choices| {
+            cache.read(move |conn| {
+                // Every statement stays cached, so its count holds.
+                conn.set_prepared_statement_cache_capacity(1_000);
+                let runs = |c: &Connection| {
+                    let n = |sql| {
+                        c.prepare_cached(sql)
+                            .unwrap()
+                            .get_status(StatementStatus::Run)
+                    };
+                    (n(read::MAIN_CI_TIME_SQL), n(read::RELEASE_TAGS_SQL))
+                };
+                let host = Host::github_com();
+                let at0 = runs(conn);
+                let view = read::followed(conn, &host, "octocat", &choices, T)?;
+                let at1 = runs(conn);
+                let pass = read::followed_in(conn, &host, "octocat", &choices, T, &mut Vec::new())?;
+                let at2 = runs(conn);
+                assert_eq!(at2.0, at1.0, "the log's pass reads no push runs");
+                assert!(pass.rows.iter().all(|r| r.waits.is_none()), "{pass:?}");
+                let extra = (
+                    (at1.0 - at0.0) - (at2.0 - at1.0),
+                    (at1.1 - at0.1) - (at2.1 - at1.1),
+                );
+                Ok((view, extra))
+            })
+        };
+        let rows = |view: &FollowedView| -> Vec<(u64, Option<Stage>, Option<Waits>)> {
+            (view.rows.iter())
+                .map(|r| {
+                    (
+                        r.number(),
+                        r.standing.as_ref().map(|s| s.stage),
+                        r.waits.clone(),
+                    )
+                })
+                .collect()
+        };
+        let (view, reads) = followed(choices.clone()).await.unwrap();
+        assert_eq!(reads, (1, 0), "one read of the push runs, for three rows");
+        let rows_now = rows(&view);
+        let muted = view.rows.iter().find(|r| r.number() == 5).expect("muted");
+        assert_eq!((muted.follow, &muted.waits), (Follow::Muted, &None));
+        let review = rows_now.iter().find(|r| r.0 == 43).expect("mine");
+        assert_eq!((review.1, &review.2), (Some(Stage::Review), &None));
+        for (n, ago) in [(7, 20), (8, 15), (9, 10)] {
+            let row = rows_now.iter().find(|r| r.0 == n).expect("followed");
+            assert_eq!(row.1, Some(Stage::MainCi), "#{n}");
+            let Some(Waits::MainCi { expected, branch }) = &row.2 else {
+                panic!("#{n}: {:?}", row.2)
+            };
+            let Expected::Usual(u) = &**expected else {
+                panic!("#{n}: {expected:?}")
+            };
+            assert_eq!(branch.as_deref(), Some("main"));
+            assert_eq!(u.measure.n, 20);
+            // From its own commit's first run.
+            assert_eq!(u.done_by_ms, Some(T - ago * MIN + u.within_ms), "#{n}");
+            // The PR view's read says the same.
+            let pr = cache.get_pr(id(1, n)).await.unwrap().unwrap();
+            assert_eq!(pr.main_ci_time, Some(Expected::Usual(u.clone())), "#{n}");
+        }
+        // Their CI on main passed; the repo's releases were read.
+        cache.record_landed(read(true), T, T).await.unwrap();
+        cache
+            .call(move |conn| {
+                let mut insert = conn
+                    .prepare(
+                        "INSERT INTO release_tags (repo_db_id, name, commit_oid, at_ms,
+                           prerelease, moving, base_seq)
+                         VALUES (1, ?1, ?2, ?3, 0, 0, 1)",
+                    )
+                    .unwrap();
+                for i in 0..5i64 {
+                    let at = T - DAY - (4 - i) * 7 * DAY;
+                    insert
+                        .execute(rusqlite::params![format!("v1.{i}.0"), "0".repeat(40), at])
+                        .unwrap();
+                }
+                conn.execute(
+                    "UPDATE landed_sync SET tags_source = 'releases', tags_complete_from_ms = ?1,
+                       tags_attempt_ms = ?2, tags_success_ms = ?2
+                     WHERE repo_db_id = 1",
+                    rusqlite::params![T - 31 * DAY, T],
+                )
+                .unwrap();
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let (view, reads) = followed(choices).await.unwrap();
+        assert_eq!(reads, (0, 1), "one read of the releases, for three rows");
+        for (n, stage, waits) in rows(&view) {
+            if !matches!(n, 7..=9) {
+                assert_eq!(waits, None, "#{n}");
+                continue;
+            }
+            assert_eq!(stage, Some(Stage::Unreleased), "#{n}");
+            let Some(Waits::Release(Rhythm::Usual(u))) = &waits else {
+                panic!("#{n}: {waits:?}")
+            };
+            assert_eq!((u.p50_ms, u.gaps()), (7 * DAY, 4), "#{n}");
+        }
+    }
+
     /// A chain of `rows` (oldest first, numbered from 1) and release
     /// v1.0.0 at `tag`'s place, for the #831 tests.
     fn chain_and_v1(read: &mut RepoLanded, rows: &[char], tag: char) {
@@ -32927,6 +33113,7 @@ fn following_holds_out_the_oldest_ended_first() {
             release: None,
             via: None,
         }),
+        waits: None,
     };
     let mut rows: Vec<FollowedRow> = (1..=499).map(|n| row(n, Stage::Review, n as i64)).collect();
     rows.push(row(1000, Stage::Released, 5));

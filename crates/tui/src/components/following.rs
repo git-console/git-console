@@ -371,6 +371,8 @@ pub struct Following {
     /// The widest reference and words; measured at the first frame after a
     /// change.
     widest: Cell<Option<(usize, usize)>>,
+    /// The local time zone (ADR 0020): main CI's clock time is said in it.
+    tz: jiff::tz::TimeZone,
 }
 
 impl Following {
@@ -390,9 +392,17 @@ impl Following {
             marks: HashSet::new(),
             repos: Repos::default(),
             widest: Cell::new(None),
+            tz: jiff::tz::TimeZone::UTC,
         };
         out.rebuild(Gone::Place);
         out
+    }
+
+    /// The local time zone, for the clock time of main CI (#669). The app
+    /// loads it before the first frame (ADR 0020).
+    pub fn with_zone(mut self, tz: jiff::tz::TimeZone) -> Self {
+        self.tz = tz;
+        self
     }
 
     /// A new read. The cursor keeps its change; when it is gone, its
@@ -709,6 +719,10 @@ impl Following {
         }
         path.push(Span::styled(said, tone(row, t)));
         lines.extend(preview::fact("Path", path, w.fact, t));
+        let room = preview::fact_room(w.fact);
+        if let Some(waits) = usual_wait(row, room, ctx.now_ms, &self.tz, t) {
+            lines.extend(preview::fact("", waits, w.fact, t));
+        }
         let standing = row.standing.as_ref();
         let when = [
             (standing.and_then(|s| s.since_ms), "since"),
@@ -884,6 +898,32 @@ impl Following {
     }
 }
 
+/// When the thing a row waits on usually comes (#669), as the PR view
+/// says it (`waits::line`), from what the read measured
+/// (`FollowedRow::waits`). The row's cell is too narrow even for the
+/// count, so only the preview says it.
+fn usual_wait(
+    row: &FollowedRow,
+    room: usize,
+    now_ms: i64,
+    tz: &jiff::tz::TimeZone,
+    t: &Theme,
+) -> Option<Vec<Span<'static>>> {
+    use ngt_core::followed::Waits;
+    let usual = match row.waits.as_ref()? {
+        Waits::MainCi { expected, branch } => super::waits::Usual {
+            main_ci: Some(&**expected),
+            branch: branch.as_deref(),
+            rhythm: None,
+        },
+        Waits::Release(rhythm) => super::waits::Usual {
+            rhythm: Some(rhythm),
+            ..Default::default()
+        },
+    };
+    super::waits::line(row.standing.as_ref()?.stage, usual, room, now_ms, tz, t)
+}
+
 /// The row's page on the host.
 pub fn page(row: &FollowedRow) -> ngt_core::web::Page {
     let (repo, number) = (row.repo.clone(), row.number());
@@ -956,6 +996,7 @@ mod tests {
             follow: Follow::Auto,
             past_end: false,
             standing,
+            waits: None,
         }
     }
 
@@ -1057,6 +1098,7 @@ mod tests {
             follow: Follow::Chosen,
             past_end: false,
             standing,
+            waits: None,
         }
     }
 

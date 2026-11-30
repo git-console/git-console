@@ -7,6 +7,15 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- The Following tab says when the thing a change waits on usually comes
+  (#669 items 1 and 2), in the preview of its row, under the Path, in
+  the PR view's words: at main CI, `CI on main usually done by 10:23
+  (20 landings, 10 days, Actions first attempts)`, a clock time in the
+  local zone; while not released, `stable releases about every 7d ·
+  last one 2d before the read (4 gaps, 31 days, GitHub Releases)`. In a
+  narrow preview the source goes first, then the window; the count
+  stays. Too few, not known, or another stage: no line. The read of
+  what is followed measures each repo once for all its rows.
 - The PR view says when the thing that waits usually comes (#669 items
   1 and 2), on a muted row under the Path: at main CI, `CI on main
   usually done by 12:23 (20 landings, 10 days, Actions first

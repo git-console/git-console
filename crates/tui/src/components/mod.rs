@@ -46,6 +46,7 @@ pub mod status;
 mod tabs;
 pub(crate) mod text;
 pub mod triage;
+mod waits;
 pub mod xray;
 pub mod xray_path;
 

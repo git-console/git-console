@@ -43,6 +43,27 @@ pub struct FollowedRow {
     /// Where it stands; for an issue, where its fix stands. `None`: not
     /// known. An issue without a known fix has none.
     pub standing: Option<Standing>,
+    /// How long the thing it waits on usually takes (#669 items 1 and 2),
+    /// as the read measured its repo. `None`: its stage waits on neither,
+    /// it is muted, or its path ended.
+    pub waits: Option<Waits>,
+}
+
+/// How long the thing a followed change waits on usually takes (#669,
+/// doc 72 section 3), of the repo it waits in: an issue's fix's. The read
+/// measures each repo once for all its rows. A number that is not known
+/// stays here with its reason; a view shows only a number.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Waits {
+    /// At `main_ci`: how long CI on the default branch usually takes,
+    /// with `done_by_ms` of the row's own commit, and the branch's name
+    /// as stored (host text). The branch is `None` when not stored.
+    MainCi {
+        expected: Box<crate::main_ci_time::Expected>,
+        branch: Option<String>,
+    },
+    /// While `unreleased`: how often the repo releases.
+    Release(crate::release_rhythm::Rhythm),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

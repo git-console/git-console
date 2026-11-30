@@ -768,6 +768,7 @@ mod follows_tests {
             follow,
             standing: None,
             past_end: false,
+            waits: None,
         }
     }
 

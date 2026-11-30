@@ -268,18 +268,7 @@ impl Expected {
             return Ok(Self::TooWide(m));
         }
         let within_ms = (p90_ms.saturating_mul(MARGIN.0) + MARGIN.1 - 1) / MARGIN.1;
-        // From the waiting commit's first run, as the samples count; before
-        // one is stored, from its landing.
-        let done_by_ms = waiting.map(|w| {
-            let first_run = runs
-                .iter()
-                .filter(|r| r.head_sha == w.ci_oid)
-                .map(|r| r.created_at_ms)
-                .min();
-            first_run
-                .map_or(w.landed_at_ms, |f| f.max(w.landed_at_ms))
-                .saturating_add(within_ms)
-        });
+        let done_by_ms = waiting.map(|w| done_by(runs, within_ms, w));
         Ok(Self::Usual(Usual {
             within_ms,
             p50_ms,
@@ -288,6 +277,35 @@ impl Expected {
             done_by_ms,
             measure: m,
         }))
+    }
+}
+
+/// When `waiting`'s CI is usually done: `within_ms` after its first run
+/// in `runs`, as the samples count; before one is stored, after its
+/// landing.
+fn done_by(runs: &[PushRun], within_ms: i64, waiting: &Waiting) -> i64 {
+    let first_run = runs
+        .iter()
+        .filter(|r| r.head_sha == waiting.ci_oid)
+        .map(|r| r.created_at_ms)
+        .min();
+    first_run
+        .map_or(waiting.landed_at_ms, |f| f.max(waiting.landed_at_ms))
+        .saturating_add(within_ms)
+}
+
+impl Expected {
+    /// The same answer for another commit that waits: `runs` are the ones
+    /// `of` measured. The Following tab measures a repo once for all its
+    /// rows (#669) and gives each row its own `done_by_ms` this way.
+    pub fn waiting(&self, runs: &[PushRun], waiting: Option<&Waiting>) -> Self {
+        match self {
+            Self::Usual(u) => Self::Usual(Usual {
+                done_by_ms: waiting.map(|w| done_by(runs, u.within_ms, w)),
+                ..u.clone()
+            }),
+            other => other.clone(),
+        }
     }
 }
 
@@ -457,6 +475,32 @@ mod tests {
             panic!("{before:?}")
         };
         assert_eq!(before.done_by_ms, Some(READ - 3 * MIN + u.within_ms));
+    }
+
+    /// #669: a repo measured once gives each commit that waits its own
+    /// time, as a measure for that commit gives it: from its first run,
+    /// else from its landing. An answer with no number stays as it is.
+    #[test]
+    fn one_measure_serves_each_commit_that_waits() {
+        let mut runs = green(20, |_| 10 * MIN);
+        runs.push(run(500, 0, READ - 2 * MIN, 0, "success"));
+        runs.last_mut().unwrap().head_sha = "f".repeat(40);
+        let once = of(&runs);
+        for (oid, landed) in [("f", READ - 3 * MIN), ("e", READ - 4 * MIN)] {
+            let w = Waiting {
+                ci_oid: oid.repeat(40),
+                landed_at_ms: landed,
+            };
+            let alone = Expected::of(&runs, list(), Some(&w), READ).unwrap();
+            assert_eq!(once.waiting(&runs, Some(&w)), alone, "{oid}");
+        }
+        let Expected::Usual(u) = once.waiting(&runs, None) else {
+            panic!("usual")
+        };
+        assert_eq!(u.done_by_ms, None);
+        let few = of(&runs[..10]);
+        assert!(matches!(few, Expected::TooFew(_)), "{few:?}");
+        assert_eq!(few.waiting(&runs, None), few);
     }
 
     /// #669: 19 green first attempts are too few; a failed, cancelled or

@@ -3551,6 +3551,7 @@ mod tests {
                     release: None,
                     via: None,
                 }),
+                waits: None,
             }
         };
         let red = || Track::Off(Off::MainRedSince);

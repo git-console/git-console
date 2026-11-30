@@ -727,6 +727,8 @@ pub struct NextView {
     /// What is followed (NEX-438), with its own cursor. `None` until the
     /// session sent it: there is no such tab then.
     followed: Option<Following>,
+    /// The local time zone (ADR 0020), for the Following tab (#669).
+    tz: jiff::tz::TimeZone,
     /// The lines under the column heads, built with the rows.
     layout: Vec<Place>,
     /// The chosen line and the scroll (NEX-441).
@@ -1092,6 +1094,13 @@ impl NextView {
         self
     }
 
+    /// The local time zone: the Following tab says main CI's clock time
+    /// in it (#669). The app loads it before the first frame (ADR 0020).
+    pub fn with_zone(mut self, tz: jiff::tz::TimeZone) -> Self {
+        self.tz = tz;
+        self
+    }
+
     /// The view that `F` opens.
     pub fn for_followed(mut self) -> Self {
         self.by_f = true;
@@ -1107,6 +1116,7 @@ impl NextView {
             tab: Tab::Waiting,
             by_f: false,
             followed: None,
+            tz: jiff::tz::TimeZone::UTC,
             places: Places::default(),
             layout: Vec::new(),
             list: Rows::default(),
@@ -2958,7 +2968,10 @@ impl Component for NextView {
         if let Update::Followed(view) = event {
             match &mut self.followed {
                 Some(f) => f.set(Arc::clone(view)),
-                None => self.followed = Some(Following::new(Arc::clone(view), &self.scope)),
+                None => {
+                    let f = Following::new(Arc::clone(view), &self.scope);
+                    self.followed = Some(f.with_zone(self.tz.clone()));
+                }
             }
             if self.tab == Tab::Following {
                 self.pane.refresh();

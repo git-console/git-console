@@ -2316,8 +2316,24 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   have no time here), or before the push runs list was read. A number
   about one repo's CI, never about a person. Read with the PR in
   `get_pr`, off the frame, only at `main_ci`; `pr status` gives it as
-  `standing.main_ci_usual`. The PR view shows it (#669); the Following
-  tab does not yet: its rows are not read with the number.
+  `standing.main_ci_usual`. The PR view shows it (#669). The Following
+  tab says it in the preview of a row at `main_ci`, on a muted row under
+  the Path, in the PR view's words: a clock time in the local zone, with
+  its day when that is not today.
+  ```
+   Path    ✓✓◉◦  CI on main runs
+           CI on main usually done by 10:23 (20 landings)
+   When    since 14m ago · as of 3m ago
+  ```
+  The tab's row says nothing: its words cell holds at most 44 cells,
+  too narrow even for the count. Under 120x30 there is no preview; the
+  PR view says it. `Cache::followed` reads it in the session's read of
+  what is followed, never in a frame: it groups the rows by the repo
+  they wait in (an issue's fix's), measures each repo once for all its
+  rows at `main_ci`, and gives each row its own commit's time
+  (`main_ci_time::Expected::waiting`). A muted row, a row whose path
+  ended, and a row at another stage have none. The log's pass and the
+  sync's list of followed repos do not read it.
 - Release rhythm beside "not released" (#669 item 2, doc 70 part 1, doc
   72 section 3): how often the repo publishes a stable release that
   holds commits of its default branch, as the mockup's `last gaps 7 7 6
@@ -2351,8 +2367,10 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
            not released · 14m ago · landed as bbbbbbb
            stable releases about every 7d · last one 2d before the read (4 gaps, 31 days, GitHub Releases)
   ```
-  The Following tab does not yet: its rows are not read with the
-  number.
+  The Following tab says it in the preview of a row whose stage is
+  `unreleased`, on a muted row under the Path, as main CI's usual time;
+  the row says nothing. The read measures each repo once for all its
+  rows that wait on a release.
 - Popups: a box over a statically dimmed view, at once, with no
   transition (built, NEX-259; the theme picker does not dim, since the
   view is its preview). The title names the popup (`copy`, `sort`,
