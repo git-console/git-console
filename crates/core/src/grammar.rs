@@ -36,6 +36,10 @@ pub enum Command {
     /// The PRs that wait on me, each with its reasons.
     #[command(long_about = NEXT_HELP, after_long_help = EXAMPLES_NEXT)]
     Next,
+    /// My PRs of a window: what I opened, merged and closed, what shipped,
+    /// what was reverted, and what waits.
+    #[command(long_about = SHIPPED_HELP, after_long_help = EXAMPLES_SHIPPED)]
+    Shipped(ShippedArgs),
     /// Issues assigned to me, reported by me or that mention me, each with
     /// the PR that fixes it and the release that ships it.
     // NEX-422: a view of the TUI only (`TUI_ONLY`): hidden in the shell.
@@ -372,11 +376,34 @@ const NEXT_HELP: &str = "The PRs that wait on me, each with its reasons.
 
 Derived from what ngt stored, never guessed: review requested of me, new commits since my review, my PRs with changes requested or failing CI, my PRs blocked (and why), and my PRs ready to merge or in the merge queue. Others' PRs come first. Three built-in searches feed it; --sync reads them, and the details of my PRs, first. What ngt could not tell is counted in the meta record, never shown as a reason.";
 
+const SHIPPED_HELP: &str = "My PRs of a window: what I opened, merged and closed, what shipped, what was reverted, and what waits.
+
+From the cache; --sync reads it from GitHub first: four searches for my PRs (merged, closed without a merge, opened in the window, and still open from before it), 100 a page, about 1 point and 1.5 s a page, with state, times, branches, merge commit, repo and URL only. A search is complete only when the rows equal GitHub's count and none is hidden from the token; else it says how many of how many it read. Complete means complete for what this token can see: GitHub leaves the repos a token cannot reach out of its count, and the meta record says the token's reach. A window that holds more than the 1,000 rows a search lists is read in parts.
+
+The counts come in this order: opened, merged, released, reverted, closed, open, and how many of the open ones wait on me; then my PRs still open from before the window, with their own split. A draft never waits on me. Each count keeps its PRs. Not known is a count of its own, never a guess: whether a release holds a merged PR (the repo is not in my world, or its CI on main has not settled), whether a commit reverted it, and whether an open PR waits on me. Release, revert and CI on main come from Landed, for repos in my world. --repo, --head-prefix and --label choose rows (an agent's branch prefix or label); ngt never guesses who typed the code, and never estimates cost. Each PR has its stable URL.";
+
 const SEARCH_HELP: &str = "Find cached PRs (title, body, comments, commits) and landed commits.
 
 Local only: it reads the cache, never the host, so it finds what a sync stored. A PR must hold every term in its title, body, review comments or commit messages (read with its detail); a landed commit in its headline. PRs come first, then landed commits. A term matches a word, the start of a word (`codespace` finds `codespaces`), a part of a name joined by - or _ (`token` finds `refresh_token`), or, from 3 characters, text inside a word (`token` finds `accessToken`). Search syntax is text: `OR`, quotes and `*` are searched as typed. To search for a term that starts with -, put -- first: `ngt search -- --json`.
 
 Qualifiers test what the cache stores, alone or with terms: `author:lena`, `repo:cli/cli`, `org:cli` (a part of the text), `is:pr`, `is:commit`, `is:open`, `is:closed`, `is:merged`, `is:draft`, `#123` and `since:7d` (30m, 12h, 7d, 2w). `|` is OR (`author:lena|sam`), a leading - excludes (`ngt search -- token -is:draft`). A landed commit has no PR state: `is:open` and `-is:open` both leave it out. Any other `name:value` is a term.";
+
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
+pub struct ShippedArgs {
+    /// The window: 7d, 30d or 90d, up to now.
+    #[arg(long, value_name = "DAYS", default_value = "30d", value_parser = crate::shipped::parse_since)]
+    pub since: u32,
+    /// Only PRs of this repo (owner/name).
+    #[arg(long, value_name = "OWNER/NAME")]
+    pub repo: Option<String>,
+    /// Only PRs whose head branch starts with this text, such as an
+    /// agent's prefix (codex/).
+    #[arg(long, value_name = "PREFIX")]
+    pub head_prefix: Option<String>,
+    /// Only PRs with this label.
+    #[arg(long, value_name = "NAME")]
+    pub label: Option<String>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct SearchArgs {
@@ -703,6 +730,13 @@ const EXAMPLES_NEXT: &str = "Examples:
 
   # Read the searches from GitHub first; the first 10 only
   ngt next --sync --limit 10";
+
+const EXAMPLES_SHIPPED: &str = "Examples:
+  # My PRs of the last 30 days, read from GitHub first
+  ngt shipped --sync --json
+
+  # The last 7 days, only PRs from branches that start with codex/
+  ngt shipped --since 7d --head-prefix codex/ --json";
 
 const EXAMPLES_CI: &str = "Examples:
   # What is red in my work
@@ -1055,6 +1089,7 @@ impl Command {
             | Self::Activity(_)
             | Self::Landed(_)
             | Self::Next
+            | Self::Shipped(_)
             | Self::Issues
             | Self::Search(_)
             | Self::Schema(_)
@@ -1648,6 +1683,8 @@ pub const SHELL_ONLY: &[&str] = &[
     "agent-context",
     "config",
     "issue",
+    // NEX-440: the Shipped tab of `:next` comes later.
+    "shipped",
 ];
 
 /// Commands that are views of the TUI only (NEX-422): the shell hides

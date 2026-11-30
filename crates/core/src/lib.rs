@@ -61,6 +61,7 @@ pub mod scope;
 pub mod search;
 pub mod seen;
 pub mod session;
+pub mod shipped;
 pub mod skill;
 pub mod sort;
 pub mod stack;

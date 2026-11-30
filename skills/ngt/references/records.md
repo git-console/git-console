@@ -413,6 +413,26 @@ Never read "nothing" into a section that is not `complete`.
 | `co_change` | `path`, `count` of `of` merged PRs that changed both, `prs`, `trust`: counts, never a probability |
 | `end` | `count`, `more` (`false`), `next` (`null`) |
 
+## `ngt shipped [--since 7d|30d|90d] [--sync]` (NEX-440)
+
+My PRs of the window, from the cache (`--sync` reads GitHub first: four
+searches for my PRs merged, closed without a merge, and opened in the
+window, and those still open from before it). `meta`, one `count` record per word, one `pr` record per PR
+(newest opened first), `end`. `--repo`, `--head-prefix` and `--label`
+choose rows; the counts follow them. A count whose search is not
+`complete` is a floor: never read "no more" into it. `release_not_known`
+and `waiting_not_known` are not known, never "no". `complete` is complete
+for what this token can see (`meta.reach`): GitHub leaves out of the rows
+and the count the repos the token cannot reach. A draft never waits on
+me.
+
+| Record | Fields |
+|---|---|
+| `meta` | `schema`, `command` (`"shipped"`), `account`, `read_at_ms`, `census_read_at_ms` (how old the counts are), `since_days`, `from_ms`, `to_ms`, `filter` (`repo`, `head_prefix`, `label`, `not_known`: PRs the filter cannot decide, in no count), `reach` (`token`: `classic`, or `unknown` when GitHub named no scopes; `scopes`, `private_repos`), `searches` (`search`: `merged`, `closed`, `created`, `open_before`; `complete`, `read`, `total`, `hidden`), `untrusted_fields`, `trust` |
+| `count` | `word` (in order: `opened`, `merged`, `released`, `reverted`, `revert_not_known`, `not_seen_in_release`, `merged_elsewhere`, `release_not_known`, `closed`, `open`, `waiting_on_you`, `waiting_not_known`, `open_before`, `waiting_on_you_before`, `waiting_not_known_before`), `count`, `complete` (every count complete: its search complete, and the filter left none of its rows out as not known), `prs` (URLs). `open`: opened in the window and still open; `open_before`: still open, opened before it. `merged` = `released` + `not_seen_in_release` + `merged_elsewhere` + `release_not_known` |
+| `pr` | `id`, `url` (stable), `repo`, `number`, `state`, `draft`, `created_at_ms`, `merged_at_ms`, `closed_at_ms`, `head_ref`, `base_ref`, `merge_commit`, `labels`, `labels_whole`, `standing` (as in `pr status`; a PR closed without a merge has stage `closed`; `"unknown"` for an open PR ngt holds no row of), `standing_unknown` (`not_held`, or `null`), `counts`, `trust`. No title |
+| `end` | `prs`, `complete` (every count complete: its search complete, and the filter left none of its rows out as not known) |
+
 ## `ngt watch pr <PR> --until <state>` (NEX-81)
 
 A stream, one record per line, flushed as they come: `meta`, a `state`

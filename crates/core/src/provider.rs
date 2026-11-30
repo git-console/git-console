@@ -665,6 +665,23 @@ pub trait Provider {
         async { Err(crate::Error::NotImplemented("xray path")) }
     }
 
+    /// One page of a census search of my PRs (NEX-440,
+    /// `shipped::Kind`): those merged, closed without a merge, created, or
+    /// open now and created (`open_before`, asked for the time before the
+    /// window) from `from_ms` to `to_ms`, both ends included, in whole
+    /// seconds;
+    /// 100 a page, light fields only. `after`: the cursor of the page
+    /// before.
+    fn census_page(
+        &self,
+        _kind: crate::shipped::Kind,
+        _from_ms: i64,
+        _to_ms: i64,
+        _after: Option<String>,
+    ) -> impl Future<Output = Result<crate::shipped::CensusPage>> + Send {
+        async { Err(crate::Error::NotImplemented("shipped")) }
+    }
+
     /// The blame of file `path` at commit `oid` (NEX-234 part 2): every
     /// line, as the host has no line range. `started_ms`: the read's
     /// start, kept with it. A commit the host does not have is
@@ -1265,6 +1282,16 @@ impl<P: Provider> Provider for Guarded<P> {
     ) -> impl Future<Output = Result<crate::xray::path::MergedPage>> + Send {
         self.inner
             .merged_with_files(full_name, branch, from_ms, to_ms, after)
+    }
+
+    fn census_page(
+        &self,
+        kind: crate::shipped::Kind,
+        from_ms: i64,
+        to_ms: i64,
+        after: Option<String>,
+    ) -> impl Future<Output = Result<crate::shipped::CensusPage>> + Send {
+        self.inner.census_page(kind, from_ms, to_ms, after)
     }
 
     fn blame(

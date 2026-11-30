@@ -2788,6 +2788,52 @@ CREATE TABLE change_events (
   UNIQUE (key, pr, kind, subject)
 ) STRICT;
 "#,
+    // Step 101 (NEX-440): Shipped's census, one at a time, stored whole.
+    // `census`: its window and when it was read. `census_searches`: per
+    // search (merged, closed, created in the window, open from before it)
+    // GitHub's count, the rows read, and the rows hidden from the token.
+    // `census_prs`: each PR once, with the searches that listed it, and
+    // whether its labels were read whole. Labels and branch names are
+    // host text.
+    r#"
+CREATE TABLE census (
+  only       INTEGER PRIMARY KEY CHECK (only = 1),
+  days       INTEGER NOT NULL CHECK (days IN (7, 30, 90)),
+  from_ms    INTEGER NOT NULL,
+  to_ms      INTEGER NOT NULL CHECK (to_ms > from_ms),
+  read_at_ms INTEGER NOT NULL
+) STRICT;
+CREATE TABLE census_searches (
+  kind   TEXT PRIMARY KEY CHECK (kind IN ('merged', 'closed', 'created', 'open_before')),
+  total  INTEGER NOT NULL CHECK (total >= 0),
+  read   INTEGER NOT NULL CHECK (read >= 0),
+  hidden INTEGER NOT NULL CHECK (hidden >= 0)
+) STRICT;
+CREATE TABLE census_prs (
+  repo_db_id    INTEGER NOT NULL REFERENCES repos ON DELETE CASCADE,
+  number        INTEGER NOT NULL CHECK (number > 0),
+  node_id       TEXT NOT NULL CHECK (node_id <> ''),
+  url           TEXT NOT NULL CHECK (url <> ''),
+  state         TEXT NOT NULL CHECK (state IN ('open', 'closed', 'merged')),
+  is_draft      INTEGER NOT NULL CHECK (is_draft IN (0, 1)),
+  created_at_ms INTEGER NOT NULL,
+  merged_at_ms  INTEGER CHECK ((merged_at_ms IS NOT NULL) = (state = 'merged')),
+  closed_at_ms  INTEGER,
+  head_ref      TEXT CHECK (head_ref IS NULL OR head_ref <> ''),
+  base_ref      TEXT CHECK (base_ref IS NULL OR base_ref <> ''),
+  merge_oid     TEXT CHECK (merge_oid IS NULL
+    OR (length(merge_oid) IN (40, 64) AND merge_oid NOT GLOB '*[^0-9a-f]*')),
+  labels_json   TEXT NOT NULL CHECK (json_valid(labels_json) AND json_type(labels_json) = 'array'),
+  in_merged     INTEGER NOT NULL CHECK (in_merged IN (0, 1)),
+  in_closed     INTEGER NOT NULL CHECK (in_closed IN (0, 1)),
+  in_created    INTEGER NOT NULL CHECK (in_created IN (0, 1)),
+  in_open_before INTEGER NOT NULL CHECK (in_open_before IN (0, 1)),
+  labels_whole  INTEGER NOT NULL CHECK (labels_whole IN (0, 1)),
+  CHECK (in_merged + in_closed + in_created + in_open_before > 0),
+  CHECK (in_merged = 0 OR state = 'merged'),
+  PRIMARY KEY (repo_db_id, number)
+) STRICT, WITHOUT ROWID;
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

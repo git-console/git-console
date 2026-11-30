@@ -315,6 +315,29 @@ pub async fn source(
                     .await?,
                 );
             }
+            // NEX-440 (review of #854): the census, then what the rows'
+            // standings rest on, as `ci --sync` reads it: my PRs with their
+            // details (`:next`'s searches) and my world's landings. Else a
+            // landing read more than 20 minutes ago makes every merged row
+            // "release not known".
+            ngt_cli::Fetch::Shipped(days) => {
+                ngt_core::shipped::sync(&c.provider, &c.cache, *days, ngt_core::time::now_ms)
+                    .await?;
+                next_sync(&c.provider, &c.cache, &sections).await?;
+                let w = ngt_core::events::sync_world(
+                    &c.provider,
+                    &c.cache,
+                    &repos,
+                    &follows,
+                    ngt_core::time::now_ms,
+                )
+                .await?;
+                tracing::info!(
+                    repos = w.repos,
+                    failed = w.failed.len(),
+                    "the census, my PRs and my world synced for shipped"
+                );
+            }
             ngt_cli::Fetch::Next => {
                 next_sync(&c.provider, &c.cache, &sections).await?;
             }

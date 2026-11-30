@@ -3677,6 +3677,44 @@ No CLI or MCP command starts this optional work.
       the events of a change still followed stay, or a pruned fact would
       come back as news.
 
+101. Shipped's census (schema step 101, NEX-440, `docs/specs/follow.md`
+    section 5). One census at a time, stored whole by `record_census`:
+    a new read deletes the old rows and writes its own in one
+    transaction, and a failed read writes nothing.
+    - `census` (one row, `only = 1`): `days` (7, 30 or 90; a CHECK), the window
+      `from_ms` and `to_ms` (both ends included, whole seconds) and
+      `read_at_ms` (the read's start, ngt's clock).
+    - `census_searches`: per search (`merged`, `closed` without a merge,
+      `created` in the window, `open_before`: still open, opened before
+      it) GitHub's `issueCount` summed over the window's slices
+      (`total`), the distinct rows read (`read`) and the rows GitHub
+      listed as `null` or kept a part of from the token (`hidden`). A
+      search is complete only when `read` equals `total` and `hidden` is
+      0: complete for what this token can see, since GitHub leaves the
+      repos it cannot reach out of the count too.
+    - `census_prs`: each PR once, keyed by repo and number, as the last
+      search that listed it gave it, except that a merged PR stays merged
+      (an old copy of the index can say open). `in_merged`, `in_closed`,
+      `in_created` and `in_open_before` say which searches listed it; a
+      count is of its search's rows. `labels_json` is a JSON array of
+      names; `labels_whole` 0 when a label was hidden or GitHub had more
+      than the page (100): a label filter cannot then say the PR lacks
+      one. Branch and label names are host text. CHECKs: a merge time only on a merged
+      PR and always on one, a merged search's row is merged, a merge
+      commit of 40 or 64 lower-case hex digits, at least one search.
+    - The read of `ngt shipped` computes each row's standing in its own
+      read transaction (`standing::of`): a merged PR from its landing
+      (`pr_landing`, by number or by the census's merge commit) with the
+      stored row and detail when ngt holds them in the same state, else
+      with the census's facts and every other fact not known (its
+      `since_ms` then the census's `mergedAt`, for a stage that starts at
+      the merge); an open PR from its stored row and detail only; a PR
+      closed without a merge has none. Whether a release holds a merged
+      PR comes from its tip's placement (`shipped::release_unknown`), not
+      from the track: a failing CI on main comes first in the track.
+    - The daily prune keeps every repo that `census_prs` names (its rows
+      would go with the repo).
+
 ## Tests the implementation must have
 
 - Upsert of an unchanged title does not rewrite the FTS row; a changed title does.
@@ -3713,6 +3751,9 @@ No CLI or MCP command starts this optional work.
   push to an approved PR is no new approval; a merge is one event, once
   its time is known; a change back after a pass that did not find it
   begins with a silent baseline (rule 100).
+- Shipped's census is stored whole and replaced whole; a merged PR stays
+  merged; a merged PR of a repo with no landed sync is "release not
+  known"; the prune keeps its repos; a failed read keeps it (rule 101).
 - Two account directories never see each other's rows.
 - DB, WAL and SHM files are 0600 on Unix.
 - Every exported ID round-trips through the parser.

@@ -36,28 +36,31 @@ fn newer_than_any_step() -> i64 {
     i64::try_from(schema::STEPS.len()).unwrap() + 1
 }
 
-/// Undoes step 100 (NEX-438): no change log. Run it first in a test that
-/// sets `user_version` to the step before it. The other `UNDO_` texts
-/// undo it too.
+/// Undoes steps 101 and 100 (NEX-440, NEX-438): no census of Shipped, no
+/// change log. Run it first in a test that sets `user_version` to 99. The
+/// other `UNDO_` texts undo them too.
 const UNDO_99: &str = "
+DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
 ";
 
-/// Undoes steps 100 and 98 (NEX-438, NEX-440): no change log, no first
-/// attempt of a run (step 99's index stays: the step runs again, `IF NOT
-/// EXISTS`). Run it first in a test that sets `user_version` to 97. The
+/// Undoes steps 101, 100 and 98 (NEX-440, NEX-438): no census, no change
+/// log, no first attempt of a run (step 99's index stays: the step runs
+/// again, `IF NOT EXISTS`). Run it first in a test that sets `user_version` to 97. The
 /// other `UNDO_` texts undo them too.
 const UNDO_97: &str = "
+DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
 ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
 ";
 
-/// Undoes step 100 and steps 98 and 97 (NEX-438, NEX-440, #831): no
-/// change log, no first attempt of a run, no lists of the commits a squash
-/// of several reverts reverts. Run it first in a test that sets
+/// Undoes steps 101 and 100 and steps 98 and 97 (NEX-440, NEX-438,
+/// #831): no census, no change log, no first attempt of a run, no lists
+/// of the commits a squash of several reverts reverts. Run it first in a test that sets
 /// `user_version` to 96. The other `UNDO_` texts undo them too.
 const UNDO_96: &str = "
+DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
 ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
@@ -65,11 +68,12 @@ DROP TRIGGER landed_revert_targets_go; DROP TRIGGER chain_revert_targets_go;
 DROP TABLE landed_revert_targets; DROP TABLE chain_revert_targets;
 ";
 
-/// Undoes steps 98 to 95 (NEX-440, #831, #676): no first attempt of a run,
+/// Undoes steps 100 to 95 (NEX-440, #831, #676): no census, no first attempt of a run,
 /// no lists of reverted commits, no person review of a landed PR, no issue
 /// status. Run it first in a test that sets `user_version` to 94. The
 /// other `UNDO_` texts undo them too.
 const UNDO_95: &str = "
+DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
 ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
@@ -83,6 +87,7 @@ ALTER TABLE issues DROP COLUMN status_json;
 /// first in a test that sets `user_version` to 93. The other `UNDO_` texts
 /// undo it too.
 const UNDO_94: &str = "
+DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
 ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
@@ -97,6 +102,7 @@ ALTER TABLE issue_fixes DROP COLUMN head_oid;
 /// a test that sets `user_version` to 92. The other `UNDO_` texts undo
 /// them too.
 const UNDO_93: &str = "
+DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
 ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
@@ -113,6 +119,7 @@ ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 /// other `UNDO_` texts undo step 93 too, as for `UNDO_85`; step 92 needs
 /// no undo: it runs again (`IF NOT EXISTS`).
 const UNDO_91: &str = "
+DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
 ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
@@ -130,6 +137,7 @@ ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP C
 /// that sets `user_version` to 89. The other `UNDO_` texts undo it too, as
 /// for `UNDO_85`.
 const UNDO_90: &str = "
+DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
 ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
@@ -149,6 +157,7 @@ ALTER TABLE main_chain DROP COLUMN reverts_oid; ALTER TABLE main_chain DROP COLU
 /// first in a test that sets `user_version` to 88. The other `UNDO_` texts
 /// undo it too, as for `UNDO_85`.
 const UNDO_89: &str = "
+DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
 ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
@@ -169,6 +178,7 @@ ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
 /// first in a test that sets `user_version` to 87. The other `UNDO_` texts
 /// undo it too, as for `UNDO_85`.
 const UNDO_88: &str = "
+DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
 ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
@@ -193,6 +203,7 @@ ALTER TABLE pull_requests DROP COLUMN state_read_ms;
 /// Run it first in a test that sets `user_version` to 86. The other
 /// `UNDO_` texts undo it too, as for `UNDO_85`.
 const UNDO_87: &str = "
+DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
 ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
@@ -218,6 +229,7 @@ DROP TABLE issue_state_reads; ALTER TABLE issue_triage_facts DROP COLUMN updated
 /// check. Run it first in a test that sets `user_version` to 85. The other
 /// `UNDO_` texts undo it too, as for `UNDO_85`.
 const UNDO_86: &str = "
+DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
 ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
@@ -248,6 +260,7 @@ ALTER TABLE pr_checks DROP COLUMN is_required;
 /// Step 92's index holds `app_id`: each text that drops the column drops
 /// the index first, and the step makes it again.
 const UNDO_85: &str = "
+DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
 ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
@@ -275,6 +288,7 @@ ALTER TABLE pr_checks DROP COLUMN app_id; DROP INDEX IF EXISTS check_history_ok;
 /// digest of a PR's words. Run it first in a test that sets
 /// `user_version` to 82. The other `UNDO_` texts undo it too.
 const UNDO_83: &str = "
+DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
 ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
@@ -304,6 +318,7 @@ ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 /// a PR at a base change. Run it first in a test that sets
 /// `user_version` to 81. The other `UNDO_` texts undo it too.
 const UNDO_82: &str = "
+DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
 ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
@@ -335,6 +350,7 @@ DROP TABLE pr_base_change_left; DROP TABLE pr_base_change_reads;
 /// of landed PRs. Run it first in a test that sets `user_version` to 80.
 /// The other `UNDO_` texts undo it too.
 const UNDO_81: &str = "
+DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
 ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
@@ -367,6 +383,7 @@ DROP TABLE landed_pr_closes; DROP TABLE landed_pr_closes_failed;
 /// and no update time with an issue's detail. Run it first in a test
 /// that sets `user_version` to 79. The other `UNDO_` texts undo it too.
 const UNDO_80: &str = "
+DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
 ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
@@ -399,6 +416,7 @@ ALTER TABLE issues DROP COLUMN fields_json; ALTER TABLE issue_details DROP COLUM
 /// fix titles. Run it first in a test that sets `user_version` to 78.
 /// The other `UNDO_` texts undo it too.
 const UNDO_79: &str = "
+DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
 ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
@@ -433,6 +451,7 @@ DROP TABLE issue_related; ALTER TABLE issue_fixes DROP COLUMN title;
 /// sets `user_version` to 77. The other `UNDO_` texts drop these tables
 /// too.
 const UNDO_78: &str = "
+DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
 ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
@@ -468,6 +487,7 @@ DROP TABLE issue_triage_asked; DROP TABLE issue_triage_facts; DROP TABLE triage_
 /// first in a test that sets `user_version` below 77 and does not run
 /// `UNDO_76`, `UNDO_70` or `UNDO_58` (they hold it).
 const UNDO_77: &str = "
+DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
 ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
@@ -507,6 +527,7 @@ ALTER TABLE pr_checks DROP COLUMN attempt;
 /// and does not run `UNDO_70` or `UNDO_58` (they hold it), before
 /// `UNDO_75`.
 const UNDO_76: &str = "
+DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
 ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
@@ -572,6 +593,7 @@ DROP TABLE issue_bodies; DROP TABLE issue_fixes; DROP TABLE issues;
 /// NEX-384), no base commit with a detail (step 70, NEX-382). Run it
 /// first in a test that sets `user_version` below 70.
 const UNDO_70: &str = "
+DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
 ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
@@ -645,6 +667,7 @@ DELETE FROM meta WHERE key = 'landed_seq';
 /// the body in the PR row (here last), and the search indexes read it
 /// there.
 const UNDO_58: &str = "
+DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
 ALTER TABLE workflow_runs DROP COLUMN first_conclusion;
 ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs DROP COLUMN first_started_ms;
@@ -33474,6 +33497,152 @@ mod path_reviewers {
     }
 }
 
+/// NEX-440: Shipped's census is stored whole and read back with each
+/// row's standing. A new census replaces the old one; a merged PR stays
+/// merged when a later search lists an old copy of it as open. A merged
+/// PR of a repo with no landed sync is "not known" (never released or
+/// not released); an open PR ngt holds no row of has no standing; one
+/// it holds has its row's. The daily prune keeps the census's repos.
+/// The database refuses a merge time on a PR that is not merged, and a
+/// merged search's row that is not merged.
+#[tokio::test]
+async fn the_census_is_stored_whole_and_read_with_standing() {
+    use crate::shipped::{Census, CensusPr, Kind, KindRead, Word};
+    let dir = Dir::new("census");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let now = 1_800_000_000_000;
+    let census_pr = |repo: u64, number: u64, state: PrState| CensusPr {
+        repo: RepoRecord {
+            db_id: repo,
+            node_id: format!("R_{repo}"),
+            full_name: format!("org/repo{repo}"),
+            is_private: repo == 2,
+        },
+        number,
+        node_id: format!("PR_{number}"),
+        url: format!("https://github.com/org/repo{repo}/pull/{number}"),
+        state,
+        is_draft: false,
+        created_at_ms: now - 5_000,
+        merged_at_ms: (state == PrState::Merged).then_some(now - 1_000),
+        closed_at_ms: (state != PrState::Open).then_some(now - 1_000),
+        head_ref: Some("codex/x".into()),
+        base_ref: Some("main".into()),
+        merge_oid: (state == PrState::Merged).then(|| "a".repeat(40)),
+        labels: vec!["agent".into()],
+        labels_whole: number != 6,
+    };
+    let kind = |kind, total, prs: Vec<CensusPr>| KindRead {
+        kind,
+        total,
+        hidden: 0,
+        prs,
+    };
+    // PR 5 of repo 1 is open in a section ngt holds.
+    let mut five = pr(1, 5, "Five", 10);
+    five.created_at_ms = now - 5_000;
+    cache
+        .record_section_fetch(fetch("s", now - 100, true, vec![five]))
+        .await
+        .unwrap();
+    let first = Census {
+        days: 30,
+        from_ms: now - 30 * 86_400_000,
+        to_ms: now,
+        read_at_ms: now,
+        kinds: vec![
+            kind(Kind::Merged, 2, vec![census_pr(2, 7, PrState::Merged)]),
+            kind(Kind::Closed, 0, vec![]),
+            kind(
+                Kind::Created,
+                3,
+                vec![
+                    census_pr(1, 5, PrState::Open),
+                    census_pr(1, 6, PrState::Open),
+                    // An old copy: it was merged before.
+                    census_pr(2, 7, PrState::Open),
+                ],
+            ),
+            kind(Kind::OpenBefore, 1, vec![census_pr(1, 9, PrState::Open)]),
+        ],
+    };
+    cache.record_census(first.clone()).await.unwrap();
+    let stored = cache.census(now).await.unwrap().unwrap();
+    assert_eq!((stored.days, stored.read_at_ms), (30, now));
+    let merged = stored.search(Kind::Merged).unwrap();
+    assert_eq!(
+        (merged.read, merged.total, merged.complete()),
+        (1, 2, false)
+    );
+    assert!(stored.search(Kind::Created).unwrap().complete());
+    let row = |n: u64| stored.rows.iter().find(|r| r.pr.number == n).unwrap();
+    assert_eq!(row(7).pr.state, PrState::Merged);
+    assert!(row(7).listed.merged && row(7).listed.created);
+    let seven = row(7).standing.as_ref().unwrap();
+    assert!(
+        matches!(seven.track, crate::standing::Track::Unknown(_)),
+        "{seven:?}"
+    );
+    assert_eq!(
+        crate::shipped::words(row(7)),
+        [Word::Opened, Word::Merged, Word::ReleaseNotKnown]
+    );
+    assert_eq!(
+        seven.since_ms,
+        Some(now - 1_000),
+        "the census's merge time, with no stored detail"
+    );
+    assert!(!row(7).release_unknown, "no landing: no placement");
+    assert_eq!(row(6).standing, None, "no row of it: not known");
+    assert!(!row(6).pr.labels_whole && row(5).pr.labels_whole);
+    assert!(row(9).listed.open_before && !row(9).listed.created);
+    assert!(stored.search(Kind::OpenBefore).unwrap().complete());
+    assert!(row(5).standing.is_some(), "its stored row speaks for it");
+    assert_eq!(row(5).pr.labels, ["agent"]);
+    // The prune keeps the repos of the census's PRs.
+    cache.prune(now + 40 * 86_400_000, vec![]).await.unwrap();
+    assert_eq!(cache.census(now).await.unwrap().unwrap().rows.len(), 4);
+    // A new census replaces the old one whole.
+    let second = Census {
+        days: 7,
+        kinds: vec![
+            kind(Kind::Merged, 0, vec![]),
+            kind(Kind::Closed, 1, vec![census_pr(1, 8, PrState::Closed)]),
+            kind(Kind::Created, 0, vec![]),
+        ],
+        ..first
+    };
+    cache.record_census(second).await.unwrap();
+    let stored = cache.census(now).await.unwrap().unwrap();
+    assert_eq!(stored.days, 7);
+    let numbers: Vec<u64> = stored.rows.iter().map(|r| r.pr.number).collect();
+    assert_eq!(numbers, [8]);
+    // Closed without a merge (review of #854): stage `closed`, since the
+    // census's close time when no detail is stored.
+    let closed = stored.rows[0].standing.as_ref().unwrap();
+    assert_eq!(
+        (closed.stage, closed.since_ms),
+        (crate::standing::Stage::Closed, Some(now - 1_000))
+    );
+    assert!(stored.search(Kind::Closed).unwrap().complete());
+    let set = |sql: &'static str| {
+        cache.call(move |c| c.execute_batch(sql).map_err(|e| Error::cache("write", e)))
+    };
+    assert!(set("UPDATE census_prs SET merged_at_ms = 1").await.is_err());
+    assert!(set("UPDATE census_prs SET in_merged = 1").await.is_err());
+    assert!(
+        set("UPDATE census_prs SET labels_json = '{}'")
+            .await
+            .is_err()
+    );
+    assert!(
+        set("UPDATE census_prs SET merge_oid = 'ABC'")
+            .await
+            .is_err()
+    );
+    assert!(set("UPDATE census SET days = 14").await.is_err());
+}
+
 /// The log's events as stored: `(kind, subject, silent)`, by `seq`.
 fn change_events(cache: &Cache) -> Vec<(String, String, bool)> {
     let conn = Connection::open(cache.path()).unwrap();
@@ -33971,7 +34140,8 @@ async fn a_fact_from_before_the_log_began_is_silent_and_an_old_change_goes() {
 }
 
 /// Step 100 (NEX-438): a cache from before upgrades in place, with its
-/// data, and its first pass is a silent baseline. The step is the last.
+/// data, and its first pass is a silent baseline. `UNDO_99` undoes the
+/// later steps too (101, the census, NEX-440), and the open runs them.
 #[tokio::test]
 async fn step_100_adds_the_change_log() {
     const DAY: i64 = 24 * 60 * 60 * 1000;
@@ -33989,8 +34159,7 @@ async fn step_100_adds_the_change_log() {
     wait_until_closed(&path);
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch(UNDO_99).unwrap();
-    let before = newer_than_any_step() - 2;
-    conn.pragma_update(None, "user_version", before).unwrap();
+    conn.pragma_update(None, "user_version", 99).unwrap();
     drop(conn);
     let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
     let view = cache.followed(Default::default(), now).await.unwrap();

@@ -243,6 +243,7 @@ pub(crate) fn documents() -> Vec<(Hosts, String, String)> {
         (All, "path_facts", crate::paths::FACTS.into()),
         (All, "blame", crate::blame::QUERY.into()),
         (All, "path_merged_files", crate::paths::MERGED_FILES.into()),
+        (All, "census", crate::census::QUERY.into()),
     ];
     let oids = [
         "e2d5ae54e7d03ea4268e2536ecd9cf3a08efdf47",
@@ -397,6 +398,7 @@ mod tests {
         ("landed.rs", "TAGS", "landed_tags"),
         ("paths.rs", "FACTS", "path_facts"),
         ("paths.rs", "MERGED_FILES", "path_merged_files"),
+        ("census.rs", "QUERY", "census"),
         ("blame.rs", "QUERY", "blame"),
         ("blobs.rs", "&query", "blobs"),
         ("blobs.rs", "&at_query(expressions.len())", "blobs_at"),

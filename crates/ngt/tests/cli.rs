@@ -5506,6 +5506,18 @@ mod mcp {
             "path_facts"
         } else if query.contains("latestReviews(first: 20)") {
             "path_merged"
+        } else if query.contains("isDraft createdAt mergedAt closedAt") {
+            // NEX-440: Shipped's three searches.
+            let q = vars["q"].as_str().unwrap_or_default();
+            if q.contains(" is:merged ") {
+                "census_merged"
+            } else if q.contains(" is:unmerged ") {
+                "census_closed"
+            } else if q.contains(" is:open ") {
+                "census_open_before"
+            } else {
+                "census_created"
+            }
         } else if query.contains("ISSUE_ADVANCED") {
             "search"
         } else if query.contains("changedFilesIfAvailable") {
@@ -5568,6 +5580,41 @@ mod mcp {
                     .clone();
                 for n in data["search"]["nodes"].as_array_mut().unwrap() {
                     n["mergedAt"] = to.clone().into();
+                }
+                data
+            }
+            // An empty search, as GitHub answers it when nothing matches:
+            // `:next`'s searches of `shipped --sync` (review of #854).
+            "search" => serde_json::json!({ "search": { "issueCount": 0, "nodes": [],
+                "pageInfo": { "hasNextPage": false, "endCursor": null } } }),
+            // NEX-440: cli/cli's real merged PRs (public), three of them,
+            // merged at the end of the window asked; no PR closed or
+            // opened in it.
+            "census_merged" | "census_closed" | "census_created" | "census_open_before" => {
+                let mut data = serde_json::from_str::<serde_json::Value>(include_str!(
+                    "../../github/tests/fixtures/census_cli_merged.json"
+                ))
+                .unwrap()["data"]
+                    .clone();
+                let search = &mut data["search"];
+                if kind == "census_merged" {
+                    let q = vars["q"].as_str().unwrap_or_default();
+                    let to = q
+                        .split(' ')
+                        .find_map(|w| w.strip_prefix("merged:"))
+                        .and_then(|r| r.split("..").nth(1))
+                        .unwrap_or_default()
+                        .to_owned();
+                    let nodes = search["nodes"].as_array_mut().unwrap();
+                    nodes.truncate(3);
+                    for n in nodes {
+                        n["mergedAt"] = to.clone().into();
+                        n["closedAt"] = to.clone().into();
+                    }
+                    search["issueCount"] = 3.into();
+                } else {
+                    search["nodes"] = serde_json::json!([]);
+                    search["issueCount"] = 0.into();
                 }
                 data
             }
@@ -6380,6 +6427,131 @@ if [ -e "{called}" ]; then echo "{later}"; else : > "{called}"; echo "{first}"; 
             &["--limit", "3"][..],
             &["--after", "x"],
             &["--since", "91d"],
+        ] {
+            let out = run(bad, &[]);
+            assert_eq!(out.status.code(), Some(2), "{bad:?}: {out:?}");
+        }
+    }
+
+    /// NEX-440: `shipped --sync` reads the three searches and stores the
+    /// census; without `--sync` it prints the same records from the
+    /// cache. Each count names its PRs by URL. A merged PR of a repo
+    /// outside my world is "release not known", never released. A failed
+    /// search (a rate limit, a host error) keeps the stored census; a
+    /// window that was never read is `not_found` with `--sync` as the
+    /// next step; filters choose rows.
+    #[test]
+    fn shipped_syncs_is_golden_and_a_failed_sync_keeps_the_census() {
+        let sb = Sandbox::new("shipped-sync");
+        let gh = FakeGitHub::start();
+        let env = gh.env();
+        let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let run = |extra: &[&str], env: &[(&str, &str)]| {
+            let mut a = vec!["shipped"];
+            a.extend_from_slice(extra);
+            sb.run(&a, env)
+        };
+        let out = run(&["--json"], &[("GH_TOKEN", "x")]);
+        assert_eq!(out.status.code(), Some(4), "{out:?}");
+        let out = run(&["--sync", "--json"], &env);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{out:?} {:?} {:?}",
+            gh.requests(),
+            gh.paths()
+        );
+        // The census, then what the standings rest on (review of #854):
+        // my PRs (`:next`'s searches) and my world, as `ci --sync` reads.
+        let asked = gh.requests();
+        assert_eq!(
+            asked[..5],
+            [
+                "viewer",
+                "census_merged",
+                "census_closed",
+                "census_created",
+                "census_open_before"
+            ]
+        );
+        assert!(asked[5..].contains(&"search"), "{asked:?}");
+        // Every time moves with now: the window's ends too.
+        fn mask(v: &mut serde_json::Value) {
+            match v {
+                serde_json::Value::Object(m) => {
+                    for (k, x) in m.iter_mut() {
+                        if k.ends_with("_ms") && !x.is_null() {
+                            *x = "[time]".into();
+                        } else {
+                            mask(x);
+                        }
+                    }
+                }
+                serde_json::Value::Array(a) => a.iter_mut().for_each(mask),
+                _ => {}
+            }
+        }
+        let masked = |out: &std::process::Output| {
+            let mut v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            mask(&mut v);
+            v
+        };
+        let synced = masked(&out);
+        insta::assert_json_snapshot!(synced);
+        let counts = |v: &serde_json::Value, word: &str| {
+            v["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["type"] == "count" && r["word"] == word)
+                .map(|r| r["count"].as_u64().unwrap())
+                .unwrap()
+        };
+        assert_eq!(counts(&synced, "merged"), 3);
+        assert_eq!(counts(&synced, "release_not_known"), 3);
+        assert_eq!(counts(&synced, "released"), 0);
+        assert_eq!(synced["end"]["complete"], true);
+        // From the cache, the same records.
+        let out = run(&["--json"], &[]);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        assert_eq!(masked(&out), synced);
+        // The host error first: the rate limit then holds the account.
+        for (status, header, code, exit) in [
+            (502, None, "host", 1),
+            (429, Some(("retry-after", "30")), "rate_limited", 5),
+        ] {
+            gh.fail_next(
+                "census_closed",
+                status,
+                header,
+                serde_json::json!({ "message": "no" }),
+            );
+            let out = run(&["--sync", "--json"], &env);
+            assert_eq!(out.status.code(), Some(exit), "{out:?}");
+            assert_eq!(json_error(&out)["error"]["code"], code);
+            let out = run(&["--json"], &[]);
+            assert_eq!(masked(&out), synced, "{code}: what is stored stays");
+        }
+        // Another window was never read.
+        let out = run(&["--since", "7d", "--json"], &[]);
+        assert_eq!(out.status.code(), Some(4), "{out:?}");
+        let hint = json_error(&out)["error"]["remediation"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(hint.contains("--sync"), "{hint}");
+        // Filters choose rows; the counts follow them.
+        let out = run(&["--repo", "other/repo", "--json"], &[]);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        let none = masked(&out);
+        assert_eq!(counts(&none, "merged"), 0);
+        assert_eq!(none["end"]["prs"], 0);
+        assert_eq!(none["meta"]["filter"]["repo"], "other/repo");
+        // Flags it does not take.
+        for bad in [
+            &["--limit", "3"][..],
+            &["--after", "x"],
+            &["--since", "14d"],
         ] {
             let out = run(bad, &[]);
             assert_eq!(out.status.code(), Some(2), "{bad:?}: {out:?}");

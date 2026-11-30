@@ -1,0 +1,591 @@
+use std::cell::RefCell;
+
+use ngt_proto::Host;
+
+use super::*;
+use crate::standing::{MainCi, Standing};
+
+const DAY: i64 = 86_400_000;
+const NOW: i64 = 1_800_000_000_123;
+
+fn pr(repo: u64, number: u64, state: PrState) -> CensusPr {
+    CensusPr {
+        repo: RepoRecord {
+            db_id: repo,
+            node_id: format!("R_{repo}"),
+            full_name: format!("org/repo{repo}"),
+            is_private: false,
+        },
+        number,
+        node_id: format!("PR_{repo}_{number}"),
+        url: format!("https://github.com/org/repo{repo}/pull/{number}"),
+        state,
+        is_draft: false,
+        created_at_ms: NOW - DAY,
+        merged_at_ms: (state == PrState::Merged).then_some(NOW - 1_000),
+        closed_at_ms: (state != PrState::Open).then_some(NOW - 1_000),
+        head_ref: Some(format!("codex/fix-{number}")),
+        base_ref: Some("main".into()),
+        merge_oid: None,
+        labels: vec!["agent".into()],
+        labels_whole: true,
+    }
+}
+
+fn page(prs: Vec<CensusPr>, count: u64) -> CensusPage {
+    CensusPage {
+        prs,
+        count,
+        hidden: 0,
+        next: None,
+    }
+}
+
+/// The window is whole seconds up to now, and `--since` takes only the
+/// three windows.
+#[test]
+fn the_window_and_since() {
+    assert_eq!(
+        window(7, NOW),
+        (1_800_000_000_000 - 7 * DAY, 1_800_000_000_000)
+    );
+    assert_eq!(parse_since("30d"), Ok(30));
+    for bad in ["30", "31d", "0d", "d", "-7d", "7 d", ""] {
+        assert!(parse_since(bad).is_err(), "{bad}");
+    }
+}
+
+/// A search pages until GitHub says there is no next page; a slice of
+/// more than 1,000 is read in two halves that do not overlap; the halves'
+/// counts add up; a PR that two pages list counts once.
+#[test]
+fn a_big_window_is_read_in_halves_and_pages() {
+    let asked = RefCell::new(Vec::new());
+    let (from, to) = window(90, NOW);
+    let mid = from + (to - from) / 2_000 * 1_000;
+    let census = futures_lite_block(read_with(
+        |kind, a, b, after: Option<String>| {
+            asked.borrow_mut().push((kind, a, b, after.clone()));
+            let answer = match (kind, a == from && b == to, after.as_deref()) {
+                (Kind::Created, true, _) => page(vec![], 1_400),
+                (Kind::Created, false, None) if a == from => CensusPage {
+                    next: Some("p2".into()),
+                    ..page(vec![pr(1, 1, PrState::Open)], 700)
+                },
+                // The next page lists PR 1 again, and one more.
+                (Kind::Created, false, Some("p2")) => {
+                    page(vec![pr(1, 1, PrState::Open), pr(1, 2, PrState::Open)], 700)
+                }
+                (Kind::Created, false, None) => page(vec![pr(1, 3, PrState::Merged)], 700),
+                _ => page(vec![], 0),
+            };
+            async move { Ok(answer) }
+        },
+        90,
+        NOW,
+    ))
+    .unwrap();
+    let created = &census.kinds[2];
+    assert_eq!(created.kind, Kind::Created);
+    assert_eq!(created.total, 1_400);
+    let numbers: Vec<u64> = created.prs.iter().map(|p| p.number).collect();
+    assert_eq!(numbers, [3, 1, 2], "the newer half first, each PR once");
+    assert!(!created.complete(), "3 rows of 1,400");
+    let halves: Vec<(i64, i64)> = asked
+        .borrow()
+        .iter()
+        .filter(|(k, _, _, after)| *k == Kind::Created && after.is_none())
+        .map(|(_, a, b, _)| (*a, *b))
+        .collect();
+    assert_eq!(halves, [(from, to), (mid, to), (from, mid - 1_000)]);
+    assert!(census.kinds[0].complete() && census.kinds[1].complete());
+}
+
+/// A hidden row makes a search incomplete even when the rows equal the
+/// count; a failed page fails the whole read.
+#[test]
+fn a_hidden_row_or_a_failed_page() {
+    let census = futures_lite_block(read_with(
+        |kind, _, _, _| {
+            let answer = match kind {
+                Kind::Merged => CensusPage {
+                    hidden: 1,
+                    ..page(vec![pr(1, 1, PrState::Merged)], 1)
+                },
+                _ => page(vec![], 0),
+            };
+            async move { Ok(answer) }
+        },
+        7,
+        NOW,
+    ))
+    .unwrap();
+    assert!(!census.kinds[0].complete());
+    let failed = futures_lite_block(read_with(
+        |kind, _, _, _| async move {
+            match kind {
+                Kind::Closed => Err(Error::RateLimited {
+                    host: "github.com".into(),
+                    retry_after_secs: 30,
+                }),
+                _ => Ok(page(vec![], 0)),
+            }
+        },
+        7,
+        NOW,
+    ));
+    assert!(matches!(failed, Err(Error::RateLimited { .. })));
+}
+
+fn standing(stage: Stage, track: Track) -> Standing {
+    Standing {
+        stage,
+        track,
+        ci: MainCi::NotKnown,
+        since_ms: None,
+        as_of_ms: None,
+        old_ms: None,
+        release: None,
+        via: None,
+    }
+}
+
+fn row(pr: CensusPr, listed: Listed, standing: Option<Standing>) -> Row {
+    Row {
+        id: PrId {
+            host: Host::github_com(),
+            repo_db_id: pr.repo.db_id,
+            number: pr.number,
+        },
+        pr,
+        listed,
+        standing,
+        release_unknown: false,
+    }
+}
+
+const MERGED: Listed = Listed {
+    merged: true,
+    closed: false,
+    created: false,
+    open_before: false,
+};
+const CREATED: Listed = Listed {
+    merged: false,
+    closed: false,
+    created: true,
+    open_before: false,
+};
+
+/// Each standing of a merged PR is in exactly one part of `merged`, so
+/// the parts add up; a revert is said apart; not known is its own count,
+/// never released or not released. An open PR waits on me only for a
+/// reason that is mine; not known is its own count.
+#[test]
+fn every_row_is_counted_once_and_not_known_apart() {
+    use Word::*;
+    let m = |n, s: Option<Standing>| row(pr(1, n, PrState::Merged), MERGED, s);
+    let o = |n, s: Option<Standing>| row(pr(1, n, PrState::Open), CREATED, s);
+    let cases: Vec<(Row, Vec<Word>)> = vec![
+        (
+            m(1, Some(standing(Stage::Released, Track::On))),
+            vec![Merged, Released],
+        ),
+        (
+            m(
+                2,
+                Some(standing(
+                    Stage::Released,
+                    Track::Off(Off::Reverted(Some(9))),
+                )),
+            ),
+            vec![Merged, Released, Reverted],
+        ),
+        (
+            m(
+                3,
+                Some(standing(
+                    Stage::Released,
+                    Track::Unknown(Unknown::RevertNotKnown),
+                )),
+            ),
+            vec![Merged, Released, RevertNotKnown],
+        ),
+        (
+            m(4, Some(standing(Stage::Unreleased, Track::On))),
+            vec![Merged, NotSeenInRelease],
+        ),
+        (
+            m(
+                5,
+                Some(standing(Stage::Unreleased, Track::Off(Off::Reverted(None)))),
+            ),
+            vec![Merged, NotSeenInRelease, Reverted],
+        ),
+        (
+            m(
+                6,
+                Some(standing(
+                    Stage::Unreleased,
+                    Track::Unknown(Unknown::ReleaseNotKnown),
+                )),
+            ),
+            vec![Merged, ReleaseNotKnown],
+        ),
+        (
+            m(7, Some(standing(Stage::Landed, Track::On))),
+            vec![Merged, NotSeenInRelease],
+        ),
+        (
+            m(
+                8,
+                Some(standing(Stage::MainCi, Track::Unknown(Unknown::NotSynced))),
+            ),
+            vec![Merged, ReleaseNotKnown],
+        ),
+        (
+            m(9, Some(standing(Stage::MergedElsewhere, Track::On))),
+            vec![Merged, MergedElsewhere],
+        ),
+        (m(10, None), vec![Merged, ReleaseNotKnown]),
+        // Old Landed facts (review of #854): a release can have come since.
+        (
+            m(
+                18,
+                Some(Standing {
+                    old_ms: Some(1),
+                    ..standing(Stage::Unreleased, Track::On)
+                }),
+            ),
+            vec![Merged, ReleaseNotKnown],
+        ),
+        // A release that holds it stays released, old or not.
+        (
+            m(
+                19,
+                Some(Standing {
+                    old_ms: Some(1),
+                    ..standing(Stage::Released, Track::On)
+                }),
+            ),
+            vec![Merged, Released],
+        ),
+        (
+            o(
+                11,
+                Some(standing(
+                    Stage::Review,
+                    Track::Off(Off::ChecksFail(Some(2))),
+                )),
+            ),
+            vec![Opened, Open, WaitingOnYou],
+        ),
+        (
+            o(12, Some(standing(Stage::Review, Track::Off(Off::Conflict)))),
+            vec![Opened, Open, WaitingOnYou],
+        ),
+        (
+            o(13, Some(standing(Stage::Review, Track::On))),
+            vec![Opened, Open],
+        ),
+        (
+            o(
+                14,
+                Some(standing(Stage::Review, Track::Unknown(Unknown::NotRead))),
+            ),
+            vec![Opened, Open, WaitingNotKnown],
+        ),
+        (o(15, None), vec![Opened, Open, WaitingNotKnown]),
+        (
+            row(
+                pr(1, 16, PrState::Closed),
+                Listed {
+                    closed: true,
+                    created: true,
+                    merged: false,
+                    open_before: false,
+                },
+                None,
+            ),
+            vec![Opened, Closed],
+        ),
+        // Opened in the window and merged since: both.
+        (
+            row(
+                pr(1, 17, PrState::Merged),
+                Listed {
+                    merged: true,
+                    created: true,
+                    closed: false,
+                    open_before: false,
+                },
+                Some(standing(Stage::Released, Track::On)),
+            ),
+            vec![Opened, Merged, Released],
+        ),
+    ];
+    for (r, want) in &cases {
+        assert_eq!(&words(r), want, "#{}", r.pr.number);
+    }
+    let rows: Vec<&Row> = cases.iter().map(|(r, _)| r).collect();
+    let counted = counts(&rows);
+    let n = |w: Word| counted.iter().find(|(x, _)| *x == w).unwrap().1.len();
+    assert_eq!(
+        n(Merged),
+        n(Released) + n(NotSeenInRelease) + n(MergedElsewhere) + n(ReleaseNotKnown)
+    );
+    assert_eq!(n(Open), 5);
+    assert_eq!(
+        counted.iter().map(|(w, _)| *w).collect::<Vec<_>>(),
+        Word::ALL,
+        "the order is fixed"
+    );
+}
+
+/// The filters: repo and label in any case, the head branch by its start.
+/// A row with no head branch name is not known to match a prefix, and a
+/// row whose labels were not read whole is not known to lack a label:
+/// not known, never a miss. A known miss of another filter still decides.
+#[test]
+fn filters_choose_rows() {
+    let p = pr(1, 1, PrState::Open);
+    let f = |repo: Option<&str>, head: Option<&str>, label: Option<&str>| Filter {
+        repo: repo.map(Into::into),
+        head_prefix: head.map(Into::into),
+        label: label.map(Into::into),
+    };
+    assert_eq!(f(None, None, None).holds(&p), Some(true));
+    assert_eq!(
+        f(Some("ORG/Repo1"), Some("codex/"), Some("AGENT")).holds(&p),
+        Some(true)
+    );
+    assert_eq!(f(Some("org/repo2"), None, None).holds(&p), Some(false));
+    assert_eq!(f(None, Some("claude/"), None).holds(&p), Some(false));
+    assert_eq!(f(None, None, Some("bug")).holds(&p), Some(false));
+    let mut no_head = p.clone();
+    no_head.head_ref = None;
+    assert_eq!(f(None, Some("codex/"), None).holds(&no_head), None);
+    assert_eq!(
+        f(Some("org/repo2"), Some("codex/"), None).holds(&no_head),
+        Some(false)
+    );
+    let mut cut = p.clone();
+    cut.labels_whole = false;
+    assert_eq!(f(None, None, Some("bug")).holds(&cut), None);
+    assert_eq!(f(None, None, Some("agent")).holds(&cut), Some(true));
+}
+
+/// Review of #854, HIGH: a merged PR whose CI failed on main and whose
+/// landing does not place its release (`Release::Unknown`) is off track
+/// for the failure, before the placement: through the real
+/// `standing::of`, it counts "release not known", never "not seen in a
+/// release". A placed "not yet" release still counts "not seen".
+#[test]
+fn a_release_the_landing_does_not_place_is_not_known() {
+    use crate::demo::world::{self, Time};
+    let now = 1_800_000_000_000;
+    let counted = |release: crate::landed::Release| {
+        let mut v = world::pr_view(Time::live(now - 60_000), 4809);
+        v.landing.as_mut().unwrap().commits[0].release = release;
+        let s = crate::standing::of_view(&v, now);
+        let r = Row {
+            release_unknown: release_unknown(v.landing.as_ref().unwrap()),
+            ..row(pr(1, 4809, PrState::Merged), MERGED, Some(s.clone()))
+        };
+        (s.stage, words(&r))
+    };
+    let (stage, w) = counted(crate::landed::Release::Unknown);
+    assert_eq!(stage, Stage::Unreleased, "the case the review found");
+    assert_eq!(w, [Word::Merged, Word::ReleaseNotKnown]);
+    let (_, w) = counted(crate::landed::Release::NotYet);
+    assert_eq!(w, [Word::Merged, Word::NotSeenInRelease]);
+}
+
+/// Review of #854: a draft never waits on me; old facts say nothing of
+/// now (not known); a PR still open from before the window has its own
+/// counts and its own waiting split.
+#[test]
+fn drafts_old_facts_and_open_before_wait_apart() {
+    use Word::*;
+    let failing = || standing(Stage::Review, Track::Off(Off::ChecksFail(Some(1))));
+    let mut draft = pr(1, 1, PrState::Open);
+    draft.is_draft = true;
+    assert_eq!(words(&row(draft, CREATED, Some(failing()))), [Opened, Open]);
+    let old = Standing {
+        old_ms: Some(1),
+        ..failing()
+    };
+    assert_eq!(
+        words(&row(pr(1, 2, PrState::Open), CREATED, Some(old))),
+        [Opened, Open, WaitingNotKnown]
+    );
+    let before = Listed {
+        open_before: true,
+        ..Listed::default()
+    };
+    assert_eq!(
+        words(&row(pr(1, 3, PrState::Open), before, Some(failing()))),
+        [OpenBefore, WaitingOnYouBefore]
+    );
+    assert_eq!(
+        words(&row(pr(1, 4, PrState::Open), before, None)),
+        [OpenBefore, WaitingNotKnownBefore]
+    );
+}
+
+/// The open-before search reads from the start of time to the second
+/// before the window.
+#[test]
+fn the_open_before_search_ends_where_the_window_starts() {
+    let asked = RefCell::new(Vec::new());
+    let (from, _) = window(30, NOW);
+    futures_lite_block(read_with(
+        |kind, a, b, _| {
+            asked.borrow_mut().push((kind, a, b));
+            async move { Ok(page(vec![], 0)) }
+        },
+        30,
+        NOW,
+    ))
+    .unwrap();
+    let before: Vec<_> = (asked.borrow().iter())
+        .filter(|(k, ..)| *k == Kind::OpenBefore)
+        .map(|(_, a, b)| (*a, *b))
+        .collect();
+    assert_eq!(before, [(0, from - 1_000)]);
+}
+
+/// The records say what the token can see, and name the URLs as host
+/// text.
+#[test]
+fn the_records_say_the_token_s_reach() {
+    let stored = |scopes: &str| Stored {
+        days: 30,
+        from_ms: 0,
+        to_ms: 1_000,
+        read_at_ms: 1_000,
+        scopes: scopes.into(),
+        searches: vec![],
+        rows: vec![row(pr(1, 1, PrState::Open), CREATED, None)],
+    };
+    let meta = |scopes: &str| {
+        records(
+            &stored(scopes),
+            &Filter {
+                head_prefix: Some("claude/".into()),
+                ..Filter::default()
+            },
+            "me@github.com",
+            2_000,
+            &Default::default(),
+        )
+        .remove(0)
+    };
+    // No scopes: a fine-grained token, an app's user token or a classic
+    // token with no scope. Not known which.
+    let none = meta("");
+    assert_eq!(none["reach"]["token"], "unknown");
+    assert_eq!(none["reach"]["private_repos"], "unknown");
+    let classic = meta("read:org, repo");
+    assert_eq!(classic["reach"]["token"], "classic");
+    assert_eq!(classic["reach"]["private_repos"], true);
+    // An open PR ngt holds no row of: its standing is not known, and why.
+    let row_of = |scopes: &str| {
+        records(
+            &stored(scopes),
+            &Filter::default(),
+            "me@github.com",
+            2_000,
+            &Default::default(),
+        )
+        .into_iter()
+        .find(|r| r["type"] == "pr")
+        .unwrap()
+    };
+    let pr = row_of("repo");
+    assert_eq!(
+        (&pr["standing"], &pr["standing_unknown"]),
+        (
+            &serde_json::json!("unknown"),
+            &serde_json::json!("not_held")
+        )
+    );
+    assert_eq!(
+        classic["reach"]["scopes"],
+        serde_json::json!(["read:org", "repo"])
+    );
+    assert_eq!(meta("read:org")["reach"]["private_repos"], false);
+    let untrusted = classic["untrusted_fields"].as_array().unwrap();
+    for field in ["url", "prs"] {
+        assert!(untrusted.iter().any(|f| f == field), "{field}");
+    }
+}
+
+/// Run a future that never waits on a timer or a socket.
+fn futures_lite_block<F: std::future::Future>(f: F) -> F::Output {
+    tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap()
+        .block_on(f)
+}
+
+/// Re-check of #854: a count is complete only when its search is and the
+/// filter left none of that search's rows out as not known. A merged PR
+/// whose labels were not read whole makes `merged` (and its parts) a
+/// floor under `--label`; the created search's counts stay complete, and
+/// `end.complete` follows.
+#[test]
+fn a_row_the_filter_cannot_decide_makes_its_counts_a_floor() {
+    let search = |kind| Search {
+        kind,
+        total: 1,
+        read: 1,
+        hidden: 0,
+    };
+    let mut cut = pr(1, 1, PrState::Merged);
+    (cut.labels, cut.labels_whole) = (vec![], false);
+    let mut bug = pr(1, 2, PrState::Open);
+    bug.labels = vec!["bug".into()];
+    let stored = Stored {
+        days: 30,
+        from_ms: 0,
+        to_ms: 1_000,
+        read_at_ms: 1_000,
+        scopes: "repo".into(),
+        searches: Kind::ALL.into_iter().map(search).collect(),
+        rows: vec![row(cut, MERGED, None), row(bug, CREATED, None)],
+    };
+    let out = records(
+        &stored,
+        &Filter {
+            label: Some("bug".into()),
+            ..Filter::default()
+        },
+        "me@github.com",
+        2_000,
+        &Default::default(),
+    );
+    let count = |word: &str| {
+        out.iter()
+            .find(|r| r["type"] == "count" && r["word"] == word)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(
+        (
+            count("merged")["count"].as_u64(),
+            count("merged")["complete"].as_bool()
+        ),
+        (Some(0), Some(false))
+    );
+    assert_eq!(count("release_not_known")["complete"], false);
+    assert_eq!(
+        (
+            count("opened")["count"].as_u64(),
+            count("opened")["complete"].as_bool()
+        ),
+        (Some(1), Some(true))
+    );
+    assert_eq!(out[0]["filter"]["not_known"], 1);
+    assert_eq!(out.last().unwrap()["complete"], false);
+}

@@ -1,0 +1,547 @@
+{
+  "data": {
+    "search": {
+      "issueCount": 20,
+      "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": "Y3Vyc29yOjIw"
+      },
+      "nodes": [
+        {
+          "__typename": "PullRequest",
+          "id": "PR_kwDODKw3uc7_WE_7",
+          "number": 14148,
+          "url": "https://github.com/cli/cli/pull/14148",
+          "state": "MERGED",
+          "isDraft": false,
+          "createdAt": "2026-08-15T00:09:53Z",
+          "mergedAt": "2026-10-21T08:50:05Z",
+          "closedAt": "2026-10-21T08:50:05Z",
+          "headRefName": "issue3718",
+          "baseRefName": "trunk",
+          "mergeCommit": {
+            "oid": "1531837d8578fecd64eb8050d44a3665d85f9219"
+          },
+          "repository": {
+            "databaseId": 212613049,
+            "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+            "nameWithOwner": "cli/cli",
+            "isPrivate": false
+          },
+          "labels": {
+            "totalCount": 2,
+            "nodes": [
+              {
+                "name": "external"
+              },
+              {
+                "name": "unmet-requirements"
+              }
+            ]
+          }
+        },
+        {
+          "__typename": "PullRequest",
+          "id": "PR_kwDODKw3uc8AAAABDiVs1A",
+          "number": 14450,
+          "url": "https://github.com/cli/cli/pull/14450",
+          "state": "MERGED",
+          "isDraft": false,
+          "createdAt": "2026-09-15T01:28:41Z",
+          "mergedAt": "2026-10-21T09:34:05Z",
+          "closedAt": "2026-10-21T09:34:05Z",
+          "headRefName": "babakks/refresh-token-a-foundation",
+          "baseRefName": "trunk",
+          "mergeCommit": {
+            "oid": "ad4a6456e16c09623a0867a175a2cf83f1afc88e"
+          },
+          "repository": {
+            "databaseId": 212613049,
+            "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+            "nameWithOwner": "cli/cli",
+            "isPrivate": false
+          },
+          "labels": {
+            "totalCount": 0,
+            "nodes": []
+          }
+        },
+        {
+          "__typename": "PullRequest",
+          "id": "PR_kwDODKw3uc8AAAABDiVtdA",
+          "number": 14451,
+          "url": "https://github.com/cli/cli/pull/14451",
+          "state": "MERGED",
+          "isDraft": false,
+          "createdAt": "2026-09-15T01:28:43Z",
+          "mergedAt": "2026-10-21T09:46:01Z",
+          "closedAt": "2026-10-21T09:46:01Z",
+          "headRefName": "babakks/refresh-token-b-domain",
+          "baseRefName": "trunk",
+          "mergeCommit": {
+            "oid": "4f168ce66da877f231bb30958e1e970b95885953"
+          },
+          "repository": {
+            "databaseId": 212613049,
+            "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+            "nameWithOwner": "cli/cli",
+            "isPrivate": false
+          },
+          "labels": {
+            "totalCount": 0,
+            "nodes": []
+          }
+        },
+        {
+          "__typename": "PullRequest",
+          "id": "PR_kwDODKw3uc8AAAABDiVuBg",
+          "number": 14452,
+          "url": "https://github.com/cli/cli/pull/14452",
+          "state": "MERGED",
+          "isDraft": false,
+          "createdAt": "2026-09-15T01:28:45Z",
+          "mergedAt": "2026-10-21T09:58:17Z",
+          "closedAt": "2026-10-21T09:58:17Z",
+          "headRefName": "babakks/refresh-token-c1-login-refresh-gitcredential",
+          "baseRefName": "trunk",
+          "mergeCommit": {
+            "oid": "a81663f7d80d620b092dab3056778a79ff3e279c"
+          },
+          "repository": {
+            "databaseId": 212613049,
+            "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+            "nameWithOwner": "cli/cli",
+            "isPrivate": false
+          },
+          "labels": {
+            "totalCount": 0,
+            "nodes": []
+          }
+        },
+        {
+          "__typename": "PullRequest",
+          "id": "PR_kwDODKw3uc8AAAABDiVulQ",
+          "number": 14453,
+          "url": "https://github.com/cli/cli/pull/14453",
+          "state": "MERGED",
+          "isDraft": false,
+          "createdAt": "2026-09-15T01:28:48Z",
+          "mergedAt": "2026-10-21T10:13:25Z",
+          "closedAt": "2026-10-21T10:13:26Z",
+          "headRefName": "babakks/refresh-token-c2-auth-token",
+          "baseRefName": "trunk",
+          "mergeCommit": {
+            "oid": "b7887068cb6f883edee92181227a302e3a4fd6ae"
+          },
+          "repository": {
+            "databaseId": 212613049,
+            "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+            "nameWithOwner": "cli/cli",
+            "isPrivate": false
+          },
+          "labels": {
+            "totalCount": 0,
+            "nodes": []
+          }
+        },
+        {
+          "__typename": "PullRequest",
+          "id": "PR_kwDODKw3uc8AAAABDiVvKQ",
+          "number": 14454,
+          "url": "https://github.com/cli/cli/pull/14454",
+          "state": "MERGED",
+          "isDraft": false,
+          "createdAt": "2026-09-15T01:28:50Z",
+          "mergedAt": "2026-10-21T10:24:20Z",
+          "closedAt": "2026-10-21T10:24:20Z",
+          "headRefName": "babakks/refresh-token-c3-auth-status",
+          "baseRefName": "trunk",
+          "mergeCommit": {
+            "oid": "bd0b0e085fac756c1f521ade256a2cbeb9346398"
+          },
+          "repository": {
+            "databaseId": 212613049,
+            "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+            "nameWithOwner": "cli/cli",
+            "isPrivate": false
+          },
+          "labels": {
+            "totalCount": 0,
+            "nodes": []
+          }
+        },
+        {
+          "__typename": "PullRequest",
+          "id": "PR_kwDODKw3uc8AAAABDiVv3Q",
+          "number": 14455,
+          "url": "https://github.com/cli/cli/pull/14455",
+          "state": "MERGED",
+          "isDraft": false,
+          "createdAt": "2026-09-15T01:28:52Z",
+          "mergedAt": "2026-10-21T10:33:25Z",
+          "closedAt": "2026-10-21T10:33:26Z",
+          "headRefName": "babakks/refresh-token-c4-agent-task-capi",
+          "baseRefName": "trunk",
+          "mergeCommit": {
+            "oid": "d8474903cf4f3456713d3bf0508bdc8c5a61c8c1"
+          },
+          "repository": {
+            "databaseId": 212613049,
+            "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+            "nameWithOwner": "cli/cli",
+            "isPrivate": false
+          },
+          "labels": {
+            "totalCount": 0,
+            "nodes": []
+          }
+        },
+        {
+          "__typename": "PullRequest",
+          "id": "PR_kwDODKw3uc8AAAABDiVwjA",
+          "number": 14456,
+          "url": "https://github.com/cli/cli/pull/14456",
+          "state": "MERGED",
+          "isDraft": false,
+          "createdAt": "2026-09-15T01:28:54Z",
+          "mergedAt": "2026-10-21T10:45:04Z",
+          "closedAt": "2026-10-21T10:45:04Z",
+          "headRefName": "babakks/refresh-token-e2e",
+          "baseRefName": "trunk",
+          "mergeCommit": {
+            "oid": "316e7a80fba9ba68b45cb55e0ade5ab707a54cbd"
+          },
+          "repository": {
+            "databaseId": 212613049,
+            "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+            "nameWithOwner": "cli/cli",
+            "isPrivate": false
+          },
+          "labels": {
+            "totalCount": 0,
+            "nodes": []
+          }
+        },
+        {
+          "__typename": "PullRequest",
+          "id": "PR_kwDODKw3uc8AAAABINzXPw",
+          "number": 14663,
+          "url": "https://github.com/cli/cli/pull/14663",
+          "state": "MERGED",
+          "isDraft": false,
+          "createdAt": "2026-10-13T16:29:44Z",
+          "mergedAt": "2026-10-21T10:56:14Z",
+          "closedAt": "2026-10-21T10:56:14Z",
+          "headRefName": "babakks/refresh-token-review-fixes",
+          "baseRefName": "trunk",
+          "mergeCommit": {
+            "oid": "4a289a9e19cac88013626378185f8debb690a59c"
+          },
+          "repository": {
+            "databaseId": 212613049,
+            "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+            "nameWithOwner": "cli/cli",
+            "isPrivate": false
+          },
+          "labels": {
+            "totalCount": 0,
+            "nodes": []
+          }
+        },
+        {
+          "__typename": "PullRequest",
+          "id": "PR_kwDODKw3uc8AAAABIOZn9g",
+          "number": 14665,
+          "url": "https://github.com/cli/cli/pull/14665",
+          "state": "MERGED",
+          "isDraft": false,
+          "createdAt": "2026-10-13T17:24:20Z",
+          "mergedAt": "2026-10-21T11:08:06Z",
+          "closedAt": "2026-10-21T11:08:06Z",
+          "headRefName": "babakks/refresh-token-rename-flag-to-expiring",
+          "baseRefName": "trunk",
+          "mergeCommit": {
+            "oid": "e62e84ca88f79e8cb1b26a07fe358687ca28a865"
+          },
+          "repository": {
+            "databaseId": 212613049,
+            "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+            "nameWithOwner": "cli/cli",
+            "isPrivate": false
+          },
+          "labels": {
+            "totalCount": 0,
+            "nodes": []
+          }
+        },
+        {
+          "__typename": "PullRequest",
+          "id": "PR_kwDODKw3uc8AAAABIRHrBg",
+          "number": 14672,
+          "url": "https://github.com/cli/cli/pull/14672",
+          "state": "MERGED",
+          "isDraft": false,
+          "createdAt": "2026-10-13T21:35:55Z",
+          "mergedAt": "2026-10-21T11:18:34Z",
+          "closedAt": "2026-10-21T11:18:34Z",
+          "headRefName": "babakks/refresh-token-prefer-expiring-config",
+          "baseRefName": "trunk",
+          "mergeCommit": {
+            "oid": "56682b6faff1646a02246f0ed3ce56f8bcc78c18"
+          },
+          "repository": {
+            "databaseId": 212613049,
+            "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+            "nameWithOwner": "cli/cli",
+            "isPrivate": false
+          },
+          "labels": {
+            "totalCount": 0,
+            "nodes": []
+          }
+        },
+        {
+          "__typename": "PullRequest",
+          "id": "PR_kwDODKw3uc8AAAABIRzWlQ",
+          "number": 14673,
+          "url": "https://github.com/cli/cli/pull/14673",
+          "state": "MERGED",
+          "isDraft": false,
+          "createdAt": "2026-10-13T22:54:02Z",
+          "mergedAt": "2026-10-21T11:34:57Z",
+          "closedAt": "2026-10-21T11:34:57Z",
+          "headRefName": "babakks/refresh-token-telemetry",
+          "baseRefName": "trunk",
+          "mergeCommit": {
+            "oid": "abf0e0c25ae01573738adc9e9c59407b857f49b0"
+          },
+          "repository": {
+            "databaseId": 212613049,
+            "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+            "nameWithOwner": "cli/cli",
+            "isPrivate": false
+          },
+          "labels": {
+            "totalCount": 0,
+            "nodes": []
+          }
+        },
+        {
+          "__typename": "PullRequest",
+          "id": "PR_kwDODKw3uc8AAAABI3sZZA",
+          "number": 14717,
+          "url": "https://github.com/cli/cli/pull/14717",
+          "state": "MERGED",
+          "isDraft": false,
+          "createdAt": "2026-10-16T15:02:35Z",
+          "mergedAt": "2026-10-21T11:45:19Z",
+          "closedAt": "2026-10-21T11:45:19Z",
+          "headRefName": "babakks/refresh-token-review-fixes-round-2",
+          "baseRefName": "trunk",
+          "mergeCommit": {
+            "oid": "6314d776e1e33d9b12679b73711e0cace56c8c2f"
+          },
+          "repository": {
+            "databaseId": 212613049,
+            "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+            "nameWithOwner": "cli/cli",
+            "isPrivate": false
+          },
+          "labels": {
+            "totalCount": 0,
+            "nodes": []
+          }
+        },
+        {
+          "__typename": "PullRequest",
+          "id": "PR_kwDODKw3uc8AAAABJTAJMw",
+          "number": 14745,
+          "url": "https://github.com/cli/cli/pull/14745",
+          "state": "MERGED",
+          "isDraft": false,
+          "createdAt": "2026-10-19T09:35:48Z",
+          "mergedAt": "2026-10-21T11:56:08Z",
+          "closedAt": "2026-10-21T11:56:08Z",
+          "headRefName": "babakks/refresh-token-relative-expiry",
+          "baseRefName": "trunk",
+          "mergeCommit": {
+            "oid": "547bf81aa5d68f6b4274abb6926c75252f254750"
+          },
+          "repository": {
+            "databaseId": 212613049,
+            "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+            "nameWithOwner": "cli/cli",
+            "isPrivate": false
+          },
+          "labels": {
+            "totalCount": 0,
+            "nodes": []
+          }
+        },
+        {
+          "__typename": "PullRequest",
+          "id": "PR_kwDODKw3uc8AAAABJWyhOA",
+          "number": 14752,
+          "url": "https://github.com/cli/cli/pull/14752",
+          "state": "MERGED",
+          "isDraft": false,
+          "createdAt": "2026-10-19T14:49:04Z",
+          "mergedAt": "2026-10-21T12:06:47Z",
+          "closedAt": "2026-10-21T12:06:47Z",
+          "headRefName": "babakks/refresh-token-test-env",
+          "baseRefName": "trunk",
+          "mergeCommit": {
+            "oid": "ae7b9715976c5508398b11dc8546e1279e10f6fc"
+          },
+          "repository": {
+            "databaseId": 212613049,
+            "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+            "nameWithOwner": "cli/cli",
+            "isPrivate": false
+          },
+          "labels": {
+            "totalCount": 0,
+            "nodes": []
+          }
+        },
+        {
+          "__typename": "PullRequest",
+          "id": "PR_kwDODKw3uc8AAAABJkOESA",
+          "number": 14766,
+          "url": "https://github.com/cli/cli/pull/14766",
+          "state": "MERGED",
+          "isDraft": false,
+          "createdAt": "2026-10-20T14:03:03Z",
+          "mergedAt": "2026-10-21T07:45:12Z",
+          "closedAt": "2026-10-21T07:45:12Z",
+          "headRefName": "dependabot/go_modules/github.com/gabriel-vasile/mimetype-1.4.16",
+          "baseRefName": "trunk",
+          "mergeCommit": {
+            "oid": "401854ece831e121c046e94566c7f5195fc559f6"
+          },
+          "repository": {
+            "databaseId": 212613049,
+            "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+            "nameWithOwner": "cli/cli",
+            "isPrivate": false
+          },
+          "labels": {
+            "totalCount": 2,
+            "nodes": [
+              {
+                "name": "dependencies"
+              },
+              {
+                "name": "go"
+              }
+            ]
+          }
+        },
+        {
+          "__typename": "PullRequest",
+          "id": "PR_kwDODKw3uc8AAAABJlCzyw",
+          "number": 14767,
+          "url": "https://github.com/cli/cli/pull/14767",
+          "state": "MERGED",
+          "isDraft": false,
+          "createdAt": "2026-10-20T15:05:10Z",
+          "mergedAt": "2026-10-20T15:18:23Z",
+          "closedAt": "2026-10-20T15:18:23Z",
+          "headRefName": "bump-go-1.27.3",
+          "baseRefName": "trunk",
+          "mergeCommit": {
+            "oid": "5cfe30624ffccf88c319f1e6528a033657b00c99"
+          },
+          "repository": {
+            "databaseId": 212613049,
+            "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+            "nameWithOwner": "cli/cli",
+            "isPrivate": false
+          },
+          "labels": {
+            "totalCount": 0,
+            "nodes": []
+          }
+        },
+        {
+          "__typename": "PullRequest",
+          "id": "PR_kwDODKw3uc8AAAABJmToog",
+          "number": 14768,
+          "url": "https://github.com/cli/cli/pull/14768",
+          "state": "MERGED",
+          "isDraft": false,
+          "createdAt": "2026-10-20T16:40:41Z",
+          "mergedAt": "2026-10-21T12:29:58Z",
+          "closedAt": "2026-10-21T12:29:58Z",
+          "headRefName": "babakks/refresh-token-bump-deps",
+          "baseRefName": "trunk",
+          "mergeCommit": {
+            "oid": "99750e1576b40a29afc3cb9e9737eef14fa2bcda"
+          },
+          "repository": {
+            "databaseId": 212613049,
+            "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+            "nameWithOwner": "cli/cli",
+            "isPrivate": false
+          },
+          "labels": {
+            "totalCount": 0,
+            "nodes": []
+          }
+        },
+        {
+          "__typename": "PullRequest",
+          "id": "PR_kwDODKw3uc8AAAABJoddFQ",
+          "number": 14770,
+          "url": "https://github.com/cli/cli/pull/14770",
+          "state": "MERGED",
+          "isDraft": false,
+          "createdAt": "2026-10-20T19:36:59Z",
+          "mergedAt": "2026-10-20T19:47:10Z",
+          "closedAt": "2026-10-20T19:47:11Z",
+          "headRefName": "bagtoad/merge-v2.102.1",
+          "baseRefName": "trunk",
+          "mergeCommit": {
+            "oid": "ad27e286ab6eb101f192176defdfea7475e2a267"
+          },
+          "repository": {
+            "databaseId": 212613049,
+            "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+            "nameWithOwner": "cli/cli",
+            "isPrivate": false
+          },
+          "labels": {
+            "totalCount": 0,
+            "nodes": []
+          }
+        },
+        {
+          "__typename": "PullRequest",
+          "id": "PR_kwDODKw3uc8AAAABJ0B5yQ",
+          "number": 14782,
+          "url": "https://github.com/cli/cli/pull/14782",
+          "state": "MERGED",
+          "isDraft": false,
+          "createdAt": "2026-10-21T14:46:43Z",
+          "mergedAt": "2026-10-21T15:08:29Z",
+          "closedAt": "2026-10-21T15:08:29Z",
+          "headRefName": "babakks/skill-gh-expiring-tokens",
+          "baseRefName": "trunk",
+          "mergeCommit": {
+            "oid": "7948e8056e45ac3c729b829e0eafe2d0797a95c6"
+          },
+          "repository": {
+            "databaseId": 212613049,
+            "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+            "nameWithOwner": "cli/cli",
+            "isPrivate": false
+          },
+          "labels": {
+            "totalCount": 0,
+            "nodes": []
+          }
+        }
+      ]
+    }
+  }
+}

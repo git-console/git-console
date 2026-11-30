@@ -13,6 +13,12 @@ a followed repo stays in my world (the world sync, also `ngt sync`);
 section 3's log and its pass (`follow_log`, `Cache::follow_pass`), a job
 of the cache's writer after each sync. The readers of the log (`ngt
 changes`) and the alerts come later.
+Section 5's census read and `ngt shipped --json` (NEX-440, slice 3 of
+doc 72; no tab yet): the four searches by date window, split over 1,000
+rows, stored whole (cache rule 101); counts and rows as
+`docs/specs/cli.md` says. Not built yet: the tab, `--format md`,
+`--receipt`, `--public`, `ngt status --line`, and the read of only what
+changed since the last whole read.
 
 ## 1. Standing
 
@@ -386,7 +392,8 @@ Counts in this order: opened, merged, released, reverted, closed, open
 
 **The read is light, then lazy** (measured 2026-11-25 on a busy account;
 the numbers are in doc 72):
-- Three searches for my PRs (merged, closed without a merge, created) by
+- Four searches for my PRs (merged, closed without a merge, created, and
+  still open from before the window; review of #854) by
   date, 100 rows a page, with state, times, branches, merge commit, repo
   and URL only: 1 point and about 1.5 s a page. No reviews and no
   timeline: with them a page of 50 took 10 s and often timed out.

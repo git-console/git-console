@@ -2040,14 +2040,29 @@ fn release_rhythm_record(
 
 /// The PR's standing as a record.
 fn standing_record(pr: &crate::cache::PrView, now_ms: i64) -> r::Standing {
-    use crate::standing::Track;
     let s = standing_of(pr, now_ms);
+    let usual = main_ci_usual_record(pr, s.stage);
+    standing_record_of(&s, usual)
+}
+
+/// When main CI is usually done, as `r::Standing` holds it.
+pub(crate) type MainCiUsualRecord = (
+    Option<OrUnknown<r::MainCiUsual>>,
+    Option<Option<&'static str>>,
+);
+
+/// A standing as its record says it, with when main CI is usually done
+/// (also Shipped's rows, NEX-440, which do not read that: `not_read`).
+pub(crate) fn standing_record_of(
+    s: &crate::standing::Standing,
+    main_ci_usual: MainCiUsualRecord,
+) -> r::Standing {
+    use crate::standing::Track;
     let (track, why) = match &s.track {
         Track::On => ("on", None),
         Track::Off(why) => ("off", Some(why.as_str())),
         Track::Unknown(why) => ("unknown", Some(why.as_str())),
     };
-    let main_ci_usual = main_ci_usual_record(pr, s.stage);
     r::Standing {
         stage: s.stage.as_str(),
         track,

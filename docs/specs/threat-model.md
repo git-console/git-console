@@ -876,6 +876,13 @@ Controls:
   `landed_pr_closes`): repo names and numbers, also of issues in other
   repos, host text. A row leaves when the events prune removes the last
   landed commit of its PR.
+  Shipped's census (NEX-440, `census_prs`) holds my PRs of up to 90
+  days: repo IDs and names, numbers, URLs, branch and label names (host
+  text), also of private repos; no titles or bodies. One census is
+  stored; the next `ngt shipped --sync` replaces it whole, and a rebuild
+  of the cache drops it. The daily prune keeps the repos it names. Its
+  records clean branch and label names and list them in
+  `untrusted_fields`.
   `secure_delete=ON` zeroes freed pages (`mod.rs:1053`). A prune rewrites
   the search indexes (FTS5 `optimize`, `write.rs:2103`) and empties the
   WAL (`write.rs:2137`). Test `pruned_text_leaves_the_file`.

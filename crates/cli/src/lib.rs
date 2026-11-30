@@ -176,7 +176,7 @@ fn feed_flags_of(words: &[&str]) -> &'static [&'static str] {
         ["search"] => &["fields", "limit", "ndjson"],
         ["next"] => &["limit", "ndjson", "sync"],
         ["pr", "list"] => &["fields", "limit", "ndjson", "sync"],
-        ["pr", "show" | "status"] | ["xray", "path"] | ["agent-context"] | ["ci"] => {
+        ["pr", "show" | "status"] | ["xray", "path"] | ["agent-context"] | ["ci"] | ["shipped"] => {
             &["ndjson", "sync"]
         }
         ["pr", "threads"] => &["after", "ndjson", "sync"],
@@ -315,6 +315,8 @@ pub enum Fetch {
     All(ngt_core::grammar::SyncArgs),
     /// `:next`'s three built-in searches, then my PRs' details (NEX-64).
     Next,
+    /// Shipped's census of this many days (`shipped --sync`, NEX-440).
+    Shipped(u32),
     /// What the CI board shows (`ci --sync`, NEX-403), as its `r` in the
     /// TUI reads it: `:next`'s searches with my PRs' details, then my
     /// world's events and landings.
@@ -754,6 +756,14 @@ where
                 .into(),
         ));
     }
+    let shipped = matches!(command, Command::Shipped(_));
+    if shipped && paging {
+        return Err(Error::Usage(
+            "`shipped` prints every count and PR of its window: it takes --sync, --json and \
+             --ndjson; --after, --fields and --limit work only with the list commands"
+                .into(),
+        ));
+    }
     // `search` reads only the cache; `ngt sync` first refreshes it.
     if search && cli.feed.sync {
         return Err(Error::Usage(
@@ -789,6 +799,7 @@ where
         && !context
         && !ci_view
         && !issue_read
+        && !shipped
         && cli.feed_flags()
     {
         return Err(Error::Usage(
@@ -796,8 +807,8 @@ where
              print records: `activity`, `landed`, `search`, `next`, `pr status`, `pr show`, \
              `pr list`, `pr threads`, `pr overlap`, `xray pr`, `xray compare`, `xray path`, \
              `agent-context`, `ci`, `ci <PR>`, `ci rerun`, \
-             `ci failures`, `sync`, `issue list`, `issue show`, `issue status`, the review \
-             writes and the issue writes"
+             `ci failures`, `sync`, `issue list`, `issue show`, `issue status`, `shipped`, \
+             the review writes and the issue writes"
                 .into(),
         ));
     }
@@ -1131,6 +1142,15 @@ where
                 .await
                 .map(Printed::from)
         }
+        Command::Shipped(args) => {
+            let src = source(if cli.feed.sync {
+                Fetch::Shipped(args.since)
+            } else {
+                Fetch::Nothing
+            })
+            .await?;
+            feeds::shipped(args, out, &src).await.map(Printed::from)
+        }
         Command::Search(args) => {
             let src = source(Fetch::Nothing)
                 .await
@@ -1291,6 +1311,7 @@ mod tests {
         ),
         (&["xray", "path", "o/r", "src"], &["ndjson", "sync"]),
         (&["agent-context", "o/r#1"], &["ndjson", "sync"]),
+        (&["shipped"], &["ndjson", "sync"]),
         (&["ci", "rerun", "o/r#1"], &["ndjson"]),
         (&["ci", "failures", "o/r#1"], &["ndjson"]),
         (&["ci", "o/r#1"], &["ndjson", "sync"]),

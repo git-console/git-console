@@ -11,6 +11,7 @@ mod issue_cli;
 mod issues;
 mod read;
 mod schema;
+mod shipped;
 mod triage;
 mod write;
 
@@ -417,6 +418,21 @@ impl Cache {
         started_ms: i64,
     ) -> Result<()> {
         self.call(move |conn| triage::record_repos(conn, &repos, started_ms))
+            .await
+    }
+
+    /// Replace the stored census of Shipped with `census`, in one
+    /// transaction (NEX-440, rule 101).
+    pub async fn record_census(&self, census: crate::shipped::Census) -> Result<()> {
+        self.call(move |conn| shipped::record_census(conn, &census))
+            .await
+    }
+
+    /// The stored census of Shipped, each row with where it stands as of
+    /// `now_ms`. `None`: no census was stored.
+    pub async fn census(&self, now_ms: i64) -> Result<Option<crate::shipped::Stored>> {
+        let host = self.account.host.clone();
+        self.read(move |conn| shipped::census(conn, &host, now_ms))
             .await
     }
 

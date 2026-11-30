@@ -2890,6 +2890,47 @@ pub(super) fn get_pr_summary(
     .transpose()
 }
 
+/// A stored PR's summary (no body) and its detail, as the PR view reads
+/// them (#661: an end in the detail of a PR whose fetch said open is of an
+/// earlier close). For Shipped's standing (NEX-440).
+pub(super) fn stored_summary_and_detail(
+    conn: &Connection,
+    host: &Host,
+    id: &PrId,
+) -> Result<Option<(PrSummary, Option<PrDetailView>)>> {
+    if &id.host != host {
+        return Ok(None);
+    }
+    let sql = format!(
+        "SELECT {LIST_COLUMNS}, p.pk FROM pull_requests p
+         JOIN repos r ON r.repo_db_id = p.repo_db_id
+         WHERE p.repo_db_id = ?1 AND p.number = ?2"
+    );
+    let found = conn
+        .query_row(
+            &sql,
+            params![
+                to_i64(id.repo_db_id, "repo ID")?,
+                to_i64(id.number, "PR number")?
+            ],
+            |row| Ok((raw(row), row.get::<_, i64>(COLUMN_COUNT)?)),
+        )
+        .optional()
+        .map_err(|e| Error::cache("read PR summary", e))?;
+    let Some((raw, pk)) = found else {
+        return Ok(None);
+    };
+    let summary = raw?.into_summary(host)?;
+    let mut detail = pr_detail(conn, pk)?;
+    if summary.state != PrState::Open
+        && let Some(life) = detail.as_mut().and_then(|d| d.life.as_mut())
+        && fetched_open(conn, pk)?
+    {
+        (life.merged_at_ms, life.closed_at_ms) = (None, None);
+    }
+    Ok(Some((summary, detail)))
+}
+
 fn pr_head(
     conn: &Connection,
     host: &Host,

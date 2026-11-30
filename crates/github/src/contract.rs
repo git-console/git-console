@@ -1084,6 +1084,18 @@ fn cases() -> Vec<Case> {
                 }),
             ),
         },
+        // NEX-440: Shipped's census, on a public repo (the command asks
+        // `author:@me`; the fields are the same).
+        Case {
+            fixtures: &["census_cli_merged.json"],
+            replay: Replay::Graphql(
+                crate::census::QUERY.into(),
+                json!({
+                    "q": "repo:cli/cli is:pr is:merged merged:2026-10-20T00:00:00Z..2026-10-22T00:00:00Z sort:created-asc",
+                    "after": null,
+                }),
+            ),
+        },
         // NEX-156: the viewer's Viewed marks of a PR's files.
         Case {
             fixtures: &["viewed_cli_14578.json"],

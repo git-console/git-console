@@ -4470,6 +4470,8 @@ fn prune_in(
            AND repo_db_id NOT IN (SELECT repo_db_id FROM world)
            AND repo_db_id NOT IN (SELECT repo_db_id FROM path_facts)
            AND repo_db_id NOT IN (SELECT repo_db_id FROM issues)
+           -- NEX-440: the census's PRs go with their repo (a cascade).
+           AND repo_db_id NOT IN (SELECT repo_db_id FROM census_prs)
            AND repo_db_id NOT IN (SELECT repo_db_id FROM triage_repos WHERE fetched_at_ms >= ?1)",
         [cutoff],
     )

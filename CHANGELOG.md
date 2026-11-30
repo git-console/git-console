@@ -7,6 +7,16 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `ngt shipped --sync --json` (NEX-440): my PRs of the last 7, 30 or 90
+  days, with counts in this order: opened, merged, released, reverted,
+  closed, open, and how many wait on me. Each count names its PRs by
+  URL. "Release not known", "not seen in a release" and "waits on me not
+  known" are counts of their own. My PRs still open from before the
+  window have their own count and their own split of what waits on me;
+  a draft never waits on me. Four GitHub searches read it; a search says
+  "312 of 340 read" when it is not complete, and `meta.reach` says what
+  the token can see. `--repo`, `--head-prefix` and `--label` choose
+  rows. No TUI view yet.
 - The Following tab says when the thing a change waits on usually comes
   (#669 items 1 and 2), in the preview of its row, under the Path, in
   the PR view's words: at main CI, `CI on main usually done by 10:23

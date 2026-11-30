@@ -7,6 +7,7 @@ pub mod asks;
 pub mod auth;
 pub mod blame;
 pub mod blobs;
+pub mod census;
 pub mod checks;
 pub mod client;
 pub mod commits;
@@ -712,6 +713,16 @@ impl Provider for GitHub {
         after: Option<String>,
     ) -> Result<ngt_core::xray::path::MergedPage> {
         paths::merged_with_files(&self.client, full_name, branch, from_ms, to_ms, after).await
+    }
+
+    async fn census_page(
+        &self,
+        kind: ngt_core::shipped::Kind,
+        from_ms: i64,
+        to_ms: i64,
+        after: Option<String>,
+    ) -> Result<ngt_core::shipped::CensusPage> {
+        census::page(&self.client, kind, from_ms, to_ms, after).await
     }
 
     async fn blame(

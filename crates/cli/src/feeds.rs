@@ -591,6 +591,85 @@ pub async fn next(limit: Option<usize>, out: OutputMode, src: &Source) -> Result
     ))
 }
 
+/// `ngt shipped` (NEX-440): the stored census of `--since`, its counts
+/// and its PRs. Without a census of that window: `not_found`, with the
+/// hint to pass `--sync`.
+pub async fn shipped(
+    args: &ngt_core::grammar::ShippedArgs,
+    out: OutputMode,
+    src: &Source,
+) -> Result<String> {
+    use ngt_core::shipped::{self, Filter, Kind};
+    let stored = shipped::Stored::of_days(src.cache.census(src.now_ms).await?, args.since)?;
+    let filter = Filter {
+        repo: args.repo.clone(),
+        head_prefix: args.head_prefix.clone(),
+        label: args.label.clone(),
+    };
+    let vis = src.cache.visibility().await?;
+    let mut records = shipped::records(&stored, &filter, &src.account, src.now_ms, &vis);
+    if out != OutputMode::Human {
+        let end = records.pop().expect("an end record");
+        let meta = records.remove(0);
+        return Ok(render(out, meta, records, end, None));
+    }
+    // Counts, then each PR with its URL and its counts: no titles.
+    let counts: Vec<String> = records
+        .iter()
+        .filter(|r| r["type"] == "count")
+        .map(|r| {
+            let floor = if r["complete"] == true { "" } else { "+" };
+            format!(
+                "{} {}{floor}",
+                r["word"].as_str().unwrap_or("?"),
+                r["count"]
+            )
+        })
+        .collect();
+    let mut lines = vec![counts.join(" · ")];
+    lines.extend(records.iter().filter(|r| r["type"] == "pr").map(|r| {
+        let words: Vec<&str> = r["counts"]
+            .as_array()
+            .map(|a| a.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        format!(
+            "{}  [{}]",
+            r["url"].as_str().unwrap_or("?"),
+            words.join(", ")
+        )
+    }));
+    for kind in Kind::ALL {
+        if let Some(s) = stored.search(kind).filter(|s| !s.complete()) {
+            lines.push(format!(
+                "{}: {} of {} read{}",
+                kind.as_str(),
+                s.read,
+                s.total,
+                match s.hidden {
+                    0 => String::new(),
+                    n => format!(", {n} hidden from this token"),
+                }
+            ));
+        }
+    }
+    let meta = &records[0];
+    if let Some(n) = meta["filter"]["not_known"].as_u64().filter(|n| *n > 0) {
+        lines.push(format!("{n} not known to pass the filter (in no count)"));
+    }
+    if meta["reach"]["token"] == "unknown" {
+        lines.push("the token's reach is not known: complete only for the repos it can see".into());
+    } else if meta["reach"]["private_repos"] == false {
+        lines.push("the token has no repo scope: public repos only".into());
+    }
+    lines.push(format!(
+        "{} · last {} days · read {}",
+        src.account,
+        stored.days,
+        ngt_core::time::ago(src.now_ms, stored.read_at_ms)
+    ));
+    Ok(lines.join("\n"))
+}
+
 /// A PR's review threads (NEX-81), from the stored detail: the records,
 /// or per thread its place and comments in human output. Without a
 /// stored detail: `not_found`, with the hint to pass `--sync`.

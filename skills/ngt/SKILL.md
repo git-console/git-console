@@ -40,6 +40,7 @@ ngt pr resolve OWNER/NAME#N THREAD --ndjson [--confirm PLAN_ID]
 ngt watch pr  OWNER/NAME#N --until checks|failure|ready|merged|review
 ngt search    TERM... --ndjson [--limit N] [--fields a,b]
 ngt next      --ndjson [--sync] [--limit N]
+ngt shipped   --ndjson [--since 7d|30d|90d] [--repo OWNER/NAME] [--head-prefix P] [--label L] [--sync]
 ngt sync      --ndjson
 ngt issue list   --ndjson [--tab TITLE] [--repo OWNER/NAME] [--sync] [--limit N]
 ngt issue status OWNER/NAME#N --ndjson [--sync]
@@ -109,6 +110,11 @@ ngt issue comment|label|assign|close|reopen|transfer OWNER/NAME#N ... --ndjson [
   changes: mention it last, or leave it out if the user asks for what
   needs them now. `--limit N` keeps the first N rows; `end.more: true`
   says more wait.
+- **What did I ship?** `ngt shipped --ndjson --sync`: my PRs of the
+  window, counted (opened, merged, released, reverted, closed, open and
+  what waits on me), each count with its PRs' URLs; a count with
+  `complete: false` is a floor, and `release_not_known` is not known,
+  never "not released".
 - **Which PR was about X?** `ngt search token refresh --ndjson`: the cached
   PRs whose title, body, review comments or commit messages hold every
   term, then the

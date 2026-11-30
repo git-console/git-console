@@ -1813,6 +1813,147 @@ pub struct Size {
     pub changed_files: u64,
 }
 
+// `ngt shipped` (NEX-440)
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ShippedRecord {
+    Meta(Box<ShippedMeta>),
+    Count(ShippedCount),
+    Pr(Box<ShippedPr>),
+    End(ShippedEnd),
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct ShippedMeta {
+    pub schema: u32,
+    pub command: &'static str,
+    pub account: String,
+    /// When this output was made.
+    pub read_at_ms: i64,
+    /// When the census was read from GitHub: how old every count is.
+    pub census_read_at_ms: i64,
+    /// The window, in days (`--since`), and its ends: both included.
+    pub since_days: u32,
+    pub from_ms: i64,
+    pub to_ms: i64,
+    /// The filters given; `null`: none.
+    pub filter: ShippedFilter,
+    /// What the token can see. A search is complete for what this token
+    /// can see: GitHub leaves the repos it cannot reach out of the rows
+    /// and out of its count.
+    pub reach: ShippedReach,
+    /// Each of the four searches: `merged`, `closed` (without a merge),
+    /// `created` (in the window) and `open_before` (still open, opened
+    /// before the window).
+    pub searches: Vec<ShippedSearch>,
+    pub untrusted_fields: Untrusted,
+    pub trust: Trust,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct ShippedFilter {
+    pub repo: Option<String>,
+    pub head_prefix: Option<String>,
+    pub label: Option<String>,
+    /// PRs the filter cannot decide: no head branch name for
+    /// `head_prefix`, or labels not read whole for `label`. They are in
+    /// no count and no `pr` record.
+    pub not_known: u64,
+}
+
+/// What the census's token can see (GitHub's `X-OAuth-Scopes`).
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct ShippedReach {
+    /// `classic` (GitHub named its scopes) or `unknown` (no scopes: a
+    /// fine-grained token, a GitHub App's user token or a classic token
+    /// with no scope; each can see less than the account).
+    pub token: &'static str,
+    /// The scopes GitHub named; empty when it named none.
+    pub scopes: Vec<String>,
+    /// The token can read private repos (`repo` scope). `unknown` when
+    /// GitHub named no scopes. An organization can still keep an OAuth
+    /// app or a token out; ngt cannot see that.
+    pub private_repos: OrUnknown<bool>,
+}
+
+/// One search of the census. It is complete only when the rows read
+/// equal GitHub's count and none is hidden from the token; else "`read`
+/// of `total` read".
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct ShippedSearch {
+    pub search: &'static str,
+    pub complete: bool,
+    pub read: u64,
+    /// GitHub's count.
+    pub total: u64,
+    /// Rows GitHub listed but hid from this token (an organization's
+    /// SAML or IP rule).
+    pub hidden: u64,
+}
+
+/// One count, in this order: `opened`, `merged`, `released`,
+/// `reverted`, `revert_not_known`, `not_seen_in_release`,
+/// `merged_elsewhere`, `release_not_known`, `closed`, `open`,
+/// `waiting_on_you`, `waiting_not_known`, `open_before`,
+/// `waiting_on_you_before`, `waiting_not_known_before`. `merged` is the
+/// sum of `released`, `not_seen_in_release`, `merged_elsewhere` and
+/// `release_not_known`. A draft never waits on me.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct ShippedCount {
+    pub word: &'static str,
+    pub count: u64,
+    /// The count is complete: its search is complete, and the filter left
+    /// none of its rows out as not known. Else the count is a floor.
+    pub complete: bool,
+    /// The URL of each PR it counts.
+    pub prs: Vec<String>,
+}
+
+/// One PR of the census, newest opened first.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct ShippedPr {
+    /// The stable ID (`pr:<host>:<repo id>:<number>`).
+    pub id: String,
+    /// GitHub's URL: stable, for a cost tool to join its own data.
+    pub url: String,
+    pub repo: String,
+    pub number: u64,
+    /// `open`, `closed` or `merged`, as the census read it.
+    pub state: &'static str,
+    pub draft: bool,
+    pub created_at_ms: i64,
+    pub merged_at_ms: Option<i64>,
+    pub closed_at_ms: Option<i64>,
+    /// `null`: GitHub gave none.
+    pub head_ref: Option<String>,
+    pub base_ref: Option<String>,
+    pub merge_commit: Option<String>,
+    pub labels: Vec<String>,
+    /// `labels` holds every label of the PR.
+    pub labels_whole: bool,
+    /// Where it stands now. A merged PR: from Landed, for a repo in my
+    /// world (for another repo its track is `unknown`, with why). An open
+    /// PR: from the PR ngt holds; `unknown` when it holds none. A PR
+    /// closed without a merge: stage `closed`.
+    pub standing: OrUnknown<Standing>,
+    /// Why `standing` is `unknown`: `not_held` (an open PR ngt holds no
+    /// row of). `null` when it is known.
+    pub standing_unknown: Option<&'static str>,
+    /// The counts it is in, as `count` records name them.
+    pub counts: Vec<&'static str>,
+    pub trust: Trust,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct ShippedEnd {
+    /// PR records printed.
+    pub prs: u64,
+    /// Every count is complete (its search complete, and the filter left
+    /// none of its rows out as not known).
+    pub complete: bool,
+}
+
 // `ngt sync`
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]
@@ -4730,6 +4871,7 @@ pub const COMMANDS: &[&str] = &[
     "issue status",
     "issue triage",
     "issue write",
+    "shipped",
 ];
 
 /// The review writes: `ngt schema` names their shared records `pr write`.
@@ -4827,6 +4969,7 @@ pub fn schema_of(command: &str) -> Option<schemars::Schema> {
         c if ISSUE_WRITE_COMMANDS.contains(&c) => {
             generator().into_root_schema_for::<IssueWriteRecord>()
         }
+        "shipped" => generator().into_root_schema_for::<ShippedRecord>(),
         _ => return None,
     })
 }
