@@ -150,7 +150,9 @@ actionable.
   cursor, and `eprintln!` panics when the terminal is gone. Exit through
   `terminal::release`; never print with `eprintln!` in exit or panic paths.
 - Local times come from `jiff` (ADR 0020): the App loads the zone before
-  the first frame; views take it at creation. Core and the cache stay UTC.
+  the first frame; views take it at creation (the PR view through
+  `with_zone`, #669: its fixtures without it say UTC). Core and the
+  cache stay UTC.
   Tests use a fixed offset (`TimeZone::fixed`), with an event near
   midnight so a UTC day and a local day differ.
 - ratatui's `Wrap` and a row count by cell width disagree: words move to

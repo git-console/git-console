@@ -2990,6 +2990,298 @@ mod journey_line {
             "{words}"
         );
     }
+
+    // #669 items 1 and 2: when the thing that waits usually comes, on a
+    // muted row of its own under the Path's words.
+
+    use ngt_core::main_ci_time::{Expected, PushList, PushRun, Waiting};
+    use ngt_core::release_rhythm::Rhythm;
+
+    /// The push runs list's last read.
+    const READ: i64 = NOW - MIN;
+
+    /// Main CI's usual time over `n` green landings, one each 12h before
+    /// the read, the slowest last (10m, 10m 30s, …). The merged PR's
+    /// commit `oid` waits: its first run was created 12m ago and runs.
+    /// At 20: the 90th percentile is 18m 30s, so its CI is usually done
+    /// 23m 8s after that run, at 10:22:19.5 UTC: 12:23 in UTC+2, up to
+    /// the minute.
+    fn usual_ci(n: u64, oid: &str) -> Expected {
+        let green = |i: u64| {
+            let at = READ - (i as i64 + 1) * 12 * HOUR;
+            PushRun {
+                repo_db_id: 1,
+                run_id: i + 1,
+                workflow_id: 1,
+                head_sha: format!("{:040x}", i + 1),
+                created_at_ms: at,
+                attempt: 1,
+                status: "completed".into(),
+                first_started_ms: Some(at + 5_000),
+                first_ended_ms: Some(at + 10 * MIN + i as i64 * 30_000),
+                first_conclusion: Some("success".into()),
+            }
+        };
+        let mut runs: Vec<PushRun> = (0..n).map(green).collect();
+        runs.push(PushRun {
+            run_id: 999,
+            head_sha: oid.into(),
+            created_at_ms: NOW - 12 * MIN,
+            status: "in_progress".into(),
+            first_started_ms: None,
+            first_ended_ms: None,
+            first_conclusion: None,
+            ..green(0)
+        });
+        let list = PushList {
+            start_ms: Some(READ - 40 * DAY),
+            read_ms: Some(READ),
+            retention: ngt_core::ci::Retention { days: Some(90) },
+        };
+        let waiting = Waiting {
+            ci_oid: oid.into(),
+            landed_at_ms: NOW - 14 * MIN,
+        };
+        Expected::of(&runs, list, Some(&waiting), NOW).expect("one repo")
+    }
+
+    /// How often the repo releases, from `n` stable releases a week apart,
+    /// the last 2 days before the read; the list read whole for 31 days.
+    fn usual_releases(n: i64) -> Rhythm {
+        use ngt_core::landed::{StoredTag, Tag, TagSource, TagState};
+        let tags: Vec<StoredTag> = (0..n)
+            .map(|i| StoredTag {
+                tag: Tag {
+                    name: format!("v2.9{i}.0"),
+                    commit_oid: "9".repeat(40),
+                    at_ms: READ - 2 * DAY - (n - 1 - i) * 7 * DAY,
+                    prerelease: false,
+                },
+                moving: false,
+                base_seq: Some(20 + i),
+            })
+            .collect();
+        let state = TagState {
+            source: Some(TagSource::Releases),
+            synced_ms: Some(READ),
+            complete_from_ms: Some(READ - 31 * DAY),
+        };
+        ngt_core::release_rhythm::of(tags.iter().map(|t| (1, t)), &state)
+    }
+
+    /// Merged 14m ago; CI on main runs on its commit.
+    fn at_main_ci(ci: Option<Expected>, rhythm: Option<Rhythm>) -> PrView {
+        use ngt_core::landed::{Actions, Ci, CiTiming};
+        let mut v = on_path(merged_red(), Stage::MainCi, Track::On);
+        let l = v.landing.as_mut().expect("landed");
+        let tip = &mut l.commits[0];
+        tip.ci = Ci::Running;
+        tip.failed.clear();
+        tip.timing = CiTiming {
+            actions: Actions::Running,
+            ..Default::default()
+        };
+        l.rhythm = rhythm;
+        v.main_ci_time = ci;
+        v
+    }
+
+    /// CI on main passed; no release holds it yet.
+    fn unreleased(ci: Option<Expected>, rhythm: Option<Rhythm>) -> PrView {
+        use ngt_core::landed::Ci;
+        let mut v = on_path(merged_red(), Stage::Unreleased, Track::On);
+        v.standing.as_mut().expect("known").ci = MainCi::Passed;
+        let l = v.landing.as_mut().expect("landed");
+        l.commits[0].ci = Ci::Pass;
+        l.commits[0].failed.clear();
+        l.commits[0].timing = timing_of(Ci::Pass);
+        l.rhythm = rhythm;
+        v.main_ci_time = ci;
+        v
+    }
+
+    fn tip_oid() -> String {
+        "b".repeat(40)
+    }
+
+    /// The facts column with `tz` as the local zone, 50 rows.
+    fn in_zone(tz: jiff::tz::TimeZone, v: &PrView, w: u16) -> Vec<String> {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.app.set_time_zone(tz);
+        h.press(KeyCode::Enter);
+        h.app.update(&Update::Pr(Box::new(v.clone())));
+        facts_column(&h.screen(w, 50))
+    }
+
+    fn plus_two() -> jiff::tz::TimeZone {
+        jiff::tz::TimeZone::fixed(jiff::tz::offset(2))
+    }
+
+    /// The Path rows in UTC+2 at `w` columns, as one text.
+    fn path_words(v: &PrView, w: u16) -> String {
+        let rows = path_rows(&in_zone(plus_two(), v, w));
+        rows.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    /// Both numbers at 80, 120 and 200 columns (the facts column), each
+    /// at its stage: at 80 the source goes first, then the window.
+    #[test]
+    fn the_numbers_that_wait_sit_under_the_path() {
+        let ci = || Some(usual_ci(20, &tip_oid()));
+        let releases = || Some(usual_releases(5));
+        let mut out = String::new();
+        for (name, v) in [
+            ("main CI", at_main_ci(ci(), releases())),
+            ("not released", unreleased(ci(), releases())),
+        ] {
+            for w in [80, 120, 200] {
+                let rows = path_rows(&in_zone(plus_two(), &v, w));
+                out.push_str(&format!("{name} {w}\n{rows}\n\n"));
+            }
+        }
+        insta::assert_snapshot!(out);
+    }
+
+    /// The words, the widest that fit: the clock time is local (UTC+2),
+    /// and the count always stays.
+    #[test]
+    fn the_numbers_that_wait_say_their_count_window_and_source() {
+        let v = at_main_ci(Some(usual_ci(20, &tip_oid())), None);
+        let said = path_words(&v, 120);
+        assert!(
+            said.contains(
+                "CI on main runs · 14m ago · landed as bbbbbbb CI on main usually done by 12:23 \
+                 (20 landings, 10 days, Actions first attempts)"
+            ),
+            "{said}"
+        );
+        assert!(
+            path_words(&v, 80).contains("usually done by 12:23 (20 landings, 10 days)"),
+            "{}",
+            path_words(&v, 80)
+        );
+        let v = unreleased(None, Some(usual_releases(5)));
+        let said = path_words(&v, 120);
+        assert!(
+            said.contains(
+                "stable releases about every 7d · last one 2d before the read \
+                 (4 gaps, 31 days, GitHub Releases)"
+            ),
+            "{said}"
+        );
+        let said = path_words(&v, 80);
+        assert!(said.contains("the read (4 gaps)"), "{said}");
+    }
+
+    /// A clock time is the local one: near midnight in UTC+13:45 the CI
+    /// is done on the next local day, and the words name it.
+    #[test]
+    fn main_ci_says_the_local_day_when_it_is_not_today() {
+        let chatham = jiff::tz::Offset::from_seconds(13 * 3600 + 45 * 60).expect("offset");
+        let v = at_main_ci(Some(usual_ci(20, &tip_oid())), None);
+        let rows = path_rows(&in_zone(jiff::tz::TimeZone::fixed(chatham), &v, 120));
+        let said = rows.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            said.contains("usually done by Fri 25 Sep 00:08 (20 landings"),
+            "{said}"
+        );
+    }
+
+    /// No number, too few, any reason it is not known, or another stage:
+    /// no row, and never a default in its place.
+    #[test]
+    fn no_number_no_row() {
+        let usual = || Some(usual_ci(20, &tip_oid()));
+        let rhythm = || Some(usual_releases(5));
+        // With a number at its stage, each says it.
+        let said = path_words(&at_main_ci(usual(), rhythm()), 120);
+        assert!(said.contains("usually done by 12:23"), "{said}");
+        let said = path_words(&unreleased(usual(), rhythm()), 120);
+        assert!(said.contains("stable releases about every 7d"), "{said}");
+        let cases = [
+            // No data.
+            ("main CI, none", at_main_ci(None, None)),
+            ("unreleased, none", unreleased(None, None)),
+            // Too few: 19 landings, 4 releases.
+            (
+                "main CI, too few",
+                at_main_ci(Some(usual_ci(19, &tip_oid())), None),
+            ),
+            (
+                "unreleased, too few",
+                unreleased(None, Some(usual_releases(4))),
+            ),
+            // Not known for another reason.
+            (
+                "main CI, not read",
+                at_main_ci(Some(Expected::NotRead), None),
+            ),
+            (
+                "main CI, no Actions",
+                at_main_ci(Some(Expected::NoActions), None),
+            ),
+            (
+                "unreleased, not read",
+                unreleased(None, Some(Rhythm::NotRead)),
+            ),
+            ("unreleased, uneven", unreleased(None, Some(Rhythm::Uneven))),
+            (
+                "unreleased, tags only",
+                unreleased(None, Some(Rhythm::TagsOnly)),
+            ),
+            (
+                "unreleased, unplaced",
+                unreleased(None, Some(Rhythm::Unplaced)),
+            ),
+            (
+                "unreleased, no releases",
+                unreleased(None, Some(Rhythm::NoReleases)),
+            ),
+            // The wrong stage: each number only beside its own wait.
+            ("main CI, a rhythm", at_main_ci(None, rhythm())),
+            ("unreleased, a CI time", unreleased(usual(), None)),
+            (
+                "released",
+                on_path(
+                    {
+                        let mut v = released();
+                        v.main_ci_time = usual();
+                        v.landing.as_mut().unwrap().rhythm = rhythm();
+                        v
+                    },
+                    Stage::Released,
+                    Track::On,
+                ),
+            ),
+        ];
+        for (name, v) in cases {
+            for w in [80, 120] {
+                let said = path_words(&v, w);
+                assert!(!said.contains("usually"), "{name} {w}: {said}");
+                assert!(!said.contains("releases about"), "{name} {w}: {said}");
+                assert!(!said.contains("landings"), "{name} {w}: {said}");
+                assert!(!said.contains("gaps"), "{name} {w}: {said}");
+            }
+        }
+        // Too few is what the rule says, not a fixture's slip.
+        assert!(matches!(usual_ci(19, &tip_oid()), Expected::TooFew(_)));
+        assert_eq!(usual_releases(4), Rhythm::TooFew);
+        assert!(matches!(usual(), Some(Expected::Usual(_))));
+        assert!(matches!(rhythm(), Some(Rhythm::Usual(_))));
+    }
+
+    /// A CI time with no commit that waits has no clock time: no row.
+    #[test]
+    fn main_ci_with_no_waiting_commit_has_no_row() {
+        let Expected::Usual(mut u) = usual_ci(20, &tip_oid()) else {
+            panic!("usual")
+        };
+        let said = path_words(&at_main_ci(Some(Expected::Usual(u.clone())), None), 120);
+        assert!(said.contains("usually done by 12:23"), "{said}");
+        u.done_by_ms = None;
+        let said = path_words(&at_main_ci(Some(Expected::Usual(u)), None), 120);
+        assert!(!said.contains("usually"), "{said}");
+    }
 }
 
 #[test]

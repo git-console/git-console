@@ -1,0 +1,43 @@
+---
+source: crates/tui/tests/render.rs
+expression: out
+---
+main CI 80
+ Path    ✓ review ─ ✓ merge ─ ◉ main CI ─ ◦ release
+         CI on main runs · 14m ago · landed as bbbbbbb
+         CI on main usually done by 12:23 (20 landings, 10 days)
+         first review +1d · approved +3h · merged +10m by lena-s
+         · CI on main ◉ running · not released yet
+
+main CI 120
+ Path    ✓ review ─ ✓ merge ─ ◉ main CI ─ ◦ release
+         CI on main runs · 14m ago · landed as bbbbbbb
+         CI on main usually done by 12:23 (20 landings, 10 days, Actions first attempts)
+         first review +1d · approved +3h · merged +10m by lena-s · CI on main ◉ running · not released yet
+
+main CI 200
+ Path    ✓ review ─ ✓ merge ─ ◉ main CI ─ ◦ release
+         CI on main runs · 14m ago · landed as bbbbbbb
+         CI on main usually done by 12:23 (20 landings, 10 days)
+         first review +1d · approved +3h · merged +10m by lena-s
+         · CI on main ◉ running · not released yet
+
+not released 80
+ Path    ✓ review ─ ✓ merge ─ ✓ main CI ─ ◉ release
+         not released · 14m ago · landed as bbbbbbb
+         stable releases about every 7d · last one 2d before the read (4 gaps)
+         first review +1d · approved +3h · merged +10m by lena-s · CI on main ✓
+
+not released 120
+ Path    ✓ review ─ ✓ merge ─ ✓ main CI ─ ◉ release
+         not released · 14m ago · landed as bbbbbbb
+         stable releases about every 7d · last one 2d before the read (4 gaps, 31 days, GitHub Releases)
+         first review +1d · approved +3h · merged +10m by lena-s · CI on main ✓
+
+not released 200
+ Path    ✓ review ─ ✓ merge ─ ✓ main CI ─ ◉ release
+         not released · 14m ago · landed as bbbbbbb
+         stable releases about every 7d · last one 2d before the read
+         (4 gaps)
+         first review +1d · approved +3h · merged +10m by lena-s
+         · CI on main ✓

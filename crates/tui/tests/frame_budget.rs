@@ -3956,6 +3956,130 @@ fn a_keystroke_in_a_pr_view_with_every_review_repaints_within_budget() {
     }
 }
 
+/// #669: the PR view with every review at its limit, merged, at main CI
+/// and while unreleased, with the number of each stage under its Path.
+/// The rows above the threads, that row with them, are built again in
+/// each new second; here every frame is in one. The numbers come with
+/// the read: the frame reads nothing.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_pr_view_with_the_numbers_that_wait_repaints_within_budget() {
+    use ngt_core::main_ci_time::{Expected, PushList, PushRun, Waiting};
+    use ngt_core::standing::{MainCi, Stage, Standing, Track};
+    let _serial = serial();
+    let (mut app, mut term) = queue::app_with_every_review();
+    const DAY: i64 = 86_400_000;
+    let read = queue::NOW - 60_000;
+    // 20 green landings in 10 days, and the waiting commit's run.
+    let mut runs: Vec<PushRun> = (0..20u64)
+        .map(|i| {
+            let at = read - (i as i64 + 1) * DAY / 2;
+            PushRun {
+                repo_db_id: 1,
+                run_id: i + 1,
+                workflow_id: 1,
+                head_sha: format!("{:040x}", i + 1),
+                created_at_ms: at,
+                attempt: 1,
+                status: "completed".into(),
+                first_started_ms: Some(at + 5_000),
+                first_ended_ms: Some(at + 600_000 + i as i64 * 30_000),
+                first_conclusion: Some("success".into()),
+            }
+        })
+        .collect();
+    runs.push(PushRun {
+        run_id: 999,
+        head_sha: "b".repeat(40),
+        created_at_ms: queue::NOW - 720_000,
+        status: "in_progress".into(),
+        first_started_ms: None,
+        first_ended_ms: None,
+        first_conclusion: None,
+        ..runs[0].clone()
+    });
+    let list = PushList {
+        start_ms: Some(read - 40 * DAY),
+        read_ms: Some(read),
+        retention: ngt_core::ci::Retention { days: Some(90) },
+    };
+    let waiting = Waiting {
+        ci_oid: "b".repeat(40),
+        landed_at_ms: queue::NOW - 840_000,
+    };
+    let ci = Expected::of(&runs, list, Some(&waiting), queue::NOW).unwrap();
+    assert!(matches!(ci, Expected::Usual(_)), "{ci:?}");
+    // 5 stable releases a week apart.
+    let tags: Vec<ngt_core::landed::StoredTag> = (0..5i64)
+        .map(|i| ngt_core::landed::StoredTag {
+            tag: ngt_core::landed::Tag {
+                name: format!("v2.9{i}.0"),
+                commit_oid: "9".repeat(40),
+                at_ms: read - 2 * DAY - (4 - i) * 7 * DAY,
+                prerelease: false,
+            },
+            moving: false,
+            base_seq: Some(20 + i),
+        })
+        .collect();
+    let state = ngt_core::landed::TagState {
+        source: Some(ngt_core::landed::TagSource::Releases),
+        synced_ms: Some(read),
+        complete_from_ms: Some(read - 31 * DAY),
+    };
+    let rhythm = ngt_core::release_rhythm::of(tags.iter().map(|t| (1, t)), &state);
+    let keys = [
+        KeyCode::Char('j'),
+        KeyCode::PageDown,
+        KeyCode::Char('G'),
+        KeyCode::Char('g'),
+    ];
+    for (stage, says) in [
+        (Stage::MainCi, "usually done by"),
+        (Stage::Unreleased, "stable releases about every"),
+    ] {
+        let mut view = queue::every_review_view();
+        view.summary.state = ngt_proto::PrState::Merged;
+        view.standing = Some(Standing {
+            stage,
+            track: Track::On,
+            ci: MainCi::NotKnown,
+            since_ms: Some(queue::NOW - 840_000),
+            as_of_ms: Some(queue::NOW),
+            old_ms: None,
+            release: None,
+            via: None,
+        });
+        view.main_ci_time = Some(ci.clone());
+        view.landing = Some(ngt_core::landed::PrLanding {
+            branch: Some("main".into()),
+            synced: true,
+            rhythm: Some(rhythm.clone()),
+            ..Default::default()
+        });
+        app.update(&ngt_core::session::Update::Pr(Box::new(view)));
+        let mut shown =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 50)).unwrap();
+        app.handle_key(KeyEvent::from(KeyCode::Char('g')));
+        shown.draw(|f| app.render(f)).unwrap();
+        let screen = shown.backend().to_string();
+        assert!(screen.contains(says), "{stage:?}: {screen}");
+        let times: Vec<Duration> = (0..200)
+            .map(|i| {
+                app.set_now(queue::NOW + (i as i64 + 1) * 1_000);
+                let start = Instant::now();
+                app.handle_key(KeyEvent::from(keys[i % keys.len()]));
+                draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+                start.elapsed()
+            })
+            .collect();
+        within_budget(
+            &format!("pr view with its number at {stage:?}: key to frame"),
+            times,
+        );
+    }
+}
+
 /// NEX-409: the PR view with every review at its limit, as a new read
 /// turns CI red and brings a new review and 8 new comments, in the full
 /// colour tier: each frame of their tints' fade builds the rows above

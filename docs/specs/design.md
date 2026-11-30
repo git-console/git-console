@@ -1888,7 +1888,12 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   does not count them per PR yet.
 - The PR view's Path block takes the place of the Journey's track and of
   the Landed line where the PR's standing is known (NEX-438, `follow.md`,
-  section 4).
+  section 4). Under its words, the number of the stage that waits, on
+  its own muted row (#669, doc 69's "Stats in place"): at `main_ci`
+  when CI on main is usually done, while `unreleased` how often the
+  repo releases. No number, too few, any reason it is not known, or
+  another stage: no row. Both come with the PR's read; the frame reads
+  nothing.
 - Base drift on the Base line (NEX-387; founder 2026-11-14, doc 59's
   mockup A and its "Base-moved list" tab; words: founder 2026-11-15;
   one line: founder 2026-11-15, NEX-411): what landed on the base since
@@ -2280,13 +2285,23 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   start), while a workflow waits for approval, while GitHub cut the
   list, or for checks of an older head. `time_left` in `core` is the
   rule; `ngt ci <PR>` and `pr status` give the same numbers.
-- Expected main CI time (#669 item 1, doc 72 section 3): when a
-  followed PR has merged and its stage is `main_ci`, the line of that
-  stage says when CI on the default branch is usually done, beside the
-  thing that waits, with its count, window and source:
-  `usually done by 24m (20 landings, 6 days, Actions first attempts)`.
-  At 80 columns the source goes first, then the window; the count
-  stays. The rule is `core::main_ci_time`: the repo's push runs of the
+- Expected main CI time (#669 item 1, doc 72 section 3): when a PR has
+  merged and its stage is `main_ci`, the PR view says when CI on the
+  default branch is usually done, beside the thing that waits, with its
+  count, window and source: a muted row under the Path's words.
+  ```
+   Path    ✓ review ─ ✓ merge ─ ◉ main CI ─ ◦ release
+           CI on main runs · 14m ago · landed as bbbbbbb
+           CI on main usually done by 12:23 (20 landings, 10 days, Actions first attempts)
+  ```
+  The PR view says a clock time in the local zone (`done_by_ms`, as doc
+  72 words it), with its day when that is not today (`Fri 25 Sep
+  00:07`): it counts from the waiting commit's first run, which the
+  view does not show, and the Path's age counts from the merge, so a
+  duration (`usually done by 24m`, `pr status`'s `within_ms`) beside
+  it reads from the wrong start. No commit waits (`done_by_ms` is
+  `null`): no row. At 80 columns the source goes first, then the
+  window; the count stays. The rule is `core::main_ci_time`: the repo's push runs of the
   default branch in the 30 days before ngt last read that list, one
   landing per commit, its time as #663's (`landed::CiTiming::of`, from
   its first run's creation to its last workflow's end) over the first
@@ -2301,8 +2316,8 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   have no time here), or before the push runs list was read. A number
   about one repo's CI, never about a person. Read with the PR in
   `get_pr`, off the frame, only at `main_ci`; `pr status` gives it as
-  `standing.main_ci_usual`. The PR view's Path and the Following tab
-  show it after #863.
+  `standing.main_ci_usual`. The PR view shows it (#669); the Following
+  tab does not yet: its rows are not read with the number.
 - Release rhythm beside "not released" (#669 item 2, doc 70 part 1, doc
   72 section 3): how often the repo publishes a stable release that
   holds commits of its default branch, as the mockup's `last gaps 7 7 6
@@ -2328,7 +2343,16 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   and no tag says nothing. At 80 columns the source goes first, then
   the window; the count stays. `release_rhythm` in `core` is the rule;
   `pr status` and `ngt landed`'s `branch` records give the same
-  numbers. The PR view's and Following's line comes after #863.
+  numbers. Landed says it on its "Unreleased" line. The PR view says it
+  on a muted row under the Path's words, only while the stage is
+  `unreleased`:
+  ```
+   Path    ✓ review ─ ✓ merge ─ ✓ main CI ─ ◉ release
+           not released · 14m ago · landed as bbbbbbb
+           stable releases about every 7d · last one 2d before the read (4 gaps, 31 days, GitHub Releases)
+  ```
+  The Following tab does not yet: its rows are not read with the
+  number.
 - Popups: a box over a statically dimmed view, at once, with no
   transition (built, NEX-259; the theme picker does not dim, since the
   view is its preview). The title names the popup (`copy`, `sort`,

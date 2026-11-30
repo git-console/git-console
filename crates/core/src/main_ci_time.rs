@@ -320,17 +320,22 @@ impl Usual {
     /// `usually done by 14m (20 landings, 6 days, Actions first
     /// attempts)`. The time rounds up to the minute, so it stays true.
     pub fn words(&self, fit: Fit) -> String {
-        let mut text = format!("usually done by {}", up(self.within_ms));
+        format!("usually done by {} {}", up(self.within_ms), self.basis(fit))
+    }
+
+    /// What the number rests on, as much as `fit` holds: `(20 landings,
+    /// 6 days, Actions first attempts)`. The PR view says it after a
+    /// clock time (`done_by_ms`).
+    pub fn basis(&self, fit: Fit) -> String {
         let n = self.measure.n;
         let landings = format!("{n} {}", if n == 1 { "landing" } else { "landings" });
         let days = self.days();
         let days = format!("{days} {}", if days == 1 { "day" } else { "days" });
         match fit {
-            Fit::Whole => text.push_str(&format!(" ({landings}, {days}, {SOURCE_WORDS})")),
-            Fit::NoSource => text.push_str(&format!(" ({landings}, {days})")),
-            Fit::CountOnly => text.push_str(&format!(" ({landings})")),
+            Fit::Whole => format!("({landings}, {days}, {SOURCE_WORDS})"),
+            Fit::NoSource => format!("({landings}, {days})"),
+            Fit::CountOnly => format!("({landings})"),
         }
-        text
     }
 }
 

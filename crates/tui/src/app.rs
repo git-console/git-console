@@ -3983,6 +3983,7 @@ impl App {
                 self.stack.push(Box::new(
                     PrDetailView::new(*pr)
                         .with_viewer(self.account.as_deref())
+                        .with_zone(self.tz.clone())
                         .after_left(self.left_sent()),
                 ));
                 self.opening = Some(id.clone());
