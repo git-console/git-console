@@ -30228,6 +30228,23 @@ async fn a_follow_is_decided_by_core_and_shown() {
     STATE_DIR.with(|s| *s.borrow_mut() = None);
 }
 
+/// #865, 4: of the reads of what is followed queued at once, only the
+/// newest reads: an older one still waiting reads nothing, and a burst of
+/// syncs costs one read and one pass.
+#[test]
+fn only_the_newest_queued_followed_read_reads() {
+    let latest = super::Latest::default();
+    let first = latest.take();
+    assert!(first.is_latest());
+    let second = latest.take();
+    let third = latest.take();
+    assert!(!first.is_latest() && !second.is_latest());
+    assert!(third.is_latest());
+    // A clone is the same queue: the session's reads share it.
+    let fourth = latest.clone().take();
+    assert!(!third.is_latest() && fourth.is_latest());
+}
+
 /// #865, 2: when the cache cannot say whether the PR is mine, `*` says so
 /// and leaves the follow file as it is: a guess of "not mine" would follow
 /// my PR for good.

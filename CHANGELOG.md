@@ -1760,6 +1760,10 @@ tool copies the matching section into the GitHub release notes.
   Following read asks for it once per merged PR it holds, and each read
   walked every landed row of the repo. On a real cache, 200 landings
   took about 110 ms before and under 10 ms after.
+- What is followed is read once for a burst of syncs (#865): a read
+  still waiting behind a newer one reads nothing, and the newer one
+  reads later data. Before, each section sync and `:next` sync queued
+  its own read and log pass on the cache's one reader.
 - The `f` picker counts its values faster in every list (#845), most
   of all where a field has many distinct values. With Activity at its
   limit of 5,000 events and 5,000 branches, the count took 4.8 ms and

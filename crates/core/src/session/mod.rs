@@ -3231,6 +3231,9 @@ struct Session<P> {
     /// A log's pass is queued or runs (review of #866): a burst of
     /// `send_followed` costs one pass, not one each.
     log_pass: Arc<std::sync::atomic::AtomicBool>,
+    /// The newest read of what is followed (#865, 4): one still queued
+    /// behind a newer one reads nothing.
+    followed_latest: Latest,
     updates: mpsc::Sender<Update>,
     clock: Clock,
     provider: Option<Arc<P>>,
@@ -5839,6 +5842,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         let (cache, _) = self.shown.clone()?;
         let now = (self.clock)();
         let busy = self.log_pass.clone();
+        let ticket = self.followed_latest.take();
         // After the saves before it (`StateFiles::read`). `None`: the read
         // did not end (its job was lost): no "none chosen" either.
         let read = self.follow_file().map(|p| {
@@ -5860,6 +5864,14 @@ impl<P: Provider + Send + Sync> Session<P> {
                 Ok(c) => (c, None),
                 Err(problem) => (Default::default(), Some(problem)),
             };
+            // A newer read was queued while this one waited (#865, 4): it
+            // reads later, so it says all this one would, and more. No
+            // pass and no read here: a burst of syncs costs one of each.
+            // Its file read is queued after this one's, after the same
+            // saves or later ones.
+            if !ticket.is_latest() {
+                return None;
+            }
             // The log's pass (ADR 0036): a job of the cache's writer, after
             // the sync's writes, and never in the answers' queue: the view
             // below is the reader's. With no choices read, no pass: it
@@ -8830,6 +8842,7 @@ async fn run_loop<P, C, F>(
         screen: Arc::default(),
         slot_wanted: Arc::default(),
         log_pass: Arc::default(),
+        followed_latest: Latest::default(),
         updates,
         clock,
         provider: None,
@@ -11057,6 +11070,34 @@ where
 {
     let fut = connect(rebuild);
     Box::pin(async move { Done::Connected(fut.await) })
+}
+
+/// Which of several queued reads is the newest (#865, 4): each takes a
+/// ticket when it is queued, and only the last one taken is the latest.
+#[derive(Clone, Default)]
+struct Latest(Arc<std::sync::atomic::AtomicU64>);
+
+/// A queued read's place in `Latest`.
+struct Ticket {
+    latest: Arc<std::sync::atomic::AtomicU64>,
+    n: u64,
+}
+
+impl Latest {
+    fn take(&self) -> Ticket {
+        let n = self.0.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
+        Ticket {
+            latest: self.0.clone(),
+            n,
+        }
+    }
+}
+
+impl Ticket {
+    /// No read was queued after this one.
+    fn is_latest(&self) -> bool {
+        self.latest.load(std::sync::atomic::Ordering::Acquire) == self.n
+    }
 }
 
 #[cfg(test)]
