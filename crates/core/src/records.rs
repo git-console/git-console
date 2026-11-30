@@ -379,7 +379,11 @@ pub struct Landed {
     /// progress; `waiting`: none is, and one waits to start (queued, or
     /// waiting for an approval); `pending`: not finished, and ngt does not
     /// know whether it runs or waits (#870), as for runs that wait beside
-    /// a pending rollup: another app's check in it can run (#876).
+    /// a pending rollup: another app's check in it can run (#876). A
+    /// cancelled check of any workflow or app is no failure (#900):
+    /// `cancelled` when only cancelled checks fail GitHub's rollup;
+    /// `unknown` when the stored checks cannot tell a cancelled check
+    /// from a failed one. Only a check that failed gives `fail`.
     pub ci: &'static str,
     /// The tip of the push it came inside, when `ci` and `failed` are the
     /// tip's (NEX-335): GitHub runs push workflows only on a push's newest
@@ -387,12 +391,14 @@ pub struct Landed {
     pub ci_on: Option<String>,
     /// Red workflow names.
     pub failed: Vec<String>,
-    /// Cancelled workflow names, when `ci` is `cancelled` (NEX-335).
+    /// Cancelled workflow names, then the cancelled checks of other apps
+    /// (#900), when `ci` is `cancelled` (NEX-335).
     pub cancelled: Vec<String>,
     /// Checks that failed beyond the push and merge-queue workflows, by
     /// app, workflow or status context (NEX-333): other CI apps, commit
     /// statuses. GitHub's rollup counts them; `ci` is `fail` with them.
-    /// Empty while not read.
+    /// A check that was only cancelled is not in it (#900). Empty while
+    /// not read.
     pub failed_checks: Vec<FailedCheck>,
     pub release: Release,
     pub red: Vec<Red>,

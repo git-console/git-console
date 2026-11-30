@@ -888,8 +888,19 @@ actionable.
   inside a push with no run and no check of its own takes its tip's runs
   and rollup, and a cancelled run with `jobs = 0` is no run. GitHub's
   rollup decides a pass; a rollup not read is "not known". Change both
-  together; `every_check_counts_in_a_landings_ci` and
-  `the_window_counts_reverts_ci_time_and_main_now` compare them.
+  together, with `landed::failed` (the window's count with facts);
+  `every_check_counts_in_a_landings_ci`,
+  `the_window_counts_reverts_ci_time_and_main_now` and
+  `the_one_read_says_what_the_rows_say` compare them.
+- A cancelled check is no failure (founder, 2026-11-30 (#900)). The
+  stored check lists (`rollup_failed`, `rollup_failed_push`) hold
+  `landed::RollupCheck` `{name, failed, cancelled}`; an entry with no
+  `cancelled` key was stored before #900 and counts cancelled checks in
+  `failed`: not known (`RollupCheck::known`), and `checks_due` reads it
+  again once. `landed::Checks::of` summarises the lists for `ci_with`;
+  the SQL tests the same `$.cancelled` key with `json_type`. A test that
+  stores a failing rollup must store its check list too (as a sync does),
+  or the CI is `unknown`.
   The tip rule is `landed::takes_tip`, for rows and `landing_runs`
   (the preview) alike (NEX-356). A rollup's failed push workflows
   (`rollup_failed_push`) only name a failure on a row with no stored

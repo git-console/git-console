@@ -790,13 +790,16 @@ pub fn ci_of<R: Ran>(runs: &[&R], complete: bool) -> Ci {
 pub fn failed<R: Ran, E>(
     runs: &[&R],
     rollup: Rollup,
-    others: impl FnOnce() -> std::result::Result<bool, E>,
+    checks: impl FnOnce(bool) -> std::result::Result<Checks, E>,
 ) -> std::result::Result<bool, E> {
     let cancelled = newest_of(runs.iter().copied())
         .iter()
         .any(|r| r.conclusion() == Some("cancelled"));
-    let others = rollup == Rollup::Failure && others()?;
-    Ok(ci_with(ci_of(runs, false), cancelled, rollup, others) == Ci::Fail)
+    let checks = match rollup {
+        Rollup::Failure => checks(!runs.is_empty())?,
+        _ => Checks::NotKnown,
+    };
+    Ok(ci_with(ci_of(runs, false), cancelled, rollup, checks) == Ci::Fail)
 }
 
 /// GitHub's rollup of all checks on a commit, as stored (NEX-333): check
@@ -811,7 +814,9 @@ pub enum Rollup {
     Success,
     /// `PENDING` or `EXPECTED`.
     Pending,
-    /// `FAILURE` or `ERROR`. A cancelled check run counts as a failure.
+    /// `FAILURE` or `ERROR`. A cancelled check run counts as a failure
+    /// here, but it is no failure of the commit (founder, 2026-11-30
+    /// (#900)): `ci_with` asks the stored checks.
     Failure,
     /// A state ngt does not know.
     Other,
@@ -906,14 +911,41 @@ pub struct FailedCheck {
     pub failed: u32,
 }
 
-/// The failed checks of one commit, as read (NEX-333).
+/// Checks of one app, workflow or status that failed or were cancelled
+/// on a landing, as stored in its rollup's lists (#900). A cancelled check
+/// is no failure (founder, 2026-11-30 (#900)): a newer run often
+/// supersedes it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RollupCheck {
+    /// As `FailedCheck::name`. Host text.
+    pub name: String,
+    /// Its checks whose newest run failed. Stored before #900, this
+    /// counts its cancelled checks too: `cancelled` is then `None`.
+    pub failed: u32,
+    /// Its checks whose newest run was cancelled. `None`: stored before
+    /// #900, so how many of `failed` were cancelled is not known. A
+    /// sync reads such a list again once (`checks_due`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cancelled: Option<u32>,
+}
+
+impl RollupCheck {
+    /// Read since #900: it tells a cancelled check from a failed one.
+    pub fn known(&self) -> bool {
+        self.cancelled.is_some()
+    }
+}
+
+/// The checks of one commit that did not pass, as read (NEX-333).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RollupChecks {
     pub oid: String,
-    pub failed: Vec<FailedCheck>,
-    /// Its push and merge-queue workflows that failed, by workflow
-    /// (NEX-356). They name a failure where the runs list does not reach.
-    pub push: Vec<FailedCheck>,
+    /// Checks the runs do not name that failed or were cancelled.
+    pub failed: Vec<RollupCheck>,
+    /// Its push and merge-queue workflows that failed or were cancelled,
+    /// by workflow (NEX-356). They name a failure the runs list does not
+    /// reach.
+    pub push: Vec<RollupCheck>,
 }
 
 impl RollupChecks {
@@ -931,22 +963,32 @@ impl RollupChecks {
 /// name (NEX-333): runs of other apps, Actions runs of events other than
 /// `push` and `merge_group`, and commit statuses. The contexts hold every
 /// attempt: only the newest run of each check counts, as in the rollup's
-/// state. A cancelled run fails the rollup, so it counts here too.
-pub fn failing_checks(contexts: &[RollupContext]) -> Vec<FailedCheck> {
+/// state, so a re-run supersedes a cancelled run. A cancelled run fails
+/// the rollup; it is counted apart, as no failure (founder, 2026-11-30
+/// (#900)).
+pub fn failing_checks(contexts: &[RollupContext]) -> Vec<RollupCheck> {
     failing(contexts, false)
 }
 
 /// The push and merge-queue workflows that make a rollup fail, by
 /// workflow, counted as `failing_checks` counts (NEX-356). The runs list
 /// names them only for the commits it reaches.
-pub fn failing_push_checks(contexts: &[RollupContext]) -> Vec<FailedCheck> {
+pub fn failing_push_checks(contexts: &[RollupContext]) -> Vec<RollupCheck> {
     failing(contexts, true)
 }
 
-/// The failing checks of push and merge-queue workflows (`push`), or of
-/// all others.
-fn failing(contexts: &[RollupContext], push: bool) -> Vec<FailedCheck> {
-    let mut newest: HashMap<(&str, &str), (u64, bool)> = HashMap::new();
+/// How the newest run of one check ended, for `failing`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ended {
+    Failed,
+    Cancelled,
+    Other,
+}
+
+/// The failing and cancelled checks of push and merge-queue workflows
+/// (`push`), or of all others.
+fn failing(contexts: &[RollupContext], push: bool) -> Vec<RollupCheck> {
+    let mut newest: HashMap<(&str, &str), (u64, Ended)> = HashMap::new();
     let mut statuses: BTreeMap<&str, bool> = BTreeMap::new();
     for c in contexts {
         match c {
@@ -963,21 +1005,16 @@ fn failing(contexts: &[RollupContext], push: bool) -> Vec<FailedCheck> {
                     continue;
                 }
                 let group = workflow.as_deref().or(app.as_deref()).unwrap_or(name);
-                let failed = matches!(
-                    conclusion.as_deref(),
-                    Some(
-                        "FAILURE"
-                            | "TIMED_OUT"
-                            | "STARTUP_FAILURE"
-                            | "ACTION_REQUIRED"
-                            | "CANCELLED"
-                    )
-                );
-                let e = newest
-                    .entry((group, name.as_str()))
-                    .or_insert((*id, failed));
+                let ended = match conclusion.as_deref() {
+                    Some("FAILURE" | "TIMED_OUT" | "STARTUP_FAILURE" | "ACTION_REQUIRED") => {
+                        Ended::Failed
+                    }
+                    Some("CANCELLED") => Ended::Cancelled,
+                    _ => Ended::Other,
+                };
+                let e = newest.entry((group, name.as_str())).or_insert((*id, ended));
                 if *id >= e.0 {
-                    *e = (*id, failed);
+                    *e = (*id, ended);
                 }
             }
             RollupContext::Status { .. } if push => {}
@@ -986,42 +1023,102 @@ fn failing(contexts: &[RollupContext], push: bool) -> Vec<FailedCheck> {
             }
         }
     }
-    let mut groups: BTreeMap<&str, u32> = BTreeMap::new();
-    for ((group, _), (_, failed)) in newest {
-        if failed {
-            *groups.entry(group).or_default() += 1;
+    // (failed, cancelled) by group.
+    let mut groups: BTreeMap<&str, (u32, u32)> = BTreeMap::new();
+    for ((group, _), (_, ended)) in newest {
+        match ended {
+            Ended::Failed => groups.entry(group).or_default().0 += 1,
+            Ended::Cancelled => groups.entry(group).or_default().1 += 1,
+            Ended::Other => {}
         }
     }
     for (context, failed) in statuses {
         if failed {
-            *groups.entry(context).or_default() += 1;
+            groups.entry(context).or_default().0 += 1;
         }
     }
     groups
         .into_iter()
-        .map(|(name, failed)| FailedCheck {
+        .map(|(name, (failed, cancelled))| RollupCheck {
             name: name.to_owned(),
             failed,
+            cancelled: Some(cancelled),
         })
         .collect()
+}
+
+/// What a landing's stored check lists say about a failing rollup
+/// (#900): whether a check failed, or only checks were cancelled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Checks {
+    /// Not read, or stored before #900, when a cancelled check counted
+    /// as failed: whether a check failed is not known.
+    NotKnown,
+    Read {
+        /// A check's newest run failed.
+        failed: bool,
+        /// A check's newest run was cancelled.
+        cancelled: bool,
+    },
+}
+
+impl Checks {
+    /// From the stored lists: `others` (`rollup_failed`), and `push`
+    /// (`rollup_failed_push`), which counts only when no run of the
+    /// commit is stored (`runs_stored`), as `shown_checks` shows it.
+    /// `None`: a list not read.
+    pub fn of(
+        others: Option<&[RollupCheck]>,
+        push: Option<&[RollupCheck]>,
+        runs_stored: bool,
+    ) -> Self {
+        let lists = match (others, push, runs_stored) {
+            (Some(o), _, true) => [o, &[][..]],
+            (Some(o), Some(p), false) => [o, p],
+            _ => return Self::NotKnown,
+        };
+        let all = || lists.iter().flat_map(|l| l.iter());
+        // A failure read since #900 is a failure, whatever else is stored.
+        let failed = all().any(|c| c.known() && c.failed > 0);
+        if !failed && all().any(|c| !c.known()) {
+            return Self::NotKnown;
+        }
+        Self::Read {
+            failed,
+            cancelled: all().any(|c| c.cancelled.unwrap_or(0) > 0),
+        }
+    }
 }
 
 /// A landing's CI over all its checks (NEX-333, founder 2026-11-10):
 /// `actions` is `ci_of` over its push and merge-queue runs, which keep
 /// retries, run links and the red line. GitHub's rollup decides whether
 /// it passed. `cancelled`: the newest run of an Actions workflow on it was
-/// cancelled; `others`: a check the runs do not name failed.
+/// cancelled; `checks`: what its stored check lists say (`Checks::of`).
 ///
-/// A failing rollup is a failure, unless a cancelled Actions run alone
-/// explains it: that stays as the runs say (NEX-335). A pass needs a
-/// rollup read; not read yet, it is unknown. The window's count asks it too
-/// (`failed`); `failed_ci` in the cache is the same rule in SQL, for a feed
-/// read without the window's facts.
-pub fn ci_with(actions: Ci, cancelled: bool, rollup: Rollup, others: bool) -> Ci {
+/// A cancelled check, of any workflow or app, is no failure (founder,
+/// 2026-11-30 (#900), extending NEX-335 to the whole rollup): a newer run
+/// often supersedes it. GitHub's rollup counts it as `FAILURE`, so a
+/// failing rollup fails the landing only when a failure explains it: a
+/// failed Actions run, or a failed check in the stored lists. Cancelled
+/// checks alone leave it `Cancelled`, or as the runs say while they run.
+/// Lists not read, or stored before #900, cannot tell: `Unknown`, as when
+/// nothing stored explains the failure. A pass needs a rollup read; not
+/// read yet, it is unknown. The window's count asks it too (`failed`);
+/// `failed_ci` in the cache is the same rule in SQL, for a feed read
+/// without the window's facts.
+pub fn ci_with(actions: Ci, cancelled: bool, rollup: Rollup, checks: Checks) -> Ci {
     match rollup {
-        Rollup::Failure if others || actions == Ci::Fail => Ci::Fail,
-        Rollup::Failure if cancelled => actions,
-        Rollup::Failure => Ci::Fail,
+        Rollup::Failure => match checks {
+            _ if actions == Ci::Fail => Ci::Fail,
+            Checks::Read { failed: true, .. } => Ci::Fail,
+            Checks::NotKnown => Ci::Unknown,
+            Checks::Read { cancelled: c, .. } if c || cancelled => match actions {
+                Ci::Running | Ci::Waiting | Ci::Pending => actions,
+                _ => Ci::Cancelled,
+            },
+            Checks::Read { .. } => Ci::Unknown,
+        },
         _ if actions == Ci::Fail => Ci::Fail,
         // A run in progress says CI runs (#870). Runs that wait do not
         // say that the rollup waits (#876): it also holds other apps'
@@ -1059,22 +1156,47 @@ pub fn takes_tip(own_runs: bool, own: Rollup, tip_runs: bool, tip: Rollup) -> bo
 /// merge-queue workflows that failed. `others` decides the CI
 /// (`ci_with`); the push workflows only name what the runs list did not
 /// reach, as the runs would.
+///
+/// Only checks known to have failed show (#900): a cancelled check is no
+/// failure (founder, 2026-11-30 (#900)), and a list stored before #900
+/// does not tell the two apart.
 pub fn shown_checks(
-    others: Vec<FailedCheck>,
-    push: Vec<FailedCheck>,
+    others: Vec<RollupCheck>,
+    push: Vec<RollupCheck>,
     runs_stored: bool,
 ) -> Vec<FailedCheck> {
-    if runs_stored {
-        return others;
-    }
-    let mut all = others;
-    for p in push {
-        match all.iter_mut().find(|c| c.name == p.name) {
-            Some(c) => c.failed += p.failed,
-            None => all.push(p),
+    let push = if runs_stored { Vec::new() } else { push };
+    let mut all: Vec<FailedCheck> = Vec::new();
+    for c in others.into_iter().chain(push) {
+        if !c.known() || c.failed == 0 {
+            continue;
+        }
+        match all.iter_mut().find(|a| a.name == c.name) {
+            Some(a) => a.failed += c.failed,
+            None => all.push(FailedCheck {
+                name: c.name,
+                failed: c.failed,
+            }),
         }
     }
     all
+}
+
+/// The checks of a landing whose newest run was cancelled, by name, from
+/// its stored lists as `shown_checks` reads them (#900). Each name once.
+pub fn cancelled_checks(
+    others: &[RollupCheck],
+    push: &[RollupCheck],
+    runs_stored: bool,
+) -> Vec<String> {
+    let push = if runs_stored { &[][..] } else { push };
+    let mut names: Vec<String> = (others.iter().chain(push))
+        .filter(|c| c.cancelled.unwrap_or(0) > 0)
+        .map(|c| c.name.clone())
+        .collect();
+    names.sort();
+    names.dedup();
+    names
 }
 
 /// One commit an event put on the default branch.
@@ -4852,54 +4974,89 @@ mod tests {
     }
 
     /// NEX-333: GitHub's rollup decides whether a landing passed; the
-    /// Actions runs keep what they explain. A failing rollup fails it,
-    /// unless a cancelled Actions run alone explains it (NEX-335); a pass
-    /// needs a read; a state ngt does not know is unknown.
+    /// Actions runs keep what they explain. A failing rollup fails it only
+    /// where a failure explains it: a cancelled check, of any workflow or
+    /// app, is no failure (founder, 2026-11-30 (#900), extending NEX-335).
+    /// A pass needs a read; a state ngt does not know is unknown.
     #[test]
     fn the_rollup_decides_whether_a_landing_passed() {
         use Ci::*;
         use Rollup::{Failure, NoChecks, NotRead, Other, Success};
+        // What the stored check lists say.
+        const FAILED: Checks = Checks::Read {
+            failed: true,
+            cancelled: false,
+        };
+        const BOTH: Checks = Checks::Read {
+            failed: true,
+            cancelled: true,
+        };
+        const CANCELLED: Checks = Checks::Read {
+            failed: false,
+            cancelled: true,
+        };
+        const NONE: Checks = Checks::Read {
+            failed: false,
+            cancelled: false,
+        };
+        const NOT_KNOWN: Checks = Checks::NotKnown;
         let cases = [
-            // (actions, cancelled newest, rollup, others failed) => ci
-            ((Pass, false, Failure, true), Fail),
-            ((Pass, false, Failure, false), Fail),
-            ((NoRuns, false, Failure, false), Fail),
-            ((Unknown, false, Failure, true), Fail),
-            ((Cancelled, true, Failure, false), Cancelled),
-            ((Cancelled, true, Failure, true), Fail),
-            ((Running, true, Failure, false), Running),
-            ((Fail, false, Success, false), Fail),
-            ((Running, false, Success, false), Running),
-            ((Pass, false, Success, false), Pass),
-            ((NoRuns, false, Success, false), Pass),
-            ((Unknown, false, Success, false), Pass),
-            ((Waiting, false, Success, false), Waiting),
-            ((Pending, false, Success, false), Pending),
+            // (actions, cancelled newest, rollup, checks) => ci
+            ((Pass, false, Failure, FAILED), Fail),
+            ((Unknown, false, Failure, FAILED), Fail),
+            ((Cancelled, true, Failure, FAILED), Fail),
+            // #900: a real failure next to a cancelled check fails.
+            ((Pass, false, Failure, BOTH), Fail),
+            ((Fail, false, Failure, NOT_KNOWN), Fail),
+            ((Fail, false, Failure, CANCELLED), Fail),
+            // #900: a cancelled check of another app alone is no failure.
+            ((Pass, false, Failure, CANCELLED), Cancelled),
+            ((NoRuns, false, Failure, CANCELLED), Cancelled),
+            ((Unknown, false, Failure, CANCELLED), Cancelled),
+            // NEX-335: a cancelled Actions run alone, still.
+            ((Cancelled, true, Failure, NONE), Cancelled),
+            ((Cancelled, true, Failure, CANCELLED), Cancelled),
+            ((Running, true, Failure, NONE), Running),
+            ((Running, false, Failure, CANCELLED), Running),
+            // #900: lists not read, or stored before #900, cannot tell.
+            ((Pass, false, Failure, NOT_KNOWN), Unknown),
+            ((NoRuns, false, Failure, NOT_KNOWN), Unknown),
+            ((Cancelled, true, Failure, NOT_KNOWN), Unknown),
+            // #900: nothing stored explains the failure.
+            ((Pass, false, Failure, NONE), Unknown),
+            ((NoRuns, false, Failure, NONE), Unknown),
+            ((Fail, false, Success, NOT_KNOWN), Fail),
+            ((Running, false, Success, NOT_KNOWN), Running),
+            ((Pass, false, Success, NOT_KNOWN), Pass),
+            ((NoRuns, false, Success, NOT_KNOWN), Pass),
+            ((Unknown, false, Success, NOT_KNOWN), Pass),
+            ((Waiting, false, Success, NOT_KNOWN), Waiting),
+            ((Pending, false, Success, NOT_KNOWN), Pending),
             // #870: a run in progress says it runs; a rollup that says
             // pending where no run says why is not finished only.
-            ((Running, false, Rollup::Pending, false), Running),
+            ((Running, false, Rollup::Pending, NOT_KNOWN), Running),
             // #876: runs that wait do not explain the rollup: another
             // app's check or a status, with no run status stored, can run.
-            ((Waiting, false, Rollup::Pending, false), Pending),
-            ((Pending, false, Rollup::Pending, false), Pending),
-            ((Pass, false, Rollup::Pending, false), Pending),
-            ((NoRuns, false, Rollup::Pending, false), Pending),
-            ((Unknown, false, Rollup::Pending, false), Pending),
-            ((Cancelled, true, Rollup::Pending, false), Pending),
-            ((Fail, false, Rollup::Pending, false), Fail),
-            ((Pass, false, NoChecks, false), Pass),
-            ((NoRuns, false, NoChecks, false), NoRuns),
-            ((Pass, false, NotRead, false), Unknown),
-            ((NoRuns, false, NotRead, false), NoRuns),
-            ((Fail, false, NotRead, false), Fail),
-            ((Pass, false, Other, false), Unknown),
-            ((Fail, false, Other, false), Fail),
+            ((Waiting, false, Rollup::Pending, NOT_KNOWN), Pending),
+            ((Pending, false, Rollup::Pending, NOT_KNOWN), Pending),
+            ((Pass, false, Rollup::Pending, NOT_KNOWN), Pending),
+            ((NoRuns, false, Rollup::Pending, NOT_KNOWN), Pending),
+            ((Unknown, false, Rollup::Pending, NOT_KNOWN), Pending),
+            ((Cancelled, true, Rollup::Pending, NOT_KNOWN), Pending),
+            ((Fail, false, Rollup::Pending, NOT_KNOWN), Fail),
+            ((Pass, false, NoChecks, NOT_KNOWN), Pass),
+            ((NoRuns, false, NoChecks, NOT_KNOWN), NoRuns),
+            ((Pass, false, NotRead, NOT_KNOWN), Unknown),
+            ((NoRuns, false, NotRead, NOT_KNOWN), NoRuns),
+            ((Fail, false, NotRead, NOT_KNOWN), Fail),
+            ((Pass, false, Other, NOT_KNOWN), Unknown),
+            ((Fail, false, Other, NOT_KNOWN), Fail),
         ];
-        for ((actions, cancelled, rollup, others), ci) in cases {
+        for ((actions, cancelled, rollup, checks), ci) in cases {
             assert_eq!(
-                ci_with(actions, cancelled, rollup, others),
+                ci_with(actions, cancelled, rollup, checks),
                 ci,
-                "{actions:?} {cancelled} {rollup:?} {others}"
+                "{actions:?} {cancelled} {rollup:?} {checks:?}"
             );
         }
         assert_eq!(Rollup::of(true, Some("ERROR")), Failure);
@@ -4911,7 +5068,7 @@ mod tests {
     /// NEX-333: the checks a rollup failed on that the runs list does not
     /// name. Push and merge-queue runs are left out; the rest go by app,
     /// workflow or status context. Only the newest run of each check
-    /// counts; a cancelled one fails, as in the rollup.
+    /// counts. A cancelled one is counted apart (#900): no failure.
     #[test]
     fn failing_checks_name_what_the_runs_do_not() {
         let run = |id: u64, name: &str, conclusion: &str, app: &str, wf: Option<(&str, &str)>| {
@@ -4941,6 +5098,9 @@ mod tests {
             run(3, "bench", "FAILURE", "CodSpeed", None),
             run(4, "bench", "SUCCESS", "CodSpeed", None),
             run(5, "walltime", "CANCELLED", "CodSpeed", None),
+            // #900: a green re-run supersedes a cancelled run.
+            run(9, "deploy", "CANCELLED", "Vercel", None),
+            run(10, "deploy", "SUCCESS", "Vercel", None),
             run(
                 6,
                 "triage",
@@ -4955,22 +5115,91 @@ mod tests {
             status("netlify", "SUCCESS"),
             status("codecov", "PENDING"),
         ];
-        let got: Vec<(String, u32)> = failing_checks(&contexts)
+        let got: Vec<(String, u32, Option<u32>)> = failing_checks(&contexts)
             .into_iter()
-            .map(|c| (c.name, c.failed))
+            .map(|c| (c.name, c.failed, c.cancelled))
             .collect();
         let want = [
-            ("Cirrus CI", 1),
-            ("CodSpeed", 1),
-            ("Triage", 1),
-            ("buildkite/bun", 1),
-            ("ci/circleci", 1),
+            ("Cirrus CI", 1, 0),
+            ("CodSpeed", 0, 1),
+            ("Triage", 1, 0),
+            ("buildkite/bun", 1, 0),
+            ("ci/circleci", 1, 0),
         ];
         assert_eq!(
             got,
-            want.map(|(n, f)| (n.to_owned(), f)),
+            want.map(|(n, f, c)| (n.to_owned(), f, Some(c))),
             "the re-run bench passed"
         );
+    }
+
+    /// #900: what the stored check lists say. A cancelled check is no
+    /// failure (founder, 2026-11-30 (#900)); a list stored before #900
+    /// cannot tell one from the other, unless a known failure is there.
+    /// The push list counts only when no run of the commit is stored.
+    #[test]
+    fn the_stored_checks_tell_a_cancelled_check_from_a_failed_one() {
+        let check = |name: &str, failed: u32, cancelled: Option<u32>| RollupCheck {
+            name: name.into(),
+            failed,
+            cancelled,
+        };
+        let failed = [check("buildkite/bun", 1, Some(0))];
+        let cancelled = [check("CodSpeed", 0, Some(1))];
+        let mixed = [check("CodSpeed", 1, Some(1))];
+        let old = [check("CodSpeed", 1, None)];
+        let read = |failed, cancelled| Checks::Read { failed, cancelled };
+        // (others, push, runs stored, what they say)
+        type List<'a> = Option<&'a [RollupCheck]>;
+        let cases: [(List, List, bool, Checks); 13] = [
+            (None, Some(&[]), true, Checks::NotKnown),
+            (Some(&[]), None, true, read(false, false)),
+            (Some(&[]), None, false, Checks::NotKnown),
+            (Some(&failed), Some(&[]), true, read(true, false)),
+            (Some(&cancelled), Some(&[]), true, read(false, true)),
+            (Some(&mixed), Some(&[]), true, read(true, true)),
+            (Some(&old), Some(&[]), true, Checks::NotKnown),
+            (Some(&[]), Some(&old), true, read(false, false)),
+            (Some(&[]), Some(&old), false, Checks::NotKnown),
+            (Some(&[]), Some(&cancelled), false, read(false, true)),
+            (Some(&[]), Some(&cancelled), true, read(false, false)),
+            (Some(&[]), Some(&failed), false, read(true, false)),
+            (Some(&[]), Some(&[]), false, read(false, false)),
+        ];
+        for (others, push, runs, want) in cases {
+            assert_eq!(
+                Checks::of(others, push, runs),
+                want,
+                "{others:?} {push:?} {runs}"
+            );
+        }
+        // Shown: only known failures; the cancelled names apart.
+        let all = [failed[0].clone(), cancelled[0].clone(), old[0].clone()];
+        assert_eq!(
+            shown_checks(all.to_vec(), mixed.to_vec(), false),
+            [
+                FailedCheck {
+                    name: "buildkite/bun".into(),
+                    failed: 1
+                },
+                FailedCheck {
+                    name: "CodSpeed".into(),
+                    failed: 1
+                },
+            ]
+        );
+        assert_eq!(
+            cancelled_checks(&all, &mixed, true),
+            ["CodSpeed".to_owned()]
+        );
+        // Stored as read: an old list's entry has no `cancelled` key.
+        let json = serde_json::to_string(&[cancelled[0].clone(), old[0].clone()]).unwrap();
+        assert_eq!(
+            json,
+            r#"[{"name":"CodSpeed","failed":0,"cancelled":1},{"name":"CodSpeed","failed":1}]"#
+        );
+        let back: Vec<RollupCheck> = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, [cancelled[0].clone(), old[0].clone()]);
     }
 
     fn stored(name: &str, at: i64, base: Option<i64>, moving: bool) -> StoredTag {

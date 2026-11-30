@@ -9272,14 +9272,14 @@
               ]
             },
             "cancelled": {
-              "description": "Cancelled workflow names, when `ci` is `cancelled` (NEX-335).",
+              "description": "Cancelled workflow names, then the cancelled checks of other apps\n(#900), when `ci` is `cancelled` (NEX-335).",
               "items": {
                 "type": "string"
               },
               "type": "array"
             },
             "ci": {
-              "description": "`pass`, `fail`, `running`, `waiting`, `pending`, `cancelled`,\n`no_runs` or `unknown`. `running`: a workflow's newest run is in\nprogress; `waiting`: none is, and one waits to start (queued, or\nwaiting for an approval); `pending`: not finished, and ngt does not\nknow whether it runs or waits (#870), as for runs that wait beside\na pending rollup: another app's check in it can run (#876).",
+              "description": "`pass`, `fail`, `running`, `waiting`, `pending`, `cancelled`,\n`no_runs` or `unknown`. `running`: a workflow's newest run is in\nprogress; `waiting`: none is, and one waits to start (queued, or\nwaiting for an approval); `pending`: not finished, and ngt does not\nknow whether it runs or waits (#870), as for runs that wait beside\na pending rollup: another app's check in it can run (#876). A\ncancelled check of any workflow or app is no failure (#900):\n`cancelled` when only cancelled checks fail GitHub's rollup;\n`unknown` when the stored checks cannot tell a cancelled check\nfrom a failed one. Only a check that failed gives `fail`.",
               "type": "string"
             },
             "ci_on": {
@@ -9320,7 +9320,7 @@
               "type": "array"
             },
             "failed_checks": {
-              "description": "Checks that failed beyond the push and merge-queue workflows, by\napp, workflow or status context (NEX-333): other CI apps, commit\nstatuses. GitHub's rollup counts them; `ci` is `fail` with them.\nEmpty while not read.",
+              "description": "Checks that failed beyond the push and merge-queue workflows, by\napp, workflow or status context (NEX-333): other CI apps, commit\nstatuses. GitHub's rollup counts them; `ci` is `fail` with them.\nA check that was only cancelled is not in it (#900). Empty while\nnot read.",
               "items": {
                 "$ref": "#/$defs/FailedCheck"
               },

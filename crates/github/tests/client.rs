@@ -3644,7 +3644,7 @@ mod landed {
     /// which the runs list names, so nothing else failed.
     #[tokio::test]
     async fn rollups_come_from_real_answers() {
-        use ngt_core::landed::{FailedCheck, RollupRead, failing_checks};
+        use ngt_core::landed::{RollupCheck, RollupRead, failing_checks};
         let (server, gh) = setup().await;
         let fixture = |text: &str| -> Value { serde_json::from_str(text).unwrap() };
         let states = fixture(include_str!("fixtures/landed_rollups_bun.json"));
@@ -3715,9 +3715,10 @@ mod landed {
                 .map(|(oid, c)| (oid, c.len(), failing_checks(&c)))
                 .collect::<Vec<_>>()
         };
-        let check = |name: &str| FailedCheck {
+        let check = |name: &str| RollupCheck {
             name: name.into(),
             failed: 1,
+            cancelled: Some(0),
         };
         assert_eq!(
             failed(
@@ -3745,8 +3746,9 @@ mod landed {
         );
         // NEX-356: the push workflows that failed, by workflow, name a
         // failure the runs list does not reach. A cancelled job fails
-        // the rollup, so it counts (two in b492c3c); eecb251 failed in
-        // "test / cargo test on linux".
+        // the rollup, but it is no failure (founder, 2026-11-30 (#900)):
+        // counted apart (two in b492c3c); eecb251 failed in "test / cargo
+        // test on linux".
         let push = |oid: &String, repo: &str| {
             let gh = &gh;
             let oid = oid.clone();
@@ -3760,18 +3762,20 @@ mod landed {
                     .collect::<Vec<_>>()
             }
         };
-        let only_push = |oid: &String, failed: u32| ngt_core::landed::RollupChecks {
-            oid: oid.clone(),
-            failed: vec![],
-            push: vec![FailedCheck {
-                name: "CI".into(),
-                failed,
-            }],
-        };
-        assert_eq!(push(&uv_oid, "R_uv").await, [only_push(&uv_oid, 2)]);
+        let only_push =
+            |oid: &String, failed: u32, cancelled: u32| ngt_core::landed::RollupChecks {
+                oid: oid.clone(),
+                failed: vec![],
+                push: vec![RollupCheck {
+                    name: "CI".into(),
+                    failed,
+                    cancelled: Some(cancelled),
+                }],
+            };
+        assert_eq!(push(&uv_oid, "R_uv").await, [only_push(&uv_oid, 0, 2)]);
         assert_eq!(
             push(&uv_push_oid, "R_uv").await,
-            [only_push(&uv_push_oid, 1)]
+            [only_push(&uv_push_oid, 1, 0)]
         );
         // The uv commit was asked twice, every other answer once.
         for m in mocks {

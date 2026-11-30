@@ -137,6 +137,14 @@ Rules
   do not give.
 - `checks_fail` counts from a detail of the head within its limit (1
   hour); that read joins `as_of_ms`. An older detail gives no count.
+- A cancelled check, of any workflow or app, is no failure (founder,
+  2026-11-30 (#900)): it never gives `main_failing` or `main_red_since`.
+  With only cancelled checks failing GitHub's rollup, `ci` is
+  `not_known` and the track stays `on`; a newer run of the check that
+  passed counts instead. Where the stored checks cannot tell a
+  cancelled check from a failed one, `ci` is `not_known` and the track
+  `unknown`, `ci_not_known`. Only a check that failed gives "main CI
+  fails".
 - GitHub's `mergeable` `UNKNOWN` (it still checks for conflicts) is not
   known: no `on`. "No run" on main is settled only when GitHub's rollup
   says that the commit has no check; with the rollup not read, it is

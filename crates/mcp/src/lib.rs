@@ -595,7 +595,7 @@ const TOOLS: &[ToolDef] = &[
     ToolDef {
         name: "landed",
         title: "Landed",
-        description: "What landed on the default branches of the user's repos, each commit with its PR, CI and first release, and the issues each release fixed.",
+        description: "What landed on the user's default branches: each commit's PR, CI and first release, and the issues each release fixed. A cancelled check is no CI failure: `ci` is `cancelled` or `unknown`.",
         command: &["landed"],
         params: &[
             REPO,

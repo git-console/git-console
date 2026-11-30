@@ -15839,11 +15839,40 @@ mod flow_rows {
                     found: true,
                 }
             })
+            .collect::<Vec<RollupRead>>();
+        // A failed rollup's checks, as the same sync reads them (#900):
+        // the push workflows that failed or were cancelled, by workflow.
+        let checks = (states.iter())
+            .filter(|s| s.state.as_deref() == Some("FAILURE"))
+            .map(|s| {
+                let mine: Vec<&WorkflowRun> = runs.iter().filter(|r| r.head_sha == s.oid).collect();
+                let mut push: Vec<crate::landed::RollupCheck> = Vec::new();
+                for r in crate::landed::newest_runs(&mine) {
+                    let (failed, cancelled) = match r.conclusion.as_deref() {
+                        Some("cancelled") => (0, 1),
+                        Some("failure" | "timed_out" | "startup_failure") => (1, 0),
+                        _ => continue,
+                    };
+                    match push.iter_mut().find(|c| c.name == r.name) {
+                        Some(c) => {
+                            c.failed += failed;
+                            c.cancelled = c.cancelled.map(|n| n + cancelled);
+                        }
+                        None => push.push(crate::landed::RollupCheck {
+                            name: r.name.clone(),
+                            failed,
+                            cancelled: Some(cancelled),
+                        }),
+                    }
+                }
+                crate::landed::RollupChecks {
+                    oid: s.oid.clone(),
+                    failed: Vec::new(),
+                    push,
+                }
+            })
             .collect();
-        RollupsRead {
-            states,
-            checks: Vec::new(),
-        }
+        RollupsRead { states, checks }
     }
 
     fn landed(commits: Vec<LandedCommit>, events: &[u64], runs: Vec<WorkflowRun>) -> RepoLanded {
@@ -20834,8 +20863,8 @@ mod flow_rows {
     #[tokio::test]
     async fn the_one_read_says_what_the_rows_say() {
         use crate::landed::{
-            AttemptJobs, ChainUpdate, Ci, FEED_LIMIT, Filter, ReleasesRead, RollupChecks, RunFacts,
-            StoredTag, Tag, TagSource, Took,
+            AttemptJobs, ChainUpdate, Ci, FEED_LIMIT, Filter, ReleasesRead, RunFacts, StoredTag,
+            Tag, TagSource, Took,
         };
         const D: i64 = 86_400_000;
         const DAY: u64 = 1_440;
@@ -20973,12 +21002,23 @@ mod flow_rows {
         l.rollups
             .states
             .retain(|s| s.oid != oid('j') && s.oid != oid('k'));
-        // A cancelled run explains a failed rollup of 'p', not of 'o'.
-        l.rollups.checks = vec![RollupChecks {
-            oid: oid('o'),
-            failed: vec![failed_check("buildkite/app")],
-            push: vec![],
-        }];
+        // A cancelled run explains a failed rollup of 'p', not of 'o',
+        // where another app's check failed. #900: next to it, a cancelled
+        // check of another app is no failure either (founder, 2026-11-30).
+        let cancelled = |name: &str| crate::landed::RollupCheck {
+            name: name.into(),
+            failed: 0,
+            cancelled: Some(1),
+        };
+        for c in &mut l.rollups.checks {
+            if c.oid == oid('o') {
+                c.failed = vec![failed_check("buildkite/app"), cancelled("CodSpeed")];
+            } else if c.oid == oid('p') {
+                c.failed = vec![cancelled("CodSpeed")];
+            }
+        }
+        let has = |c: char| l.rollups.checks.iter().any(|r| r.oid == oid(c));
+        assert!(has('o') && has('p'));
         let tag = |name: &str, c: char, seq: i64, days: i64| StoredTag {
             tag: Tag {
                 name: name.into(),
@@ -23290,11 +23330,313 @@ mod flow_rows {
         }
     }
 
-    fn failed_check(name: &str) -> crate::landed::FailedCheck {
+    /// A check a landing shows as failed.
+    fn shown(name: &str, failed: u32) -> crate::landed::FailedCheck {
         crate::landed::FailedCheck {
             name: name.into(),
-            failed: 1,
+            failed,
         }
+    }
+
+    fn shown_check(name: &str) -> crate::landed::FailedCheck {
+        shown(name, 1)
+    }
+
+    fn failed_check(name: &str) -> crate::landed::RollupCheck {
+        crate::landed::RollupCheck {
+            name: name.into(),
+            failed: 1,
+            cancelled: Some(0),
+        }
+    }
+
+    /// A check run of another app on `c`, as the rollup's contexts give it.
+    fn app_check(id: u64, name: &str, conclusion: &str, app: &str) -> crate::landed::RollupContext {
+        crate::landed::RollupContext::Run {
+            id,
+            name: name.into(),
+            conclusion: Some(conclusion.into()),
+            app: Some(app.into()),
+            app_id: None,
+            workflow: None,
+            event: None,
+        }
+    }
+
+    /// What each reader says of PR #7's landing `b` (#900): the row's CI,
+    /// cancelled names and failed checks; its `ngt landed` JSON; the
+    /// window's failed count and red hours, read with the window's facts
+    /// (`landed::failed`) and without (`failed_ci` in SQL); the landing's
+    /// runs; the PR's standing (`pr status`).
+    #[derive(Debug, PartialEq)]
+    struct Said900 {
+        ci: crate::landed::Ci,
+        cancelled: Vec<String>,
+        failed_checks: Vec<crate::landed::FailedCheck>,
+        json_ci: String,
+        json_cancelled: serde_json::Value,
+        failed: (u64, u64),
+        red_hours: usize,
+        runs_ci: crate::landed::Ci,
+        standing: (String, String, Option<String>),
+    }
+
+    async fn said_900(cache: &Cache) -> Said900 {
+        let feed = async |facts| {
+            cache
+                .landed_feed(
+                    crate::landed::Filter::default(),
+                    T - 86_400_000,
+                    T,
+                    vec![1],
+                    facts,
+                )
+                .await
+                .unwrap()
+        };
+        let (with, without) = (feed(true).await, feed(false).await);
+        let row = with.rows.iter().find(|r| r.oid == oid('b')).unwrap();
+        assert_eq!(with.rows, without.rows);
+        let json = crate::agent::landed(row, T, &Default::default());
+        let red_hours = (with.facts.as_ref().unwrap().hours.hours.iter())
+            .filter(|h| h.red)
+            .count();
+        let runs = cache
+            .landing_runs(row.repo.clone(), oid('b'))
+            .await
+            .unwrap();
+        let view = cache.get_pr(id(1, 7)).await.unwrap().unwrap();
+        let status = crate::agent::pr_status(&view, T, &Default::default());
+        let word = |k: &str| status["standing"][k].as_str().map(str::to_owned);
+        Said900 {
+            ci: row.ci,
+            cancelled: row.cancelled.clone(),
+            failed_checks: row.failed_checks.clone(),
+            json_ci: json["ci"].as_str().unwrap().to_owned(),
+            json_cancelled: json["cancelled"].clone(),
+            failed: (with.failed, without.failed),
+            red_hours,
+            runs_ci: runs.ci,
+            standing: (word("track").unwrap(), word("ci").unwrap(), word("why")),
+        }
+    }
+
+    /// #900: PR #7 lands as `b` with no release made; its push run passed
+    /// and GitHub's rollup failed with `contexts`, read in the same sync.
+    async fn landed_900(name: &str, contexts: Vec<crate::landed::RollupContext>) -> (Dir, Cache) {
+        use crate::landed::{ReleasesRead, RollupChecks, RollupsRead, TagSource};
+        let main = "refs/heads/main";
+        let (dir, cache) = setup(name, vec![ev(1, "pr_merge", main, 'b')]).await;
+        let mut l = listed(
+            landed(
+                vec![commit(1, 'b', 0, PrLink::Pr(7), Some("Land"))],
+                &[1],
+                vec![run(10, 1, "CI", 'b', "success", 1)],
+            ),
+            T - 86_400_000,
+        );
+        l.rollups = RollupsRead {
+            states: vec![rollup('b', Some("FAILURE"))],
+            checks: vec![RollupChecks::of(oid('b'), &contexts)],
+        };
+        l.chain = Some(crate::landed::ChainUpdate {
+            reset: false,
+            cut_above: None,
+            rows: vec![(oid('b'), 1)],
+        });
+        l.reverts.read = vec![(oid('b'), crate::landed::RevertRead::None)];
+        l.releases = Some(ReleasesRead::Read {
+            source: TagSource::Releases,
+            tags: vec![],
+            complete_from_ms: 0,
+        });
+        cache.record_landed(l, T, T).await.unwrap();
+        merged_prs(&cache, &[(7, 'b')]).await;
+        (dir, cache)
+    }
+
+    fn standing(track: &str, ci: &str, why: Option<&str>) -> (String, String, Option<String>) {
+        (track.into(), ci.into(), why.map(Into::into))
+    }
+
+    /// #900 (founder, 2026-11-30): a cancelled check of another app is no
+    /// failure. GitHub's rollup counts it as `FAILURE`; alone, CI on main
+    /// is not known (cancelled), and the PR is not off track. No reader
+    /// counts it as failed.
+    #[tokio::test]
+    async fn a_cancelled_check_of_another_app_alone_is_no_failure() {
+        use crate::landed::Ci;
+        let (_dir, cache) = landed_900(
+            "cancelled-check-alone",
+            vec![app_check(20, "walltime", "CANCELLED", "CodSpeed")],
+        )
+        .await;
+        assert_eq!(
+            said_900(&cache).await,
+            Said900 {
+                ci: Ci::Cancelled,
+                cancelled: vec!["CodSpeed".into()],
+                failed_checks: vec![],
+                json_ci: "cancelled".into(),
+                json_cancelled: serde_json::json!(["CodSpeed"]),
+                failed: (0, 0),
+                red_hours: 0,
+                runs_ci: Ci::Cancelled,
+                standing: standing("on", "not_known", None),
+            }
+        );
+    }
+
+    /// #900: the cancelled check runs again and passes. The newer run
+    /// supersedes it: in the same read of the contexts the commit is no
+    /// failure, and once GitHub's rollup passes the PR is on track.
+    #[tokio::test]
+    async fn a_cancelled_check_superseded_by_a_green_rerun_is_on_track() {
+        use crate::landed::{Ci, RollupsRead};
+        let (_dir, cache) = landed_900(
+            "cancelled-check-rerun",
+            vec![app_check(20, "walltime", "CANCELLED", "CodSpeed")],
+        )
+        .await;
+        assert_eq!(
+            said_900(&cache).await.standing,
+            standing("on", "not_known", None)
+        );
+        let mut again = landed(vec![], &[], vec![]);
+        again.rollups = RollupsRead {
+            states: vec![rollup('b', Some("SUCCESS"))],
+            checks: vec![],
+        };
+        cache.record_landed(again, T + 1, T + 1).await.unwrap();
+        let said = said_900(&cache).await;
+        assert_eq!(
+            (said.ci, said.failed, said.standing),
+            (Ci::Pass, (0, 0), standing("on", "passed", None))
+        );
+    }
+
+    /// #900: a real failure next to a cancelled check still fails, also
+    /// within one app: CodSpeed's bench failed, its walltime and Vercel's
+    /// deploy were cancelled. The row names the failure alone.
+    #[tokio::test]
+    async fn a_failure_next_to_a_cancelled_check_is_still_off_track() {
+        use crate::landed::Ci;
+        let (_dir, cache) = landed_900(
+            "failed-and-cancelled",
+            vec![
+                app_check(20, "bench", "FAILURE", "CodSpeed"),
+                app_check(21, "walltime", "CANCELLED", "CodSpeed"),
+                app_check(22, "deploy", "CANCELLED", "Vercel"),
+            ],
+        )
+        .await;
+        assert_eq!(
+            said_900(&cache).await,
+            Said900 {
+                ci: Ci::Fail,
+                cancelled: vec![],
+                failed_checks: vec![shown_check("CodSpeed")],
+                json_ci: "fail".into(),
+                json_cancelled: serde_json::json!([]),
+                failed: (1, 1),
+                red_hours: 1,
+                runs_ci: Ci::Fail,
+                standing: standing("off", "failed", Some("main_failing")),
+            }
+        );
+    }
+
+    /// #900: a check list stored before #900 counts a cancelled check as
+    /// failed, and cannot tell the two apart: CI on main is not known,
+    /// not "fails", and no reader counts it. The next sync reads the
+    /// list again once (`checks_due`); read, it tells them apart and is
+    /// not due again.
+    #[tokio::test]
+    async fn a_check_list_from_before_900_is_not_known_until_read_again() {
+        use crate::landed::{Ci, RollupChecks, RollupsRead};
+        let (_dir, cache) = landed_900(
+            "old-check-list",
+            vec![app_check(20, "walltime", "CANCELLED", "CodSpeed")],
+        )
+        .await;
+        let due = async |cache: &Cache| {
+            cache
+                .landed_work(1, T - crate::landed::REACH.as_millis() as i64, T + 1)
+                .await
+                .unwrap()
+                .checks_due
+        };
+        assert_eq!(due(&cache).await, Vec::<String>::new(), "read since #900");
+        for (others, push) in [
+            (r#"[{"name":"CodSpeed","failed":1}]"#, "[]"),
+            ("[]", r#"[{"name":"CI","failed":1}]"#),
+        ] {
+            let conn = rusqlite::Connection::open(cache.path()).unwrap();
+            conn.execute(
+                "UPDATE landed_commits SET rollup_failed = ?2, rollup_failed_push = ?3
+                 WHERE oid = ?1",
+                [oid('b'), others.into(), push.into()],
+            )
+            .unwrap();
+            drop(conn);
+            assert_eq!(due(&cache).await, [oid('b')], "{others} {push}");
+        }
+        // Its push run is stored: an old push list does not decide.
+        let conn = rusqlite::Connection::open(cache.path()).unwrap();
+        conn.execute(
+            "UPDATE landed_commits SET rollup_failed = ?2 WHERE oid = ?1",
+            [
+                oid('b'),
+                r#"[{"name":"CodSpeed","failed":0,"cancelled":1}]"#.into(),
+            ],
+        )
+        .unwrap();
+        drop(conn);
+        let said = said_900(&cache).await;
+        assert_eq!(said.ci, Ci::Cancelled, "the push list does not count");
+        let conn = rusqlite::Connection::open(cache.path()).unwrap();
+        conn.execute(
+            "UPDATE landed_commits SET rollup_failed = ?2, rollup_failed_push = '[]'
+             WHERE oid = ?1",
+            [oid('b'), r#"[{"name":"CodSpeed","failed":1}]"#.into()],
+        )
+        .unwrap();
+        drop(conn);
+        assert_eq!(
+            said_900(&cache).await,
+            Said900 {
+                ci: Ci::Unknown,
+                cancelled: vec![],
+                failed_checks: vec![],
+                json_ci: "unknown".into(),
+                json_cancelled: serde_json::json!([]),
+                failed: (0, 0),
+                red_hours: 0,
+                runs_ci: Ci::Unknown,
+                standing: standing("unknown", "not_known", Some("ci_not_known")),
+            }
+        );
+        // Read again: CodSpeed's check failed.
+        let mut again = landed(vec![], &[], vec![]);
+        again.rollups = RollupsRead {
+            states: vec![rollup('b', Some("FAILURE"))],
+            checks: vec![RollupChecks::of(
+                oid('b'),
+                &[app_check(20, "bench", "FAILURE", "CodSpeed")],
+            )],
+        };
+        cache.record_landed(again, T + 1, T + 1).await.unwrap();
+        assert_eq!(due(&cache).await, Vec::<String>::new(), "read once");
+        let said = said_900(&cache).await;
+        assert_eq!(
+            (said.ci, said.failed_checks, said.failed, said.standing),
+            (
+                Ci::Fail,
+                vec![shown_check("CodSpeed")],
+                (1, 1),
+                standing("off", "failed", Some("main_failing"))
+            )
+        );
     }
 
     /// NEX-333 (oven-sh/bun 750f232af, astral-sh/ruff b9959a1): the runs
@@ -23391,16 +23733,16 @@ mod flow_rows {
         };
         assert_eq!(
             by('d'),
-            (Ci::Fail, vec![failed_check("buildkite/bun")], None)
+            (Ci::Fail, vec![shown_check("buildkite/bun")], None)
         );
         // #870: its runs passed, and another check is pending: no stored
         // run says whether it runs or waits.
         assert_eq!(by('e'), (Ci::Pending, vec![], None), "not finished only");
         assert_eq!(by('f'), (Ci::Unknown, vec![], None), "not read: unknown");
-        assert_eq!(by('b'), (Ci::Fail, vec![failed_check("CodSpeed")], None));
+        assert_eq!(by('b'), (Ci::Fail, vec![shown_check("CodSpeed")], None));
         assert_eq!(
             by('1'),
-            (Ci::Fail, vec![failed_check("CodSpeed")], Some(oid('b')))
+            (Ci::Fail, vec![shown_check("CodSpeed")], Some(oid('b')))
         );
         assert_eq!(by('c'), (Ci::NoRuns, vec![], None));
         assert_eq!(got.failed, 3, "the window counts d, b and 1");
@@ -23410,7 +23752,7 @@ mod flow_rows {
             .unwrap();
         assert_eq!(
             (runs.ci, runs.failed_checks),
-            (Ci::Fail, vec![failed_check("buildkite/bun")])
+            (Ci::Fail, vec![shown_check("buildkite/bun")])
         );
         // The rollup read failed: nothing changes.
         let next = read_at + 1;
@@ -23444,9 +23786,10 @@ mod flow_rows {
             vec![ev(1, "pr_merge", main, 'e'), ev(2, "pr_merge", main, 'd')],
         )
         .await;
-        let ci = |failed| crate::landed::FailedCheck {
+        let ci = |failed| crate::landed::RollupCheck {
             name: "CI".into(),
             failed,
+            cancelled: Some(0),
         };
         let mut l = landed(
             vec![
@@ -23487,7 +23830,11 @@ mod flow_rows {
         assert_eq!(by('e'), (Ci::Fail, vec!["CI".to_owned()], vec![]));
         assert_eq!(
             by('d'),
-            (Ci::Fail, vec![], vec![failed_check("buildkite/bun"), ci(2)])
+            (
+                Ci::Fail,
+                vec![],
+                vec![shown_check("buildkite/bun"), shown("CI", 2)]
+            )
         );
         let runs = cache
             .landing_runs(got.rows[0].repo.clone(), oid('d'))
@@ -23495,7 +23842,7 @@ mod flow_rows {
             .unwrap();
         assert_eq!(
             runs.failed_checks,
-            [failed_check("buildkite/bun"), ci(2)],
+            [shown_check("buildkite/bun"), shown("CI", 2)],
             "the preview says what the row says"
         );
         // Names are read with both lists; none is due again.

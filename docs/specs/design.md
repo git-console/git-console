@@ -1112,7 +1112,11 @@ is the form for a column or a cut line; wide is the form for text.
   first-parent chain, oldest first, each landing's mark: an Actions
   workflow by its newest run on the commit (a run cancelled before any
   job ran is no run), a check outside Actions by GitHub's stored rollup
-  (a pass passes every check; a failure fails the checks it names).
+  (a pass passes every check; a failure fails the checks it names as
+  failed; a check it names only as cancelled is skipped, as a
+  cancelled run: no failure, founder, 2026-11-30 (#900). A check list
+  stored before #900 does not tell the two apart: its commit is not
+  known for every check outside Actions).
   - A streak opens at the first failure after a pass and closes at the
     next pass. A pass on a re-run of the same commit also closes it
     (`how: retry`; this replaced the NEX-335 note's rule: a re-run that

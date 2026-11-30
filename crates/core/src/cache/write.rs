@@ -5033,7 +5033,7 @@ pub(super) fn record_landed(
             )
             .map_err(|e| Error::cache("prepare failed checks", e))?;
         for c in &l.rollups.checks {
-            let json = |checks: &[crate::landed::FailedCheck]| {
+            let json = |checks: &[crate::landed::RollupCheck]| {
                 serde_json::to_string(checks).map_err(|e| Error::Internal(e.to_string()))
             };
             added += checks

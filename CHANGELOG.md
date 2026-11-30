@@ -1720,6 +1720,34 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- A cancelled check is no failure (founder, 2026-11-30 (#900)). This
+  extends NEX-335 from cancelled Actions runs to every check in
+  GitHub's rollup. GitHub's rollup counts a cancelled check run as
+  `FAILURE`. ngt now counts a landing as failed only when a check
+  failed: a failed Actions run, or a failed check of another app,
+  workflow or commit status. These values change in `ngt landed`, in
+  `branch` records and in the Landed tab:
+  - `ci` is `cancelled`, not `fail`, when only cancelled checks fail
+    GitHub's rollup. The commit counts in no failed count and marks no
+    hour red. A merged PR at that commit is not off track: `pr status`
+    says `standing.ci: not_known` and stays `on`.
+  - `ci` is `unknown`, not `fail`, when the stored facts cannot tell a
+    cancelled check from a failed one: the check list is not read yet,
+    it was stored before this change, or it names no check that failed.
+    A cancelled Actions run with the check list not read is `unknown`
+    too, no longer `cancelled`. Not known is better than a wrong
+    "fails".
+  - `failed_checks` names only checks that failed. Checks that were
+    only cancelled leave the list.
+  - `cancelled` also names the cancelled checks of other apps, after
+    the cancelled workflows, when `ci` is `cancelled`.
+  - A red streak of a check outside Actions skips a commit where the
+    check was only cancelled.
+  ngt reads each check list stored before this change once more, in the
+  existing read of failed checks (20 commits a sync), to tell the two
+  apart. A sync reads the checks of a newly failed rollup in the same
+  sync. Only past those 20 commits, or when that read fails, is `ci`
+  `unknown` until the next sync, where it was `fail` before.
 - `ngt watch pr`: `checks.running` now counts only check runs in
   progress (#881). Before, it counted every check that had not
   finished. A script that waits while `running > 0` now stops while
@@ -2697,6 +2725,10 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- A landing whose only failing checks were cancelled no longer reads
+  "main CI fails" (#900). With cancel-in-progress, 9 of 117 merged PRs
+  of one repo read off track, although each check passed, was skipped
+  or was cancelled. See `### Changed` for the values that change.
 - `?` over the PR view's base-moved list (`B`) opens the list's own help
   (#843): its keys (`j/k`, Enter, `d`, `/`, Esc, `q`, `g/G`, pages) and
   what a bot's mark is. It did nothing before. The header over the open

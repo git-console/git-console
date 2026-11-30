@@ -7597,12 +7597,19 @@ pub(super) fn landed_work(
         .map_err(|e| Error::cache("read rollups to check", e))?;
     // NEX-333: failed rollups whose failed checks are not read. NEX-356:
     // or whose failed push workflows are not, as stored before step 66.
+    // #900: or a list stored before #900, which counts a cancelled check
+    // as failed (`RollupCheck::known`): read once again, so that a
+    // cancelled check is told from a failed one.
     let checks_due = tx
         .prepare(
             "SELECT c.oid FROM landed_commits c JOIN events e ON e.event_key = c.event_key
              WHERE c.repo_db_id = ?1 AND e.occurred_at_ms >= ?2
                AND c.rollup_state IN ('FAILURE', 'ERROR')
-               AND (c.rollup_failed IS NULL OR c.rollup_failed_push IS NULL)
+               AND (c.rollup_failed IS NULL OR c.rollup_failed_push IS NULL
+                    OR EXISTS (SELECT 1 FROM json_each(c.rollup_failed) j
+                               WHERE json_type(j.value, '$.cancelled') IS NULL)
+                    OR EXISTS (SELECT 1 FROM json_each(c.rollup_failed_push) j
+                               WHERE json_type(j.value, '$.cancelled') IS NULL))
              ORDER BY e.occurred_at_ms DESC, c.position ASC
              LIMIT ?3",
         )
@@ -8051,13 +8058,17 @@ fn landed_rows<P: rusqlite::Params>(
         }
         .cloned()
         .unwrap_or_default();
-        let others = stored_checks(rollup.2.as_deref())?;
-        let others_failed = !others.is_empty();
-        let failed_checks = crate::landed::shown_checks(
-            others,
-            stored_checks(rollup.3.as_deref())?,
-            !stored.is_empty(),
+        // #900: a cancelled check is no failure (founder, 2026-11-30).
+        let (others, on_push) = (
+            stored_list(rollup.2.as_deref())?,
+            stored_list(rollup.3.as_deref())?,
         );
+        let checks =
+            crate::landed::Checks::of(others.as_deref(), on_push.as_deref(), !stored.is_empty());
+        let (others, on_push) = (others.unwrap_or_default(), on_push.unwrap_or_default());
+        let cancelled_checks =
+            crate::landed::cancelled_checks(&others, &on_push, !stored.is_empty());
+        let failed_checks = crate::landed::shown_checks(others, on_push, !stored.is_empty());
         let retried: std::collections::HashSet<u64> = stored
             .iter()
             .filter(|(_, failed)| *failed)
@@ -8076,7 +8087,7 @@ fn landed_rows<P: rusqlite::Params>(
                 .iter()
                 .any(|r| r.conclusion.as_deref() == Some("cancelled")),
             rollup_of(&rollup),
-            others_failed,
+            checks,
         );
         // Passed on retry (NEX-162): the newest run passed, and ngt stored
         // an earlier attempt of the same run, on this commit, as failed.
@@ -8105,13 +8116,20 @@ fn landed_rows<P: rusqlite::Params>(
             .collect();
         checks.sort();
         checks.dedup();
-        // Why it did not pass (NEX-335): the cancelled workflows.
+        // Why it did not pass (NEX-335): the cancelled workflows, then
+        // the cancelled checks of the rollup (#900).
         let cancelled: Vec<String> = if ci == Ci::Cancelled {
-            crate::landed::newest_runs(&refs)
+            let mut names: Vec<String> = crate::landed::newest_runs(&refs)
                 .into_iter()
                 .filter(|r| r.conclusion.as_deref() == Some("cancelled"))
                 .map(|r| r.name.clone())
-                .collect()
+                .collect();
+            for c in cancelled_checks {
+                if !names.contains(&c) {
+                    names.push(c);
+                }
+            }
+            names
         } else {
             Vec::new()
         };
@@ -9230,8 +9248,12 @@ fn window_counts(
                 )
             });
             let of_ci = on_tip.unwrap_or(l);
-            let failed = crate::landed::failed(of.of(of_ci).0, rollup(of_ci), || {
-                Ok(!stored_checks(of_ci.rollup_failed.as_deref())?.is_empty())
+            let failed = crate::landed::failed(of.of(of_ci).0, rollup(of_ci), |runs| {
+                Ok(crate::landed::Checks::of(
+                    stored_list(of_ci.rollup_failed.as_deref())?.as_deref(),
+                    stored_list(of_ci.rollup_failed_push.as_deref())?.as_deref(),
+                    runs,
+                ))
             })?;
             let hour = by_hour.entry(l.at_ms / HOUR_MS).or_default();
             hour.0 += 1;
@@ -9285,11 +9307,28 @@ fn results_of(runs: &[ChainRun]) -> Results {
 }
 
 /// Stored failed checks (NEX-333), as a JSON array; `None`: not read.
-fn stored_checks(json: Option<&str>) -> Result<Vec<crate::landed::FailedCheck>> {
-    match json {
-        Some(json) => serde_json::from_str(json).map_err(|_| corrupt("failed checks", json)),
-        None => Ok(Vec::new()),
+fn stored_list(json: Option<&str>) -> Result<Option<Vec<crate::landed::RollupCheck>>> {
+    json.map(|json| serde_json::from_str(json).map_err(|_| corrupt("failed checks", json)))
+        .transpose()
+}
+
+/// The names of a failing rollup's checks known to have failed (#900),
+/// from its stored lists. `None` when a list is stored before #900: a
+/// name in it may only have been cancelled, which is no failure
+/// (founder, 2026-11-30 (#900)).
+fn failed_names(others: Option<&str>, push: Option<&str>) -> Result<Option<Vec<String>>> {
+    let all: Vec<crate::landed::RollupCheck> = (stored_list(others)?.into_iter().flatten())
+        .chain(stored_list(push)?.into_iter().flatten())
+        .collect();
+    if all.iter().any(|c| !c.known()) {
+        return Ok(None);
     }
+    Ok(Some(
+        all.into_iter()
+            .filter(|c| c.failed > 0)
+            .map(|c| c.name)
+            .collect(),
+    ))
 }
 
 /// One repo's settled rollups on its chain (NEX-356), by chain number:
@@ -9335,13 +9374,11 @@ impl RollupResults {
             let names = if state == "SUCCESS" {
                 None
             } else {
-                Some(
-                    stored_checks(failed.as_deref())?
-                        .into_iter()
-                        .chain(stored_checks(push.as_deref())?)
-                        .map(|c| c.name)
-                        .collect(),
-                )
+                // #900: a list stored before #900 gives no result.
+                match failed_names(failed.as_deref(), push.as_deref())? {
+                    Some(names) => Some(names),
+                    None => continue,
+                }
             };
             on_chain.insert(seq, (at, names));
         }
@@ -9841,11 +9878,14 @@ pub(super) fn landing_runs(
     let (push_list, queue_list) = run_lists(&tx, repo_id)?;
     let covered = crate::landed::Covered::at(at, push_list, queue_list);
     // NEX-333: the same rule as its row's.
-    let others = stored_checks(rollup.2.as_deref())?;
-    let others_failed = !others.is_empty();
+    let (others, push) = (
+        stored_list(rollup.2.as_deref())?,
+        stored_list(rollup.3.as_deref())?,
+    );
+    let checks = crate::landed::Checks::of(others.as_deref(), push.as_deref(), !stored.is_empty());
     let failed_checks = crate::landed::shown_checks(
-        others,
-        stored_checks(rollup.3.as_deref())?,
+        others.unwrap_or_default(),
+        push.unwrap_or_default(),
         !stored.is_empty(),
     );
     let ci = crate::landed::ci_with(
@@ -9854,7 +9894,7 @@ pub(super) fn landing_runs(
             .iter()
             .any(|r| r.conclusion.as_deref() == Some("cancelled")),
         rollup_of(&rollup),
-        others_failed,
+        checks,
     );
     let mut runs: Vec<WorkflowRun> = newest_runs(&refs).into_iter().cloned().collect();
     // Stable: runs of one outcome stay in `newest_runs`' order, by name.
@@ -10574,14 +10614,12 @@ fn window_health(
             let rollup = Rollup::of(l.rollup_read, l.rollup_state.as_deref());
             // Failed names, when read: other checks, then the failed
             // push workflows (NEX-356).
+            // #900: only checks known to have failed; a list stored
+            // before #900 names none.
             let failed = match (l.rollup_failed.as_deref(), rollup) {
-                (Some(f), Rollup::Failure) => Some(
-                    stored_checks(Some(f))?
-                        .into_iter()
-                        .chain(stored_checks(l.rollup_failed_push.as_deref())?)
-                        .map(|c| c.name)
-                        .collect(),
-                ),
+                (Some(f), Rollup::Failure) => {
+                    failed_names(Some(f), l.rollup_failed_push.as_deref())?
+                }
                 _ => None,
             };
             chains
@@ -10936,7 +10974,10 @@ fn release_fixes(
 /// A landed commit `c` (of event `e`) whose CI failed, by the rows' rule
 /// (NEX-266, `landed::ci_with`): a workflow's newest run (by creation,
 /// run, attempt) failed, timed out or did not start; or GitHub's rollup
-/// failed (NEX-333), unless a cancelled newest run alone explains it.
+/// failed (NEX-333) and its stored lists, read since #900, name a check
+/// that failed. A cancelled check is no failure (founder, 2026-11-30
+/// (#900)), and a list stored before #900 does not tell (not known, so
+/// not failed). The push list counts only when no run is stored.
 /// Only failed and cancelled runs are looked at: ranking every run
 /// doubled the 30-day read. A run cancelled before any job ran is no run;
 /// a commit inside a push with no run and no check of its own has its
@@ -10971,14 +11012,26 @@ fn failed_ci() -> String {
         )
     };
     let failed = newest("w.conclusion IN ('failure', 'timed_out', 'startup_failure')");
-    // A failed run with no job failed all the same: a bad workflow file.
-    let cancelled = newest("w.conclusion = 'cancelled' AND w.jobs IS NOT 0");
+    // A failure in a stored list, read since #900 (`RollupCheck::known`).
+    let named = |list: &str| {
+        format!(
+            "EXISTS (
+        SELECT 1 FROM json_each(u.{list}) j
+        WHERE json_extract(j.value, '$.failed') > 0
+          AND json_type(j.value, '$.cancelled') = 'integer')"
+        )
+    };
+    let (others, push) = (named("rollup_failed"), named("rollup_failed_push"));
     format!(
         "({failed} OR EXISTS (
     SELECT 1 FROM landed_commits u
     WHERE u.repo_db_id = c.repo_db_id AND u.oid = {ON}
       AND u.rollup_state IN ('FAILURE', 'ERROR')
-      AND (json_array_length(u.rollup_failed) > 0 OR NOT {cancelled})))"
+      AND ({others}
+           OR ({push} AND NOT EXISTS (
+             SELECT 1 FROM workflow_runs o
+             WHERE o.repo_db_id = u.repo_db_id AND o.head_sha = u.oid
+               AND (o.conclusion IS NOT 'cancelled' OR o.jobs IS NOT 0))))))"
     )
 }
 

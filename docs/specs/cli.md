@@ -871,13 +871,21 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   push a commit came inside, when `ci`, `failed`, `passed_on_retry` and
   the CI times are the tip's: GitHub runs push workflows only on a
   push's newest commit; `null` when they are the commit's own.
-  `cancelled` names the cancelled workflows when `ci` is `cancelled`. A
+  `cancelled` names the cancelled workflows when `ci` is `cancelled`,
+  then the cancelled checks of other apps (#900). A
   run cancelled before any job ran is no run, as in GitHub's rollup.
   `ci` counts every check, as GitHub's rollup does (NEX-333): a failing
   check of another app or a failing commit status makes it `fail`, and
   `failed_checks` names them as `[{name, failed}]` (a status's context
   such as `buildkite/bun`, an app such as `CodSpeed`, or an Actions
-  workflow of another event); `[]` while not read. A landing with no
+  workflow of another event); `[]` while not read. A cancelled check,
+  of any workflow or app, is no failure (founder, 2026-11-30 (#900)):
+  GitHub's rollup counts it as failing, but with only cancelled checks
+  failing it `ci` is `cancelled`, and `failed_checks` leaves it out.
+  Where a newer run of the same check exists, that run counts. Where
+  the stored check list cannot tell a cancelled check from a failed one
+  (not read yet, or stored before #900), `ci` is `unknown`, never
+  `fail`; ngt reads such a list again once. A landing with no
   stored run (older than the runs list's reach) also names its failed
   push and merge-queue workflows there, such as `CI` (NEX-356). A
   `red` entry can name such a check: its streak comes from GitHub's
