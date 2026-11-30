@@ -493,10 +493,22 @@ pub struct Red {
     /// The first newer commit, before `green_again`, where it passed only
     /// on a re-run after a failed attempt (NEX-335).
     pub green_on_retry: Option<String>,
+    /// Newer results exist, all red, and that red is current: not
+    /// `stale`, and no newer rollup leaves it out (`not_named_after`).
     pub still_red: bool,
     /// When the first red commit of the streak landed (NEX-162); `null`
     /// when no green run is stored, or its landing is not.
     pub red_since_ms: Option<i64>,
+    /// The red is stale (#907): its newest result is red, its newest run
+    /// landed more than 7 days ago, and a newer landing that both runs
+    /// lists cover has no run of it. It stopped running on push: where it
+    /// stands now is not known, never green.
+    pub stale: bool,
+    /// A check outside the push runs (#905): the first newer landing,
+    /// after its newest red result, whose rollup ngt read and does not
+    /// name it. It passed there or did not run, which is not known: the
+    /// red is no longer current, and not green. `null`: none.
+    pub not_named_after: Option<String>,
 }
 
 /// How long Actions took on one repo's landings (#663).
@@ -545,7 +557,17 @@ pub struct RedStreak {
     /// re-run of a commit passed after its first attempt failed); `null`
     /// while still red, or when not known.
     pub how: Option<StreakHow>,
+    /// Red at its newest result, and that red is current.
     pub still_red: bool,
+    /// Open, and stale (#907): an Actions workflow whose newest result is
+    /// red, whose newest run landed more than 7 days ago, while a newer
+    /// landing that both runs lists cover has no run of it. It stopped running on push:
+    /// where it stands now is not known, never green.
+    pub stale: bool,
+    /// Open, and a newer rollup that ngt read does not name the check
+    /// (#905): it passed there or did not run. Where it stands now is not
+    /// known, never green.
+    pub not_named: bool,
     /// It was red at the window's start.
     pub before_window: bool,
     /// How long it was red inside the window; `null` when not known.
@@ -1112,8 +1134,19 @@ pub struct Standing {
     pub old_ms: Option<i64>,
     /// How CI on its commit on the default branch ended: `passed`,
     /// `failed`, `no_checks` (GitHub's rollup has none) or `not_known`.
-    /// From `unreleased` on; before, `not_known`.
+    /// From `unreleased` on; before, `not_known`. Its own commit's
+    /// result: `failed` stays when a newer landing makes main's state not
+    /// known (#905, #907).
     pub ci: &'static str,
+    /// Why `ci` is `not_known` (#900, #907): `cancelled` (only cancelled
+    /// runs or checks, which is no failure), `not_settled` (it runs or
+    /// waits), `expired` (no run, on a commit older than the repo keeps
+    /// CI history) or `not_read` (ngt has not read all of its landing,
+    /// runs, rollup or failed checks). `null` when `ci` is known. Left out
+    /// before the change merged into the default branch, and with
+    /// `merged_elsewhere`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ci_unknown: Option<Option<&'static str>>,
     /// The first release that holds it, with `released`; else `null`.
     pub release: Option<String>,
     /// At `main_ci` (#669): how long the first attempt of CI on the default

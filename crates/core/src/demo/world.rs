@@ -1909,6 +1909,9 @@ fn red_tests(now: Time, number: u64) -> Vec<RedWorkflow> {
         green_on_retry: None,
         still_red: true,
         first_red_at_ms: Some(now - find(first).upd),
+        last_run_ms: None,
+        no_run_after: None,
+        not_named_after: None,
     }]
 }
 

@@ -142,6 +142,7 @@ fn standing(stage: Stage, track: Track) -> Standing {
         stage,
         track,
         ci: MainCi::NotKnown,
+        ci_unknown: None,
         since_ms: None,
         as_of_ms: None,
         old_ms: None,

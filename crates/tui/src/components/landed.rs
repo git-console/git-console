@@ -1949,7 +1949,7 @@ impl LandedView {
                 if i == 0 { "Red" } else { "" },
                 vec![
                     Span::styled(clean(&w.name), t.alert),
-                    Span::raw(self.red_words(w)),
+                    Span::raw(self.red_words(w, ctx.now_ms)),
                 ],
                 cols,
                 t,
@@ -2031,7 +2031,7 @@ impl LandedView {
 
     /// Where a red workflow turned red and what changed since it was
     /// green (NEX-68), after its name.
-    fn red_words(&self, w: &ngt_core::landed::RedWorkflow) -> String {
+    fn red_words(&self, w: &ngt_core::landed::RedWorkflow, now_ms: i64) -> String {
         let short = |s: &str| s.chars().take(7).collect::<String>();
         let mut text = match (&w.last_green, &w.red_since) {
             (None, _) => match w.runs_from_ms.and_then(|ms| local(ms, &self.tz)) {
@@ -2070,10 +2070,23 @@ impl LandedView {
         if let Some(g) = &w.green_on_retry {
             text.push_str(&format!(" · passed on retry at {}", short(g)));
         }
-        match (&w.green_again, w.still_red) {
+        match (&w.green_again, w.red_now(now_ms)) {
             (Some(g), _) => text.push_str(&format!(" · green again at {}", short(g))),
             (None, true) => text.push_str(" · still red at the newest run"),
             (None, false) => {}
+        }
+        // #905, #907: a red that is no longer current; never green.
+        if let Some(at) = &w.not_named_after {
+            text.push_str(&format!(
+                " · not named by the rollup at {}: not known now",
+                short(at)
+            ));
+        } else if w.stale(now_ms) {
+            let since = (w.last_run_ms.and_then(|ms| local(ms, &self.tz)))
+                .map_or(String::new(), |z| {
+                    format!(" after {}", z.strftime("%-d %b"))
+                });
+            text.push_str(&format!(" · stopped running on push{since}: not known now"));
         }
         text
     }
@@ -2227,7 +2240,7 @@ impl LandedView {
             .map(|w| {
                 Line::from(vec![
                     Span::styled(format!(" {}", clean(&w.name)), t.alert),
-                    Span::raw(self.red_words(w)),
+                    Span::raw(self.red_words(w, ctx.now_ms)),
                 ])
             })
             .collect();

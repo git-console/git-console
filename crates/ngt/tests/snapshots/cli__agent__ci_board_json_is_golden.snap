@@ -131,9 +131,11 @@ expression: v
           "green_again": null,
           "green_on_retry": null,
           "last_green": null,
+          "not_named_after": null,
           "red_since": null,
           "red_since_ms": null,
           "runs_from_ms": null,
+          "stale": false,
           "still_red": false,
           "workflow": "CI"
         }

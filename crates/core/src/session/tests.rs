@@ -18546,6 +18546,14 @@ mod landed {
                 still_red: false,
                 // NEX-162: it turned red here, so it is red since d landed.
                 first_red_at_ms: Some(d.landed_at_ms),
+                // #907: its newest result is e's green run.
+                last_run_ms: f
+                    .rows
+                    .iter()
+                    .find(|r| r.oid == o('e'))
+                    .map(|r| r.landed_at_ms),
+                no_run_after: None,
+                not_named_after: None,
             }]
         );
         assert!(d.red[0].runs_from_ms.is_some());

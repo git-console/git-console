@@ -7,6 +7,12 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `pr status`'s `standing.ci_unknown` says why `standing.ci` is
+  `not_known` (#900, #907): `cancelled`, `not_settled`, `expired` or
+  `not_read`; `null` when known; left out before the merge. Red
+  streaks in `ngt landed` say `stale` (#907: the workflow stopped
+  running on push) and `not_named` (#905: a newer rollup does not name
+  the check); a row's `red` entries say `stale` and `not_named_after`.
 - The PR view says how long the repo's merged PRs usually waited for a
   first review (#891 item 5), on a muted row under the Path while the
   PR waits for review: `merged PRs here: half within 6h, 1 in 4 over
@@ -1723,6 +1729,28 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- A red on the default branch counts only while it is current (#905,
+  #907; review of the #905/#907 plan). A commit's own failure stays a
+  fact: its `ci` stays `fail` (`standing.ci: failed`). These values
+  change:
+  - A workflow is stale when its newest result on main is red, its
+    newest run (of any end) landed more than 7 days ago, and a newer
+    landing that both runs lists cover has no run of it: it stopped
+    running on push. ngt's own `CI`
+    and `Audit` moved to a daily schedule on 11 Nov and read "still
+    red" since. A stale red is no longer `still_red` (red streaks in
+    `ngt landed`'s `meta` and the `red` entries of rows and `branch`
+    records); Health says "not known" for it, not "red".
+  - A rollup that passed no longer passes a check outside the push runs
+    after it failed: the check passed there or did not run. Its red
+    ends as not known, never green: `green_again` stays `null` where it
+    named that landing, and `still_red` is false.
+  - A merged PR whose commit failed only by such a red is not off track
+    for good (`main_failing`, `main_red_since`) and not `on` either: its
+    track is `unknown`, `ci_not_known`.
+  - A default branch whose newest settled landing is red only by such
+    reds is not known: no main red badge, no `:ci` red branch, no
+    alert, and not green.
 - The Following read is faster on a cache with many merged PRs (#897):
   each merged PR's landing read every revert of the cache, and its
   repo's releases and runs, again. On a real cache of 500 followed it
@@ -2739,6 +2767,11 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- "Main red since 11 Nov" no longer stays for good when a red workflow
+  stops running on push (#907), and a failure of a check outside the
+  push runs no longer keeps a merged PR off track for good (#905). See
+  `### Changed`. In Health, a check that a newer rollup names only as
+  cancelled says "cancelled", not "not named" (#900).
 - An old landing whose revert link was never read no longer makes every
   change of its repo "revert not known" (#898). A revert lands after the
   change it reverts, so such a landing now leaves the changes that landed

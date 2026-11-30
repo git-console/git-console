@@ -22475,8 +22475,10 @@ mod flow_rows {
             [
                 ("org/repo1", "CI", Now::Green, 2),
                 ("org/repo1", "Lint", Now::Green, 1),
-                ("org/repo2", "buildkite/app", Now::Green, 1),
                 ("org/repo2", "CI", Now::Green, 1),
+                // #905: r's rollup passed, which does not say that the
+                // Buildkite check ran there: not known, never green.
+                ("org/repo2", "buildkite/app", Now::NotKnown, 1),
             ]
         );
         let ci = &health.checks[0];
@@ -22518,17 +22520,21 @@ mod flow_rows {
             [(oid('d'), Skip::NoRun), (oid('e'), Skip::NoRun)]
         );
         assert_eq!(s.to.as_ref().map(|(p, _)| p.oid.clone()), Some(oid('f')));
-        let cut = &health.checks[3].streaks[0];
+        let cut = &health.checks[2].streaks[0];
         assert!(
             !cut.start_known,
             "o passed, but p is older than the runs list: it may have failed there"
         );
         assert_eq!(cut.red_ms(since, T), None);
-        assert_eq!(health.checks[3].retries, Some(0));
-        let kite = &health.checks[2];
+        assert_eq!(health.checks[2].retries, Some(0));
+        let kite = &health.checks[3];
         assert_eq!(kite.retries, None, "re-runs outside Actions are not read");
-        assert!(kite.streaks[0].start_known);
-        assert_eq!(kite.streaks[0].red_ms(since, T), Some(15 * 60_000));
+        assert!(kite.streaks[0].start_known, "p's pass comes before it");
+        assert_eq!(
+            kite.streaks[0].not_current,
+            Some(crate::landed::health::NotCurrent::NotNamed)
+        );
+        assert_eq!(kite.streaks[0].red_ms(since, T), None);
         assert_eq!(
             health.red_ms(since, T),
             None,
@@ -23858,6 +23864,407 @@ mod flow_rows {
                 standing("off", "failed", Some("main_failing"))
             )
         );
+    }
+
+    const DAY: i64 = 86_400_000;
+
+    /// What each reader says of PR #7's landing `b` and its red check
+    /// `name` (#905, #907): the row's own CI; its red streak, as the
+    /// row's JSON gives it (`still_red`, `stale`, `not_named_after`);
+    /// the same check in Health, its state now and its newest streak's
+    /// JSON (`still_red`, `stale`, `not_named`); whether main is red,
+    /// green or not known (the badge's `ci::branches`); and the PR's
+    /// standing, as of `T`.
+    #[derive(Debug, PartialEq)]
+    struct SaidRed {
+        ci: crate::landed::Ci,
+        row: (bool, bool, Option<String>),
+        health_now: crate::landed::health::Now,
+        health: (bool, bool, bool),
+        main: (usize, u64, u64),
+        standing: (String, String, Option<String>, serde_json::Value),
+    }
+
+    async fn said_red(cache: &Cache, name: &str) -> SaidRed {
+        let feed = cache
+            .landed_feed(
+                crate::landed::Filter::default(),
+                T - 30 * DAY,
+                T,
+                vec![1],
+                true,
+            )
+            .await
+            .unwrap();
+        let row = feed.rows.iter().find(|r| r.oid == oid('b')).unwrap();
+        let json = crate::agent::landed(row, T, &Default::default());
+        let red = (json["red"].as_array().unwrap().iter())
+            .find(|w| w["workflow"] == name)
+            .unwrap_or_else(|| panic!("no red {name}: {json}"));
+        let facts = feed.facts.as_ref().unwrap();
+        let check = (facts.health.checks.iter())
+            .find(|c| c.name == name)
+            .unwrap();
+        let streak = serde_json::to_value(crate::agent::red_streak(
+            check,
+            &check.streaks[0],
+            T - 30 * DAY,
+            T,
+        ))
+        .unwrap();
+        let mut view = cache.get_pr(id(1, 7)).await.unwrap().unwrap();
+        // As of `T`: the read's own standing is as of the clock.
+        view.standing = None;
+        let status = crate::agent::pr_status(&view, T, &Default::default());
+        let word = |k: &str| status["standing"][k].as_str().map(str::to_owned);
+        SaidRed {
+            ci: row.ci,
+            row: (
+                red["still_red"].as_bool().unwrap(),
+                red["stale"].as_bool().unwrap(),
+                red["not_named_after"].as_str().map(str::to_owned),
+            ),
+            health_now: check.now,
+            health: (
+                streak["still_red"].as_bool().unwrap(),
+                streak["stale"].as_bool().unwrap(),
+                streak["not_named"].as_bool().unwrap(),
+            ),
+            main: (facts.main.red.len(), facts.main.green(), facts.main.unknown),
+            standing: (
+                word("track").unwrap(),
+                word("ci").unwrap(),
+                word("why"),
+                status["standing"]["ci_unknown"].clone(),
+            ),
+        }
+    }
+
+    /// A landing of event `id` at `at_ms`.
+    fn ev_at(id: u64, c: char, at_ms: i64) -> EventRecord {
+        EventRecord {
+            occurred_at_ms: at_ms,
+            ..ev(id, "pr_merge", "refs/heads/main", c)
+        }
+    }
+
+    /// A push run created a minute after its commit landed at `at_ms`.
+    fn run_at(
+        id: u64,
+        workflow: u64,
+        name: &str,
+        c: char,
+        conclusion: &str,
+        at_ms: i64,
+    ) -> WorkflowRun {
+        WorkflowRun {
+            created_at_ms: at_ms + 60_000,
+            started_at_ms: Some(at_ms + 2 * 60_000),
+            updated_at_ms: Some(at_ms + 10 * 60_000),
+            ..run(id, workflow, name, c, conclusion, 1)
+        }
+    }
+
+    /// #907, ngt's own repo since NEX-357 (2026-11-11): `CI` ran on push,
+    /// passed on `a` and failed on `b` (PR #7), then moved to a daily
+    /// schedule. The later landings `c` and `d` run only `Security`
+    /// (skipped), and their rollups pass: GitHub's rollup leaves out the
+    /// scheduled runs. `later_runs` false: they have no run and no check.
+    /// `b` landed `b_ago` before `T`. Both runs lists are read from 30
+    /// days back.
+    async fn landed_907(name: &str, b_ago: i64, later_runs: bool) -> (Dir, Cache) {
+        use crate::landed::{ReleasesRead, TagSource};
+        let at = |ago: i64| T - ago;
+        let (a, b, c, d) = (
+            at(b_ago + DAY),
+            at(b_ago),
+            at(b_ago - 2 * 3_600_000),
+            at(3_600_000),
+        );
+        let (dir, cache) = setup(
+            name,
+            vec![
+                ev_at(4, 'a', a),
+                ev_at(3, 'b', b),
+                ev_at(2, 'c', c),
+                ev_at(1, 'd', d),
+            ],
+        )
+        .await;
+        let mut runs = vec![
+            run_at(10, 1, "CI", 'a', "success", a),
+            run_at(11, 1, "CI", 'b', "failure", b),
+        ];
+        if later_runs {
+            runs.push(run_at(12, 2, "Security", 'c', "skipped", c));
+            runs.push(run_at(13, 2, "Security", 'd', "skipped", d));
+        }
+        let mut l = listed(
+            landed(
+                vec![
+                    commit(4, 'a', 0, PrLink::Pr(6), None),
+                    commit(3, 'b', 0, PrLink::Pr(7), Some("Land")),
+                    commit(2, 'c', 0, PrLink::Pr(8), None),
+                    commit(1, 'd', 0, PrLink::Pr(9), None),
+                ],
+                &[1, 2, 3, 4],
+                runs,
+            ),
+            T - 30 * DAY,
+        );
+        l.chain = Some(crate::landed::ChainUpdate {
+            reset: false,
+            cut_above: None,
+            rows: vec![(oid('a'), 1), (oid('b'), 2), (oid('c'), 3), (oid('d'), 4)],
+        });
+        l.reverts.read = ['a', 'b', 'c', 'd']
+            .map(|c| (oid(c), crate::landed::RevertRead::None))
+            .into();
+        l.releases = Some(ReleasesRead::Read {
+            source: TagSource::Releases,
+            tags: vec![],
+            complete_from_ms: 0,
+        });
+        cache.record_landed(l, T, T).await.unwrap();
+        merged_prs(&cache, &[(7, 'b'), (8, 'c')]).await;
+        (dir, cache)
+    }
+
+    /// #907 (review of the #905/#907 plan): a workflow whose last push
+    /// run on main is red and 10 days old, while newer landings were read
+    /// with no run of it, is stale. Its own commit keeps `ci: failed`;
+    /// its red is no longer current: not still red, not green, and the PR
+    /// is not off track but not known (`ci_not_known`). Health says the
+    /// same, and main is green by its newest landing.
+    #[tokio::test]
+    async fn a_workflow_that_stopped_running_on_push_is_stale_not_red() {
+        use crate::landed::{Ci, health::Now};
+        let (_dir, cache) = landed_907("stopped-on-push", 10 * DAY, true).await;
+        assert_eq!(
+            said_red(&cache, "CI").await,
+            SaidRed {
+                ci: Ci::Fail,
+                row: (false, true, None),
+                health_now: Now::NotKnown,
+                health: (false, true, false),
+                main: (0, 1, 0),
+                standing: (
+                    "unknown".into(),
+                    "failed".into(),
+                    Some("ci_not_known".into()),
+                    serde_json::Value::Null,
+                ),
+            }
+        );
+        // Q1 (b): PR #8 landed as `c`, after `b`, with no run of `CI`. It
+        // takes no red from the stale streak: its CI is its own result.
+        let mut view = cache.get_pr(id(1, 8)).await.unwrap().unwrap();
+        view.standing = None;
+        let status = crate::agent::pr_status(&view, T, &Default::default());
+        let s = &status["standing"];
+        assert_eq!(
+            (&s["track"], &s["ci"], &s["ci_unknown"]),
+            (
+                &serde_json::json!("on"),
+                &serde_json::json!("passed"),
+                &serde_json::Value::Null
+            ),
+            "{s}"
+        );
+    }
+
+    /// #907: a repo whose only workflow moved to a schedule. The newer
+    /// landings have no run and no check: `b` stays the newest settled
+    /// landing, so main read red for good. Stale, main is not known,
+    /// never green.
+    #[tokio::test]
+    async fn a_branch_red_only_by_a_stale_workflow_is_not_known() {
+        use crate::landed::{Ci, health::Now};
+        let (_dir, cache) = landed_907("stale-branch", 10 * DAY, false).await;
+        let said = said_red(&cache, "CI").await;
+        assert_eq!(
+            (said.ci, said.row, said.health_now, said.main),
+            (Ci::Fail, (false, true, None), Now::NotKnown, (0, 0, 1))
+        );
+    }
+
+    /// #905: PR #7 lands as `b`; its push run passed and CodSpeed failed
+    /// GitHub's rollup. `c` lands after it with its push run passed and
+    /// the rollup `c_state`, with `c_checks` read for a failure.
+    async fn landed_905(
+        name: &str,
+        c_state: Option<&str>,
+        c_checks: Vec<crate::landed::RollupContext>,
+    ) -> (Dir, Cache) {
+        use crate::landed::{ReleasesRead, RollupChecks, RollupsRead, TagSource};
+        let main = "refs/heads/main";
+        let (dir, cache) = setup(
+            name,
+            vec![
+                ev(3, "pr_merge", main, 'a'),
+                ev(2, "pr_merge", main, 'b'),
+                ev(1, "pr_merge", main, 'c'),
+            ],
+        )
+        .await;
+        let mut l = listed(
+            landed(
+                vec![
+                    commit(3, 'a', 0, PrLink::Pr(6), None),
+                    commit(2, 'b', 0, PrLink::Pr(7), Some("Land")),
+                    commit(1, 'c', 0, PrLink::Pr(8), None),
+                ],
+                &[1, 2, 3],
+                vec![
+                    run(10, 1, "CI", 'a', "success", 1),
+                    run(11, 1, "CI", 'b', "success", 1),
+                    run(12, 1, "CI", 'c', "success", 1),
+                ],
+            ),
+            T - DAY,
+        );
+        let mut checks = vec![RollupChecks::of(
+            oid('b'),
+            &[app_check(20, "bench", "FAILURE", "CodSpeed")],
+        )];
+        if c_state == Some("FAILURE") {
+            checks.push(RollupChecks::of(oid('c'), &c_checks));
+        }
+        l.rollups = RollupsRead {
+            states: vec![
+                rollup('a', Some("SUCCESS")),
+                rollup('b', Some("FAILURE")),
+                match c_state {
+                    Some(s) => rollup('c', Some(s)),
+                    None => RollupRead::missing(oid('c')),
+                },
+            ],
+            checks,
+        };
+        l.chain = Some(crate::landed::ChainUpdate {
+            reset: false,
+            cut_above: None,
+            rows: vec![(oid('a'), 1), (oid('b'), 2), (oid('c'), 3)],
+        });
+        l.reverts.read = ['a', 'b', 'c']
+            .map(|c| (oid(c), crate::landed::RevertRead::None))
+            .into();
+        l.releases = Some(ReleasesRead::Read {
+            source: TagSource::Releases,
+            tags: vec![],
+            complete_from_ms: 0,
+        });
+        cache.record_landed(l, T, T).await.unwrap();
+        merged_prs(&cache, &[(7, 'b')]).await;
+        (dir, cache)
+    }
+
+    /// #905, the audit's case (review of the #905/#907 plan): a check of
+    /// another app fails `b`; the next landing's rollup passes. That does
+    /// not say CodSpeed ran there: it passed or did not run. The red is
+    /// no longer current and not green: `b` keeps `ci: failed`, the PR is
+    /// not known (`ci_not_known`), never on track by default.
+    #[tokio::test]
+    async fn a_later_green_rollup_does_not_clear_a_check_it_may_not_hold() {
+        use crate::landed::{Ci, health::Now};
+        let (_dir, cache) = landed_905("905-green-later", Some("SUCCESS"), vec![]).await;
+        assert_eq!(
+            said_red(&cache, "CodSpeed").await,
+            SaidRed {
+                ci: Ci::Fail,
+                row: (false, false, Some(oid('c'))),
+                health_now: Now::NotKnown,
+                health: (false, false, true),
+                main: (0, 1, 0),
+                standing: (
+                    "unknown".into(),
+                    "failed".into(),
+                    Some("ci_not_known".into()),
+                    serde_json::Value::Null,
+                ),
+            }
+        );
+    }
+
+    /// #905: another check fails `c` and CodSpeed has no later result: the
+    /// read rollup of `c` does not name it. Not known, not off for good.
+    #[tokio::test]
+    async fn a_check_with_no_later_result_is_not_known_not_off() {
+        use crate::landed::health::Now;
+        let (_dir, cache) = landed_905(
+            "905-other-fails",
+            Some("FAILURE"),
+            vec![app_check(30, "build", "FAILURE", "Buildkite")],
+        )
+        .await;
+        let said = said_red(&cache, "CodSpeed").await;
+        assert_eq!(
+            (
+                said.row,
+                said.health_now,
+                said.health,
+                said.standing.0,
+                said.standing.2
+            ),
+            (
+                (false, false, Some(oid('c'))),
+                Now::NotKnown,
+                (false, false, true),
+                "unknown".into(),
+                Some("ci_not_known".into())
+            )
+        );
+    }
+
+    /// #905, #907: the row's red streaks come from SQL reads of the
+    /// stored runs and rollups (`red_workflow`, `RollupResults`); Health
+    /// walks the window's one read in Rust (`window_health`). Both say
+    /// the same of a red that is no longer current, in every case above.
+    #[tokio::test]
+    async fn the_rows_and_health_agree_on_a_red_no_longer_current() {
+        let cases = [
+            (landed_907("agree-stale", 10 * DAY, true).await, "CI"),
+            (landed_907("agree-branch", 10 * DAY, false).await, "CI"),
+            (
+                landed_905("agree-green", Some("SUCCESS"), vec![]).await,
+                "CodSpeed",
+            ),
+            (
+                landed_905(
+                    "agree-other",
+                    Some("FAILURE"),
+                    vec![app_check(30, "build", "FAILURE", "Buildkite")],
+                )
+                .await,
+                "CodSpeed",
+            ),
+            (
+                landed_905(
+                    "agree-again",
+                    Some("FAILURE"),
+                    vec![app_check(30, "bench", "FAILURE", "CodSpeed")],
+                )
+                .await,
+                "CodSpeed",
+            ),
+            (landed_905("agree-not-read", None, vec![]).await, "CodSpeed"),
+        ];
+        for ((_dir, cache), name) in cases {
+            let said = said_red(&cache, name).await;
+            let (_, stale, ref not_named) = said.row;
+            assert_eq!(
+                (stale, not_named.is_some()),
+                (said.health.1, said.health.2),
+                "{said:?}"
+            );
+            // Not current in one is "not known" in both.
+            let lapsed = stale || not_named.is_some();
+            assert_eq!(
+                lapsed,
+                said.health_now == crate::landed::health::Now::NotKnown,
+                "{said:?}"
+            );
+        }
     }
 
     /// NEX-333 (oven-sh/bun 750f232af, astral-sh/ruff b9959a1): the runs
@@ -33781,6 +34188,7 @@ fn following_holds_out_the_oldest_ended_first() {
             stage,
             track: Track::On,
             ci: MainCi::NotKnown,
+            ci_unknown: None,
             since_ms: Some(since),
             as_of_ms: None,
             old_ms: None,

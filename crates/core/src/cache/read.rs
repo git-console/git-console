@@ -8538,6 +8538,7 @@ fn red_streaks(
             runs,
             ask.at_seq,
             ask.complete_ms,
+            After::Runs(*workflow),
         )?);
     }
     // NEX-356: a check the runs do not name (Buildkite, CodSpeed) is red
@@ -8547,8 +8548,16 @@ fn red_streaks(
         if red.iter().any(|w| w.name == *check) {
             continue;
         }
-        let (runs, from_ms) = rollups.of(check);
-        red.push(red_workflow(conn, repo, check, &runs, ask.at_seq, from_ms)?);
+        let r = rollups.of(check, ask.at_seq);
+        red.push(red_workflow(
+            conn,
+            repo,
+            check,
+            &r.results,
+            ask.at_seq,
+            r.from_ms,
+            After::Rollups(&r.not_named),
+        )?);
     }
     facts.red.insert(ask.key, red.clone());
     Ok(red)
@@ -9492,6 +9501,24 @@ fn stored_list(json: Option<&str>) -> Result<Option<Vec<crate::landed::RollupChe
         .transpose()
 }
 
+/// The names of a failing rollup's checks that were only cancelled
+/// (#900), from its stored lists. `None` when a list is stored before
+/// #900.
+fn cancelled_names(others: Option<&str>, push: Option<&str>) -> Result<Option<Vec<String>>> {
+    let all: Vec<crate::landed::RollupCheck> = (stored_list(others)?.into_iter().flatten())
+        .chain(stored_list(push)?.into_iter().flatten())
+        .collect();
+    if all.iter().any(|c| !c.known()) {
+        return Ok(None);
+    }
+    Ok(Some(
+        all.into_iter()
+            .filter(|c| c.failed == 0 && c.cancelled.is_some_and(|n| n > 0))
+            .map(|c| c.name)
+            .collect(),
+    ))
+}
+
 /// The names of a failing rollup's checks known to have failed (#900),
 /// from its stored lists. `None` when a list is stored before #900: a
 /// name in it may only have been cancelled, which is no failure
@@ -9512,16 +9539,37 @@ fn failed_names(others: Option<&str>, push: Option<&str>) -> Result<Option<Vec<S
 }
 
 /// One repo's settled rollups on its chain (NEX-356), by chain number:
-/// when the commit landed and, for a failure, the checks that failed
-/// (`None`: a pass).
+/// when the commit landed, and for a failure the checks that failed
+/// and those only cancelled (`None`: a pass).
 struct RollupResults {
-    on_chain: std::collections::BTreeMap<i64, (i64, Option<Vec<String>>)>,
+    on_chain: std::collections::BTreeMap<i64, (i64, Option<FailedNames>)>,
+}
+
+/// A failed rollup's checks, as stored (#900): those that failed, and
+/// those only cancelled, which is no result.
+struct FailedNames {
+    failed: Vec<String>,
+    cancelled: Vec<String>,
+}
+
+/// What the stored rollups say of one check (NEX-356, #905).
+struct CheckResults {
+    /// Its results by chain number, as `workflow_results` gives a
+    /// workflow's.
+    results: std::collections::BTreeMap<i64, crate::landed::Finished>,
+    /// The landing of the oldest rollup read: from there on the stored
+    /// rollups are known.
+    from_ms: Option<i64>,
+    /// The landings whose read rollup does not name it, as failed or as
+    /// cancelled, after `at`: it passed there or did not run.
+    not_named: std::collections::BTreeSet<i64>,
 }
 
 impl RollupResults {
-    /// A rollup that passed passes every check; one that failed with its
-    /// checks read fails the named ones. Any other commit is no result
-    /// for a check: not read, running, no checks, or checks not read.
+    /// Each read rollup that passed, and each that failed with its checks
+    /// read (#900: in the format with `cancelled`). Any other commit is
+    /// no result for a check: not read, running, no checks, or checks not
+    /// read.
     fn read(conn: &Connection, repo: i64) -> Result<Self> {
         let mut stmt = conn
             .prepare_cached(
@@ -9555,44 +9603,53 @@ impl RollupResults {
                 None
             } else {
                 // #900: a list stored before #900 gives no result.
-                match failed_names(failed.as_deref(), push.as_deref())? {
-                    Some(names) => Some(names),
-                    None => continue,
-                }
+                let (Some(failed), Some(cancelled)) = (
+                    failed_names(failed.as_deref(), push.as_deref())?,
+                    cancelled_names(failed.as_deref(), push.as_deref())?,
+                ) else {
+                    continue;
+                };
+                Some(FailedNames { failed, cancelled })
             };
             on_chain.insert(seq, (at, names));
         }
         Ok(Self { on_chain })
     }
 
-    /// The results of the check `name`, as `workflow_results` gives a
-    /// workflow's, and the landing of the oldest rollup read: from there
-    /// on the stored rollups are known.
-    fn of(
-        &self,
-        name: &str,
-    ) -> (
-        std::collections::BTreeMap<i64, crate::landed::Finished>,
-        Option<i64>,
-    ) {
-        let mut out = std::collections::BTreeMap::new();
-        for (seq, (at, failed)) in &self.on_chain {
-            let green = match failed {
-                None => true,
-                Some(names) if names.iter().any(|n| n == name) => false,
-                Some(_) => continue,
+    /// The results of the check `name` around its red result at `at`.
+    /// A rollup that passed passes every check before `at`, as NEX-356
+    /// decided. After `at` it is no pass: the check passed or did not run
+    /// there, which is not known (#905, review of the #905/#907 plan).
+    /// A check named only as cancelled has no result there (#900).
+    fn of(&self, name: &str, at: i64) -> CheckResults {
+        let mut results = std::collections::BTreeMap::new();
+        let mut not_named = std::collections::BTreeSet::new();
+        for (seq, (landed_ms, names)) in &self.on_chain {
+            let green = match names {
+                None if *seq <= at => true,
+                Some(n) if n.failed.iter().any(|f| f == name) => false,
+                Some(n) if n.cancelled.iter().any(|c| c == name) => continue,
+                _ => {
+                    if *seq > at {
+                        not_named.insert(*seq);
+                    }
+                    continue;
+                }
             };
-            out.insert(
+            results.insert(
                 *seq,
                 crate::landed::Finished {
                     green,
                     retried: false,
-                    created_at_ms: *at,
+                    created_at_ms: *landed_ms,
                 },
             );
         }
-        let from_ms = self.on_chain.values().map(|(at, _)| *at).min();
-        (out, from_ms)
+        CheckResults {
+            results,
+            from_ms: self.on_chain.values().map(|(at, _)| *at).min(),
+            not_named,
+        }
     }
 }
 
@@ -9641,6 +9698,15 @@ fn workflow_results(conn: &Connection, repo: i64) -> Result<Results> {
     Ok(out)
 }
 
+/// Where a red result's newer landings come from (#905, #907).
+enum After<'a> {
+    /// An Actions workflow, by its ID: the runs lists.
+    Runs(u64),
+    /// Another check: the stored rollups, with the landings whose read
+    /// rollup does not name it (`CheckResults::not_named`).
+    Rollups(&'a std::collections::BTreeSet<i64>),
+}
+
 /// A red workflow at chain number `at`: its streak, and the commits
 /// between the last green run and the first red one (NEX-68).
 fn red_workflow(
@@ -9650,17 +9716,77 @@ fn red_workflow(
     runs: &std::collections::BTreeMap<i64, crate::landed::Finished>,
     at: i64,
     complete_ms: Option<i64>,
+    after: After<'_>,
 ) -> Result<crate::landed::RedWorkflow> {
     use crate::landed::{CHANGES_SHOWN, Change, PrLink, RedWorkflow, streak};
     // Without complete lists, nothing before this run is known.
     let s = streak(runs, at, complete_ms.unwrap_or(i64::MAX));
+    let red_at_newest = s.green_again.is_none() && s.green_on_retry.is_none();
+    // When a chain commit landed; `None`: its landing is not stored.
+    let landed_at = |seq: i64| -> Result<Option<i64>> {
+        conn.prepare_cached(
+            "SELECT e.occurred_at_ms FROM main_chain m
+             JOIN landed_commits c ON c.repo_db_id = m.repo_db_id AND c.oid = m.oid
+             JOIN events e ON e.event_key = c.event_key
+             WHERE m.repo_db_id = ?1 AND m.seq = ?2",
+        )
+        .and_then(|mut st| st.query_row(params![repo, seq], |r| r.get(0)).optional())
+        .map_err(|e| Error::cache("read chain landing", e))
+    };
+    // #905, #907 (review of the #905/#907 plan): what newer landings say
+    // after its newest result, when that is red.
+    let (last_run, no_run_after, not_named_after) = match after {
+        _ if !red_at_newest => (s.newest, None, None),
+        After::Runs(workflow) => {
+            // Its newest run on the chain of any end, also one that runs
+            // or was cancelled: it still runs on push. A run cancelled
+            // before any job is no run (NEX-335), as in Health.
+            let last_run: i64 = conn
+                .prepare_cached(
+                    "SELECT max(m.seq) FROM workflow_runs w
+                     JOIN main_chain m ON m.repo_db_id = w.repo_db_id AND m.oid = w.head_sha
+                     WHERE w.repo_db_id = ?1 AND w.workflow_id = ?2 AND m.seq >= ?3
+                       AND (w.conclusion IS NOT 'cancelled' OR w.jobs IS NOT 0)",
+                )
+                .and_then(|mut st| {
+                    st.query_row(params![repo, workflow as i64, s.newest], |r| {
+                        r.get::<_, Option<i64>>(0)
+                    })
+                })
+                .map_err(|e| Error::cache("read the newest run of a workflow", e))?
+                .unwrap_or(s.newest);
+            // A newer landing that both runs lists cover has no run of it.
+            let next: Option<String> = match complete_ms {
+                None => None,
+                Some(from) => conn
+                    .prepare_cached(
+                        "SELECT m.oid FROM main_chain m
+                         JOIN landed_commits c ON c.repo_db_id = m.repo_db_id AND c.oid = m.oid
+                         JOIN events e ON e.event_key = c.event_key
+                         WHERE m.repo_db_id = ?1 AND m.seq > ?2 AND e.occurred_at_ms >= ?3
+                         ORDER BY m.seq LIMIT 1",
+                    )
+                    .and_then(|mut st| {
+                        st.query_row(params![repo, last_run, from], |r| r.get(0))
+                            .optional()
+                    })
+                    .map_err(|e| Error::cache("read landing after a red run", e))?,
+            };
+            (last_run, next, None)
+        }
+        After::Rollups(not_named) => {
+            let next = not_named.range(s.newest + 1..).next().copied();
+            (
+                s.newest,
+                None,
+                next.map(oid_at_seq(conn, repo)).transpose()?,
+            )
+        }
+    };
+    let last_run_ms = landed_at(last_run)?;
     // Cached statements: a feed read takes the streaks of many rows
     // (NEX-378).
-    let oid_at = |seq: i64| -> Result<String> {
-        conn.prepare_cached("SELECT oid FROM main_chain WHERE repo_db_id = ?1 AND seq = ?2")
-            .and_then(|mut s| s.query_row(params![repo, seq], |r| r.get(0)))
-            .map_err(|e| Error::cache("read chain commit", e))
-    };
+    let oid_at = oid_at_seq(conn, repo);
     let (changes, changes_total) = match s.last_green {
         None => (Vec::new(), 0),
         Some(green) => {
@@ -9712,18 +9838,7 @@ fn red_workflow(
     // when a green run before it is stored.
     let first_red_at_ms = match s.last_green {
         None => None,
-        Some(_) => conn
-            .prepare_cached(
-                "SELECT e.occurred_at_ms FROM main_chain m
-                 JOIN landed_commits c ON c.repo_db_id = m.repo_db_id AND c.oid = m.oid
-                 JOIN events e ON e.event_key = c.event_key
-                 WHERE m.repo_db_id = ?1 AND m.seq = ?2",
-            )
-            .and_then(|mut st| {
-                st.query_row(params![repo, s.first_red], |r| r.get(0))
-                    .optional()
-            })
-            .map_err(|e| Error::cache("read first red landing", e))?,
+        Some(_) => landed_at(s.first_red)?,
     };
     Ok(RedWorkflow {
         first_red_at_ms,
@@ -9733,14 +9848,27 @@ fn red_workflow(
         } else {
             None
         },
-        last_green: s.last_green.map(oid_at).transpose()?,
+        last_green: s.last_green.map(&oid_at).transpose()?,
         runs_from_ms: complete_ms,
         changes,
         changes_total,
-        green_again: s.green_again.map(oid_at).transpose()?,
-        green_on_retry: s.green_on_retry.map(oid_at).transpose()?,
-        still_red: s.still_red,
+        green_again: s.green_again.map(&oid_at).transpose()?,
+        green_on_retry: s.green_on_retry.map(&oid_at).transpose()?,
+        // #905: a newer rollup that does not name it ends "still red".
+        still_red: s.still_red && not_named_after.is_none(),
+        last_run_ms,
+        no_run_after,
+        not_named_after,
     })
+}
+
+/// The commit at a chain number of one repo.
+fn oid_at_seq(conn: &Connection, repo: i64) -> impl Fn(i64) -> Result<String> + '_ {
+    move |seq| {
+        conn.prepare_cached("SELECT oid FROM main_chain WHERE repo_db_id = ?1 AND seq = ?2")
+            .and_then(|mut s| s.query_row(params![repo, seq], |r| r.get(0)))
+            .map_err(|e| Error::cache("read chain commit", e))
+    }
 }
 
 /// Where a repo's stored releases stand (NEX-65).
@@ -10777,6 +10905,8 @@ fn window_health(
         point: Point,
         rollup: Rollup,
         failed: Option<Vec<String>>,
+        /// The checks its failed rollup names only as cancelled (#900).
+        cancelled: Vec<String>,
         complete: bool,
         /// On the stored chain: else stored below it, not placed.
         reached: bool,
@@ -10796,11 +10926,12 @@ fn window_health(
             // push workflows (NEX-356).
             // #900: only checks known to have failed; a list stored
             // before #900 names none.
-            let failed = match (l.rollup_failed.as_deref(), rollup) {
-                (Some(f), Rollup::Failure) => {
-                    failed_names(Some(f), l.rollup_failed_push.as_deref())?
-                }
-                _ => None,
+            let (failed, cancelled) = match (l.rollup_failed.as_deref(), rollup) {
+                (Some(f), Rollup::Failure) => (
+                    failed_names(Some(f), l.rollup_failed_push.as_deref())?,
+                    cancelled_names(Some(f), l.rollup_failed_push.as_deref())?.unwrap_or_default(),
+                ),
+                _ => (None, Vec::new()),
             };
             chains
                 .entry(*repo)
@@ -10816,6 +10947,7 @@ fn window_health(
                         },
                         rollup,
                         failed,
+                        cancelled,
                         // Both runs lists reach back to it.
                         complete: landings.runs_from_ms.is_some_and(|from| l.at_ms >= from),
                         reached: true,
@@ -10864,6 +10996,7 @@ fn window_health(
                             point,
                             rollup: Rollup::NotRead,
                             failed: None,
+                            cancelled: Vec::new(),
                             complete: false,
                             reached: false,
                         },
@@ -10930,7 +11063,7 @@ fn window_health(
                         Some(run) => {
                             run_mark(&run.status, run.conclusion.as_deref(), run.failed_attempt)
                         }
-                        None => no_run_mark(l.complete, l.failed.as_deref(), wf_name),
+                        None => no_run_mark(l.complete, l.failed.as_deref(), &l.cancelled, wf_name),
                     };
                     (&l.point, mark)
                 })
@@ -10952,7 +11085,7 @@ fn window_health(
                 .iter()
                 .map(|(_, l)| {
                     let mark = if l.reached {
-                        rollup_mark(l.rollup, l.failed.as_deref(), other)
+                        rollup_mark(l.rollup, l.failed.as_deref(), &l.cancelled, other)
                     } else {
                         Mark::NotKnown
                     };

@@ -471,19 +471,27 @@ pub fn mine(
 /// first): its newest commit whose CI settled, as `:landed` and alerts
 /// read it (`LandedRow::ci_at`). `None`: no settled CI, so not known.
 /// Running, cancelled and "no runs" settle nothing: a commit without a
-/// run is not green.
+/// run is not green. A red tip whose every red is no longer current
+/// (`RedWorkflow::lapsed`: stale, #907, or not named by a newer rollup,
+/// #905) is not known either, never green (review of the #905/#907
+/// plan); a red that is no longer current never says since when.
 pub fn branch(rows: &[crate::landed::LandedRow], now_ms: i64) -> Option<BranchRow> {
     use crate::landed::Ci;
     let at = rows
         .iter()
         .position(|r| matches!(r.ci_at(now_ms), Ci::Pass | Ci::Fail))?;
     let tip = rows[at].clone();
-    let red_since = if tip.red.iter().any(|w| w.last_green.is_none()) {
-        RedSince::NoGreenSince(tip.red.iter().filter_map(|w| w.runs_from_ms).min())
+    let current: Vec<&crate::landed::RedWorkflow> =
+        tip.red.iter().filter(|w| !w.lapsed(now_ms)).collect();
+    if !tip.red.is_empty() && current.is_empty() {
+        return None;
+    }
+    let red_since = if current.iter().any(|w| w.last_green.is_none()) {
+        RedSince::NoGreenSince(current.iter().filter_map(|w| w.runs_from_ms).min())
     } else {
         // The workflow red the longest decides. One with no stored start
         // may be the oldest: then how long is not known (NEX-292).
-        tip.red
+        current
             .iter()
             .map(|w| {
                 (
@@ -905,6 +913,9 @@ mod board_tests {
             green_on_retry: None,
             still_red: false,
             first_red_at_ms: at,
+            last_run_ms: None,
+            no_run_after: None,
+            not_named_after: None,
         }
     }
 

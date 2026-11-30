@@ -13,6 +13,11 @@
 //! - A streak that crosses commits the stored runs do not reach is not
 //!   known: no time is shown for the part ngt cannot see.
 //! - A streak open at the window's start is "red before the window".
+//! - A red that is no longer current ends no streak, and is never green
+//!   (#905, #907, review of the #905/#907 plan): a newer rollup that does
+//!   not name the check (`NotCurrent::NotNamed`), or an Actions workflow
+//!   with no run for `STALE_AFTER_MS` while newer landings were read
+//!   (`NotCurrent::Stale`). Where it stands now is not known.
 //!
 //! Only stored data: `workflow_runs`, the stored rollups and the chain.
 //! No host read.
@@ -28,6 +33,11 @@ pub enum Mark {
         retry: bool,
     },
     Red,
+    /// A check outside Actions on a commit whose rollup passed (#905): it
+    /// passed there or did not run. Before a streak it is a pass, as
+    /// NEX-356 decided; inside one it ends nothing and makes the red not
+    /// current (`NotCurrent::NotNamed`).
+    RollupPass,
     /// No result: it settles nothing, never ends a streak and is never
     /// green.
     Skipped(Skip),
@@ -76,6 +86,18 @@ impl How {
     }
 }
 
+/// Why an open streak's red is no longer current (#905, #907).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotCurrent {
+    /// An Actions workflow whose newest result is red and landed more
+    /// than `STALE_AFTER_MS` ago, with a newer landing read: it stopped
+    /// running on push (#907).
+    Stale,
+    /// A check outside Actions that a newer read rollup does not name: it
+    /// passed there or did not run (#905).
+    NotNamed,
+}
+
 /// One red streak of one check.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Streak {
@@ -96,12 +118,15 @@ pub struct Streak {
     pub red: u32,
     /// Landings inside it that settled nothing, oldest first.
     pub skipped: Vec<(Point, Skip)>,
+    /// Open, and its red is no longer current: where it stands now is not
+    /// known (#905, #907).
+    pub not_current: Option<NotCurrent>,
 }
 
 impl Streak {
-    /// Red at the newest result: it did not end.
+    /// Red at the newest result, and that red is current: it did not end.
     pub fn still_red(&self) -> bool {
-        self.to.is_none() && !self.cut
+        self.to.is_none() && !self.cut && self.not_current.is_none()
     }
 
     /// When it turned red: `None` when not known.
@@ -123,7 +148,7 @@ impl Streak {
     /// The last time it is known to be red: its end, now while it is
     /// still red, or its newest red landing when its end is not known.
     fn end_ms(&self, now_ms: i64) -> i64 {
-        match (&self.to, self.cut) {
+        match (&self.to, self.cut || self.not_current.is_some()) {
             (Some((p, _)), _) => p.landed_at_ms,
             (None, false) => now_ms.max(self.last_red_ms),
             (None, true) => self.last_red_ms,
@@ -145,7 +170,7 @@ impl Streak {
     }
 
     fn red_span(&self, since_ms: i64, now_ms: i64) -> Option<(i64, i64)> {
-        if self.cut {
+        if self.cut || self.not_current.is_some() {
             return None;
         }
         let start = if self.before(since_ms) {
@@ -177,9 +202,17 @@ pub struct Walk {
 }
 
 /// The streaks of one check over its marks, oldest commit first.
-pub fn walk(marks: &[(&Point, Mark)]) -> Walk {
+/// `stale_before_ms`: an Actions workflow's red that landed before it is
+/// stale when a newer landing was read (#907); `None`: another check.
+pub fn walk(marks: &[(&Point, Mark)], stale_before_ms: Option<i64>) -> Walk {
     let mut streaks: Vec<Streak> = Vec::new();
     let mut open: Option<Streak> = None;
+    // Since the open streak's newest red: a newer read rollup did not
+    // name it (#905); since its newest run, a newer landing was read with
+    // no run of it (#907), and when that run landed.
+    let mut not_named = false;
+    let mut read_after = false;
+    let mut last_run_ms = i64::MIN;
     // The last result was a pass.
     let mut last_green = false;
     // A commit not reached since the last result: the next result cuts
@@ -194,6 +227,8 @@ pub fn walk(marks: &[(&Point, Mark)]) -> Walk {
                     s.cut = true;
                     streaks.push(s);
                 }
+                (not_named, read_after) = (false, false);
+                last_run_ms = point.landed_at_ms;
                 match &mut open {
                     Some(s) => {
                         s.red += 1;
@@ -209,6 +244,7 @@ pub fn walk(marks: &[(&Point, Mark)]) -> Walk {
                             last_red_ms: point.landed_at_ms,
                             red: 1,
                             skipped: Vec::new(),
+                            not_current: None,
                         });
                         since = start_known.then(|| Point::clone(point));
                     }
@@ -239,17 +275,50 @@ pub fn walk(marks: &[(&Point, Mark)]) -> Walk {
                 last_green = true;
                 now = Now::Green;
             }
+            // NEX-356: a pass before a streak; #905: inside one, the
+            // check passed or did not run.
+            Mark::RollupPass if open.is_none() => {
+                if gap {
+                    since = None;
+                }
+                gap = false;
+                last_green = true;
+                now = Now::Green;
+            }
             Mark::NotKnown => gap = true,
-            Mark::Skipped(why) => {
-                if let Some(s) = &mut open
-                    && !gap
-                {
-                    s.skipped.push((Point::clone(point), *why));
+            Mark::RollupPass | Mark::Skipped(_) => {
+                let why = match mark {
+                    Mark::Skipped(why) => *why,
+                    _ => Skip::NotNamed,
+                };
+                if let Some(s) = &mut open {
+                    if !gap {
+                        s.skipped.push((Point::clone(point), why));
+                    }
+                    match why {
+                        Skip::NotNamed => not_named = true,
+                        Skip::NoRun => read_after = true,
+                        // A run that runs or was cancelled: it still
+                        // runs on push.
+                        Skip::Cancelled | Skip::NotSettled => {
+                            (read_after, last_run_ms) = (false, point.landed_at_ms);
+                        }
+                    }
                 }
             }
         }
     }
-    if let Some(s) = open {
+    if let Some(mut s) = open {
+        let stale = stale_before_ms.is_some_and(|before| last_run_ms < before) && read_after;
+        s.not_current = match () {
+            _ if not_named => Some(NotCurrent::NotNamed),
+            _ if stale => Some(NotCurrent::Stale),
+            _ => None,
+        };
+        if s.not_current.is_some() {
+            now = Now::NotKnown;
+            since = None;
+        }
         streaks.push(s);
     }
     Walk {
@@ -374,10 +443,13 @@ impl Health {
                         Mark::Green { .. } | Mark::Skipped(Skip::Cancelled | Skip::NotSettled) => {
                             check.actions
                         }
-                        Mark::Skipped(Skip::NoRun | Skip::NotNamed) | Mark::NotKnown => false,
+                        Mark::RollupPass
+                        | Mark::Skipped(Skip::NoRun | Skip::NotNamed)
+                        | Mark::NotKnown => false,
                     }
             });
-            let w = walk(&marks);
+            let stale_before = check.actions.then_some(now_ms - super::STALE_AFTER_MS);
+            let w = walk(&marks, stale_before);
             let mut streaks: Vec<Streak> = w
                 .streaks
                 .into_iter()
@@ -397,7 +469,7 @@ impl Health {
             // the newest end it only waits, as a running one.
             let last = marks
                 .iter()
-                .rposition(|(_, m)| matches!(m, Mark::Red | Mark::Green { .. }));
+                .rposition(|(_, m)| matches!(m, Mark::Red | Mark::Green { .. } | Mark::RollupPass));
             check.complete = !marks.iter().enumerate().any(|(i, (p, m))| {
                 in_window(p) && *m == Mark::NotKnown && last.is_some_and(|l| i < l)
             });
@@ -441,14 +513,22 @@ pub fn run_mark(status: &str, conclusion: Option<&str>, failed_attempt: bool) ->
 }
 
 /// A check outside Actions on one commit, from its stored rollup
-/// (NEX-356): a pass passes every check; a failure fails the checks it
-/// names. `failed`: the names read, `None` when not read yet.
-pub fn rollup_mark(rollup: super::Rollup, failed: Option<&[String]>, name: &str) -> Mark {
+/// (NEX-356): a pass is `RollupPass` (#905: it passed or did not run); a
+/// failure fails the checks it names, and one it names only as cancelled
+/// is no result (#900). `failed`: the names read, `None` when not read
+/// yet; `cancelled`: the names only cancelled.
+pub fn rollup_mark(
+    rollup: super::Rollup,
+    failed: Option<&[String]>,
+    cancelled: &[String],
+    name: &str,
+) -> Mark {
     use super::Rollup;
     match rollup {
-        Rollup::Success => Mark::Green { retry: false },
+        Rollup::Success => Mark::RollupPass,
         Rollup::Failure => match failed {
             Some(names) if names.iter().any(|n| n == name) => Mark::Red,
+            Some(_) if cancelled.iter().any(|n| n == name) => Mark::Skipped(Skip::Cancelled),
             Some(_) => Mark::Skipped(Skip::NotNamed),
             None => Mark::NotKnown,
         },
@@ -460,12 +540,20 @@ pub fn rollup_mark(rollup: super::Rollup, failed: Option<&[String]>, name: &str)
 
 /// An Actions workflow on a commit with no stored run: skipped when the
 /// runs list reaches back to its landing (`complete`). Else not known,
-/// unless its stored rollup names the workflow as failed (NEX-356).
-pub fn no_run_mark(complete: bool, failed: Option<&[String]>, name: &str) -> Mark {
+/// unless its stored rollup names the workflow as failed (NEX-356), or
+/// only as cancelled (#900).
+pub fn no_run_mark(
+    complete: bool,
+    failed: Option<&[String]>,
+    cancelled: &[String],
+    name: &str,
+) -> Mark {
     if complete {
         Mark::Skipped(Skip::NoRun)
     } else if failed.is_some_and(|names| names.iter().any(|n| n == name)) {
         Mark::Red
+    } else if failed.is_some() && cancelled.iter().any(|n| n == name) {
+        Mark::Skipped(Skip::Cancelled)
     } else {
         Mark::NotKnown
     }
@@ -519,7 +607,10 @@ mod tests {
     #[test]
     fn a_workflow_filtered_by_path_skips_commits_without_a_run() {
         let no = Mark::Skipped(Skip::NoRun);
-        let w = walk(&marks(&[(1, G), (2, R), (3, no), (4, no), (5, R), (6, G)]));
+        let w = walk(
+            &marks(&[(1, G), (2, R), (3, no), (4, no), (5, R), (6, G)]),
+            None,
+        );
         assert_eq!(w.streaks.len(), 1);
         let s = &w.streaks[0];
         assert_eq!(s.from, p(2));
@@ -540,13 +631,16 @@ mod tests {
     /// on to the next pass.
     #[test]
     fn a_cancelled_run_inside_a_streak_ends_nothing() {
-        let w = walk(&marks(&[
-            (1, G),
-            (2, R),
-            (3, Mark::Skipped(Skip::Cancelled)),
-            (4, R),
-            (5, G),
-        ]));
+        let w = walk(
+            &marks(&[
+                (1, G),
+                (2, R),
+                (3, Mark::Skipped(Skip::Cancelled)),
+                (4, R),
+                (5, G),
+            ]),
+            None,
+        );
         assert_eq!(w.streaks.len(), 1);
         assert_eq!(w.streaks[0].to, Some((p(5), How::Commit)));
         assert_eq!(w.streaks[0].skipped, vec![(p(3), Skip::Cancelled)]);
@@ -557,13 +651,16 @@ mod tests {
     /// 2026-11-12): uv's CI is two streaks, not one.
     #[test]
     fn a_rerun_to_green_ends_the_streak() {
-        let w = walk(&marks(&[
-            (1, G),
-            (2, R),
-            (3, Mark::Green { retry: true }),
-            (4, R),
-            (5, G),
-        ]));
+        let w = walk(
+            &marks(&[
+                (1, G),
+                (2, R),
+                (3, Mark::Green { retry: true }),
+                (4, R),
+                (5, G),
+            ]),
+            None,
+        );
         assert_eq!(w.streaks.len(), 2, "{:?}", w.streaks);
         assert_eq!(w.streaks[0].to, Some((p(3), How::Retry)));
         assert_eq!(w.streaks[0].red_ms(0, 10 * H), Some(H));
@@ -580,18 +677,15 @@ mod tests {
     fn a_cut_runs_list_makes_the_streak_not_known() {
         // The oldest commits are not reached: where it turned red is not
         // known.
-        let w = walk(&marks(&[(1, Mark::NotKnown), (2, R), (3, G)]));
+        let w = walk(&marks(&[(1, Mark::NotKnown), (2, R), (3, G)]), None);
         assert!(!w.streaks[0].start_known);
         assert_eq!(w.streaks[0].red_since_ms(), None);
         assert_eq!(w.streaks[0].red_ms(0, 10 * H), None, "never a time");
         // Inside a streak: it may have passed there.
-        let w = walk(&marks(&[
-            (1, G),
-            (2, R),
-            (3, Mark::NotKnown),
-            (4, R),
-            (5, G),
-        ]));
+        let w = walk(
+            &marks(&[(1, G), (2, R), (3, Mark::NotKnown), (4, R), (5, G)]),
+            None,
+        );
         assert_eq!(w.streaks.len(), 2);
         assert!(w.streaks[0].cut);
         assert_eq!(w.streaks[0].red_ms(0, 10 * H), None);
@@ -601,7 +695,7 @@ mod tests {
         c.streaks = w.streaks.clone();
         assert_eq!(c.red_ms(0, 10 * H), (0, false));
         // At the newest end it only waits: still red at the newest result.
-        let w = walk(&marks(&[(1, G), (2, R), (3, Mark::NotKnown)]));
+        let w = walk(&marks(&[(1, G), (2, R), (3, Mark::NotKnown)]), None);
         assert!(w.streaks[0].still_red());
         assert_eq!(w.now, Now::Red);
     }
@@ -610,7 +704,7 @@ mod tests {
     /// its time in the window counts from the window's start.
     #[test]
     fn a_streak_across_the_windows_start_counts_from_it() {
-        let w = walk(&marks(&[(1, G), (2, R), (5, G), (7, R)]));
+        let w = walk(&marks(&[(1, G), (2, R), (5, G), (7, R)]), None);
         let since = 4 * H;
         let now = 9 * H;
         let first = &w.streaks[0];
@@ -622,10 +716,10 @@ mod tests {
         assert_eq!(open.red_ms(since, now), Some(2 * H));
         // A streak whose start is not known still has a time from the
         // window's start when it began before it.
-        let w = walk(&marks(&[(1, Mark::NotKnown), (2, R), (5, G)]));
+        let w = walk(&marks(&[(1, Mark::NotKnown), (2, R), (5, G)]), None);
         assert_eq!(w.streaks[0].red_ms(since, now), Some(H));
         // One that ended before the window is not in it.
-        let w = walk(&marks(&[(1, G), (2, R), (3, G), (6, R), (8, G)]));
+        let w = walk(&marks(&[(1, G), (2, R), (3, G), (6, R), (8, G)]), None);
         let in_window: Vec<_> = w
             .streaks
             .iter()
@@ -640,12 +734,12 @@ mod tests {
     #[test]
     fn red_time_unites_checks_per_repo_and_sums_repos() {
         let mut a = check("CI", true);
-        a.streaks = walk(&marks(&[(1, G), (2, R), (5, G)])).streaks;
+        a.streaks = walk(&marks(&[(1, G), (2, R), (5, G)]), None).streaks;
         let mut b = check("Lint", true);
-        b.streaks = walk(&marks(&[(1, G), (3, R), (6, G)])).streaks;
+        b.streaks = walk(&marks(&[(1, G), (3, R), (6, G)]), None).streaks;
         let mut c = check("CI", true);
         c.repo = "o/s".into();
-        c.streaks = walk(&marks(&[(1, G), (7, R), (9, G)])).streaks;
+        c.streaks = walk(&marks(&[(1, G), (7, R), (9, G)]), None).streaks;
         let h = Health {
             checks: vec![a, b, c],
         };
@@ -696,15 +790,31 @@ mod tests {
         use super::super::Rollup;
         let names = vec!["buildkite/bun".to_owned()];
         assert_eq!(
-            rollup_mark(Rollup::Failure, Some(&names), "buildkite/bun"),
+            rollup_mark(Rollup::Failure, Some(&names), &[], "buildkite/bun"),
             Mark::Red
         );
         assert_eq!(
-            rollup_mark(Rollup::Failure, Some(&names), "CodSpeed"),
+            rollup_mark(Rollup::Failure, Some(&names), &[], "CodSpeed"),
             Mark::Skipped(Skip::NotNamed)
         );
-        assert_eq!(rollup_mark(Rollup::Failure, None, "x"), Mark::NotKnown);
-        assert_eq!(rollup_mark(Rollup::NotRead, None, "x"), Mark::NotKnown);
+        assert_eq!(rollup_mark(Rollup::Failure, None, &[], "x"), Mark::NotKnown);
+        // #905: a pass does not say the check ran.
+        assert_eq!(
+            rollup_mark(Rollup::Success, None, &[], "x"),
+            Mark::RollupPass
+        );
+        // #900: named only as cancelled, it is no result: `cancelled`,
+        // never "not named".
+        let cancelled = vec!["CodSpeed".to_owned()];
+        assert_eq!(
+            rollup_mark(Rollup::Failure, Some(&names), &cancelled, "CodSpeed"),
+            Mark::Skipped(Skip::Cancelled)
+        );
+        assert_eq!(
+            no_run_mark(false, Some(&[]), &cancelled, "CodSpeed"),
+            Mark::Skipped(Skip::Cancelled)
+        );
+        assert_eq!(rollup_mark(Rollup::NotRead, None, &[], "x"), Mark::NotKnown);
         assert_eq!(
             run_mark("completed", Some("success"), true),
             Mark::Green { retry: true }
@@ -713,9 +823,12 @@ mod tests {
             run_mark("in_progress", None, false),
             Mark::Skipped(Skip::NotSettled)
         );
-        assert_eq!(no_run_mark(true, None, "CI"), Mark::Skipped(Skip::NoRun));
-        assert_eq!(no_run_mark(false, None, "CI"), Mark::NotKnown);
+        assert_eq!(
+            no_run_mark(true, None, &[], "CI"),
+            Mark::Skipped(Skip::NoRun)
+        );
+        assert_eq!(no_run_mark(false, None, &[], "CI"), Mark::NotKnown);
         let ci = vec!["CI".to_owned()];
-        assert_eq!(no_run_mark(false, Some(&ci), "CI"), Mark::Red);
+        assert_eq!(no_run_mark(false, Some(&ci), &[], "CI"), Mark::Red);
     }
 }

@@ -2065,6 +2065,9 @@ pub struct Streak {
     pub green_on_retry: Option<i64>,
     /// Newer finished runs exist, and all are red.
     pub still_red: bool,
+    /// The newest result at or after this commit: this commit, or the
+    /// newest of the runs after it.
+    pub newest: i64,
 }
 
 /// The streak around the red run at `at`. `runs`: one workflow's results
@@ -2090,7 +2093,9 @@ pub fn streak(
     let mut green_again = None;
     let mut green_on_retry = None;
     let mut red_after = false;
+    let mut newest = at;
     for (seq, r) in runs.range(at + 1..) {
+        newest = *seq;
         if r.green && !r.retried {
             green_again = Some(*seq);
             break;
@@ -2107,8 +2112,18 @@ pub fn streak(
         green_again,
         green_on_retry,
         still_red: green_again.is_none() && green_on_retry.is_none() && red_after,
+        newest,
     }
 }
+
+/// A red workflow with no run for this long is stale (#907, review of
+/// the #905/#907 plan): its red no longer counts. Measured 2026-11-30 on
+/// three repos: a workflow that runs on every push never went more than
+/// 0.9 days without a run while other workflows ran; path-filtered ones
+/// went 1 to 15 days; ngt's `CI` and `Audit`, moved to a schedule, 19
+/// days. A week is about 8 times the longest gap of a workflow that runs
+/// on every push.
+pub const STALE_AFTER_MS: i64 = 7 * 24 * HOUR_MS;
 
 /// One commit in a red range: its ID and its PR.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2143,6 +2158,46 @@ pub struct RedWorkflow {
     /// commit's landing when it turned red here. `None` when the stored
     /// runs reach no green one, or its landing is not stored.
     pub first_red_at_ms: Option<i64>,
+    /// When the commit of its newest run landed, at or after this commit
+    /// (#907): a run of any end, also one that runs or was cancelled
+    /// after a job started. For another check, its newest result. `None`:
+    /// its landing is not stored.
+    pub last_run_ms: Option<i64>,
+    /// An Actions workflow whose newest result is red: the first newer
+    /// landing than its newest run that both runs lists cover. It has no
+    /// run of the workflow (#907). `None`: none, or another check.
+    pub no_run_after: Option<String>,
+    /// Another check (NEX-356): the first newer landing, after its newest
+    /// red result, whose rollup was read and does not name it (#905): it
+    /// passed there or did not run, which is not known. `None`: none, or
+    /// a newer result names it.
+    pub not_named_after: Option<String>,
+}
+
+impl RedWorkflow {
+    /// Its red is stale (#907, review of the #905/#907 plan): its newest
+    /// result is red, its newest run landed more than `STALE_AFTER_MS`
+    /// ago, and a newer landing has no run of it. It stopped running on push: it is not
+    /// known now, never green.
+    pub fn stale(&self, now_ms: i64) -> bool {
+        self.green_again.is_none()
+            && self.green_on_retry.is_none()
+            && self.no_run_after.is_some()
+            && self
+                .last_run_ms
+                .is_some_and(|at| now_ms - at > STALE_AFTER_MS)
+    }
+
+    /// Its red is no longer current: stale (#907), or a newer rollup does
+    /// not name it (#905). Where it stands now is not known.
+    pub fn lapsed(&self, now_ms: i64) -> bool {
+        self.not_named_after.is_some() || self.stale(now_ms)
+    }
+
+    /// Red at its newest result, and that red is current.
+    pub fn red_now(&self, now_ms: i64) -> bool {
+        self.still_red && !self.lapsed(now_ms)
+    }
 }
 
 /// Where a merged PR went on its repo's default branch (NEX-51).
@@ -5752,6 +5807,7 @@ mod tests {
                 green_again: Some(8),
                 green_on_retry: None,
                 still_red: false,
+                newest: 8,
             },
             "first failure at 4, the commit without a run joins the range"
         );
@@ -5763,6 +5819,7 @@ mod tests {
                 green_again: Some(8),
                 green_on_retry: None,
                 still_red: false,
+                newest: 8,
             },
             "red since 4"
         );
@@ -5774,6 +5831,7 @@ mod tests {
                 green_again: None,
                 green_on_retry: None,
                 still_red: false,
+                newest: 9,
             },
             "no newer run: neither green again nor still red"
         );
@@ -5787,6 +5845,7 @@ mod tests {
                 green_again: Some(8),
                 green_on_retry: None,
                 still_red: false,
+                newest: 8,
             }
         );
         let r = results("+xxx");

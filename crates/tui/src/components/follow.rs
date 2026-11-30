@@ -434,6 +434,7 @@ mod tests {
             stage,
             track,
             ci: MainCi::Passed,
+            ci_unknown: None,
             since_ms: None,
             as_of_ms: Some(NOW - 2 * 3_600_000),
             old_ms: None,
@@ -522,6 +523,7 @@ mod tests {
         }
         all.push(Standing {
             ci: MainCi::NotKnown,
+            ci_unknown: None,
             ..off(Stage::Unreleased, Off::Reverted(Some(4830)))
         });
         all
@@ -874,6 +876,7 @@ mod follows_tests {
             stage: Stage::Queue,
             track: Track::On,
             ci: MainCi::Passed,
+            ci_unknown: None,
             since_ms: None,
             as_of_ms: Some(1_800_000_000_000),
             old_ms: None,

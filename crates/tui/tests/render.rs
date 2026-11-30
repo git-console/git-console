@@ -2693,6 +2693,7 @@ mod journey_line {
                 Stage::Released => MainCi::Passed,
                 _ => MainCi::NotKnown,
             },
+            ci_unknown: None,
             since_ms: Some(NOW - 14 * MIN),
             as_of_ms: Some(NOW),
             old_ms: None,
@@ -18222,6 +18223,9 @@ mod landed_view {
                 green_on_retry: None,
                 still_red: false,
                 first_red_at_ms: None,
+                last_run_ms: None,
+                no_run_after: None,
+                not_named_after: None,
             },
             RedWorkflow {
                 name: "Tests".into(),
@@ -18239,6 +18243,9 @@ mod landed_view {
                 green_on_retry: None,
                 still_red: true,
                 first_red_at_ms: None,
+                last_run_ms: None,
+                no_run_after: None,
+                not_named_after: None,
             },
             RedWorkflow {
                 name: "Deploy".into(),
@@ -18251,6 +18258,9 @@ mod landed_view {
                 green_on_retry: None,
                 still_red: false,
                 first_red_at_ms: None,
+                last_run_ms: None,
+                no_run_after: None,
+                not_named_after: None,
             },
         ]
     }
@@ -18363,6 +18373,7 @@ mod landed_view {
             cut: false,
             red,
             skipped: vec![],
+            not_current: None,
         };
         let check = |repo: &str, name: &str, actions: bool, now: Now| Check {
             repo: repo.into(),
@@ -20580,6 +20591,9 @@ mod landed_view {
             green_on_retry: None,
             still_red: false,
             first_red_at_ms: Some(NOW - 2 * HOUR),
+            last_run_ms: None,
+            no_run_after: None,
+            not_named_after: None,
         }];
         f.rows[1] = tip.clone();
         f.facts.as_mut().unwrap().main.red[0].tip = tip;
@@ -54991,6 +55005,7 @@ mod following_tab {
             stage,
             track,
             ci: MainCi::Passed,
+            ci_unknown: None,
             since_ms: Some(NOW - ago),
             as_of_ms: Some(NOW - 3 * MIN),
             old_ms: None,
@@ -56968,6 +56983,7 @@ mod star {
             stage: ngt_core::standing::Stage::Queue,
             track: ngt_core::standing::Track::On,
             ci: ngt_core::standing::MainCi::Passed,
+            ci_unknown: None,
             since_ms: None,
             as_of_ms: Some(NOW - MIN),
             old_ms: None,
@@ -56987,6 +57003,7 @@ mod star {
                 stage,
                 track,
                 ci: ngt_core::standing::MainCi::Passed,
+                ci_unknown: None,
                 since_ms: None,
                 as_of_ms: Some(NOW - MIN),
                 old_ms: None,

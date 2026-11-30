@@ -429,13 +429,13 @@ pub fn landed_meta(
 }
 
 /// One red streak in the window (NEX-316).
-fn red_streak(
+pub(crate) fn red_streak(
     c: &crate::landed::health::Check,
     s: &crate::landed::health::Streak,
     since_ms: i64,
     now_ms: i64,
 ) -> r::RedStreak {
-    use crate::landed::health::How;
+    use crate::landed::health::{How, NotCurrent};
     r::RedStreak {
         repo: clean(&c.repo),
         workflow: clean(&c.name),
@@ -448,6 +448,8 @@ fn red_streak(
             How::Retry => r::StreakHow::Retry,
         }),
         still_red: s.still_red(),
+        stale: s.not_current == Some(NotCurrent::Stale),
+        not_named: s.not_current == Some(NotCurrent::NotNamed),
         before_window: s.before(since_ms),
         red_ms: s.red_ms(since_ms, now_ms),
         red_landings: s.red,
@@ -481,7 +483,7 @@ fn release(release: &Release) -> r::Release {
     }
 }
 
-fn red(w: &RedWorkflow) -> r::Red {
+fn red(w: &RedWorkflow, now_ms: i64) -> r::Red {
     r::Red {
         workflow: clean(&w.name),
         red_since: w.red_since.clone(),
@@ -498,8 +500,11 @@ fn red(w: &RedWorkflow) -> r::Red {
         changes_total: w.changes_total,
         green_again: w.green_again.clone(),
         green_on_retry: w.green_on_retry.clone(),
-        still_red: w.still_red,
+        // #905, #907: a red that is no longer current is not still red.
+        still_red: w.red_now(now_ms),
         red_since_ms: w.first_red_at_ms,
+        stale: w.stale(now_ms),
+        not_named_after: w.not_named_after.clone(),
     }
 }
 
@@ -525,7 +530,7 @@ pub fn landed(row: &LandedRow, now_ms: i64, vis: &Visibility) -> Value {
         cancelled: row.cancelled.iter().map(|n| clean(n)).collect(),
         failed_checks: failed_checks(&row.failed_checks),
         release: release(&row.release),
-        red: row.red.iter().map(red).collect(),
+        red: row.red.iter().map(|w| red(w, now_ms)).collect(),
         reverts: revert(&row.reverts),
         reverts_also: reverts_also(row),
         reverted_by: revert(&row.reverted_by),
@@ -2083,6 +2088,10 @@ pub(crate) fn standing_record_of(
         as_of_ms: s.as_of_ms,
         old_ms: s.old_ms,
         ci: s.ci.as_str(),
+        ci_unknown: s
+            .stage
+            .has_main_ci()
+            .then(|| s.ci_unknown.map(|u| u.as_str())),
         release: s.release.as_deref().map(clean),
         main_ci_usual: main_ci_usual.0,
         main_ci_usual_unknown: main_ci_usual.1,
@@ -2412,6 +2421,9 @@ mod tests {
                 green_on_retry: None,
                 still_red: true,
                 first_red_at_ms: None,
+                last_run_ms: None,
+                no_run_after: None,
+                not_named_after: None,
             }],
             reverts: crate::landed::RevertLink::Commit {
                 oid: "b".repeat(40),
@@ -2469,6 +2481,7 @@ mod tests {
                     "changes_total": 1, "green_again": null, "green_on_retry": null,
                     "still_red": true,
                     "red_since_ms": null,
+                    "stale": false, "not_named_after": null,
                 }],
                 "reverts": { "oid": "b".repeat(40), "pr": 41 },
                 "reverts_also": [{ "oid": "d".repeat(40), "pr": "direct" }],
@@ -5353,7 +5366,7 @@ pub fn ci_board_records(
             failed: tip.failed.iter().map(|n| clean(n)).collect(),
             failed_checks: failed_checks(&tip.failed_checks),
             passed_on_retry: tip.passed_on_retry.iter().map(|n| clean(n)).collect(),
-            red: tip.red.iter().map(red).collect(),
+            red: tip.red.iter().map(|w| red(w, now_ms)).collect(),
             newer: b.newer,
             red_since,
             red_since_ms,
@@ -6512,6 +6525,7 @@ mod golden {
             cut: false,
             red: 1,
             skipped: Vec::new(),
+            not_current: None,
         };
         Health {
             checks: vec![Check {
@@ -9171,6 +9185,9 @@ mod golden {
                 green_on_retry: None,
                 still_red: true,
                 first_red_at_ms: Some(3),
+                last_run_ms: None,
+                no_run_after: None,
+                not_named_after: None,
             }];
             let mut retried_tip = landed_row(
                 PrLink::None,

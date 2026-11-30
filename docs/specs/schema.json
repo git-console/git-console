@@ -3661,8 +3661,15 @@
               ]
             },
             "ci": {
-              "description": "How CI on its commit on the default branch ended: `passed`,\n`failed`, `no_checks` (GitHub's rollup has none) or `not_known`.\nFrom `unreleased` on; before, `not_known`.",
+              "description": "How CI on its commit on the default branch ended: `passed`,\n`failed`, `no_checks` (GitHub's rollup has none) or `not_known`.\nFrom `unreleased` on; before, `not_known`. Its own commit's\nresult: `failed` stays when a newer landing makes main's state not\nknown (#905, #907).",
               "type": "string"
+            },
+            "ci_unknown": {
+              "description": "Why `ci` is `not_known` (#900, #907): `cancelled` (only cancelled\nruns or checks, which is no failure), `not_settled` (it runs or\nwaits), `expired` (no run, on a commit older than the repo keeps\nCI history) or `not_read` (ngt has not read all of its landing,\nruns, rollup or failed checks). `null` when `ci` is known. Left out\nbefore the change merged into the default branch, and with\n`merged_elsewhere`.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "main_ci_usual": {
               "anyOf": [
@@ -4795,6 +4802,13 @@
                 "null"
               ]
             },
+            "not_named_after": {
+              "description": "A check outside the push runs (#905): the first newer landing,\nafter its newest red result, whose rollup ngt read and does not\nname it. It passed there or did not run, which is not known: the\nred is no longer current, and not green. `null`: none.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "red_since": {
               "description": "The first red commit, when older than this one.",
               "type": [
@@ -4817,7 +4831,12 @@
                 "null"
               ]
             },
+            "stale": {
+              "description": "The red is stale (#907): its newest result is red, its newest run\nlanded more than 7 days ago, and a newer landing that both runs\nlists cover has no run of it. It stopped running on push: where it\nstands now is not known, never green.",
+              "type": "boolean"
+            },
             "still_red": {
+              "description": "Newer results exist, all red, and that red is current: not\n`stale`, and no newer rollup leaves it out (`not_named_after`).",
               "type": "boolean"
             },
             "workflow": {
@@ -4834,7 +4853,9 @@
             "green_again",
             "green_on_retry",
             "still_red",
-            "red_since_ms"
+            "red_since_ms",
+            "stale",
+            "not_named_after"
           ],
           "type": "object"
         },
@@ -9821,6 +9842,13 @@
                 "null"
               ]
             },
+            "not_named_after": {
+              "description": "A check outside the push runs (#905): the first newer landing,\nafter its newest red result, whose rollup ngt read and does not\nname it. It passed there or did not run, which is not known: the\nred is no longer current, and not green. `null`: none.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "red_since": {
               "description": "The first red commit, when older than this one.",
               "type": [
@@ -9843,7 +9871,12 @@
                 "null"
               ]
             },
+            "stale": {
+              "description": "The red is stale (#907): its newest result is red, its newest run\nlanded more than 7 days ago, and a newer landing that both runs\nlists cover has no run of it. It stopped running on push: where it\nstands now is not known, never green.",
+              "type": "boolean"
+            },
             "still_red": {
+              "description": "Newer results exist, all red, and that red is current: not\n`stale`, and no newer rollup leaves it out (`not_named_after`).",
               "type": "boolean"
             },
             "workflow": {
@@ -9860,7 +9893,9 @@
             "green_again",
             "green_on_retry",
             "still_red",
-            "red_since_ms"
+            "red_since_ms",
+            "stale",
+            "not_named_after"
           ],
           "type": "object"
         },
@@ -9894,6 +9929,10 @@
               ],
               "description": "How it ended: `commit` (a newer commit passed) or `retry` (a\nre-run of a commit passed after its first attempt failed); `null`\nwhile still red, or when not known."
             },
+            "not_named": {
+              "description": "Open, and a newer rollup that ngt read does not name the check\n(#905): it passed there or did not run. Where it stands now is not\nknown, never green.",
+              "type": "boolean"
+            },
             "red_landings": {
               "description": "Its red landings.",
               "format": "uint32",
@@ -9919,7 +9958,12 @@
             "repo": {
               "type": "string"
             },
+            "stale": {
+              "description": "Open, and stale (#907): an Actions workflow whose newest result is\nred, whose newest run landed more than 7 days ago, while a newer\nlanding that both runs lists cover has no run of it. It stopped running on push:\nwhere it stands now is not known, never green.",
+              "type": "boolean"
+            },
             "still_red": {
+              "description": "Red at its newest result, and that red is current.",
               "type": "boolean"
             },
             "to_oid": {
@@ -9943,6 +9987,8 @@
             "green_at_ms",
             "how",
             "still_red",
+            "stale",
+            "not_named",
             "before_window",
             "red_ms",
             "red_landings"
@@ -15614,8 +15660,15 @@
               ]
             },
             "ci": {
-              "description": "How CI on its commit on the default branch ended: `passed`,\n`failed`, `no_checks` (GitHub's rollup has none) or `not_known`.\nFrom `unreleased` on; before, `not_known`.",
+              "description": "How CI on its commit on the default branch ended: `passed`,\n`failed`, `no_checks` (GitHub's rollup has none) or `not_known`.\nFrom `unreleased` on; before, `not_known`. Its own commit's\nresult: `failed` stays when a newer landing makes main's state not\nknown (#905, #907).",
               "type": "string"
+            },
+            "ci_unknown": {
+              "description": "Why `ci` is `not_known` (#900, #907): `cancelled` (only cancelled\nruns or checks, which is no failure), `not_settled` (it runs or\nwaits), `expired` (no run, on a commit older than the repo keeps\nCI history) or `not_read` (ngt has not read all of its landing,\nruns, rollup or failed checks). `null` when `ci` is known. Left out\nbefore the change merged into the default branch, and with\n`merged_elsewhere`.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "main_ci_usual": {
               "anyOf": [
@@ -17415,8 +17468,15 @@
               ]
             },
             "ci": {
-              "description": "How CI on its commit on the default branch ended: `passed`,\n`failed`, `no_checks` (GitHub's rollup has none) or `not_known`.\nFrom `unreleased` on; before, `not_known`.",
+              "description": "How CI on its commit on the default branch ended: `passed`,\n`failed`, `no_checks` (GitHub's rollup has none) or `not_known`.\nFrom `unreleased` on; before, `not_known`. Its own commit's\nresult: `failed` stays when a newer landing makes main's state not\nknown (#905, #907).",
               "type": "string"
+            },
+            "ci_unknown": {
+              "description": "Why `ci` is `not_known` (#900, #907): `cancelled` (only cancelled\nruns or checks, which is no failure), `not_settled` (it runs or\nwaits), `expired` (no run, on a commit older than the repo keeps\nCI history) or `not_read` (ngt has not read all of its landing,\nruns, rollup or failed checks). `null` when `ci` is known. Left out\nbefore the change merged into the default branch, and with\n`merged_elsewhere`.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "main_ci_usual": {
               "anyOf": [

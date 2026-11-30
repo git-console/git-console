@@ -104,6 +104,40 @@ Rules
   workflow turned red here with a green one before and is still red),
   `main_failing` (failed, and not green again on each red workflow).
   A failure on main of a released change is no `off`: `ci` says it.
+- A red counts only while it is current (#905, #907; review of the
+  #905/#907 plan, not a founder decision). A commit's own runs and
+  rollup are a fact about it; a red that it only inherits from a streak
+  is no fact about it.
+  - Its own failure stays `ci: failed`. When that red is no longer
+    current, the track is `unknown`, `ci_not_known`, never `on` and
+    never off for good. Example (#907): `CI` failed on PR #7's commit on
+    11 Nov, then moved to a daily schedule; the newer landings have no
+    run of it. After 7 days with no push run while newer landings were
+    read, the red is stale: PR #7 says `ci: failed`, `track: unknown`,
+    `why: ci_not_known`. Example (#905): CodSpeed failed PR #9's commit,
+    and the next landing's rollup passed. A pass of the rollup does not
+    say that CodSpeed ran there: `ci: failed`, `track: unknown`, `why:
+    ci_not_known`.
+  - A newer commit with no run of a stale workflow takes no red from it:
+    its `ci` is its own result. Example (#907): PR #8 landed after PR #7
+    with no run of `CI`, and its own runs and rollup passed: `ci:
+    passed`, `track: on`. A commit that only inherited "main red" from a
+    stale streak would say `ci: not_known` with `ci_unknown: stale`; no
+    reader gives a commit such an inherited red today, so `stale` is not
+    a value of `ci_unknown` yet.
+  - Stale (#907): an Actions workflow whose newest result on the chain
+    is red, whose newest run (of any end: one that runs or was cancelled
+    counts) landed more than 7 days ago, and a newer landing that both
+    runs lists cover has no run of it. 7 days: on three repos
+    (2026-11-30) a workflow that runs on every push never went more than
+    0.9 days without a run while others ran; path-filtered ones went 1
+    to 15 days; ngt's `CI` and `Audit`, moved to a schedule, 19 days.
+    With no newer landing read, the red stays.
+  - Not named (#905): a check outside the push runs, whose newer landing
+    has a read rollup that does not name it as failed or cancelled (the
+    rollup passed, or failed for other checks). The newest newer landing
+    that names it decides: failed again keeps it red. A newer rollup not
+    read changes nothing.
 - On needs every fact that could be off to be known: for an open PR its
   CI (not of a draft), its review and its `mergeable`, and a detail of
   this head whose queue events are whole and that read whether auto-merge
@@ -145,6 +179,12 @@ Rules
   cancelled check from a failed one, `ci` is `not_known` and the track
   `unknown`, `ci_not_known`. Only a check that failed gives "main CI
   fails".
+- `ci_unknown` says why `ci` is `not_known`, once the change merged into
+  the default branch: `cancelled` (only cancelled runs or checks),
+  `not_settled` (it runs or waits), `expired` (no run, on a commit older
+  than the repo keeps CI history), `not_read` (ngt has not read all of
+  its landing, runs, rollup or failed checks). `null` when `ci` is known;
+  left out before the merge and with `merged_elsewhere`.
 - GitHub's `mergeable` `UNKNOWN` (it still checks for conflicts) is not
   known: no `on`. "No run" on main is settled only when GitHub's rollup
   says that the commit has no check; with the rollup not read, it is

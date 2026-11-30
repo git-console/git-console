@@ -20,6 +20,10 @@ pub struct Standing {
     /// How CI on its commit on the default branch ended. It has a meaning
     /// from `Unreleased` on; before, it is `NotKnown`.
     pub ci: MainCi,
+    /// Why `ci` is `NotKnown` once the change merged into the default
+    /// branch (#900, #907). `None`: `ci` is known, or the change did not
+    /// merge there (`Stage::has_main_ci`).
+    pub ci_unknown: Option<CiUnknown>,
     /// On its path or not known: when it came to this stage. Off it: since
     /// when its off fact holds, where a stored fact says so (the queue
     /// removal, the end of the first failing check of the head, the
@@ -85,6 +89,15 @@ impl Stage {
         Self::MergedElsewhere,
     ];
 
+    /// It merged into the default branch: `Standing::ci` has a meaning
+    /// or a reason (`ci_unknown`) from here on.
+    pub fn has_main_ci(self) -> bool {
+        matches!(
+            self,
+            Self::MainCi | Self::Unreleased | Self::Landed | Self::Released
+        )
+    }
+
     /// The change's path ends here.
     pub fn ended(self) -> bool {
         match self {
@@ -104,6 +117,41 @@ impl Stage {
             Self::Released => "released",
             Self::Closed => "closed",
             Self::MergedElsewhere => "merged_elsewhere",
+        }
+    }
+}
+
+/// Why CI on main is not known for a merged change (#900, #907): a
+/// machine reason beside `MainCi::NotKnown`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CiUnknown {
+    /// Only cancelled runs or checks: no failure (founder, 2026-11-30
+    /// (#900)), and no pass.
+    Cancelled,
+    /// It runs, waits or is queued.
+    NotSettled,
+    /// "No run" on a commit older than its repo keeps CI history
+    /// (NEX-75): the runs can be gone.
+    Expired,
+    /// ngt has not read all of it: its landing, its runs, its rollup or
+    /// its failed checks.
+    NotRead,
+}
+
+impl CiUnknown {
+    pub const ALL: [Self; 4] = [
+        Self::Cancelled,
+        Self::NotSettled,
+        Self::Expired,
+        Self::NotRead,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Cancelled => "cancelled",
+            Self::NotSettled => "not_settled",
+            Self::Expired => "expired",
+            Self::NotRead => "not_read",
         }
     }
 }
@@ -348,6 +396,7 @@ fn standing(stage: Stage, track: Track, ages: &Ages, end: End, now_ms: i64) -> S
     Standing {
         stage,
         ci: end.ci,
+        ci_unknown: end.ci_unknown.filter(|_| stage.has_main_ci()),
         since_ms: end.since_ms,
         as_of_ms,
         old_ms: as_of_ms.filter(|_| ages.old(now_ms)),
@@ -360,6 +409,7 @@ fn standing(stage: Stage, track: Track, ages: &Ages, end: End, now_ms: i64) -> S
 /// What only some stages have.
 struct End {
     ci: MainCi,
+    ci_unknown: Option<CiUnknown>,
     since_ms: Option<i64>,
     release: Option<String>,
     via: Option<Via>,
@@ -369,6 +419,8 @@ impl Default for End {
     fn default() -> Self {
         Self {
             ci: MainCi::NotKnown,
+            // A change that did not merge has no reason: it is left out.
+            ci_unknown: Some(CiUnknown::NotRead),
             since_ms: None,
             release: None,
             via: None,
@@ -626,6 +678,16 @@ fn merged(
         Ci::NoRuns => MainCi::NoChecks,
         Ci::Running | Ci::Waiting | Ci::Pending | Ci::Cancelled | Ci::Unknown => MainCi::NotKnown,
     };
+    let ci_unknown = match now {
+        Ci::Pass | Ci::Fail | Ci::NoRuns => None,
+        Ci::Cancelled => Some(CiUnknown::Cancelled),
+        Ci::Running | Ci::Waiting | Ci::Pending => Some(CiUnknown::NotSettled),
+        // `ci_at`: "no runs" past the repo's CI history (NEX-75).
+        Ci::Unknown if tip.ci == Ci::NoRuns && tip.ci_at(now_ms) == Ci::Unknown => {
+            Some(CiUnknown::Expired)
+        }
+        Ci::Unknown => Some(CiUnknown::NotRead),
+    };
     let placement = tip.placement();
     // Its release is known, and at most what came after is not.
     let release = match (&placement, &tip.release) {
@@ -645,6 +707,7 @@ fn merged(
     let end = End {
         // Not settled, `ci` is not known by its own rule.
         ci,
+        ci_unknown,
         since_ms: match stage {
             Stage::Released => tip.released_after_ms.map(|after| tip.landed_at_ms + after),
             _ => merged_at,
@@ -664,9 +727,15 @@ fn merged(
             };
             Track::Off(Off::Reverted(by))
         }
+        // Its own failure stays `ci: failed`; a red that is no longer
+        // current does not keep it off (#905, #907, review of the
+        // #905/#907 plan).
+        _ if now == Ci::Fail && end.release.is_none() && lapsed(tip, now_ms) => {
+            Track::Unknown(Unknown::CiNotKnown)
+        }
         _ if now == Ci::Fail && end.release.is_none() && !green_again(tip) => {
             let here = (tip.red.iter())
-                .any(|w| w.red_since.is_none() && w.last_green.is_some() && w.still_red);
+                .any(|w| w.red_since.is_none() && w.last_green.is_some() && w.red_now(now_ms));
             Track::Off(match here {
                 true => Off::MainRedSince,
                 false => Off::MainFailing,
@@ -703,6 +772,14 @@ fn green_again(tip: &LandedRow) -> bool {
             .red
             .iter()
             .all(|w| w.green_again.is_some() && !w.still_red)
+}
+
+/// Each workflow or check that failed on it passed on a later commit or
+/// is no longer current, and one is no longer current: stale (#907) or
+/// not named by a newer rollup (#905). Where main stands is not known.
+fn lapsed(tip: &LandedRow, now_ms: i64) -> bool {
+    tip.red.iter().any(|w| w.lapsed(now_ms))
+        && (tip.red.iter()).all(|w| w.green_again.is_some() || w.lapsed(now_ms))
 }
 
 #[cfg(test)]
@@ -1266,6 +1343,30 @@ mod tests {
                 },
                 Stage::Unreleased,
                 "on",
+                Failed,
+            ),
+            // #905 (review of the #905/#907 plan): its own failure stays
+            // `failed`; a newer rollup does not name the check, so the
+            // red is no longer current: not known, never on.
+            (
+                "red here, a newer rollup does not name it",
+                4790,
+                |v| tip(v).red[0].not_named_after = Some("e".repeat(40)),
+                Stage::Unreleased,
+                "unknown ci_not_known",
+                Failed,
+            ),
+            // #907: its newest red is 8 days old, and a newer landing has
+            // no run of it: stale.
+            (
+                "red here, stale",
+                4790,
+                |v| {
+                    tip(v).red[0].last_run_ms = Some(NOW - 8 * 24 * HOUR);
+                    tip(v).red[0].no_run_after = Some("e".repeat(40));
+                },
+                Stage::Unreleased,
+                "unknown ci_not_known",
                 Failed,
             ),
             (
@@ -2011,5 +2112,46 @@ mod tests {
                 "ci_not_known"
             ]
         );
+    }
+
+    /// #900, #907 (review of the #905/#907 plan): why CI on main is not
+    /// known, once the change merged into the default branch: `None`
+    /// when `ci` is known; left out before (the record checks that).
+    #[test]
+    fn ci_unknown_says_why_ci_on_main_is_not_known() {
+        let why = |f: fn(&mut PrView)| {
+            let mut v = view(9918);
+            f(&mut v);
+            let s = of_view(&v, NOW);
+            (s.ci, s.ci_unknown)
+        };
+        use MainCi::{NotKnown, Passed};
+        assert_eq!(why(|_| {}), (Passed, None));
+        assert_eq!(
+            why(|v| tip(v).ci = Ci::Cancelled),
+            (NotKnown, Some(CiUnknown::Cancelled))
+        );
+        assert_eq!(
+            why(|v| tip(v).ci = Ci::Running),
+            (NotKnown, Some(CiUnknown::NotSettled))
+        );
+        assert_eq!(
+            why(|v| tip(v).ci = Ci::Unknown),
+            (NotKnown, Some(CiUnknown::NotRead))
+        );
+        assert_eq!(
+            why(|v| {
+                tip(v).ci = Ci::NoRuns;
+                tip(v).landed_at_ms = NOW - 500 * 24 * HOUR;
+            }),
+            (NotKnown, Some(CiUnknown::Expired))
+        );
+        assert_eq!(
+            why(|v| v.landing = None),
+            (NotKnown, Some(CiUnknown::NotRead))
+        );
+        // Open: no main CI yet, no reason.
+        let s = of_view(&view(4812), NOW);
+        assert_eq!((s.stage.has_main_ci(), s.ci_unknown), (false, None));
     }
 }

@@ -142,6 +142,7 @@ expression: synced
       "standing": {
         "as_of_ms": null,
         "ci": "not_known",
+        "ci_unknown": "not_read",
         "main_ci_usual": "unknown",
         "main_ci_usual_unknown": "not_read",
         "old_ms": null,
@@ -180,6 +181,7 @@ expression: synced
       "standing": {
         "as_of_ms": null,
         "ci": "not_known",
+        "ci_unknown": "not_read",
         "main_ci_usual": "unknown",
         "main_ci_usual_unknown": "not_read",
         "old_ms": null,
@@ -221,6 +223,7 @@ expression: synced
       "standing": {
         "as_of_ms": null,
         "ci": "not_known",
+        "ci_unknown": "not_read",
         "main_ci_usual": "unknown",
         "main_ci_usual_unknown": "not_read",
         "old_ms": null,

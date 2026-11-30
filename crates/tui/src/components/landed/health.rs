@@ -5,7 +5,7 @@
 //! comes from core's `landed::health`; what is not known says so.
 
 use ngt_core::landed::PrLink;
-use ngt_core::landed::health::{Check, How, Now, Point, Skip, Streak};
+use ngt_core::landed::health::{Check, How, NotCurrent, Now, Point, Skip, Streak};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
@@ -283,11 +283,15 @@ fn streak_words(s: &Streak, since_ms: i64) -> String {
     } else {
         point(&s.from)
     };
-    let end = match (&s.to, s.cut) {
-        (Some((p, How::Commit)), _) => format!("fixed by {}", point(p)),
-        (Some((p, How::Retry)), _) => format!("passed on retry at {}", point(p)),
-        (None, false) => "still red".into(),
-        (None, true) => "end not known".into(),
+    let end = match (&s.to, s.cut, s.not_current) {
+        (Some((p, How::Commit)), ..) => format!("fixed by {}", point(p)),
+        (Some((p, How::Retry)), ..) => format!("passed on retry at {}", point(p)),
+        // #907: red from its start until it stopped running on push.
+        (None, false, Some(NotCurrent::Stale)) => "stopped running on push: not known now".into(),
+        // #905: a newer rollup does not name it.
+        (None, false, Some(NotCurrent::NotNamed)) => "not named since: not known now".into(),
+        (None, false, None) => "still red".into(),
+        (None, true, _) => "end not known".into(),
     };
     format!("{from} · {end}")
 }

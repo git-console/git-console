@@ -3546,6 +3546,7 @@ mod tests {
                     stage,
                     track,
                     ci: MainCi::Passed,
+                    ci_unknown: None,
                     since_ms: None,
                     as_of_ms: None,
                     old_ms: None,

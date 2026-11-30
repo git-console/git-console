@@ -1099,7 +1099,8 @@ is the form for a column or a cut line; wide is the form for text.
   all`, `retry 1`), then each streak, newest first: its time, where it
   started (`red before the window` when before it) and how it ended
   (`fixed by #16729`, `passed on retry at #16727`, `still red`, `end not
-  known`), its red landings, `start not known`, and the landings inside
+  known`, `stopped running on push: not known now` (#907), `not named
+  since: not known now` (#905)), its red landings, `start not known`, and the landings inside
   it that settled nothing (`#16719 cancelled, skipped`, `#16720 not
   named, skipped`, `3 without a run, skipped`). Enter lists the check's
   landings on the All tab through `/` (`repo:astral-sh/uv check:CI`); Esc
@@ -1112,8 +1113,9 @@ is the form for a column or a cut line; wide is the form for text.
   first-parent chain, oldest first, each landing's mark: an Actions
   workflow by its newest run on the commit (a run cancelled before any
   job ran is no run), a check outside Actions by GitHub's stored rollup
-  (a pass passes every check; a failure fails the checks it names as
-  failed; a check it names only as cancelled is skipped, as a
+  (a pass passes every check before a streak, NEX-356; inside one it
+  does not say that the check ran, #905; a failure fails the checks it
+  names as failed; a check it names only as cancelled is skipped, as a
   cancelled run: no failure, founder, 2026-11-30 (#900). A check list
   stored before #900 does not tell the two apart: its commit is not
   known for every check outside Actions).
@@ -1135,6 +1137,17 @@ is the form for a column or a cut line; wide is the form for text.
     oven-sh/bun, 2026-11-12) cannot be placed: it counts as one landing
     not reached before the chain, so every check's counts there are
     "at least" and `red_ms` is not known.
+  - A red counts only while it is current (#905, #907; review of the
+    #905/#907 plan). An open streak of an Actions workflow is stale
+    when its newest result is red, its newest run (of any end) landed
+    more than 7 days ago, and a newer landing was read with no run of it: it stopped running on push. An open
+    streak of a check outside Actions ends its red when a newer read
+    rollup does not name it (it passed, or failed for other checks): it
+    passed there or did not run. Either way the check is not known now,
+    never green; the streak is not still red, its time is not known,
+    and it stays in the window only up to its last red landing. The
+    `:ci` board, the badge and the alert count a branch whose newest
+    settled landing is red only by such reds as not known.
   - A streak whose first red landing is before the window's start says
     `red before the window`; its time in the window counts from the
     window's start, and its true start stays in the JSON.

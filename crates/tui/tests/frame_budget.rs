@@ -3114,6 +3114,9 @@ fn open_full_landed_with(app: &mut ngt_tui::app::App, outside: u64) -> ngt_core:
                         green_on_retry: None,
                         still_red: false,
                         first_red_at_ms: None,
+                        last_run_ms: None,
+                        no_run_after: None,
+                        not_named_after: None,
                     })
                     .collect()
             } else {
@@ -3273,6 +3276,7 @@ fn full_health() -> ngt_core::landed::health::Health {
                     to: (k > 0 || i % 7 != 0)
                         .then(|| (at(k), if k % 4 == 0 { How::Retry } else { How::Commit })),
                     cut: k % 13 == 0,
+                    not_current: None,
                     last_red_ms: at(k + 1).landed_at_ms,
                     red: 3,
                     skipped: (0..5)
@@ -4093,6 +4097,7 @@ fn a_pr_view_with_the_numbers_that_wait_repaints_within_budget() {
             stage,
             track: Track::On,
             ci: MainCi::NotKnown,
+            ci_unknown: None,
             since_ms: Some(queue::NOW - 840_000),
             as_of_ms: Some(queue::NOW),
             old_ms: None,
@@ -5036,6 +5041,7 @@ fn a_keystroke_in_a_full_following_tab_repaints_within_budget() {
                     stage: Stage::Queue,
                     track,
                     ci: MainCi::NotKnown,
+                    ci_unknown: None,
                     since_ms: Some(queue::NOW - (i as i64 * 7_919 % 500) * 60_000),
                     as_of_ms: Some(queue::NOW),
                     old_ms: (i % 4 == 0).then_some(queue::NOW - 3_600_000),
@@ -5183,6 +5189,7 @@ fn a_following_tab_with_the_numbers_that_wait_repaints_within_budget() {
                     stage,
                     track: Track::On,
                     ci: MainCi::NotKnown,
+                    ci_unknown: None,
                     since_ms: Some(queue::NOW - (i as i64 * 7_919 % 500) * 60_000),
                     as_of_ms: Some(queue::NOW),
                     old_ms: None,

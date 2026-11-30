@@ -1109,6 +1109,7 @@ mod tests {
             stage,
             track,
             ci: MainCi::Passed,
+            ci_unknown: None,
             since_ms: Some(NOW - ago),
             as_of_ms: Some(NOW - 3 * MIN),
             old_ms: None,

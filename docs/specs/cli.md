@@ -810,8 +810,14 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   stored runs do not reach back to a pass before it), `green_at_ms`,
   `how` (`commit`: a newer commit passed; `retry`: a re-run of a commit
   passed after its first attempt failed, which also ends a streak;
-  `null` while not ended), `still_red`, `before_window` (red at the
-  window's start), `red_ms` (its time inside the window; `null` when
+  `null` while not ended), `still_red` (red at its newest result, and
+  current), `stale` (#907: an Actions workflow red at its newest result,
+  whose newest run landed more than 7 days ago, while a newer landing
+  was read with no run of it:
+  it stopped running on push; not known now, never green), `not_named`
+  (#905: a newer rollup ngt read does not name the check: it passed there
+  or did not run; not known now, never green), `before_window` (red at
+  the window's start), `red_ms` (its time inside the window; `null` when
   not known) and `red_landings`. `red_ms` is how long the branches were
   red in the window: per repo the time at least one check was red,
   summed over the repos; `null` when a streak's time in the window is
@@ -894,7 +900,16 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   has the same `failed_checks`. A
   `red` entry's `green_on_retry` is the first newer commit where the
   workflow passed only on a re-run; `green_again` is the first where it
-  passed at once.
+  passed at once. A red counts only while it is current (#905, #907):
+  `stale` is true for an Actions workflow whose newest result is red,
+  whose newest run (of any end) landed more than 7 days ago, while a
+  newer landing that both runs lists cover has no run of it (it stopped running on push).
+  `not_named_after` names the first newer landing, after a check's
+  newest red result, whose read rollup does not name it: it passed there
+  or did not run. A rollup that passed is no pass for a check it may not
+  hold. Either way `still_red` is false and `green_again` stays `null`:
+  where it stands now is not known, never green. The commit's own `ci`
+  stays `fail`.
   `ci_took_ms` is how long its GitHub Actions push runs took, passed or
   failed: from the first run's creation, never before the landing, to
   the last run's end (newest run of each workflow). `null` with the
@@ -989,8 +1004,13 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   `as_of_ms` (the oldest read the answer rests on; `null`: one was not
   read), `old_ms` (set when a fact is past its limit: the last standing),
   `ci` (how CI on main ended: `passed`, `failed`, `no_checks`,
-  `not_known`) and `release`. Never a guess: what was not read is
-  `unknown` or `null`.
+  `not_known`), `ci_unknown` (#900, #907: why `ci` is `not_known`:
+  `cancelled`, `not_settled`, `expired`, `not_read`; `null` when `ci`
+  is known; left out before the merge and with `merged_elsewhere`) and
+  `release`. Never a guess: what was not read is `unknown` or `null`.
+  A commit's own failure stays `ci: failed`; when its red is no longer
+  current (stale, #907, or not named by a newer rollup, #905), the
+  track is `unknown`, `ci_not_known` (`follow.md` section 1).
   At `main_ci` only, `standing.main_ci_usual` (#669) says how long the
   first attempt of CI on the default branch usually takes on the PR's
   repo: `{within_ms, done_by_ms, p50_ms, p90_ms, landings, left_out,
