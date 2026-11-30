@@ -144,9 +144,15 @@ impl FollowedRow {
     /// fix to a release; with none that can still land, its own close
     /// ends it.
     pub fn ended(&self) -> bool {
+        self.ended_at(self.standing.as_ref().map(|s| s.stage))
+    }
+
+    /// `ended`, with the stage of its standing given (`None`: not known):
+    /// the world sync's read (#871) knows a PR's stage without reading its
+    /// whole standing.
+    pub(crate) fn ended_at(&self, standing: Option<crate::standing::Stage>) -> bool {
         use crate::standing::Stage;
         use issues::Standing as Is;
-        let standing = self.standing.as_ref().map(|s| s.stage);
         let What::Issue(_, issue) = &self.what else {
             return self.past_end || standing.is_some_and(Stage::ended);
         };

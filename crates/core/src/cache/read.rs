@@ -3230,9 +3230,8 @@ fn followed_rows(
     use crate::followed::{FollowedRow, FollowedView, What};
     use crate::follows::Key;
     use crate::standing::Follow;
-    let window = now_ms - FOLLOWED_AFTER_END_MS;
     let limit = crate::followed::LIMIT;
-    let mine = my_prs(tx, host, login, window, 2 * limit)?;
+    let set = followed_set(tx, host, login, choices, now_ms)?;
     // A follow of a PR in `mine` (#865): it holds once the PR is no longer
     // followed by itself.
     let chose_follow = |key: &Key| {
@@ -3240,22 +3239,6 @@ fn followed_rows(
             c.how == crate::follows::How::Follow && Key::parse(text).as_ref() == Some(key)
         })
     };
-    // Another host's key names nothing in this cache.
-    let on_host = |k: &Key| match k {
-        Key::Pr(id) => id.host == *host,
-        Key::Issue(id) => id.host == *host,
-    };
-    let mut set: Vec<_> = (crate::follows::set(&mine, choices).into_iter())
-        .filter(|(k, ..)| on_host(k))
-        .collect();
-    // Read in the order of the room: mine as `my_prs` gave them (the open
-    // first), then the chosen ones. The rows are in key order at the end.
-    let rank: std::collections::HashMap<&PrId, usize> =
-        mine.iter().enumerate().map(|(i, id)| (id, i)).collect();
-    set.sort_by_key(|(k, ..)| match k {
-        Key::Pr(id) => rank.get(id).copied().unwrap_or(usize::MAX),
-        Key::Issue(_) => usize::MAX,
-    });
     // A standing is read for at most twice the limit; the rest is held
     // out unread.
     let mut read = 0;
@@ -3375,6 +3358,37 @@ fn followed_rows(
         held_out: Some(held_out),
         problem: None,
     })
+}
+
+/// What is followed and how, before any row is read: my PRs
+/// (`my_prs`) and the choices, on this host, in the order of the read's
+/// room: mine as `my_prs` gave them (the open first), then the chosen
+/// ones. One set for the Following read and the world sync's (#871).
+fn followed_set(
+    conn: &Connection,
+    host: &Host,
+    login: &str,
+    choices: &crate::follows::Choices,
+    now_ms: i64,
+) -> Result<Vec<(crate::follows::Key, crate::standing::Follow, Option<i64>)>> {
+    use crate::follows::Key;
+    let window = now_ms - FOLLOWED_AFTER_END_MS;
+    let mine = my_prs(conn, host, login, window, 2 * crate::followed::LIMIT)?;
+    // Another host's key names nothing in this cache.
+    let on_host = |k: &Key| match k {
+        Key::Pr(id) => id.host == *host,
+        Key::Issue(id) => id.host == *host,
+    };
+    let mut set: Vec<_> = (crate::follows::set(&mine, choices).into_iter())
+        .filter(|(k, ..)| on_host(k))
+        .collect();
+    let rank: std::collections::HashMap<&PrId, usize> =
+        mine.iter().enumerate().map(|(i, id)| (id, i)).collect();
+    set.sort_by_key(|(k, ..)| match k {
+        Key::Pr(id) => rank.get(id).copied().unwrap_or(usize::MAX),
+        Key::Issue(_) => usize::MAX,
+    });
+    Ok(set)
 }
 
 /// My PRs, at most `room`: open, or whose last change is after `since`,
@@ -3568,6 +3582,17 @@ fn followed_pr(
 /// each row not muted, its own repo and an issue's fix's. A repo that is
 /// not stored is left out: a world sync reads a repo by its stored name,
 /// and the world holds stored repos only.
+///
+/// The same repos as `followed_repos_of(followed(..))`, without each row's
+/// standing (#871): a PR's stage is read only where its end needs it.
+/// - An open PR, or one not stored: its path has not ended (an open PR's
+///   stage is a draft, review or queue, none an end).
+/// - A closed one: ended (its stage is `closed`, `standing::of`).
+/// - A merged one, and an issue's fix: its standing, as `followed` reads
+///   it: 30 days after its end, its stage.
+///
+/// More than `followed::LIMIT` followed: the limit holds rows out by
+/// their standings, so the whole read decides, as `followed`.
 pub(super) fn followed_repos(
     conn: &Connection,
     host: &Host,
@@ -3575,8 +3600,79 @@ pub(super) fn followed_repos(
     choices: &crate::follows::Choices,
     now_ms: i64,
 ) -> Result<Vec<u64>> {
-    let view = followed_read(conn, host, login, choices, now_ms, false)?;
-    let mut repos: Vec<u64> = (view.rows.iter())
+    use crate::followed::{FollowedRow, What};
+    use crate::follows::Key;
+    use crate::standing::{Follow, Stage};
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| Error::cache("begin read", e))?;
+    let set = followed_set(&tx, host, login, choices, now_ms)?;
+    let followed = set.iter().filter(|(_, f, _)| *f != Follow::Muted).count();
+    if followed > crate::followed::LIMIT {
+        // The whole read, in its own snapshot: the count only chose it.
+        tx.commit().map_err(|e| Error::cache("end read", e))?;
+        let view = followed_read(conn, host, login, choices, now_ms, false)?;
+        return followed_repos_of(conn, &view.rows);
+    }
+    let mut rows = Vec::with_capacity(followed);
+    for (key, follow, _) in set {
+        if follow == Follow::Muted {
+            continue;
+        }
+        let row = |what, past_end| FollowedRow {
+            what,
+            repo: String::new(),
+            follow,
+            past_end,
+            standing: None,
+            waits: None,
+        };
+        let (row, stage) = match key {
+            Key::Pr(id) => match pr_state(&tx, &id)? {
+                None | Some(PrState::Open) => (row(What::Pr(id, None), false), None),
+                Some(PrState::Closed) => (row(What::Pr(id, None), false), Some(Stage::Closed)),
+                Some(PrState::Merged) => match followed_pr(&tx, host, &id, now_ms, true)? {
+                    Some(f) => {
+                        let stage = f.standing.as_ref().map(|s| s.stage);
+                        (row(What::Pr(id, None), f.past_end(now_ms)), stage)
+                    }
+                    None => (row(What::Pr(id, None), false), None),
+                },
+            },
+            Key::Issue(id) => {
+                let issue = super::issues::issue(&tx, host, &id)?;
+                let what = What::Issue(id, issue.map(Box::new));
+                let probe = row(what, false);
+                let (stage, past_end) = match probe.fix_pr() {
+                    Some(fix) => {
+                        let pr = PrId {
+                            host: host.clone(),
+                            repo_db_id: fix.repo.db_id,
+                            number: fix.number,
+                        };
+                        match followed_pr(&tx, host, &pr, now_ms, true)? {
+                            Some(f) => (f.standing.as_ref().map(|s| s.stage), f.past_end(now_ms)),
+                            None => (None, false),
+                        }
+                    }
+                    None => (None, false),
+                };
+                (FollowedRow { past_end, ..probe }, stage)
+            }
+        };
+        if !row.ended_at(stage) {
+            rows.push(row);
+        }
+    }
+    let repos = followed_repos_of(&tx, &rows);
+    tx.commit().map_err(|e| Error::cache("end read", e))?;
+    repos
+}
+
+/// The stored repos of `rows` that are followed and have not ended: of
+/// each, its own repo and an issue's fix's, in order.
+fn followed_repos_of(conn: &Connection, rows: &[crate::followed::FollowedRow]) -> Result<Vec<u64>> {
+    let mut repos: Vec<u64> = (rows.iter())
         .filter(|r| r.follow != crate::standing::Follow::Muted && !r.ended())
         .flat_map(|r| {
             let own = match &r.what {
@@ -3596,6 +3692,26 @@ pub(super) fn followed_repos(
         }
     }
     Ok(stored)
+}
+
+/// A stored PR's state; `None`: not stored.
+fn pr_state(conn: &Connection, id: &PrId) -> Result<Option<PrState>> {
+    let state: Option<String> = conn
+        .prepare_cached("SELECT state FROM pull_requests WHERE repo_db_id = ?1 AND number = ?2")
+        .and_then(|mut s| {
+            s.query_row(
+                params![
+                    to_i64(id.repo_db_id, "repo ID").unwrap_or(-1),
+                    to_i64(id.number, "PR number").unwrap_or(-1)
+                ],
+                |r| r.get(0),
+            )
+            .optional()
+        })
+        .map_err(|e| Error::cache("read a followed PR's state", e))?;
+    state
+        .map(|s| PrState::parse(&s).ok_or_else(|| corrupt("PR state", &s)))
+        .transpose()
 }
 
 /// A repo's `owner/name` as stored; `None`: not stored.

@@ -18141,6 +18141,13 @@ mod flow_rows {
         };
         let (view, reads) = followed(choices.clone()).await.unwrap();
         assert_eq!(reads, (1, 0), "one read of the push runs, for three rows");
+        // #871: the world sync's read keeps their repo at `main_ci`.
+        let fast = cache.followed_repos(choices.clone(), T).await.unwrap();
+        let whole = super::repos_by_the_whole_read(&cache, choices.clone(), T).await;
+        assert_eq!(
+            (fast.as_slice(), whole.as_slice()),
+            (&[1u64][..], &[1u64][..])
+        );
         let rows_now = rows(&view);
         let muted = view.rows.iter().find(|r| r.number() == 5).expect("muted");
         assert_eq!((muted.follow, &muted.waits), (Follow::Muted, &None));
@@ -18191,7 +18198,7 @@ mod flow_rows {
             })
             .await
             .unwrap();
-        let (view, reads) = followed(choices).await.unwrap();
+        let (view, reads) = followed(choices.clone()).await.unwrap();
         assert_eq!(reads, (0, 1), "one read of the releases, for three rows");
         for (n, stage, waits) in rows(&view) {
             if !matches!(n, 7..=9) {
@@ -18204,6 +18211,35 @@ mod flow_rows {
             };
             assert_eq!((u.p50_ms, u.gaps()), (7 * DAY, 4), "#{n}");
         }
+        // #871: and at `unreleased`.
+        let fast = cache.followed_repos(choices.clone(), T).await.unwrap();
+        let whole = super::repos_by_the_whole_read(&cache, choices.clone(), T).await;
+        assert_eq!(
+            (fast.as_slice(), whole.as_slice()),
+            (&[1u64][..], &[1u64][..])
+        );
+        // The repo makes no releases (a complete read found none): their
+        // path ended at `landed`, inside the 30 days, and the repo leaves
+        // my world in both reads.
+        cache
+            .call(move |conn| {
+                conn.execute_batch(
+                    "DELETE FROM release_tags WHERE repo_db_id = 1;
+                     UPDATE landed_sync SET tags_source = 'none' WHERE repo_db_id = 1;",
+                )
+                .unwrap();
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let view = cache.followed(choices.clone(), T).await.unwrap();
+        for row in view.rows.iter().filter(|r| matches!(r.number(), 7..=9)) {
+            let stage = row.standing.as_ref().map(|s| s.stage);
+            assert_eq!(stage, Some(Stage::Landed), "#{}", row.number());
+        }
+        let fast = cache.followed_repos(choices.clone(), T).await.unwrap();
+        let whole = super::repos_by_the_whole_read(&cache, choices, T).await;
+        assert_eq!((fast.as_slice(), whole.as_slice()), (&[][..], &[][..]));
     }
 
     /// A chain of `rows` (oldest first, numbered from 1) and release
@@ -34215,6 +34251,260 @@ async fn followed_repos_are_those_not_ended() {
     choices.insert(id(5, 9).to_string(), choose(How::Follow));
     let repos = cache.followed_repos(choices, now).await.unwrap();
     assert_eq!(repos, [1, 2]);
+}
+
+/// The repos the whole Following read keeps: of each row neither muted
+/// nor ended, its own repo and an issue's fix's; stored repos only. The
+/// oracle of the world sync's read (#871), which reads no standing it can
+/// do without.
+async fn repos_by_the_whole_read(
+    cache: &Cache,
+    choices: crate::follows::Choices,
+    now: i64,
+) -> Vec<u64> {
+    use crate::followed::What;
+    use crate::standing::Follow;
+    let view = cache.followed(choices, now).await.unwrap();
+    let mut repos: Vec<u64> = (view.rows.iter())
+        .filter(|r| r.follow != Follow::Muted && !r.ended())
+        .flat_map(|r| {
+            let own = match &r.what {
+                What::Pr(id, _) => id.repo_db_id,
+                What::Issue(id, _) => id.repo_db_id,
+            };
+            [Some(own), r.fix_pr().map(|f| f.repo.db_id)]
+        })
+        .flatten()
+        .collect();
+    repos.sort_unstable();
+    repos.dedup();
+    let conn = Connection::open(cache.path()).unwrap();
+    repos.retain(|id| {
+        conn.query_row(
+            "SELECT 1 FROM repos WHERE repo_db_id = ?1",
+            [i64::try_from(*id).unwrap()],
+            |_| Ok(()),
+        )
+        .optional()
+        .unwrap()
+        .is_some()
+    });
+    repos
+}
+
+/// #871: the world sync's read gives the repos of the whole Following
+/// read, on a mixed set, each row in its own repo: mine open; mine merged
+/// 10 days ago (main CI); mine merged 40 days ago with a comment since;
+/// another's merged 40 days ago, chosen; another's closed, chosen; mine
+/// closed; mine muted; another's open, chosen; a chosen PR not stored, in
+/// a stored repo and in one not stored; issues with an open fix, with no
+/// fix, with a fix merged 40 days ago, with a closed fix, and a muted one.
+#[tokio::test]
+async fn followed_repos_are_those_of_the_whole_read() {
+    use crate::follows::{Choice, Choices, How};
+    use crate::issues::{FixPr, Fixes, IssueLinkRepo, IssueRecord, IssueSearch, TabFetch};
+    const DAY: i64 = 24 * 60 * 60 * 1000;
+    let now = 100 * DAY;
+    let dir = Dir::new("followed-repos-whole");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let by = |repo, n, who: &str, state: PrState, updated: i64| {
+        let mut p = pr(repo, n, "pr", updated);
+        p.author_login = Some(who.into());
+        p.state = state;
+        p
+    };
+    let me = "user1";
+    let they = "octocat";
+    let prs = vec![
+        by(1, 1, me, PrState::Open, now - DAY),
+        by(2, 2, me, PrState::Merged, now - 10 * DAY),
+        by(3, 3, me, PrState::Merged, now - DAY),
+        by(4, 4, they, PrState::Merged, now - 40 * DAY),
+        by(5, 5, they, PrState::Closed, now - DAY),
+        by(8, 8, me, PrState::Closed, now - 10 * DAY),
+        by(6, 6, me, PrState::Open, now - DAY),
+        by(7, 7, they, PrState::Open, now - DAY),
+        by(9, 91, they, PrState::Open, now - DAY),
+        // The fixes.
+        by(12, 120, they, PrState::Open, now - DAY),
+        by(13, 130, they, PrState::Merged, now - 40 * DAY),
+        by(16, 160, they, PrState::Closed, now - DAY),
+    ];
+    cache
+        .record_section_fetch(fetch("s", now - DAY, true, prs))
+        .await
+        .unwrap();
+    for (repo, n, who, days) in [
+        (2, 2, me, 10),
+        (3, 3, me, 40),
+        (4, 4, they, 40),
+        (13, 130, they, 40),
+    ] {
+        let mut d = detail(vec![], vec![]);
+        d.pr = by(repo, n, who, PrState::Merged, now - DAY.min(days * DAY));
+        d.life = Some(crate::life::Life {
+            merged_at_ms: Some(now - days * DAY),
+            closed_at_ms: Some(now - days * DAY),
+            reviews: vec![],
+            reviews_total: 0,
+            journey: None,
+        });
+        cache.record_pr_detail(now - DAY, d).await.unwrap();
+    }
+    let fix = |repo: u64, n: u64, state: PrState| FixPr {
+        title: None,
+        node_id: format!("PR_{repo}_{n}"),
+        repo: IssueLinkRepo {
+            db_id: repo,
+            full_name: format!("org/repo{repo}"),
+        },
+        number: n,
+        state,
+        is_draft: false,
+        created_at_ms: 1,
+        merged_at_ms: (state == PrState::Merged).then_some(now - 40 * DAY),
+        merge_oid: None,
+        review_decision: None,
+        review_known: false,
+        ci_state: None,
+        ci_known: false,
+        row: None,
+        head_oid: None,
+        author_login: None,
+        author_kind: ngt_proto::AuthorKind::Unknown,
+    };
+    let issue = |repo: u64, n: u64, open: bool, fixed: Option<FixPr>| IssueRecord {
+        repo: RepoRecord {
+            db_id: repo,
+            node_id: format!("R_{repo}"),
+            full_name: format!("org/repo{repo}"),
+            is_private: false,
+        },
+        number: n,
+        node_id: format!("I_{repo}_{n}"),
+        title: format!("issue {n}"),
+        body: Some(String::new()),
+        state: if open {
+            ngt_proto::IssueState::Open
+        } else {
+            ngt_proto::IssueState::Closed
+        },
+        state_reason: None,
+        state_reason_known: true,
+        status: None,
+        issue_type: None,
+        fields: None,
+        author_login: None,
+        author_kind: ngt_proto::AuthorKind::Unknown,
+        author_association: "NONE".into(),
+        labels: vec![],
+        labels_total: 0,
+        assignees: vec![],
+        assignees_total: 0,
+        comments_total: Some(0),
+        thumbs_up: None,
+        sub_issues: None,
+        dependencies: None,
+        parent: None,
+        duplicate_of: None,
+        created_at_ms: 1,
+        updated_at_ms: now - DAY,
+        host_updated_at: "2026-11-16T00:00:00Z".into(),
+        closed_at_ms: (!open).then_some(now - 40 * DAY),
+        fixes: Some(Fixes {
+            total: u64::from(fixed.is_some()),
+            prs: fixed.into_iter().collect(),
+        }),
+        closer: None,
+    };
+    let issues = vec![
+        issue(11, 1, true, Some(fix(12, 120, PrState::Open))),
+        issue(11, 2, true, None),
+        issue(14, 3, false, Some(fix(13, 130, PrState::Merged))),
+        issue(15, 4, true, Some(fix(16, 160, PrState::Closed))),
+        issue(17, 5, true, None),
+    ];
+    let total = issues.len() as u64;
+    cache
+        .record_issue_tab(TabFetch {
+            tab_key: "is:issue".into(),
+            started_ms: now - DAY,
+            finished_ms: now - DAY,
+            search: IssueSearch {
+                issues,
+                complete: true,
+                total,
+                hidden: None,
+                read_all: true,
+            },
+        })
+        .await
+        .unwrap();
+    let pr_key = |repo, n| {
+        PrId {
+            host: Host::github_com(),
+            repo_db_id: repo,
+            number: n,
+        }
+        .to_string()
+    };
+    let issue_key = |repo, n| {
+        ngt_proto::IssueId {
+            host: Host::github_com(),
+            repo_db_id: repo,
+            number: n,
+        }
+        .to_string()
+    };
+    let choose = |how| Choice { how, at_ms: 1 };
+    let mut choices = Choices::new();
+    for (repo, n) in [(4, 4), (5, 5), (7, 7), (9, 90), (10, 99)] {
+        choices.insert(pr_key(repo, n), choose(How::Follow));
+    }
+    choices.insert(pr_key(6, 6), choose(How::Mute));
+    for (repo, n) in [(11, 1), (11, 2), (14, 3), (15, 4)] {
+        choices.insert(issue_key(repo, n), choose(How::Follow));
+    }
+    choices.insert(issue_key(17, 5), choose(How::Mute));
+    let whole = repos_by_the_whole_read(&cache, choices.clone(), now).await;
+    assert_eq!(whole, [1, 2, 7, 9, 11, 12, 15, 16], "the fixture says");
+    let fast = cache.followed_repos(choices.clone(), now).await.unwrap();
+    assert_eq!(fast, whole);
+    // 30 days on, the same: #2 leaves too.
+    let later = now + 21 * DAY;
+    let fast = cache.followed_repos(choices.clone(), later).await.unwrap();
+    assert_eq!(fast, repos_by_the_whole_read(&cache, choices, later).await);
+}
+
+/// #871: over `followed::LIMIT` followed, the limit holds rows out by
+/// their standings, and the world sync's read is the whole read's.
+#[tokio::test]
+async fn followed_repos_over_the_limit_are_the_whole_reads() {
+    const DAY: i64 = 24 * 60 * 60 * 1000;
+    let now = 100 * DAY;
+    let dir = Dir::new("followed-repos-limit");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let n = crate::followed::LIMIT as u64 + 2;
+    let prs: Vec<PrRecord> = (1..=n)
+        .map(|i| {
+            let mut p = pr(1 + i % 7, i, "mine", now - DAY - i as i64);
+            p.author_login = Some("user1".into());
+            p.state = if i % 3 == 0 {
+                PrState::Merged
+            } else {
+                PrState::Open
+            };
+            p
+        })
+        .collect();
+    cache
+        .record_section_fetch(fetch("s", now - DAY, true, prs))
+        .await
+        .unwrap();
+    let fast = cache.followed_repos(Default::default(), now).await.unwrap();
+    let whole = repos_by_the_whole_read(&cache, Default::default(), now).await;
+    assert!(!whole.is_empty());
+    assert_eq!(fast, whole);
 }
 
 /// Review of #860, 2: a chosen PR ends 30 days after its merge, whatever
