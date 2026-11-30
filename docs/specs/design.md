@@ -225,6 +225,35 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   mode, what the terminal answered (or `no answer`, `not asked`),
   whether the theme draws and why not, and transparent.
 
+## Words
+
+One fact has one word in every view, the CLI's human output and the
+help (founder, 2026-11-24; doc 73, section 5; GitHub #671 item 4). A
+view never makes its own word for a fact that is in this table. Narrow
+is the form for a column or a cut line; wide is the form for text.
+
+| Fact | Wide | Narrow |
+| --- | --- | --- |
+| Age of a view | `synced 2m ago` | `2m ago` |
+| Age of one fact | `as of 2m ago` | `(2m ago)` |
+| No read yet | `not read yet` | same |
+| Unknown | `not known`, with the reason | `?` |
+| Not released | `not released` | `–` under a heading; never blank for unknown |
+| Check, branch | a check is `failing`; a branch is `red` | `✗` |
+| Bot | `dependabot (bot)` | `dependabot` with a muted `b`, never cut off |
+| You | `you` | `you` |
+| New since your visit | `new` | `•` |
+| Hidden by a filter, by the scope | `12 of 40`, `3 outside scope` | same |
+
+- AGE is always the time since the PR or issue was opened.
+- `:next` shows WAIT: since your review was asked, or since the reply.
+  `?` when GitHub gave no time. One cause with no known time gives `?`,
+  never a shorter wait. WORKING and MERGING rows show no wait (#797).
+- Times come from `ngt_core::time::ago`. Words for a standing come from
+  core (`ngt_core::standing`), never from a view.
+- Filter words keep all their aliases. The same term means the same in
+  every view (#868).
+
 ## Layout
 
 - Large terminals (120x35 and up): a header with a context block and a

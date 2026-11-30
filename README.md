@@ -107,6 +107,16 @@ shows everything that is red in your work.
 
 <img alt="The landed feed with a red main branch, the runs of the first red landing, and the failed job's log at its first error" src="docs/demo/media/landed-dark.gif" width="900">
 
+## Follow a change after the merge
+
+Your own PRs are followed by themselves. `*` follows another change, or
+mutes one of yours. `F` opens Following, tab 3 of `:next`: each followed
+change is off track, on the way or arrived. Four cells show where it is
+on its path: review, merge, CI on main and release. The PR view shows
+the same path in one block. `ngt shipped --json` counts the PRs you
+opened in a window: merged, released, reverted, closed and still open.
+A count that ngt cannot prove says so.
+
 ## Review without the browser
 
 The diff shows word changes and syntax colour, and each review thread

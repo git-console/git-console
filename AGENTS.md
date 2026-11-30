@@ -560,3 +560,10 @@ accepted issue are closed by default.
 - The app header's top line names a red default branch of any repo in
   my world, also in a view filtered to a public repo (NEX-336 live
   check). Cut line 1 from every `tmux capture-pane`.
+
+- Linear moves an issue to Done when a PR that names it merges, also
+  when only the title names it. NEX-438, the Follow epic, closed 2 s
+  after #840 merged (2026-11-28): its title said `(NEX-438)`, and its
+  body had `Refs #670` but no `Refs NEX-438`. A PR of an issue that
+  takes many PRs puts `Refs NEX-n` in its body (a word that does not
+  close). Read the issue's status after each merge.

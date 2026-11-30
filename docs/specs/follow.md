@@ -1,7 +1,7 @@
 # Follow and Shipped
 
-Status: plan (NEX-438, NEX-440; ADRs 0036 and 0037). Each build step
-changes this page to what it built. Built: section 1 (`ngt_core::standing`:
+Status: built in part (NEX-438, NEX-440; ADRs 0036 and 0037). Each
+build step changes this page to what it built. Built: section 1 (`ngt_core::standing`:
 the types and `of`; `pr status` gives it as `standing`, and the cache fills
 `PrView::standing` in the read of the PR), and the star, cells and words of
 section 4 (`components/follow.rs`); the Following tab and the PR view's Path

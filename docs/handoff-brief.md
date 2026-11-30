@@ -1,6 +1,6 @@
 # next-gen tui — Build Handoff Brief
 
-2026-09-20 · @Someone
+2026-09-20 · @Someone · decisions and roadmap current to 2026-11-30
 
 ## The product in one page
 
@@ -25,7 +25,7 @@ next-gen tui is a keyboard-driven terminal UI, in the style of k9s, for navigati
 
 ## Decisions
 
-Five decisions are locked, three are explicitly open, and the rest are defaults that stand until someone changes them and records why. Keep this table current; it is the single list of what the team may and may not reopen.
+Five decisions are locked, two are explicitly open, and the rest are defaults that stand until someone changes them and records why. Keep this table current; it is the single list of what the team may and may not reopen.
 
 | Decision | Status | Current answer | Notes |
 | --- | --- | --- | --- |
@@ -43,6 +43,7 @@ Five decisions are locked, three are explicitly open, and the rest are defaults 
 | Polling vs webhooks | Decided 2026-10-29 | 15 s for feeds and open PR detail while focused, 30 s for section/search syncs, also without keys; slower while unfocused; ETags where available | ADR 0007; current rules in research 37. Search has no ETag; CI does not change `updated_at`. Webhooks need a public endpoint
 | Provider extensibility | Default until changed | Built-in GitHub, others as stdio provider processes (NDJSON-RPC) | rootle's pattern; no Lua or WASM plugins in v1 |
 | Writes | Decided 2026-10-24 | Read-only by default; writes need a plan and `--confirm`; in agent mode the CLI also needs `NGT_ALLOW_WRITES=1` or `[safety] agent_writes = true` (founder, 2026-10-24, NEX-230); MCP needs `--allow-writes` | Bulk writes always show a dry-run first. A person in a terminal is not asked; read-only mode wins over all |
+| Lead feature and launch line | Decided 2026-11-24 | Follow every change, from review to release, for you and your agents | Founder. Follow (doc 69, NEX-438), Shipped and numbers in place (doc 72, NEX-440), one UI (doc 73, NEX-441). Build contract: `docs/specs/follow.md` |
 | Who acted (NEX-80) | Decided 2026-10-24 | Host facts only: author kind user/bot/unknown from the host's own type; bot approvals counted apart from people's; no agent detection, no trailer badges | founder |
 | Timestamps | Decided 2026-09-24 | INTEGER Unix milliseconds, UTC, in STRICT tables; host timestamp string kept verbatim for sync watermarks | ADR 0004. Hosts give second precision; nanoseconds add nothing |
 | Glyphs | Decided 2026-09-24 | Unicode by default; `icons = "nerd"` opt-in; `icons = "ascii"` fallback | ADR 0005. No tool detects Nerd Fonts reliably; broken glyphs are the top anti-pattern |
@@ -201,9 +202,11 @@ Direction (founder, 2026-09-25): ngt is not a full review tool. Its focus is a s
 
 **Dogfood (2 weeks).** Daily use by the founder before anyone else sees it. Exit criterion: reaching for it instead of the browser for the review queue on most days.
 
+**Before launch: Follow, Shipped and one UI (founder, 2026-11-24).** The lead feature and the launch line: follow every change, from review to release (doc 69, NEX-438). Built by 2026-11-30: a change's standing in core, `*` to follow or mute, the Following tab of `:next` (`F`), the Path block in the PR view, the follow file and the event log with its pass after a sync. Open: the star in every list, alerts from the log, `ngt changes` and the headless loop (slice 8). Shipped and numbers in place (doc 72, NEX-440): `stats::Measure`, attempt 1's times, the census with `ngt shipped --json`, and "usually done by" beside what waits; the Shipped tab and `history.db` are open. One UI (doc 73, NEX-441): one contract for every view, go-to on the dot, one form per fact. Bets done before launch: checked on this commit, `ngt demo`, the herdr plugin, quick wins. After launch: stacks, PR triage for maintainers.
+
 **Launch.** The first public release.
 
-**P1.** The matching MCP tools first, then "what broke main" and a watch mode on the event store; headless CLI (pr list/show/diff/comments, ci failures/log, search, agent-context, stable IDs, --fields, JSON errors); GitLab provider via the stdio protocol; the skill file and `ngt skill install` (NEX-164), then the MCP server soon after, not deferred (NEX-174, founder 2026-10-05); `:next`, what waits on me: a derived action queue with a reason per PR and snooze until the PR changes, not a notifications inbox (NEX-64, doc 20); `:pulse`; `w` watch mode with notifications; themes and skins; tmux, zellij and OSC 52 polish; untrusted-text tagging in `agent-context`; "changes since I last looked" per PR.
+**P1.** History: much of this list was built before launch: the headless CLI, `agent-context`, the skill and `ngt skill install`, `ngt mcp`, `:next`, themes, and "changes since I last looked". Still open: `:pulse`, GitLab, a watch mode with notifications. The original list: The matching MCP tools first, then "what broke main" and a watch mode on the event store; headless CLI (pr list/show/diff/comments, ci failures/log, search, agent-context, stable IDs, --fields, JSON errors); GitLab provider via the stdio protocol; the skill file and `ngt skill install` (NEX-164), then the MCP server soon after, not deferred (NEX-174, founder 2026-10-05); `:next`, what waits on me: a derived action queue with a reason per PR and snooze until the PR changes, not a notifications inbox (NEX-64, doc 20); `:pulse`; `w` watch mode with notifications; themes and skins; tmux, zellij and OSC 52 polish; untrusted-text tagging in `agent-context`; "changes since I last looked" per PR.
 
 **P2.** `:fleet` bulk operations with dry-run, per-repo results and undo where the API allows; deployments in the change flow (many teams do not use GitHub Deployments); worktree-per-PR and "send thread to local agent"; Azure DevOps, GitHub Enterprise, Gitea and Forgejo providers; a stack map with review and CI per layer (read-only stack position moved to P1 and shipped: NEX-39).
 
@@ -221,7 +224,7 @@ A feature is done when it passes every gate below, not when it works on the auth
 - [ ] CLI command has a golden JSON test, documented exit codes and a `--help` an agent can read
 - [ ] JSON field names and flags are additive relative to the last release (schema drift check)
 - [ ] Writes require `--confirm`; bulk writes print a dry-run first; a test proves both
-- [ ] Untrusted host text is tagged in agent output: `meta.untrusted_fields` and each row's `trust` (`agent-context` itself is planned, NEX-236)
+- [ ] Untrusted host text is tagged in agent output: `meta.untrusted_fields` and each row's `trust`; `agent-context` fences it (built, NEX-236)
 - [ ] A rate-limit response (403/429) never crashes the UI; backoff and a visible sync status instead
 - [ ] Keybinding and config changes are additive; removed ones print a deprecation hint for one release
 - [ ] An ADR exists for any new dependency or architectural choice
