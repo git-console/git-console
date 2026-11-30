@@ -194,7 +194,9 @@ tool copies the matching section into the GitHub release notes.
   Activity, and the PR view says `✶ following`
   (`(yours)` for your own). A muted PR of yours has none. The star shows
   once ngt has read the whole set; before that the list has no cells for
-  it. `*` says what it will do: follow, unfollow, mute or unmute.
+  it. `*` says what it will do: follow, unfollow, mute or unmute. In
+  Activity, landed and a commit in search, `*` acts on the row's PR when
+  what you follow holds it (muted too); else it is not offered there.
 - What you follow keeps its repo in my world until it ends (NEX-438):
   the repo of a PR or issue you follow, and of an issue's fix, is read by
   every sync (`ngt sync`, the TUI's, and `--sync` of `activity`,

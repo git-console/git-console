@@ -394,6 +394,11 @@ no blank says "not followed". A muted PR of mine has none. The PR view
 says `✶ following` after its reference, and `(yours)` when it is mine.
 Landed finds a landing's PR by its repo name and number: a renamed repo, or
 a landing whose PR is not known (`PrLink::Unknown`), shows the blank.
+`*` on a row that names its PR so (Activity, landed, a commit in search)
+acts on the PR that the whole set holds by that repo and number, muted
+too (`Follows::id_of`, #889), and says what it will do by the same rule as
+on a stored row. A PR the set does not hold, or one name and number on
+two hosts, has no `*` there: its ID is not known, and `*` makes no guess.
 
 In a list a followed row's mark is its star and the four cells of its path
 before the title (`✶ ✓◉◦◦`, seven cells with the space after them; one

@@ -3523,9 +3523,13 @@ impl App {
 
     /// What `*` acts on (NEX-438): the change of the view's row, which a
     /// Following row names also when its PR or issue is not stored; else
-    /// the issue under the cursor, else its stored PR. `None`: none, or
-    /// what is followed is not known yet.
+    /// the issue under the cursor, else its stored PR, else the PR a row
+    /// names by repo and number (Activity, landed, a commit in search) when
+    /// the whole set holds it (#889). `None`: none, what is followed is not
+    /// known yet, or a PR by number the set does not hold: its ID is not
+    /// known, and `*` makes no guess.
     fn follow_target(&self) -> Option<ngt_core::follows::Key> {
+        use crate::subject::PrAt;
         use ngt_core::follows::Key;
         self.followed.as_ref()?;
         if let Some(key) = self.top().follow_key() {
@@ -3534,8 +3538,12 @@ impl App {
         let subject = self.top().subject();
         match (subject.issue, subject.pr) {
             (Some(i), _) => Some(Key::Issue(i.id.clone())),
-            (None, Some(crate::subject::PrAt::Row(pr))) => Some(Key::Pr(pr.id.clone())),
-            _ => None,
+            (None, Some(PrAt::Row(pr))) => Some(Key::Pr(pr.id.clone())),
+            (None, Some(PrAt::Number(repo, number))) => {
+                let id = self.follows.as_ref()?.id_of(repo, number)?;
+                Some(Key::Pr(id.clone()))
+            }
+            (None, None) => None,
         }
     }
 

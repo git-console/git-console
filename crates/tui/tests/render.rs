@@ -57232,6 +57232,80 @@ mod star {
         assert_eq!(screen.matches('✶').count(), 1, "{screen}");
     }
 
+    /// #889: landed and Activity name a row's PR by its repo and number.
+    /// `*` acts on it when the whole set holds it, and says what it will
+    /// do by the same rule as on a stored row: unfollow a chosen PR,
+    /// unmute a muted one. A PR the set does not hold has no `*` there (its
+    /// ID is not known: no guess), nor before the set is whole.
+    #[test]
+    fn star_acts_on_a_pr_named_by_its_number() {
+        let label = |h: &mut Harness| {
+            h.press(KeyCode::Char('?'));
+            type_text(h, "*");
+            let help = h.screen(120, 35);
+            h.press(KeyCode::Esc);
+            h.press(KeyCode::Esc);
+            let words = help.split_whitespace().collect::<Vec<_>>().join(" ");
+            ["unfollow", "unmute", "mute", "follow"]
+                .into_iter()
+                .find(|w| words.contains(&format!("* {w} ")))
+                .unwrap_or_else(|| panic!("{help}"))
+        };
+        let star = |h: &mut Harness| {
+            let _ = commands_of(h);
+            h.press(KeyCode::Char('*'));
+            commands_of(h)
+                .into_iter()
+                .filter_map(|c| match c {
+                    Command::Follow { key } => Some(key),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut pr = queue()[0].clone();
+        pr.id.number = 14437;
+        pr.pr_ref.full_name = "cli/cli".into();
+        let key = ngt_core::follows::Key::Pr(pr.id.clone());
+        // Landed: the cursor is on #14437's landing.
+        for (follow, says) in [(Follow::Chosen, "unfollow"), (Follow::Muted, "unmute")] {
+            let mut h = super::landed_view::opened(IconSet::Unicode);
+            sent(&mut h, vec![followed(&pr, follow)], Some(NOW - MIN), 0);
+            assert_eq!(label(&mut h), says, "{follow:?}");
+            assert_eq!(star(&mut h), std::slice::from_ref(&key), "{follow:?}");
+        }
+        // The next landing's #4812 is not in the set: no `*`.
+        let mut h = super::landed_view::opened(IconSet::Unicode);
+        sent(
+            &mut h,
+            vec![followed(&pr, Follow::Chosen)],
+            Some(NOW - MIN),
+            0,
+        );
+        h.press(KeyCode::Char('j'));
+        assert!(h.screen(120, 35).contains("› ✗ 10:11"), "on #4812");
+        assert_eq!(star(&mut h), []);
+        // Before the set is whole: no `*` either.
+        let mut h = super::landed_view::opened(IconSet::Unicode);
+        sent(
+            &mut h,
+            vec![followed(&pr, Follow::Chosen)],
+            Some(NOW - MIN),
+            3,
+        );
+        assert_eq!(star(&mut h), []);
+        // Activity: the merge of #14437, one row down.
+        let mut h = super::activity_view::opened(IconSet::Unicode);
+        sent(
+            &mut h,
+            vec![followed(&pr, Follow::Chosen)],
+            Some(NOW - MIN),
+            0,
+        );
+        h.press(KeyCode::Char('j'));
+        assert_eq!(label(&mut h), "unfollow");
+        assert_eq!(star(&mut h), [key]);
+    }
+
     /// The PR view says that it is followed, and that it is mine; a muted
     /// one says nothing.
     #[test]

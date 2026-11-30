@@ -361,9 +361,18 @@ impl Follows {
 
     /// The followed PR `repo#number`; `None`: not followed, or muted.
     pub fn by_ref(&self, repo: &str, number: u64) -> Option<&Followed> {
+        self.id_of(repo, number).and_then(|id| self.pr(id))
+    }
+
+    /// The ID of the PR `repo#number` that the set holds, muted too
+    /// (#889): what `*` acts on for a row that names its PR so. `None`:
+    /// not in the set, or two PRs of that name and number (two hosts), as
+    /// the name says nothing of the host: no guess.
+    pub fn id_of(&self, repo: &str, number: u64) -> Option<&PrId> {
         let refs = self.refs.get(&number)?;
-        let (_, id) = refs.iter().find(|(r, _)| r.eq_ignore_ascii_case(repo))?;
-        self.pr(id)
+        let mut named = refs.iter().filter(|(r, _)| r.eq_ignore_ascii_case(repo));
+        let (_, id) = named.next()?;
+        named.next().is_none().then_some(id)
     }
 
     /// The followed PR; `None`: not followed, or muted.
@@ -909,5 +918,30 @@ mod follows_tests {
         assert_eq!(f.how(&id(2)), Some(Follow::Muted));
         assert!(f.follows_ref("org/api", 1) && !f.follows_ref("org/api", 2));
         assert!(!f.follows_ref("org/api", 4));
+    }
+
+    /// #889: a PR that a row names by repo and number is the ID the set
+    /// holds, muted too, the repo in any case. Not in the set, or the same
+    /// name and number on two hosts: none, never a guess.
+    #[test]
+    fn a_pr_by_its_number_is_one_id_or_none() {
+        let f = Follows::of(&view(Some(1), Some(0))).expect("whole");
+        let id = |n| match row(n, Follow::Auto).what {
+            What::Pr(id, _) => id,
+            What::Issue(..) => unreachable!(),
+        };
+        assert_eq!(f.id_of("org/api", 1), Some(&id(1)));
+        assert_eq!(f.id_of("ORG/Api", 2), Some(&id(2)), "muted too");
+        assert_eq!(f.id_of("org/api", 4), None);
+        assert_eq!(f.id_of("org/web", 1), None);
+        let mut two = view(Some(1), Some(0));
+        let mut other = row(1, Follow::Chosen);
+        if let What::Pr(id, _) = &mut other.what {
+            id.host = ngt_proto::Host::parse("ghe.example.com").expect("a host");
+        }
+        two.rows.push(other);
+        let f = Follows::of(&two).expect("whole");
+        assert_eq!(f.id_of("org/api", 1), None, "two hosts");
+        assert_eq!(f.id_of("org/api", 3), Some(&id(3)));
     }
 }
