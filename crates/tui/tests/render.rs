@@ -55008,6 +55008,7 @@ mod following_tab {
             repo,
             follow: Follow::Auto,
             past_end: false,
+            title: None,
             standing,
             waits: None,
         }
@@ -55029,6 +55030,7 @@ mod following_tab {
             follow: Follow::Chosen,
             past_end: false,
             standing: None,
+            title: None,
             waits: None,
         }
     }
@@ -55314,6 +55316,7 @@ mod following_tab {
                     follow: Follow::Chosen,
                     past_end: false,
                     standing: at(Stage::Review, Track::On, 0),
+                    title: None,
                     waits: None,
                 });
             }
@@ -56905,6 +56908,7 @@ mod star {
             repo: pr.pr_ref.full_name.clone(),
             follow,
             standing: None,
+            title: None,
             past_end: false,
             waits: None,
         }
@@ -57101,6 +57105,7 @@ mod star {
             follow: Follow::Chosen,
             past_end: false,
             standing: None,
+            title: None,
             waits: None,
         };
         sent(&mut h, vec![row.clone()], Some(NOW - MIN), 0);

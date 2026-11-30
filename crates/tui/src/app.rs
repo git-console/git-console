@@ -3630,23 +3630,26 @@ impl App {
                 // or 30 days after its end. The whole set says it: mine
                 // there is auto or muted, and mine past its end is not in
                 // it, or chosen. A PR it does not list yet (a sync before
-                // its pass) is mine when open and by me.
-                let open_by_me = match self.top().subject().pr {
-                    Some(crate::subject::PrAt::Row(pr)) if pr.id == *id => {
-                        let me = self
-                            .account
-                            .as_deref()
-                            .map(crate::components::text::login_of);
-                        let author = pr.author_login.as_deref();
-                        pr.state == ngt_proto::PrState::Open
-                            && matches!((author, me), (Some(a), Some(m)) if a.eq_ignore_ascii_case(m))
-                    }
-                    _ => false,
-                };
+                // its pass) is mine when open and by me. Whose it is must
+                // be known (#897): with no author, or no account, core
+                // cannot tell, and `*` names no action.
                 let mine = match how {
                     Some(Follow::Auto | Follow::Muted) => true,
                     Some(Follow::Chosen) => false,
-                    None => open_by_me,
+                    None => {
+                        let row = match self.top().subject().pr {
+                            Some(crate::subject::PrAt::Row(pr)) if pr.id == *id => Some(pr),
+                            _ => None,
+                        };
+                        let me = (self.account.as_deref()).map(crate::components::text::login_of);
+                        match (row, row.and_then(|pr| pr.author_login.as_deref()), me) {
+                            (Some(pr), Some(author), Some(me)) => {
+                                pr.state == ngt_proto::PrState::Open
+                                    && author.eq_ignore_ascii_case(me)
+                            }
+                            _ => return general,
+                        }
+                    }
                 };
                 (how, mine)
             }
@@ -7223,13 +7226,13 @@ mod tests {
     /// #865: `*`'s label says what core will do, by core's rule for mine:
     /// my open PR is muted; mine 30 days past its end is not in the set
     /// and is followed; a chosen one is unfollowed; mine in the set is
-    /// muted or unmuted.
+    /// muted or unmuted. #897: with no author, the general entry.
     #[test]
     fn star_says_what_core_does_by_its_rule_for_mine() {
         use ngt_core::cache::SectionView;
         use ngt_core::followed::{FollowedRow, FollowedView, What};
         use ngt_core::standing::Follow;
-        let label = |state: ngt_proto::PrState, how: Option<Follow>| {
+        let label = |state: ngt_proto::PrState, how: Option<Follow>, author: Option<&str>| {
             let (tx, _rx) = mpsc::channel(8);
             let mut app = App::new(
                 Theme::new(IconSet::Unicode, false),
@@ -7241,7 +7244,7 @@ mod tests {
                 previous: None,
             });
             let mut pr = fixture_pr();
-            pr.author_login = Some("Me".into());
+            pr.author_login = author.map(str::to_owned);
             pr.state = state;
             let rows = how
                 .map(|follow| FollowedRow {
@@ -7250,6 +7253,7 @@ mod tests {
                     follow,
                     past_end: false,
                     standing: None,
+                    title: None,
                     waits: None,
                 })
                 .into_iter()
@@ -7268,11 +7272,15 @@ mod tests {
             app.follow_entry().label.trim_end()
         };
         use ngt_proto::PrState::{Merged, Open};
-        assert_eq!(label(Open, None), "mute", "open, by me, not listed yet");
-        assert_eq!(label(Merged, None), "follow", "mine past its end");
-        assert_eq!(label(Merged, Some(Follow::Chosen)), "unfollow");
-        assert_eq!(label(Merged, Some(Follow::Auto)), "mute");
-        assert_eq!(label(Open, Some(Follow::Muted)), "unmute");
+        let me = Some("Me");
+        assert_eq!(label(Open, None, me), "mute", "open, by me, not listed yet");
+        assert_eq!(label(Merged, None, me), "follow", "mine past its end");
+        assert_eq!(label(Merged, Some(Follow::Chosen), me), "unfollow");
+        assert_eq!(label(Merged, Some(Follow::Auto), me), "mute");
+        assert_eq!(label(Open, Some(Follow::Muted), me), "unmute");
+        assert_eq!(label(Open, None, Some("octocat")), "follow", "another's");
+        // #897: whose it is is not known, so `*` names no action.
+        assert_eq!(label(Open, None, None), "follow or mute");
     }
 
     #[test]

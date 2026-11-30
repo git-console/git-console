@@ -5031,6 +5031,7 @@ fn a_keystroke_in_a_full_following_tab_repaints_within_budget() {
                 repo,
                 follow: Follow::Chosen,
                 past_end: false,
+                title: None,
                 standing: Some(Standing {
                     stage: Stage::Queue,
                     track,
@@ -5177,6 +5178,7 @@ fn a_following_tab_with_the_numbers_that_wait_repaints_within_budget() {
                 repo: format!("example-org-{}/service-{:02}", i % 7, i % 40),
                 follow: Follow::Chosen,
                 past_end: false,
+                title: None,
                 standing: Some(Standing {
                     stage,
                     track: Track::On,

@@ -3541,6 +3541,7 @@ mod tests {
                 repo: "org/api".into(),
                 follow: Follow::Auto,
                 past_end: false,
+                title: None,
                 standing: at.map(|(stage, track)| Standing {
                     stage,
                     track,

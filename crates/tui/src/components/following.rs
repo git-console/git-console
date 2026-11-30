@@ -995,6 +995,7 @@ mod tests {
             repo,
             follow: Follow::Auto,
             past_end: false,
+            title: None,
             standing,
             waits: None,
         }
@@ -1097,6 +1098,7 @@ mod tests {
             repo: "org/api-gateway".into(),
             follow: Follow::Chosen,
             past_end: false,
+            title: None,
             standing,
             waits: None,
         }

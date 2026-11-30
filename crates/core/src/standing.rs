@@ -316,15 +316,41 @@ pub fn of(f: &Facts<'_>) -> Standing {
             let ages = Ages::default().list(Some(f.summary.fetched_at_ms));
             (Stage::Closed, Track::On, ages, End { since_ms, ..end })
         }
-        PrState::Merged => merged(f, &journey),
+        PrState::Merged => merged(f.landing, f.now_ms, &journey),
     };
+    standing(stage, track, &ages, end, f.now_ms)
+}
+
+/// The standing of a merged PR that only Landed knows (#897): no PR row,
+/// so no detail and no review. Its landing says its CI on main, its
+/// release, its reverts and its end, by `merged`'s rules; it ages as
+/// any landing does (`old_ms` from the landing's read). Its merge time is
+/// not known (no detail): `since_ms` is a release's, else none.
+pub fn of_landing(landing: &PrLanding, now_ms: i64) -> Standing {
+    let journey = journey::of(&journey::Input {
+        // Not read: `merged` reads only the journey's merge, its CI on
+        // the base and its reverts, none of which comes from it.
+        created_at_ms: landing.commits.first().map_or(now_ms, |c| c.landed_at_ms),
+        state: PrState::Merged,
+        author: None,
+        life: None,
+        landing: Some(landing),
+        base: None,
+        now_ms,
+    });
+    let (stage, track, ages, end) = merged(Some(landing), now_ms, &journey);
+    standing(stage, track, &ages, end, now_ms)
+}
+
+/// A standing from its parts, as of `now_ms`.
+fn standing(stage: Stage, track: Track, ages: &Ages, end: End, now_ms: i64) -> Standing {
     let as_of_ms = ages.as_of_ms();
     Standing {
         stage,
         ci: end.ci,
         since_ms: end.since_ms,
         as_of_ms,
-        old_ms: as_of_ms.filter(|_| ages.old(f.now_ms)),
+        old_ms: as_of_ms.filter(|_| ages.old(now_ms)),
         release: end.release,
         via: end.via,
         track,
@@ -554,16 +580,20 @@ fn failing(d: &PrDetailView) -> Option<(u64, Option<i64>)> {
     (!failed.is_empty()).then_some((failed.len() as u64, first))
 }
 
-fn merged(f: &Facts<'_>, j: &journey::Journey) -> (Stage, Track, Ages, End) {
+fn merged(
+    landing: Option<&PrLanding>,
+    now_ms: i64,
+    j: &journey::Journey,
+) -> (Stage, Track, Ages, End) {
     let merged_at = j.stage(journey::Kind::Merged).at_ms;
     let end = End {
         since_ms: merged_at,
         ..End::default()
     };
-    let read = f.landing.and_then(|l| l.read_ms);
+    let read = landing.and_then(|l| l.read_ms);
     let ages = || Ages::default().landed(read);
     let unknown = |why, ages| (Stage::MainCi, Track::Unknown(why), ages, End::default());
-    let Some(landing) = f.landing else {
+    let Some(landing) = landing else {
         return unknown(Unknown::NotRead, Ages::default().landed(None));
     };
     use journey::State;
@@ -584,7 +614,7 @@ fn merged(f: &Facts<'_>, j: &journey::Journey) -> (Stage, Track, Ages, End) {
     if read.is_none() {
         return unknown(Unknown::NotSynced, ages());
     }
-    let now = match tip.ci_at(f.now_ms) {
+    let now = match tip.ci_at(now_ms) {
         // "No run" alone is not settled: another app's check can exist, or
         // run still. Only GitHub's rollup says that there is none.
         Ci::NoRuns if landing.rollup != Rollup::NoChecks => Ci::Unknown,

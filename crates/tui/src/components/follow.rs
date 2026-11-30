@@ -824,6 +824,7 @@ mod follows_tests {
             repo: "Org/API".into(),
             follow,
             standing: None,
+            title: None,
             past_end: false,
             waits: None,
         }

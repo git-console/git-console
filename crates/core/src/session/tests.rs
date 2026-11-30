@@ -30306,6 +30306,40 @@ async fn a_follow_that_cannot_tell_mine_saves_nothing() {
     STATE_DIR.with(|s| *s.borrow_mut() = None);
 }
 
+/// #897 (audit doubt 4): `*` on a PR that no stored fact names the author
+/// of (not stored, no landing) is neither mine nor another's: it says so,
+/// and the follow file stays empty. Before, it counted as another's and
+/// was followed.
+#[tokio::test]
+async fn a_follow_of_a_pr_nobody_wrote_saves_nothing() {
+    use crate::follows::Key;
+    fresh_clock();
+    let state_dir = Dir::new("follow-nobody-state");
+    STATE_DIR.with(|s| *s.borrow_mut() = Some(state_dir.0.clone()));
+    let dir = Dir::new("follow-nobody");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    seed(&cache, vec![pr(1)], 10 * MIN).await;
+    let state = Arc::new(State::default());
+    *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+    let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+    let mut run = Run::start(Some((cache, "me@github.com".into())), connect);
+    run.until(|u| matches!(u, Update::Followed(_))).await;
+    run.send(Command::Follow {
+        key: Key::Pr(pr_id(99)),
+    })
+    .await;
+    let answer = run
+        .until(|u| matches!(u, Update::NotSaved { .. } | Update::FollowChanged { .. }))
+        .await;
+    assert!(
+        matches!(&answer, Update::NotSaved { message } if message.contains("cannot tell whether it is yours (not read yet)")),
+        "{answer:?}"
+    );
+    let file = crate::follows::file(&state_dir.0, &owner().account);
+    assert_eq!(crate::follows::load(&file).unwrap().len(), 0);
+    STATE_DIR.with(|s| *s.borrow_mut() = None);
+}
+
 /// NEX-438 (review of #857): with no state directory, `*` says it cannot
 /// follow, as a snooze says it cannot snooze.
 #[tokio::test(start_paused = true)]

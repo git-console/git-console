@@ -168,7 +168,15 @@ PRs whose author is the account's login (in any case), open, or merged or
 closed in the last 30 days. The 30 days run from the host's end time (the
 detail's merge or close, else the landing); a PR whose end only a state
 read saw (#661: it stores the state alone) ends by that read's time, on
-ngt's clock. Chosen and muted: `<state dir>/follows/<host>-<user id>.json`
+ngt's clock. Also mine (#897): a PR no section stored whose landing in
+the last 30 days Landed read with its author, the account's login. A
+stored PR is its own read: its author decides. Such a row has Landed's
+title (`FollowedRow::title`, host text) and its standing from its landing
+alone (`standing::of_landing`): CI on main, the release and reverts, aged
+from the landing's read; its merge time is not known (no detail), so
+`since` is a release's or none. It ends 30 days after it landed. Over the
+limit these rows go before my open PRs: with no `since`, they sort after
+every row whose `since` is known. Chosen and muted: `<state dir>/follows/<host>-<user id>.json`
 (`{"version": 1, "follows": {<key>: {"how": "follow" | "mute",
 "at_ms": ...}}}`), 0600, merged per key under a lock, as snoozes. Each
 entry is read alone: one this build cannot read, a field more, a field of
@@ -178,7 +186,9 @@ is no choice; a key of another host names nothing. `*` decides "mine" by
 the same rule (#865): my PR that ended over 30 days ago, or whose end is
 not known and that last changed over 30 days ago, is followed by `*`, and
 the follow holds. When the cache cannot say whether a PR is mine, `*`
-saves nothing and says so. A file that cannot be
+saves nothing and says so; so it does when no stored fact names the
+PR's author (#897: not stored, and no landing with its author): such a PR
+is neither mine nor another's, and the `*` label names no action. A file that cannot be
 read is said in `problem`; my PRs are still followed. Muted rows are read
 without a standing and count toward neither the limit nor `held_out`. Keys are `PrId` or `IssueId`. An issue follows
 its fix at each read. End: section 1's end stages, or 30 days after the

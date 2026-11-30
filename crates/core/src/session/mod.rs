@@ -5950,16 +5950,21 @@ impl<P: Provider + Send + Sync> Session<P> {
         let followed = self.followed_read();
         self.answer_later(async move {
             // Mine by the rule of the Following read (#865). A read that
-            // fails is no answer: nothing is toggled, and it says so.
+            // fails is no answer, and nor is a PR whose author no stored
+            // fact names (#897): nothing is toggled, and it says so.
             let mine = match &key {
                 crate::follows::Key::Pr(id) => cache.mine_to_follow(id.clone(), at_ms).await,
                 // Only PRs are followed by themselves.
-                crate::follows::Key::Issue(_) => Ok(false),
+                crate::follows::Key::Issue(_) => Ok(Some(false)),
             };
             let unknown = match mine {
-                Ok(mine) => {
+                Ok(Some(mine)) => {
                     let _ = tell.send(mine);
                     None
+                }
+                Ok(None) => {
+                    drop(tell);
+                    Some("not read yet".to_owned())
                 }
                 Err(e) => {
                     tracing::warn!(

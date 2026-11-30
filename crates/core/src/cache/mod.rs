@@ -2046,9 +2046,9 @@ impl Cache {
     }
 
     /// Whether `*` on PR `id` mutes it, as of `now_ms` (#865): mine, and
-    /// followed by itself by the rule of [`Cache::followed`]. A PR not
-    /// stored is not mine. See [`read::mine_to_follow`].
-    pub async fn mine_to_follow(&self, id: PrId, now_ms: i64) -> Result<bool> {
+    /// followed by itself by the rule of [`Cache::followed`]. `None`: no
+    /// stored fact says who wrote it (#897). See [`read::mine_to_follow`].
+    pub async fn mine_to_follow(&self, id: PrId, now_ms: i64) -> Result<Option<bool>> {
         let host = self.account.host.clone();
         let login = self.login.clone();
         self.read(move |conn| read::mine_to_follow(conn, &host, &login, &id, now_ms))

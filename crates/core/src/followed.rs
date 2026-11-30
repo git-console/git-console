@@ -43,6 +43,10 @@ pub struct FollowedRow {
     /// Where it stands; for an issue, where its fix stands. `None`: not
     /// known. An issue without a known fix has none.
     pub standing: Option<Standing>,
+    /// A PR that is not stored: the title Landed read of it (#897), the
+    /// only title such a row has. `None` for every other row: its title is
+    /// its stored PR's or issue's. Host text.
+    pub title: Option<String>,
     /// How long the thing it waits on usually takes (#669 items 1 and 2),
     /// as the read measured its repo. `None`: its stage waits on neither,
     /// it is muted, or its path ended.
@@ -89,7 +93,8 @@ impl FollowedRow {
     /// Host text. `None`: not known.
     pub fn title(&self) -> Option<&str> {
         match &self.what {
-            What::Pr(_, pr) => pr.as_ref().map(|p| p.title.as_str()),
+            What::Pr(_, Some(pr)) => Some(pr.title.as_str()),
+            What::Pr(_, None) => self.title.as_deref(),
             What::Issue(_, i) => i.as_ref().map(|i| i.record.title.as_str()),
         }
     }

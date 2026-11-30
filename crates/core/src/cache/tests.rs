@@ -18083,6 +18083,148 @@ mod flow_rows {
         );
     }
 
+    /// #897 (the Follow audit's case): a PR of mine that no section
+    /// stored, merged and landed. Landed holds it, with its author, me
+    /// (in any case). It is followed, with its title and its CI on main
+    /// from the landing alone; its standing ages from the landing's read.
+    /// `*` on it mutes, and the world sync keeps its repo. Another's
+    /// landing is not mine. A landing whose author is not known is
+    /// neither: `*` cannot tell. 30 days after it landed, it leaves both
+    /// reads.
+    #[tokio::test]
+    async fn my_pr_that_only_landed_knows_is_followed() {
+        use crate::followed::What;
+        use crate::standing::{Follow, Stage};
+        const DAY: i64 = 86_400_000;
+        let main = "refs/heads/main";
+        let events = vec![
+            ev(21, "push", main, 'b'),
+            ev(22, "push", main, 'c'),
+            ev(23, "push", main, 'd'),
+        ];
+        let (_dir, cache) = setup("followed-landed-only", events).await;
+        let by = |mut c: LandedCommit, who: Option<&str>| {
+            c.pr_facts.as_mut().unwrap().author_login = who.map(str::to_owned);
+            c
+        };
+        let commits = vec![
+            by(commit(23, 'd', 0, PrLink::Pr(72), Some("Nobody")), None),
+            commit(22, 'c', 0, PrLink::Pr(71), Some("Theirs")),
+            by(
+                commit(21, 'b', 0, PrLink::Pr(70), Some("Agent fix")),
+                Some("User1"),
+            ),
+        ];
+        let runs = vec![
+            run(1, 1, "CI", 'b', "success", 1),
+            run(2, 1, "CI", 'c', "success", 1),
+            run(3, 1, "CI", 'd', "success", 1),
+        ];
+        let read = listed(landed(commits, &[21, 22, 23], runs), T - 40 * DAY);
+        cache.record_landed(read, T, T).await.unwrap();
+        let id = |n| PrId {
+            host: Host::github_com(),
+            repo_db_id: 1,
+            number: n,
+        };
+        let view = cache.followed(Default::default(), T).await.unwrap();
+        let row = (view.rows.iter())
+            .find(|r| r.number() == 70)
+            .unwrap_or_else(|| panic!("{view:?}"));
+        assert!(matches!(row.what, What::Pr(_, None)), "not stored");
+        assert_eq!((row.follow, row.title()), (Follow::Auto, Some("Agent fix")));
+        let standing = row.standing.as_ref().expect("from its landing");
+        assert_eq!(
+            (standing.stage, standing.since_ms),
+            (Stage::Unreleased, None)
+        );
+        assert_eq!(standing.as_of_ms, Some(T), "the landing's read");
+        assert!(
+            !view.rows.iter().any(|r| matches!(r.number(), 71 | 72)),
+            "{view:?}"
+        );
+        // One rule: `*` mutes it; another's is not mine; whose #72 is, no
+        // stored fact says.
+        let mut stars = Vec::new();
+        for n in [70, 71, 72] {
+            stars.push(cache.mine_to_follow(id(n), T).await.unwrap());
+        }
+        assert_eq!(stars, [Some(true), Some(false), None]);
+        let repos = cache.followed_repos(Default::default(), T).await.unwrap();
+        assert_eq!(repos, [1]);
+        let whole = super::repos_by_the_whole_read(&cache, Default::default(), T).await;
+        assert_eq!(repos, whole);
+        // 30 days after it landed: no longer mine to follow, in either read.
+        let later = T + 31 * DAY;
+        let view = cache.followed(Default::default(), later).await.unwrap();
+        assert!(!view.rows.iter().any(|r| r.number() == 70), "{view:?}");
+        assert_eq!(
+            cache.mine_to_follow(id(70), later).await.unwrap(),
+            Some(false)
+        );
+        let repos = cache
+            .followed_repos(Default::default(), later)
+            .await
+            .unwrap();
+        let whole = super::repos_by_the_whole_read(&cache, Default::default(), later).await;
+        assert_eq!((repos.as_slice(), whole.as_slice()), (&[][..], &[][..]));
+    }
+
+    /// #897 (review of the design, 3): over the limit, the PRs only
+    /// Landed knows are held out before my open PRs. With 495 open PRs of
+    /// mine and 10 landing-only ones, 505 are followed: the 5 held out are
+    /// landing-only, every open PR stays, and the view says 5 are held
+    /// out.
+    #[tokio::test]
+    async fn landing_only_rows_go_before_my_open_prs() {
+        use crate::followed::What;
+        let main = "refs/heads/main";
+        let letters: Vec<char> = ('e'..='n').collect();
+        let events: Vec<EventRecord> = (0..10u64)
+            .map(|i| ev(31 + i, "push", main, letters[i as usize]))
+            .collect();
+        let (_dir, cache) = setup("followed-landing-only-limit", events).await;
+        let open: Vec<PrRecord> = (1000..1495)
+            .map(|n| {
+                let mut p = pr(1, n, "open, mine", T - 2 * 60_000);
+                p.author_login = Some("user1".into());
+                p
+            })
+            .collect();
+        cache
+            .record_section_fetch(fetch("mine", T - 60_000, true, open))
+            .await
+            .unwrap();
+        let commits: Vec<LandedCommit> = (0..10u64)
+            .rev()
+            .map(|i| {
+                let mut c = commit(
+                    31 + i,
+                    letters[i as usize],
+                    0,
+                    PrLink::Pr(900 + i),
+                    Some("Landed"),
+                );
+                c.pr_facts.as_mut().unwrap().author_login = Some("user1".into());
+                c
+            })
+            .collect();
+        let read = landed(commits, &(31..41).collect::<Vec<_>>(), Vec::new());
+        cache
+            .record_landed(listed(read, T - 86_400_000), T, T)
+            .await
+            .unwrap();
+        let view = cache.followed(Default::default(), T).await.unwrap();
+        assert_eq!(view.held_out, Some(5));
+        let open_kept = (view.rows.iter())
+            .filter(|r| (1000..1495).contains(&r.number()))
+            .count();
+        let landing_only = (view.rows.iter())
+            .filter(|r| matches!(r.what, What::Pr(_, None)) && (900..910).contains(&r.number()))
+            .count();
+        assert_eq!((open_kept, landing_only), (495, 5));
+    }
+
     /// #669: Following measures each repo once. PRs #7, #8 and #9 of repo
     /// 1 landed as `b`, `c` and `d`, and wait on main CI: one read of the
     /// repo's push runs gives each row the repo's number, with its own
@@ -33465,7 +33607,19 @@ async fn star_and_following_share_one_rule_for_mine() {
     for n in 1..=6 {
         mine.push(cache.mine_to_follow(id(n), now).await.unwrap());
     }
-    assert_eq!(mine, [true, true, false, false, false, false]);
+    // #6 is not stored, and nothing says who wrote it: neither (#897).
+    let some = |b| Some(b);
+    assert_eq!(
+        mine,
+        [
+            some(true),
+            some(true),
+            some(false),
+            some(false),
+            some(false),
+            None
+        ]
+    );
     let rows = async |choices: Choices| -> Vec<(u64, Follow)> {
         let view = cache.followed(choices, now).await.unwrap();
         view.rows.iter().map(|r| (r.number(), r.follow)).collect()
@@ -33543,6 +33697,7 @@ fn following_holds_out_the_oldest_ended_first() {
         repo: "org/repo1".into(),
         follow: Follow::Auto,
         past_end: false,
+        title: None,
         standing: Some(Standing {
             stage,
             track: Track::On,
@@ -34858,35 +35013,54 @@ async fn followed_repos_are_those_of_the_whole_read() {
     assert_eq!(fast, repos_by_the_whole_read(&cache, choices, later).await);
 }
 
-/// #871: over `followed::LIMIT` followed, the limit holds rows out by
-/// their standings, and the world sync's read is the whole read's.
+/// #871, #897: over `followed::LIMIT` followed, the world sync's read is
+/// the whole read's. With more than the limit not ended, the limit
+/// chooses by standings (the whole read decides). With the ended ones
+/// over it, the limit holds those out first and keeps every repo of the
+/// rest (the fast read holds): 470 open of mine and 50 closed in repo 20,
+/// which keeps no repo.
 #[tokio::test]
 async fn followed_repos_over_the_limit_are_the_whole_reads() {
     const DAY: i64 = 24 * 60 * 60 * 1000;
     let now = 100 * DAY;
-    let dir = Dir::new("followed-repos-limit");
-    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
-    let n = crate::followed::LIMIT as u64 + 2;
-    let prs: Vec<PrRecord> = (1..=n)
+    let limit = crate::followed::LIMIT as u64;
+    let mine = |repo: u64, i: u64, state: PrState| {
+        let mut p = pr(repo, i, "mine", now - DAY - i as i64);
+        p.author_login = Some("user1".into());
+        p.state = state;
+        p
+    };
+    let not_ended: Vec<PrRecord> = (1..=limit + 2)
         .map(|i| {
-            let mut p = pr(1 + i % 7, i, "mine", now - DAY - i as i64);
-            p.author_login = Some("user1".into());
-            p.state = if i % 3 == 0 {
+            let state = if i % 3 == 0 {
                 PrState::Merged
             } else {
                 PrState::Open
             };
-            p
+            mine(1 + i % 7, i, state)
         })
         .collect();
-    cache
-        .record_section_fetch(fetch("s", now - DAY, true, prs))
-        .await
-        .unwrap();
-    let fast = cache.followed_repos(Default::default(), now).await.unwrap();
-    let whole = repos_by_the_whole_read(&cache, Default::default(), now).await;
-    assert!(!whole.is_empty());
-    assert_eq!(fast, whole);
+    let ended: Vec<PrRecord> = (1..=limit - 30)
+        .map(|i| mine(1 + i % 7, i, PrState::Open))
+        .chain((1..=50).map(|i| mine(20, 10_000 + i, PrState::Closed)))
+        .collect();
+    for (name, prs) in [("past the limit", not_ended), ("ended over it", ended)] {
+        let dir = Dir::new(&format!("followed-repos-limit-{}", name.len()));
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        cache
+            .record_section_fetch(fetch("s", now - DAY, true, prs))
+            .await
+            .unwrap();
+        let view = cache.followed(Default::default(), now).await.unwrap();
+        assert!(view.held_out.unwrap() > 0, "{name}: over the limit");
+        let fast = cache.followed_repos(Default::default(), now).await.unwrap();
+        let whole = repos_by_the_whole_read(&cache, Default::default(), now).await;
+        assert!(
+            !whole.is_empty() && !whole.contains(&20),
+            "{name}: {whole:?}"
+        );
+        assert_eq!(fast, whole, "{name}");
+    }
 }
 
 /// Review of #860, 2: a chosen PR ends 30 days after its merge, whatever

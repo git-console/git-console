@@ -1723,6 +1723,12 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- The Following read is faster on a cache with many merged PRs (#897):
+  each merged PR's landing read every revert of the cache, and its
+  repo's releases and runs, again. On a real cache of 500 followed it
+  took 426 ms, and 128 ms now; the world sync's read of their repos
+  took 425 ms, and 97 ms now (`main` before #897: 202 ms and 216 ms for
+  297 followed).
 - The `:ci` board header fits on one line at 80 columns (#881). Where a
   form does not fit, it takes the next, shorter one: `N ?` and `N in
   queue`; then no merge-queue count (the MERGE QUEUE part lists those
@@ -2733,6 +2739,14 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- Following follows my PRs that no section stored (#897). A PR opened
+  and merged between two syncs, or while no TUI ran, was never followed;
+  on one account that was 301 of 582 recent PRs. A landing whose PR's
+  author is the account (as Landed read it) now counts, with Landed's
+  title, its CI on main and its release, for 30 days after it landed.
+  `*` on a PR whose author no stored fact names saves nothing and says
+  "cannot tell whether it is yours (not read yet)", where it took the PR
+  for another's and followed it.
 - A landing whose only failing checks were cancelled no longer reads
   "main CI fails" (#900). With cancel-in-progress, 9 of 117 merged PRs
   of one repo read off track, although each check passed, was skipped

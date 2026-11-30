@@ -3142,7 +3142,14 @@ fn get_pr_in(conn: &Connection, host: &Host, id: &PrId) -> Result<Option<PrView>
         None => Ok(None),
         Some((summary, body, pk, node_id)) => {
             let since_review = since_review(conn, pk, summary.details.as_ref())?;
-            let (detail, mut landing) = standing_facts(conn, id, &summary, pk, Words::Read)?;
+            let (detail, mut landing) = standing_facts(
+                conn,
+                id,
+                &summary,
+                pk,
+                Words::Read,
+                &mut RowFacts::default(),
+            )?;
             // How often the repo releases, beside "not released" (#669):
             // only for a change that landed. Following does not read it.
             if let Some(l) = landing.as_mut().filter(|l| !l.commits.is_empty()) {
@@ -3190,6 +3197,7 @@ fn standing_facts(
     summary: &PrSummary,
     pk: i64,
     words: Words,
+    facts: &mut RowFacts<'_>,
 ) -> Result<(Option<PrDetailView>, Option<crate::landed::PrLanding>)> {
     let mut detail = pr_detail_with(conn, pk, words)?;
     // The fetch said open, and the PR ended since (#661): an end in the
@@ -3202,7 +3210,7 @@ fn standing_facts(
     }
     let landing = if summary.state == PrState::Merged {
         let merge = detail.as_ref().and_then(|d| d.merge_oid.clone()).flatten();
-        Some(pr_landing(conn, id, merge.as_deref())?)
+        Some(pr_landing_in(conn, id, merge.as_deref(), facts)?)
     } else {
         None
     };
@@ -3379,6 +3387,8 @@ fn followed_rows(
     use crate::standing::Follow;
     let limit = crate::followed::LIMIT;
     let set = followed_set(tx, host, login, choices, now_ms)?;
+    // What the rows' landings share, read once for the whole read (#897).
+    let mut row_facts = RowFacts::default();
     // A follow of a PR in `mine` (#865): it holds once the PR is no longer
     // followed by itself.
     let chose_follow = |key: &Key| {
@@ -3402,32 +3412,50 @@ fn followed_rows(
         }
         let row = match key {
             Key::Pr(id) => {
-                let (pr, standing, past_end) = match followed_pr(tx, host, &id, now_ms, !muted)? {
-                    Some(f) => {
-                        // 30 days after its end its path ended (one rule
-                        // with `*`, #865): mine is then no longer followed
-                        // by itself. A mute of it does nothing, a follow of
-                        // it holds, a chosen one stays.
-                        let past_end = f.past_end(now_ms);
-                        if past_end && follow != Follow::Chosen {
-                            if follow == Follow::Auto && chose_follow(&Key::Pr(id.clone())) {
-                                follow = Follow::Chosen;
-                            } else {
-                                continue;
+                let (pr, standing, past_end, title) =
+                    match followed_pr(tx, host, &id, now_ms, !muted, &mut row_facts)? {
+                        Some(f) => {
+                            // 30 days after its end its path ended (one rule
+                            // with `*`, #865): mine is then no longer followed
+                            // by itself. A mute of it does nothing, a follow of
+                            // it holds, a chosen one stays.
+                            let past_end = f.past_end(now_ms);
+                            if past_end && follow != Follow::Chosen {
+                                if follow == Follow::Auto && chose_follow(&Key::Pr(id.clone())) {
+                                    follow = Follow::Chosen;
+                                } else {
+                                    continue;
+                                }
                             }
+                            if let Some(need) =
+                                needs.as_mut().zip(WaitNeed::of(id.repo_db_id, &f, now_ms))
+                            {
+                                need.0.insert(Key::Pr(id.clone()), need.1);
+                            }
+                            if let Some(found) = f.found {
+                                facts.push((Key::Pr(id.clone()), found));
+                            }
+                            (Some(Box::new(f.pr)), f.standing, past_end, None)
                         }
-                        if let Some(need) =
-                            needs.as_mut().zip(WaitNeed::of(id.repo_db_id, &f, now_ms))
-                        {
-                            need.0.insert(Key::Pr(id.clone()), need.1);
-                        }
-                        if let Some(found) = f.found {
-                            facts.push((Key::Pr(id.clone()), found));
-                        }
-                        (Some(Box::new(f.pr)), f.standing, past_end)
-                    }
-                    None => (None, None, false),
-                };
+                        // Not stored: what Landed knows of it (#897), by the
+                        // same end.
+                        None => match landed_only(tx, &id, now_ms, &mut row_facts)? {
+                            Some(l) => {
+                                let past_end = l.past_end(now_ms);
+                                if past_end && follow != Follow::Chosen {
+                                    if follow == Follow::Auto && chose_follow(&Key::Pr(id.clone()))
+                                    {
+                                        follow = Follow::Chosen;
+                                    } else {
+                                        continue;
+                                    }
+                                }
+                                let standing = (!muted).then_some(l.standing);
+                                (None, standing, past_end, l.title)
+                            }
+                            None => (None, None, false, None),
+                        },
+                    };
                 let repo = match &pr {
                     Some(pr) => pr.pr_ref.full_name.clone(),
                     None => repo_name(tx, id.repo_db_id)?.unwrap_or_default(),
@@ -3438,6 +3466,7 @@ fn followed_rows(
                     follow,
                     past_end,
                     standing,
+                    title,
                     waits: None,
                 }
             }
@@ -3458,7 +3487,7 @@ fn followed_rows(
                             repo_db_id: fix.repo.db_id,
                             number: fix.number,
                         };
-                        let f = followed_pr(tx, host, &pr, now_ms, true)?;
+                        let f = followed_pr(tx, host, &pr, now_ms, true, &mut row_facts)?;
                         if let Some(found) = f.as_ref().and_then(|f| f.found.clone()) {
                             facts.push((Key::Issue(id.clone()), found));
                         }
@@ -3472,7 +3501,14 @@ fn followed_rows(
                                 let past_end = f.past_end(now_ms);
                                 (f.standing, past_end)
                             }
-                            None => (None, false),
+                            // A fix that is not stored: what Landed knows.
+                            None => match landed_only(tx, &pr, now_ms, &mut row_facts)? {
+                                Some(l) => {
+                                    let past_end = l.past_end(now_ms);
+                                    (Some(l.standing), past_end)
+                                }
+                                None => (None, false),
+                            },
                         }
                     }
                     _ => (None, false),
@@ -3487,6 +3523,7 @@ fn followed_rows(
                     follow,
                     past_end,
                     standing,
+                    title: None,
                     waits: None,
                 }
             }
@@ -3540,8 +3577,9 @@ fn followed_set(
 
 /// My PRs, at most `room`: open, or whose last change is after `since`,
 /// by the host's update or by ngt's read of its state (a state read
-/// changes no `updated_at_ms`, #661). The open first, then the newest. A
-/// rough cut: `followed` decides the 30 days by the end itself.
+/// changes no `updated_at_ms`, #661). The open first, then the newest;
+/// then those only Landed knows (#897). A rough cut: `followed` decides
+/// the 30 days by the end itself.
 fn my_prs(
     conn: &Connection,
     host: &Host,
@@ -3565,9 +3603,41 @@ fn my_prs(
             Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))
         })
         .map_err(|e| Error::cache("read my PRs", e))?;
-    let mut out = Vec::new();
+    let mut found = Vec::new();
     for row in rows {
-        let (repo, number) = row.map_err(|e| Error::cache("read my PR", e))?;
+        found.push(row.map_err(|e| Error::cache("read my PR", e))?);
+    }
+    // My PRs no section stored (#897): a landing in the window whose PR's
+    // author is me, as Landed read it. A stored PR is its own read: its
+    // author decides, above. The newest first, in the room left.
+    let left = room - i64::try_from(found.len()).unwrap_or(room);
+    if left > 0 {
+        let mut stmt = conn
+            .prepare_cached(
+                "SELECT c.repo_db_id, c.pr_number, max(e.occurred_at_ms) AS at
+                 FROM events e
+                 JOIN landed_commits c ON c.event_key = e.event_key
+                 WHERE e.occurred_at_ms >= ?2
+                   AND c.pr_state = 'pr' AND c.pr_author = ?1 COLLATE NOCASE
+                   AND NOT EXISTS (SELECT 1 FROM pull_requests p
+                                   WHERE p.repo_db_id = c.repo_db_id
+                                     AND p.number = c.pr_number)
+                 GROUP BY c.repo_db_id, c.pr_number
+                 ORDER BY at DESC, c.repo_db_id, c.pr_number
+                 LIMIT ?3",
+            )
+            .map_err(|e| Error::cache("prepare my landed PRs", e))?;
+        let rows = stmt
+            .query_map(params![login, since, left], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))
+            })
+            .map_err(|e| Error::cache("read my landed PRs", e))?;
+        for row in rows {
+            found.push(row.map_err(|e| Error::cache("read my landed PR", e))?);
+        }
+    }
+    let mut out = Vec::with_capacity(found.len());
+    for (repo, number) in found {
         let u = |v: i64, what| u64::try_from(v).map_err(|_| corrupt(what, &v.to_string()));
         out.push(PrId {
             host: host.clone(),
@@ -3616,22 +3686,70 @@ impl FollowedPr {
 }
 
 /// Whether `*` on PR `id` mutes it (#865): mine, and followed by itself
-/// as of `now_ms`, by the rule of `followed`. A PR not stored is not mine.
+/// as of `now_ms`, by the rule of `followed`. Its author is the stored
+/// PR's, else Landed's (#897). `None`: no stored fact says who wrote it,
+/// so it is neither mine nor another's (review of the #897 design).
 pub(super) fn mine_to_follow(
     conn: &Connection,
     host: &Host,
     login: &str,
     id: &PrId,
     now_ms: i64,
-) -> Result<bool> {
+) -> Result<Option<bool>> {
     let tx = conn
         .unchecked_transaction()
         .map_err(|e| Error::cache("begin read", e))?;
-    let found = followed_pr(&tx, host, id, now_ms, false)?;
+    let mine = |author: Option<&str>, past_end: bool| {
+        author.map(|a| a.eq_ignore_ascii_case(login) && !past_end)
+    };
+    let mut row_facts = RowFacts::default();
+    let found = match followed_pr(&tx, host, id, now_ms, false, &mut row_facts)? {
+        Some(f) => mine(f.pr.author_login.as_deref(), f.past_end(now_ms)),
+        None => (landed_only(&tx, id, now_ms, &mut row_facts)?)
+            .and_then(|l| mine(l.author.as_deref(), l.past_end(now_ms))),
+    };
     tx.commit().map_err(|e| Error::cache("end read", e))?;
-    Ok(found.is_some_and(|f| {
-        let author = f.pr.author_login.as_deref();
-        author.is_some_and(|a| a.eq_ignore_ascii_case(login)) && !f.past_end(now_ms)
+    Ok(found)
+}
+
+/// A PR that is not stored, as Landed knows it (#897): no section held
+/// it, but a landing names it, its author and its title. Its standing is
+/// its landing's alone (`standing::of_landing`); its end is when it
+/// landed, the host's time.
+struct LandedOnly {
+    standing: crate::standing::Standing,
+    ended_ms: i64,
+    /// Host text. `None`: Landed did not read the PR's facts.
+    title: Option<String>,
+    /// `None`: not known.
+    author: Option<String>,
+}
+
+impl LandedOnly {
+    /// 30 days after it landed (`FollowedPr::past_end`'s rule).
+    fn past_end(&self, now_ms: i64) -> bool {
+        self.ended_ms < now_ms - FOLLOWED_AFTER_END_MS
+    }
+}
+
+/// What Landed knows of PR `id`, which is not stored. `None`: no landing
+/// names it.
+fn landed_only(
+    conn: &Connection,
+    id: &PrId,
+    now_ms: i64,
+    facts: &mut RowFacts<'_>,
+) -> Result<Option<LandedOnly>> {
+    let landing = pr_landing_in(conn, id, None, facts)?;
+    let Some(tip) = landing.commits.first() else {
+        return Ok(None);
+    };
+    let facts = tip.pr_facts.as_ref();
+    Ok(Some(LandedOnly {
+        ended_ms: tip.landed_at_ms,
+        title: facts.map(|f| f.title.clone()),
+        author: facts.and_then(|f| f.author_login.clone()),
+        standing: crate::standing::of_landing(&landing, now_ms),
     }))
 }
 
@@ -3643,6 +3761,7 @@ fn followed_pr(
     id: &PrId,
     now_ms: i64,
     standing: bool,
+    facts: &mut RowFacts<'_>,
 ) -> Result<Option<FollowedPr>> {
     let sql = format!(
         "SELECT {LIST_COLUMNS}, p.pk, p.state_read_ms FROM pull_requests p
@@ -3684,7 +3803,7 @@ fn followed_pr(
             branch: None,
         }));
     }
-    let (detail, landing) = standing_facts(conn, id, &pr, pk, Words::Standing)?;
+    let (detail, landing) = standing_facts(conn, id, &pr, pk, Words::Standing, facts)?;
     let life = detail.as_ref().and_then(|d| d.life.as_ref());
     let host_end = match pr.state {
         PrState::Open => None,
@@ -3732,14 +3851,20 @@ fn followed_pr(
 ///
 /// The same repos as `followed_repos_of(followed(..))`, without each row's
 /// standing (#871): a PR's stage is read only where its end needs it.
-/// - An open PR, or one not stored: its path has not ended (an open PR's
-///   stage is a draft, review or queue, none an end).
+/// - An open PR: its path has not ended (its stage is a draft, review
+///   or queue, none an end).
+/// - One not stored: what Landed knows of it (#897), as `followed`; with
+///   no landing, not known, so not ended.
 /// - A closed one: ended (its stage is `closed`, `standing::of`).
 /// - A merged one, and an issue's fix: its standing, as `followed` reads
 ///   it: 30 days after its end, its stage.
 ///
-/// More than `followed::LIMIT` followed: the limit holds rows out by
-/// their standings, so the whole read decides, as `followed`.
+/// Over `followed::LIMIT`, the limit holds the ended rows out first
+/// (`hold_out`), and an ended row keeps no repo: while at most the limit
+/// have not ended, it changes no repo, and this read holds. Past that,
+/// the limit chooses among rows by their standings, so the whole read
+/// decides, as `followed`. A standing is read for at most twice the
+/// limit, in the set's order, as there.
 pub(super) fn followed_repos(
     conn: &Connection,
     host: &Host,
@@ -3754,37 +3879,49 @@ pub(super) fn followed_repos(
         .unchecked_transaction()
         .map_err(|e| Error::cache("begin read", e))?;
     let set = followed_set(&tx, host, login, choices, now_ms)?;
-    let followed = set.iter().filter(|(_, f, _)| *f != Follow::Muted).count();
-    if followed > crate::followed::LIMIT {
-        // The whole read, in its own snapshot: the count only chose it.
-        tx.commit().map_err(|e| Error::cache("end read", e))?;
-        let view = followed_read(conn, host, login, choices, now_ms, false)?;
-        return followed_repos_of(conn, &view.rows);
-    }
-    let mut rows = Vec::with_capacity(followed);
+    let mut row_facts = RowFacts::default();
+    let limit = crate::followed::LIMIT;
+    let mut read = 0;
+    let mut rows = Vec::new();
     for (key, follow, _) in set {
         if follow == Follow::Muted {
             continue;
         }
+        // Held out unread, as in `followed_rows`.
+        if read == 2 * limit {
+            continue;
+        }
+        read += 1;
         let row = |what, past_end| FollowedRow {
             what,
             repo: String::new(),
             follow,
             past_end,
             standing: None,
+            title: None,
             waits: None,
         };
         let (row, stage) = match key {
             Key::Pr(id) => match pr_state(&tx, &id)? {
-                None | Some(PrState::Open) => (row(What::Pr(id, None), false), None),
-                Some(PrState::Closed) => (row(What::Pr(id, None), false), Some(Stage::Closed)),
-                Some(PrState::Merged) => match followed_pr(&tx, host, &id, now_ms, true)? {
-                    Some(f) => {
-                        let stage = f.standing.as_ref().map(|s| s.stage);
-                        (row(What::Pr(id, None), f.past_end(now_ms)), stage)
+                // Not stored: what Landed knows of it (#897), as `followed`.
+                None => match landed_only(&tx, &id, now_ms, &mut row_facts)? {
+                    Some(l) => {
+                        let past_end = l.past_end(now_ms);
+                        (row(What::Pr(id, None), past_end), Some(l.standing.stage))
                     }
                     None => (row(What::Pr(id, None), false), None),
                 },
+                Some(PrState::Open) => (row(What::Pr(id, None), false), None),
+                Some(PrState::Closed) => (row(What::Pr(id, None), false), Some(Stage::Closed)),
+                Some(PrState::Merged) => {
+                    match followed_pr(&tx, host, &id, now_ms, true, &mut row_facts)? {
+                        Some(f) => {
+                            let stage = f.standing.as_ref().map(|s| s.stage);
+                            (row(What::Pr(id, None), f.past_end(now_ms)), stage)
+                        }
+                        None => (row(What::Pr(id, None), false), None),
+                    }
+                }
             },
             Key::Issue(id) => {
                 let issue = super::issues::issue(&tx, host, &id)?;
@@ -3797,9 +3934,12 @@ pub(super) fn followed_repos(
                             repo_db_id: fix.repo.db_id,
                             number: fix.number,
                         };
-                        match followed_pr(&tx, host, &pr, now_ms, true)? {
+                        match followed_pr(&tx, host, &pr, now_ms, true, &mut row_facts)? {
                             Some(f) => (f.standing.as_ref().map(|s| s.stage), f.past_end(now_ms)),
-                            None => (None, false),
+                            None => match landed_only(&tx, &pr, now_ms, &mut row_facts)? {
+                                Some(l) => (Some(l.standing.stage), l.past_end(now_ms)),
+                                None => (None, false),
+                            },
                         }
                     }
                     None => (None, false),
@@ -3810,6 +3950,13 @@ pub(super) fn followed_repos(
         if !row.ended_at(stage) {
             rows.push(row);
         }
+    }
+    if rows.len() > limit {
+        // The limit chooses among rows that have not ended: by their
+        // standings, so the whole read decides, in its own snapshot.
+        tx.commit().map_err(|e| Error::cache("end read", e))?;
+        let view = followed_read(conn, host, login, choices, now_ms, false)?;
+        return followed_repos_of(conn, &view.rows);
     }
     let repos = followed_repos_of(&tx, &rows);
     tx.commit().map_err(|e| Error::cache("end read", e))?;
@@ -3924,13 +4071,26 @@ pub(super) fn pr_landing(
     id: &PrId,
     merge: Option<&str>,
 ) -> Result<crate::landed::PrLanding> {
+    pr_landing_in(conn, id, merge, &mut RowFacts::default())
+}
+
+/// `pr_landing`, with the facts its rows share kept in `facts` for the
+/// next PR of the same transaction: every revert of the cache, each
+/// repo's releases and runs (#897: a Following read of 500 PRs read them
+/// 500 times).
+fn pr_landing_in(
+    conn: &Connection,
+    id: &PrId,
+    merge: Option<&str>,
+    facts: &mut RowFacts<'_>,
+) -> Result<crate::landed::PrLanding> {
     let repo = to_i64(id.repo_db_id, "repo ID")?;
     let commits = landed_rows(
         conn,
         PR_LANDING_FILTER,
         "",
         params![repo, to_i64(id.number, "PR number")?, merge],
-        &mut RowFacts::default(),
+        facts,
         Streaks::All,
     )?;
     let (branch, read_ms) = conn
@@ -8014,7 +8174,7 @@ fn landed_rows<P: rusqlite::Params>(
         }
     }
     let reverts_now = facts.reverts(conn)?;
-    let mut several = several_reverted(conn)?;
+    let several = facts.several(conn)?;
     // Each repo's two runs lists.
     let mut lists: std::collections::HashMap<i64, RunLists> = Default::default();
     let mut rows = Vec::with_capacity(raw.len());
@@ -8186,7 +8346,7 @@ fn landed_rows<P: rusqlite::Params>(
             (true, Some(_)) => (RevertLink::None, Vec::new()),
             // None, or several (#831): the list's commits on the branch.
             (true, None) => {
-                let mut on = several.remove(&key).unwrap_or_default().into_iter();
+                let mut on = several.get(&key).cloned().unwrap_or_default().into_iter();
                 match on.next() {
                     Some((oid, pr)) => (RevertLink::Commit { oid, pr }, on.collect()),
                     None => (RevertLink::None, Vec::new()),
@@ -8851,6 +9011,8 @@ struct RowFacts<'a> {
         std::collections::HashMap<i64, (Vec<crate::landed::StoredTag>, crate::landed::TagState)>,
     /// What reverts each repo's commits (#662).
     reverts: Option<std::rc::Rc<crate::landed::AllReverts>>,
+    /// The commits each squash of several reverts reverts (#831).
+    several: Option<std::rc::Rc<SeveralReverted>>,
     /// Each commit's red streaks, by repo and commit.
     red: std::collections::HashMap<(i64, String), Vec<crate::landed::RedWorkflow>>,
 }
@@ -8885,6 +9047,18 @@ impl<'a> RowFacts<'a> {
             None => self
                 .reverts
                 .insert(std::rc::Rc::new(all_reverts(conn)?))
+                .clone(),
+        })
+    }
+
+    /// `several_reverted`, read once for the transaction (#897: a
+    /// Following read asks once per merged PR).
+    fn several(&mut self, conn: &Connection) -> Result<std::rc::Rc<SeveralReverted>> {
+        Ok(match &self.several {
+            Some(s) => s.clone(),
+            None => self
+                .several
+                .insert(std::rc::Rc::new(several_reverted(conn)?))
                 .clone(),
         })
     }
