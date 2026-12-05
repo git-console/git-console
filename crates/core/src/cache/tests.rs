@@ -36,11 +36,13 @@ fn newer_than_any_step() -> i64 {
     i64::try_from(schema::STEPS.len()).unwrap() + 1
 }
 
-/// Undoes steps 103 (#904: its column; step 103 makes `change_events`
-/// again from its rows, so the table may stay) and 102 (#891): no review
-/// wait. Run it first in a test that sets `user_version` to the step
-/// before it. The other `UNDO_` texts undo them too.
+/// Undoes steps 104 (#905), 103 (#904: its column; step 103 makes
+/// `change_events` again from its rows, so the table may stay) and 102
+/// (#891): no passed checks of a rollup, no review wait. Run it first in
+/// a test that sets `user_version` to 101. The other `UNDO_` texts undo
+/// them too.
 const UNDO_101: &str = "
+ALTER TABLE landed_commits DROP COLUMN rollup_passed;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
 ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE review_wait_prs; DROP TABLE review_wait_reads;
@@ -50,6 +52,7 @@ DROP TABLE review_wait_prs; DROP TABLE review_wait_reads;
 /// change log. Run it first in a test that sets `user_version` to 99. The
 /// other `UNDO_` texts undo them too.
 const UNDO_99: &str = "
+ALTER TABLE landed_commits DROP COLUMN rollup_passed;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
 ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
@@ -62,6 +65,7 @@ DROP TABLE change_events; DROP TABLE changes;
 /// again, `IF NOT EXISTS`). Run it first in a test that sets `user_version` to 97. The
 /// other `UNDO_` texts undo them too.
 const UNDO_97: &str = "
+ALTER TABLE landed_commits DROP COLUMN rollup_passed;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
 ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
@@ -76,6 +80,7 @@ ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs 
 /// of the commits a squash of several reverts reverts. Run it first in a test that sets
 /// `user_version` to 96. The other `UNDO_` texts undo them too.
 const UNDO_96: &str = "
+ALTER TABLE landed_commits DROP COLUMN rollup_passed;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
 ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
@@ -92,6 +97,7 @@ DROP TABLE landed_revert_targets; DROP TABLE chain_revert_targets;
 /// status. Run it first in a test that sets `user_version` to 94. The
 /// other `UNDO_` texts undo them too.
 const UNDO_95: &str = "
+ALTER TABLE landed_commits DROP COLUMN rollup_passed;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
 ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
@@ -109,6 +115,7 @@ ALTER TABLE issues DROP COLUMN status_json;
 /// first in a test that sets `user_version` to 93. The other `UNDO_` texts
 /// undo it too.
 const UNDO_94: &str = "
+ALTER TABLE landed_commits DROP COLUMN rollup_passed;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
 ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
@@ -127,6 +134,7 @@ ALTER TABLE issue_fixes DROP COLUMN head_oid;
 /// a test that sets `user_version` to 92. The other `UNDO_` texts undo
 /// them too.
 const UNDO_93: &str = "
+ALTER TABLE landed_commits DROP COLUMN rollup_passed;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
 ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
@@ -147,6 +155,7 @@ ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 /// other `UNDO_` texts undo step 93 too, as for `UNDO_85`; step 92 needs
 /// no undo: it runs again (`IF NOT EXISTS`).
 const UNDO_91: &str = "
+ALTER TABLE landed_commits DROP COLUMN rollup_passed;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
 ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
@@ -168,6 +177,7 @@ ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP C
 /// that sets `user_version` to 89. The other `UNDO_` texts undo it too, as
 /// for `UNDO_85`.
 const UNDO_90: &str = "
+ALTER TABLE landed_commits DROP COLUMN rollup_passed;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
 ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
@@ -191,6 +201,7 @@ ALTER TABLE main_chain DROP COLUMN reverts_oid; ALTER TABLE main_chain DROP COLU
 /// first in a test that sets `user_version` to 88. The other `UNDO_` texts
 /// undo it too, as for `UNDO_85`.
 const UNDO_89: &str = "
+ALTER TABLE landed_commits DROP COLUMN rollup_passed;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
 ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
@@ -215,6 +226,7 @@ ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
 /// first in a test that sets `user_version` to 87. The other `UNDO_` texts
 /// undo it too, as for `UNDO_85`.
 const UNDO_88: &str = "
+ALTER TABLE landed_commits DROP COLUMN rollup_passed;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
 ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
@@ -243,6 +255,7 @@ ALTER TABLE pull_requests DROP COLUMN state_read_ms;
 /// Run it first in a test that sets `user_version` to 86. The other
 /// `UNDO_` texts undo it too, as for `UNDO_85`.
 const UNDO_87: &str = "
+ALTER TABLE landed_commits DROP COLUMN rollup_passed;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
 ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
@@ -272,6 +285,7 @@ DROP TABLE issue_state_reads; ALTER TABLE issue_triage_facts DROP COLUMN updated
 /// check. Run it first in a test that sets `user_version` to 85. The other
 /// `UNDO_` texts undo it too, as for `UNDO_85`.
 const UNDO_86: &str = "
+ALTER TABLE landed_commits DROP COLUMN rollup_passed;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
 ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
@@ -306,6 +320,7 @@ ALTER TABLE pr_checks DROP COLUMN is_required;
 /// Step 92's index holds `app_id`: each text that drops the column drops
 /// the index first, and the step makes it again.
 const UNDO_85: &str = "
+ALTER TABLE landed_commits DROP COLUMN rollup_passed;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
 ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
@@ -337,6 +352,7 @@ ALTER TABLE pr_checks DROP COLUMN app_id; DROP INDEX IF EXISTS check_history_ok;
 /// digest of a PR's words. Run it first in a test that sets
 /// `user_version` to 82. The other `UNDO_` texts undo it too.
 const UNDO_83: &str = "
+ALTER TABLE landed_commits DROP COLUMN rollup_passed;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
 ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
@@ -370,6 +386,7 @@ ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 /// a PR at a base change. Run it first in a test that sets
 /// `user_version` to 81. The other `UNDO_` texts undo it too.
 const UNDO_82: &str = "
+ALTER TABLE landed_commits DROP COLUMN rollup_passed;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
 ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
@@ -405,6 +422,7 @@ DROP TABLE pr_base_change_left; DROP TABLE pr_base_change_reads;
 /// of landed PRs. Run it first in a test that sets `user_version` to 80.
 /// The other `UNDO_` texts undo it too.
 const UNDO_81: &str = "
+ALTER TABLE landed_commits DROP COLUMN rollup_passed;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
 ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
@@ -441,6 +459,7 @@ DROP TABLE landed_pr_closes; DROP TABLE landed_pr_closes_failed;
 /// and no update time with an issue's detail. Run it first in a test
 /// that sets `user_version` to 79. The other `UNDO_` texts undo it too.
 const UNDO_80: &str = "
+ALTER TABLE landed_commits DROP COLUMN rollup_passed;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
 ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
@@ -477,6 +496,7 @@ ALTER TABLE issues DROP COLUMN fields_json; ALTER TABLE issue_details DROP COLUM
 /// fix titles. Run it first in a test that sets `user_version` to 78.
 /// The other `UNDO_` texts undo it too.
 const UNDO_79: &str = "
+ALTER TABLE landed_commits DROP COLUMN rollup_passed;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
 ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
@@ -515,6 +535,7 @@ DROP TABLE issue_related; ALTER TABLE issue_fixes DROP COLUMN title;
 /// sets `user_version` to 77. The other `UNDO_` texts drop these tables
 /// too.
 const UNDO_78: &str = "
+ALTER TABLE landed_commits DROP COLUMN rollup_passed;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
 ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
@@ -554,6 +575,7 @@ DROP TABLE issue_triage_asked; DROP TABLE issue_triage_facts; DROP TABLE triage_
 /// first in a test that sets `user_version` below 77 and does not run
 /// `UNDO_76`, `UNDO_70` or `UNDO_58` (they hold it).
 const UNDO_77: &str = "
+ALTER TABLE landed_commits DROP COLUMN rollup_passed;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
 ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
@@ -597,6 +619,7 @@ ALTER TABLE pr_checks DROP COLUMN attempt;
 /// and does not run `UNDO_70` or `UNDO_58` (they hold it), before
 /// `UNDO_75`.
 const UNDO_76: &str = "
+ALTER TABLE landed_commits DROP COLUMN rollup_passed;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
 ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
@@ -668,6 +691,7 @@ DROP TABLE issue_bodies; DROP TABLE issue_fixes; DROP TABLE issues;
 /// NEX-384), no base commit with a detail (step 70, NEX-382). Run it
 /// first in a test that sets `user_version` below 70.
 const UNDO_70: &str = "
+ALTER TABLE landed_commits DROP COLUMN rollup_passed;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
 ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
@@ -746,6 +770,7 @@ DELETE FROM meta WHERE key = 'landed_seq';
 /// the body in the PR row (here last), and the search indexes read it
 /// there.
 const UNDO_58: &str = "
+ALTER TABLE landed_commits DROP COLUMN rollup_passed;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
 ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
@@ -15917,6 +15942,7 @@ mod flow_rows {
                             name: r.name.clone(),
                             failed,
                             cancelled: Some(cancelled),
+                            checks: None,
                         }),
                     }
                 }
@@ -15924,6 +15950,7 @@ mod flow_rows {
                     oid: s.oid.clone(),
                     failed: Vec::new(),
                     push,
+                    passed: Vec::new(),
                 }
             })
             .collect();
@@ -21638,6 +21665,7 @@ mod flow_rows {
             name: name.into(),
             failed: 0,
             cancelled: Some(1),
+            checks: Some(vec![]),
         };
         for c in &mut l.rollups.checks {
             if c.oid == oid('o') {
@@ -21855,6 +21883,7 @@ mod flow_rows {
                 rollup_state: None,
                 rollup_failed: None,
                 rollup_failed_push: None,
+                rollup_passed: None,
                 fetched_at_ms: T,
                 has_runs: true,
                 in_base: true,
@@ -22868,6 +22897,7 @@ mod flow_rows {
             oid: oid('q'),
             failed: vec![failed_check("buildkite/app")],
             push: vec![failed_check("CI")],
+            passed: Vec::new(),
         }];
         cache.record_landed(l, T, T).await.unwrap();
         let since = T - 60 * 60_000;
@@ -23986,6 +24016,7 @@ mod flow_rows {
             name: name.into(),
             failed: 1,
             cancelled: Some(0),
+            checks: Some(vec![name.into()]),
         }
     }
 
@@ -24557,9 +24588,21 @@ mod flow_rows {
 
     /// #905: PR #7 lands as `b`; its push run passed and CodSpeed failed
     /// GitHub's rollup. `c` lands after it with its push run passed and
-    /// the rollup `c_state`, with `c_checks` read for a failure.
+    /// the rollup `c_state`, with `c_checks` read for a failure, or when
+    /// given.
     async fn landed_905(
         name: &str,
+        c_state: Option<&str>,
+        c_checks: Vec<crate::landed::RollupContext>,
+    ) -> (Dir, Cache) {
+        let b_checks = vec![app_check(20, "bench", "FAILURE", "CodSpeed")];
+        landed_905_with(name, b_checks, c_state, c_checks).await
+    }
+
+    /// As `landed_905`, with `b`'s failing rollup's contexts.
+    async fn landed_905_with(
+        name: &str,
+        b_checks: Vec<crate::landed::RollupContext>,
         c_state: Option<&str>,
         c_checks: Vec<crate::landed::RollupContext>,
     ) -> (Dir, Cache) {
@@ -24590,11 +24633,8 @@ mod flow_rows {
             ),
             T - DAY,
         );
-        let mut checks = vec![RollupChecks::of(
-            oid('b'),
-            &[app_check(20, "bench", "FAILURE", "CodSpeed")],
-        )];
-        if c_state == Some("FAILURE") {
+        let mut checks = vec![RollupChecks::of(oid('b'), &b_checks)];
+        if c_state == Some("FAILURE") || !c_checks.is_empty() {
             checks.push(RollupChecks::of(oid('c'), &c_checks));
         }
         l.rollups = RollupsRead {
@@ -24684,6 +24724,198 @@ mod flow_rows {
         );
     }
 
+    /// #905 (PR 2): a later landing's rollup names CodSpeed as passed: it
+    /// ran there and passed. Main passed again: `b` keeps `ci: failed`
+    /// as its own fact, and PR #7 is on track. The row says where it
+    /// passed again (`green_again`), and Health ends the streak there.
+    /// Also when the later rollup failed for another check.
+    #[tokio::test]
+    async fn a_later_rollup_that_names_the_check_as_passed_puts_it_on_track() {
+        use crate::landed::{Ci, health::Now};
+        let bench = || app_check(31, "bench", "SUCCESS", "CodSpeed");
+        let cases = [
+            ("905-named-pass", "SUCCESS", vec![bench()]),
+            (
+                "905-named-pass-other-fails",
+                "FAILURE",
+                vec![bench(), app_check(30, "build", "FAILURE", "Buildkite")],
+            ),
+        ];
+        for (name, c_state, c_checks) in cases {
+            let (_dir, cache) = landed_905(name, Some(c_state), c_checks).await;
+            assert_eq!(
+                said_red(&cache, "CodSpeed").await,
+                SaidRed {
+                    ci: Ci::Fail,
+                    row: (false, false, None),
+                    health_now: Now::Green,
+                    health: (false, false, false),
+                    main: (
+                        usize::from(c_state == "FAILURE"),
+                        u64::from(c_state == "SUCCESS"),
+                        0
+                    ),
+                    standing: ("on".into(), "failed".into(), None, serde_json::Value::Null),
+                },
+                "{name}"
+            );
+            let feed = cache
+                .landed_feed(Default::default(), T - 30 * DAY, T, vec![1], true)
+                .await
+                .unwrap();
+            let row = feed.rows.iter().find(|r| r.oid == oid('b')).unwrap();
+            let red = row.red.iter().find(|w| w.name == "CodSpeed").unwrap();
+            assert_eq!(red.green_again, Some(oid('c')), "{name}");
+            let check = (feed.facts.as_ref().unwrap().health.checks.iter())
+                .find(|c| c.name == "CodSpeed")
+                .unwrap();
+            let to = check.streaks[0].to.as_ref().map(|(p, _)| p.oid.clone());
+            assert_eq!(to, Some(oid('c')), "{name}");
+        }
+    }
+
+    /// Review of #922: a later rollup clears a red only where each check
+    /// that failed ran and passed, in the runs `rollup_failed` counts.
+    /// The workflow `Fuzz` runs on push and on schedule; its job `fuzz`
+    /// fails `b` on schedule, and on `c` only its push run ran and passed. Vercel
+    /// deploys two projects; one fails `b`, and on `c` that one is
+    /// skipped while the other passes. Neither says that the failed check
+    /// passed again: `b` stays not known, never on track. When the
+    /// failed project's deploy passes on `c`, it is green again.
+    #[tokio::test]
+    async fn a_later_pass_clears_a_red_only_where_its_failed_checks_ran() {
+        use crate::landed::RollupContext;
+        let fuzz = |id: u64, job: &str, conclusion: &str, event: &str| RollupContext::Run {
+            id,
+            name: job.into(),
+            conclusion: Some(conclusion.into()),
+            app: Some("GitHub Actions".into()),
+            app_id: None,
+            workflow: Some("Fuzz".into()),
+            event: Some(event.into()),
+        };
+        let deploy =
+            |id: u64, project: &str, conclusion: &str| app_check(id, project, conclusion, "Vercel");
+        let cases = [
+            (
+                "922-other-event",
+                "Fuzz",
+                vec![fuzz(20, "fuzz", "FAILURE", "schedule")],
+                vec![fuzz(31, "fuzz", "SUCCESS", "push")],
+                false,
+            ),
+            (
+                "922-skipped-in-group",
+                "Vercel",
+                vec![deploy(20, "web", "FAILURE"), deploy(21, "docs", "SUCCESS")],
+                vec![deploy(31, "web", "SKIPPED"), deploy(32, "docs", "SUCCESS")],
+                false,
+            ),
+            (
+                "922-ran-in-group",
+                "Vercel",
+                vec![deploy(20, "web", "FAILURE"), deploy(21, "docs", "SUCCESS")],
+                vec![deploy(31, "web", "SUCCESS"), deploy(32, "docs", "SKIPPED")],
+                true,
+            ),
+        ];
+        for (name, check, b_checks, c_checks, cleared) in cases {
+            let (_dir, cache) = landed_905_with(name, b_checks, Some("SUCCESS"), c_checks).await;
+            let said = said_red(&cache, check).await;
+            let feed = cache
+                .landed_feed(Default::default(), T - 30 * DAY, T, vec![1], true)
+                .await
+                .unwrap();
+            let row = feed.rows.iter().find(|r| r.oid == oid('b')).unwrap();
+            let red = row.red.iter().find(|w| w.name == check).unwrap();
+            if cleared {
+                assert_eq!(red.green_again, Some(oid('c')), "{name}");
+                assert_eq!(said.standing.0, "on", "{name}");
+                assert_eq!(said.health_now, crate::landed::health::Now::Green, "{name}");
+            } else {
+                assert_eq!(red.green_again, None, "{name}");
+                assert_eq!(said.row.2, Some(oid('c')), "{name}: not named after");
+                assert_eq!(
+                    (said.standing.0.as_str(), said.standing.2.as_deref()),
+                    ("unknown", Some("ci_not_known")),
+                    "{name}"
+                );
+                assert_eq!(
+                    said.health_now,
+                    crate::landed::health::Now::NotKnown,
+                    "{name}"
+                );
+            }
+        }
+    }
+
+    /// #905 (PR 2): the landings after a check's red whose passed checks
+    /// are not read are due, at most `PASSED_PER_CHECK`, oldest first;
+    /// a read that names it as passed ends that; a read that leaves it
+    /// out reads on to the next landing. A rollup read again with a new
+    /// state drops the stored names, as it drops the failed ones; one
+    /// that still passed keeps them.
+    #[tokio::test]
+    async fn the_landings_after_a_red_check_are_due_for_their_passed_checks() {
+        use crate::landed::{RollupChecks, RollupsRead};
+        let due = async |cache: &Cache, now: i64| {
+            let w = cache
+                .landed_work(1, now - crate::landed::REACH.as_millis() as i64, now)
+                .await
+                .unwrap();
+            w.passed_due
+        };
+        let (_dir, cache) = landed_905("905-due", Some("SUCCESS"), vec![]).await;
+        assert_eq!(due(&cache, T).await, [oid('c')]);
+        let read = |contexts: Vec<crate::landed::RollupContext>| {
+            let mut l = landed(vec![], &[], vec![]);
+            l.rollups = RollupsRead {
+                states: vec![],
+                checks: vec![RollupChecks::of(oid('c'), &contexts)],
+            };
+            l
+        };
+        // Read, and CodSpeed did not run there: nothing more to read.
+        cache
+            .record_landed(read(vec![app_check(31, "lint", "SUCCESS", "Lint")]), T, T)
+            .await
+            .unwrap();
+        assert_eq!(due(&cache, T + 1).await, Vec::<String>::new());
+        // A read of the rollup that still passed keeps the names (#905,
+        // review of #922: a landing in its first hour is read each sync,
+        // and no contexts come with that read).
+        let state_read = |state: &str| {
+            let mut again = landed(vec![], &[], vec![]);
+            again.rollups.states = vec![rollup('c', Some(state))];
+            again
+        };
+        (cache
+            .record_landed(state_read("SUCCESS"), T + 1, T + 1)
+            .await)
+            .unwrap();
+        assert_eq!(due(&cache, T + 2).await, Vec::<String>::new());
+        // A new state drops them: due again once it settles.
+        (cache
+            .record_landed(state_read("PENDING"), T + 1, T + 1)
+            .await)
+            .unwrap();
+        (cache
+            .record_landed(state_read("SUCCESS"), T + 1, T + 1)
+            .await)
+            .unwrap();
+        assert_eq!(due(&cache, T + 2).await, [oid('c')]);
+        // Named as passed: settled.
+        cache
+            .record_landed(
+                read(vec![app_check(31, "bench", "SUCCESS", "CodSpeed")]),
+                T + 2,
+                T + 2,
+            )
+            .await
+            .unwrap();
+        assert_eq!(due(&cache, T + 3).await, Vec::<String>::new());
+    }
+
     /// #905, #907: the row's red streaks come from SQL reads of the
     /// stored runs and rollups (`red_workflow`, `RollupResults`); Health
     /// walks the window's one read in Rust (`window_health`). Both say
@@ -24716,6 +24948,24 @@ mod flow_rows {
                 "CodSpeed",
             ),
             (landed_905("agree-not-read", None, vec![]).await, "CodSpeed"),
+            (
+                landed_905(
+                    "agree-named",
+                    Some("SUCCESS"),
+                    vec![app_check(31, "bench", "SUCCESS", "CodSpeed")],
+                )
+                .await,
+                "CodSpeed",
+            ),
+            (
+                landed_905(
+                    "agree-left-out",
+                    Some("SUCCESS"),
+                    vec![app_check(31, "lint", "SUCCESS", "Lint")],
+                )
+                .await,
+                "CodSpeed",
+            ),
         ];
         for ((_dir, cache), name) in cases {
             let said = said_red(&cache, name).await;
@@ -24792,11 +25042,13 @@ mod flow_rows {
                     oid: oid('d'),
                     failed: vec![failed_check("buildkite/bun")],
                     push: Vec::new(),
+                    passed: Vec::new(),
                 },
                 RollupChecks {
                     oid: oid('b'),
                     failed: vec![failed_check("CodSpeed")],
                     push: Vec::new(),
+                    passed: Vec::new(),
                 },
             ],
         };
@@ -24886,6 +25138,7 @@ mod flow_rows {
             name: "CI".into(),
             failed,
             cancelled: Some(0),
+            checks: None,
         };
         let mut l = landed(
             vec![
@@ -24901,11 +25154,13 @@ mod flow_rows {
                 oid: oid('e'),
                 failed: vec![],
                 push: vec![ci(1)],
+                passed: Vec::new(),
             },
             RollupChecks {
                 oid: oid('d'),
                 failed: vec![failed_check("buildkite/bun")],
                 push: vec![ci(2)],
+                passed: Vec::new(),
             },
         ];
         cache.record_landed(l, T, T).await.unwrap();
@@ -25001,6 +25256,7 @@ mod flow_rows {
             oid: oid(c),
             failed: vec![failed_check(name)],
             push: vec![],
+            passed: Vec::new(),
         };
         l.rollups.checks = vec![
             checks('b', "buildkite/bun"),
@@ -25224,6 +25480,7 @@ mod flow_rows {
             oid: oid('d'),
             failed: vec![failed_check("CodSpeed")],
             push: Vec::new(),
+            passed: Vec::new(),
         }];
         cache.record_landed(l, later, later).await.unwrap();
         assert_eq!(due(cache.clone(), later + 1).await, (vec![], vec![]));
@@ -36918,6 +37175,7 @@ fn step_103_keeps_the_change_log_and_its_sequence() {
            VALUES ('pr:a', 'pr:a', 'released', 'v1.0.0-rc.1', 1, 1, 0),
                   ('pr:a', 'pr:a', 'merged', 'merged', 1, 1, 0);
          DELETE FROM change_events WHERE seq = 2;
+         ALTER TABLE landed_commits DROP COLUMN rollup_passed;
          ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
          ALTER TABLE release_tags DROP COLUMN latest;",
     )

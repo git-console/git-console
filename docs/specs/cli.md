@@ -816,7 +816,8 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   was read with no run of it:
   it stopped running on push; not known now, never green), `not_named`
   (#905: a newer rollup ngt read does not name the check: it passed there
-  or did not run; not known now, never green), `before_window` (red at
+  or did not run; not known now, never green; a rollup that names it as
+  passed ends the streak, `how: commit`), `before_window` (red at
   the window's start), `red_ms` (its time inside the window; `null` when
   not known) and `red_landings`. `red_ms` is how long the branches were
   red in the window: per repo the time at least one check was red,
@@ -909,7 +910,9 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   or did not run. A rollup that passed is no pass for a check it may not
   hold. Either way `still_red` is false and `green_again` stays `null`:
   where it stands now is not known, never green. The commit's own `ci`
-  stays `fail`.
+  stays `fail`. For a check outside the push runs, `green_again` is the
+  first newer landing whose rollup names the check as passed (#905): it
+  ran there and passed.
   `ci_took_ms` is how long its GitHub Actions push runs took, passed or
   failed: from the first run's creation, never before the landing, to
   the last run's end (newest run of each workflow). `null` with the

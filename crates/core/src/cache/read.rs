@@ -7918,6 +7918,48 @@ pub(super) fn landed_work(
             .collect::<rusqlite::Result<Vec<_>>>()
         })
         .map_err(|e| Error::cache("read failed rollups to name", e))?;
+    // #905: the landings after a check's red whose passed checks are due.
+    let chain_rollups = tx
+        .prepare(
+            "SELECT c.oid, c.rollup_read_ms IS NOT NULL, c.rollup_state, c.rollup_failed,
+                    c.rollup_failed_push, c.rollup_passed
+             FROM main_chain m
+             JOIN landed_commits c ON c.repo_db_id = m.repo_db_id AND c.oid = m.oid
+             JOIN events e ON e.event_key = c.event_key
+             WHERE m.repo_db_id = ?1 AND e.occurred_at_ms >= ?2
+             ORDER BY m.seq",
+        )
+        .and_then(|mut s| {
+            s.query_map(params![repo, from_ms], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, bool>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                    r.get::<_, Option<String>>(4)?,
+                    r.get::<_, Option<String>>(5)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .map_err(|e| Error::cache("read the chain's rollups", e))?
+        .into_iter()
+        .map(|(oid, read, state, failed, push, passed)| {
+            let rollup = crate::landed::Rollup::of(read, state.as_deref());
+            Ok(crate::landed::ChainRollup {
+                oid,
+                rollup,
+                failed: match rollup {
+                    crate::landed::Rollup::Failure => {
+                        failed_groups(failed.as_deref(), push.as_deref())?
+                    }
+                    _ => None,
+                },
+                passed: passed_list(passed.as_deref())?,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let passed_due = crate::landed::passed_due(&chain_rollups);
     Ok(LandedWork {
         node_id,
         full_name,
@@ -7948,6 +7990,7 @@ pub(super) fn landed_work(
         jobs_due,
         rollup_due,
         checks_due,
+        passed_due,
     })
 }
 
@@ -8760,6 +8803,8 @@ pub(super) struct Reached {
     pub(super) rollup_state: Option<String>,
     pub(super) rollup_failed: Option<String>,
     pub(super) rollup_failed_push: Option<String>,
+    /// The checks its rollup passed (#905); `None`: not read.
+    pub(super) rollup_passed: Option<String>,
     /// When ngt fetched its event.
     pub(super) fetched_at_ms: i64,
     /// The host runs push workflows on it: a push's tip, or a merge queue's.
@@ -8819,7 +8864,7 @@ pub(super) fn reach_sql(base: &str, people: &str, n: usize) -> String {
                 c.rollup_failed_push, e.fetched_at_ms,
                 c.position = 0 OR e.kind = 'merge_queue_merge', ({base}) IS TRUE,
                 CASE WHEN ({base}) THEN ({people}) END,
-                c.mapped_seq, t0.rowid
+                c.mapped_seq, t0.rowid, c.rollup_passed
          FROM json_each(?{}) j
          CROSS JOIN repos r ON r.repo_db_id = j.value
          CROSS JOIN landed_commits c ON c.repo_db_id = r.repo_db_id
@@ -8927,6 +8972,7 @@ impl Reach {
                         shown: r.get(16)?,
                         mapped_seq: r.get(17)?,
                         tip: r.get(18)?,
+                        rollup_passed: r.get(19)?,
                     },
                 ))
             })
@@ -9706,6 +9752,29 @@ fn stored_list(json: Option<&str>) -> Result<Option<Vec<crate::landed::RollupChe
         .transpose()
 }
 
+/// The checks a rollup passed (#905), from its stored list. `None`: not
+/// read.
+fn passed_list(json: Option<&str>) -> Result<Option<Vec<crate::landed::PassedCheck>>> {
+    json.map(|json| serde_json::from_str(json).map_err(|_| corrupt("passed checks", json)))
+        .transpose()
+}
+
+/// A failing rollup's checks known to have failed (#900), with what a
+/// later rollup must name as passed to clear each (#905), from its
+/// stored lists. `None` when a list is stored before #900, as for
+/// `failed_names`.
+fn failed_groups(
+    others: Option<&str>,
+    push: Option<&str>,
+) -> Result<Option<Vec<crate::landed::FailedGroup>>> {
+    let others = stored_list(others)?.unwrap_or_default();
+    let push = stored_list(push)?.unwrap_or_default();
+    if others.iter().chain(&push).any(|c| !c.known()) {
+        return Ok(None);
+    }
+    Ok(Some(crate::landed::FailedGroup::of(&others, &push)))
+}
+
 /// The names of a failing rollup's checks that were only cancelled
 /// (#900), from its stored lists. `None` when a list is stored before
 /// #900.
@@ -9744,16 +9813,27 @@ fn failed_names(others: Option<&str>, push: Option<&str>) -> Result<Option<Vec<S
 }
 
 /// One repo's settled rollups on its chain (NEX-356), by chain number:
-/// when the commit landed, and for a failure the checks that failed
-/// and those only cancelled (`None`: a pass).
+/// when the commit landed, for a failure the checks that failed and
+/// those only cancelled (`None`: a pass), and the checks it passed
+/// (#905; `None`: not read).
 struct RollupResults {
-    on_chain: std::collections::BTreeMap<i64, (i64, Option<FailedNames>)>,
+    on_chain: std::collections::BTreeMap<i64, Settled>,
+}
+
+/// One settled rollup on the chain, for `RollupResults`.
+struct Settled {
+    landed_ms: i64,
+    /// `None`: a pass.
+    names: Option<FailedNames>,
+    /// The checks outside the push runs it passed (#905); `None`: not
+    /// read.
+    passed: Option<Vec<crate::landed::PassedCheck>>,
 }
 
 /// A failed rollup's checks, as stored (#900): those that failed, and
 /// those only cancelled, which is no result.
 struct FailedNames {
-    failed: Vec<String>,
+    failed: Vec<crate::landed::FailedGroup>,
     cancelled: Vec<String>,
 }
 
@@ -9779,7 +9859,7 @@ impl RollupResults {
         let mut stmt = conn
             .prepare_cached(
                 "SELECT m.seq, e.occurred_at_ms, c.rollup_state, c.rollup_failed,
-                        c.rollup_failed_push
+                        c.rollup_failed_push, c.rollup_passed
                  FROM main_chain m
                  JOIN landed_commits c ON c.repo_db_id = m.repo_db_id AND c.oid = m.oid
                  JOIN events e ON e.event_key = c.event_key
@@ -9797,26 +9877,34 @@ impl RollupResults {
                     r.get::<_, String>(2)?,
                     r.get::<_, Option<String>>(3)?,
                     r.get::<_, Option<String>>(4)?,
+                    r.get::<_, Option<String>>(5)?,
                 ))
             })
             .map_err(|e| Error::cache("read rollup results", e))?;
         let mut on_chain = std::collections::BTreeMap::new();
         for row in rows {
-            let (seq, at, state, failed, push) =
+            let (seq, at, state, failed, push, passed) =
                 row.map_err(|e| Error::cache("read rollup result", e))?;
             let names = if state == "SUCCESS" {
                 None
             } else {
                 // #900: a list stored before #900 gives no result.
                 let (Some(failed), Some(cancelled)) = (
-                    failed_names(failed.as_deref(), push.as_deref())?,
+                    failed_groups(failed.as_deref(), push.as_deref())?,
                     cancelled_names(failed.as_deref(), push.as_deref())?,
                 ) else {
                     continue;
                 };
                 Some(FailedNames { failed, cancelled })
             };
-            on_chain.insert(seq, (at, names));
+            on_chain.insert(
+                seq,
+                Settled {
+                    landed_ms: at,
+                    names,
+                    passed: passed_list(passed.as_deref())?,
+                },
+            );
         }
         Ok(Self { on_chain })
     }
@@ -9824,16 +9912,40 @@ impl RollupResults {
     /// The results of the check `name` around its red result at `at`.
     /// A rollup that passed passes every check before `at`, as NEX-356
     /// decided. After `at` it is no pass: the check passed or did not run
-    /// there, which is not known (#905, review of the #905/#907 plan).
-    /// A check named only as cancelled has no result there (#900).
+    /// there, which is not known (#905, review of the #905/#907 plan),
+    /// unless its passed checks were read and clear the red before it
+    /// (`FailedGroup::passed_in`): then it ran there and passed (#905).
+    /// Before its first red, its group named as passed is a pass. A check
+    /// named only as cancelled has no result there (#900).
     fn of(&self, name: &str, at: i64) -> CheckResults {
         let mut results = std::collections::BTreeMap::new();
         let mut not_named = std::collections::BTreeSet::new();
-        for (seq, (landed_ms, names)) in &self.on_chain {
+        // The newest red of it so far, oldest first.
+        let mut red: Option<&crate::landed::FailedGroup> = None;
+        for (
+            seq,
+            Settled {
+                landed_ms,
+                names,
+                passed,
+            },
+        ) in &self.on_chain
+        {
+            let failed = names
+                .as_ref()
+                .and_then(|n| n.failed.iter().find(|f| f.name == name));
+            let clears = |p: &[crate::landed::PassedCheck]| match red {
+                Some(r) => r.passed_in(p),
+                None => p.iter().any(|p| p.name == name),
+            };
             let green = match names {
                 None if *seq <= at => true,
-                Some(n) if n.failed.iter().any(|f| f == name) => false,
+                Some(_) if failed.is_some() => {
+                    red = failed;
+                    false
+                }
                 Some(n) if n.cancelled.iter().any(|c| c == name) => continue,
+                _ if passed.as_deref().is_some_and(clears) => true,
                 _ => {
                     if *seq > at {
                         not_named.insert(*seq);
@@ -9852,7 +9964,7 @@ impl RollupResults {
         }
         CheckResults {
             results,
-            from_ms: self.on_chain.values().map(|(at, _)| *at).min(),
+            from_ms: self.on_chain.values().map(|s| s.landed_ms).min(),
             not_named,
         }
     }
@@ -11119,6 +11231,10 @@ fn window_health(
         failed: Option<Vec<String>>,
         /// The checks its failed rollup names only as cancelled (#900).
         cancelled: Vec<String>,
+        /// Its failed checks with what clears each (#905).
+        groups: Vec<crate::landed::FailedGroup>,
+        /// The checks its rollup passed (#905); `None`: not read.
+        passed: Option<Vec<crate::landed::PassedCheck>>,
         complete: bool,
         /// On the stored chain: else stored below it, not placed.
         reached: bool,
@@ -11138,12 +11254,13 @@ fn window_health(
             // push workflows (NEX-356).
             // #900: only checks known to have failed; a list stored
             // before #900 names none.
-            let (failed, cancelled) = match (l.rollup_failed.as_deref(), rollup) {
+            let (failed, cancelled, groups) = match (l.rollup_failed.as_deref(), rollup) {
                 (Some(f), Rollup::Failure) => (
                     failed_names(Some(f), l.rollup_failed_push.as_deref())?,
                     cancelled_names(Some(f), l.rollup_failed_push.as_deref())?.unwrap_or_default(),
+                    failed_groups(Some(f), l.rollup_failed_push.as_deref())?.unwrap_or_default(),
                 ),
-                _ => (None, Vec::new()),
+                _ => (None, Vec::new(), Vec::new()),
             };
             chains
                 .entry(*repo)
@@ -11160,6 +11277,8 @@ fn window_health(
                         rollup,
                         failed,
                         cancelled,
+                        groups,
+                        passed: passed_list(l.rollup_passed.as_deref())?,
                         // Both runs lists reach back to it.
                         complete: landings.runs_from_ms.is_some_and(|from| l.at_ms >= from),
                         reached: true,
@@ -11209,6 +11328,8 @@ fn window_health(
                             rollup: Rollup::NotRead,
                             failed: None,
                             cancelled: Vec::new(),
+                            groups: Vec::new(),
+                            passed: None,
                             complete: false,
                             reached: false,
                         },
@@ -11293,11 +11414,21 @@ fn window_health(
             }
         }
         for other in others {
+            // #905: its newest red so far, oldest first: a later rollup
+            // clears that red only where its failed checks passed.
+            let mut red: Option<&crate::landed::FailedGroup> = None;
             let marks = chain
                 .iter()
                 .map(|(_, l)| {
+                    let named = l.passed.as_deref().is_some_and(|p| match red {
+                        Some(r) => r.passed_in(p),
+                        None => p.iter().any(|p| p.name == other),
+                    });
+                    if let Some(g) = l.groups.iter().find(|g| g.name == other) {
+                        red = Some(g);
+                    }
                     let mark = if l.reached {
-                        rollup_mark(l.rollup, l.failed.as_deref(), &l.cancelled, other)
+                        rollup_mark(l.rollup, l.failed.as_deref(), &l.cancelled, named, other)
                     } else {
                         Mark::NotKnown
                     };

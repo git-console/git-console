@@ -226,7 +226,9 @@ Controls:
   `failed_checks` field of `landed` and `branch` records: `clean`ed,
   and tagged untrusted. A check's details URL is not read. The failed
   push and merge-queue workflow names of the same read (NEX-356) are
-  stored in `rollup_failed_push` and reach the same places, and a check
+  stored in `rollup_failed_push` and reach the same places. The names of
+  the checks that passed (#905) are stored in `rollup_passed` and only
+  compared with the failed names: no view shows them. A check
   name can now name a `red` entry, the red line and the `:ci` board,
   under the same rules. Landed's Health tab (NEX-316) shows workflow
   and check names in its rows and preview, and in the `/` filter that

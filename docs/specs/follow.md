@@ -134,7 +134,9 @@ Rules
   someone to act); merged `reverted` (a stored commit, placed `Reverted` or
   after the release), `main_red_since` (failed, not released, a red
   workflow turned red here with a green one before and is still red),
-  `main_failing` (failed, and not green again on each red workflow).
+  `main_failing` (failed, and not green again on each red workflow or
+  check: a check outside the push runs is green again where a later
+  rollup names it as passed, #905).
   A failure on main of a released change is no `off`: `ci` says it.
 - A red counts only while it is current (#905, #907; review of the
   #905/#907 plan, not a founder decision). A commit's own runs and
@@ -147,7 +149,8 @@ Rules
     run of it. After 7 days with no push run while newer landings were
     read, the red is stale: PR #7 says `ci: failed`, `track: unknown`,
     `why: ci_not_known`. Example (#905): CodSpeed failed PR #9's commit,
-    and the next landing's rollup passed. A pass of the rollup does not
+    and the next landing's rollup passed, but its passed checks do not
+    name CodSpeed (or are not read yet). A pass of the rollup does not
     say that CodSpeed ran there: `ci: failed`, `track: unknown`, `why:
     ci_not_known`.
   - A newer commit with no run of a stale workflow takes no red from it:
@@ -166,10 +169,17 @@ Rules
     to 15 days; ngt's `CI` and `Audit`, moved to a schedule, 19 days.
     With no newer landing read, the red stays.
   - Not named (#905): a check outside the push runs, whose newer landing
-    has a read rollup that does not name it as failed or cancelled (the
-    rollup passed, or failed for other checks). The newest newer landing
-    that names it decides: failed again keeps it red. A newer rollup not
-    read changes nothing.
+    has a read rollup that does not name it as failed, cancelled or
+    passed (the rollup passed, or failed for other checks). The newest
+    newer landing that names it decides: failed again keeps it red;
+    passed (the rollup's passed checks name it, and each of its checks
+    that failed ran there and passed, outside the push runs:
+    `rollup_passed`, cache rule 104) is green again: main passed again, and the track is `on`
+    with `ci: failed` kept as its own commit's fact, as for an Actions
+    workflow that passed on a later commit. A newer rollup not read, or
+    whose passed checks are not read, changes nothing. Example (#905,
+    PR 2): CodSpeed failed PR #9's commit, and the next landing's
+    rollup lists CodSpeed as passed: `ci: failed`, `track: on`.
 - On needs every fact that could be off to be known: for an open PR its
   CI (not of a draft), its review and its `mergeable`, and a detail of
   this head whose queue events are whole and that read whether auto-merge

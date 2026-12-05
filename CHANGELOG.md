@@ -2812,6 +2812,17 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- A check outside the push runs that failed on main no longer leaves a
+  merged PR "not known" after main passed again (#905). The landed sync
+  now reads the checks that passed on the landings after each red, at
+  most 5 per red a sync, within the 20 commits a sync whose checks it
+  reads. A later landing whose rollup names the check as passed, with
+  each of its checks that failed, outside the push runs, is where it
+  passed again: the PR is on track, its own `ci` stays `failed`, and
+  the row's `green_again` names that landing (Health ends the streak
+  there). A rollup that passed but does not name the check still says
+  nothing: not known, as before. New column `landed_commits.rollup_passed`
+  (schema step 104).
 - A followed PR's standing no longer looks fresh on old facts (#900).
   Auto-merge on from a PR detail older than an hour is not known: the PR
   is no longer "auto-merge on" after the author turned it off with no

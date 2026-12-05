@@ -14943,6 +14943,165 @@ mod landed {
         assert_eq!(state.rollups_asked.lock().unwrap().len(), 3, "one per sync");
     }
 
+    /// #905: CodSpeed failed `b`'s rollup, and `c`'s rollup passed. The
+    /// next landed sync reads `c`'s checks with the failed ones: CodSpeed
+    /// passed there, so `b`'s red is green again at `c`.
+    #[tokio::test(start_paused = true)]
+    async fn the_landed_sync_reads_the_passed_checks_after_a_red() {
+        use crate::landed::{RollupContext, RollupRead};
+        fresh_clock();
+        let (_dir, cache, state) = setup("landed-passed-after-red").await;
+        *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+        first_sync(&state);
+        let read = |c: char, s: &str| RollupRead {
+            oid: o(c),
+            state: Some(s.into()),
+            found: true,
+        };
+        let codspeed = |id: u64, conclusion: &str| RollupContext::Run {
+            app_id: None,
+            id,
+            name: "bench".into(),
+            conclusion: Some(conclusion.into()),
+            app: Some("CodSpeed".into()),
+            workflow: None,
+            event: None,
+        };
+        state
+            .landed_rollups
+            .lock()
+            .unwrap()
+            .push_back(Ok(vec![read('b', "FAILURE"), read('c', "SUCCESS")]));
+        state
+            .rollup_contexts
+            .lock()
+            .unwrap()
+            .push_back(Ok(vec![(o('b'), vec![codspeed(1, "FAILURE")])]));
+        let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+        let mut s = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+        s.sync_done().await;
+        let green_again = |feed: &crate::landed::Feed| {
+            let row = feed.rows.iter().find(|r| r.oid == o('b')).unwrap();
+            let red = row.red.iter().find(|w| w.name == "CodSpeed").unwrap();
+            (red.green_again.clone(), red.not_named_after.clone())
+        };
+        let first = landed_after_sync(&mut s).await;
+        assert_eq!(green_again(&first), (None, Some(o('c'))), "not known yet");
+        // The next sync: `b` again with its failed checks, then `c`.
+        tokio::time::advance(Duration::from_secs(3600)).await;
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Ok(ActivityPage::NotModified));
+        state
+            .runs
+            .lock()
+            .unwrap()
+            .extend([Ok(RunsPage::NotModified), Ok(RunsPage::NotModified)]);
+        state
+            .landed_rollups
+            .lock()
+            .unwrap()
+            .push_back(Ok(vec![read('b', "FAILURE")]));
+        state.rollup_contexts.lock().unwrap().push_back(Ok(vec![
+            (o('b'), vec![codspeed(1, "FAILURE")]),
+            (o('c'), vec![codspeed(2, "SUCCESS")]),
+        ]));
+        let again = landed_after_sync(&mut s).await;
+        assert_eq!(
+            *state.contexts_asked.lock().unwrap(),
+            [vec![o('b')], vec![o('b'), o('c')]]
+        );
+        assert_eq!(green_again(&again), (Some(o('c')), None));
+    }
+
+    /// Review of #922: `c` landed 10 minutes ago, so each sync in its
+    /// first hour reads its rollup again. That read brings no contexts
+    /// for a rollup that passed, and it dropped the passed checks: `b`'s
+    /// red read green again and not known on every other sync. It stays
+    /// green again, and `c`'s contexts are read once.
+    #[tokio::test(start_paused = true)]
+    async fn a_pass_stays_read_while_its_rollup_is_read_again() {
+        use crate::landed::{RollupContext, RollupRead};
+        fresh_clock();
+        let (_dir, cache, state) = setup("landed-passed-first-hour").await;
+        *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+        first_sync(&state);
+        if let Some(Ok(ActivityPage::Page { events, .. })) =
+            state.activity.lock().unwrap().front_mut()
+        {
+            events[0].occurred_at_ms = clock() - ms_of(10 * MIN);
+        }
+        let read = |c: char, s: &str| RollupRead {
+            oid: o(c),
+            state: Some(s.into()),
+            found: true,
+        };
+        let codspeed = |id: u64, conclusion: &str| RollupContext::Run {
+            app_id: None,
+            id,
+            name: "bench".into(),
+            conclusion: Some(conclusion.into()),
+            app: Some("CodSpeed".into()),
+            workflow: None,
+            event: None,
+        };
+        state
+            .landed_rollups
+            .lock()
+            .unwrap()
+            .push_back(Ok(vec![read('b', "FAILURE"), read('c', "SUCCESS")]));
+        state
+            .rollup_contexts
+            .lock()
+            .unwrap()
+            .push_back(Ok(vec![(o('b'), vec![codspeed(1, "FAILURE")])]));
+        let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+        let mut s = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+        s.sync_done().await;
+        let green_again = |feed: &crate::landed::Feed| {
+            let row = feed.rows.iter().find(|r| r.oid == o('b')).unwrap();
+            let red = row.red.iter().find(|w| w.name == "CodSpeed").unwrap();
+            (red.green_again.clone(), red.not_named_after.clone())
+        };
+        let first = landed_after_sync(&mut s).await;
+        assert_eq!(green_again(&first), (None, Some(o('c'))), "not known yet");
+        state
+            .rollup_contexts
+            .lock()
+            .unwrap()
+            .push_back(Ok(vec![(o('c'), vec![codspeed(2, "SUCCESS")])]));
+        for sync in 2..=4 {
+            tokio::time::advance(Duration::from_secs(5 * 60)).await;
+            state
+                .activity
+                .lock()
+                .unwrap()
+                .push_back(Ok(ActivityPage::NotModified));
+            state
+                .runs
+                .lock()
+                .unwrap()
+                .extend([Ok(RunsPage::NotModified), Ok(RunsPage::NotModified)]);
+            state
+                .landed_rollups
+                .lock()
+                .unwrap()
+                .push_back(Ok(vec![read('c', "SUCCESS")]));
+            let feed = landed_after_sync(&mut s).await;
+            assert_eq!(green_again(&feed), (Some(o('c')), None), "sync {sync}");
+            assert!(
+                (state.rollups_asked.lock().unwrap().last().unwrap()).contains(&o('c')),
+                "sync {sync} reads c's rollup again"
+            );
+        }
+        assert_eq!(
+            *state.contexts_asked.lock().unwrap(),
+            [vec![o('b')], vec![o('c')]]
+        );
+    }
+
     /// NEX-335 (astral-sh/uv 6d9249ab6): a newer push cancelled a helper
     /// workflow before any job ran; GitHub's rollup does not count it. The
     /// next landed sync reads its job count once: with none, the landing

@@ -5132,15 +5132,21 @@ pub(super) fn record_landed(
         let mut state = tx
             .prepare_cached(
                 "UPDATE landed_commits SET rollup_read_ms = ?3, rollup_state = ?4,
-                   rollup_failed = NULL, rollup_failed_push = NULL, rollup_missing_ms = NULL
+                   rollup_failed = NULL, rollup_failed_push = NULL, rollup_passed = NULL,
+                   rollup_missing_ms = NULL
                  WHERE repo_db_id = ?1 AND oid = ?2
                    AND (rollup_read_ms IS NULL OR rollup_state IS NOT ?4)",
             )
             .map_err(|e| Error::cache("prepare rollups", e))?;
+        // #905: a rollup read again that still passed keeps its passed
+        // checks: no check of it can have failed, and this sync reads no
+        // contexts for it. Dropping them made a landing in its first hour
+        // (read each sync) "not known" every other sync.
         let mut read_at = tx
             .prepare_cached(
                 "UPDATE landed_commits SET rollup_read_ms = ?3, rollup_failed = NULL,
-                   rollup_failed_push = NULL
+                   rollup_failed_push = NULL,
+                   rollup_passed = CASE WHEN rollup_state = 'SUCCESS' THEN rollup_passed END
                  WHERE repo_db_id = ?1 AND oid = ?2",
             )
             .map_err(|e| Error::cache("prepare rollups", e))?;
@@ -5173,6 +5179,15 @@ pub(super) fn record_landed(
                    AND (rollup_failed IS NOT ?3 OR rollup_failed_push IS NOT ?4)",
             )
             .map_err(|e| Error::cache("prepare failed checks", e))?;
+        // #905: the checks that passed, read with the same contexts, for
+        // any read rollup.
+        let mut passed = tx
+            .prepare_cached(
+                "UPDATE landed_commits SET rollup_passed = ?3
+                 WHERE repo_db_id = ?1 AND oid = ?2 AND rollup_read_ms IS NOT NULL
+                   AND rollup_passed IS NOT ?3",
+            )
+            .map_err(|e| Error::cache("prepare passed checks", e))?;
         for c in &l.rollups.checks {
             let json = |checks: &[crate::landed::RollupCheck]| {
                 serde_json::to_string(checks).map_err(|e| Error::Internal(e.to_string()))
@@ -5180,6 +5195,11 @@ pub(super) fn record_landed(
             added += checks
                 .execute(params![repo, c.oid, json(&c.failed)?, json(&c.push)?])
                 .map_err(|e| Error::cache("store failed checks", e))?;
+            let list =
+                serde_json::to_string(&c.passed).map_err(|e| Error::Internal(e.to_string()))?;
+            added += passed
+                .execute(params![repo, c.oid, list])
+                .map_err(|e| Error::cache("store passed checks", e))?;
         }
     }
     let (push_etag, push_since) = l

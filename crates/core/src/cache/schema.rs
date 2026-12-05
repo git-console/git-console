@@ -2921,6 +2921,20 @@ INSERT INTO sqlite_sequence (name, seq)
 DROP TABLE change_events;
 ALTER TABLE change_events_new RENAME TO change_events;
 "#,
+    // Step 104 (#905): the checks outside the push runs that passed in a
+    // landing's rollup, `[{name, checks}]`: by app, workflow or status as
+    // `rollup_failed` names them, with the checks of each that ran and
+    // passed; read with its contexts. A check outside the push runs that
+    // failed is green again only where a later rollup names it as passed
+    // with each check that failed: a rollup that passed alone does not
+    // say that the check ran there. NULL: not read. A rollup read with a
+    // new state, or one that did not pass, sets it to NULL, as
+    // `rollup_failed`.
+    r#"
+ALTER TABLE landed_commits ADD COLUMN rollup_passed TEXT
+  CHECK (rollup_passed IS NULL OR (rollup_read_ms IS NOT NULL
+         AND json_valid(rollup_passed) AND json_type(rollup_passed) = 'array'));
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

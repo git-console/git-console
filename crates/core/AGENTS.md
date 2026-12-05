@@ -909,6 +909,16 @@ actionable.
   do not hold comes from the stored rollups (`RollupResults` in
   `read.rs`): a pass is green for every check, a failure is red only
   for the names it lists.
+- A check outside the push runs is green again only where a later
+  rollup's `rollup_passed` names it with each check that failed
+  (#905, rule 104, `FailedGroup::passed_in`): a rollup that passed
+  alone may not hold the check, and a group can pass with the failed
+  check skipped. Both lists leave push runs out: a workflow of one name
+  can run on push and on schedule (review of #922). A test that stores
+  a later landing's contexts with `RollupChecks::of` stores its passed
+  checks too; a literal `RollupChecks` with `passed: Vec::new()` says
+  "read, none passed". `RollupResults::of` and `window_health` track
+  the red before each landing alike; change both together.
 - A test that stores runs for a landing must store its rollup too
   (`actions_rollups` in `flow_rows`): without one, a passing landing is
   "not known". The session `Fake` answers "no checks" by default, which

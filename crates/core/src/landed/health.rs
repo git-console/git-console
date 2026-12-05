@@ -515,20 +515,26 @@ pub fn run_mark(status: &str, conclusion: Option<&str>, failed_attempt: bool) ->
 /// A check outside Actions on one commit, from its stored rollup
 /// (NEX-356): a pass is `RollupPass` (#905: it passed or did not run); a
 /// failure fails the checks it names, and one it names only as cancelled
-/// is no result (#900). `failed`: the names read, `None` when not read
-/// yet; `cancelled`: the names only cancelled.
+/// is no result (#900). A settled rollup whose passed checks clear it is
+/// green (#905): it ran there and passed. `failed`: the names read,
+/// `None` when not read yet; `cancelled`: the names only cancelled;
+/// `named`: its passed checks clear the check's red before it
+/// (`FailedGroup::passed_in`), or name its group before any red.
 pub fn rollup_mark(
     rollup: super::Rollup,
     failed: Option<&[String]>,
     cancelled: &[String],
+    named: bool,
     name: &str,
 ) -> Mark {
     use super::Rollup;
     match rollup {
+        Rollup::Success if named => Mark::Green { retry: false },
         Rollup::Success => Mark::RollupPass,
         Rollup::Failure => match failed {
             Some(names) if names.iter().any(|n| n == name) => Mark::Red,
             Some(_) if cancelled.iter().any(|n| n == name) => Mark::Skipped(Skip::Cancelled),
+            Some(_) if named => Mark::Green { retry: false },
             Some(_) => Mark::Skipped(Skip::NotNamed),
             None => Mark::NotKnown,
         },
@@ -790,31 +796,45 @@ mod tests {
         use super::super::Rollup;
         let names = vec!["buildkite/bun".to_owned()];
         assert_eq!(
-            rollup_mark(Rollup::Failure, Some(&names), &[], "buildkite/bun"),
+            rollup_mark(Rollup::Failure, Some(&names), &[], false, "buildkite/bun"),
             Mark::Red
         );
         assert_eq!(
-            rollup_mark(Rollup::Failure, Some(&names), &[], "CodSpeed"),
+            rollup_mark(Rollup::Failure, Some(&names), &[], false, "CodSpeed"),
             Mark::Skipped(Skip::NotNamed)
         );
-        assert_eq!(rollup_mark(Rollup::Failure, None, &[], "x"), Mark::NotKnown);
-        // #905: a pass does not say the check ran.
         assert_eq!(
-            rollup_mark(Rollup::Success, None, &[], "x"),
+            rollup_mark(Rollup::Failure, None, &[], false, "x"),
+            Mark::NotKnown
+        );
+        // #905: a pass does not say the check ran; its passed checks do.
+        assert_eq!(
+            rollup_mark(Rollup::Success, None, &[], false, "x"),
             Mark::RollupPass
+        );
+        assert_eq!(
+            rollup_mark(Rollup::Success, None, &[], true, "CodSpeed"),
+            Mark::Green { retry: false }
+        );
+        assert_eq!(
+            rollup_mark(Rollup::Failure, Some(&names), &[], true, "CodSpeed"),
+            Mark::Green { retry: false }
         );
         // #900: named only as cancelled, it is no result: `cancelled`,
         // never "not named".
         let cancelled = vec!["CodSpeed".to_owned()];
         assert_eq!(
-            rollup_mark(Rollup::Failure, Some(&names), &cancelled, "CodSpeed"),
+            rollup_mark(Rollup::Failure, Some(&names), &cancelled, false, "CodSpeed"),
             Mark::Skipped(Skip::Cancelled)
         );
         assert_eq!(
             no_run_mark(false, Some(&[]), &cancelled, "CodSpeed"),
             Mark::Skipped(Skip::Cancelled)
         );
-        assert_eq!(rollup_mark(Rollup::NotRead, None, &[], "x"), Mark::NotKnown);
+        assert_eq!(
+            rollup_mark(Rollup::NotRead, None, &[], false, "x"),
+            Mark::NotKnown
+        );
         assert_eq!(
             run_mark("completed", Some("success"), true),
             Mark::Green { retry: true }

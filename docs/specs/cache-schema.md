@@ -604,6 +604,9 @@ ALTER TABLE landed_commits ADD COLUMN rollup_failed_push TEXT   -- rule 66: [{na
              AND json_valid(rollup_failed_push) AND json_type(rollup_failed_push) = 'array'));
 ALTER TABLE landed_commits ADD COLUMN rollup_missing_ms INTEGER -- rule 66: GitHub has no such
   CHECK (rollup_missing_ms IS NULL OR rollup_read_ms IS NULL);  --   commit, said at this time
+ALTER TABLE landed_commits ADD COLUMN rollup_passed TEXT        -- rule 104: [{name, checks}]
+  CHECK (rollup_passed IS NULL OR (rollup_read_ms IS NOT NULL   --   that passed;
+         AND json_valid(rollup_passed) AND json_type(rollup_passed) = 'array'));  -- NULL: not read
 ALTER TABLE landed_commits ADD COLUMN mapped_seq INTEGER       -- rule 69: when ngt mapped it,
   CHECK (mapped_seq IS NULL OR mapped_seq > 0);                 --   from meta `landed_seq`
 CREATE UNIQUE INDEX landed_mapped_seq ON landed_commits (mapped_seq);
@@ -3790,6 +3793,42 @@ No CLI or MCP command starts this optional work.
       their `seq`, and keeps its AUTOINCREMENT sequence: a `seq` the
       prune removed is never given again, and a reader's cursor stays
       valid (`step_103_keeps_the_change_log_and_its_sequence`).
+104. The checks a landing's rollup passed (schema step 104, #905;
+    `follow.md` section 1).
+    ```sql
+    ALTER TABLE landed_commits ADD COLUMN rollup_passed TEXT;  -- [{name, checks}]; NULL: not read
+    ```
+    - `rollup_passed` lists the checks outside the push runs that
+      passed, by the names that `rollup_failed` uses (app, workflow or
+      status context), each with its checks that ran and passed
+      (`checks`; a status's is its context): each newest run of the
+      group ended in success or neutral, or was skipped, and one ran; a
+      status passed with `SUCCESS` (`landed::passing_checks`). One that
+      runs, waits, failed or was cancelled did not pass. Runs of push
+      and merge-queue workflows are left out, as `rollup_failed` leaves
+      them out: a workflow of one name can run on two events (review of
+      #922). Read with the same contexts as the failed lists, for any
+      read rollup. A rollup read with a new state sets it to NULL, as
+      it does the failed lists; a read of a rollup that still passed
+      keeps it (review of #922: a landing in its first hour is read
+      each sync, with no contexts).
+    - `rollup_failed` entries read since #905 name the checks that
+      failed (`checks`). A check outside the push runs that failed is
+      green again only on a later landing whose list names its group
+      with each of those checks (`FailedGroup::passed_in`): a rollup
+      that passed alone does not say that the check ran there, and a
+      group can pass with the failed check skipped (rule 65, #905). An
+      entry stored without `checks`, or a red in `rollup_failed_push`,
+      no list clears. The row's red streak (`RollupResults`) and Health
+      (`window_health`) read it alike.
+    - Due (`LandedWork::passed_due`, `landed::passed_due`): per red of a
+      check that a list can clear, up to that check's next red, when no
+      landing between clears it, the oldest 5 landings between with a
+      settled rollup (passed or failed) whose list is NULL, the newest
+      red first. They share the 20 commits a sync whose contexts it
+      reads, after the failing rollups (rule 65).
+    - Host data, not derived. A cache from before the step has NULL in
+      every row: those landings are read again as they are due.
 
 ## Tests the implementation must have
 
@@ -3827,6 +3866,13 @@ No CLI or MCP command starts this optional work.
   push to an approved PR is no new approval; a merge is one event, once
   its time is known; a change back after a pass that did not find it
   begins with a silent baseline (rule 100).
+- A later rollup that names a failed check as passed puts the change on
+  track and ends Health's streak there, with the row and Health agreeing;
+  one that leaves it out stays not known, and so does one where only a
+  push run of the same workflow passed, or where the failed check of a
+  group was skipped; the landings after each red are due until one
+  clears it, a rollup read with a new state makes them due again, and a
+  read of a rollup that still passed keeps the list (rule 104).
 - Shipped's census is stored whole and replaced whole; a merged PR stays
   merged; a merged PR of a repo with no landed sync is "release not
   known"; the prune keeps its repos; a failed read keeps it (rule 101).

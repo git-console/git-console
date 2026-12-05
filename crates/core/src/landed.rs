@@ -20,7 +20,7 @@
 //!   the newest chain commit the tag holds. A tag that moves is never
 //!   "the" release; backports go by ancestry only.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::time::Duration;
 
 use crate::events::EventRecord;
@@ -947,6 +947,11 @@ pub struct RollupCheck {
     /// sync reads such a list again once (`checks_due`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cancelled: Option<u32>,
+    /// Its checks whose newest run failed, by name; a status's is its
+    /// context (#905). A later rollup clears its red only where each of
+    /// them ran and passed. `None`: stored before #905. Host text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checks: Option<Vec<String>>,
 }
 
 impl RollupCheck {
@@ -956,7 +961,8 @@ impl RollupCheck {
     }
 }
 
-/// The checks of one commit that did not pass, as read (NEX-333).
+/// The checks of one commit, as read from its rollup's contexts
+/// (NEX-333, #905).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RollupChecks {
     pub oid: String,
@@ -966,17 +972,155 @@ pub struct RollupChecks {
     /// by workflow (NEX-356). They name a failure the runs list does not
     /// reach.
     pub push: Vec<RollupCheck>,
+    /// The checks outside the push runs that passed (#905), by the names
+    /// `failed` uses.
+    pub passed: Vec<PassedCheck>,
+}
+
+/// One app, workflow or status outside the push runs that passed on a
+/// landing (#905), as stored in its rollup's `rollup_passed`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PassedCheck {
+    /// As `RollupCheck::name`. Host text.
+    pub name: String,
+    /// Its checks whose newest run passed, by name; a status's is its
+    /// context. A check that was skipped is not here: it did not run.
+    /// Host text.
+    pub checks: Vec<String>,
+}
+
+/// One check outside the push runs that failed on a landing, and what a
+/// later rollup must name as passed to clear it (#905).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FailedGroup {
+    /// As `RollupCheck::name`. Host text.
+    pub name: String,
+    /// Its checks that failed. `None`: not known, so no later rollup
+    /// clears it: a list stored before #905, or a push or merge-queue
+    /// workflow, whose later runs `passing_checks` leaves out.
+    pub checks: Option<Vec<String>>,
+}
+
+impl FailedGroup {
+    /// The checks known to have failed in a failing rollup's lists (#900):
+    /// `others` (`rollup_failed`), then `push` (`rollup_failed_push`).
+    pub fn of(others: &[RollupCheck], push: &[RollupCheck]) -> Vec<Self> {
+        let mut out: Vec<Self> = Vec::new();
+        for (c, push) in (others.iter().map(|c| (c, false))).chain(push.iter().map(|c| (c, true))) {
+            if c.failed == 0 {
+                continue;
+            }
+            let checks = if push { None } else { c.checks.clone() };
+            match out.iter_mut().find(|g| g.name == c.name) {
+                Some(g) => g.checks = None,
+                None => out.push(Self {
+                    name: c.name.clone(),
+                    checks,
+                }),
+            }
+        }
+        out
+    }
+
+    /// A rollup's passed checks clear this red (#905): its group passed
+    /// there, and each of its checks that failed ran there and passed. A
+    /// group of several checks can pass with the failed one skipped or
+    /// gone; a workflow of the same name can run on another event.
+    pub fn passed_in(&self, passed: &[PassedCheck]) -> bool {
+        let Some(failed) = self.checks.as_deref().filter(|f| !f.is_empty()) else {
+            return false;
+        };
+        passed
+            .iter()
+            .any(|p| p.name == self.name && failed.iter().all(|f| p.checks.contains(f)))
+    }
 }
 
 impl RollupChecks {
-    /// The failed checks of `oid`, from its rollup's contexts.
+    /// The checks of `oid`, from its rollup's contexts.
     pub fn of(oid: String, contexts: &[RollupContext]) -> Self {
         Self {
             oid,
             failed: failing_checks(contexts),
             push: failing_push_checks(contexts),
+            passed: passing_checks(contexts),
         }
     }
+}
+
+/// The checks outside the push runs that passed on a commit (#905),
+/// named as `failing_checks` names them: by app, workflow or status
+/// context. Runs of push and merge-queue workflows are left out, as
+/// `failing_checks` leaves them out: a workflow of one name can run on
+/// two events, and its push run passing says nothing of the other. A
+/// check passed when the newest run of each of its checks ended in
+/// success or neutral, or was skipped, and one ran: success or neutral.
+/// A status passed with `SUCCESS`. One that runs, waits, failed or was
+/// cancelled did not pass, and neither did its group.
+pub fn passing_checks(contexts: &[RollupContext]) -> Vec<PassedCheck> {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Ended {
+        Passed,
+        Skipped,
+        Not,
+    }
+    let mut newest: HashMap<(&str, &str), (u64, Ended)> = HashMap::new();
+    // (all passed or skipped, the checks that passed) by group.
+    let mut groups: BTreeMap<&str, (bool, BTreeSet<&str>)> = BTreeMap::new();
+    for c in contexts {
+        match c {
+            RollupContext::Run {
+                id,
+                name,
+                conclusion,
+                app,
+                workflow,
+                event,
+                ..
+            } => {
+                if matches!(event.as_deref(), Some("push" | "merge_group")) {
+                    continue;
+                }
+                let group = workflow.as_deref().or(app.as_deref()).unwrap_or(name);
+                let ended = match conclusion.as_deref() {
+                    Some("SUCCESS" | "NEUTRAL") => Ended::Passed,
+                    Some("SKIPPED") => Ended::Skipped,
+                    _ => Ended::Not,
+                };
+                let e = newest.entry((group, name.as_str())).or_insert((*id, ended));
+                if *id >= e.0 {
+                    *e = (*id, ended);
+                }
+            }
+            RollupContext::Status { context, state } => {
+                let g = groups.entry(context).or_insert((true, BTreeSet::new()));
+                match state.as_str() {
+                    "SUCCESS" => {
+                        g.1.insert(context);
+                    }
+                    _ => g.0 = false,
+                }
+            }
+        }
+    }
+    for ((group, name), (_, ended)) in newest {
+        let g = groups.entry(group).or_insert((true, BTreeSet::new()));
+        match ended {
+            Ended::Passed => {
+                g.1.insert(name);
+            }
+            Ended::Skipped => {}
+            Ended::Not => g.0 = false,
+        }
+    }
+    groups
+        .into_iter()
+        .filter(|(_, (all, ran))| *all && !ran.is_empty())
+        .map(|(name, (_, ran))| PassedCheck {
+            name: name.to_owned(),
+            checks: ran.into_iter().map(str::to_owned).collect(),
+        })
+        .collect()
 }
 
 /// The checks that make a rollup fail and that the runs list does not
@@ -1043,26 +1187,33 @@ fn failing(contexts: &[RollupContext], push: bool) -> Vec<RollupCheck> {
             }
         }
     }
-    // (failed, cancelled) by group.
-    let mut groups: BTreeMap<&str, (u32, u32)> = BTreeMap::new();
-    for ((group, _), (_, ended)) in newest {
+    // (failed, cancelled, the checks that failed) by group.
+    let mut groups: BTreeMap<&str, (u32, u32, BTreeSet<&str>)> = BTreeMap::new();
+    for ((group, name), (_, ended)) in newest {
         match ended {
-            Ended::Failed => groups.entry(group).or_default().0 += 1,
+            Ended::Failed => {
+                let g = groups.entry(group).or_default();
+                g.0 += 1;
+                g.2.insert(name);
+            }
             Ended::Cancelled => groups.entry(group).or_default().1 += 1,
             Ended::Other => {}
         }
     }
     for (context, failed) in statuses {
         if failed {
-            groups.entry(context).or_default().0 += 1;
+            let g = groups.entry(context).or_default();
+            g.0 += 1;
+            g.2.insert(context);
         }
     }
     groups
         .into_iter()
-        .map(|(name, (failed, cancelled))| RollupCheck {
+        .map(|(name, (failed, cancelled, checks))| RollupCheck {
             name: name.to_owned(),
             failed,
             cancelled: Some(cancelled),
+            checks: Some(checks.into_iter().map(str::to_owned).collect()),
         })
         .collect()
 }
@@ -2661,6 +2812,12 @@ pub struct LandedWork {
     /// checks are not read (NEX-333), newest first, at most
     /// `CHECKS_PER_SYNC`.
     pub checks_due: Vec<String>,
+    /// Landings after a red of a check outside the push runs, up to its
+    /// next red, that no rollup between clears (#905), whose passed
+    /// checks are not read: at most `PASSED_PER_CHECK` per red, the oldest
+    /// first (`passed_due`). They share `CHECKS_PER_SYNC`, after
+    /// `checks_due`.
+    pub passed_due: Vec<String>,
 }
 
 /// What a landed sync read of GitHub's rollups (NEX-333).
@@ -2788,6 +2945,66 @@ pub const ROLLUPS_PER_SYNC: usize = 300;
 /// The most commits whose failed checks one repo's sync reads (NEX-333):
 /// 1 point and 0.6 to 1.6 s per 5 commits.
 pub const CHECKS_PER_SYNC: usize = 20;
+
+/// The most landings after a check's red whose passed checks one sync
+/// reads for that red (#905): the oldest first, so the first that names
+/// it as passed is where it passed again.
+pub const PASSED_PER_CHECK: usize = 5;
+
+/// One landing on the stored chain in reach, oldest first, for
+/// `passed_due` (#905).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChainRollup {
+    pub oid: String,
+    pub rollup: Rollup,
+    /// The checks a failing rollup names as failed, read since #900;
+    /// `None`: not read, or not a failure.
+    pub failed: Option<Vec<FailedGroup>>,
+    /// The checks outside the push runs it names as passed; `None`: not
+    /// read.
+    pub passed: Option<Vec<PassedCheck>>,
+}
+
+/// The landings whose passed checks are due (#905): for each red of a
+/// check that a later rollup could clear, up to the check's next red,
+/// when none of the landings between clears it, the oldest
+/// `PASSED_PER_CHECK` of them with a settled rollup (passed or failed)
+/// whose passed checks are not read. The newest red first. `chain` is
+/// oldest first.
+pub fn passed_due(chain: &[ChainRollup]) -> Vec<String> {
+    // Each red that a pass can clear, with the next red of its check.
+    let mut reds: Vec<(usize, usize, &FailedGroup)> = Vec::new();
+    let mut open: HashMap<&str, usize> = HashMap::new();
+    for (i, l) in chain.iter().enumerate() {
+        for g in l.failed.iter().flatten() {
+            if let Some(r) = open.remove(g.name.as_str()) {
+                reds[r].1 = i;
+            }
+            if g.checks.is_some() {
+                open.insert(&g.name, reds.len());
+                reds.push((i, chain.len(), g));
+            }
+        }
+    }
+    reds.sort_by_key(|(at, _, g)| (std::cmp::Reverse(*at), g.name.as_str()));
+    let mut seen = HashSet::new();
+    let mut due = Vec::new();
+    for (at, next, red) in reds {
+        let between = &chain[at + 1..next];
+        if (between.iter()).any(|l| l.passed.as_deref().is_some_and(|p| red.passed_in(p))) {
+            continue;
+        }
+        let unread = (between.iter())
+            .filter(|l| l.passed.is_none() && matches!(l.rollup, Rollup::Success | Rollup::Failure))
+            .take(PASSED_PER_CHECK);
+        for l in unread {
+            if seen.insert(l.oid.as_str()) {
+                due.push(l.oid.clone());
+            }
+        }
+    }
+    due
+}
 
 /// A rollup read this long after its landing is final when it passed or
 /// has no checks (NEX-333): before, a check can still start. A rollup
@@ -4130,6 +4347,8 @@ async fn rollups<P: crate::provider::Provider>(
     // Names with every failure read: a check can fail later under the
     // same state (review of #497). A read drops the stored names; those
     // past the cap are read in the next syncs (`checks_due`).
+    // #905: then the landings after a check's red whose passed checks
+    // are not read, in what is left of the cap.
     let mut seen = HashSet::new();
     let failing: Vec<String> = out
         .states
@@ -4137,6 +4356,7 @@ async fn rollups<P: crate::provider::Provider>(
         .filter(|r| Rollup::of(true, r.state.as_deref()) == Rollup::Failure)
         .map(|r| r.oid.as_str())
         .chain(work.checks_due.iter().map(String::as_str))
+        .chain(work.passed_due.iter().map(String::as_str))
         .filter(|o| seen.insert(*o))
         .take(CHECKS_PER_SYNC)
         .map(str::to_owned)
@@ -5408,6 +5628,203 @@ mod tests {
         );
     }
 
+    /// #905: the checks outside the push runs that passed, by group, with
+    /// the checks of each that ran and passed. A group passed when each
+    /// of its checks passed or was skipped and one passed: a re-run that
+    /// passed counts, one that failed, was cancelled or still runs does
+    /// not, and a group that was only skipped did not run. Push runs are
+    /// left out, as `failing_checks` leaves them out (review of #922).
+    #[test]
+    fn passing_checks_name_what_ran_and_passed() {
+        let run =
+            |id: u64, name: &str, conclusion: Option<&str>, app: &str, wf: Option<(&str, &str)>| {
+                RollupContext::Run {
+                    app_id: None,
+                    id,
+                    name: name.into(),
+                    conclusion: conclusion.map(Into::into),
+                    app: Some(app.into()),
+                    workflow: wf.map(|(w, _)| w.into()),
+                    event: wf.map(|(_, e)| e.into()),
+                }
+            };
+        let status = |context: &str, state: &str| RollupContext::Status {
+            context: context.into(),
+            state: state.into(),
+        };
+        let nightly = Some(("CI", "schedule"));
+        let contexts = [
+            run(1, "test", Some("SUCCESS"), "GitHub Actions", nightly),
+            run(2, "docs", Some("SKIPPED"), "GitHub Actions", nightly),
+            run(3, "bench", Some("FAILURE"), "CodSpeed", None),
+            run(4, "bench", Some("SUCCESS"), "CodSpeed", None),
+            run(5, "deploy", Some("SUCCESS"), "Vercel", None),
+            run(6, "deploy", Some("CANCELLED"), "Vercel", None),
+            run(7, "lint", Some("SUCCESS"), "Cirrus CI", None),
+            run(8, "e2e", None, "Cirrus CI", None),
+            run(9, "docs", Some("SKIPPED"), "Netlify", None),
+            run(10, "audit", Some("NEUTRAL"), "Socket", None),
+            run(
+                11,
+                "build",
+                Some("SUCCESS"),
+                "GitHub Actions",
+                Some(("Release", "push")),
+            ),
+            run(
+                12,
+                "queue",
+                Some("SUCCESS"),
+                "GitHub Actions",
+                Some(("CI", "merge_group")),
+            ),
+            status("buildkite/bun", "SUCCESS"),
+            status("codecov", "PENDING"),
+            status("ci/circleci", "FAILURE"),
+        ];
+        let passed = |name: &str, checks: &[&str]| PassedCheck {
+            name: name.into(),
+            checks: checks.iter().map(|c| c.to_string()).collect(),
+        };
+        assert_eq!(
+            passing_checks(&contexts),
+            [
+                passed("CI", &["test"]),
+                passed("CodSpeed", &["bench"]),
+                passed("Socket", &["audit"]),
+                passed("buildkite/bun", &["buildkite/bun"]),
+            ]
+        );
+    }
+
+    /// #905, review of #922: a later rollup clears a red where its group
+    /// passed and each check that failed ran there and passed. A list
+    /// stored before #905, or a push workflow's red, is cleared by none.
+    #[test]
+    fn a_red_clears_only_where_its_failed_checks_passed() {
+        let check = |name: &str, failed: u32, checks: Option<&[&str]>| RollupCheck {
+            name: name.into(),
+            failed,
+            cancelled: Some(0),
+            checks: checks.map(|c| c.iter().map(|c| c.to_string()).collect()),
+        };
+        let passed = |name: &str, checks: &[&str]| PassedCheck {
+            name: name.into(),
+            checks: checks.iter().map(|c| c.to_string()).collect(),
+        };
+        let reds = FailedGroup::of(
+            &[
+                check("Vercel", 1, Some(&["web"])),
+                check("Old", 1, None),
+                check("CI", 1, Some(&["nightly"])),
+                check("Lint", 0, Some(&[])),
+            ],
+            &[check("CI", 1, Some(&["test"]))],
+        );
+        let names: Vec<&str> = reds.iter().map(|g| g.name.as_str()).collect();
+        assert_eq!(names, ["Vercel", "Old", "CI"]);
+        let [vercel, old, ci] = [&reds[0], &reds[1], &reds[2]];
+        assert!(vercel.passed_in(&[passed("Vercel", &["docs", "web"])]));
+        assert!(
+            !vercel.passed_in(&[passed("Vercel", &["docs"])]),
+            "web skipped"
+        );
+        assert!(!vercel.passed_in(&[passed("Netlify", &["web"])]));
+        assert!(
+            !old.passed_in(&[passed("Old", &["x"])]),
+            "stored before #905"
+        );
+        // Failed in a scheduled run and a push run: no rollup clears it.
+        assert!(!ci.passed_in(&[passed("CI", &["nightly", "test"])]));
+    }
+
+    /// #905: the landings due for their passed checks. Per red of a
+    /// check, up to its next red: the later landings with a settled
+    /// rollup whose passed checks are not read, oldest first, at most
+    /// `PASSED_PER_CHECK`, until one between clears it. The newest red
+    /// first; each landing once. Review of #922: a red that the check's
+    /// next red follows is due too.
+    #[test]
+    fn passed_checks_are_due_after_a_red_until_one_clears_it() {
+        let land = |c: char, rollup: Rollup, failed: &[&str], passed: Option<&[&str]>| {
+            let x = || vec!["x".to_owned()];
+            ChainRollup {
+                oid: c.to_string(),
+                rollup,
+                failed: (rollup == Rollup::Failure).then(|| {
+                    (failed.iter())
+                        .map(|n| FailedGroup {
+                            name: n.to_string(),
+                            checks: Some(x()),
+                        })
+                        .collect()
+                }),
+                passed: passed.map(|p| {
+                    (p.iter())
+                        .map(|n| PassedCheck {
+                            name: n.to_string(),
+                            checks: x(),
+                        })
+                        .collect()
+                }),
+            }
+        };
+        let pass = |n: &str| {
+            Some(vec![PassedCheck {
+                name: n.into(),
+                checks: vec!["x".into()],
+            }])
+        };
+        let (ok, red) = (Rollup::Success, Rollup::Failure);
+        let mut chain = vec![
+            land('a', red, &["CodSpeed"], None),
+            land('b', red, &["Buildkite"], Some(&[])),
+            land('c', ok, &[], None),
+            land('d', Rollup::Pending, &[], None),
+            land('e', ok, &[], Some(&["Lint"])),
+        ];
+        chain.extend("fghijk".chars().map(|c| land(c, ok, &[], None)));
+        let due = |chain: &[ChainRollup]| passed_due(chain).concat();
+        // Buildkite's red is newer: its landings first; CodSpeed's are the
+        // same (`b` and `e` are read, `d` is not settled).
+        assert_eq!(due(&chain), "cfghi");
+        // `c` clears Buildkite: settled. CodSpeed reads on.
+        chain[2].passed = pass("Buildkite");
+        assert_eq!(due(&chain), "fghij");
+        // `b` clears CodSpeed: nothing is due.
+        chain[1].passed = pass("CodSpeed");
+        assert_eq!(due(&chain), "");
+        // A failure of a not-known kind names no red (#900); a red stored
+        // before #905 no pass can clear.
+        let old = [
+            ChainRollup {
+                failed: None,
+                ..land('a', red, &[], None)
+            },
+            ChainRollup {
+                failed: Some(vec![FailedGroup {
+                    name: "CodSpeed".into(),
+                    checks: None,
+                }]),
+                ..land('b', red, &[], Some(&[]))
+            },
+            land('c', ok, &[], None),
+        ];
+        assert_eq!(due(&old), "");
+        // Red on `a`, passes or not on `b` and `c`, red again on `d`: the
+        // landings between are due for `a`'s red, after `d`'s.
+        let mut again = vec![
+            land('a', red, &["CodSpeed"], None),
+            land('b', ok, &[], None),
+            land('c', ok, &[], None),
+            land('d', red, &["CodSpeed"], Some(&[])),
+            land('e', ok, &[], None),
+        ];
+        assert_eq!(due(&again), "ebc");
+        again[1].passed = pass("CodSpeed");
+        assert_eq!(due(&again), "e");
+    }
+
     /// #900: what the stored check lists say. A cancelled check is no
     /// failure (founder, 2026-11-30 (#900)); a list stored before #900
     /// cannot tell one from the other, unless a known failure is there.
@@ -5418,6 +5835,7 @@ mod tests {
             name: name.into(),
             failed,
             cancelled,
+            checks: None,
         };
         let failed = [check("buildkite/bun", 1, Some(0))];
         let cancelled = [check("CodSpeed", 0, Some(1))];

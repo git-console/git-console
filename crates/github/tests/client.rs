@@ -3715,10 +3715,11 @@ mod landed {
                 .map(|(oid, c)| (oid, c.len(), failing_checks(&c)))
                 .collect::<Vec<_>>()
         };
-        let check = |name: &str| RollupCheck {
+        let check = |name: &str, checks: &[&str]| RollupCheck {
             name: name.into(),
             failed: 1,
             cancelled: Some(0),
+            checks: Some(checks.iter().map(|c| c.to_string()).collect()),
         };
         assert_eq!(
             failed(
@@ -3726,7 +3727,7 @@ mod landed {
                     .await
                     .unwrap()
             ),
-            [(red, 2, vec![check("buildkite/bun")])]
+            [(red, 2, vec![check("buildkite/bun", &["buildkite/bun"])])]
         );
         assert_eq!(
             failed(
@@ -3734,7 +3735,11 @@ mod landed {
                     .await
                     .unwrap()
             ),
-            [(ruff_red, 52, vec![check("CodSpeed")])]
+            [(
+                ruff_red.clone(),
+                52,
+                vec![check("CodSpeed", &["CodSpeed Performance Analysis"])]
+            )]
         );
         assert_eq!(
             failed(
@@ -3759,24 +3764,47 @@ mod landed {
                     .unwrap()
                     .into_iter()
                     .map(|(oid, c)| ngt_core::landed::RollupChecks::of(oid, &c))
+                    .map(|c| (c.oid, c.failed, c.push))
                     .collect::<Vec<_>>()
             }
         };
-        let only_push =
-            |oid: &String, failed: u32, cancelled: u32| ngt_core::landed::RollupChecks {
-                oid: oid.clone(),
-                failed: vec![],
-                push: vec![RollupCheck {
+        let only_push = |oid: &String, failed: &[&str], cancelled: u32| {
+            (
+                oid.clone(),
+                vec![],
+                vec![RollupCheck {
                     name: "CI".into(),
-                    failed,
+                    failed: failed.len() as u32,
                     cancelled: Some(cancelled),
+                    checks: Some(failed.iter().map(|c| c.to_string()).collect()),
                 }],
-            };
-        assert_eq!(push(&uv_oid, "R_uv").await, [only_push(&uv_oid, 0, 2)]);
+            )
+        };
+        assert_eq!(push(&uv_oid, "R_uv").await, [only_push(&uv_oid, &[], 2)]);
         assert_eq!(
             push(&uv_push_oid, "R_uv").await,
-            [only_push(&uv_push_oid, 1, 0)]
+            [only_push(&uv_push_oid, &["test / cargo test on linux"], 0)]
         );
+        // #905: the checks outside the push runs that ran and passed.
+        // ruff's CodSpeed failed; uv's CodSpeed ran and passed (on the
+        // second page). Their Actions workflows ran on push: left out, as
+        // `failing_checks` leaves them out (review of #922).
+        let passed = |oid: &String, repo: &str| {
+            let gh = &gh;
+            let oid = oid.clone();
+            let repo = repo.to_owned();
+            async move {
+                let found = gh
+                    .rollup_contexts(&repo, std::slice::from_ref(&oid))
+                    .await
+                    .unwrap();
+                (ngt_core::landed::passing_checks(&found[0].1).into_iter())
+                    .map(|p| p.name)
+                    .collect::<Vec<_>>()
+            }
+        };
+        assert_eq!(passed(&ruff_red, "R_ruff").await, Vec::<String>::new());
+        assert_eq!(passed(&uv_oid, "R_uv").await, ["CodSpeed"]);
         // The uv commit was asked twice, every other answer once.
         for m in mocks {
             assert!(m.calls_async().await >= 1);
