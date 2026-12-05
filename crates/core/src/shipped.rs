@@ -28,6 +28,9 @@ pub const SINCE_DAYS: [u32; 3] = [7, 30, 90];
 pub const DEFAULT_DAYS: u32 = 30;
 /// GitHub lists at most this many results for one search.
 pub const SEARCH_CAP: u64 = 1_000;
+/// The pages of one search slice: `SEARCH_CAP` rows at 100 a page, and
+/// one more.
+const MAX_PAGES: u32 = 11;
 /// A slice this short that still holds more than `SEARCH_CAP` rows is
 /// read as far as the search lists, and is not complete.
 const MIN_SLICE_MS: i64 = 60_000;
@@ -212,15 +215,21 @@ where
             continue;
         }
         read.total += first.count;
+        // GitHub's search gives at most `SEARCH_CAP` rows, so at most
+        // `MAX_PAGES` pages: a host that sends `next` past that is broken,
+        // and the read stops (#925). The count then stays above the rows,
+        // so the search reads as not complete.
+        let mut pages = 0;
         let mut next = Some(first);
         while let Some(p) = next.take() {
+            pages += 1;
             read.hidden += p.hidden;
             for pr in p.prs {
                 if seen.insert((pr.repo.db_id, pr.number)) {
                     read.prs.push(pr);
                 }
             }
-            if let Some(after) = p.next {
+            if let Some(after) = p.next.filter(|_| pages < MAX_PAGES) {
                 next = Some(page(kind, a, b, Some(after)).await?);
             }
         }
@@ -671,6 +680,21 @@ pub fn records(
         .map(clean)
         .collect();
     let trust_of = |row: &Row| vis.host_text([row.pr.repo.full_name.as_str()]);
+    // A PR's link is built from the account's host, the repo and the
+    // number (`web::url`), never printed as the host sent it: a host's URL
+    // could hold control characters or name another site (#925). A repo
+    // name that does not pass the check keeps the host's URL, cleaned.
+    let host = (account.rsplit_once('@'))
+        .and_then(|(_, h)| ngt_proto::Host::parse(h).ok())
+        .unwrap_or_else(ngt_proto::Host::github_com);
+    let link = |row: &Row| {
+        let page = crate::web::Page::Pr {
+            repo: row.pr.repo.full_name.clone(),
+            number: row.pr.number,
+            files: false,
+        };
+        crate::web::url(&page, &host).unwrap_or_else(|| clean(&row.pr.url))
+    };
     let complete = |kind| view.complete(kind);
     let mut out = vec![value(ShippedRecord::Meta(Box::new(r::ShippedMeta {
         schema: crate::agent::SCHEMA,
@@ -724,14 +748,14 @@ pub fn records(
             word: word.as_str(),
             count: list.len() as u64,
             complete: complete(word.search()),
-            prs: list.iter().map(|row| row.pr.url.clone()).collect(),
+            prs: list.iter().map(|row| link(row)).collect(),
         })));
     }
     for row in rows {
         let pr = &row.pr;
         out.push(value(ShippedRecord::Pr(Box::new(r::ShippedPr {
             id: row.id.to_string(),
-            url: pr.url.clone(),
+            url: link(row),
             repo: clean(&pr.repo.full_name),
             number: pr.number,
             state: match pr.state {

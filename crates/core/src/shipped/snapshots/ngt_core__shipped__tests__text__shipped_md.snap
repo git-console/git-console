@@ -9,9 +9,9 @@ Read 24 November 00:00
 1 not seen in a release · 1 release not known · 1 revert not known
 
 **Released**
-- org/my\_repo v1\_\[x\]\(y\): https://github.com/org/my_repo/pull/7 (reverted)
-- org/repo1 v2.4.0: https://github.com/org/repo1/pull/1, https://github.com/org/repo1/pull/2, https://github.com/org/repo1/pull/5 (revert not known)
-- org/repo6 v1/\!\[i\]\(x\)\<img src=x\>\@acme/everyone: https://github.com/org/repo6/pull/8
+- org/my\_repo `v1_[x](y)`: https://github.com/org/my_repo/pull/7 (reverted)
+- org/repo1 `v2.4.0`: https://github.com/org/repo1/pull/1, https://github.com/org/repo1/pull/2, https://github.com/org/repo1/pull/5 (revert not known)
+- org/repo6 `v1/![i](x)<img src=x>@acme/everyone`: https://github.com/org/repo6/pull/8
 
 **Merged, not released**
 - org/repo1: https://github.com/org/repo1/pull/3

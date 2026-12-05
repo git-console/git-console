@@ -17,10 +17,11 @@ use crate::text::clean;
 use ngt_proto::Host;
 
 /// Host text for Markdown: cleaned, and each character that Markdown
-/// reads as markup inside a line escaped, so a name cannot make a link,
-/// an image, an emphasis, code, HTML, an entity, a table or a mention
+/// reads as markup inside a line escaped, so a name cannot make a
+/// Markdown link, an image, an emphasis, code, HTML, an entity, a table or a mention
 /// (`@team` pings a team where it is pasted). Host text never starts a
-/// line.
+/// line. It does not stop GFM's `www.` autolink: a name that can hold a
+/// dot after a space (a release tag) goes through `md_code` (#925).
 fn md_text(s: &str) -> String {
     let mut out = String::new();
     for c in clean(s).chars() {
@@ -30,6 +31,22 @@ fn md_text(s: &str) -> String {
         out.push(c);
     }
     out
+}
+
+/// Host text as a Markdown code span: cleaned, and fenced with one more
+/// backtick than its longest run (with a space inside when it starts or
+/// ends with one), so it shows as written and makes no link, not even
+/// GFM's `www.` autolink, which `md_text` does not stop.
+fn md_code(s: &str) -> String {
+    let s = clean(s);
+    let longest = (s.split(|c| c != '`')).map(str::len).max().unwrap_or(0);
+    let fence = "`".repeat(longest + 1);
+    let pad = if s.starts_with('`') || s.ends_with('`') {
+        " "
+    } else {
+        ""
+    };
+    format!("{fence}{pad}{s}{pad}{fence}")
 }
 
 /// A PR's link, built from its parts (`web::url`): `?` when the repo name
@@ -295,9 +312,11 @@ pub fn md(view: &View<'_>, local: Local, host: &str) -> String {
     // Released: one line per repo and release, the oldest repo name first.
     let mut released: BTreeMap<(String, String), Vec<&Row>> = BTreeMap::new();
     for row in said.rows(Word::Released) {
+        // In a code span: a tag such as `www.example.com/x` is no
+        // autolink there (#925); `md_code` keeps the span whole.
         let tag = (row.standing.as_ref())
             .and_then(|st| st.release.as_deref())
-            .map_or_else(|| "?".to_owned(), md_text);
+            .map_or_else(|| "?".to_owned(), md_code);
         released
             .entry((md_text(&row.pr.repo.full_name), tag))
             .or_default()

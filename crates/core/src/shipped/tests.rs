@@ -735,12 +735,14 @@ mod text {
         assert!(!md_all.contains("\n## x"), "{md_all}");
         assert!(
             md_all.contains(
-                "- org/repo6 v1/\\!\\[i\\]\\(x\\)\\<img src=x\\>\\@acme/everyone: https://github.com/org/repo6/pull/8\n"
+                "- org/repo6 `v1/![i](x)<img src=x>@acme/everyone`: https://github.com/org/repo6/pull/8\n"
             ),
             "{md_all}"
         );
         assert!(
-            md_all.contains("- org/my\\_repo v1\\_\\[x\\]\\(y\\): https://github.com/org/my_repo/pull/7 (reverted)"),
+            md_all.contains(
+                "- org/my\\_repo `v1_[x](y)`: https://github.com/org/my_repo/pull/7 (reverted)"
+            ),
             "{md_all}"
         );
         assert!(
@@ -777,4 +779,115 @@ mod text {
         assert!(text.contains("? opened"), "{text}");
         assert!(text.contains("? open (? on me"), "{text}");
     }
+
+    /// #925: a release tag can hold a dot after a space, which GFM reads
+    /// as a `www.` autolink when the text is pasted into GitHub. The tag
+    /// goes in a code span, fenced past its own backticks.
+    #[test]
+    fn a_tag_in_the_md_makes_no_link() {
+        let stored = Stored {
+            days: 7,
+            from_ms: NOV_17,
+            to_ms: NOV_17 + 7 * DAY,
+            read_at_ms: NOV_17 + 7 * DAY,
+            scopes: "repo".into(),
+            searches: vec![],
+            rows: vec![
+                released(1, 1, "www.attacker.example/x"),
+                released(2, 2, "v1`x"),
+                released(3, 3, "`v2"),
+            ],
+        };
+        let text = md(
+            &View::of(&stored, &Filter::default()),
+            Local::UTC,
+            "github.com",
+        );
+        assert!(
+            text.contains(
+                "- org/repo1 `www.attacker.example/x`: https://github.com/org/repo1/pull/1\n"
+            ),
+            "{text}"
+        );
+        assert!(text.contains("- org/repo2 ``v1`x``: "), "{text}");
+        assert!(text.contains("- org/repo3 `` `v2 ``: "), "{text}");
+    }
+}
+
+/// #925: a PR's URL in the records (and so in the human output) is built
+/// from the account's host, the repo and the number: a host's URL with a
+/// terminal escape in it, or on another site, never reaches the output.
+#[test]
+fn the_records_build_each_pr_s_link() {
+    let mut odd = pr(1, 4, PrState::Open);
+    odd.url = "https://x/\u{1b}]52;c;QUFB\u{7}".into();
+    let mut ghes = pr(2, 5, PrState::Open);
+    ghes.url = "https://evil.example/org/repo2/pull/5".into();
+    let stored = Stored {
+        days: 30,
+        from_ms: 0,
+        to_ms: 1_000,
+        read_at_ms: 1_000,
+        scopes: "repo".into(),
+        searches: vec![],
+        rows: vec![row(odd, CREATED, None), row(ghes, CREATED, None)],
+    };
+    let out = records(
+        &stored,
+        &Filter::default(),
+        "me@ghe.example.com",
+        2_000,
+        &Default::default(),
+    );
+    let urls: Vec<&str> = (out.iter())
+        .filter(|r| r["type"] == "pr")
+        .map(|r| r["url"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        urls,
+        [
+            "https://ghe.example.com/org/repo1/pull/4",
+            "https://ghe.example.com/org/repo2/pull/5"
+        ]
+    );
+    let opened = (out.iter())
+        .find(|r| r["type"] == "count" && r["word"] == "opened")
+        .unwrap();
+    assert_eq!(
+        opened["prs"],
+        serde_json::json!([
+            "https://ghe.example.com/org/repo1/pull/4",
+            "https://ghe.example.com/org/repo2/pull/5"
+        ])
+    );
+}
+
+/// #925: a host that always sends a next page is read for at most
+/// `MAX_PAGES` pages; the search then reads as not complete.
+#[test]
+fn a_host_that_never_ends_its_pages_is_cut() {
+    let asked = RefCell::new(0u32);
+    let census = futures_lite_block(read_with(
+        |kind, _, _, _: Option<String>| {
+            let answer = if kind == Kind::Created {
+                *asked.borrow_mut() += 1;
+                let n = u64::from(*asked.borrow());
+                // Stops at 50 only so that a read with no limit ends.
+                CensusPage {
+                    next: (n < 50).then(|| format!("p{n}")),
+                    ..page(vec![pr(1, n, PrState::Open)], 900)
+                }
+            } else {
+                page(vec![], 0)
+            };
+            async move { Ok(answer) }
+        },
+        30,
+        NOW,
+    ))
+    .unwrap();
+    assert_eq!(*asked.borrow(), MAX_PAGES);
+    let created = &census.kinds[2];
+    assert_eq!(created.prs.len() as u32, MAX_PAGES);
+    assert!(!created.complete());
 }

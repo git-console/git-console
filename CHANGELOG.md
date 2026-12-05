@@ -4382,6 +4382,12 @@ tool copies the matching section into the GitHub release notes.
   the end of the content.
 
 ### Security
+- `ngt shipped` builds each PR's link from the account's host, the
+  repo and the number, also in its JSON and human output; a host's own
+  URL never reaches the terminal. In `--format md` a release name is a
+  code span, so a tag such as `www.example.com/x` makes no link when
+  pasted into GitHub. A census search stops after 11 pages, when a
+  host keeps sending a next page (#925).
 - Release archives get a signed build provenance (#718): dist's
   `github-attestations` is on, so `gh attestation verify` shows which
   workflow run built an archive. The new `actions/attest` step is pinned
