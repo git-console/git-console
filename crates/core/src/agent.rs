@@ -6944,6 +6944,7 @@ mod golden {
                     branch: Some("main".into()),
                     synced: true,
                     read_ms: Some(read),
+                    releases_read_ms: Some(read),
                     rhythm,
                     ..Default::default()
                 }),
@@ -8700,6 +8701,7 @@ mod golden {
                 // As the cache reads it: synced is a sync time.
                 synced: true,
                 read_ms: Some(4_000),
+                releases_read_ms: Some(4_000),
                 ..Default::default()
             });
             out.push(pr_status(&journey, 5_000, &vis));

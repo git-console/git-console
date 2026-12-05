@@ -2272,6 +2272,11 @@ pub struct PrLanding {
     /// When the last landed sync of the repo that ended well started: how
     /// old the landing, its CI and its release are. `None`: never.
     pub read_ms: Option<i64>,
+    /// When the last read of the repo's releases that ended well started
+    /// (`landed_sync.tags_success_ms`, #900): how old "not released" and
+    /// "this repo makes no releases" are. A landed sync can end well
+    /// while its releases read fails. `None`: never.
+    pub releases_read_ms: Option<i64>,
     /// GitHub's rollup of its newest commit (NEX-333): "no checks" is read
     /// only here, as the runs list alone cannot say it.
     pub rollup: Rollup,

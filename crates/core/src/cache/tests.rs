@@ -24095,6 +24095,59 @@ mod flow_rows {
         (dir, cache)
     }
 
+    /// #900 item 3: PR #7 lands as `b`; the releases read at `T` holds
+    /// none. For 3 days every landed sync ends well while its releases
+    /// read fails. "Not released" is as old as the last good releases
+    /// read, not fresh, and the standing is old.
+    #[tokio::test]
+    async fn a_failing_releases_read_ages_not_released() {
+        use crate::landed::{ReleasesRead, RollupsRead, TagSource};
+        use crate::standing::Stage;
+        let main = "refs/heads/main";
+        let (_dir, cache) = setup("releases-read-fails", vec![ev(1, "pr_merge", main, 'b')]).await;
+        let mut l = listed(
+            landed(
+                vec![commit(1, 'b', 0, PrLink::Pr(7), Some("Land"))],
+                &[1],
+                vec![run(10, 1, "CI", 'b', "success", 1)],
+            ),
+            T - 86_400_000,
+        );
+        l.rollups = RollupsRead {
+            states: vec![rollup('b', Some("SUCCESS"))],
+            checks: vec![],
+        };
+        l.chain = Some(crate::landed::ChainUpdate {
+            reset: false,
+            cut_above: None,
+            rows: vec![(oid('b'), 1)],
+        });
+        l.reverts.read = vec![(oid('b'), crate::landed::RevertRead::None)];
+        l.releases = Some(ReleasesRead::Read {
+            source: TagSource::Releases,
+            tags: vec![],
+            complete_from_ms: 0,
+            only_prereleases: false,
+        });
+        cache.record_landed(l, T, T).await.unwrap();
+        merged_prs(&cache, &[(7, 'b')]).await;
+        let later = T + 3 * 86_400_000;
+        let mut failed = landed(vec![], &[], vec![]);
+        failed.releases = Some(ReleasesRead::Failed("HTTP 502".into()));
+        cache.record_landed(failed, later, later).await.unwrap();
+        let view = cache.get_pr(id(1, 7)).await.unwrap().unwrap();
+        let landing = view.landing.as_ref().unwrap();
+        assert_eq!(
+            (landing.read_ms, landing.releases_read_ms),
+            (Some(later), Some(T))
+        );
+        let s = crate::standing::of_view(&view, later);
+        assert_eq!(
+            (s.stage, s.as_of_ms, s.old_ms),
+            (Stage::Unreleased, Some(T), Some(T))
+        );
+    }
+
     fn standing(track: &str, ci: &str, why: Option<&str>) -> (String, String, Option<String>) {
         (track.into(), ci.into(), why.map(Into::into))
     }

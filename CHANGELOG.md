@@ -2812,6 +2812,15 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- A followed PR's standing no longer looks fresh on old facts (#900).
+  Auto-merge on from a PR detail older than an hour is not known: the PR
+  is no longer "auto-merge on" after the author turned it off with no
+  push. Auto-merge off from an older detail still counts, with its age.
+  In the merge queue or with auto-merge on, the standing's age includes
+  the detail's read. "Not released" and "this repo makes no releases"
+  age with the last releases read that ended well, so a releases read
+  that keeps failing shows its age. That read is old after 35 minutes:
+  a sync reads releases at most every 15 minutes.
 - A rewritten default branch no longer leaves its old landings off track
   for good (#902). When a force push drops commits from the default
   branch, a PR whose commit the branch lost reads "its default branch

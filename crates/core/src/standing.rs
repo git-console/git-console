@@ -327,6 +327,10 @@ pub struct Facts<'a> {
 pub const LIST_OLD_MS: i64 = 2 * crate::session::schedule::FOCUSED.as_millis() as i64;
 pub const LANDED_OLD_MS: i64 = 2 * crate::alert::EVERY.as_millis() as i64;
 pub const DETAIL_OLD_MS: i64 = 60 * 60 * 1000;
+/// The releases read's limit (review of #923): a sync reads releases at
+/// most every `TAGS_EVERY`, so a read that ended well can be that much
+/// older than the landed read.
+pub const RELEASES_OLD_MS: i64 = LANDED_OLD_MS + crate::landed::TAGS_EVERY.as_millis() as i64;
 
 /// When the facts that an answer rests on were read, and how old each may be.
 #[derive(Default)]
@@ -343,6 +347,10 @@ impl Ages {
     }
     fn landed(mut self, at: Option<i64>) -> Self {
         self.0.push((at, LANDED_OLD_MS));
+        self
+    }
+    fn releases(mut self, at: Option<i64>) -> Self {
+        self.0.push((at, RELEASES_OLD_MS));
         self
     }
     /// The oldest read; `None`: one was not read.
@@ -480,9 +488,17 @@ fn open(f: &Facts<'_>, j: &journey::Journey) -> (Stage, Track, Ages, Option<i64>
     let head = row.and_then(|r| r.head_sha.as_deref());
     // The detail of this head: the facts of another are not this one's.
     let detail = (f.detail).filter(|d| d.head_sha.is_some() && d.head_sha.as_deref() == head);
-    // Auto-merge, as the detail of this head read it (#758).
-    let auto =
-        (detail.and_then(|d| d.merge.as_ref())).map_or(AutoMerge::NotKnown, |m| m.auto_merge);
+    // Auto-merge, as the detail of this head read it (#758). Past the
+    // detail's limit an on claims nothing (#900): the author can turn it
+    // off with no push, and an old detail still says on. An old off still
+    // counts, with the detail's age, as other old facts do (review of
+    // #923): details of followed PRs are read again rarely.
+    let fresh = detail.is_some_and(|d| f.now_ms - d.fetched_at_ms <= DETAIL_OLD_MS);
+    let auto = match (detail.and_then(|d| d.merge.as_ref())).map(|m| m.auto_merge) {
+        Some(AutoMerge::On { .. }) if !fresh => AutoMerge::NotKnown,
+        Some(auto) => auto,
+        None => AutoMerge::NotKnown,
+    };
     let auto_on = match auto {
         AutoMerge::On { enabled_at_ms } => Some(enabled_at_ms),
         AutoMerge::Off | AutoMerge::NotKnown => None,
@@ -515,8 +531,15 @@ fn open(f: &Facts<'_>, j: &journey::Journey) -> (Stage, Track, Ages, Option<i64>
             _ => None,
         },
     };
-    let list = || Ages::default().list(Some(s.fetched_at_ms));
     let detail_at = detail.map(|d| d.fetched_at_ms);
+    // At `queue`, the stage and `via` come from the detail (#900): every
+    // answer rests on its read too.
+    let list = || match stage {
+        Stage::Queue => Ages::default()
+            .list(Some(s.fetched_at_ms))
+            .detail(detail_at),
+        _ => Ages::default().list(Some(s.fetched_at_ms)),
+    };
     // Off: since when its own fact holds, where a stored fact says so.
     let off = |why, ages, since| (stage, Track::Off(why), ages, since, via);
     if let Some(left) = detail.and_then(|_| j.left_queue(true)) {
@@ -833,6 +856,18 @@ fn merged(
             _ => Unknown::CiNotKnown,
         }),
         _ => Track::On,
+    };
+    // "Not released" and "makes no releases" rest on the releases read
+    // too, which can fail while the landed sync ends well (#900). A
+    // release that is not known claims neither.
+    let claims_release = matches!(stage, Stage::Unreleased | Stage::Landed)
+        && matches!(
+            placement,
+            Placement::Release(Release::NotYet | Release::NoReleases)
+        );
+    let ages = || match claims_release {
+        true => ages().releases(landing.releases_read_ms),
+        false => ages(),
     };
     let since_ms = match &track {
         // Red here: since it landed, as the words say.
@@ -1793,6 +1828,130 @@ mod tests {
         assert_eq!(of_view(&merged, NOW).since_ms, Some(NOW - 2 * HOUR));
     }
 
+    /// #900: at `queue`, the stage and `via` come from the detail of the
+    /// head, so every answer there rests on its read. Auto-merge from a
+    /// detail past its limit is not known: the author can turn it off
+    /// with no push. Here a detail 3 days old said on, and the PR
+    /// conflicts now.
+    #[test]
+    fn the_queue_rests_on_the_details_read() {
+        let conflicts = |v: &mut PrView| {
+            row(v).ci_state = Some(CiState::Success);
+            row(v).mergeable = Some((Mergeable::Conflicting, NOW - MIN));
+        };
+        let mut v = view(4812);
+        auto_on(&mut v, "CLEAN");
+        conflicts(&mut v);
+        v.detail.as_mut().unwrap().fetched_at_ms = NOW - 10 * MIN;
+        let s = of_view(&v, NOW);
+        assert_eq!(
+            (s.stage, s.via, &s.track, s.as_of_ms),
+            (
+                Stage::Queue,
+                Some(Via::AutoMerge),
+                &Track::Off(Off::Conflict),
+                Some(NOW - 10 * MIN)
+            )
+        );
+        v.detail.as_mut().unwrap().fetched_at_ms = NOW - 72 * HOUR;
+        let s = of_view(&v, NOW);
+        assert_eq!(
+            (s.stage, s.via, &s.track, s.old_ms),
+            (Stage::Review, None, &Track::Off(Off::Conflict), None)
+        );
+        // In the merge queue by a detail 2 hours old: its age shows.
+        let mut v = view(4812);
+        conflicts(&mut v);
+        items(&mut v).push(Item {
+            kind: ItemKind::Queued,
+            at_ms: NOW - 3 * HOUR,
+        });
+        v.detail.as_mut().unwrap().fetched_at_ms = NOW - 2 * HOUR;
+        let s = of_view(&v, NOW);
+        assert_eq!(
+            (s.stage, s.via, &s.track, s.as_of_ms, s.old_ms),
+            (
+                Stage::Queue,
+                Some(Via::MergeQueue),
+                &Track::Off(Off::Conflict),
+                Some(NOW - 2 * HOUR),
+                Some(NOW - 2 * HOUR)
+            )
+        );
+    }
+
+    /// Review of #923: a detail past its limit that said auto-merge is
+    /// off still counts, with its age, as other old facts do: details of
+    /// followed PRs are read again rarely, and most would read "not
+    /// known" an hour after their last open. One that said on claims
+    /// nothing: not at `queue`, and auto-merge not known.
+    #[test]
+    fn an_old_detail_counts_off_but_not_on() {
+        let mut v = view(4812);
+        row(&mut v).ci_state = Some(CiState::Success);
+        facts(&mut v).auto_merge = AutoMerge::Off;
+        v.detail.as_mut().unwrap().fetched_at_ms = NOW - 10 * MIN;
+        let s = of_view(&v, NOW);
+        assert_eq!(
+            (s.stage, &s.track, s.old_ms),
+            (Stage::Review, &Track::On, None)
+        );
+        v.detail.as_mut().unwrap().fetched_at_ms = NOW - 3 * HOUR;
+        let s = of_view(&v, NOW);
+        assert_eq!(
+            (s.stage, &s.track, s.old_ms),
+            (Stage::Review, &Track::On, Some(NOW - 3 * HOUR))
+        );
+        auto_on(&mut v, "CLEAN");
+        let s = of_view(&v, NOW);
+        assert_eq!(
+            (s.stage, s.via, &s.track, s.old_ms),
+            (
+                Stage::Review,
+                None,
+                &Track::Unknown(Unknown::NotRead),
+                Some(NOW - 3 * HOUR)
+            )
+        );
+    }
+
+    /// #900: "not released" and "this repo makes no releases" rest on
+    /// the releases read, which can keep failing while the landed sync
+    /// ends well. Its age is theirs; a release placed, or not known,
+    /// claims neither.
+    #[test]
+    fn not_released_ages_with_the_releases_read() {
+        let three_days = NOW - 72 * HOUR;
+        for (number, stage, aged) in [
+            (4790, Stage::Unreleased, true),
+            (316, Stage::Landed, true),
+            (9914, Stage::Released, false),
+        ] {
+            let mut v = view(number);
+            if number == 4790 {
+                for w in &mut tip(&mut v).red {
+                    (w.green_again, w.still_red) = (Some("e".repeat(40)), false);
+                }
+            }
+            v.landing.as_mut().unwrap().releases_read_ms = Some(three_days);
+            let s = of_view(&v, NOW);
+            assert_eq!(s.stage, stage, "#{number}");
+            assert_eq!(
+                (s.as_of_ms == Some(three_days), s.old_ms.is_some()),
+                (aged, aged),
+                "#{number}: {s:?}"
+            );
+            // Review of #923: a sync reads releases at most every 15
+            // minutes, so a read that ended well is up to that much older
+            // than the landed read: 28 minutes is not old; 40 minutes is.
+            for (ago, old) in [(28 * MIN, false), (40 * MIN, true)] {
+                v.landing.as_mut().unwrap().releases_read_ms = Some(NOW - ago);
+                let s = of_view(&v, NOW);
+                assert_eq!(s.old_ms.is_some(), aged && old, "#{number}, {ago}: {s:?}");
+            }
+        }
+    }
+
     /// Auto-merge waits for checks; any other blocker holds it until
     /// someone acts (#758). In the queue by auto-merge, since it was
     /// turned on.
@@ -2087,8 +2246,28 @@ mod tests {
             }
             if let Some(l) = v.landing.as_mut() {
                 l.read_ms = l.read_ms.map(|at| at - 2 * HOUR);
+                l.releases_read_ms = l.releases_read_ms.map(|at| at - 2 * HOUR);
             }
             let old = of_view(&v, NOW);
+            // #900: auto-merge on from a detail past its limit is not
+            // known: not at `queue` by it, and never on. An old off still
+            // counts (review of #923): the general case below.
+            let auto_on = v.summary.state == PrState::Open
+                && (v.detail.as_ref())
+                    .and_then(|d| d.merge.as_ref())
+                    .is_some_and(|m| matches!(m.auto_merge, AutoMerge::On { .. }));
+            if auto_on && fresh.track == Track::On {
+                let stage = match fresh.via {
+                    Some(Via::AutoMerge) => Stage::Review,
+                    _ => fresh.stage,
+                };
+                assert_eq!(
+                    (old.stage, &old.track),
+                    (stage, &Track::Unknown(Unknown::NotRead)),
+                    "#{number}"
+                );
+                continue;
+            }
             // The same why; a count from a detail past its limit goes.
             let why = |s: &Standing| match &s.track {
                 Track::On => "on",

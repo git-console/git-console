@@ -1132,6 +1132,7 @@ pub fn pr_view(now: Time, number: u64) -> PrView {
             branch: Some("main".into()),
             synced: true,
             read_ms: Some(now.read(MIN)),
+            releases_read_ms: Some(now.read(MIN)),
             // The cache reads a rollup with a landed commit only.
             rollup: match (at, red(number)) {
                 (None, _) => crate::landed::Rollup::NotRead,

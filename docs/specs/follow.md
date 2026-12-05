@@ -176,8 +176,13 @@ Rules
   is on (not for a draft: GitHub turns it off there). With auto-merge on,
   GitHub's merge state must be known too.
 - Auto-merge (#758) is read with the detail of this head
-  (`MergeFacts::auto_merge`). On, the stage is `queue`, since it was
-  turned on (`enabledAt`). `blocked` is the last off reason: auto-merge
+  (`MergeFacts::auto_merge`). An on from a detail past its limit (1
+  hour) claims nothing: the author can turn it off with no push (#900):
+  no `queue` by auto-merge, no `blocked`, never `on`. An off from an
+  older detail still counts, with the detail's age in `old_ms`, as
+  other old facts do (review of #923): details of followed PRs are
+  read again rarely. On, the stage is `queue`, since it was turned on
+  (`enabledAt`). `blocked` is the last off reason: auto-merge
   is on, GitHub says blocked, and a stored blocker needs someone to act.
   Required checks that run or have not reported yet, here or in a layer
   below, are no blocker of their own: auto-merge waits for them, and the
@@ -224,9 +229,15 @@ Rules
   copy's) are `not_synced`.
 - `as_of_ms` is the oldest read among the facts the answer rests on: an
   off reason's own fact and the row, every fact for on (the row, its CI,
-  its `mergeable`, the detail). A fact is old past
+  its `mergeable`, the detail). At `queue` the stage and `via` come from
+  the detail, so every answer there rests on it too (#900). "Not
+  released" and "this repo makes no releases" rest on the last releases
+  read that ended well (`landed_sync.tags_success_ms`, #900): a landed
+  sync can end well while its releases read fails. A fact is old past
   its limit: a list row (state, CI, review, `mergeable`) 2 x `FOCUSED`;
-  the landing, its CI and release 2 x `alert::EVERY`; the detail 1 hour.
+  the landing, its CI and release 2 x `alert::EVERY`; the releases read
+  2 x `alert::EVERY` + `TAGS_EVERY` (a sync reads releases at most every
+  15 minutes); the detail 1 hour.
 - `old_ms`: a fact is older than its view's stale limit, and this is the
   last standing, as of this time. It is no reason of its own: the track and
   its reason stay, so an off change stays off track, and the words add

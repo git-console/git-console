@@ -4230,15 +4230,16 @@ fn pr_landing_in(
         facts,
         Streaks::All,
     )?;
-    let (branch, read_ms) = conn
+    let (branch, read_ms, releases_read_ms) = conn
         .query_row(
-            "SELECT branch, last_success_ms FROM landed_sync WHERE repo_db_id = ?1",
+            "SELECT branch, last_success_ms, tags_success_ms FROM landed_sync
+             WHERE repo_db_id = ?1",
             [repo],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()
         .map_err(|e| Error::cache("read landed sync", e))?
-        .unwrap_or((None, None));
+        .unwrap_or((None, None, None));
     // The newest commit's rollup: no landed row holds it.
     let rollup = match commits.first() {
         Some(tip) => conn
@@ -4257,6 +4258,7 @@ fn pr_landing_in(
         branch,
         synced: read_ms.is_some(),
         read_ms,
+        releases_read_ms,
         rollup,
         rhythm: None,
     })
