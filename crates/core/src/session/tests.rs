@@ -4161,8 +4161,20 @@ async fn a_new_account_shows_its_own_cache_before_syncing() {
         let (connect, _) = connects(vec![ok(&state, &b, "bob@github.com")]);
         let mut run = Run::start(Some((a, "alice@github.com".into())), connect);
         run.sync_done().await;
+        // Bob's own followed set: none of his PRs is stored (NEX-438). It
+        // comes after his account is connected; its place among the sync's
+        // updates is not fixed, since the follow file is read on another
+        // thread (`send_followed`): CI on Linux saw it after `syncing true`.
+        let mut seen = kinds(&run.seen);
+        let followed = seen.iter().position(|k| k == "followed []");
+        let connected = seen.iter().position(|k| k == "connecting false");
+        assert!(
+            matches!((connected, followed), (Some(c), Some(f)) if f > c),
+            "{seen:?}"
+        );
+        seen.retain(|k| k != "followed []");
         assert_eq!(
-            kinds(&run.seen),
+            seen,
             [
                 "account alice@github.com was None",
                 "section [1]",
@@ -4178,8 +4190,6 @@ async fn a_new_account_shows_its_own_cache_before_syncing() {
                 // Two accounts of the host (NEX-441).
                 "AccountsOnHost(2)",
                 "connecting false",
-                // Bob's own: none of his PRs is stored (NEX-438).
-                "followed []",
                 "syncing true",
                 // NEX-220: the search page as it comes, then the sync.
                 "section [3, 2]",
