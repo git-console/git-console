@@ -28,6 +28,17 @@ expression: "doctor_json(&sb, &out)"
         ]
       },
       "check": null,
+      "history": {
+        "bytes": null,
+        "error": null,
+        "exists": false,
+        "landings": null,
+        "newer": false,
+        "oldest_ms": null,
+        "path": "[root]/state/stats/github.com-4242/history.db",
+        "repos": null,
+        "version": null
+      },
       "token_error": null,
       "token_source": "gh",
       "verify": null

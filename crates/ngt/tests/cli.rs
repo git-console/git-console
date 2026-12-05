@@ -8544,6 +8544,110 @@ if [ -e "{called}" ]; then echo "{later}"; else : > "{called}"; echo "{first}"; 
     }
 }
 
+/// ADR 0037 (founder 2026-12-05): `stats forget` lists every account's
+/// history file and removes nothing (6); `--confirm` removes each with
+/// its side files (0); `--account` narrows it to the account a cache or
+/// the last session names, by its ID; an account no file here names is
+/// not found (4). No token, no network.
+#[test]
+fn stats_forget_previews_then_removes_every_history_file() {
+    use ngt_core::history_file;
+    let sb = Sandbox::new("stats-forget");
+    let state = sb.root.join("state");
+    let real = std::fs::canonicalize(&sb.root).unwrap();
+    let golden = |out: &Output| -> serde_json::Value {
+        let text = String::from_utf8(out.stdout.clone()).unwrap();
+        let text = text
+            .replace(&json_text(real.to_str().unwrap()), "<root>")
+            .replace(&json_text(sb.root.to_str().unwrap()), "<root>");
+        serde_json::from_str(json_slashes(&text).trim()).unwrap_or_else(|e| panic!("{e}: {text}"))
+    };
+    let out = sb.run(&["stats", "forget"], &[]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(golden(&out)["outcome"], "nothing");
+
+    let account = |id: u64| ngt_proto::AccountId {
+        host: ngt_proto::Host::github_com(),
+        user_db_id: id,
+    };
+    let landing = |c: char| history_file::Landing {
+        repo_db_id: 9,
+        oid: c.to_string().repeat(40),
+        landed_at_ms: 1_800_000_000_000,
+        kind: "push".into(),
+        position: 0,
+        pr: ngt_core::landed::PrLink::None,
+        author_kind: None,
+        ci: ngt_core::landed::Ci::Pass,
+        ci_on_tip: false,
+        first: history_file::First::NotSeen,
+        attempts: None,
+        ship: "unknown",
+        released_at_ms: None,
+        reverted_at_ms: None,
+        gone: false,
+    };
+    let mut held = Vec::new();
+    for (id, n) in [(1, 2), (2, 1)] {
+        let file = history_file::path(&state, &account(id));
+        let mut conn = history_file::open(&file, &account(id)).unwrap().unwrap();
+        let rows = history_file::RepoRows {
+            repo_db_id: 9,
+            landings: ['a', 'b'].into_iter().take(n).map(landing).collect(),
+            hours_read: Vec::new(),
+        };
+        history_file::write(&mut conn, &rows, 1_800_000_000_000).unwrap();
+        held.push((file, conn));
+    }
+    let files: Vec<PathBuf> = held.iter().map(|(f, _)| f.clone()).collect();
+    // The connections stay open: the WAL is there too.
+    let out = sb.run(&["stats", "forget"], &[]);
+    assert_eq!(out.status.code(), Some(6), "{out:?}");
+    let mut preview = golden(&out);
+    for f in preview["files"].as_array_mut().unwrap() {
+        assert!(f["bytes"].as_u64().unwrap() > 0, "{f}");
+        f["bytes"] = 0.into();
+    }
+    insta::assert_json_snapshot!("stats_forget_preview", preview);
+    assert!(files.iter().all(|f| f.exists()));
+
+    let out = sb.run(&["stats", "forget", "--account", "nobody@github.com"], &[]);
+    assert_eq!(out.status.code(), Some(4), "{out:?}");
+    assert_eq!(json_error(&out)["error"]["code"], "not_found");
+
+    drop(held);
+    ngt_core::accounts::remember(
+        &state,
+        &ngt_core::cache::Owner {
+            account: account(2),
+            login: "me".into(),
+            scopes: "repo".into(),
+        },
+    )
+    .unwrap();
+    let out = sb.run(
+        &["stats", "forget", "--account", "me@github.com", "--confirm"],
+        &[],
+    );
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let removed = golden(&out);
+    assert_eq!(removed["outcome"], "removed");
+    assert_eq!(removed["files"].as_array().unwrap().len(), 1);
+    assert!(files[0].exists() && !files[1].exists());
+    assert!(!files[1].parent().unwrap().exists());
+
+    let out = sb.run(&["stats", "forget", "--confirm"], &[]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(golden(&out)["outcome"], "removed");
+    for f in &files {
+        for end in ["", "-wal", "-shm"] {
+            assert!(!Path::new(&format!("{}{end}", f.display())).exists());
+        }
+    }
+    let out = sb.run(&["stats", "forget", "--confirm"], &[]);
+    assert_eq!(golden(&out)["outcome"], "nothing");
+}
+
 /// #673: `config import-gh-dash` shows what it adds, writes only with
 /// `--confirm`, and names what it does not import.
 #[test]

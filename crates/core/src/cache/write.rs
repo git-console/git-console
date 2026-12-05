@@ -4404,17 +4404,9 @@ pub(super) fn empty_wal(conn: &mut Connection) {
 /// Run `prune` if no process ran it in the last day (NEX-53). The time of
 /// the last run is in `meta`, so every process on this cache shares it.
 /// Returns the PRs deleted, or `None` when it was not due.
-pub(super) fn prune_if_due(
-    conn: &mut Connection,
-    now_ms: i64,
-    sections: &[String],
-    tabs: &[String],
-) -> Result<Option<usize>> {
-    const DAY_MS: i64 = 24 * 60 * 60 * 1000;
-    let tx = conn
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(|e| Error::cache("begin prune", e))?;
-    let last: Option<i64> = tx
+/// `prune_if_due` would prune now: no prune in the last day.
+pub(super) fn prune_due(conn: &Connection, now_ms: i64) -> Result<bool> {
+    let last: Option<i64> = conn
         .query_row(
             "SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'last_prune_ms'",
             [],
@@ -4422,7 +4414,22 @@ pub(super) fn prune_if_due(
         )
         .optional()
         .map_err(|e| Error::cache("read the last prune", e))?;
-    if last.is_some_and(|at| now_ms - at < DAY_MS) {
+    Ok(!last.is_some_and(|at| now_ms - at < PRUNE_EVERY_MS))
+}
+
+/// How often `prune_if_due` prunes.
+const PRUNE_EVERY_MS: i64 = 24 * 60 * 60 * 1000;
+
+pub(super) fn prune_if_due(
+    conn: &mut Connection,
+    now_ms: i64,
+    sections: &[String],
+    tabs: &[String],
+) -> Result<Option<usize>> {
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| Error::cache("begin prune", e))?;
+    if !prune_due(&tx, now_ms)? {
         return Ok(None);
     }
     let (deleted, others) = prune_in(&tx, now_ms, sections, tabs)?;

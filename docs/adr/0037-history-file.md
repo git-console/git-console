@@ -39,6 +39,44 @@ and they fix the questions in advance.
 - Numbers from it carry their count, window, source and rule
   (`core::stats::Measure`), and two rules are never compared.
 
+## As built (2026-12-05, NEX-440 slice 6)
+
+The spec is `docs/specs/history.md`. What the build changed or settled:
+- **Path:** `<state dir>/stats/<host>-<user ID>/history.db`, the folder
+  named by the account's stable ID.
+- **One row per landed commit**, keyed by (repo ID, commit ID), as the
+  landed feed has them: a push of five commits is five rows, the four
+  inside it with `ci_of = push_tip`. The commit ID is the stable key;
+  it adds about 40 bytes a row.
+- **CI outcome and its scope:** `ci` is the feed's word (newest
+  attempts, all checks); `ci_of` says whose CI it is (`own` or
+  `push_tip`); `first` is attempt 1 of its own push runs by #663's rule
+  (`main_ci_time::FirstAttempts`, one rule for both). Attempt 1 is final
+  once green, failed, cancelled or skipped.
+- **Red spans are not rows.** They follow from the landings' `ci` in
+  order; a span stored apart could contradict them. A reader builds
+  them, and a span across an hour not read is not known.
+- **Hours read:** NEX-262's rule over the landed feed's window, stored as
+  spans of whole hours. The window's first hour and the newest are never
+  written.
+- **Writes:** the file's own thread reads the cache on its own read-only
+  connection. After a landed sync nothing waits; before the daily prune,
+  the prune waits for it and prunes even when it failed. The daily write
+  seals and deletes old rows also when no repo has a landed sync, and
+  makes no file for an account with none. Dropping the cache waits for
+  nothing; a one-shot process waits up to 3 s when it ends for the
+  writes queued (`history_file::flush`), so a command's sync is kept.
+  A write waits at most 5 s for another ngt.
+- **Only what was read:** a row's CI and first attempt are as of the
+  write (`ci_at`, `timing_at`); a commit with no push run of its own
+  gets no green or failed. When the feed's row limit cuts it, the hours
+  before its oldest commit's hour are not written as read.
+- **Older ngt:** it checks the version before any pragma, so a newer
+  file stays byte for byte; doctor warns.
+- **`ngt stats forget`** (founder 2026-12-05): every account's file by
+  default, `--account` for one; a preview without `--confirm` (exit 6).
+  The doctor line gives counts only (founder 2026-12-05).
+
 ## Alternatives
 - Longer retention of raw rows: about 7 MB per repo and year, with titles
   and logins.

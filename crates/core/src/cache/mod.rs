@@ -6,6 +6,7 @@
 //! render thread never touches the disk.
 //! Spec: `docs/specs/cache-schema.md`.
 
+pub(crate) mod history;
 pub mod inspect;
 mod issue_cli;
 mod issues;
@@ -101,6 +102,9 @@ pub struct Cache {
     settled: Arc<std::sync::Mutex<std::collections::HashMap<String, String>>>,
     /// `keep_issue_tabs`.
     kept_tabs: Arc<std::sync::OnceLock<Vec<String>>>,
+    /// The account's history file (ADR 0037), when the process keeps it
+    /// (`keep_history`): a landed sync and the daily prune write to it.
+    history: Arc<std::sync::OnceLock<crate::history_file::HistoryFile>>,
 }
 
 impl Cache {
@@ -222,7 +226,27 @@ impl Cache {
             unanswered: Arc::default(),
             settled: Arc::default(),
             kept_tabs: Arc::default(),
+            history: Arc::default(),
         })
+    }
+
+    /// Keep the account's history file under `state_dir` (ADR 0037): from
+    /// now on each landed sync stored through this handle, or a clone,
+    /// writes its landings there, on the history file's own thread. It
+    /// starts that thread and opens nothing. A second call does nothing.
+    pub fn keep_history(&self, state_dir: &Path) -> Result<()> {
+        if self.history.get().is_some() {
+            return Ok(());
+        }
+        let history =
+            crate::history_file::HistoryFile::start(state_dir, &self.account, self.path.clone())?;
+        let _ = self.history.set(history);
+        Ok(())
+    }
+
+    /// The history file this handle writes to, if it keeps one.
+    pub fn history(&self) -> Option<&crate::history_file::HistoryFile> {
+        self.history.get()
     }
 
     /// Why this handle's open emptied the cache and built it again, if it
@@ -1312,8 +1336,16 @@ impl Cache {
         started_ms: i64,
         now_ms: i64,
     ) -> Result<usize> {
-        self.call(move |conn| write::record_landed(conn, &landed, started_ms, now_ms))
-            .await
+        let repo_db_id = landed.repo_db_id;
+        let written = self
+            .call(move |conn| write::record_landed(conn, &landed, started_ms, now_ms))
+            .await?;
+        // After the commit: the history file reads what was stored, on
+        // its own thread. Nothing waits for it (ADR 0037).
+        if let Some(history) = self.history.get() {
+            history.landed(repo_db_id, now_ms);
+        }
+        Ok(written)
     }
 
     /// A repo's node ID and its pushes to a branch from `from_ms` on whose
@@ -2206,8 +2238,24 @@ impl Cache {
             .await
     }
 
-    /// `prune`, at most once a day across processes (NEX-53).
+    /// `prune`, at most once a day across processes (NEX-53). The
+    /// history file, when kept, takes every repo's landings first (ADR
+    /// 0037): the prune deletes landings older than the cache keeps. Its
+    /// failure is logged and does not stop the prune.
     pub async fn prune_if_due(&self, now_ms: i64, sections: Vec<String>) -> Result<Option<usize>> {
+        if let Some(history) = self.history.get()
+            && self
+                .read(move |conn| write::prune_due(conn, now_ms))
+                .await?
+        {
+            match history.write_all(now_ms).await {
+                Ok(rows) => tracing::info!(rows, "wrote the history file before the prune"),
+                Err(e) => tracing::warn!(
+                    "cannot write the history file before the prune: {}",
+                    e.log_text()
+                ),
+            }
+        }
         let tabs = self.kept_tabs.get().cloned().unwrap_or_default();
         self.call(move |conn| write::prune_if_due(conn, now_ms, &sections, &tabs))
             .await
@@ -2618,7 +2666,7 @@ fn connect_reader(path: &Path) -> Result<Connection> {
 
 /// Create the file with mode 0600 before SQLite opens it, so SQLite's own
 /// files inherit the mode. An existing file is set to 0600.
-fn create_private_file(path: &Path) -> Result<()> {
+pub(crate) fn create_private_file(path: &Path) -> Result<()> {
     let mut opts = std::fs::OpenOptions::new();
     opts.create(true).append(true);
     #[cfg(unix)]

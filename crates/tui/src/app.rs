@@ -2325,6 +2325,9 @@ impl App {
             grammar::Command::Config(_) => {
                 return Err("config runs in a shell: ngt config example".into());
             }
+            grammar::Command::Stats(_) => {
+                return Err("stats runs in a shell: ngt stats forget".into());
+            }
             grammar::Command::Mcp(_) => {
                 return Err("mcp runs in a shell: an MCP client starts ngt mcp".into());
             }

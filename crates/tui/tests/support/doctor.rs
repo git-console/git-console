@@ -66,6 +66,7 @@ pub fn report(accounts: usize, now: i64) -> Report {
             token_error: None,
             check: Some(works(&login)),
             verify: None,
+            history: None,
         }
     };
     let mut report = Report {

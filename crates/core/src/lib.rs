@@ -33,6 +33,7 @@ pub mod follows;
 pub mod gh_dash;
 pub mod grammar;
 pub mod history;
+pub mod history_file;
 pub mod issue_journey;
 pub mod issue_records;
 pub mod issue_writes;

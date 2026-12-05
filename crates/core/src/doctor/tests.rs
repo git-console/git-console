@@ -36,6 +36,7 @@ fn account(name: &str, synced_ago: Option<i64>, error: Option<&str>) -> Account 
         token_error: None,
         check: None,
         verify: None,
+        history: None,
     }
 }
 
@@ -617,4 +618,94 @@ fn nothing_verified_says_why() {
         "nothing verified: there is no cache yet"
     );
     assert_eq!(label("verify"), "cache against the host");
+}
+
+fn history(newer: bool, error: Option<&str>, landings: Option<u64>) -> crate::history_file::Info {
+    crate::history_file::Info {
+        path: "/state/stats/github.com-1/history.db".into(),
+        exists: true,
+        version: Some(1),
+        newer,
+        landings,
+        repos: landings.map(|_| 2),
+        oldest_ms: landings.map(|_| NOW - 33 * 24 * 60 * MIN),
+        bytes: Some(98_304),
+        error: error.map(str::to_owned),
+    }
+}
+
+/// ADR 0037: the history file warns only when this ngt cannot use it (a
+/// newer ngt's file, or one it cannot read), and never fails a check.
+/// A file that does not exist yet, or a good one, adds no check.
+#[test]
+fn a_history_file_warns_only_when_ngt_cannot_use_it() {
+    let with = |h: Option<crate::history_file::Info>| {
+        let mut r = base();
+        r.accounts[0].history = h;
+        run(r)
+    };
+    let absent = crate::history_file::Info {
+        exists: false,
+        version: None,
+        landings: None,
+        repos: None,
+        oldest_ms: None,
+        bytes: None,
+        ..history(false, None, None)
+    };
+    for h in [None, Some(absent), Some(history(false, None, Some(12)))] {
+        let r = with(h);
+        assert!(r.checks.iter().all(|c| !c.id.starts_with("history:")));
+        assert!(r.ok);
+    }
+    let r = with(Some(history(true, None, None)));
+    let c = check(&r, "history:me@github.com");
+    assert_eq!(c.status, Status::Warn);
+    assert!(c.message.contains("newer ngt"), "{}", c.message);
+    assert!(r.ok);
+    assert_eq!(exit_status(&r), 0);
+    let r = with(Some(history(false, Some("file is not a database"), None)));
+    let c = check(&r, "history:me@github.com");
+    assert_eq!(c.status, Status::Warn);
+    assert!(
+        c.remediation
+            .as_deref()
+            .unwrap()
+            .contains("ngt stats forget --confirm")
+    );
+}
+
+/// ADR 0037, founder 2026-12-05: under each account one line says where
+/// the history file is and what it holds, in counts: never a repo name.
+#[test]
+fn the_history_line_says_counts_only() {
+    let line = |h: Option<crate::history_file::Info>| {
+        let mut r = base();
+        r.accounts[0].history = h;
+        let r = run(r);
+        human(&r, Some(Path::new("/state")), "ngt doctor")
+            .lines()
+            .find(|l| l.trim_start().starts_with("history "))
+            .map(str::to_owned)
+    };
+    assert_eq!(line(None), None);
+    assert_eq!(
+        line(Some(history(false, None, Some(1_204)))).as_deref(),
+        Some(&*format!(
+            "    history  {}: 1204 landings of 2 repos, the oldest 4w ago (96 KB)",
+            Path::new("~")
+                .join("stats/github.com-1/history.db")
+                .display()
+        ))
+    );
+    let absent = crate::history_file::Info {
+        exists: false,
+        ..history(false, None, None)
+    };
+    assert_eq!(line(Some(absent)).as_deref(), Some("    history  none yet"));
+    assert!(
+        line(Some(history(true, None, None)))
+            .unwrap()
+            .ends_with("from a newer ngt; not read or written")
+    );
 }

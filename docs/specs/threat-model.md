@@ -1202,6 +1202,42 @@ line; ngt does no more.
   partial or held fetch changes no stored fact, so it makes no event.
   Test `two_passes_at_once_store_one_event`.
 
+### The history file (ADR 0037, NEX-440)
+
+- **What it holds:** for 400 days, one row per landed commit of every
+  repo with a landed sync: the repo's numeric ID, the commit ID, the PR
+  number, times (landed, attempt 1's end, release, revert), the author's
+  kind and fixed words for CI and release state; and which hours of each
+  repo were read. Rows past 400 days are deleted at each write, and at
+  the daily write also when no repo has a landed sync
+  (`the_daily_write_keeps_retention_and_makes_no_empty_file`); an
+  account with no landed sync gets no file. Also of private repos: that a private repo had a
+  landing at a time, with its PR number, stays on disk for 400 days,
+  after the cache forgot it. No title, body, login, branch name, tag
+  name or workflow name: the schema has no column for one, and CHECKs
+  refuse any word ngt does not know (`the_schema_refuses_bad_rows`,
+  and `a_landed_sync_writes_the_history_file` looks for a title and a
+  login in the file's bytes).
+- **Where:** `<state dir>/stats/<host>-<user ID>/history.db`, created 0600
+  before SQLite opens it (`cache::create_private_file`), so `-wal` and
+  `-shm` get that mode; its folder 0700. One file per account; the file
+  names its account in `meta` and refuses another's. `secure_delete=ON`.
+  A cache rebuild or `rm -rf` of the cache directory does not remove it.
+- **Who writes it:** ngt's own thread, from what the cache stored; it
+  sends no request. A failed, partial or rate-limited fetch is never
+  stored in the cache, so it never reaches the file.
+- **Who removes it:** `ngt stats forget --confirm` (all accounts, or one
+  with `--account`), with its side files and its empty folder. Without
+  `--confirm` it removes nothing. `ngt doctor` shows the path and counts,
+  never a repo name.
+- **Limits:** the file is not encrypted (as the cache, ADR 0010). Backups
+  keep copies after a forget. A repo the account can no longer see keeps
+  its rows until they age out; a reader shows only repos of the
+  account's current cache. An ngt that has the file open when it is
+  removed writes only to the removed file until it quits; then nothing
+  of it is left (`a_removed_file_comes_not_back`, Unix). On Windows an
+  open file is not removed, and forget says so.
+
 ## Out of scope and accepted risks
 
 - An attacker who runs as the user: that attacker can read the token

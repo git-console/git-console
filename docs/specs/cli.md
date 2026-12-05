@@ -1967,6 +1967,29 @@ characters. `--json` is the only output flag it takes. Exit statuses: 6
 file that cannot be read or imported, or a config that does not load
 (both `config`).
 
+## `ngt stats forget [--confirm]`
+
+Removes the history file (ADR 0037, `docs/specs/history.md`) of every
+account on this machine; `--account login@host` narrows it to one. It
+needs no token, cache, config or network. `--account` must name an
+account that the last session or a cache on this machine names, by its
+ID (the file holds no login); else it is `not_found` (4).
+
+- Without `--confirm` it lists the files and removes nothing
+  (`preview`, exit 6).
+- With `--confirm` it removes each file with its `-wal` and `-shm`
+  files, and the account's folder when that is then empty (`removed`,
+  exit 0). A file that cannot be removed (on Windows, one another ngt
+  has open) stops it: `io` (1), and the files before it are gone.
+- No file: `nothing`, exit 0.
+
+Output: one JSON object: `outcome` (`preview`, `removed`, `nothing`),
+`files[]` (`account`: the folder, host and user ID; `path`; `bytes`: the
+file and its WAL; `landings`: rows kept, `null` when the file cannot be
+read; `removed`: the paths removed, empty in a preview). On a terminal,
+one line per file and what to do next. Paths and counts only, never a
+repo name. `--json` and `--account` are the only flags it takes.
+
 ## Uninstall (NEX-245)
 
 Remove the agent skill first (`ngt skill uninstall`, and with `--scope
@@ -2037,7 +2060,8 @@ JSON fields:
 | `last_account` | The account of the last TUI session |
 | `gh` | `installed`, `version` |
 | `hosts[]` | `host`, `token_source` (`GH_TOKEN`, …, or `gh`), `token_error`, `gh_active_login`, `check` |
-| `accounts[]` | `account`, `cache` (`path`, `bytes`, `schema`, `sections[]`, `error`, `integrity`), `token_source`, `token_error`, `check` |
+| `accounts[]` | `account`, `cache` (`path`, `bytes`, `schema`, `sections[]`, `error`, `integrity`), `token_source`, `token_error`, `check`, `history` |
+| `…history` | The account's history file (ADR 0037), read-only and never created: `path`, `exists`, `version`, `newer` (a newer ngt's file: not read or written), `landings`, `repos`, `oldest_ms`, `bytes` (the file and its WAL), `error`; `null` when the cache names no account ID |
 | `…verify` | With `--verify`, for one account: `result` (`prs`: `checked`, `changed_since`, `gone`, `drifted`, `fields` (PRs per field); `section`: `section`, `compared`, `missing`, `extra`, or `null` when never synced; `landed`: `checked`, `drifted`) or `error` (a problem) |
 | `…integrity` | `check` (`quick_check` or `integrity_check`), `problems` (what SQLite found, at most 10, in its own words), `broken_refs` and `future_times` (row counts by table, or by `table.column`); `null` when the file could not be read |
 | `…sections[]` | `section`, `last_synced_at_ms`, `last_attempt_at_ms`, `last_error_code` (UTC ms, ADR 0004), `hidden` (`count`, `why`, `hint`: PRs an organization keeps from the token, NEX-63; the hint's authorize link is left out) |
@@ -2052,8 +2076,9 @@ JSON fields:
 A problem is `{code, message, remediation}`, as in an error.
 
 Check IDs: `config`, `token:<host>`, `gh`, `cache` (no accounts) or
-`cache:<account>`, `verify:<account>` or `verify` (nothing verified),
-`online:<host>`, `online:<account>`.
+`cache:<account>`, `history:<account>` (only when it warns),
+`verify:<account>` or `verify` (nothing verified), `online:<host>`,
+`online:<account>`.
 
 Rules:
 - A missing or rejected token fails only on the host a session would use:
@@ -2069,6 +2094,9 @@ Rules:
   quit ngt, delete the folder that holds `cache.db`, start again; the cache
   holds only copies of host data. Any other cache error (I/O, a busy file,
   a full disk) never says rebuild: the cached data is still good.
+- The history file (ADR 0037) warns only when this ngt cannot use it:
+  a newer ngt's file, or one it cannot read. It never fails, and never
+  changes the exit status. A missing file, a good one, adds no check.
 - `--verify`: drift warns and names the fields and counts, and advises
   `ngt sync --full`; no drift is ok; no answer (no token, a network error, a
   cache from another version) warns with the reason. With no cache to
@@ -2101,8 +2129,10 @@ machine. Debug builds take the slow-frame budget from
 The output holds the login and local paths. Human text shows the home
 directory as `~`. It names checks in words (`token for github.com`,
 `cache of me@github.com`, `token test for …`); the JSON keeps the IDs.
-Under each account it lists each configured section with the age of its
-data, a failed last sync, and hidden PRs. Token tests with the same result
+Under each account it says where its history file is and what it holds,
+in counts (`history  ~/…/history.db: 1204 landings of 6 repos, the oldest
+4w ago (1.1 MB)`, or `none yet`), then lists each configured section with
+the age of its data, a failed last sync, and hidden PRs. Token tests with the same result
 are one line (`token test for github.com and me@github.com`). The TUI's
 doctor view shows the same text, with `:doctor` in place of `ngt doctor`,
 and a Theme section before the checks: the theme, the mode, what the

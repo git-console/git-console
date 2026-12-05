@@ -67,6 +67,9 @@ pub enum Command {
     /// The config file: an example with every key.
     #[command(subcommand)]
     Config(ConfigCommand),
+    /// The history file that keeps landings past the cache.
+    #[command(subcommand)]
+    Stats(StatsCommand),
     /// Serve the agent commands as MCP tools on stdin and stdout.
     #[command(long_about = mcp_help(), after_long_help = EXAMPLES_MCP)]
     Mcp(McpArgs),
@@ -172,6 +175,40 @@ Exit status: 6 for a preview (nothing written), 0 when written or when nothing i
 const CONFIG_EXAMPLE_HELP: &str = "Print a commented example config with every key and the default sections. Writes nothing.
 
 Prints TOML to stdout, also when stdout is not a terminal, so you can save it: `ngt config example > ~/.config/ngt/config.toml` (`ngt doctor` names the file). Every key is commented out with its default, so the printed file changes nothing until you edit it. [[sections]] replaces the default sections: the example lists the four defaults, to keep them when you add your own. No account, no cache, no network.";
+
+#[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
+pub enum StatsCommand {
+    /// Remove the history file of every account on this machine (with
+    /// --account, of that one). Shows what it would remove; --confirm
+    /// removes it.
+    #[command(long_about = STATS_FORGET_HELP, after_long_help = EXAMPLES_STATS_FORGET)]
+    Forget(StatsForgetArgs),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
+pub struct StatsForgetArgs {
+    /// Remove the files. Without it, nothing is removed.
+    #[arg(long)]
+    pub confirm: bool,
+}
+
+const STATS_FORGET_HELP: &str = "Remove the history file of every account on this machine (with --account, of that one). Shows what it would remove; --confirm removes it.
+
+The history file (history.db in the state directory, one per account) keeps one row of numbers and IDs per landed commit for 400 days, so numbers such as how long CI usually takes outlive the 30-day cache. It holds repo IDs, PR numbers, commit IDs and times, also of private repos; no titles, logins, branch names or tag names. ngt starts a new file at its next sync.
+
+--account narrows it to one account, which a cache on this machine must name. The file goes with its -wal and -shm files. An ngt that runs now keeps writing only to the removed file, which is gone when it quits.
+
+Exit status: 6 when it shows files and removes nothing, 0 when it removed them or found none, 1 when a file cannot be removed. No token, no cache and no network.";
+
+const EXAMPLES_STATS_FORGET: &str = "Examples:
+  # See which history files would go
+  ngt stats forget
+
+  # Remove them
+  ngt stats forget --confirm
+
+  # Only one account's
+  ngt stats forget --account me@github.com --confirm";
 
 #[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
 pub enum SkillCommand {
@@ -1130,6 +1167,7 @@ impl Command {
             | Self::Schema(_)
             | Self::Skill(_)
             | Self::Config(_)
+            | Self::Stats(_)
             | Self::Issue(_)
             | Self::Mcp(_) => return None,
         })
@@ -1717,6 +1755,7 @@ pub const SHELL_ONLY: &[&str] = &[
     "mcp",
     "agent-context",
     "config",
+    "stats",
     "issue",
     // NEX-440: the Shipped tab of `:next` comes later.
     "shipped",

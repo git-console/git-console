@@ -160,6 +160,15 @@ fn run(
         let _ = writeln!(std::io::stdout().lock(), "{}", printed.text);
         return Ok(printed.status);
     }
+    // ADR 0037: forget needs no token, cache, config or network. An
+    // account it narrows to must be one a cache here names.
+    if let Some(grammar::Command::Stats(grammar::StatsCommand::Forget(args))) = &cli.command {
+        let only = account.as_ref().map(|s| account_of(&dirs, s)).transpose()?;
+        let printed = ngt_cli::stats::forget(cli, args, out, &dirs.state, only.as_ref())?;
+        // A closed pipe is not an error.
+        let _ = writeln!(std::io::stdout().lock(), "{}", printed.text);
+        return Ok(printed.status);
+    }
     let loaded = config::load(&dirs.config_file());
     // Doctor reports a broken config instead of stopping at it.
     if let Some(grammar::Command::Doctor(args)) = &cli.command {
@@ -652,12 +661,15 @@ const EXIT_WAIT: Duration = Duration::from_millis(500);
 
 /// Run `work` on a one-shot runtime. Then stop what ngt still waits for,
 /// such as a gh on a locked keyring (NEX-148): a dropped runtime waits
-/// for its blocking tasks, and they wait for those programs.
+/// for its blocking tasks, and they wait for those programs. Last, wait
+/// for the history file's writes queued (ADR 0037): a command that synced
+/// keeps what it read. Its cache handles dropped without waiting.
 fn block_on<F: std::future::Future>(work: F) -> Result<F::Output> {
     let rt = runtime(false)?;
     let out = rt.block_on(work);
     ngt_core::child::stop_all(EXIT_WAIT);
     rt.shutdown_timeout(EXIT_WAIT);
+    ngt_core::history_file::flush(ngt_core::history_file::EXIT_WAIT);
     Ok(out)
 }
 
@@ -773,4 +785,38 @@ fn fail(err: &Error, out: OutputMode, help: Option<&str>) -> ExitCode {
     crate::log::flush_global(Duration::from_millis(500));
     output::print_error(err, out, help);
     ExitCode::from(err.code().exit_status())
+}
+
+/// The account `login@host` names, by the stable ID a cache on this
+/// machine or the last session stored for it (ADR 0037: the history file
+/// holds no login). Offline: no token is read.
+fn account_of(dirs: &Dirs, s: &Selector) -> Result<ngt_proto::AccountId> {
+    let named = |login: &str, host: &str| login.eq_ignore_ascii_case(&s.login) && host == s.host;
+    if let Some(o) = ngt_core::accounts::last(&dirs.state)
+        && named(&o.login, o.account.host.domain())
+    {
+        return Ok(o.account);
+    }
+    let now = ngt_core::time::now_ms();
+    for path in ngt_core::cache::inspect::find(&dirs.cache) {
+        let Ok(info) = ngt_core::cache::inspect::inspect(&path, false, now) else {
+            continue;
+        };
+        if let (Some(login), Some(host), Some(id)) = (&info.login, &info.host, info.user_db_id)
+            && named(login, host)
+            && let Ok(host) = ngt_proto::Host::parse(host)
+        {
+            return Ok(ngt_proto::AccountId {
+                host,
+                user_db_id: id,
+            });
+        }
+    }
+    Err(Error::NotFound {
+        what: format!(
+            "an account ID for {}@{}: no cache on this machine names it; run without \
+             --account to forget every account",
+            s.login, s.host
+        ),
+    })
 }

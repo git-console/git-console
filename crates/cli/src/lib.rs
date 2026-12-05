@@ -9,6 +9,7 @@ pub mod gh_dash;
 pub mod issues;
 pub mod output;
 pub mod skill;
+pub mod stats;
 
 use clap::Parser;
 use ngt_core::grammar::{Command, IssueCommand, PrCommand};
@@ -1218,6 +1219,8 @@ where
         Command::Skill(_) => Err(Error::Internal("skill runs before this point".into())),
         // It needs no account, cache or config: the binary prints it.
         Command::Config(_) => Err(Error::Internal("config runs before this point".into())),
+        // It needs no account, cache or config: the binary runs it.
+        Command::Stats(_) => Err(Error::Internal("stats runs before this point".into())),
         // It serves until stdin closes: the binary runs it (`ngt_mcp`).
         Command::Mcp(_) => Err(Error::Internal("mcp runs before this point".into())),
         // It opens the TUI and reads nothing of the user's: the binary
@@ -1356,6 +1359,7 @@ mod tests {
         (&["skill", "uninstall"], &[]),
         (&["config", "example"], &[]),
         (&["config", "import-gh-dash"], &[]),
+        (&["stats", "forget"], &[]),
         (&["mcp"], &[]),
         (&["demo"], &[]),
         // NEX-422: a view of the TUI; it takes no feed flag.
@@ -1594,7 +1598,9 @@ mod tests {
             assert_eq!(shown(path), want, "ngt {}", path.join(" "));
         }
         // A new command gets a line in COMMANDS.
-        let groups = ["pr", "xray", "ci", "watch", "skill", "config", "issue"];
+        let groups = [
+            "pr", "xray", "ci", "watch", "skill", "config", "stats", "issue",
+        ];
         for path in all.iter().filter(|p| !p.is_empty()) {
             if path.len() == 1 && groups.contains(&path[0].as_str()) && path[0] != "ci" {
                 continue;

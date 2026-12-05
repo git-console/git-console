@@ -790,6 +790,12 @@ async fn connect(
             .await
             .map_err(|e| Error::stopped("cache open", &e))??
     };
+    // ADR 0037: what this process's landed syncs store goes to the history
+    // file too, on its own thread. Opens nothing now; a failure to start
+    // it is logged, and the sync goes on without it.
+    if let Err(e) = cache.keep_history(&dirs.state) {
+        tracing::warn!("cannot keep the history file: {}", e.log_text());
+    }
     {
         let (state, owner) = (dirs.state.clone(), owner.clone());
         let _ = tokio::task::spawn_blocking(move || {

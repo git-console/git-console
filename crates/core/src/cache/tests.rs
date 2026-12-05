@@ -18187,6 +18187,365 @@ mod flow_rows {
         );
     }
 
+    /// The history file's row of commit `c` (ADR 0037): repo, PR, author
+    /// kind, CI, whose CI, first attempt, its time, attempts, sealed, rule.
+    type HistoryRow = (
+        i64,
+        Option<i64>,
+        Option<String>,
+        String,
+        String,
+        String,
+        Option<i64>,
+        Option<i64>,
+        i64,
+        i64,
+    );
+
+    fn history_row(file: &Path, c: char) -> Option<HistoryRow> {
+        let conn =
+            rusqlite::Connection::open_with_flags(file, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .unwrap();
+        conn.query_row(
+            "SELECT repo_db_id, pr_number, author_kind, ci, ci_of, first, first_took_ms,
+                    attempts, sealed, rule
+             FROM landings WHERE oid = ?1",
+            [oid(c)],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                    r.get(7)?,
+                    r.get(8)?,
+                    r.get(9)?,
+                ))
+            },
+        )
+        .optional()
+        .unwrap()
+    }
+
+    /// ADR 0037: a landed sync stored through a handle that keeps the
+    /// history file writes the repo's landings there, on the file's own
+    /// thread: numbers and IDs, no title or login. A re-run moves the
+    /// row's CI and attempts, never its first attempt's time. The file is
+    /// private (0600), and the hours read are in the cache's window.
+    #[tokio::test]
+    async fn a_landed_sync_writes_the_history_file() {
+        const MIN: i64 = 60_000;
+        const DAY: i64 = 86_400_000;
+        let main = "refs/heads/main";
+        let (_dir, cache) = setup("history-written", vec![ev(21, "push", main, 'b')]).await;
+        let state = Dir::new("history-written-state");
+        cache.keep_history(&state.0).unwrap();
+        let read = |runs: Vec<WorkflowRun>| {
+            let commits = vec![commit(21, 'b', 0, PrLink::Pr(7), Some("Land the parser"))];
+            listed(landed(commits, &[21], runs), T - 40 * DAY)
+        };
+        cache
+            .record_landed(read(vec![run(1, 1, "CI", 'b', "success", 1)]), T, T)
+            .await
+            .unwrap();
+        cache.history().unwrap().settled().await.unwrap();
+        let file = crate::history_file::path(&state.0, cache.account());
+        let green = (
+            1,
+            Some(7),
+            Some("user".to_string()),
+            "pass".to_string(),
+            "own".to_string(),
+            "green".to_string(),
+            Some(10 * MIN),
+            Some(1),
+            0,
+            crate::history_file::RULE,
+        );
+        assert_eq!(history_row(&file, 'b'), Some(green.clone()));
+        // A re-run that fails: the cache keeps attempt 1, and so does the
+        // history file.
+        let mut again = run(1, 1, "CI", 'b', "failure", 2);
+        (again.started_at_ms, again.updated_at_ms) = (Some(T - 10 * MIN), Some(T - 9 * MIN));
+        cache
+            .record_landed(read(vec![again]), T + MIN, T + MIN)
+            .await
+            .unwrap();
+        cache.history().unwrap().settled().await.unwrap();
+        let mut rerun = green;
+        (rerun.3, rerun.7) = ("fail".to_string(), Some(2));
+        assert_eq!(history_row(&file, 'b'), Some(rerun));
+        let mut bytes = std::fs::read(&file).unwrap();
+        bytes.extend(std::fs::read(format!("{}-wal", file.display())).unwrap_or_default());
+        let has = |text: &str| bytes.windows(text.len()).any(|w| w == text.as_bytes());
+        assert!(!has("Land the parser") && !has("lena"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        let conn = rusqlite::Connection::open(&file).unwrap();
+        let (from, to): (Option<i64>, Option<i64>) = conn
+            .query_row("SELECT min(from_hour), max(to_hour) FROM reads", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        let hour = crate::landed::HOUR_MS;
+        assert!(from.unwrap() > (T - 30 * DAY) / hour, "{from:?}");
+        assert!(to.unwrap() <= (T + MIN) / hour, "{to:?}");
+    }
+
+    /// ADR 0037: the history file never stops or delays the cache. A
+    /// damaged file, a newer ngt's file and a file another ngt holds are
+    /// left as they are; the landed sync, the feed and the daily prune go
+    /// on. Once the lock is gone, the next write lands.
+    #[tokio::test]
+    async fn a_broken_history_file_never_stops_the_cache() {
+        const DAY: i64 = 86_400_000;
+        let main = "refs/heads/main";
+        let read = || {
+            let commits = vec![commit(21, 'b', 0, PrLink::Pr(7), Some("Land"))];
+            let runs = vec![run(1, 1, "CI", 'b', "success", 1)];
+            listed(landed(commits, &[21], runs), T - 40 * DAY)
+        };
+        let feed = async |cache: &Cache| {
+            let f = cache
+                .landed_feed(Default::default(), T - DAY, T, vec![1], false)
+                .await
+                .unwrap();
+            f.rows.len()
+        };
+        // Damaged, and a newer ngt's.
+        for (name, newer) in [("history-damaged", false), ("history-newer", true)] {
+            let (_dir, cache) = setup(name, vec![ev(21, "push", main, 'b')]).await;
+            let state = Dir::new(&format!("{name}-state"));
+            let file = crate::history_file::path(&state.0, cache.account());
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            if newer {
+                let conn = rusqlite::Connection::open(&file).unwrap();
+                conn.execute_batch("PRAGMA user_version = 99; CREATE TABLE later (x);")
+                    .unwrap();
+            } else {
+                std::fs::write(&file, b"not a database, not at all, but sixteen bytes on").unwrap();
+            }
+            let before = std::fs::read(&file).unwrap();
+            cache.keep_history(&state.0).unwrap();
+            cache.record_landed(read(), T, T).await.unwrap();
+            cache.history().unwrap().settled().await.unwrap();
+            assert_eq!(feed(&cache).await, 1, "{name}");
+            assert!(
+                cache
+                    .prune_if_due(T, vec!["s".into()])
+                    .await
+                    .unwrap()
+                    .is_some(),
+                "{name}"
+            );
+            assert_eq!(std::fs::read(&file).unwrap(), before, "{name}");
+            assert_eq!(crate::history_file::inspect(&file).newer, newer, "{name}");
+        }
+        // Held by another ngt.
+        let (_dir, cache) = setup("history-locked", vec![ev(21, "push", main, 'b')]).await;
+        let state = Dir::new("history-locked-state");
+        let file = crate::history_file::path(&state.0, cache.account());
+        let holder = crate::history_file::open(&file, cache.account())
+            .unwrap()
+            .unwrap();
+        holder.execute_batch("BEGIN EXCLUSIVE;").unwrap();
+        cache.keep_history(&state.0).unwrap();
+        cache.record_landed(read(), T, T).await.unwrap();
+        assert_eq!(feed(&cache).await, 1);
+        assert!(
+            cache
+                .prune_if_due(T, vec!["s".into()])
+                .await
+                .unwrap()
+                .is_some()
+        );
+        holder.execute_batch("ROLLBACK;").unwrap();
+        drop(holder);
+        assert_eq!(history_row(&file, 'b'), None);
+        cache.record_landed(read(), T, T).await.unwrap();
+        cache.history().unwrap().settled().await.unwrap();
+        assert_eq!(history_row(&file, 'b').map(|r| r.5), Some("green".into()));
+    }
+
+    /// ADR 0037: once a day, before the cache prunes, the history file
+    /// takes every repo's landings: also those whose landed sync this
+    /// process did not write.
+    #[tokio::test]
+    async fn the_daily_prune_writes_the_history_file_first() {
+        const DAY: i64 = 86_400_000;
+        let main = "refs/heads/main";
+        let (_dir, cache) = setup("history-prune", vec![ev(21, "push", main, 'b')]).await;
+        let commits = vec![commit(21, 'b', 0, PrLink::Pr(7), Some("Land"))];
+        let runs = vec![run(1, 1, "CI", 'b', "success", 1)];
+        cache
+            .record_landed(listed(landed(commits, &[21], runs), T - 40 * DAY), T, T)
+            .await
+            .unwrap();
+        let state = Dir::new("history-prune-state");
+        cache.keep_history(&state.0).unwrap();
+        let file = crate::history_file::path(&state.0, cache.account());
+        assert!(!file.exists());
+        assert!(
+            cache
+                .prune_if_due(T, vec!["s".into()])
+                .await
+                .unwrap()
+                .is_some()
+        );
+        assert_eq!(history_row(&file, 'b').map(|r| r.5), Some("green".into()));
+    }
+
+    /// Review of ADR 0037's build: when the row limit cuts the feed, the
+    /// hours before its oldest commit's hour are not read here. Their
+    /// commits are not in the rows; marked read, they would be stored as
+    /// quiet hours for 400 days.
+    #[tokio::test]
+    async fn a_cut_feed_marks_no_hour_it_did_not_write() {
+        const DAY: i64 = 86_400_000;
+        const MIN: i64 = 60_000;
+        let main = "refs/heads/main";
+        // Three landings in three hours (T is 13 minutes into its hour).
+        let ids = [21, 100, 200];
+        let events = ids.iter().zip(['b', 'c', 'd']);
+        let (_dir, cache) = setup(
+            "history-cut",
+            events
+                .clone()
+                .map(|(id, c)| ev(*id, "push", main, c))
+                .collect(),
+        )
+        .await;
+        let commits = events
+            .map(|(id, c)| commit(*id, c, 0, PrLink::None, None))
+            .collect();
+        cache
+            .record_landed(listed(landed(commits, &ids, vec![]), T - 40 * DAY), T, T)
+            .await
+            .unwrap();
+        let conn = crate::cache::history::connect(cache.path()).unwrap();
+        let hour = |ms: i64| ms.div_euclid(crate::landed::HOUR_MS);
+        let whole = crate::cache::history::rows_up_to(&conn, 1, T, 4)
+            .unwrap()
+            .unwrap();
+        assert_eq!(whole.landings.len(), 3);
+        for at in [T - 21 * MIN, T - 100 * MIN, T - 200 * MIN] {
+            assert!(
+                whole.hours_read.contains(&hour(at)),
+                "{:?}",
+                whole.hours_read
+            );
+        }
+        let cut = crate::cache::history::rows_up_to(&conn, 1, T, 2)
+            .unwrap()
+            .unwrap();
+        assert_eq!(cut.landings.len(), 2);
+        assert_eq!(cut.hours_read, vec![hour(T - 21 * MIN)]);
+    }
+
+    /// Review of ADR 0037's build: a row's CI and first attempt are as of
+    /// now, as the feed shows them. A commit with no runs, older than its
+    /// repo keeps CI history (a day when not read), is not known (NEX-75),
+    /// never "no runs": the row is sealed and kept for 400 days.
+    #[tokio::test]
+    async fn a_history_row_says_no_runs_only_while_the_host_keeps_ci() {
+        const DAY: i64 = 86_400_000;
+        const MIN: u64 = 60_000;
+        let main = "refs/heads/main";
+        let old = 2 * DAY as u64 / MIN;
+        let events = vec![ev(21, "push", main, 'b'), ev(old, "push", main, 'd')];
+        let (_dir, cache) = setup("history-old-no-runs", events).await;
+        let state = Dir::new("history-old-no-runs-state");
+        cache.keep_history(&state.0).unwrap();
+        let commits = vec![
+            commit(21, 'b', 0, PrLink::None, None),
+            commit(old, 'd', 0, PrLink::None, None),
+        ];
+        let read = landed(commits, &[21, old], vec![]);
+        cache
+            .record_landed(listed(read, T - 40 * DAY), T, T)
+            .await
+            .unwrap();
+        cache.history().unwrap().settled().await.unwrap();
+        let file = crate::history_file::path(&state.0, cache.account());
+        let said = |c: char| {
+            let r = history_row(&file, c).unwrap();
+            (r.3, r.5)
+        };
+        assert_eq!(said('b'), ("no runs".into(), "no_runs".into()));
+        assert_eq!(said('d'), ("unknown".into(), "expired".into()));
+    }
+
+    /// Review of ADR 0037's build: the daily write seals and deletes old
+    /// rows also when no repo has a landed sync (a rebuilt cache), and an
+    /// account with no landed sync gets no file.
+    #[tokio::test]
+    async fn the_daily_write_keeps_retention_and_makes_no_empty_file() {
+        const DAY: i64 = 86_400_000;
+        let (_dir, cache) = setup("history-retention", vec![]).await;
+        let state = Dir::new("history-retention-state");
+        cache.keep_history(&state.0).unwrap();
+        let file = crate::history_file::path(&state.0, cache.account());
+        let prunes = async |now: i64| {
+            let pruned = cache.prune_if_due(now, vec!["s".into()]).await.unwrap();
+            assert!(pruned.is_some(), "{now}");
+        };
+        prunes(T).await;
+        assert!(!file.parent().unwrap().exists());
+        // A file an earlier cache filled: one row past 400 days, one open.
+        let landing = |c: char, at: i64| crate::history_file::Landing {
+            repo_db_id: 9,
+            oid: oid(c),
+            landed_at_ms: at,
+            kind: "push".into(),
+            position: 0,
+            pr: PrLink::None,
+            author_kind: None,
+            ci: crate::landed::Ci::Pass,
+            ci_on_tip: false,
+            first: crate::history_file::First::NotSeen,
+            attempts: None,
+            ship: "unknown",
+            released_at_ms: None,
+            reverted_at_ms: None,
+            gone: false,
+        };
+        let hour = |ms: i64| ms.div_euclid(crate::landed::HOUR_MS);
+        let mut conn = crate::history_file::open(&file, cache.account())
+            .unwrap()
+            .unwrap();
+        let rows = crate::history_file::RepoRows {
+            repo_db_id: 9,
+            landings: vec![landing('a', T - 401 * DAY), landing('b', T - 40 * DAY)],
+            hours_read: vec![hour(T - 401 * DAY)],
+        };
+        crate::history_file::write(&mut conn, &rows, T - 39 * DAY).unwrap();
+        let kept = |conn: &rusqlite::Connection| -> (Vec<(String, i64)>, i64) {
+            let rows = conn
+                .prepare("SELECT substr(oid, 1, 1), sealed FROM landings ORDER BY 1")
+                .unwrap()
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap();
+            let reads = conn
+                .query_row("SELECT count(*) FROM reads", [], |r| r.get(0))
+                .unwrap();
+            (rows, reads)
+        };
+        assert_eq!(kept(&conn), (vec![("a".into(), 1), ("b".into(), 0)], 1));
+        drop(conn);
+        prunes(T + 2 * DAY).await;
+        let conn = rusqlite::Connection::open(&file).unwrap();
+        assert_eq!(kept(&conn), (vec![("b".into(), 1)], 0));
+    }
+
     /// #897 (the Follow audit's case): a PR of mine that no section
     /// stored, merged and landed. Landed holds it, with its author, me
     /// (in any case). It is followed, with its title and its CI on main

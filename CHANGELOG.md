@@ -7,6 +7,16 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `history.db`, the history file (ADR 0037, NEX-440): one row of numbers
+  and IDs per landed commit (repo ID, commit, PR number, author kind, CI,
+  attempt 1's time, attempts, release and revert times), kept 400 days
+  in the state directory, and which hours were read. No titles, logins,
+  branch or tag names. ngt writes it after each landed sync and before
+  the daily prune, on its own thread; a failure never stops a view or a
+  sync. `ngt stats forget` lists every account's file, and `--confirm`
+  removes them (`--account` narrows it to one). `ngt doctor` shows each
+  account's file in counts, and warns when it is from a newer ngt or
+  cannot be read. No number reads it yet.
 - A prerelease is a stop on the way (#904, founder 2026-11-30): a
   change that only a prerelease holds stays on the way, with the
   release cell at "now" and the words `in v4.2.0-rc.1 (pre) · no stable

@@ -119,6 +119,47 @@ impl Ran for First<'_> {
     }
 }
 
+/// What the first attempts of one landing's push runs say (#663's rule
+/// over attempt 1): the one rule for the usual time and for the history
+/// file's rows (ADR 0037).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FirstAttempts {
+    /// A first attempt still runs, as far as ngt saw.
+    Running,
+    /// ngt did not see a first attempt start and end: not known, never
+    /// a later attempt's times.
+    NotSeen,
+    /// Every first attempt ended: #663's timing over them, as the host
+    /// keeps the runs (`CiTiming::kept`).
+    Ran(CiTiming),
+}
+
+impl FirstAttempts {
+    /// Over the push runs on one commit (at least one), read by a push
+    /// list that covers `push`. A push run starts after its push: the
+    /// first one stands for the landing.
+    pub fn of(
+        runs: &[&PushRun],
+        push: RunList,
+        retention: crate::ci::Retention,
+        now_ms: i64,
+    ) -> Self {
+        if runs.iter().any(|r| r.first_running()) {
+            return Self::Running;
+        }
+        if !runs.iter().all(|r| r.first_seen()) {
+            return Self::NotSeen;
+        }
+        let Some(at) = runs.iter().map(|r| r.created_at_ms).min() else {
+            return Self::NotSeen;
+        };
+        let firsts: Vec<First<'_>> = runs.iter().map(|r| First(r)).collect();
+        let refs: Vec<&First<'_>> = firsts.iter().collect();
+        let covered = Covered::at(at, push, RunList::default());
+        Self::Ran(CiTiming::of::<First<'_>>(&refs, &[], at, covered).kept(at, retention, now_ms))
+    }
+}
+
 /// The repo's push runs list, as `landed_sync` holds it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PushList {
@@ -222,24 +263,17 @@ impl Expected {
             if samples.len() as u64 >= SAMPLES {
                 break;
             }
-            if runs.iter().any(|r| r.first_running()) {
-                *left_out.entry(Actions::Running.key()).or_default() += 1;
-                continue;
-            }
-            if !runs.iter().all(|r| r.first_seen()) {
-                first_not_seen += 1;
-                continue;
-            }
-            let firsts: Vec<First<'_>> = runs.iter().map(|r| First(r)).collect();
-            let refs: Vec<&First<'_>> = firsts.iter().collect();
-            // A push run starts after its push: the first one stands for
-            // the landing.
-            let covered = Covered::at(*at, push, RunList::default());
-            let timing = CiTiming::of::<First<'_>>(&refs, &[], *at, covered).kept(
-                *at,
-                list.retention,
-                now_ms,
-            );
+            let timing = match FirstAttempts::of(runs, push, list.retention, now_ms) {
+                FirstAttempts::Running => {
+                    *left_out.entry(Actions::Running.key()).or_default() += 1;
+                    continue;
+                }
+                FirstAttempts::NotSeen => {
+                    first_not_seen += 1;
+                    continue;
+                }
+                FirstAttempts::Ran(timing) => timing,
+            };
             match (timing.actions, timing.took_ms) {
                 (Actions::Green, Some(ms)) => {
                     samples.push(Sample {

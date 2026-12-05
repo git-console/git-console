@@ -128,6 +128,9 @@ pub struct Account {
     /// With `--verify`: how a sample of the cache compares with the host
     /// (NEX-92). Only for the account a session would use.
     pub verify: Option<VerifyState>,
+    /// The account's history file (ADR 0037), read-only: counts, never a
+    /// repo name. `None`: the cache does not name the account's ID.
+    pub history: Option<crate::history_file::Info>,
 }
 
 /// The outcome of `--verify` for one account.
@@ -396,6 +399,13 @@ pub fn evaluate(report: &mut Report, now_ms: i64) {
     }
     for a in &report.accounts {
         checks.push(cache_check(a, &report.sections, now_ms));
+        if let Some(c) = a
+            .history
+            .as_ref()
+            .and_then(|h| history_check(&a.account, h))
+        {
+            checks.push(c);
+        }
         if let Some(v) = &a.verify {
             checks.push(verify_check(&a.account, v));
         }
@@ -521,6 +531,31 @@ fn verify_check(account: &str, v: &VerifyState) -> Check {
         ),
         Some(RESYNC.into()),
     )
+}
+
+/// The history file warns only when this ngt cannot use it (ADR 0037):
+/// a newer ngt's file, or one it cannot read. Its numbers then say "not
+/// read"; nothing else stops.
+fn history_check(account: &str, h: &crate::history_file::Info) -> Option<Check> {
+    let id = format!("history:{account}");
+    if h.newer {
+        return Some(Check::warn(
+            id,
+            "the history file is from a newer ngt; this ngt does not read or write it",
+            Some("Update ngt, or remove the file with `ngt stats forget --confirm`.".into()),
+        ));
+    }
+    h.error.as_ref().map(|e| {
+        Check::warn(
+            id,
+            format!("the history file cannot be read: {e}"),
+            Some(
+                "Quit every ngt, then remove the file with `ngt stats forget --confirm`; \
+                 ngt starts a new one at its next sync."
+                    .into(),
+            ),
+        )
+    })
 }
 
 fn cache_check(a: &Account, sections: &[ConfiguredSection], now_ms: i64) -> Check {

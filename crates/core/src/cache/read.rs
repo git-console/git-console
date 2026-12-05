@@ -590,7 +590,7 @@ fn waiting_of(landing: &crate::landed::PrLanding) -> Option<crate::main_ci_time:
 /// A repo's push runs list and its runs in the window that main CI's
 /// usual time measures (#669): two reads, of `landed_sync` and by
 /// `MAIN_CI_TIME_SQL`. `None`: the list was never read.
-fn push_runs(
+pub(super) fn push_runs(
     conn: &Connection,
     repo_db_id: u64,
 ) -> Result<

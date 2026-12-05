@@ -1479,6 +1479,21 @@ actionable.
   finished), never `running`: a queued check holds the watch. A PR
   record's `ci_runs` comes from `PrDetailsView::runs` only while `ci`
   is `pending` (`agent::ci_runs`).
+- The history file (ADR 0037, `history_file`, `cache::history`) has its
+  own thread and reads the cache through its own read-only connection:
+  never put its work on the cache's writer or reader. A process writes
+  it only after `Cache::keep_history` (the binary's `connect`); a test
+  waits for its queue with `HistoryFile::settled`. Check
+  `user_version` before any pragma when opening a SQLite file that a
+  newer ngt may own: `journal_mode = WAL` alone rewrites the header.
+  A schema step there is a new entry in `history_file::STEPS`, never a
+  change to an old one, and a rule change bumps `history_file::RULE`.
+  Dropping a `Cache` never waits for the history thread (it can drop on
+  an async worker); a one-shot process calls `history_file::flush` when
+  it ends (the binary's `block_on`).
+- `workflow_runs` holds only `push` and `merge_group` runs (a schema
+  CHECK): a test run of another event fails to store, so a feed's
+  `CiTiming` never sees one.
 - #904: a prerelease is `landed::is_prerelease` (GitHub's flag, or a
   known word or a PEP 440 letter with a number after the version,
   `landed::pre_part`; never the release GitHub marks Latest,

@@ -111,6 +111,17 @@ where
             }
             None => (None, None),
         };
+        // ADR 0037: read-only, and never created; `none yet` when absent.
+        let history = info.as_ref().ok().and_then(|i| {
+            let host = Host::parse(i.host.as_deref()?).ok()?;
+            let id = ngt_proto::AccountId {
+                host,
+                user_db_id: i.user_db_id?,
+            };
+            Some(ngt_core::history_file::inspect(
+                &ngt_core::history_file::path(&dirs.state, &id),
+            ))
+        });
         accounts.push(Account {
             account,
             cache,
@@ -118,6 +129,7 @@ where
             token_error,
             check: None,
             verify: None,
+            history,
         });
     }
 

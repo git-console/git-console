@@ -118,6 +118,7 @@ mod tests {
                 token_error: None,
                 check: None,
                 verify: None,
+                history: None,
             }],
             sections: vec![
                 section("Needs my review", "q"),

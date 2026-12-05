@@ -58,6 +58,9 @@ pub fn human(r: &Report, home: Option<&Path>, command: &str) -> String {
         }
         notes.push(format!("cache {}", size(a.cache.bytes)));
         let _ = writeln!(out, "  {}  {}", a.account, notes.join(", "));
+        if let Some(h) = &a.history {
+            let _ = writeln!(out, "    history  {}", history(h, &tilde, r.checked_at_ms));
+        }
         // The age of each configured section (NEX-153).
         if a.cache.error.is_some() {
             continue;
@@ -155,6 +158,7 @@ pub fn label(id: &str) -> String {
     match id.split_once(':') {
         Some(("token", host)) => format!("token for {host}"),
         Some(("cache", account)) => format!("cache of {account}"),
+        Some(("history", account)) => format!("history file of {account}"),
         Some(("verify", account)) => format!("cache of {account} against the host"),
         Some(("online", target)) => format!("token test for {target}"),
         _ => match id {
@@ -219,6 +223,34 @@ fn plural(n: usize) -> &'static str {
 }
 
 /// A file size for people: `512 B`, `4 KB`, `1.5 MB`.
+/// The history file in one line (ADR 0037): where it is and what it
+/// holds, as counts. Never a repo name.
+fn history(h: &crate::history_file::Info, tilde: &dyn Fn(&str) -> String, now_ms: i64) -> String {
+    if !h.exists {
+        return "none yet".into();
+    }
+    let path = tilde(&h.path);
+    if h.newer {
+        return format!("{path}: from a newer ngt; not read or written");
+    }
+    if h.error.is_some() {
+        return format!("{path}: cannot be read");
+    }
+    let bytes = h
+        .bytes
+        .map(|b| format!(" ({})", size(b)))
+        .unwrap_or_default();
+    match (h.landings, h.repos, h.oldest_ms) {
+        (Some(n), Some(repos), Some(oldest)) => format!(
+            "{path}: {n} landing{} of {repos} repo{}, the oldest {}{bytes}",
+            plural(usize::try_from(n).unwrap_or(usize::MAX)),
+            plural(usize::try_from(repos).unwrap_or(usize::MAX)),
+            ago(now_ms, oldest)
+        ),
+        _ => format!("{path}: no landings yet{bytes}"),
+    }
+}
+
 pub(super) fn size(bytes: u64) -> String {
     match bytes {
         b if b < 1024 => format!("{b} B"),
