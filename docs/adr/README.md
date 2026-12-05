@@ -54,3 +54,4 @@ holds the amendments.
 | [0037](0037-history-file.md) | A history file that outlives the cache | Accepted 2026-11-24 |
 | [0038](0038-ngt-demo.md) | `ngt demo`: the app on demo data, with a scripted session | Accepted 2026-11-25 |
 | [0039](0039-serde-saphyr-yaml.md) | serde-saphyr to read gh-dash configs | Accepted 2026-11-27 |
+| [0040](0040-clap-complete-shell-completions.md) | clap_complete for shell completions | Accepted 2026-12-05 |

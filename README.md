@@ -55,6 +55,10 @@ ngt
 Try it without a token: `ngt demo` opens the app on demo data. It
 reads no token, opens no connection and leaves no file behind.
 
+Shell completion: `ngt completions zsh` (or bash, fish, powershell,
+elvish) prints the script; `ngt completions --help` says where to save
+it.
+
 From the first release on: a shell installer, and binaries with
 checksums for macOS, Linux and Windows. Each archive has a signed
 build provenance: `gh attestation verify <archive> --repo

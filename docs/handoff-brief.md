@@ -109,7 +109,7 @@ Every front-end goes through core; providers are the only code that talks to a h
 | Terminal | Kitty keyboard protocol with fallback; mouse optional; test matrix tmux, Ghostty, WezTerm, Alacritty, kitty, Windows Terminal, VS Code terminal | tmux below 3.7b lacks working synchronized output (corrected 2026-09-20, was 3.6; 3.7 and 3.7a lose the redraw at the end of an update, doc 24); VS Code terminal is the slowest renderer |
 | Providers | GitHub in-tree; others as child processes speaking NDJSON-RPC over stdio | Out-of-tree hosts without touching core |
 | Testing | ratatui TestBackend + insta snapshots for views; golden JSON for CLI; schema drift check for MCP and JSON output; VHS tapes for demos | Same approach as Codex CLI |
-| Distribution | dist 0.33 (ADR 0009): static binaries, shell and PowerShell installers. Homebrew, winget and Nix come at open-sourcing (NEX-19) | One-line install on every platform |
+| Distribution | dist 0.33 (ADR 0009): static binaries with shell completion scripts, shell and PowerShell installers, a Homebrew formula (built, not published, NEX-225). The Homebrew tap, winget and Nix come at open-sourcing (NEX-19) | One-line install on every platform |
 | Updates and crashes | No self-update (`install-updater = false`). The TUI says when a newer release exists: at most one tokenless check a day, a header message and a line after quit, off with `NGT_NO_UPDATE_NOTIFIER` or `DO_NOT_TRACK`, never in the CLI or CI (NEX-165, NEX-191). macOS binaries are not notarized (founder, 2026-10-19; 14 of 16 popular CLIs ship so). The panic hook restores the terminal, then writes a local log that keeps quoted host text out (NEX-190); nothing is uploaded | Never leave a broken terminal |
 
 ## Command grammar

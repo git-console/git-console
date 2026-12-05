@@ -279,6 +279,101 @@ fn help_and_version_succeed() {
     assert_eq!(sb.run(&["--version"], &[]).status.code(), Some(0));
 }
 
+/// `--version` (NEX-225): the first line stays `ngt <version>` for
+/// scripts, and `-V` prints only it; the commit and the target follow.
+#[test]
+fn version_names_the_commit_and_the_target() {
+    let sb = Sandbox::new("version");
+    let first = format!("ngt {}", env!("CARGO_PKG_VERSION"));
+    let out = sb.run(&["-V"], &[]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), format!("{first}\n"));
+
+    let out = sb.run(&["--version"], &[]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let text = String::from_utf8(out.stdout).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 3, "{text}");
+    assert_eq!(lines[0], first);
+    let commit = lines[1].strip_prefix("commit: ").expect(&text);
+    // The checkout's own HEAD when git can tell, else `unknown`.
+    let head = std::process::Command::new("git")
+        .args(["rev-parse", "HEAD"])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8(o.stdout).unwrap().trim().to_owned());
+    match head {
+        Some(head) => assert_eq!(commit, head, "{text}"),
+        None => assert_eq!(commit, "unknown", "{text}"),
+    }
+    let target = lines[2].strip_prefix("target: ").expect(&text);
+    assert!(target.starts_with(std::env::consts::ARCH), "{text}");
+}
+
+/// `ngt completions <shell>` (NEX-225): a script on stdout, also into a
+/// pipe, with only what the help shows: no hidden command or flag.
+#[test]
+fn completions_print_a_script_for_each_shell() {
+    let sb = Sandbox::new("completions");
+    for (shell, start) in [
+        ("bash", "_ngt() {"),
+        ("zsh", "#compdef ngt"),
+        ("fish", "# Print an optspec"),
+        (
+            "powershell",
+            "\nusing namespace System.Management.Automation",
+        ),
+        ("elvish", "\nuse builtin;"),
+    ] {
+        let out = sb.run(&["completions", shell], &[]);
+        assert_eq!(out.status.code(), Some(0), "{shell}: {out:?}");
+        assert!(out.stderr.is_empty(), "{shell}: {out:?}");
+        let text = String::from_utf8(out.stdout).unwrap();
+        assert!(text.starts_with(start), "{shell}: {}", &text[..200]);
+        // Every command is in it; its size moves with the grammar.
+        assert!(
+            (20_000..1_000_000).contains(&text.len()),
+            "{shell}: {} bytes",
+            text.len()
+        );
+        for command in ["agent-context", "import-gh-dash", "completions"] {
+            assert!(text.contains(command), "{shell}: {command}");
+        }
+    }
+    // bash lists each command's flags on one line: `pr show` takes
+    // --sync but not --after, and `issues` is a view of the TUI.
+    let bash = String::from_utf8(sb.run(&["completions", "bash"], &[]).stdout).unwrap();
+    let opts = |case: &str| {
+        let at = bash.find(&format!("        {case})")).expect(case);
+        let line = bash[at..]
+            .lines()
+            .find(|l| l.trim_start().starts_with("opts=\""))
+            .unwrap();
+        line.trim().to_owned()
+    };
+    let show = opts("ngt__subcmd__pr__subcmd__show");
+    assert!(
+        show.contains(" --sync ") && !show.contains("--after"),
+        "{show}"
+    );
+    let root = opts("ngt");
+    assert!(
+        root.contains(" completions ") && !root.contains(" issues "),
+        "{root}"
+    );
+    assert!(!root.contains("--ndjson"), "{root}");
+
+    let out = sb.run(&["completions", "zsh", "--json"], &[]);
+    assert_eq!(json_error(&out)["error"]["code"], "usage", "{out:?}");
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    let out = sb.run(&["completions", "tcsh"], &[]);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    // No log, no cache: it reads and writes nothing of the user's.
+    assert!(!sb.root.join("state").exists() && !sb.root.join("cache").exists());
+}
+
 /// NEX-224: help is for users. No help page of the shell, long (`--help`)
 /// or short (`-h`), names an issue (`NEX-92`) or an ADR (`ADR 0024`).
 #[test]

@@ -77,7 +77,7 @@ CLASSES = [
     ("log files and threads (ngt.<day>.log, ngt-log, ngt-cache)", r"ngt\.\{day\}\.log|ngt\.YYYY|\"ngt\.\"|ngt-log\b|ngt-cache(?:-read)?\b"),
     ("user agent (ngt/<version>)", r'"ngt/"|ngt/<version>|ngt-schema-check'),
     ("MCP server name and setup lines", r'Implementation::new\("ngt"|mcp add[^\n]*ngt|"name":"ngt"|name=ngt'),
-    ("Homebrew (brew upgrade ngt, Cellar/ngt)", r"brew (?:upgrade|install) ngt|Cellar/ngt"),
+    ("Homebrew (brew upgrade ngt, Cellar/ngt, the tap homebrew-ngt)", r"brew (?:upgrade|install) ngt|Cellar/ngt|homebrew-ngt"),
     ("temp dir prefixes in tests (ngt-<x>-<pid>)", r'"ngt-[a-z-]*\{|"ngt-[a-z]+-|/ngt-(?!(?:write-)?sandbox)'),
     ("protected real repos (ngt-sandbox)", r"ngt-(?:write-)?sandbox"),
     ("working title (next-gen tui)", r"(?i)next-gen tui"),

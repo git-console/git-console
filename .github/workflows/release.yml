@@ -130,6 +130,18 @@ jobs:
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
             echo "$HOME/.cargo/bin" >> $GITHUB_PATH
           fi
+      - name: "Shell completions"
+        run: |
+          set -euo pipefail
+          mkdir -p target/completions
+          for pair in bash:ngt.bash zsh:_ngt fish:ngt.fish powershell:_ngt.ps1 elvish:ngt.elv; do
+            cargo run --locked --quiet -p ngt -- completions "${pair%%:*}" > "target/completions/${pair#*:}"
+            test -s "target/completions/${pair#*:}"
+          done
+          ls -l target/completions
+        shell: "bash"
+        env:
+          "CARGO_PROFILE_DEV_DEBUG": "0"
       - name: Install dist
         run: ${{ matrix.install_dist.run }}
       # Get the dist-manifest

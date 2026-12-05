@@ -7,9 +7,15 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
+# As LICENSE-MIT names them. No `homepage` until the name is chosen (NEX-225).
+authors = ["The ngt contributors"]
+readme = "../../README.md"
+keywords = ["github", "pull-requests", "code-review", "tui", "cli"]
+categories = ["command-line-utilities", "development-tools"]
 
 [dependencies]
 clap.workspace = true
+clap_complete.workspace = true
 ngt-cli.workspace = true
 ngt-core.workspace = true
 ngt-github.workspace = true

@@ -7,6 +7,14 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `ngt completions <bash|zsh|fish|powershell|elvish>` (NEX-225) prints
+  a shell completion script: commands, flags and their fixed values.
+  The release archives carry the five scripts in `completions/`.
+- `ngt --version` also names the commit and the target it was built
+  from (NEX-225). The first line stays `ngt <version>`; `-V` prints
+  only it.
+- Releases also build a Homebrew formula, `ngt.rb` (NEX-225). It is
+  not published to a tap yet.
 - `history.db`, the history file (ADR 0037, NEX-440): one row of numbers
   and IDs per landed commit (repo ID, commit, PR number, author kind, CI,
   attempt 1's time, attempts, release and revert times), kept 400 days

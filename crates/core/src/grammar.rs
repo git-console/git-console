@@ -67,6 +67,10 @@ pub enum Command {
     /// The config file: an example with every key.
     #[command(subcommand)]
     Config(ConfigCommand),
+    /// Print a shell completion script: bash, zsh, fish, powershell or
+    /// elvish.
+    #[command(long_about = COMPLETIONS_HELP, after_long_help = EXAMPLES_COMPLETIONS)]
+    Completions(CompletionsArgs),
     /// The history file that keeps landings past the cache.
     #[command(subcommand)]
     Stats(StatsCommand),
@@ -139,6 +143,36 @@ pub struct McpArgs {
     #[arg(long)]
     pub allow_writes: bool,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
+pub struct CompletionsArgs {
+    /// The shell to print the script for.
+    #[arg(value_enum)]
+    pub shell: CompletionShell,
+}
+
+/// The shells `ngt completions` prints a script for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum CompletionShell {
+    Bash,
+    Zsh,
+    Fish,
+    Powershell,
+    Elvish,
+}
+
+const COMPLETIONS_HELP: &str = "Print a shell completion script: bash, zsh, fish, powershell or elvish.
+
+The script completes commands, flags and their fixed values, such as `--type` or `--until`. It does not complete PRs, repos or logins. Save it where your shell loads completions, then open a new shell. Print it again after you update ngt: a new command or flag is not in the old script.
+
+  bash        ngt completions bash > ~/.local/share/bash-completion/completions/ngt
+  zsh         ngt completions zsh > ~/.zfunc/_ngt
+              (in ~/.zshrc, before compinit: fpath=(~/.zfunc $fpath))
+  fish        ngt completions fish > ~/.config/fish/completions/ngt.fish
+  powershell  add to $PROFILE: ngt completions powershell | Out-String | Invoke-Expression
+  elvish      add to rc.elv: eval (ngt completions elvish | slurp)
+
+The release archives have these scripts in their completions folder. Prints the script to stdout, also into a pipe or a file. Output flags are usage errors. No account, no config, no cache, no network.";
 
 #[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
 pub enum ConfigCommand {
@@ -862,6 +896,13 @@ const EXAMPLES_SKILL_UNINSTALL: &str = "Examples:
   # And from this repository
   ngt skill uninstall --scope project";
 
+const EXAMPLES_COMPLETIONS: &str = "Examples:
+  # Completion for zsh
+  ngt completions zsh > ~/.zfunc/_ngt
+
+  # Completion for fish
+  ngt completions fish > ~/.config/fish/completions/ngt.fish";
+
 const EXAMPLES_CONFIG_EXAMPLE: &str = "Examples:
   # Save it as your config (it changes nothing until you edit it)
   ngt config example > ~/.config/ngt/config.toml";
@@ -1167,6 +1208,7 @@ impl Command {
             | Self::Schema(_)
             | Self::Skill(_)
             | Self::Config(_)
+            | Self::Completions(_)
             | Self::Stats(_)
             | Self::Issue(_)
             | Self::Mcp(_) => return None,
@@ -1749,6 +1791,7 @@ pub fn expand_alias(line: &str, aliases: &std::collections::BTreeMap<String, Str
 /// does not offer them (NEX-153).
 pub const SHELL_ONLY: &[&str] = &[
     "demo",
+    "completions",
     "schema",
     "watch",
     "skill",

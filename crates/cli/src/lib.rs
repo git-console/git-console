@@ -1226,6 +1226,10 @@ where
         // It opens the TUI and reads nothing of the user's: the binary
         // runs it before the config, the log and the cache.
         Command::Demo => Err(Error::Internal("demo runs before this point".into())),
+        // It needs no account, cache or config: the binary prints it.
+        Command::Completions(_) => {
+            Err(Error::Internal("completions runs before this point".into()))
+        }
         // NEX-422: a view of the TUI; the CLI's issue commands come later.
         Command::Issues => Err(Error::Usage(
             "issues is a view of the TUI: run ngt, then press I or type :issues".into(),
@@ -1362,6 +1366,7 @@ mod tests {
         (&["stats", "forget"], &[]),
         (&["mcp"], &[]),
         (&["demo"], &[]),
+        (&["completions", "zsh"], &[]),
         // NEX-422: a view of the TUI; it takes no feed flag.
         (&["issues"], &[]),
     ];

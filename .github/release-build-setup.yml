@@ -1,0 +1,17 @@
+# Steps that dist's release workflow runs in each build job, before
+# `dist build` (`github-build-setup` in dist-workspace.toml). They write
+# the shell completion scripts that `include` puts into every archive,
+# from the commit that is released (ADR 0040). A debug build of the
+# runner's own target: the scripts are the same on every target.
+- name: Shell completions
+  shell: bash
+  env:
+    CARGO_PROFILE_DEV_DEBUG: "0"
+  run: |
+    set -euo pipefail
+    mkdir -p target/completions
+    for pair in bash:ngt.bash zsh:_ngt fish:ngt.fish powershell:_ngt.ps1 elvish:ngt.elv; do
+      cargo run --locked --quiet -p ngt -- completions "${pair%%:*}" > "target/completions/${pair#*:}"
+      test -s "target/completions/${pair#*:}"
+    done
+    ls -l target/completions

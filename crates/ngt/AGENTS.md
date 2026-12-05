@@ -224,3 +224,12 @@ actionable.
   changes a field it reads (`lane`, `repo`, `head_ref`, `ci`,
   `meta.sources[].synced_at_ms`, `meta.synced_at_ms`). The tests need
   jq and git; without them they skip, except on CI (`CI` set).
+- `build.rs` gives `--version` its commit and target (NEX-225) as
+  `NGT_BUILD_COMMIT` and `NGT_BUILD_TARGET`. It reruns when the
+  checkout's `HEAD` or `logs/HEAD` changes, so the commit is never an
+  older one; `version_names_the_commit_and_the_target` compares it with
+  `git rev-parse HEAD`. Uncommitted changes are not seen.
+- `ngt completions` (ADR 0040): clap_complete offers hidden flags and
+  commands, so `visible` in `main.rs` copies the built grammar without
+  them. A new hidden flag or command needs nothing more; the bash check
+  in `completions_print_a_script_for_each_shell` proves the copy.

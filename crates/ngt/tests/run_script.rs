@@ -63,7 +63,9 @@ esac
     fn run(&self) -> Output {
         Command::new("/bin/sh")
             .arg(self.checkout().join("scripts/run-ngt"))
-            .args(["cached", "--version"])
+            // `-V`: the one line `<name> <semver>` (`--version` adds the
+            // commit and the target, NEX-225).
+            .args(["cached", "-V"])
             .current_dir(&self.root)
             .env_clear()
             .env(

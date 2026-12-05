@@ -32,6 +32,8 @@ ngt-tui = { path = "crates/tui" }
 ngt-mcp = { path = "crates/mcp" }
 
 clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }
+# ADR 0040: `ngt completions`. Static scripts only; no dynamic completion.
+clap_complete = "4"
 shlex = "2"
 serde = { version = "1", features = ["derive"] }
 toml = { version = "1", default-features = false, features = ["std", "serde", "parse"] }

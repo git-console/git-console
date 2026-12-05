@@ -2334,6 +2334,9 @@ impl App {
             grammar::Command::Demo => {
                 return Err("demo runs in a shell: ngt demo".into());
             }
+            grammar::Command::Completions(_) => {
+                return Err("completions runs in a shell: ngt completions zsh".into());
+            }
             grammar::Command::AgentContext(_) => {
                 return Err("agent-context runs in a shell: ngt agent-context <PR>".into());
             }

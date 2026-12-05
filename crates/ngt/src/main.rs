@@ -12,7 +12,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use clap::error::ErrorKind;
-use clap::{CommandFactory, Parser};
+use clap::{CommandFactory, FromArgMatches};
 use ngt_cli::Cli;
 use ngt_cli::output::{self, OutputMode};
 use ngt_core::account::Selector;
@@ -28,6 +28,17 @@ use crate::mode::{Mode, can_draw, launch_mode};
 /// `--help` wraps here: clap's own width without `wrap_help`, so its
 /// layout and ours agree.
 const HELP_WIDTH: usize = 100;
+
+/// `ngt --version`: the first line stays `ngt <version>` for scripts (`-V`
+/// prints only it); the commit and the target come from the build
+/// (`build.rs`), or say `unknown`.
+const LONG_VERSION: &str = concat!(
+    env!("CARGO_PKG_VERSION"),
+    "\ncommit: ",
+    env!("NGT_BUILD_COMMIT"),
+    "\ntarget: ",
+    env!("NGT_BUILD_TARGET"),
+);
 
 fn main() -> ExitCode {
     ngt_core::timing::start();
@@ -51,7 +62,13 @@ fn main() -> ExitCode {
         fail(err, out, help.as_deref())
     };
 
-    let cli = match Cli::try_parse_from(&args) {
+    let parsed = Cli::command()
+        .long_version(LONG_VERSION)
+        .try_get_matches_from(&args)
+        .and_then(|mut m| {
+            Cli::from_arg_matches_mut(&mut m).map_err(|e| e.format(&mut Cli::command()))
+        });
+    let cli = match parsed {
         Ok(cli) => cli,
         Err(e) if e.kind() == ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand => {
             // `ngt pr`: clap's text starts with the help title, which is no
@@ -95,6 +112,10 @@ fn run(
     // the config and the cache. It reads and writes none of them.
     if let Some(grammar::Command::Demo) = &cli.command {
         return run_demo(cli, stdin_tty && stdout_tty, agent);
+    }
+    // `ngt completions`: as the demo, it reads nothing of the user's.
+    if let Some(grammar::Command::Completions(args)) = &cli.command {
+        return print_completions(cli, args.shell);
     }
     let env_account = std::env::var("NGT_ACCOUNT").ok();
     let account = Selector::from_flag_or_env(cli.account.as_deref(), env_account.as_deref())?;
@@ -444,6 +465,62 @@ fn drawing_terminal() -> Result<()> {
 /// `Dirs` are resolved, so no config, cache, state, history or log is
 /// read or written, and the log is never started. The update check
 /// never starts. Read-only mode is on, whatever the environment says.
+/// Prints the completion script of the whole grammar to stdout, also
+/// into a pipe or a file. A closed pipe is not an error.
+fn print_completions(cli: &Cli, shell: grammar::CompletionShell) -> Result<u8> {
+    use clap_complete::Shell;
+    if cli.output_flags() || cli.account.is_some() {
+        return Err(Error::Usage(
+            "`completions` prints a shell script: it takes no flag; redirect it to a file".into(),
+        ));
+    }
+    let shell = match shell {
+        grammar::CompletionShell::Bash => Shell::Bash,
+        grammar::CompletionShell::Zsh => Shell::Zsh,
+        grammar::CompletionShell::Fish => Shell::Fish,
+        grammar::CompletionShell::Powershell => Shell::PowerShell,
+        grammar::CompletionShell::Elvish => Shell::Elvish,
+    };
+    let mut full = Cli::command();
+    full.build();
+    // clap takes names as `&'static str`; the process ends after this.
+    let full: &'static clap::Command = Box::leak(Box::new(full));
+    let mut command = visible(full);
+    let name = command.get_name().to_owned();
+    let mut script = Vec::new();
+    clap_complete::generate(shell, &mut command, name, &mut script);
+    let _ = std::io::stdout().lock().write_all(&script);
+    Ok(0)
+}
+
+/// A copy of a built command with only what its help shows: clap_complete
+/// offers hidden flags and commands too, such as the feed flags a command
+/// does not take and the TUI's `issues`.
+fn visible(cmd: &'static clap::Command) -> clap::Command {
+    let mut copy = clap::Command::new(cmd.get_name())
+        .disable_help_flag(true)
+        .disable_version_flag(true)
+        .disable_help_subcommand(true)
+        .args(
+            cmd.get_arguments()
+                .filter(|a| !a.is_hide_set())
+                .map(|a| a.clone().global(false)),
+        )
+        .subcommands(
+            cmd.get_subcommands()
+                .filter(|s| !s.is_hide_set())
+                .map(visible),
+        );
+    if let Some(about) = cmd.get_about() {
+        copy = copy.about(about.clone());
+    }
+    // `--version` is copied as an argument: clap needs its text.
+    if let Some(version) = cmd.get_version() {
+        copy = copy.version(version);
+    }
+    copy.visible_aliases(cmd.get_visible_aliases())
+}
+
 fn run_demo(cli: &Cli, terminal: bool, agent: bool) -> Result<u8> {
     // As `ngt` alone: the TUI is for a person on a terminal.
     if agent {

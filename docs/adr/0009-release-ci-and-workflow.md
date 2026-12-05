@@ -14,7 +14,10 @@ Release:
   `crates/ngt` (binary `ngt`) is distributed (`dist = true`).
 - Targets: `aarch64-apple-darwin`, `x86_64-apple-darwin`,
   `aarch64-unknown-linux-musl`, `x86_64-unknown-linux-musl`,
-  `x86_64-pc-windows-msvc`. Shell and PowerShell installers.
+  `x86_64-pc-windows-msvc`. Shell and PowerShell installers, and a
+  Homebrew formula for the tap `torbenlabs97/homebrew-ngt`, attached to
+  the release but not published until launch (no `publish-jobs`, NEX-225).
+  Each archive carries shell completion scripts (ADR 0040).
 - `pr-run-mode = "skip"` (NEX-54), `.tar.gz` archives, `cargo-auditable = true`,
   sha256 checksums, all actions pinned by SHA. Releases run on tags that hold a version (`x.y.z`, as dist generates).
 - Release notes from `CHANGELOG.md` (Keep a Changelog, `Unreleased` section).
