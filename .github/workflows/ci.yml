@@ -36,8 +36,10 @@ jobs:
   check:
     name: fmt, clippy, test, deny, shear
     runs-on: ubuntu-24.04
-    # About 10 min; a hang must not bill 6 h (NEX-267).
-    timeout-minutes: 25
+    # About 20 to 24 min since 2026-12 (cargo test alone about 16 min);
+    # two runs stopped at the old 25-min limit on 2026-12-05. A hang must
+    # not bill 6 h (NEX-267).
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
