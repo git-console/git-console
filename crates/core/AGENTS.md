@@ -1469,3 +1469,23 @@ actionable.
   finished), never `running`: a queued check holds the watch. A PR
   record's `ci_runs` comes from `PrDetailsView::runs` only while `ci`
   is `pending` (`agent::ci_runs`).
+- #904: a prerelease is `landed::is_prerelease` (GitHub's flag, or a
+  known word or a PEP 440 letter with a number after the version,
+  `landed::pre_part`; never the release GitHub marks Latest,
+  `Tag::latest`). The cache stores the flag and the mark verbatim and
+  `read::release_tags` adds the name rule, so a test tag such as
+  `v1.9.0-rc` is a prerelease: name a stable test tag without such a
+  word (`v1.9.0+early`, `v1.9.0-early`). A name rule on every part
+  after a dash once made ImageMagick's and tmux's stable releases
+  prereleases (review of #924): check a new word against real names. A `LandedRow` places
+  its change twice by the same rules: `release` is the first release of
+  any kind (Landed keeps `(pre)`), `stable_*()` the first stable one
+  (`stable: None` when the repo's list holds no prerelease). The
+  standing, the log and Shipped read the stable one.
+- A new schema step that adds a column: every `UNDO_` text in
+  `cache/tests.rs` that a test runs first must drop it, first. SQLite's
+  `DROP COLUMN` has no `IF EXISTS`, so the texts that only run after
+  another (`UNDO_57`, `UNDO_69`, `UNDO_74`, `UNDO_75`) must not.
+- The log's pass (`follow_pass`) finds only stored PRs: a followed PR
+  that only Landed knows (#897) has a standing and no events. Test the
+  log with a stored PR (`merged_prs`) and chosen follows.

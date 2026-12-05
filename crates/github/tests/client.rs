@@ -5056,15 +5056,15 @@ mod landed {
                     "releases": {
                         "pageInfo": { "hasNextPage": true, "endCursor": "Y3Vyc29y" },
                         "nodes": [
-                            { "tagName": "nightly", "isDraft": false, "isPrerelease": true,
+                            { "tagName": "nightly", "isDraft": false, "isPrerelease": true, "isLatest": false,
                               "createdAt": "2026-09-26T01:36:03Z", "publishedAt": "2026-09-26T05:24:26Z",
                               "tagCommit": { "oid": "521eddec7c243a8166609bf1734cb940e9510fc5" } },
-                            { "tagName": "v0.13.0", "isDraft": true, "isPrerelease": false,
+                            { "tagName": "v0.13.0", "isDraft": true, "isPrerelease": false, "isLatest": false,
                               "createdAt": "2026-09-20T00:00:00Z", "publishedAt": null, "tagCommit": null },
-                            { "tagName": "v0.12.6", "isDraft": false, "isPrerelease": false,
+                            { "tagName": "v0.12.6", "isDraft": false, "isPrerelease": false, "isLatest": false,
                               "createdAt": "2026-09-01T00:00:00Z", "publishedAt": "2026-09-01T00:00:00Z",
                               "tagCommit": null },
-                            { "tagName": "v0.12.5", "isDraft": false, "isPrerelease": false,
+                            { "tagName": "v0.12.5", "isDraft": false, "isPrerelease": false, "isLatest": false,
                               "createdAt": "2026-08-23T17:01:55Z", "publishedAt": "2026-08-23T18:27:13Z",
                               "tagCommit": { "oid": "5885a30e1e1225349079e7a1c4a3848aa8e43e42" } }
                         ] }
@@ -5076,6 +5076,8 @@ mod landed {
         let got = gh.tags("R_1", from).await.unwrap();
         assert_eq!(got.source, TagSource::Releases);
         assert_eq!(got.complete_from_ms, from);
+        // More pages follow: older releases are not read (#904).
+        assert!(!got.whole);
         assert_eq!(
             got.tags,
             [
@@ -5084,12 +5086,14 @@ mod landed {
                     commit_oid: "521eddec7c243a8166609bf1734cb940e9510fc5".into(),
                     at_ms: 1_790_400_266_000,
                     prerelease: true,
+                    latest: false,
                 },
                 Tag {
                     name: "v0.12.5".into(),
                     commit_oid: "5885a30e1e1225349079e7a1c4a3848aa8e43e42".into(),
                     at_ms: 1_787_509_633_000,
                     prerelease: false,
+                    latest: false,
                 },
             ]
         );
@@ -5142,8 +5146,87 @@ mod landed {
             [("v6.18-rc7", TIP), ("v6.18-rc6", PARENT), ("v6.17", GRAND)]
         );
         assert!(got.tags.iter().all(|t| !t.prerelease));
+        assert!(!got.whole, "more pages follow");
         mock1.assert_async().await;
         mock2.assert_async().await;
+    }
+
+    /// The pages end before the time asked for: the list holds every
+    /// release the repo ever published (#904). Shape from a repo that
+    /// publishes only prereleases; they are older than the time, and the
+    /// list is still whole.
+    #[tokio::test]
+    async fn a_list_whose_pages_end_holds_every_release() {
+        let (server, gh) = setup().await;
+        let mock = server
+            .mock_async(|when, then| {
+                when.method("POST").body_includes("releases(first");
+                then.status(200).json_body(json!({ "data": { "node": {
+                    "__typename": "Repository",
+                    "refs": { "totalCount": 2 },
+                    "releases": {
+                        "pageInfo": { "hasNextPage": false, "endCursor": "Y3Vyc29y" },
+                        "nodes": [
+                            { "tagName": "v0.2.0-beta.1", "isDraft": false, "isPrerelease": true, "isLatest": false,
+                              "createdAt": "2026-09-20T00:00:00Z", "publishedAt": "2026-09-20T00:00:00Z",
+                              "tagCommit": { "oid": "521eddec7c243a8166609bf1734cb940e9510fc5" } },
+                            { "tagName": "v0.1.0-alpha", "isDraft": false, "isPrerelease": false, "isLatest": false,
+                              "createdAt": "2026-09-01T00:00:00Z", "publishedAt": "2026-09-01T00:00:00Z",
+                              "tagCommit": { "oid": "5885a30e1e1225349079e7a1c4a3848aa8e43e42" } }
+                        ] }
+                } } }));
+            })
+            .await;
+        let got = gh.tags("R_1", 1_787_702_400_000).await.unwrap();
+        assert_eq!((got.source, got.tags.len()), (TagSource::Releases, 2));
+        assert!(got.whole);
+        mock.assert_async().await;
+    }
+
+    /// GitHub's Latest mark is read (#904, founder 2026-12-05): the
+    /// release it marks is stable whatever its name. The page is tmux's
+    /// real answer (`gh api`, 2026-12-05): `3.7a` is a stable release, no
+    /// flag, and `3.8` is Latest.
+    #[tokio::test]
+    async fn the_latest_mark_is_read() {
+        let (server, gh) = setup().await;
+        let mock = server
+            .mock_async(|when, then| {
+                when.method("POST").body_includes("isLatest");
+                then.status(200).json_body(json!({ "data": { "node": {
+                    "__typename": "Repository",
+                    "refs": { "totalCount": 4 },
+                    "releases": {
+                        "pageInfo": { "hasNextPage": false, "endCursor": "Y3Vyc29y" },
+                        "nodes": [
+                            { "createdAt": "2026-10-08T07:14:56Z", "isDraft": false, "isLatest": true,
+                              "isPrerelease": false, "publishedAt": "2026-09-09T12:55:58Z",
+                              "tagCommit": { "oid": "7f2a35ad3321f9ba57a1062ca73b1f3ff26aca53" }, "tagName": "3.8" },
+                            { "createdAt": "2026-08-17T12:52:12Z", "isDraft": false, "isLatest": false,
+                              "isPrerelease": false, "publishedAt": "2026-08-17T12:53:48Z",
+                              "tagCommit": { "oid": "e476c1230b958df0cb12977517d24b3dc931375b" }, "tagName": "3.7c" },
+                            { "createdAt": "2026-07-01T06:19:21Z", "isDraft": false, "isLatest": false,
+                              "isPrerelease": false, "publishedAt": "2026-07-01T06:23:26Z",
+                              "tagCommit": { "oid": "0e418b62d259ce8da8970f75732cc6632ee4c3a0" }, "tagName": "3.7a" }
+                        ] }
+                } } }));
+            })
+            .await;
+        let got = gh.tags("R_1", 1_782_864_000_000).await.unwrap();
+        let read: Vec<(&str, bool, bool)> = (got.tags.iter())
+            .map(|t| (t.name.as_str(), t.prerelease, t.latest))
+            .collect();
+        assert_eq!(
+            read,
+            [
+                ("3.8", false, true),
+                ("3.7c", false, false),
+                ("3.7a", false, false)
+            ]
+        );
+        // None is a prerelease: not by the flag, and not by the name.
+        assert!(!got.tags.iter().any(ngt_core::landed::is_prerelease));
+        mock.assert_async().await;
     }
 
     /// No release and no tag: "no releases", with no second query.

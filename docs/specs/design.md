@@ -239,6 +239,7 @@ is the form for a column or a cut line; wide is the form for text.
 | No read yet | `not read yet` | same |
 | Unknown | `not known`, with the reason | `?` |
 | Not released | `not released` | `–` under a heading; never blank for unknown |
+| In a prerelease (#904) | `in v4.2.0-rc.1 (pre) · no stable yet` | `in rc.1 (pre)` |
 | Check, branch | a check is `failing`; a branch is `red` | `✗` |
 | Bot | `dependabot (bot)` | `dependabot` with a muted `b`, never cut off |
 | You | `you` | `you` |

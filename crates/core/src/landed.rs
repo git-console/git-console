@@ -408,6 +408,20 @@ impl Placed {
     }
 }
 
+/// Where a landed change stands among the stable releases only (#904):
+/// `RepoReverts::place` of its repo's list without the prereleases, by
+/// the same rules (placement, reverts, a revert of a revert).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stable {
+    pub release: Release,
+    pub revert: RevertState,
+    /// As `LandedRow::released_after_ms`, of this release.
+    pub released_after_ms: Option<i64>,
+    /// `TagState::only_prereleases`: no stable release will come to end
+    /// its path.
+    pub only_prereleases: bool,
+}
+
 /// Where a landed change stands (#662): its first release, or that it
 /// was reverted, or that this is not known.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1424,6 +1438,10 @@ pub struct LandedRow {
     /// one that may be (#662), and a release published before it landed
     /// (cut on another line).
     pub released_after_ms: Option<i64>,
+    /// Where it stands among the stable releases only (#904), when the
+    /// repo's list holds a prerelease. `None`: it holds none, so
+    /// `release`, `revert` and `released_after_ms` are the stable ones.
+    pub stable: Option<Box<Stable>>,
     /// When ngt fetched its landing's event, on ngt's clock: the tip's is
     /// compared with the last good read of releases (NEX-313).
     pub fetched_at_ms: i64,
@@ -1957,6 +1975,43 @@ impl LandedRow {
     /// (#662).
     pub fn placement(&self) -> Placement {
         Placement::of(self.revert, &self.release)
+    }
+
+    /// Its first stable release (#904): `release` when the repo's list
+    /// holds no prerelease. A prerelease there with no stable placement
+    /// read is not known.
+    pub fn stable_release(&self) -> Release {
+        match (&self.stable, &self.release) {
+            (Some(s), _) => s.release.clone(),
+            (
+                None,
+                Release::Tag {
+                    prerelease: true, ..
+                },
+            ) => Release::Unknown,
+            (None, r) => r.clone(),
+        }
+    }
+
+    /// `placement`, among the stable releases only (#904).
+    pub fn stable_placement(&self) -> Placement {
+        match &self.stable {
+            Some(s) => Placement::of(s.revert, &s.release),
+            None => Placement::of(self.revert, &self.stable_release()),
+        }
+    }
+
+    /// `released_after_ms`, of its first stable release (#904).
+    pub fn stable_after_ms(&self) -> Option<i64> {
+        match &self.stable {
+            Some(s) => s.released_after_ms,
+            None => self.released_after_ms,
+        }
+    }
+
+    /// Its repo has only ever published prereleases (#904).
+    pub fn only_prereleases(&self) -> bool {
+        self.stable.as_ref().is_some_and(|s| s.only_prereleases)
     }
 
     /// It reached the branch without a PR (NEX-162): a direct push the
@@ -2675,6 +2730,8 @@ pub enum ReleasesRead {
         source: TagSource,
         tags: Vec<StoredTag>,
         complete_from_ms: i64,
+        /// `TagList::only_prereleases`, of the whole list read (#904).
+        only_prereleases: bool,
     },
     /// The read failed; what is stored stays.
     Failed(String),
@@ -2773,7 +2830,105 @@ pub struct Tag {
     pub commit_oid: String,
     /// A release's publish time; a tag's commit time.
     pub at_ms: i64,
+    /// As the host read it: GitHub's flag (a tag has none). As the cache
+    /// reads it: `is_prerelease`, the flag or the name (#904).
     pub prerelease: bool,
+    /// GitHub marks it the repo's Latest release (a tag has none): stable,
+    /// whatever its name (#904, founder 2026-12-05).
+    pub latest: bool,
+}
+
+/// A prerelease (#904, founder 2026-12-05): GitHub flags it, or its name
+/// says so (`pre_part`). The flag alone misses many: ratatui and tauri
+/// name them so without the flag, and a repo of tags only has no flag.
+/// The release GitHub marks Latest is stable, whatever its name.
+pub fn is_prerelease(tag: &Tag) -> bool {
+    !tag.latest && (tag.prerelease || pre_part(&tag.name).is_some())
+}
+
+/// The words that make a prerelease after a version (#904): with an
+/// optional number (`-rc.1`, `-canary.4`, `-alpha`, `-beta2`).
+const PRE_WORDS: [&str; 12] = [
+    "alpha",
+    "beta",
+    "rc",
+    "pre",
+    "preview",
+    "canary",
+    "nightly",
+    "next",
+    "dev",
+    "snapshot",
+    "insiders",
+    "experimental",
+];
+
+/// PEP 440's letters, a prerelease only with a number (`b3`, `a1`, `c2`):
+/// tmux names stable releases `3.7a`.
+const PEP_440_LETTERS: [&str; 3] = ["a", "b", "c"];
+
+/// The pre-release part of a tag's name (#904, founder 2026-12-05): after
+/// the first dotted number (`1.2`, `v4.2.0`), up to a `+`, the first part
+/// that is a word of `PRE_WORDS` with an optional number, or a letter of
+/// PEP 440 with a number. Parts are split at `-`, `.` and `_`, and the
+/// first part can follow the number at once (`1.2.0b3`). It and what
+/// follows it are returned (`rc.1` of `v4.2.0-rc.1`). `None`: a stable
+/// version (`7.1.2-36`, `3.7a`, `v5.4.0-lts`, `v8.0.0-1`), or no version.
+pub fn pre_part(name: &str) -> Option<&str> {
+    let rest = &name[version_end(name)?..];
+    let rest = rest.split('+').next().unwrap_or_default();
+    let mut at = 0;
+    for part in rest.split(['-', '.', '_']) {
+        if pre_word(part) {
+            return Some(&rest[at..]);
+        }
+        at += part.len() + 1;
+    }
+    None
+}
+
+/// Where the first dotted number of a name ends (`v4.2.0` of
+/// `v4.2.0-rc.1`). `None`: the name has none.
+fn version_end(name: &str) -> Option<usize> {
+    let b = name.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if !b[i].is_ascii_digit() {
+            i += 1;
+            continue;
+        }
+        // A run of numbers joined by dots.
+        let mut j = i;
+        let mut dots = 0;
+        loop {
+            while j < b.len() && b[j].is_ascii_digit() {
+                j += 1;
+            }
+            if j + 1 < b.len() && b[j] == b'.' && b[j + 1].is_ascii_digit() {
+                dots += 1;
+                j += 1;
+            } else {
+                break;
+            }
+        }
+        if dots > 0 {
+            return Some(j);
+        }
+        i = j;
+    }
+    None
+}
+
+/// A part of a name that makes a prerelease: a word of `PRE_WORDS`, with
+/// or without a number, or a letter of PEP 440 with one. Any case.
+fn pre_word(part: &str) -> bool {
+    let word = part.trim_end_matches(|c: char| c.is_ascii_digit());
+    if word.is_empty() || !word.bytes().all(|b| b.is_ascii_alphabetic()) {
+        return false;
+    }
+    let numbered = word.len() < part.len();
+    let word = word.to_ascii_lowercase();
+    PRE_WORDS.contains(&word.as_str()) || (numbered && PEP_440_LETTERS.contains(&word.as_str()))
 }
 
 /// A repo's releases (or tags), newest first.
@@ -2783,6 +2938,20 @@ pub struct TagList {
     pub tags: Vec<Tag>,
     /// The list holds every release published from here on.
     pub complete_from_ms: i64,
+    /// The list holds every release (or tag) the repo ever published: the
+    /// read came to the end of the pages (#904).
+    pub whole: bool,
+}
+
+impl TagList {
+    /// The repo has only ever published prereleases (#904): the list is
+    /// whole, holds a release with a version, and each such is a
+    /// prerelease. A name with no digit moves (`moving_name`): it says
+    /// nothing.
+    pub fn only_prereleases(&self) -> bool {
+        let mut versions = self.tags.iter().filter(|t| !moving_name(&t.name));
+        self.whole && self.tags.iter().any(|t| !moving_name(&t.name)) && versions.all(is_prerelease)
+    }
 }
 
 /// A tag as stored, with the newest chain commit it holds.
@@ -2825,6 +2994,18 @@ pub struct TagState {
     /// The last successful read of the list.
     pub synced_ms: Option<i64>,
     pub complete_from_ms: Option<i64>,
+    /// The last read found that the repo has only ever published
+    /// prereleases (`TagList::only_prereleases`, #904).
+    pub only_prereleases: bool,
+}
+
+/// A repo's releases without its prereleases (#904), for the placement
+/// among the stable ones. `None`: the list holds no prerelease that can
+/// place a change (a moving tag never does: neovim's `nightly`), so the
+/// placement is the list's own.
+pub fn stable_tags(tags: &[StoredTag]) -> Option<Vec<StoredTag>> {
+    (tags.iter().any(|t| t.tag.prerelease && !t.moving))
+        .then(|| tags.iter().filter(|t| !t.tag.prerelease).cloned().collect())
 }
 
 /// The first release that holds a commit with chain number `seq`, landed
@@ -4206,6 +4387,8 @@ async fn releases<P: crate::provider::Provider>(
 ) -> crate::Result<(ChainUpdate, ReleasesRead, Vec<(String, RevertRead)>)> {
     let from = tags_from(now_ms);
     let mut list = provider.tags(&work.node_id, from).await?;
+    // Of the whole list: the reach below drops the older ones (#904).
+    let only_prereleases = list.only_prereleases();
     // A release published before the reach cannot hold a commit that
     // landed in it; placing it would cost a compare for nothing.
     list.tags.retain(|t| t.at_ms >= from);
@@ -4253,6 +4436,7 @@ async fn releases<P: crate::provider::Provider>(
                 source: list.source,
                 tags,
                 complete_from_ms: list.complete_from_ms,
+                only_prereleases,
             },
             Vec::new(),
         ));
@@ -4343,6 +4527,7 @@ async fn releases<P: crate::provider::Provider>(
             source: list.source,
             tags,
             complete_from_ms: list.complete_from_ms,
+            only_prereleases,
         },
         reverts_in(&chain).collect(),
     ))
@@ -5294,6 +5479,7 @@ mod tests {
                 commit_oid: "c".repeat(40),
                 at_ms: at,
                 prerelease: name.contains("rc"),
+                latest: false,
             },
             moving,
             base_seq: base,
@@ -5307,6 +5493,129 @@ mod tests {
         }
     }
 
+    /// #904: a prerelease by its name. Names from the 22 repos of the
+    /// issue's research: SemVer parts with and without GitHub's flag,
+    /// PEP 440 parts, and stable names that only look like them. The
+    /// founder's rule of 2026-12-05 (review of #924): only a known word,
+    /// or a PEP 440 letter with a number, makes one. ImageMagick's stable
+    /// `7.1.2-36` and tmux's `3.7a` are real release names (read with
+    /// `gh api`, 2026-12-05).
+    #[test]
+    fn a_prerelease_is_known_by_its_name() {
+        let pre = [
+            ("v4.2.0-rc.1", "rc.1"),
+            ("v15.0.0-canary.4", "canary.4"),
+            ("v0.30.0-alpha", "alpha"),
+            ("v0.30.0-alpha.1", "alpha.1"),
+            ("tauri-v2.0.0-rc.12", "rc.12"),
+            ("@tauri-apps/api-v2.0.0-beta.4", "beta.4"),
+            ("v6.18-rc7", "rc7"),
+            ("v1.0.0-rc.1+build.5", "rc.1"),
+            ("1.2.0b3", "b3"),
+            ("1.2.0rc1", "rc1"),
+            ("2.0.0a1", "a1"),
+            ("1.0.dev3", "dev3"),
+            ("v3.1.0.RC2", "RC2"),
+            ("go1.22rc1", "rc1"),
+            ("v1.0.0-beta2", "beta2"),
+            ("v2.0.0-next.3", "next.3"),
+            ("v1.0-SNAPSHOT", "SNAPSHOT"),
+            ("v1.95.0-insiders", "insiders"),
+            ("v0.1.0-experimental", "experimental"),
+            ("v1.0.0-preview.1", "preview.1"),
+            ("v1.0.0-pre.2", "pre.2"),
+            ("v20.0.0-nightly20240101", "nightly20240101"),
+            ("3.7a1", "a1"),
+            ("1.2.0c2", "c2"),
+            ("python3.12-1.0.0-rc1", "rc1"),
+        ];
+        for (name, part) in pre {
+            assert_eq!(pre_part(name), Some(part), "{name}");
+        }
+        let stable = [
+            "v4.2.0",
+            "tauri-v2.0.0",
+            "@tauri-apps/api-v2.0.0",
+            "1.2.0",
+            "v1.0.0+build.5",
+            "1.0.post1",
+            "v2024.01.15",
+            "release-2024-01-15",
+            "nightly",
+            "v1",
+            "1.2.3x",
+            "v1.2.3-",
+            "7.1.2-36",
+            "3.7a",
+            "3.7c",
+            "jdk-17.0.9-ga",
+            "v16.4.0-ee",
+            "v16.4.0-ce",
+            "v5.4.0-lts",
+            "v1.0.0-stable",
+            "v8.0.0-1",
+            "python3.12-1.0.0",
+            "next-auth@4.24.5",
+            "v1.0.0-linux-x86_64",
+            "v1.2.3-devel",
+        ];
+        for name in stable {
+            assert_eq!(pre_part(name), None, "{name}");
+        }
+        let tag = |name: &str, prerelease, latest| Tag {
+            name: name.into(),
+            commit_oid: "a".repeat(40),
+            at_ms: 1,
+            prerelease,
+            latest,
+        };
+        // GitHub's flag alone is enough, and so is the name alone.
+        assert!(is_prerelease(&tag("v1.0.0", true, false)));
+        assert!(is_prerelease(&tag("v1.0.0-rc.1", false, false)));
+        assert!(!is_prerelease(&tag("v1.0.0", false, false)));
+        // The release GitHub marks Latest is stable, whatever its name.
+        assert!(!is_prerelease(&tag("v1.0.0-rc.1", false, true)));
+        assert!(!is_prerelease(&tag("v2.0.0-next", false, true)));
+    }
+
+    /// #904: a repo has only ever published prereleases when its whole
+    /// list is read and each release with a version is one. A moving name
+    /// says nothing; a cut list or an empty one says no.
+    #[test]
+    fn only_prereleases_needs_the_whole_list() {
+        let tag = |name: &str, prerelease| Tag {
+            name: name.into(),
+            commit_oid: "a".repeat(40),
+            at_ms: 1,
+            prerelease,
+            latest: false,
+        };
+        let list = |tags: Vec<Tag>, whole| TagList {
+            source: TagSource::Releases,
+            tags,
+            complete_from_ms: 0,
+            whole,
+        };
+        let pres = || {
+            vec![
+                tag("nightly", false),
+                tag("v0.2.0-beta.1", false),
+                tag("v0.1.0", true),
+            ]
+        };
+        assert!(list(pres(), true).only_prereleases());
+        assert!(!list(pres(), false).only_prereleases(), "cut");
+        let mut stable = pres();
+        stable.push(tag("v0.0.1", false));
+        assert!(!list(stable, true).only_prereleases());
+        assert!(!list(vec![tag("nightly", true)], true).only_prereleases());
+        assert!(!list(Vec::new(), true).only_prereleases());
+        // A release GitHub marks Latest is stable, whatever its name.
+        let mut latest = pres();
+        latest[1].latest = true;
+        assert!(!list(latest, true).only_prereleases());
+    }
+
     /// The earliest tag whose base is at or above the commit holds it; a
     /// moving tag never does; "not yet" needs a list read after the
     /// landing that reaches back to it.
@@ -5316,6 +5625,7 @@ mod tests {
             source: Some(TagSource::Releases),
             synced_ms: Some(100),
             complete_from_ms: Some(0),
+            only_prereleases: false,
         };
         let tags = [
             stored("v1.0.0", 10, Some(5), false),
@@ -5376,6 +5686,7 @@ mod tests {
             source: None,
             synced_ms: None,
             complete_from_ms: None,
+            only_prereleases: false,
         };
         assert_eq!(
             first_release(Some(5), 5, 5, &tags, &never),
@@ -5408,6 +5719,7 @@ mod tests {
                 source: TagSource::parse(v["source"].as_str().unwrap()),
                 synced_ms: Some(num(&v["read_ms"])),
                 complete_from_ms: Some(num(&v["complete_from_ms"])),
+                only_prereleases: false,
             },
             tags: v["tags"]
                 .as_array()
@@ -5418,6 +5730,7 @@ mod tests {
                     commit_oid: text(&t["commit_oid"]),
                     at_ms: num(&t["at_ms"]),
                     prerelease: t["prerelease"].as_bool().unwrap(),
+                    latest: false,
                 })
                 .collect(),
             chain: v["chain"].as_array().map_or_else(Vec::new, |c| {
@@ -5692,6 +6005,7 @@ mod tests {
             source: None,
             synced_ms: None,
             complete_from_ms: None,
+            only_prereleases: false,
         };
         let some = Some((Some(9), 0));
         assert_eq!(
@@ -5908,6 +6222,7 @@ mod tests {
                 commit_oid: "a".repeat(40),
                 at_ms,
                 prerelease: false,
+                latest: false,
             },
             moving: false,
             base_seq: Some(base),
@@ -5985,6 +6300,7 @@ mod tests {
             source: Some(TagSource::Releases),
             synced_ms: Some(1_000),
             complete_from_ms: Some(0),
+            only_prereleases: false,
         };
         let tags = vec![
             stored("v0.9.0", 5, Some(0), false),
@@ -6072,6 +6388,7 @@ mod tests {
             source: Some(TagSource::Releases),
             synced_ms: Some(1_000),
             complete_from_ms: Some(0),
+            only_prereleases: false,
         };
         // Seqs 1 to 3 were pruned.
         let chain: Vec<Raw> = (4..=10)
@@ -6122,6 +6439,7 @@ mod tests {
             source: Some(TagSource::Releases),
             synced_ms: Some(1_000),
             complete_from_ms: Some(0),
+            only_prereleases: false,
         };
         let tags = vec![
             stored("v1.0.0", 5, Some(2), false),

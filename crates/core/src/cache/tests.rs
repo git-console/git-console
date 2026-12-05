@@ -36,10 +36,13 @@ fn newer_than_any_step() -> i64 {
     i64::try_from(schema::STEPS.len()).unwrap() + 1
 }
 
-/// Undoes step 102 (#891): no review wait. Run it first in a test that
-/// sets `user_version` to the step before it. The other `UNDO_` texts
-/// undo it too.
+/// Undoes steps 103 (#904: its column; step 103 makes `change_events`
+/// again from its rows, so the table may stay) and 102 (#891): no review
+/// wait. Run it first in a test that sets `user_version` to the step
+/// before it. The other `UNDO_` texts undo them too.
 const UNDO_101: &str = "
+ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
+ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE review_wait_prs; DROP TABLE review_wait_reads;
 ";
 
@@ -47,6 +50,8 @@ DROP TABLE review_wait_prs; DROP TABLE review_wait_reads;
 /// change log. Run it first in a test that sets `user_version` to 99. The
 /// other `UNDO_` texts undo them too.
 const UNDO_99: &str = "
+ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
+ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
 DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
@@ -57,6 +62,8 @@ DROP TABLE change_events; DROP TABLE changes;
 /// again, `IF NOT EXISTS`). Run it first in a test that sets `user_version` to 97. The
 /// other `UNDO_` texts undo them too.
 const UNDO_97: &str = "
+ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
+ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
 DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
@@ -69,6 +76,8 @@ ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs 
 /// of the commits a squash of several reverts reverts. Run it first in a test that sets
 /// `user_version` to 96. The other `UNDO_` texts undo them too.
 const UNDO_96: &str = "
+ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
+ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
 DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
@@ -83,6 +92,8 @@ DROP TABLE landed_revert_targets; DROP TABLE chain_revert_targets;
 /// status. Run it first in a test that sets `user_version` to 94. The
 /// other `UNDO_` texts undo them too.
 const UNDO_95: &str = "
+ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
+ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
 DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
@@ -98,6 +109,8 @@ ALTER TABLE issues DROP COLUMN status_json;
 /// first in a test that sets `user_version` to 93. The other `UNDO_` texts
 /// undo it too.
 const UNDO_94: &str = "
+ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
+ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
 DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
@@ -114,6 +127,8 @@ ALTER TABLE issue_fixes DROP COLUMN head_oid;
 /// a test that sets `user_version` to 92. The other `UNDO_` texts undo
 /// them too.
 const UNDO_93: &str = "
+ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
+ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
 DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
@@ -132,6 +147,8 @@ ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 /// other `UNDO_` texts undo step 93 too, as for `UNDO_85`; step 92 needs
 /// no undo: it runs again (`IF NOT EXISTS`).
 const UNDO_91: &str = "
+ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
+ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
 DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
@@ -151,6 +168,8 @@ ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP C
 /// that sets `user_version` to 89. The other `UNDO_` texts undo it too, as
 /// for `UNDO_85`.
 const UNDO_90: &str = "
+ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
+ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
 DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
@@ -172,6 +191,8 @@ ALTER TABLE main_chain DROP COLUMN reverts_oid; ALTER TABLE main_chain DROP COLU
 /// first in a test that sets `user_version` to 88. The other `UNDO_` texts
 /// undo it too, as for `UNDO_85`.
 const UNDO_89: &str = "
+ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
+ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
 DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
@@ -194,6 +215,8 @@ ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
 /// first in a test that sets `user_version` to 87. The other `UNDO_` texts
 /// undo it too, as for `UNDO_85`.
 const UNDO_88: &str = "
+ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
+ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
 DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
@@ -220,6 +243,8 @@ ALTER TABLE pull_requests DROP COLUMN state_read_ms;
 /// Run it first in a test that sets `user_version` to 86. The other
 /// `UNDO_` texts undo it too, as for `UNDO_85`.
 const UNDO_87: &str = "
+ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
+ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
 DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
@@ -247,6 +272,8 @@ DROP TABLE issue_state_reads; ALTER TABLE issue_triage_facts DROP COLUMN updated
 /// check. Run it first in a test that sets `user_version` to 85. The other
 /// `UNDO_` texts undo it too, as for `UNDO_85`.
 const UNDO_86: &str = "
+ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
+ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
 DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
@@ -279,6 +306,8 @@ ALTER TABLE pr_checks DROP COLUMN is_required;
 /// Step 92's index holds `app_id`: each text that drops the column drops
 /// the index first, and the step makes it again.
 const UNDO_85: &str = "
+ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
+ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
 DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
@@ -308,6 +337,8 @@ ALTER TABLE pr_checks DROP COLUMN app_id; DROP INDEX IF EXISTS check_history_ok;
 /// digest of a PR's words. Run it first in a test that sets
 /// `user_version` to 82. The other `UNDO_` texts undo it too.
 const UNDO_83: &str = "
+ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
+ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
 DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
@@ -339,6 +370,8 @@ ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 /// a PR at a base change. Run it first in a test that sets
 /// `user_version` to 81. The other `UNDO_` texts undo it too.
 const UNDO_82: &str = "
+ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
+ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
 DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
@@ -372,6 +405,8 @@ DROP TABLE pr_base_change_left; DROP TABLE pr_base_change_reads;
 /// of landed PRs. Run it first in a test that sets `user_version` to 80.
 /// The other `UNDO_` texts undo it too.
 const UNDO_81: &str = "
+ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
+ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
 DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
@@ -406,6 +441,8 @@ DROP TABLE landed_pr_closes; DROP TABLE landed_pr_closes_failed;
 /// and no update time with an issue's detail. Run it first in a test
 /// that sets `user_version` to 79. The other `UNDO_` texts undo it too.
 const UNDO_80: &str = "
+ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
+ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
 DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
@@ -440,6 +477,8 @@ ALTER TABLE issues DROP COLUMN fields_json; ALTER TABLE issue_details DROP COLUM
 /// fix titles. Run it first in a test that sets `user_version` to 78.
 /// The other `UNDO_` texts undo it too.
 const UNDO_79: &str = "
+ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
+ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
 DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
@@ -476,6 +515,8 @@ DROP TABLE issue_related; ALTER TABLE issue_fixes DROP COLUMN title;
 /// sets `user_version` to 77. The other `UNDO_` texts drop these tables
 /// too.
 const UNDO_78: &str = "
+ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
+ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
 DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
@@ -513,6 +554,8 @@ DROP TABLE issue_triage_asked; DROP TABLE issue_triage_facts; DROP TABLE triage_
 /// first in a test that sets `user_version` below 77 and does not run
 /// `UNDO_76`, `UNDO_70` or `UNDO_58` (they hold it).
 const UNDO_77: &str = "
+ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
+ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
 DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
@@ -554,6 +597,8 @@ ALTER TABLE pr_checks DROP COLUMN attempt;
 /// and does not run `UNDO_70` or `UNDO_58` (they hold it), before
 /// `UNDO_75`.
 const UNDO_76: &str = "
+ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
+ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
 DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
@@ -623,6 +668,8 @@ DROP TABLE issue_bodies; DROP TABLE issue_fixes; DROP TABLE issues;
 /// NEX-384), no base commit with a detail (step 70, NEX-382). Run it
 /// first in a test that sets `user_version` below 70.
 const UNDO_70: &str = "
+ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
+ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
 DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
@@ -699,6 +746,8 @@ DELETE FROM meta WHERE key = 'landed_seq';
 /// the body in the PR row (here last), and the search indexes read it
 /// there.
 const UNDO_58: &str = "
+ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
+ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
 DROP TABLE census_prs; DROP TABLE census_searches; DROP TABLE census;
 DROP TABLE change_events; DROP TABLE changes;
@@ -14823,12 +14872,14 @@ async fn an_old_busy_cache_reads_fast() {
                                     commit_oid: sha(0),
                                     at_ms: NOW - (30 - 3 * k) * DAY,
                                     prerelease: false,
+                                    latest: false,
                                 },
                                 moving: false,
                                 base_seq: Some(8_800 + 110 * k),
                             })
                             .collect(),
                         complete_from_ms: 0,
+                        only_prereleases: false,
                     }),
                     frontier: crate::landed::Frontier::Keep,
                     chain_below: None,
@@ -16019,11 +16070,13 @@ mod flow_rows {
                     commit_oid: oid(c),
                     at_ms: T,
                     prerelease: false,
+                    latest: false,
                 },
                 moving: false,
                 base_seq: Some(1),
             }],
             complete_from_ms: 0,
+            only_prereleases: false,
         });
         l
     }
@@ -16789,11 +16842,13 @@ mod flow_rows {
                     commit_oid: oid('a'),
                     at_ms: T,
                     prerelease: false,
+                    latest: false,
                 },
                 moving: false,
                 base_seq: Some(1),
             }],
             complete_from_ms: 0,
+            only_prereleases: false,
         });
         cache.record_landed(first, T, T).await.unwrap();
         let slice = Slice {
@@ -16900,11 +16955,13 @@ mod flow_rows {
                     commit_oid: oid('a'),
                     at_ms: T - 60_000,
                     prerelease: false,
+                    latest: false,
                 },
                 moving: false,
                 base_seq: Some(1),
             }],
             complete_from_ms: 0,
+            only_prereleases: false,
         });
         // The events were fetched at T (`setup`), releases read at T.
         cache.record_landed(first, T, T).await.unwrap();
@@ -16956,11 +17013,13 @@ mod flow_rows {
                     commit_oid: oid('a'),
                     at_ms: T - 32 * DAY + 60_000,
                     prerelease: false,
+                    latest: false,
                 },
                 moving: false,
                 base_seq: Some(1),
             }],
             complete_from_ms: 0,
+            only_prereleases: false,
         });
         // The last read of releases, when `b` had just landed.
         cache
@@ -17005,6 +17064,7 @@ mod flow_rows {
                 commit_oid: oid(at),
                 at_ms: ms,
                 prerelease: false,
+                latest: false,
             },
             moving: base.is_none(),
             base_seq: base,
@@ -17031,6 +17091,7 @@ mod flow_rows {
                 release("latest", 'c', T - min, None),
             ],
             complete_from_ms: 0,
+            only_prereleases: false,
         });
         cache.record_landed(first, T, T).await.unwrap();
         let read = || async {
@@ -17136,6 +17197,7 @@ mod flow_rows {
                 commit_oid: oid(at),
                 at_ms: ms,
                 prerelease: false,
+                latest: false,
             },
             moving: false,
             base_seq: Some(base),
@@ -17164,6 +17226,7 @@ mod flow_rows {
                 tag("v1.0.0", 'b', T - 60_000, 2),
             ],
             complete_from_ms: 0,
+            only_prereleases: false,
         });
         cache.record_landed(read, T, T).await.unwrap();
         let due = || async {
@@ -17348,6 +17411,7 @@ mod flow_rows {
                 commit_oid: oid(at),
                 at_ms: ms,
                 prerelease: false,
+                latest: false,
             },
             moving: false,
             base_seq: Some(base),
@@ -17373,6 +17437,7 @@ mod flow_rows {
                 tag("v1.0.0", 'b', T - 60_000, 2),
             ],
             complete_from_ms: 0,
+            only_prereleases: false,
         });
         cache.record_landed(read, T, T).await.unwrap();
         let due = |now: i64| {
@@ -17532,11 +17597,13 @@ mod flow_rows {
                     commit_oid: oid('a'),
                     at_ms: T - 60_000,
                     prerelease: false,
+                    latest: false,
                 },
                 moving: false,
                 base_seq: Some(1),
             }],
             complete_from_ms: 0,
+            only_prereleases: false,
         });
         cache.record_landed(read, T, T).await.unwrap();
         // Issue 20's fix (PR #5) merged as `a`; 21's as `b`; 22's as a
@@ -17791,11 +17858,13 @@ mod flow_rows {
                     commit_oid: oid('f'),
                     at_ms: T - 60_000,
                     prerelease: false,
+                    latest: false,
                 },
                 moving: false,
                 base_seq: Some(6),
             }],
             complete_from_ms: 0,
+            only_prereleases: false,
         });
         cache.record_landed(read, T, T).await.unwrap();
         let ships = ships_of(
@@ -17881,11 +17950,13 @@ mod flow_rows {
                     commit_oid: oid('f'),
                     at_ms: T - 60_000,
                     prerelease: false,
+                    latest: false,
                 },
                 moving: false,
                 base_seq: Some(6),
             }],
             complete_from_ms: 0,
+            only_prereleases: false,
         });
         cache.record_landed(read, T, T).await.unwrap();
         let ships = ships_of(
@@ -17976,11 +18047,13 @@ mod flow_rows {
                     commit_oid: oid('b'),
                     at_ms: T - 60_000,
                     prerelease: false,
+                    latest: false,
                 },
                 moving: false,
                 base_seq: Some(2),
             }],
             complete_from_ms: 0,
+            only_prereleases: false,
         });
         cache.record_landed(read, T, T).await.unwrap();
         merged_prs(&cache, &[(7, 'b')]).await;
@@ -18172,6 +18245,328 @@ mod flow_rows {
             .unwrap();
         let whole = super::repos_by_the_whole_read(&cache, Default::default(), later).await;
         assert_eq!((repos.as_slice(), whole.as_slice()), (&[][..], &[][..]));
+    }
+
+    /// #904: a prerelease is a stop on the way; only a stable release
+    /// arrives. PR #70, followed, landed as `b`; each read of releases below
+    /// replaces the list, and the standing follows it through the cache:
+    /// GitHub's flag, a SemVer part with no flag (ratatui's `-alpha`), a
+    /// PEP 440 one, a repo of tags only, and a repo that has only ever
+    /// published prereleases, which ends there. The log stores the
+    /// prerelease as `prereleased` and only the stable one as `released`.
+    #[tokio::test]
+    async fn a_prerelease_is_a_stop_on_the_way() {
+        use crate::follows::{Choice, Choices, How};
+        use crate::landed::{ChainUpdate, ReleasesRead, StoredTag, Tag, TagSource};
+        use crate::standing::{Prerelease, Stage, Track};
+        const DAY: i64 = 86_400_000;
+        // `b` landed 21 minutes before T; its releases came after.
+        const MIN: i64 = 60_000;
+        let main = "refs/heads/main";
+        let (_dir, cache) = setup("followed-prerelease", vec![ev(21, "push", main, 'b')]).await;
+        let marked = |name: &str, flag: bool, latest: bool, at_ms: i64| StoredTag {
+            tag: Tag {
+                name: name.into(),
+                commit_oid: oid('b'),
+                at_ms,
+                prerelease: flag,
+                latest,
+            },
+            moving: false,
+            base_seq: Some(1),
+        };
+        let tag = |name: &str, flag: bool, at_ms: i64| marked(name, flag, false, at_ms);
+        let pre = |name: &str, at_ms: Option<i64>, only: bool| Prerelease {
+            name: name.into(),
+            at_ms,
+            only,
+        };
+        let cases = [
+            (
+                "flagged, no stable yet",
+                TagSource::Releases,
+                vec![tag("v2.0.0-rc.1", true, T - 15 * MIN)],
+                false,
+                Stage::Prereleased,
+                None,
+                Some(pre("v2.0.0-rc.1", Some(T - 15 * MIN), false)),
+                Some(T - 15 * MIN),
+                false,
+            ),
+            (
+                "then the stable release",
+                TagSource::Releases,
+                vec![
+                    tag("v2.0.0-rc.1", true, T - 15 * MIN),
+                    tag("v2.0.0", false, T - 5 * MIN),
+                ],
+                false,
+                Stage::Released,
+                Some("v2.0.0"),
+                Some(pre("v2.0.0-rc.1", Some(T - 15 * MIN), false)),
+                Some(T - 5 * MIN),
+                true,
+            ),
+            (
+                "a SemVer part with no flag",
+                TagSource::Releases,
+                vec![tag("v0.30.0-alpha.1", false, T - 10 * MIN)],
+                false,
+                Stage::Prereleased,
+                None,
+                Some(pre("v0.30.0-alpha.1", Some(T - 10 * MIN), false)),
+                Some(T - 10 * MIN),
+                false,
+            ),
+            (
+                "a PEP 440 part",
+                TagSource::Releases,
+                vec![tag("1.2.0b3", false, T - 10 * MIN)],
+                false,
+                Stage::Prereleased,
+                None,
+                Some(pre("1.2.0b3", Some(T - 10 * MIN), false)),
+                Some(T - 10 * MIN),
+                false,
+            ),
+            (
+                "tags only: no flag, no publish time",
+                TagSource::Tags,
+                vec![tag("v6.18-rc7", false, T - 10 * MIN)],
+                false,
+                Stage::Prereleased,
+                None,
+                Some(pre("v6.18-rc7", None, false)),
+                None,
+                false,
+            ),
+            (
+                "a repo of prereleases only",
+                TagSource::Releases,
+                vec![tag("v0.1.0-beta.2", true, T - 10 * MIN)],
+                true,
+                Stage::Prereleased,
+                None,
+                Some(pre("v0.1.0-beta.2", Some(T - 10 * MIN), true)),
+                Some(T - 10 * MIN),
+                true,
+            ),
+            // Stable names that look like a version part (review of #924,
+            // founder 2026-12-05): ImageMagick's and tmux's real releases
+            // (`gh api`, 2026-12-05), with no flag.
+            (
+                "ImageMagick: a number after the dash",
+                TagSource::Releases,
+                vec![tag("7.1.2-36", false, T - 10 * MIN)],
+                false,
+                Stage::Released,
+                Some("7.1.2-36"),
+                None,
+                Some(T - 10 * MIN),
+                true,
+            ),
+            (
+                "tmux: a letter with no number",
+                TagSource::Releases,
+                vec![tag("3.7a", false, T - 10 * MIN)],
+                false,
+                Stage::Released,
+                Some("3.7a"),
+                None,
+                Some(T - 10 * MIN),
+                true,
+            ),
+            (
+                "GitHub marks it Latest: stable, whatever its name",
+                TagSource::Releases,
+                vec![marked("v2.0.0-rc.1", false, true, T - 10 * MIN)],
+                false,
+                Stage::Released,
+                Some("v2.0.0-rc.1"),
+                None,
+                Some(T - 10 * MIN),
+                true,
+            ),
+        ];
+        let read = |source, tags, only| {
+            let commits = vec![{
+                let mut c = commit(21, 'b', 0, PrLink::Pr(70), Some("Fix"));
+                c.pr_facts.as_mut().unwrap().author_login = Some("user1".into());
+                c
+            }];
+            let runs = vec![run(1, 1, "CI", 'b', "success", 1)];
+            let mut read = listed(landed(commits, &[21], runs), T - 40 * DAY);
+            read.releases = Some(ReleasesRead::Read {
+                source,
+                tags,
+                complete_from_ms: 0,
+                only_prereleases: only,
+            });
+            read
+        };
+        // Not released yet: the log's baseline, before the releases came.
+        let mut first = read(TagSource::Releases, Vec::new(), false);
+        first.chain = Some(ChainUpdate {
+            reset: false,
+            cut_above: None,
+            rows: vec![(oid('b'), 1)],
+        });
+        cache.record_landed(first, T, T).await.unwrap();
+        // Stored and chosen: the log reads a stored PR's facts.
+        merged_prs(&cache, &[(70, 'b')]).await;
+        let mut choices = Choices::new();
+        let at_ms = 1;
+        choices.insert(
+            id(1, 70).to_string(),
+            Choice {
+                how: How::Follow,
+                at_ms,
+            },
+        );
+        let pass = |at| cache.follow_pass(choices.clone(), at);
+        pass(T - 20 * MIN).await.unwrap();
+        for (i, (name, source, tags, only, stage, release, prerelease, since, ended)) in
+            cases.into_iter().enumerate()
+        {
+            cache
+                .record_landed(read(source, tags, only), T, T)
+                .await
+                .unwrap();
+            // The log: a prerelease is an event of its own, and only the
+            // stable release is `released`.
+            if i < 2 {
+                pass(T - (14 - i as i64) * MIN).await.unwrap();
+            }
+            let view = cache.followed(choices.clone(), T).await.unwrap();
+            let row = (view.rows.iter())
+                .find(|r| r.number() == 70)
+                .unwrap_or_else(|| panic!("{name}: {view:?}"));
+            let s = row.standing.as_ref().expect(name);
+            assert_eq!(
+                (s.stage, &s.track, s.release.as_deref()),
+                (stage, &Track::On, release),
+                "{name}"
+            );
+            assert_eq!((&s.prerelease, s.since_ms), (&prerelease, since), "{name}");
+            assert_eq!((s.ended(), row.ended()), (ended, ended), "{name}");
+        }
+        let news: Vec<(String, String)> = (super::change_events(&cache).into_iter())
+            .filter(|(kind, _, silent)| !silent && kind.ends_with("released"))
+            .map(|(kind, subject, _)| (kind, subject))
+            .collect();
+        assert_eq!(
+            news,
+            [
+                ("prereleased".to_owned(), "v2.0.0-rc.1".to_owned()),
+                ("released".to_owned(), "v2.0.0".to_owned())
+            ]
+        );
+    }
+
+    /// Review of #924: a change log from before #904 told a prerelease
+    /// that held a change as `released`. After the update it does not
+    /// tell that prerelease again as `prereleased`, nor a stable release
+    /// published before the update as a second `released`; a stable
+    /// release published after the update is news. PR #70 landed as `b`.
+    async fn log_of_the_old_rule(name: &str, stable_at_ms: i64) -> Vec<(String, String, bool)> {
+        use crate::follows::{Choice, Choices, How};
+        use crate::landed::{ChainUpdate, ReleasesRead, StoredTag, Tag, TagSource};
+        const MIN: i64 = 60_000;
+        let main = "refs/heads/main";
+        let (_dir, cache) = setup(name, vec![ev(21, "push", main, 'b')]).await;
+        let read = |tags: Vec<(&str, i64)>| {
+            let commits = vec![{
+                let mut c = commit(21, 'b', 0, PrLink::Pr(70), Some("Fix"));
+                c.pr_facts.as_mut().unwrap().author_login = Some("user1".into());
+                c
+            }];
+            let runs = vec![run(1, 1, "CI", 'b', "success", 1)];
+            let mut read = listed(landed(commits, &[21], runs), T - 40 * 86_400_000);
+            let tags = (tags.into_iter())
+                .map(|(name, at_ms)| StoredTag {
+                    tag: Tag {
+                        name: name.into(),
+                        commit_oid: oid('b'),
+                        at_ms,
+                        prerelease: false,
+                        latest: false,
+                    },
+                    moving: false,
+                    base_seq: Some(1),
+                })
+                .collect();
+            read.releases = Some(ReleasesRead::Read {
+                source: TagSource::Releases,
+                tags,
+                complete_from_ms: 0,
+                only_prereleases: false,
+            });
+            read
+        };
+        let mut first = read(Vec::new());
+        first.chain = Some(ChainUpdate {
+            reset: false,
+            cut_above: None,
+            rows: vec![(oid('b'), 1)],
+        });
+        cache.record_landed(first, T, T).await.unwrap();
+        merged_prs(&cache, &[(70, 'b')]).await;
+        let mut choices = Choices::new();
+        let follow = Choice {
+            how: How::Follow,
+            at_ms: 1,
+        };
+        choices.insert(id(1, 70).to_string(), follow);
+        cache
+            .follow_pass(choices.clone(), T - 20 * MIN)
+            .await
+            .unwrap();
+        // What the old rule stored: rc.1 as its release, as news; then the
+        // update (schema step 103) at T - 10 min.
+        let (key, pr) = change_event_prs(&cache).remove(0);
+        let conn = Connection::open(cache.path()).unwrap();
+        conn.execute(
+            "INSERT INTO change_events (key, pr, kind, subject, host_ms, seen_ms, silent)
+               VALUES (?1, ?2, 'released', 'v2.0.0-rc.1', ?3, ?4, 0)",
+            rusqlite::params![key, pr, T - 15 * MIN, T - 14 * MIN],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO meta (key, value) VALUES ('prereleases_from_ms', ?1)",
+            [(T - 10 * MIN).to_string()],
+        )
+        .unwrap();
+        drop(conn);
+        let tags = vec![("v2.0.0-rc.1", T - 15 * MIN), ("v2.0.0", stable_at_ms)];
+        cache.record_landed(read(tags), T, T).await.unwrap();
+        cache.follow_pass(choices, T).await.unwrap();
+        (change_events(&cache).into_iter())
+            .filter(|(kind, _, _)| kind.ends_with("released"))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn an_old_log_tells_no_release_twice() {
+        const MIN: i64 = 60_000;
+        let row = |kind: &str, tag: &str, silent| (kind.to_owned(), tag.to_owned(), silent);
+        // v2.0.0 came out before the update: told as released already.
+        assert_eq!(
+            log_of_the_old_rule("old-log-stable-before", T - 12 * MIN).await,
+            [
+                row("released", "v2.0.0-rc.1", false),
+                row("prereleased", "v2.0.0-rc.1", true),
+                row("released", "v2.0.0", true),
+            ]
+        );
+        // v2.0.0 came out after the update: news.
+        assert_eq!(
+            log_of_the_old_rule("old-log-stable-after", T - 5 * MIN).await,
+            [
+                row("released", "v2.0.0-rc.1", false),
+                row("prereleased", "v2.0.0-rc.1", true),
+                row("released", "v2.0.0", false),
+            ]
+        );
     }
 
     /// #897 (review of the design, 3): over the limit, the PRs only
@@ -18469,11 +18864,13 @@ mod flow_rows {
                     commit_oid: oid(tag),
                     at_ms: T - 60_000,
                     prerelease: false,
+                    latest: false,
                 },
                 moving: false,
                 base_seq: Some(place),
             }],
             complete_from_ms: 0,
+            only_prereleases: false,
         });
     }
 
@@ -18897,11 +19294,13 @@ mod flow_rows {
                     commit_oid: oid('c'),
                     at_ms: T - 60_000,
                     prerelease: false,
+                    latest: false,
                 },
                 moving: false,
                 base_seq: Some(3),
             }],
             complete_from_ms: 0,
+            only_prereleases: false,
         });
         cache.record_landed(read, T, T).await.unwrap();
         let ships = ships_of(
@@ -19588,14 +19987,15 @@ mod flow_rows {
                 "reverted",
                 false,
             ),
-            // `-rel`: its commit is on a release branch cut at its place, and
-            // it was published after every landing. `-early`: the same,
-            // published before the next commit landed; `-mid`: right after it.
+            // `+rel`: its commit is on a release branch cut at its place, and
+            // it was published after every landing. `+early`: the same,
+            // published before the next commit landed; `+mid`: right after
+            // it. Build metadata, not a pre-release part (#904): stable.
             case(
                 "a branch release published after the revert",
                 "xyacde",
                 &[('e', 'a')],
-                &[("v0", 1, false), ("v1.9.0-rel", 4, false)],
+                &[("v0", 1, false), ("v1.9.0+rel", 4, false)],
                 "revert_release_not_known",
                 false,
             ),
@@ -19603,15 +20003,15 @@ mod flow_rows {
                 "the same, published before the revert",
                 "xyacde",
                 &[('e', 'a')],
-                &[("v0", 1, false), ("v1.9.0-early", 4, false)],
-                "v1.9.0-early false, reverted",
+                &[("v0", 1, false), ("v1.9.0+early", 4, false)],
+                "v1.9.0+early false, reverted",
                 true,
             ),
             case(
                 "the same, when the revert landed is not known",
                 "xyac1e",
                 &[('1', 'a')],
-                &[("v0", 1, false), ("v1.9.0-early", 4, false)],
+                &[("v0", 1, false), ("v1.9.0+early", 4, false)],
                 "revert_release_not_known",
                 false,
             ),
@@ -19619,7 +20019,7 @@ mod flow_rows {
                 "a branch release published between two reverts",
                 "xyacef",
                 &[('e', 'a'), ('f', 'a')],
-                &[("v0", 1, false), ("v1.9.0-mid", 4, false)],
+                &[("v0", 1, false), ("v1.9.0+mid", 4, false)],
                 "revert_release_not_known",
                 false,
             ),
@@ -19627,7 +20027,7 @@ mod flow_rows {
                 "a branch release after a revert that was undone",
                 "xyacdef",
                 &[('e', 'a'), ('f', 'e')],
-                &[("v0", 1, false), ("v1.9.0-rel", 4, false)],
+                &[("v0", 1, false), ("v1.9.0+rel", 4, false)],
                 "revert_release_not_known",
                 false,
             ),
@@ -19635,8 +20035,8 @@ mod flow_rows {
                 "a branch release of a change not reverted",
                 "xyacde",
                 &[],
-                &[("v0", 1, false), ("v1.9.0-rel", 4, false)],
-                "v1.9.0-rel false",
+                &[("v0", 1, false), ("v1.9.0+rel", 4, false)],
+                "v1.9.0+rel false",
                 true,
             ),
             case(
@@ -19742,7 +20142,7 @@ mod flow_rows {
                     .iter()
                     .zip(1..)
                     .map(|((name, base, moving), k)| {
-                        let branch = ["-rel", "-early", "-mid"]
+                        let branch = ["+rel", "+early", "+mid"]
                             .iter()
                             .any(|end| name.ends_with(end));
                         let at = usize::try_from(*base - 1).ok();
@@ -19753,12 +20153,13 @@ mod flow_rows {
                                 commit_oid: oid(own.filter(|_| !branch).unwrap_or('9')),
                                 // Every letter lands a minute after the one
                                 // below it, the first 59 before `T`.
-                                at_ms: match name.rsplit_once('-') {
+                                at_ms: match name.rsplit_once('+') {
                                     Some((_, "early")) => T - (60 - base) * 60_000 + 30_000,
                                     Some((_, "mid")) => T - (59 - base) * 60_000 + 30_000,
                                     _ => T - 60_000 + k,
                                 },
                                 prerelease: false,
+                                latest: false,
                             },
                             moving: *moving,
                             base_seq: (!moving && *base > 0).then_some(*base),
@@ -19766,6 +20167,7 @@ mod flow_rows {
                     })
                     .collect(),
                 complete_from_ms: 0,
+                only_prereleases: false,
             });
             read.closes = ClosesRead {
                 reads: vec![PrCloses {
@@ -19884,11 +20286,13 @@ mod flow_rows {
                     commit_oid: oid('b'),
                     at_ms: T - 60_000,
                     prerelease: false,
+                    latest: false,
                 },
                 moving: false,
                 base_seq: Some(2),
             }],
             complete_from_ms: 0,
+            only_prereleases: false,
         });
         cache.record_landed(read, T, T).await.unwrap();
         // Read open, then only its state: merged.
@@ -20128,12 +20532,14 @@ mod flow_rows {
                         commit_oid: oid('d'),
                         at_ms: T - 60_000,
                         prerelease: true,
+                        latest: false,
                     },
                     moving: false,
                     base_seq,
                 }],
             },
             complete_from_ms: 0,
+            only_prereleases: false,
         };
         read.releases = Some(tags(TagSource::Releases, Some(5)));
         cache.record_landed(read, T, T).await.unwrap();
@@ -21248,6 +21654,7 @@ mod flow_rows {
                 commit_oid: oid(c),
                 at_ms: T - days * D,
                 prerelease: false,
+                latest: false,
             },
             moving: false,
             base_seq: Some(seq),
@@ -21256,6 +21663,7 @@ mod flow_rows {
             source: TagSource::Releases,
             tags: vec![tag("v1", 'p', 4, 30), tag("v2", 'r', 23, 19)],
             complete_from_ms: 0,
+            only_prereleases: false,
         });
         cache.record_landed(l, synced, synced).await.unwrap();
         // Repo 2 holds the commit `d` too, off its chain and failed; and a
@@ -23680,6 +24088,7 @@ mod flow_rows {
             source: TagSource::Releases,
             tags: vec![],
             complete_from_ms: 0,
+            only_prereleases: false,
         });
         cache.record_landed(l, T, T).await.unwrap();
         merged_prs(&cache, &[(7, 'b')]).await;
@@ -24028,6 +24437,7 @@ mod flow_rows {
             source: TagSource::Releases,
             tags: vec![],
             complete_from_ms: 0,
+            only_prereleases: false,
         });
         cache.record_landed(l, T, T).await.unwrap();
         merged_prs(&cache, &[(7, 'b'), (8, 'c')]).await;
@@ -24157,6 +24567,7 @@ mod flow_rows {
             source: TagSource::Releases,
             tags: vec![],
             complete_from_ms: 0,
+            only_prereleases: false,
         });
         cache.record_landed(l, T, T).await.unwrap();
         merged_prs(&cache, &[(7, 'b')]).await;
@@ -34198,6 +34609,7 @@ fn following_holds_out_the_oldest_ended_first() {
             old_ms: None,
             release: None,
             via: None,
+            prerelease: None,
         }),
         waits: None,
     };
@@ -36427,6 +36839,85 @@ async fn get_pr_fills_the_review_wait_only_while_it_waits() {
         assert!(json.get("review_wait_usual").is_none(), "{n}: {json}");
         assert!(json.get("review_wait_usual_unknown").is_none(), "{n}");
     }
+}
+
+/// #904: step 103 makes `change_events` again so that it takes the kind
+/// `prereleased`. Its rows stay, and so does its sequence: a seq the
+/// prune removed is never given again, so a reader's cursor stays valid.
+/// A release state stored before the step does not know whether the
+/// repo publishes only prereleases: no claim.
+#[test]
+fn step_103_keeps_the_change_log_and_its_sequence() {
+    let dir = Dir::new("step-103");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let path = cache.path().to_owned();
+    drop(cache);
+    wait_until_closed(&path);
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch(
+        "INSERT INTO repos (repo_db_id, node_id, full_name, is_private, fetched_at_ms)
+           VALUES (1, 'R_1', 'o/r', 0, 1);
+         INSERT INTO landed_sync (repo_db_id, last_attempt_ms, tags_source,
+           tags_complete_from_ms, tags_attempt_ms, tags_success_ms)
+           VALUES (1, 1, 'releases', 0, 1, 1);
+         INSERT INTO changes (key, began_ms, passed_ms) VALUES ('pr:a', 1, 1);
+         INSERT INTO change_events (key, pr, kind, subject, host_ms, seen_ms, silent)
+           VALUES ('pr:a', 'pr:a', 'released', 'v1.0.0-rc.1', 1, 1, 0),
+                  ('pr:a', 'pr:a', 'merged', 'merged', 1, 1, 0);
+         DELETE FROM change_events WHERE seq = 2;
+         ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
+         ALTER TABLE release_tags DROP COLUMN latest;",
+    )
+    .unwrap();
+    // A new cache holds no event of the old rule: no time of the step.
+    let from = |conn: &Connection| -> Option<String> {
+        conn.query_row(
+            "SELECT value FROM meta WHERE key = 'prereleases_from_ms'",
+            [],
+            |r| r.get(0),
+        )
+        .optional()
+        .unwrap()
+    };
+    assert_eq!(from(&conn), None);
+    conn.pragma_update(None, "user_version", 102).unwrap();
+    drop(conn);
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    drop(cache);
+    wait_until_closed(&path);
+    let conn = Connection::open(&path).unwrap();
+    let rows: Vec<(i64, String)> = conn
+        .prepare("SELECT seq, kind FROM change_events ORDER BY seq")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(rows, [(1, "released".to_owned())]);
+    conn.execute(
+        "INSERT INTO change_events (key, pr, kind, subject, host_ms, seen_ms, silent)
+           VALUES ('pr:a', 'pr:a', 'prereleased', 'v1.0.0-rc.1', 1, 1, 0)",
+        [],
+    )
+    .unwrap();
+    assert_eq!(conn.last_insert_rowid(), 3, "seq 2 is never given again");
+    let only: Option<bool> = conn
+        .query_row(
+            "SELECT tags_only_prereleases FROM landed_sync WHERE repo_db_id = 1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(only, None);
+    assert!(!read::tag_state(&conn, 1).unwrap().only_prereleases);
+    // A log with a `released` event of the old rule: the step's time,
+    // which `follow_pass` reads (review of #924).
+    let at: i64 = from(&conn).unwrap().parse().unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    assert!((now - 60_000..=now).contains(&at), "{at} {now}");
 }
 
 /// #891: the daily prune drops PRs merged over 30 days ago and moves the

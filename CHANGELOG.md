@@ -7,6 +7,28 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- A prerelease is a stop on the way (#904, founder 2026-11-30): a
+  change that only a prerelease holds stays on the way, with the
+  release cell at "now" and the words `in v4.2.0-rc.1 (pre) · no stable
+  yet` (short `in rc.1 (pre)`). Only a stable release makes it arrive:
+  `released in v4.2.0 · first in rc.1, 6d before`. A prerelease is one
+  GitHub flags, or a tag with a known word after its version (`alpha`,
+  `beta`, `rc`, `pre`, `preview`, `canary`, `nightly`, `next`, `dev`,
+  `snapshot`, `insiders`, `experimental`, with an optional number:
+  `-rc.1`, `-canary.4`, `-alpha`) or a PEP 440 letter with a number
+  (`b3`, `rc1`): ratatui and tauri name theirs so without the flag, and
+  a repo of tags only has none. Other names stay stable (founder
+  2026-12-05): ImageMagick's `7.1.2-36`, tmux's `3.7a`, `v5.4.0-lts`,
+  `v8.0.0-1`. The release GitHub marks Latest is stable, whatever its
+  name. A repo that has only ever published prereleases ends at its
+  prerelease: "this repo publishes only prereleases". Additive JSON:
+  the stage `prereleased`, `standing.prerelease` (`{tag, at_ms,
+  only_prereleases}`), the change log's event `prereleased` (not
+  alerted by default) and `standing.prerelease`, and Shipped's count
+  `prereleased` (last in the count order). A change log from before
+  this release told a prerelease that held a change as `released`: it
+  does not tell that prerelease again as `prereleased`, nor a stable
+  release out before the update as a second `released`.
 - `ngt shipped --format md` and `--receipt` (NEX-440): text to share
   from the census. The md has local dates, the counts and each PR's
   link by outcome (released by repo and release, not released, release
@@ -1746,6 +1768,12 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- `released` means a stable release (#904): in the standing, the change
+  log's `released` event and Shipped's `released` count. A change that a
+  prerelease holds was `released` before; it is `prereleased` now, on
+  the way. Landed and its release heads still name the first release of
+  any kind with `(pre)`, and they now also mark a tag whose name has a
+  pre-release part, so the release rhythm leaves those out too.
 - A red on the default branch counts only while it is current (#905,
   #907; review of the #905/#907 plan). A commit's own failure stays a
   fact: its `ci` stays `fail` (`standing.ci: failed`). These values

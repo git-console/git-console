@@ -7,6 +7,7 @@ review on                           *ooo  in review                             
 queue on                            +*oo  in the merge queue                        in the merge queue
 main_ci on                          ++*o  CI on main runs                           CI on main runs
 unreleased on                       +++*  not released                              not released
+prereleased on                      +++*  in v6.14.0-rc.1 (pre) · no stable yet     in rc.1 (pre)
 landed on                           +++o  landed; this repo makes no releases       landed
 released on                         ++++  released in v6.14.0                       in v6.14.0
 closed on                           oooo  closed without a merge                    closed
@@ -40,6 +41,12 @@ review hidden                       ????  hidden from this token                
 unreleased release_not_known        +++?  release not known                         release not known
 released release_not_known          ++++  released in v6.14.0 · release not known   in v6.14.0 ?
 released release_not_known          +++?  release not known                         release not known
+prereleased on only                 ++++  in v6.14.0-rc.1 (pre) · this repo publishes only prereleasesin rc.1 (pre)
+prereleased on                      +++*  in v6.14.0 (pre) · no stable yet          in v6.14.0 (pre)
+prereleased release_not_known       +++?  in v6.14.0-rc.1 (pre) · release not known in rc.1 (pre) ?
+prereleased reverted                +++x  in v6.14.0-rc.1 (pre) · reverted by #4830 reverted by #4830
+released on pre                     ++++  released in v6.14.0 · first in rc.1, 6d beforein v6.14.0
+released on pre                     ++++  released in v6.14.0 · first in rc.1       in v6.14.0
 unreleased on failed                ++x*  not released                              not released
 unreleased on no_checks             +++*  not released                              not released
 unreleased on not_known             ++?*  not released                              not released

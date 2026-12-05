@@ -37,11 +37,38 @@ pub struct Standing {
     /// standing, as of this time, with its track and reason. It never
     /// alerts. `None`: not old.
     pub old_ms: Option<i64>,
-    /// The first release that holds it: `released` only.
+    /// The first stable release that holds it: `released` only.
     pub release: Option<String>,
+    /// The first prerelease that holds it, before any stable one (#904):
+    /// at `prereleased`, and at `released` when one came first. `None`:
+    /// none, or not known.
+    pub prerelease: Option<Prerelease>,
     /// How it is at `queue`: in the merge queue, or with auto-merge on
     /// (#758). `None` at every other stage.
     pub via: Option<Via>,
+}
+
+impl Standing {
+    /// The change's path ends here: an end stage, or a prerelease of a
+    /// repo that has only ever published prereleases (#904).
+    pub fn ended(&self) -> bool {
+        self.stage.ended()
+            || (self.stage == Stage::Prereleased
+                && self.prerelease.as_ref().is_some_and(|p| p.only))
+    }
+}
+
+/// A prerelease that holds a change (#904): a stop on the way. Only a
+/// stable release ends the path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Prerelease {
+    /// Its tag (host text).
+    pub name: String,
+    /// When it was published. `None`: a tag, which has no publish time,
+    /// or not known.
+    pub at_ms: Option<i64>,
+    /// Its repo has only ever published prereleases: the path ends here.
+    pub only: bool,
 }
 
 /// How a change is at `queue` (#758). The JSON stage is `queue` for both;
@@ -64,6 +91,10 @@ pub enum Stage {
     MainCi,
     /// Merged, CI settled, no release holds it.
     Unreleased,
+    /// A prerelease holds it, and no stable release does yet (#904): on
+    /// the way. In a repo that has only ever published prereleases it is
+    /// the end (`Standing::ended`).
+    Prereleased,
     /// Merged, CI settled, and the repo makes no releases: a complete read
     /// of its tags found none (end). A first release later makes it
     /// `Released`.
@@ -77,12 +108,13 @@ pub enum Stage {
 }
 
 impl Stage {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Draft,
         Self::Review,
         Self::Queue,
         Self::MainCi,
         Self::Unreleased,
+        Self::Prereleased,
         Self::Landed,
         Self::Released,
         Self::Closed,
@@ -94,15 +126,21 @@ impl Stage {
     pub fn has_main_ci(self) -> bool {
         matches!(
             self,
-            Self::MainCi | Self::Unreleased | Self::Landed | Self::Released
+            Self::MainCi | Self::Unreleased | Self::Prereleased | Self::Landed | Self::Released
         )
     }
 
-    /// The change's path ends here.
+    /// The change's path ends here, whatever its prerelease: see
+    /// `Standing::ended`, which every reader of an end reads.
     pub fn ended(self) -> bool {
         match self {
             Self::Released | Self::Landed | Self::Closed | Self::MergedElsewhere => true,
-            Self::Draft | Self::Review | Self::Queue | Self::MainCi | Self::Unreleased => false,
+            Self::Draft
+            | Self::Review
+            | Self::Queue
+            | Self::MainCi
+            | Self::Unreleased
+            | Self::Prereleased => false,
         }
     }
 
@@ -113,6 +151,7 @@ impl Stage {
             Self::Queue => "queue",
             Self::MainCi => "main_ci",
             Self::Unreleased => "unreleased",
+            Self::Prereleased => "prereleased",
             Self::Landed => "landed",
             Self::Released => "released",
             Self::Closed => "closed",
@@ -405,6 +444,7 @@ fn standing(stage: Stage, track: Track, ages: &Ages, end: End, now_ms: i64) -> S
         as_of_ms,
         old_ms: as_of_ms.filter(|_| ages.old(now_ms)),
         release: end.release,
+        prerelease: end.prerelease,
         via: end.via,
         track,
     }
@@ -416,6 +456,7 @@ struct End {
     ci_unknown: Option<CiUnknown>,
     since_ms: Option<i64>,
     release: Option<String>,
+    prerelease: Option<Prerelease>,
     via: Option<Via>,
 }
 
@@ -427,6 +468,7 @@ impl Default for End {
             ci_unknown: Some(CiUnknown::NotRead),
             since_ms: None,
             release: None,
+            prerelease: None,
             via: None,
         }
     }
@@ -697,19 +739,33 @@ fn merged(
         }
         Ci::Unknown => Some(CiUnknown::NotRead),
     };
+    // Its first release of any kind, and its first stable one (#904):
+    // each by the same rules of placement and reverts.
     let placement = tip.placement();
-    // Its release is known, and at most what came after is not.
-    let release = match (&placement, &tip.release) {
+    let stable = tip.stable_placement();
+    // A release is known, and at most what came after is not.
+    let named = |placement: &Placement, release: &Release| match (placement, release) {
         (
             Placement::Release(Release::Tag { .. }) | Placement::RevertNotKnown,
-            Release::Tag { name, .. },
-        ) => Some(name.clone()),
+            Release::Tag { name, prerelease },
+        ) => Some((name.clone(), *prerelease)),
+        _ => None,
+    };
+    let release = named(&stable, &tip.stable_release()).map(|(name, _)| name);
+    // A prerelease that came before every stable one.
+    let prerelease = match named(&placement, &tip.release) {
+        Some((name, true)) => Some(Prerelease {
+            name,
+            at_ms: tip.released_after_ms.map(|after| tip.landed_at_ms + after),
+            only: tip.only_prereleases(),
+        }),
         _ => None,
     };
     let settled = !(now.not_finished() || now == Ci::Unknown);
-    let stage = match (&placement, &release) {
-        (_, Some(_)) => Stage::Released,
-        (Placement::Release(Release::NoReleases), _) if settled => Stage::Landed,
+    let stage = match (&placement, &release, &prerelease) {
+        (_, Some(_), _) => Stage::Released,
+        (_, None, Some(_)) => Stage::Prereleased,
+        (Placement::Release(Release::NoReleases), _, _) if settled => Stage::Landed,
         _ if settled => Stage::Unreleased,
         _ => Stage::MainCi,
     };
@@ -718,18 +774,25 @@ fn merged(
         ci,
         ci_unknown,
         since_ms: match stage {
-            Stage::Released => tip.released_after_ms.map(|after| tip.landed_at_ms + after),
+            Stage::Released => tip.stable_after_ms().map(|after| tip.landed_at_ms + after),
+            Stage::Prereleased => prerelease.as_ref().and_then(|p| p.at_ms),
             _ => merged_at,
         },
         release,
+        prerelease,
         via: None,
     };
-    let track = match () {
-        _ if matches!(
-            placement,
+    // A release of either kind came: what fails on main after it is no
+    // off, and a revert after it leaves the change in it.
+    let shipped = end.release.is_some() || end.prerelease.is_some();
+    let in_release = |p: &Placement| {
+        matches!(
+            p,
             Placement::Reverted | Placement::Release(Release::Tag { .. })
-        ) && j.reverted_by.is_some() =>
-        {
+        )
+    };
+    let track = match () {
+        _ if (in_release(&placement) || in_release(&stable)) && j.reverted_by.is_some() => {
             let by = match j.reverted_by.as_ref().map(|(_, pr)| *pr) {
                 Some(PrLink::Pr(n)) => Some(n),
                 _ => None,
@@ -739,10 +802,10 @@ fn merged(
         // Its own failure stays `ci: failed`; a red that is no longer
         // current does not keep it off (#905, #907, review of the
         // #905/#907 plan).
-        _ if now == Ci::Fail && end.release.is_none() && lapsed(tip, now_ms) => {
+        _ if now == Ci::Fail && !shipped && lapsed(tip, now_ms) => {
             Track::Unknown(Unknown::CiNotKnown)
         }
-        _ if now == Ci::Fail && end.release.is_none() && !green_again(tip) => {
+        _ if now == Ci::Fail && !shipped && !green_again(tip) => {
             let here = (tip.red.iter())
                 .any(|w| w.red_since.is_none() && w.last_green.is_some() && w.red_now(now_ms));
             Track::Off(match here {
@@ -751,14 +814,21 @@ fn merged(
             })
         }
         // An end, and whether a commit reverted it later is not known.
-        _ if (end.release.is_some() || stage == Stage::Landed)
-            && (placement == Placement::RevertNotKnown || j.reverted_by_unknown) =>
+        _ if (shipped || stage == Stage::Landed)
+            && (placement == Placement::RevertNotKnown
+                || stable == Placement::RevertNotKnown
+                || j.reverted_by_unknown) =>
         {
             Track::Unknown(Unknown::RevertNotKnown)
         }
-        // A revert is known, and what came of it is not.
-        _ if placement.unknown().is_some() => Track::Unknown(Unknown::ReleaseNotKnown),
-        _ if now == Ci::Unknown && end.release.is_none() => Track::Unknown(match landing.rollup {
+        // A revert is known, and what came of it is not. With a stable
+        // release known, what a prerelease before it holds is no question.
+        _ if stable.unknown().is_some()
+            || (end.release.is_none() && placement.unknown().is_some()) =>
+        {
+            Track::Unknown(Unknown::ReleaseNotKnown)
+        }
+        _ if now == Ci::Unknown && !shipped => Track::Unknown(match landing.rollup {
             Rollup::NotRead => Unknown::NotRead,
             _ => Unknown::CiNotKnown,
         }),
@@ -2065,6 +2135,7 @@ mod tests {
                 "queue",
                 "main_ci",
                 "unreleased",
+                "prereleased",
                 "landed",
                 "released",
                 "closed",

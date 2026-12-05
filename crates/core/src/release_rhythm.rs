@@ -265,6 +265,7 @@ mod tests {
                 commit_oid: "a".repeat(40),
                 at_ms,
                 prerelease: false,
+                latest: false,
             },
             moving: false,
             base_seq: Some(10),
@@ -276,6 +277,7 @@ mod tests {
             source: Some(source),
             synced_ms: Some(READ),
             complete_from_ms: Some(FROM),
+            only_prereleases: false,
         }
     }
 
@@ -359,6 +361,7 @@ mod tests {
             source: None,
             synced_ms: None,
             complete_from_ms: None,
+            only_prereleases: false,
         };
         assert_eq!(rhythm(&tags, &never), Rhythm::NotRead);
         assert_eq!(Rhythm::NotRead.unknown_code(), Some("not_read"));

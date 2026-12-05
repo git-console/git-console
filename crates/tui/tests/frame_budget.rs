@@ -3146,6 +3146,7 @@ fn open_full_landed_with(app: &mut ngt_tui::app::App, outside: u64) -> ngt_core:
             retry_not_known: false,
             timing: Default::default(),
             failed_checks: Vec::new(),
+            stable: None,
         })
         .collect();
     let mut filter = ngt_core::landed::Filter::default();
@@ -3209,6 +3210,7 @@ fn open_full_landed_with(app: &mut ngt_tui::app::App, outside: u64) -> ngt_core:
                                 commit_oid: format!("{:040x}", i),
                                 at_ms: queue::NOW - i as i64 * step + 3_600_000,
                                 prerelease: i % 3 == 0,
+                                latest: false,
                             },
                             moving: false,
                             base_seq: Some(full_landed_seq(i)),
@@ -3640,6 +3642,7 @@ fn a_keystroke_in_a_full_runs_view_repaints_within_budget() {
             retry_not_known: false,
             timing: Default::default(),
             failed_checks: Vec::new(),
+            stable: None,
         }],
         total: 1,
         ..Feed::default()
@@ -4025,6 +4028,7 @@ fn a_pr_view_with_the_numbers_that_wait_repaints_within_budget() {
                 commit_oid: "9".repeat(40),
                 at_ms: read - 2 * DAY - (4 - i) * 7 * DAY,
                 prerelease: false,
+                latest: false,
             },
             moving: false,
             base_seq: Some(20 + i),
@@ -4034,6 +4038,7 @@ fn a_pr_view_with_the_numbers_that_wait_repaints_within_budget() {
         source: Some(ngt_core::landed::TagSource::Releases),
         synced_ms: Some(read),
         complete_from_ms: Some(read - 31 * DAY),
+        only_prereleases: false,
     };
     let rhythm = ngt_core::release_rhythm::of(tags.iter().map(|t| (1, t)), &state);
     // #891: the newest 100 merged PRs, the most one read takes.
@@ -4105,6 +4110,7 @@ fn a_pr_view_with_the_numbers_that_wait_repaints_within_budget() {
             old_ms: None,
             release: None,
             via: None,
+            prerelease: None,
         });
         view.main_ci_time = Some(ci.clone());
         view.landing = Some(ngt_core::landed::PrLanding {
@@ -4657,6 +4663,7 @@ fn a_keystroke_in_a_full_ci_board_repaints_within_budget() {
         retry_not_known: false,
         timing: Default::default(),
         failed_checks: Vec::new(),
+        stable: None,
     };
     let board = CiBoard {
         mine: (0..ngt_core::session::LIST_LIMIT as u64)
@@ -5050,6 +5057,7 @@ fn a_keystroke_in_a_full_following_tab_repaints_within_budget() {
                     old_ms: (i % 4 == 0).then_some(queue::NOW - 3_600_000),
                     release: None,
                     via: Some(ngt_core::standing::Via::MergeQueue),
+                    prerelease: None,
                 }),
                 waits: None,
             }
@@ -5156,6 +5164,7 @@ fn a_following_tab_with_the_numbers_that_wait_repaints_within_budget() {
                 commit_oid: "9".repeat(40),
                 at_ms: read - 2 * DAY - (4 - i) * 7 * DAY,
                 prerelease: false,
+                latest: false,
             },
             moving: false,
             base_seq: Some(20 + i),
@@ -5165,6 +5174,7 @@ fn a_following_tab_with_the_numbers_that_wait_repaints_within_budget() {
         source: Some(ngt_core::landed::TagSource::Releases),
         synced_ms: Some(read),
         complete_from_ms: Some(read - 31 * DAY),
+        only_prereleases: false,
     };
     let rhythm = ngt_core::release_rhythm::of(tags.iter().map(|t| (1, t)), &state);
     let rows: Vec<FollowedRow> = (0..LIMIT as u64)
@@ -5198,6 +5208,7 @@ fn a_following_tab_with_the_numbers_that_wait_repaints_within_budget() {
                     old_ms: None,
                     release: None,
                     via: None,
+                    prerelease: None,
                 }),
                 waits: Some(waits),
             }

@@ -1745,6 +1745,7 @@ pub fn following_change(row: &crate::follow_log::Logged, vis: &Visibility) -> Va
             why: s.why.clone(),
             ci: s.ci.clone(),
             release: s.release.as_deref().map(clean),
+            prerelease: s.prerelease.as_deref().map(clean),
             review: s.review.clone(),
         }),
         standing_read_ms: row.standing_read_ms,
@@ -2192,6 +2193,11 @@ pub(crate) fn standing_record_of(
             .has_main_ci()
             .then(|| s.ci_unknown.map(|u| u.as_str())),
         release: s.release.as_deref().map(clean),
+        prerelease: s.prerelease.as_ref().map(|p| r::StandingPrerelease {
+            tag: clean(&p.name),
+            at_ms: p.at_ms,
+            only_prereleases: p.only,
+        }),
         main_ci_usual: main_ci_usual.0,
         main_ci_usual_unknown: main_ci_usual.1,
         // Shipped's rows do not read it: left out.
@@ -2560,6 +2566,7 @@ mod tests {
                 name: "buildkite/\u{1b}[31mbun".into(),
                 failed: 1,
             }],
+            stable: None,
         };
         let vis = Visibility {
             by_name: [("org/app".to_owned(), true)].into(),
@@ -2755,6 +2762,7 @@ mod tests {
                 commit_oid: "a".repeat(40),
                 at_ms: 9,
                 prerelease,
+                latest: false,
             },
             moving: false,
             base_seq: Some(base),
@@ -6471,6 +6479,7 @@ mod golden {
             retry_not_known: false,
             timing: Default::default(),
             failed_checks: Vec::new(),
+            stable: None,
         }
     }
 
@@ -6903,6 +6912,7 @@ mod golden {
                     commit_oid: "b".repeat(40),
                     at_ms: read - DAY - (4 - i) * 7 * DAY,
                     prerelease: false,
+                    latest: false,
                 },
                 moving: false,
                 base_seq: Some(1),
@@ -6912,6 +6922,7 @@ mod golden {
             source: Some(TagSource::Releases),
             synced_ms: Some(read),
             complete_from_ms: Some(read - 31 * DAY),
+            only_prereleases: false,
         };
         let of =
             |tags: &[StoredTag]| crate::release_rhythm::of(tags.iter().map(|t| (1, t)), &state);
@@ -8124,6 +8135,7 @@ mod golden {
                 commit_oid: "e".repeat(40),
                 at_ms: 6,
                 prerelease: false,
+                latest: false,
             },
             moving: false,
             base_seq: Some(base),
@@ -8706,6 +8718,7 @@ mod golden {
                         commit_oid: "b".repeat(40),
                         at_ms: i * 6 * day + i * 3_600_000,
                         prerelease: i == 5,
+                        latest: false,
                     },
                     moving: false,
                     base_seq: Some(1),
@@ -8715,6 +8728,7 @@ mod golden {
                 source: Some(crate::landed::TagSource::Releases),
                 synced_ms: Some(31 * day),
                 complete_from_ms: Some(0),
+                only_prereleases: false,
             };
             let landing = journey.landing.as_mut().unwrap();
             landing.commits[0].release = Release::NotYet;

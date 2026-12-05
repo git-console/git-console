@@ -27,11 +27,14 @@ pub enum Kind {
     MainPassed,
     MainFailed,
     Reverted,
+    /// A prerelease holds it (#904): a stop on the way. Not alerted by
+    /// default: only a stable release arrives (`Released`).
+    Prereleased,
     Released,
 }
 
 impl Kind {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Opened,
         Self::Ready,
         Self::Approved,
@@ -45,6 +48,7 @@ impl Kind {
         Self::MainPassed,
         Self::MainFailed,
         Self::Reverted,
+        Self::Prereleased,
         Self::Released,
     ];
 
@@ -63,6 +67,7 @@ impl Kind {
             Self::MainPassed => "main_passed",
             Self::MainFailed => "main_failed",
             Self::Reverted => "reverted",
+            Self::Prereleased => "prereleased",
             Self::Released => "released",
         }
     }
@@ -224,8 +229,14 @@ pub fn facts(
         {
             add(Fact::new(Kind::Reverted, oid.clone(), None));
         }
+        // Its first prerelease, also once a stable release holds it: the
+        // stop it made on the way (#904).
+        if let Some(p) = &standing.prerelease {
+            add(Fact::new(Kind::Prereleased, p.name.clone(), p.at_ms));
+        }
+        // Only a stable release arrives.
         if let Some(tag) = &standing.release {
-            let at = tip.released_after_ms.map(|after| tip.landed_at_ms + after);
+            let at = tip.stable_after_ms().map(|after| tip.landed_at_ms + after);
             add(Fact::new(Kind::Released, tag.clone(), at));
         }
     }
@@ -248,6 +259,7 @@ pub fn standing_json(s: &Standing, decision: Option<Decision>) -> String {
         "why": why,
         "ci": s.ci.as_str(),
         "release": s.release,
+        "prerelease": s.prerelease.as_ref().map(|p| &p.name),
         "review": decision.map(Decision::as_str),
     })
     .to_string()
@@ -321,6 +333,10 @@ pub struct StoredStanding {
     pub why: Option<String>,
     pub ci: String,
     pub release: Option<String>,
+    /// The first prerelease that holds it (#904). `None`: none, or stored
+    /// before #904.
+    #[serde(default)]
+    pub prerelease: Option<String>,
     pub review: Option<String>,
 }
 

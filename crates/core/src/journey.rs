@@ -1058,6 +1058,7 @@ mod tests {
             retry_not_known: false,
             timing: Default::default(),
             failed_checks: Vec::new(),
+            stable: None,
         }
     }
 

@@ -44,8 +44,11 @@ pub fn cells(standing: Option<&Standing>) -> [Cell; CELLS] {
         Stage::Draft | Stage::Review => 0,
         Stage::Queue => 1,
         Stage::MainCi => 2,
-        // An end with no release: the release is later, for good.
-        Stage::Unreleased | Stage::Landed => 3,
+        // A repo of prereleases only ends at its prerelease (#904).
+        Stage::Prereleased if s.ended() => CELLS,
+        // An end with no release: the release is later, for good. A
+        // prerelease is a stop on the way: the release is now (#904).
+        Stage::Unreleased | Stage::Landed | Stage::Prereleased => 3,
         Stage::Released => CELLS,
     };
     let off = match &s.track {
@@ -169,9 +172,16 @@ fn both(standing: Option<&Standing>) -> (String, String) {
         (Stage::Landed, _) => pair("landed; this repo makes no releases", "landed"),
         (Stage::Released, Some(tag)) => {
             let tag = clean(tag);
-            pair(&format!("released in {tag}"), &format!("in {tag}"))
+            let long = format!("released in {tag}");
+            // The stop it made on the way (#904).
+            let long = match &s.prerelease {
+                Some(p) => format!("{long} · first in {}", first_in(p, s.since_ms)),
+                None => long,
+            };
+            pair(&long, &format!("in {tag}"))
         }
         (Stage::Released, None) => same("released"),
+        (Stage::Prereleased, _) => prereleased(s, true),
         (Stage::Closed, _) => pair("closed without a merge", "closed"),
         (Stage::MergedElsewhere, _) => pair("merged into another branch", "other branch"),
     };
@@ -193,15 +203,63 @@ fn both(standing: Option<&Standing>) -> (String, String) {
                 Unknown::CiNotKnown => pair("its CI on main is not known", "main CI unknown"),
                 Unknown::Rewritten => pair(journey::Why::Rewritten.words(), "branch rewritten"),
             };
-            // A release that is known stays: the rest of it is not.
+            // A release that is known stays: the rest of it is not. Of a
+            // prerelease, its tag: "no stable yet" may not hold (#904).
             match (s.stage, &s.release) {
-                (Stage::Released, Some(_)) => {
-                    let (long, short) = stage();
+                (Stage::Released, Some(_)) | (Stage::Prereleased, _) => {
+                    let (long, short) = match s.stage {
+                        Stage::Prereleased => prereleased(s, false),
+                        _ => stage(),
+                    };
                     (format!("{long} · {}", why.1), format!("{short} ?"))
                 }
                 _ => why,
             }
         }
+    }
+}
+
+/// The words of a prerelease (#904): `in v4.2.0-rc.1 (pre) · no stable
+/// yet`, short `in rc.1 (pre)`; in a repo of prereleases only, that is
+/// its end and the words say so. `tail`: with those last words; without,
+/// for words that say the rest.
+fn prereleased(s: &Standing, tail: bool) -> (String, String) {
+    let Some(p) = &s.prerelease else {
+        return ("in a prerelease".into(), "in a prerelease".into());
+    };
+    let tag = clean(&p.name);
+    let short = match ngt_core::landed::pre_part(&p.name) {
+        Some(part) => clean(part),
+        None => tag.clone(),
+    };
+    let rest = match p.only {
+        true => "this repo publishes only prereleases",
+        false => "no stable yet",
+    };
+    let long = match tail {
+        true => format!("in {tag} (pre) · {rest}"),
+        false => format!("in {tag} (pre)"),
+    };
+    (long, format!("in {short} (pre)"))
+}
+
+/// `rc.1, 6d before`: a released change's first prerelease, and how long
+/// before its stable release (`since_ms`) it came. Its part of the name
+/// where it has one; no time where one is not known.
+fn first_in(p: &ngt_core::standing::Prerelease, stable_ms: Option<i64>) -> String {
+    let name = match ngt_core::landed::pre_part(&p.name) {
+        Some(part) => clean(part),
+        None => clean(&p.name),
+    };
+    match (p.at_ms, stable_ms) {
+        (Some(pre), Some(stable)) if stable > pre => {
+            let age = ngt_core::time::age(stable, pre);
+            match age.as_str() {
+                "now" => name,
+                _ => format!("{name}, {age} before"),
+            }
+        }
+        _ => name,
     }
 }
 
@@ -214,9 +272,13 @@ fn off(why: &Off, s: &Standing, stage: (String, String)) -> (String, String) {
                 Some(n) => format!("reverted by #{n}"),
                 None => "reverted".to_owned(),
             };
-            // A release that came first stays.
+            // A release that came first stays, a prerelease too.
             match s.stage {
                 Stage::Released => (format!("{} · {reverted}", stage.0), reverted),
+                Stage::Prereleased => (
+                    format!("{} · {reverted}", prereleased(s, false).0),
+                    reverted,
+                ),
                 _ => same(reverted),
             }
         }
@@ -450,8 +512,20 @@ mod tests {
             old_ms: None,
             release: (stage == Stage::Released).then(|| "v6.14.0".into()),
             via: (stage == Stage::Queue).then_some(Via::MergeQueue),
+            prerelease: (stage == Stage::Prereleased).then(|| rc(false)),
         }
     }
+
+    /// The first prerelease of v6.14.0, 6 days before it (#904).
+    fn rc(only: bool) -> ngt_core::standing::Prerelease {
+        ngt_core::standing::Prerelease {
+            name: "v6.14.0-rc.1".into(),
+            at_ms: Some(NOW - 8 * DAY),
+            only,
+        }
+    }
+
+    const DAY: i64 = 86_400_000;
 
     /// #758: at `queue` by auto-merge the words say so, never "merge
     /// queue": a repo with auto-merge can have none.
@@ -523,6 +597,32 @@ mod tests {
                 ..unknown(Stage::Released, Unknown::ReleaseNotKnown)
             },
         ]);
+        // #904: a prerelease is a stop on the way.
+        all.extend([
+            Standing {
+                prerelease: Some(rc(true)),
+                ..at(Stage::Prereleased, Track::On)
+            },
+            Standing {
+                prerelease: Some(ngt_core::standing::Prerelease {
+                    name: "v6.14.0".into(),
+                    ..rc(false)
+                }),
+                ..at(Stage::Prereleased, Track::On)
+            },
+            unknown(Stage::Prereleased, Unknown::ReleaseNotKnown),
+            off(Stage::Prereleased, Off::Reverted(Some(4830))),
+            Standing {
+                prerelease: Some(rc(false)),
+                since_ms: Some(NOW - 2 * DAY),
+                ..at(Stage::Released, Track::On)
+            },
+            Standing {
+                prerelease: Some(rc(false)),
+                since_ms: None,
+                ..at(Stage::Released, Track::On)
+            },
+        ]);
         for stage in [Stage::Unreleased, Stage::Released] {
             for ci in [MainCi::Failed, MainCi::NoChecks, MainCi::NotKnown] {
                 all.push(Standing {
@@ -557,6 +657,11 @@ mod tests {
                         _ => "",
                     };
                     let old = if s.old_ms.is_some() { "old" } else { "" };
+                    let old = match &s.prerelease {
+                        Some(p) if p.only => format!("{old}only"),
+                        Some(_) if s.stage == Stage::Released => format!("{old}pre"),
+                        _ => old.to_owned(),
+                    };
                     let auto = match s.via {
                         Some(Via::AutoMerge) => " auto-merge",
                         _ => "",
@@ -892,6 +997,7 @@ mod follows_tests {
             old_ms: None,
             release: None,
             via: None,
+            prerelease: None,
         };
         assert!(path(Some(&s), &t).iter().any(|c| c.style != t.muted));
         s.old_ms = Some(1_800_000_000_000);

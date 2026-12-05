@@ -1115,6 +1115,7 @@ mod tests {
             old_ms: None,
             release: (stage == Stage::Released).then(|| "v6.14.0".into()),
             via: (stage == Stage::Queue).then_some(ngt_core::standing::Via::MergeQueue),
+            prerelease: None,
         })
     }
 

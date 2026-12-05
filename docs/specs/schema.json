@@ -3697,8 +3697,19 @@
                 "null"
               ]
             },
+            "prerelease": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/StandingPrerelease"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The first prerelease that holds it, before any stable release\n(#904): with `prereleased`, and with `released` when one came first;\nelse `null`."
+            },
             "release": {
-              "description": "The first release that holds it, with `released`; else `null`.",
+              "description": "The first stable release that holds it, with `released`; else\n`null`.",
               "type": [
                 "string",
                 "null"
@@ -3731,7 +3742,7 @@
               ]
             },
             "stage": {
-              "description": "`draft`, `review`, `queue`, `main_ci`, `unreleased`, `landed` (merged,\nCI settled, and the repo makes no releases), `released`, `closed` or\n`merged_elsewhere`.",
+              "description": "`draft`, `review`, `queue`, `main_ci`, `unreleased`, `prereleased`\n(#904: a prerelease holds it, and no stable release does yet; on the\nway), `landed` (merged, CI settled, and the repo makes no releases),\n`released` (a stable release holds it), `closed` or\n`merged_elsewhere`.",
               "type": "string"
             },
             "track": {
@@ -3754,7 +3765,35 @@
             "as_of_ms",
             "old_ms",
             "ci",
-            "release"
+            "release",
+            "prerelease"
+          ],
+          "type": "object"
+        },
+        "StandingPrerelease": {
+          "description": "A prerelease that holds a change (#904): GitHub flags it, or its tag\nhas a known word (`-rc.1`, `-alpha`) or a PEP 440 letter with a number\n(`b3`) after its version; never the release GitHub marks Latest.",
+          "properties": {
+            "at_ms": {
+              "description": "When it was published. `null`: a tag of a repo with no GitHub\nReleases (no publish time), or not known.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "only_prereleases": {
+              "description": "The repo has only ever published prereleases: the change's path\nends here, and it has arrived.",
+              "type": "boolean"
+            },
+            "tag": {
+              "description": "Its tag (host text).",
+              "type": "string"
+            }
+          },
+          "required": [
+            "tag",
+            "at_ms",
+            "only_prereleases"
           ],
           "type": "object"
         },
@@ -11930,8 +11969,15 @@
               "description": "CI on its commit on the default branch: `passed`, `failed`,\n`no_checks` or `not_known`.",
               "type": "string"
             },
+            "prerelease": {
+              "description": "The first prerelease that holds it (#904; a tag: host text).\n`null`: none, or the log stored the standing before #904.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "release": {
-              "description": "The first release that holds it (a tag: host text). `null`: none.",
+              "description": "The first stable release that holds it (a tag: host text). `null`:\nnone.",
               "type": [
                 "string",
                 "null"
@@ -11945,7 +11991,7 @@
               ]
             },
             "stage": {
-              "description": "`draft`, `review`, `queue`, `main_ci`, `unreleased`, `released`,\n`landed`, `closed` or `merged_elsewhere`.",
+              "description": "`draft`, `review`, `queue`, `main_ci`, `unreleased`, `prereleased`\n(#904), `released`, `landed`, `closed` or `merged_elsewhere`.",
               "type": "string"
             },
             "track": {
@@ -11966,6 +12012,7 @@
             "why",
             "ci",
             "release",
+            "prerelease",
             "review"
           ],
           "type": "object"
@@ -16009,8 +16056,19 @@
                 "null"
               ]
             },
+            "prerelease": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/StandingPrerelease"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The first prerelease that holds it, before any stable release\n(#904): with `prereleased`, and with `released` when one came first;\nelse `null`."
+            },
             "release": {
-              "description": "The first release that holds it, with `released`; else `null`.",
+              "description": "The first stable release that holds it, with `released`; else\n`null`.",
               "type": [
                 "string",
                 "null"
@@ -16043,7 +16101,7 @@
               ]
             },
             "stage": {
-              "description": "`draft`, `review`, `queue`, `main_ci`, `unreleased`, `landed` (merged,\nCI settled, and the repo makes no releases), `released`, `closed` or\n`merged_elsewhere`.",
+              "description": "`draft`, `review`, `queue`, `main_ci`, `unreleased`, `prereleased`\n(#904: a prerelease holds it, and no stable release does yet; on the\nway), `landed` (merged, CI settled, and the repo makes no releases),\n`released` (a stable release holds it), `closed` or\n`merged_elsewhere`.",
               "type": "string"
             },
             "track": {
@@ -16066,7 +16124,35 @@
             "as_of_ms",
             "old_ms",
             "ci",
-            "release"
+            "release",
+            "prerelease"
+          ],
+          "type": "object"
+        },
+        "StandingPrerelease": {
+          "description": "A prerelease that holds a change (#904): GitHub flags it, or its tag\nhas a known word (`-rc.1`, `-alpha`) or a PEP 440 letter with a number\n(`b3`) after its version; never the release GitHub marks Latest.",
+          "properties": {
+            "at_ms": {
+              "description": "When it was published. `null`: a tag of a repo with no GitHub\nReleases (no publish time), or not known.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "only_prereleases": {
+              "description": "The repo has only ever published prereleases: the change's path\nends here, and it has arrived.",
+              "type": "boolean"
+            },
+            "tag": {
+              "description": "Its tag (host text).",
+              "type": "string"
+            }
+          },
+          "required": [
+            "tag",
+            "at_ms",
+            "only_prereleases"
           ],
           "type": "object"
         },
@@ -17822,8 +17908,19 @@
                 "null"
               ]
             },
+            "prerelease": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/StandingPrerelease"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The first prerelease that holds it, before any stable release\n(#904): with `prereleased`, and with `released` when one came first;\nelse `null`."
+            },
             "release": {
-              "description": "The first release that holds it, with `released`; else `null`.",
+              "description": "The first stable release that holds it, with `released`; else\n`null`.",
               "type": [
                 "string",
                 "null"
@@ -17856,7 +17953,7 @@
               ]
             },
             "stage": {
-              "description": "`draft`, `review`, `queue`, `main_ci`, `unreleased`, `landed` (merged,\nCI settled, and the repo makes no releases), `released`, `closed` or\n`merged_elsewhere`.",
+              "description": "`draft`, `review`, `queue`, `main_ci`, `unreleased`, `prereleased`\n(#904: a prerelease holds it, and no stable release does yet; on the\nway), `landed` (merged, CI settled, and the repo makes no releases),\n`released` (a stable release holds it), `closed` or\n`merged_elsewhere`.",
               "type": "string"
             },
             "track": {
@@ -17879,7 +17976,35 @@
             "as_of_ms",
             "old_ms",
             "ci",
-            "release"
+            "release",
+            "prerelease"
+          ],
+          "type": "object"
+        },
+        "StandingPrerelease": {
+          "description": "A prerelease that holds a change (#904): GitHub flags it, or its tag\nhas a known word (`-rc.1`, `-alpha`) or a PEP 440 letter with a number\n(`b3`) after its version; never the release GitHub marks Latest.",
+          "properties": {
+            "at_ms": {
+              "description": "When it was published. `null`: a tag of a repo with no GitHub\nReleases (no publish time), or not known.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "only_prereleases": {
+              "description": "The repo has only ever published prereleases: the change's path\nends here, and it has arrived.",
+              "type": "boolean"
+            },
+            "tag": {
+              "description": "Its tag (host text).",
+              "type": "string"
+            }
+          },
+          "required": [
+            "tag",
+            "at_ms",
+            "only_prereleases"
           ],
           "type": "object"
         },

@@ -302,12 +302,13 @@ pub struct Row {
 }
 
 /// Whether a merged PR's landing leaves its release not known: its tip's
-/// placement says so. The one rule for `Row::release_unknown`.
+/// placement says so, among the stable releases (#904). The one rule for
+/// `Row::release_unknown`.
 pub fn release_unknown(landing: &crate::landed::PrLanding) -> bool {
     landing
         .commits
         .first()
-        .is_some_and(|tip| tip.placement().unknown().is_some())
+        .is_some_and(|tip| tip.stable_placement().unknown().is_some())
 }
 
 /// A stored census, as the read of the cache gives it.
@@ -394,9 +395,10 @@ pub enum Word {
     /// Listed by the created search.
     Opened,
     /// Listed by the merged search. It is the sum of `Released`,
-    /// `NotSeenInRelease`, `MergedElsewhere` and `ReleaseNotKnown`.
+    /// `Prereleased`, `NotSeenInRelease`, `MergedElsewhere` and
+    /// `ReleaseNotKnown`.
     Merged,
-    /// Merged, and a release holds it.
+    /// Merged, and a stable release holds it (#904).
     Released,
     /// Merged, and a stored commit reverts it.
     Reverted,
@@ -433,10 +435,15 @@ pub enum Word {
     WaitingOnYouBefore,
     /// `WaitingNotKnown`, of `OpenBefore`.
     WaitingNotKnownBefore,
+    /// Merged, and a prerelease holds it, no stable release yet (#904).
+    /// Old Landed facts make it `ReleaseNotKnown`, as "not seen in a
+    /// release": a stable release since the read is not seen yet. Last
+    /// in the order (review of #924).
+    Prereleased,
 }
 
 impl Word {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::Opened,
         Self::Merged,
         Self::Released,
@@ -452,6 +459,9 @@ impl Word {
         Self::OpenBefore,
         Self::WaitingOnYouBefore,
         Self::WaitingNotKnownBefore,
+        // Last: JSON is additive only, and a consumer may read the
+        // counts by place (review of #924).
+        Self::Prereleased,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -459,6 +469,7 @@ impl Word {
             Self::Opened => "opened",
             Self::Merged => "merged",
             Self::Released => "released",
+            Self::Prereleased => "prereleased",
             Self::Reverted => "reverted",
             Self::RevertNotKnown => "revert_not_known",
             Self::NotSeenInRelease => "not_seen_in_release",
@@ -482,6 +493,7 @@ impl Word {
             Self::Closed => Kind::Closed,
             Self::Merged
             | Self::Released
+            | Self::Prereleased
             | Self::Reverted
             | Self::RevertNotKnown
             | Self::NotSeenInRelease
@@ -549,7 +561,7 @@ fn waits(row: &Row) -> Option<bool> {
     }
 }
 
-/// What came of a merged PR: one of the four parts of `Merged`, and
+/// What came of a merged PR: one of the five parts of `Merged`, and
 /// whether it was reverted. A release is known only where the standing
 /// names one; else a landing that does not place the release
 /// (`release_unknown`) makes it not known, whatever the track says (a
@@ -563,13 +575,19 @@ fn merged_words(standing: Option<&Standing>, release_unknown: bool) -> Vec<Word>
         (Stage::MergedElsewhere, _) => Word::MergedElsewhere,
         _ if release_unknown => Word::ReleaseNotKnown,
         // A revert is known, and what came of it is not.
-        (Stage::Unreleased | Stage::Landed, Track::Unknown(Unknown::ReleaseNotKnown)) => {
-            Word::ReleaseNotKnown
-        }
+        (
+            Stage::Unreleased | Stage::Landed | Stage::Prereleased,
+            Track::Unknown(Unknown::ReleaseNotKnown),
+        ) => Word::ReleaseNotKnown,
         // Old Landed facts (review of #854): a release since the read is
         // not seen yet, so "not seen in a release" is not known now. A
         // release that holds it stays released: it does not go away.
-        (Stage::Unreleased | Stage::Landed, _) if s.old_ms.is_some() => Word::ReleaseNotKnown,
+        (Stage::Unreleased | Stage::Landed | Stage::Prereleased, _) if s.old_ms.is_some() => {
+            Word::ReleaseNotKnown
+        }
+        // In a prerelease, and no stable release holds it yet (#904);
+        // also in a repo of prereleases only, where that is its end.
+        (Stage::Prereleased, _) => Word::Prereleased,
         (Stage::Unreleased | Stage::Landed, _) => Word::NotSeenInRelease,
         _ => Word::ReleaseNotKnown,
     };

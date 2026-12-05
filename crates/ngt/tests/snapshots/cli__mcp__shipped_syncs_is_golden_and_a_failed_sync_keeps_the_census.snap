@@ -123,6 +123,13 @@ expression: synced
       "word": "waiting_not_known_before"
     },
     {
+      "complete": true,
+      "count": 0,
+      "prs": [],
+      "type": "count",
+      "word": "prereleased"
+    },
+    {
       "base_ref": "trunk",
       "closed_at_ms": "[time]",
       "counts": [
@@ -146,6 +153,7 @@ expression: synced
         "main_ci_usual": "unknown",
         "main_ci_usual_unknown": "not_read",
         "old_ms": null,
+        "prerelease": null,
         "release": null,
         "since_ms": "[time]",
         "stage": "main_ci",
@@ -185,6 +193,7 @@ expression: synced
         "main_ci_usual": "unknown",
         "main_ci_usual_unknown": "not_read",
         "old_ms": null,
+        "prerelease": null,
         "release": null,
         "since_ms": "[time]",
         "stage": "main_ci",
@@ -227,6 +236,7 @@ expression: synced
         "main_ci_usual": "unknown",
         "main_ci_usual_unknown": "not_read",
         "old_ms": null,
+        "prerelease": null,
         "release": null,
         "since_ms": "[time]",
         "stage": "main_ci",

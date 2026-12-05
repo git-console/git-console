@@ -576,6 +576,7 @@ mod tests {
                     actions: crate::landed::Actions::Green,
                 },
                 failed_checks: Vec::new(),
+                stable: None,
             }],
             branch: Some("main".into()),
             synced: true,

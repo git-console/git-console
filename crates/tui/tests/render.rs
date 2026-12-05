@@ -1868,6 +1868,7 @@ mod merged_pr {
             retry_not_known: false,
             timing: timing_of(ci),
             failed_checks: Vec::new(),
+            stable: None,
         }
     }
 
@@ -2700,6 +2701,7 @@ mod journey_line {
             old_ms: None,
             release: (stage == Stage::Released).then(|| "v2.102.0".into()),
             via: (stage == Stage::Queue).then_some(ngt_core::standing::Via::MergeQueue),
+            prerelease: None,
         });
         v
     }
@@ -3060,6 +3062,7 @@ mod journey_line {
                     commit_oid: "9".repeat(40),
                     at_ms: READ - 2 * DAY - (n - 1 - i) * 7 * DAY,
                     prerelease: false,
+                    latest: false,
                 },
                 moving: false,
                 base_seq: Some(20 + i),
@@ -3069,6 +3072,7 @@ mod journey_line {
             source: Some(TagSource::Releases),
             synced_ms: Some(READ),
             complete_from_ms: Some(READ - 31 * DAY),
+            only_prereleases: false,
         };
         ngt_core::release_rhythm::of(tags.iter().map(|t| (1, t)), &state)
     }
@@ -18196,6 +18200,7 @@ mod landed_view {
             retry_not_known: false,
             timing: timing_of(ci),
             failed_checks: Vec::new(),
+            stable: None,
         }
     }
 
@@ -20805,6 +20810,7 @@ mod landed_view {
                 commit_oid: "9".repeat(40),
                 at_ms,
                 prerelease: false,
+                latest: false,
             },
             moving: false,
             base_seq: Some(base),
@@ -20949,6 +20955,7 @@ mod landed_view {
                     commit_oid: "9".repeat(40),
                     at_ms: read - 2 * DAY - (4 - i) * 7 * DAY,
                     prerelease: false,
+                    latest: false,
                 },
                 moving: false,
                 base_seq: Some(20 + i),
@@ -20958,6 +20965,7 @@ mod landed_view {
             source: Some(TagSource::Releases),
             synced_ms: Some(read),
             complete_from_ms: Some(read - 31 * DAY),
+            only_prereleases: false,
         };
         f.facts.as_mut().unwrap().releases[0].rhythm =
             ngt_core::release_rhythm::of(tags.iter().map(|t| (1, t)), &state);
@@ -24110,6 +24118,7 @@ mod ci_board {
                 ci => timing_of(ci),
             },
             failed_checks: Vec::new(),
+            stable: None,
         }
     }
 
@@ -25837,6 +25846,7 @@ mod search_view {
             retry_not_known: false,
             timing: timing_of(Ci::Pass),
             failed_checks: Vec::new(),
+            stable: None,
         };
         h.app.update(&Update::Landed(Box::new(Feed {
             rows: vec![
@@ -37184,6 +37194,7 @@ mod xray_path_view {
             retry_not_known: false,
             timing: timing_of(ci),
             failed_checks: Vec::new(),
+            stable: None,
         }
     }
 
@@ -52688,6 +52699,7 @@ with 50 workers.\n2. Wait for the token to expire.\n3. Count the 401s.\n\n</deta
                 actions: ngt_core::landed::Actions::Green,
             },
             failed_checks: Vec::new(),
+            stable: None,
         }
     }
 
@@ -55017,6 +55029,7 @@ mod following_tab {
             old_ms: None,
             release: (stage == Stage::Released).then(|| "v6.14.0".into()),
             via: (stage == Stage::Queue).then_some(ngt_core::standing::Via::MergeQueue),
+            prerelease: None,
         })
     }
 
@@ -56247,6 +56260,7 @@ mod following_tab {
                     commit_oid: "9".repeat(40),
                     at_ms: READ - 2 * DAY - (n - 1 - i) * 7 * DAY,
                     prerelease: false,
+                    latest: false,
                 },
                 moving: false,
                 base_seq: Some(20 + i),
@@ -56256,6 +56270,7 @@ mod following_tab {
             source: Some(TagSource::Releases),
             synced_ms: Some(READ),
             complete_from_ms: Some(READ - 31 * DAY),
+            only_prereleases: false,
         };
         ngt_core::release_rhythm::of(tags.iter().map(|t| (1, t)), &state)
     }
@@ -56994,6 +57009,7 @@ mod star {
             as_of_ms: Some(NOW - MIN),
             old_ms: None,
             release: None,
+            prerelease: None,
             via: Some(ngt_core::standing::Via::MergeQueue),
         });
         let mut on_way = Harness::new(IconSet::Unicode).with(normal());
@@ -57014,6 +57030,7 @@ mod star {
                 as_of_ms: Some(NOW - MIN),
                 old_ms: None,
                 release: None,
+                prerelease: None,
                 via: None,
             })
         };

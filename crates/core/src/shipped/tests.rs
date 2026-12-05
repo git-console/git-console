@@ -148,6 +148,7 @@ fn standing(stage: Stage, track: Track) -> Standing {
         old_ms: None,
         release: None,
         via: None,
+        prerelease: None,
     }
 }
 
@@ -249,6 +250,41 @@ fn every_row_is_counted_once_and_not_known_apart() {
             vec![Merged, MergedElsewhere],
         ),
         (m(10, None), vec![Merged, ReleaseNotKnown]),
+        // #904: a prerelease is no release; old facts as "not released".
+        (
+            m(20, Some(standing(Stage::Prereleased, Track::On))),
+            vec![Merged, Prereleased],
+        ),
+        (
+            m(
+                21,
+                Some(standing(
+                    Stage::Prereleased,
+                    Track::Off(Off::Reverted(None)),
+                )),
+            ),
+            vec![Merged, Prereleased, Reverted],
+        ),
+        (
+            m(
+                22,
+                Some(standing(
+                    Stage::Prereleased,
+                    Track::Unknown(Unknown::ReleaseNotKnown),
+                )),
+            ),
+            vec![Merged, ReleaseNotKnown],
+        ),
+        (
+            m(
+                23,
+                Some(Standing {
+                    old_ms: Some(1),
+                    ..standing(Stage::Prereleased, Track::On)
+                }),
+            ),
+            vec![Merged, ReleaseNotKnown],
+        ),
         // Old Landed facts (review of #854): a release can have come since.
         (
             m(
@@ -333,13 +369,41 @@ fn every_row_is_counted_once_and_not_known_apart() {
     let n = |w: Word| counted.iter().find(|(x, _)| *x == w).unwrap().1.len();
     assert_eq!(
         n(Merged),
-        n(Released) + n(NotSeenInRelease) + n(MergedElsewhere) + n(ReleaseNotKnown)
+        n(Released)
+            + n(Prereleased)
+            + n(NotSeenInRelease)
+            + n(MergedElsewhere)
+            + n(ReleaseNotKnown)
     );
     assert_eq!(n(Open), 5);
     assert_eq!(
         counted.iter().map(|(w, _)| *w).collect::<Vec<_>>(),
         Word::ALL,
         "the order is fixed"
+    );
+    // JSON is additive only: a word added later goes last, so a consumer
+    // that reads the counts by place still reads the same ones (review of
+    // #924, `docs/specs/cli.md`).
+    assert_eq!(
+        Word::ALL.map(Word::as_str),
+        [
+            "opened",
+            "merged",
+            "released",
+            "reverted",
+            "revert_not_known",
+            "not_seen_in_release",
+            "merged_elsewhere",
+            "release_not_known",
+            "closed",
+            "open",
+            "waiting_on_you",
+            "waiting_not_known",
+            "open_before",
+            "waiting_on_you_before",
+            "waiting_not_known_before",
+            "prereleased",
+        ]
     );
 }
 
@@ -687,15 +751,22 @@ mod text {
         ping.release = Some("v1/![i](x)<img src=x>@acme/everyone".into());
         let mut unsure = standing(Stage::Released, Track::Unknown(Unknown::RevertNotKnown));
         unsure.release = Some("v2.4.0".into());
+        // #904: in a prerelease, no stable release yet.
+        let mut rc = standing(Stage::Prereleased, Track::On);
+        rc.prerelease = Some(crate::standing::Prerelease {
+            name: "v2.5.0-rc.1".into(),
+            at_ms: Some(NOV_17),
+            only: false,
+        });
         let stored = Stored {
             days: 7,
             from_ms: NOV_17,
             to_ms: NOV_17 + 7 * DAY,
             read_at_ms: NOV_17 + 7 * DAY,
             scopes: "repo".into(),
-            // The merged search read 4 of 5: its counts are floors.
+            // The merged search read 5 of 6: its counts are floors.
             searches: vec![
-                search(Kind::Merged, 5, 4),
+                search(Kind::Merged, 6, 5),
                 search(Kind::Closed, 0, 0),
                 search(Kind::Created, 3, 3),
                 search(Kind::OpenBefore, 1, 1),
@@ -712,6 +783,7 @@ mod text {
                     Some(standing(Stage::Unreleased, Track::On)),
                 ),
                 row(pr(3, 4, PrState::Merged), MERGED, None),
+                row(pr(1, 6, PrState::Merged), MERGED, Some(rc)),
                 row(pr(1, 10, PrState::Open), CREATED, Some(failing.clone())),
                 row(pr(1, 11, PrState::Open), CREATED, None),
                 row(private, CREATED, Some(failing.clone())),

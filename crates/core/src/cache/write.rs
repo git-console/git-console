@@ -4034,7 +4034,10 @@ const LOG_PASSED_EVERY_MS: i64 = 24 * 60 * 60 * 1000;
 /// change's log began is silent too, and so is one with no host time about
 /// a PR the change has no event about yet (an issue's fix that moved). A
 /// review decision is an event when it changes from the one stored; the
-/// first one known after the baseline is silent. `(key, pr, kind, subject)` is unique:
+/// first one known after the baseline is silent. A prerelease the log
+/// told as `released` (the rule before #904) is silent, and so is a
+/// stable release out before the log took the rule (`prereleases_from_ms`)
+/// when the log told an older prerelease of it as `released` then. `(key, pr, kind, subject)` is unique:
 /// the same facts twice, or two processes at once, store one event. A
 /// pass stores its events in the order of their host times, those with
 /// none last.
@@ -4079,6 +4082,24 @@ pub(super) fn follow_pass(
                  WHERE key = ?1 AND (standing_json IS NOT ?3 OR passed_ms < ?4)",
             )
             .map_err(e("prepare a change's log"))?;
+        // The log's `released` events of a PR: subject, and stored before
+        // the log took the prerelease rule (#904).
+        let mut released = tx
+            .prepare_cached(
+                "SELECT subject, seen_ms < ?3 FROM change_events
+                 WHERE key = ?1 AND pr = ?2 AND kind = 'released'",
+            )
+            .map_err(e("prepare a change's log"))?;
+        // When this cache took the prerelease rule; `None`: it held no
+        // `released` event then (schema step 103).
+        let rule_from: Option<i64> = tx
+            .query_row(
+                "SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'prereleases_from_ms'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(e("read when the prerelease rule began"))?;
         let mut event = tx
             .prepare_cached(
                 "INSERT INTO change_events (key, pr, kind, subject, host_ms, seen_ms, silent)
@@ -4148,8 +4169,37 @@ pub(super) fn follow_pass(
                 && !about
                     .query_row(params![key, pr], |r| r.get::<_, bool>(0))
                     .map_err(e("read a change's log"))?;
+            // `released` events stored before: the old rule called a
+            // prerelease that held a change its release (#904).
+            let told: Vec<(String, bool)> = if baseline || new_pr {
+                Vec::new()
+            } else {
+                released
+                    .query_map(params![key, pr, rule_from.unwrap_or(i64::MIN)], |r| {
+                        Ok((r.get(0)?, r.get(1)?))
+                    })
+                    .and_then(|rows| rows.collect())
+                    .map_err(e("read a change's log"))?
+            };
             for fact in f.facts {
-                let silent = baseline || fact.host_ms.map_or(new_pr, |at| at < began);
+                let mut silent = baseline || fact.host_ms.map_or(new_pr, |at| at < began);
+                silent |= match fact.kind {
+                    // Told as `released` already: no news again.
+                    crate::follow_log::Kind::Prereleased => {
+                        told.iter().any(|(tag, _)| *tag == fact.subject)
+                    }
+                    // A stable release out before the log took the rule,
+                    // after the old rule told a prerelease as released:
+                    // late, and the change was told released.
+                    crate::follow_log::Kind::Released => {
+                        told.iter().any(|(tag, old)| *old && *tag != fact.subject)
+                            && fact
+                                .host_ms
+                                .zip(rule_from)
+                                .is_some_and(|(at, from)| at < from)
+                    }
+                    _ => false,
+                };
                 news.push((key.clone(), pr.clone(), fact, silent));
             }
             let changed = (f.decision)
@@ -5207,6 +5257,7 @@ pub(super) fn record_landed(
             source,
             tags,
             complete_from_ms,
+            only_prereleases,
         }) => {
             // The list read replaces the stored one as a whole.
             tx.execute("DELETE FROM release_tags WHERE repo_db_id = ?1", [repo])
@@ -5214,8 +5265,8 @@ pub(super) fn record_landed(
             let mut insert = tx
                 .prepare_cached(
                     "INSERT INTO release_tags (repo_db_id, name, commit_oid, at_ms, prerelease,
-                       moving, base_seq)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                       moving, base_seq, latest)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                 )
                 .map_err(|e| Error::cache("prepare releases", e))?;
             for t in tags {
@@ -5227,7 +5278,8 @@ pub(super) fn record_landed(
                         t.tag.at_ms,
                         t.tag.prerelease,
                         t.moving,
-                        t.base_seq
+                        t.base_seq,
+                        t.tag.latest
                     ])
                     .map_err(|e| Error::cache("store a release", e))?;
             }
@@ -5235,9 +5287,15 @@ pub(super) fn record_landed(
             tx.execute(
                 "UPDATE landed_sync SET tags_source = ?2, tags_complete_from_ms = ?3,
                    tags_attempt_ms = max(coalesce(tags_attempt_ms, ?4), ?4),
-                   tags_success_ms = ?4, tags_error = NULL
+                   tags_success_ms = ?4, tags_error = NULL, tags_only_prereleases = ?5
                  WHERE repo_db_id = ?1",
-                params![repo, source.as_str(), complete_from_ms, started_ms],
+                params![
+                    repo,
+                    source.as_str(),
+                    complete_from_ms,
+                    started_ms,
+                    only_prereleases
+                ],
             )
             .map_err(|e| Error::cache("store releases state", e))?;
         }

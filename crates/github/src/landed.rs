@@ -150,7 +150,7 @@ pub const RELEASES: &str = "query ($id: ID!, $after: String) {
     ... on Repository {
       releases(first: 50, after: $after, orderBy: { field: CREATED_AT, direction: DESC }) {
         pageInfo { hasNextPage endCursor }
-        nodes { tagName isDraft isPrerelease createdAt publishedAt tagCommit { oid } }
+        nodes { tagName isDraft isPrerelease isLatest createdAt publishedAt tagCommit { oid } }
       }
       refs(refPrefix: \"refs/tags/\", first: 0) { totalCount }
     }
@@ -1688,6 +1688,9 @@ struct ReleaseNode {
     tag_name: String,
     is_draft: bool,
     is_prerelease: bool,
+    /// GitHub marks it the repo's Latest release: stable, whatever its
+    /// name (#904). Every supported host has it (`Boolean!`).
+    is_latest: bool,
     created_at: String,
     published_at: Option<String>,
     tag_commit: Option<Oid>,
@@ -1743,6 +1746,8 @@ pub async fn tags(client: &Client, repo_node_id: &str, from_ms: i64) -> Result<T
     let mut tag_count = 0;
     let mut oldest = i64::MAX;
     let mut reached = false;
+    // The pages ended: the list holds every release ever published.
+    let mut whole = false;
     for _ in 0..TAG_PAGES {
         let answer = client
             .graphql::<NodeData<ReleasesRepo>>(
@@ -1777,10 +1782,12 @@ pub async fn tags(client: &Client, repo_node_id: &str, from_ms: i64) -> Result<T
                 commit_oid: commit.oid,
                 at_ms: parse_ms(&published).ok_or_else(|| bad(client, "release time"))?,
                 prerelease: r.is_prerelease,
+                latest: r.is_latest,
             });
         }
         if reached || !page.page_info.has_next_page {
             reached = true;
+            whole = !page.page_info.has_next_page;
             break;
         }
         after = Some(
@@ -1794,6 +1801,7 @@ pub async fn tags(client: &Client, repo_node_id: &str, from_ms: i64) -> Result<T
             source: TagSource::Releases,
             tags: out,
             complete_from_ms: if reached { from_ms } else { oldest },
+            whole,
         });
     }
     if !reached {
@@ -1809,6 +1817,7 @@ pub async fn tags(client: &Client, repo_node_id: &str, from_ms: i64) -> Result<T
             source: TagSource::None,
             tags: Vec::new(),
             complete_from_ms: from_ms,
+            whole: true,
         });
     }
     let mut after: Option<String> = None;
@@ -1842,6 +1851,7 @@ pub async fn tags(client: &Client, repo_node_id: &str, from_ms: i64) -> Result<T
                 commit_oid: oid,
                 at_ms: at,
                 prerelease: false,
+                latest: false,
             });
         }
         if reached || !page.page_info.has_next_page {
@@ -1849,6 +1859,7 @@ pub async fn tags(client: &Client, repo_node_id: &str, from_ms: i64) -> Result<T
                 source: TagSource::Tags,
                 tags: out,
                 complete_from_ms: from_ms,
+                whole: !page.page_info.has_next_page,
             });
         }
         after = Some(
@@ -1861,6 +1872,7 @@ pub async fn tags(client: &Client, repo_node_id: &str, from_ms: i64) -> Result<T
         source: TagSource::Tags,
         tags: out,
         complete_from_ms: oldest,
+        whole: false,
     })
 }
 

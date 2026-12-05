@@ -149,22 +149,22 @@ impl FollowedRow {
     /// fix to a release; with none that can still land, its own close
     /// ends it.
     pub fn ended(&self) -> bool {
-        self.ended_at(self.standing.as_ref().map(|s| s.stage))
+        self.ended_at(self.standing.as_ref().map(|s| (s.stage, s.ended())))
     }
 
-    /// `ended`, with the stage of its standing given (`None`: not known):
-    /// the world sync's read (#871) knows a PR's stage without reading its
-    /// whole standing.
-    pub(crate) fn ended_at(&self, standing: Option<crate::standing::Stage>) -> bool {
+    /// `ended`, with the stage of its standing and whether the standing
+    /// ended given (`None`: not known): the world sync's read (#871) knows
+    /// a PR's stage without keeping its whole standing.
+    pub(crate) fn ended_at(&self, standing: Option<(crate::standing::Stage, bool)>) -> bool {
         use crate::standing::Stage;
         use issues::Standing as Is;
         let What::Issue(_, issue) = &self.what else {
-            return self.past_end || standing.is_some_and(Stage::ended);
+            return self.past_end || standing.is_some_and(|(_, ended)| ended);
         };
         // A fix that did not land where the issue needs it fixes nothing.
-        let lost = matches!(standing, Some(Stage::Closed | Stage::MergedElsewhere));
-        if let (Some(stage), false) = (standing, lost) {
-            return self.past_end || stage.ended();
+        let lost = matches!(standing, Some((Stage::Closed | Stage::MergedElsewhere, _)));
+        if let (Some((_, ended)), false) = (standing, lost) {
+            return self.past_end || ended;
         }
         let Some(i) = issue else {
             return false;

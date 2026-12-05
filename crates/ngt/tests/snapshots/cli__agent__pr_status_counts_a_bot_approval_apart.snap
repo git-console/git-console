@@ -193,6 +193,7 @@ expression: v
         "as_of_ms": "[time]",
         "ci": "not_known",
         "old_ms": null,
+        "prerelease": null,
         "release": null,
         "since_ms": null,
         "stage": "review",

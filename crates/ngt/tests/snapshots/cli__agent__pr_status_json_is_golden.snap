@@ -175,6 +175,7 @@ expression: v
         "as_of_ms": "[time]",
         "ci": "not_known",
         "old_ms": null,
+        "prerelease": null,
         "release": null,
         "review_wait_usual": "unknown",
         "review_wait_usual_unknown": "not_read",

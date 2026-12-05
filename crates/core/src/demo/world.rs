@@ -1982,6 +1982,7 @@ fn landed_row(now: Time, landing: usize) -> LandedRow {
         repo_db_id: repo_id(p.repo),
         mapped_seq: 10_000 - p.upd / MIN,
         new: false,
+        stable: None,
     }
 }
 

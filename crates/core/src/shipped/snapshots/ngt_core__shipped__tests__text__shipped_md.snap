@@ -5,13 +5,16 @@ expression: "md(&all, Local::UTC, \"github.com\")"
 ## 17 to 24 November (UTC)
 Read 24 November 00:00
 
-3 opened, 7+ merged, 5+ released, 1+ reverted, 0 closed, 4 open (3 on me, 1 not known)
-1 not seen in a release · 1 release not known · 1 revert not known
+3 opened, 8+ merged, 5+ released, 1+ reverted, 0 closed, 4 open (3 on me, 1 not known)
+1 in a prerelease, no stable yet · 1 not seen in a release · 1 release not known · 1 revert not known
 
 **Released**
 - org/my\_repo `v1_[x](y)`: https://github.com/org/my_repo/pull/7 (reverted)
 - org/repo1 `v2.4.0`: https://github.com/org/repo1/pull/1, https://github.com/org/repo1/pull/2, https://github.com/org/repo1/pull/5 (revert not known)
 - org/repo6 `v1/![i](x)<img src=x>@acme/everyone`: https://github.com/org/repo6/pull/8
+
+**In a prerelease, no stable yet**
+- org/repo1 `v2.5.0-rc.1` (pre): https://github.com/org/repo1/pull/6
 
 **Merged, not released**
 - org/repo1: https://github.com/org/repo1/pull/3

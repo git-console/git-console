@@ -2876,6 +2876,51 @@ CREATE TABLE review_wait_prs (
 ) STRICT;
 CREATE INDEX review_wait_prs_time ON review_wait_prs (repo_db_id, merged_at_ms);
 "#,
+    // Step 103 (#904): a prerelease is a stop on the way.
+    // `tags_only_prereleases`: the last read of releases came to the end
+    // of the repo's list, and each release with a version in it is a
+    // prerelease (`TagList::only_prereleases`); NULL: not read since this
+    // step. `change_events` takes the kind `prereleased`: SQLite cannot
+    // change a CHECK, so the table is made again with its rows and its
+    // sequence (a reader's cursor stays valid). `release_tags.latest`:
+    // GitHub marks the release Latest, so it is stable whatever its name
+    // (founder 2026-12-05); a row stored before this step says 0 until
+    // the next read of releases. `meta.prereleases_from_ms`: when a cache
+    // with a `released` event took this step. An event stored before it
+    // followed the old rule, where the first release that held a change
+    // was its release, a prerelease too (`follow_pass` reads it).
+    r#"
+ALTER TABLE landed_sync ADD COLUMN tags_only_prereleases INTEGER
+  CHECK (tags_only_prereleases IS NULL
+    OR (tags_only_prereleases IN (0, 1) AND tags_source IS NOT NULL));
+ALTER TABLE release_tags ADD COLUMN latest INTEGER NOT NULL DEFAULT 0
+  CHECK (latest IN (0, 1));
+INSERT INTO meta (key, value)
+  SELECT 'prereleases_from_ms', CAST(CAST(unixepoch('subsec') * 1000 AS INTEGER) AS TEXT)
+  WHERE EXISTS (SELECT 1 FROM change_events WHERE kind = 'released')
+  ON CONFLICT (key) DO NOTHING;
+CREATE TABLE change_events_new (
+  seq        INTEGER PRIMARY KEY AUTOINCREMENT,
+  key        TEXT NOT NULL REFERENCES changes ON DELETE CASCADE,
+  pr         TEXT NOT NULL CHECK (pr GLOB 'pr:*'),
+  kind       TEXT NOT NULL CHECK (kind IN ('opened', 'ready', 'approved',
+               'changes_requested', 'checks_failed', 'checks_passed', 'queued',
+               'left_queue', 'merged', 'closed', 'main_passed', 'main_failed',
+               'reverted', 'prereleased', 'released')),
+  subject    TEXT NOT NULL CHECK (subject <> ''),
+  host_ms    INTEGER,
+  seen_ms    INTEGER NOT NULL,
+  silent     INTEGER NOT NULL CHECK (silent IN (0, 1)),
+  UNIQUE (key, pr, kind, subject)
+) STRICT;
+INSERT INTO change_events_new (seq, key, pr, kind, subject, host_ms, seen_ms, silent)
+  SELECT seq, key, pr, kind, subject, host_ms, seen_ms, silent FROM change_events;
+DELETE FROM sqlite_sequence WHERE name = 'change_events_new';
+INSERT INTO sqlite_sequence (name, seq)
+  SELECT 'change_events_new', seq FROM sqlite_sequence WHERE name = 'change_events';
+DROP TABLE change_events;
+ALTER TABLE change_events_new RENAME TO change_events;
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

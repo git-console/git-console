@@ -1109,8 +1109,10 @@ pub struct Journey {
 /// Where a change stands (NEX-438).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct Standing {
-    /// `draft`, `review`, `queue`, `main_ci`, `unreleased`, `landed` (merged,
-    /// CI settled, and the repo makes no releases), `released`, `closed` or
+    /// `draft`, `review`, `queue`, `main_ci`, `unreleased`, `prereleased`
+    /// (#904: a prerelease holds it, and no stable release does yet; on the
+    /// way), `landed` (merged, CI settled, and the repo makes no releases),
+    /// `released` (a stable release holds it), `closed` or
     /// `merged_elsewhere`.
     pub stage: &'static str,
     /// `on` its path, `off` it, or `unknown`.
@@ -1148,8 +1150,13 @@ pub struct Standing {
     /// `merged_elsewhere`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ci_unknown: Option<Option<&'static str>>,
-    /// The first release that holds it, with `released`; else `null`.
+    /// The first stable release that holds it, with `released`; else
+    /// `null`.
     pub release: Option<String>,
+    /// The first prerelease that holds it, before any stable release
+    /// (#904): with `prereleased`, and with `released` when one came first;
+    /// else `null`.
+    pub prerelease: Option<StandingPrerelease>,
     /// At `main_ci` (#669): how long the first attempt of CI on the default
     /// branch usually takes on its repo, and when the PR's is usually done.
     /// `unknown`, with `main_ci_usual_unknown` saying why, where ngt has no
@@ -1178,6 +1185,21 @@ pub struct Standing {
     /// known; left out with `review_wait_usual`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub review_wait_usual_unknown: Option<Option<&'static str>>,
+}
+
+/// A prerelease that holds a change (#904): GitHub flags it, or its tag
+/// has a known word (`-rc.1`, `-alpha`) or a PEP 440 letter with a number
+/// (`b3`) after its version; never the release GitHub marks Latest.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct StandingPrerelease {
+    /// Its tag (host text).
+    pub tag: String,
+    /// When it was published. `null`: a tag of a repo with no GitHub
+    /// Releases (no publish time), or not known.
+    pub at_ms: Option<i64>,
+    /// The repo has only ever published prereleases: the change's path
+    /// ends here, and it has arrived.
+    pub only_prereleases: bool,
 }
 
 /// How long a repo's merged PRs waited for a first review (#891,
@@ -1463,8 +1485,8 @@ pub struct FollowingChange {
 /// A standing as the change log stores it (`follow_log::standing_json`).
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct FollowingStanding {
-    /// `draft`, `review`, `queue`, `main_ci`, `unreleased`, `released`,
-    /// `landed`, `closed` or `merged_elsewhere`.
+    /// `draft`, `review`, `queue`, `main_ci`, `unreleased`, `prereleased`
+    /// (#904), `released`, `landed`, `closed` or `merged_elsewhere`.
     pub stage: String,
     /// `on`, `off` or `unknown`.
     pub track: String,
@@ -1473,8 +1495,12 @@ pub struct FollowingStanding {
     /// CI on its commit on the default branch: `passed`, `failed`,
     /// `no_checks` or `not_known`.
     pub ci: String,
-    /// The first release that holds it (a tag: host text). `null`: none.
+    /// The first stable release that holds it (a tag: host text). `null`:
+    /// none.
     pub release: Option<String>,
+    /// The first prerelease that holds it (#904; a tag: host text).
+    /// `null`: none, or the log stored the standing before #904.
+    pub prerelease: Option<String>,
     /// GitHub's review decision as the log last knew it: `approved`,
     /// `changes_requested` or `neither`. `null`: not known.
     pub review: Option<String>,

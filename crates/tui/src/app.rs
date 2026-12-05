@@ -7095,6 +7095,7 @@ mod tests {
             retry_not_known: false,
             timing: Default::default(),
             failed_checks: Vec::new(),
+            stable: None,
         };
         view.update(&Update::Landed(Box::new(Feed {
             rows: vec![row('a', PrLink::Pr(1)), row('b', PrLink::None)],

@@ -271,7 +271,8 @@ fn counts_line(view: &View<'_>, said: &Said<'_>) -> String {
 }
 
 /// `--format md`: the window, the counts, then Released (by repo and
-/// release), Merged, not released, Release not known, and Waits, each PR
+/// release), In a prerelease (by repo and prerelease, #904), Merged, not
+/// released, Release not known, and Waits, each PR
 /// as its URL. No titles.
 /// `host`: the account's host's domain; github.com when it does not parse.
 pub fn md(view: &View<'_>, local: Local, host: &str) -> String {
@@ -284,11 +285,13 @@ pub fn md(view: &View<'_>, local: Local, host: &str) -> String {
         read = format!("{read} · {f}");
     }
     out.extend([read, String::new(), counts_line(view, &said)]);
+    let pre = said.n(Word::Prereleased);
     let unseen = said.n(Word::NotSeenInRelease);
     let elsewhere = said.n(Word::MergedElsewhere);
     let unknown = said.n(Word::ReleaseNotKnown);
     let revert_unknown = said.n(Word::RevertNotKnown);
     let notes: Vec<String> = [
+        (pre, "in a prerelease, no stable yet"),
         (unseen, "not seen in a release"),
         (unknown, "release not known"),
         (revert_unknown, "revert not known"),
@@ -326,6 +329,24 @@ pub fn md(view: &View<'_>, local: Local, host: &str) -> String {
         "Released",
         (released.iter())
             .map(|((repo, tag), rows)| format!("- {repo} {tag}: {}", urls(rows).join(", ")))
+            .collect(),
+    );
+    // In a prerelease (#904): by repo and prerelease, as Released.
+    let mut prereleased: BTreeMap<(String, String), Vec<&Row>> = BTreeMap::new();
+    for row in said.rows(Word::Prereleased) {
+        // A code span, as in Released (#925).
+        let tag = (row.standing.as_ref())
+            .and_then(|st| st.prerelease.as_ref())
+            .map_or_else(|| "?".to_owned(), |p| md_code(&p.name));
+        prereleased
+            .entry((md_text(&row.pr.repo.full_name), tag))
+            .or_default()
+            .push(row);
+    }
+    section(
+        "In a prerelease, no stable yet",
+        (prereleased.iter())
+            .map(|((repo, tag), rows)| format!("- {repo} {tag} (pre): {}", urls(rows).join(", ")))
             .collect(),
     );
     let by_repo = |rows: &[&Row]| {

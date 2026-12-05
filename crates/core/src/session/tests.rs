@@ -1088,6 +1088,7 @@ impl Provider for Fake {
             source: crate::landed::TagSource::None,
             tags: Vec::new(),
             complete_from_ms: from_ms,
+            whole: false,
         }))
     }
 
@@ -17110,8 +17111,10 @@ mod landed {
                     commit_oid: o('b'),
                     at_ms: clock() - ms_of(240 * MIN),
                     prerelease: false,
+                    latest: false,
                 }],
                 complete_from_ms: crate::landed::tags_from(clock()),
+                whole: false,
             }));
         tokio::time::sleep(5 * MIN).await;
         let w = crate::events::sync_world(
@@ -17806,6 +17809,7 @@ mod landed {
             commit_oid: o(at),
             at_ms: clock() - ms_of(ago),
             prerelease: name.contains("rc"),
+            latest: false,
         }
     }
 
@@ -17814,6 +17818,7 @@ mod landed {
             source: crate::landed::TagSource::Releases,
             tags,
             complete_from_ms: 0,
+            whole: false,
         })
     }
 

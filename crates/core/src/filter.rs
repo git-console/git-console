@@ -3413,6 +3413,7 @@ mod tests {
             retry_not_known: false,
             timing: Default::default(),
             failed_checks: Vec::new(),
+            stable: None,
         }
     }
 
@@ -3553,6 +3554,7 @@ mod tests {
                     old_ms: None,
                     release: None,
                     via: None,
+                    prerelease: None,
                 }),
                 waits: None,
             }

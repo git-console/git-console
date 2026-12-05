@@ -1100,7 +1100,10 @@ only when the stored field of its own direction is 0.
     30 days are left out. `release_tags` holds the last list as a whole,
     with the time each was published, from which time the list is
     complete (`landed_sync.tags_complete_from_ms`), and where it came from
-    (`releases`, `tags`, or `none`: the repo has neither).
+    (`releases`, `tags`, or `none`: the repo has neither). A prerelease
+    (#904, rule 103) is flagged by GitHub or named so, and never the
+    release GitHub marks Latest (`release_tags.latest`); the first release
+    of each kind is placed by the same rules (`LandedRow::stable`).
     `main_chain` numbers the default branch's first-parent chain, older is
     lower, from the tip down to the oldest commit landed in reach (or the
     landed frontier, rule 39, if that is lower). Each
@@ -3758,6 +3761,35 @@ No CLI or MCP command starts this optional work.
       `from_ms` up with them, and drops a read that started over 30 days
       ago. A repo's rows go with the repo (ON DELETE CASCADE).
     - Host data, not derived: not in `KEPT`; a rebuild reads it again.
+103. A prerelease is a stop on the way (schema step 103, #904;
+    `docs/specs/follow.md` section 1).
+    `landed_sync.tags_only_prereleases`: the last good read of releases
+    came to the end of the repo's list (every page, the releases older
+    than the reach too), and each release with a version in its name is
+    a prerelease (`TagList::only_prereleases`). NULL: not read since the
+    step, which says no such thing. A CHECK keeps it NULL until
+    `tags_source` is known.
+    - `release_tags.prerelease` stays GitHub's flag, as the host said it.
+      `release_tags.latest` (founder 2026-12-05) is GitHub's Latest mark
+      (`isLatest`; 0 for a tag); a row stored before the step says 0
+      until the next read of releases replaces the list. The read
+      (`read::release_tags`) adds the name rule (`landed::is_prerelease`:
+      never for the Latest release), so every reader sees one meaning,
+      also of rows stored before the step.
+    - `meta.prereleases_from_ms`: when a cache that held a `released`
+      event took the step (SQLite's clock, UTC ms). Such an event
+      followed the rule before #904, where the first release that held
+      a change, a prerelease too, was its release. `follow_pass` reads it
+      (review of #924): a `prereleased` event for a tag the log told as
+      `released` is silent, and so is a stable release published before
+      this time when the log told another tag of the change as
+      `released` before it. A new cache has no row: no event of the old
+      rule.
+    - `change_events.kind` takes `prereleased`. SQLite cannot change a
+      CHECK, so the step makes the table again, copies its rows with
+      their `seq`, and keeps its AUTOINCREMENT sequence: a `seq` the
+      prune removed is never given again, and a reader's cursor stays
+      valid (`step_103_keeps_the_change_log_and_its_sequence`).
 
 ## Tests the implementation must have
 

@@ -3915,17 +3915,20 @@ pub(super) fn followed_repos(
                 None => match landed_only(&tx, &id, now_ms, &mut row_facts)? {
                     Some(l) => {
                         let past_end = l.past_end(now_ms);
-                        (row(What::Pr(id, None), past_end), Some(l.standing.stage))
+                        let end = (l.standing.stage, l.standing.ended());
+                        (row(What::Pr(id, None), past_end), Some(end))
                     }
                     None => (row(What::Pr(id, None), false), None),
                 },
                 Some(PrState::Open) => (row(What::Pr(id, None), false), None),
-                Some(PrState::Closed) => (row(What::Pr(id, None), false), Some(Stage::Closed)),
+                Some(PrState::Closed) => {
+                    (row(What::Pr(id, None), false), Some((Stage::Closed, true)))
+                }
                 Some(PrState::Merged) => {
                     match followed_pr(&tx, host, &id, now_ms, true, &mut row_facts)? {
                         Some(f) => {
-                            let stage = f.standing.as_ref().map(|s| s.stage);
-                            (row(What::Pr(id, None), f.past_end(now_ms)), stage)
+                            let end = f.standing.as_ref().map(|s| (s.stage, s.ended()));
+                            (row(What::Pr(id, None), f.past_end(now_ms)), end)
                         }
                         None => (row(What::Pr(id, None), false), None),
                     }
@@ -3943,9 +3946,15 @@ pub(super) fn followed_repos(
                             number: fix.number,
                         };
                         match followed_pr(&tx, host, &pr, now_ms, true, &mut row_facts)? {
-                            Some(f) => (f.standing.as_ref().map(|s| s.stage), f.past_end(now_ms)),
+                            Some(f) => (
+                                f.standing.as_ref().map(|s| (s.stage, s.ended())),
+                                f.past_end(now_ms),
+                            ),
                             None => match landed_only(&tx, &pr, now_ms, &mut row_facts)? {
-                                Some(l) => (Some(l.standing.stage), l.past_end(now_ms)),
+                                Some(l) => (
+                                    Some((l.standing.stage, l.standing.ended())),
+                                    l.past_end(now_ms),
+                                ),
                                 None => (None, false),
                             },
                         }
@@ -8512,20 +8521,33 @@ fn landed_rows<P: rusqlite::Params>(
             }
         };
         let of_repo = reverts_now.of(repo_id);
-        let (tags, held) = match facts.releases.entry(repo_id) {
+        let (tags, held, stable_tags) = match facts.releases.entry(repo_id) {
             std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
             std::collections::hash_map::Entry::Vacant(e) => {
-                e.insert((release_tags(conn, repo_id)?, tag_state(conn, repo_id)?))
+                let tags = release_tags(conn, repo_id)?;
+                let stable = crate::landed::stable_tags(&tags);
+                e.insert((tags, tag_state(conn, repo_id)?, stable))
             }
         };
         let placed = of_repo.place(&oid, seq, at, fetched, tags, held);
         // Only a change that is in a release has a time to it (#662).
-        let released_after_ms = match placed.placement() {
+        let after = |placed: &crate::landed::Placed, tags| match placed.placement() {
             crate::landed::Placement::Release(_) => {
                 crate::landed::released_after(&placed.release, at, tags, held)
             }
             _ => None,
         };
+        let released_after_ms = after(&placed, tags);
+        // The same rules among the stable releases only (#904).
+        let stable = stable_tags.as_ref().map(|stable_tags| {
+            let p = of_repo.place(&oid, seq, at, fetched, stable_tags, held);
+            Box::new(crate::landed::Stable {
+                released_after_ms: after(&p, stable_tags),
+                release: p.release,
+                revert: p.revert,
+                only_prereleases: held.only_prereleases,
+            })
+        });
         let (release, revert, reverted_by) = (placed.release, placed.revert, placed.by);
         rows.push(LandedRow {
             revert,
@@ -8583,6 +8605,7 @@ fn landed_rows<P: rusqlite::Params>(
             // commits (#902): the branch lost it.
             rewritten: seq.is_none() && rewrites.get(&repo_id).is_some_and(|f| at < *f),
             released_after_ms,
+            stable,
             fetched_at_ms: fetched,
             repo_db_id: positive(repo_id, "repo ID")?,
             mapped_seq,
@@ -9164,6 +9187,14 @@ pub(super) fn all_reverts(conn: &Connection) -> Result<crate::landed::AllReverts
     Ok(out)
 }
 
+/// A repo's releases, its release state, and its stable releases when
+/// the list holds a prerelease (#904).
+type RepoTags = (
+    Vec<crate::landed::StoredTag>,
+    crate::landed::TagState,
+    Option<Vec<crate::landed::StoredTag>>,
+);
+
 /// What `landed_rows` reads beyond its rows, per repo or per commit,
 /// kept for one read transaction (NEX-378). A feed read calls
 /// `landed_rows` for the window and again for each branch, and each
@@ -9177,8 +9208,9 @@ struct RowFacts<'a> {
     chain: Option<&'a ChainRuns>,
     results: std::collections::HashMap<i64, Results>,
     rollups: std::collections::HashMap<i64, RollupResults>,
-    releases:
-        std::collections::HashMap<i64, (Vec<crate::landed::StoredTag>, crate::landed::TagState)>,
+    /// Each repo's releases, its release state and its stable releases
+    /// when the list holds a prerelease (`landed::stable_tags`, #904).
+    releases: std::collections::HashMap<i64, RepoTags>,
     /// What reverts each repo's commits (#662).
     reverts: Option<std::rc::Rc<crate::landed::AllReverts>>,
     /// Each repo's newest rewrite of its default branch (#902).
@@ -10044,12 +10076,12 @@ fn oid_at_seq(conn: &Connection, repo: i64) -> impl Fn(i64) -> Result<String> + 
 
 /// Where a repo's stored releases stand (NEX-65).
 pub(super) fn tag_state(conn: &Connection, repo: i64) -> Result<crate::landed::TagState> {
-    let (source, synced_ms, complete_from_ms): (Option<String>, _, _) = conn
+    let (source, synced_ms, complete_from_ms, only): (Option<String>, _, _, Option<bool>) = conn
         .query_row(
-            "SELECT tags_source, tags_success_ms, tags_complete_from_ms
+            "SELECT tags_source, tags_success_ms, tags_complete_from_ms, tags_only_prereleases
              FROM landed_sync WHERE repo_db_id = ?1",
             [repo],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .optional()
         .map_err(|e| Error::cache("read release state", e))?
@@ -10061,6 +10093,8 @@ pub(super) fn tag_state(conn: &Connection, repo: i64) -> Result<crate::landed::T
         source,
         synced_ms,
         complete_from_ms,
+        // Not read since #904: not known, so no claim.
+        only_prereleases: only == Some(true),
     })
 }
 
@@ -10091,7 +10125,7 @@ fn run_lists(conn: &Connection, repo: i64) -> Result<RunLists> {
 /// A repo's stored releases, earliest first: by its primary key, as the
 /// PR view reads it for a merged PR too (#669, `a_repos_releases_are_read_by_its_key`).
 pub(super) const RELEASE_TAGS_SQL: &str =
-    "SELECT name, commit_oid, at_ms, prerelease, moving, base_seq
+    "SELECT name, commit_oid, at_ms, prerelease, moving, base_seq, latest
          FROM release_tags WHERE repo_db_id = ?1 ORDER BY at_ms, name";
 
 /// A repo's stored releases, earliest first (NEX-65).
@@ -10100,13 +10134,18 @@ pub(super) fn release_tags(conn: &Connection, repo: i64) -> Result<Vec<crate::la
     conn.prepare_cached(RELEASE_TAGS_SQL)
         .and_then(|mut s| {
             s.query_map([repo], |r| {
+                let mut tag = Tag {
+                    name: r.get(0)?,
+                    commit_oid: r.get(1)?,
+                    at_ms: r.get(2)?,
+                    prerelease: r.get(3)?,
+                    latest: r.get(6)?,
+                };
+                // The column is GitHub's flag; a prerelease is also one
+                // its name says, unless GitHub marks it Latest (#904).
+                tag.prerelease = crate::landed::is_prerelease(&tag);
                 Ok(StoredTag {
-                    tag: Tag {
-                        name: r.get(0)?,
-                        commit_oid: r.get(1)?,
-                        at_ms: r.get(2)?,
-                        prerelease: r.get(3)?,
-                    },
+                    tag,
                     moving: r.get(4)?,
                     base_seq: r.get(5)?,
                 })
