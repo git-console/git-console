@@ -174,6 +174,12 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   makes the next PR conflict on the top of `CHANGELOG.md`; a local
   `CHANGELOG.md merge=union` line in `.git/info/attributes` keeps both
   sides.
+- A stacked PR: after its base PR is squash-merged, `git merge
+  origin/main` into the upper PR uses an older merge base and can add
+  the base PR's code a second time with no conflict (#938: a second
+  `followed_for_status`, then a second match arm; two CI runs failed).
+  Check every file the merge touched: `git merge-file -p <upper tip>
+  <base PR tip> <origin/main version>` must equal the merged file.
 
 ## Notes next to the code
 Notes for one part of the repo live next to it. Read the `AGENTS.md` of
