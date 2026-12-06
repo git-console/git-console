@@ -164,6 +164,7 @@ fn row(pr: CensusPr, listed: Listed, standing: Option<Standing>) -> Row {
         listed,
         standing,
         release_unknown: false,
+        title: None,
     }
 }
 
@@ -412,6 +413,141 @@ fn every_row_is_counted_once_and_not_known_apart() {
 /// A row with no head branch name is not known to match a prefix, and a
 /// row whose labels were not read whole is not known to lack a label:
 /// not known, never a miss. A known miss of another filter still decides.
+/// The Shipped tab (NEX-440): each row is in one group, in the tab's
+/// order (releases by repo and tag, then what is not released, not
+/// known, open by its wait, closed, and what a search did not place);
+/// the groups add up to the rows. The header says the md's counts with
+/// arrows, and how much was read.
+#[test]
+fn the_tab_groups_each_row_once_and_says_its_counts() {
+    let released = |n, tag: &str| {
+        let mut s = standing(Stage::Released, Track::On);
+        s.release = Some(tag.into());
+        row(pr(1, n, PrState::Merged), MERGED, Some(s))
+    };
+    let off = |o| Some(standing(Stage::Review, Track::Off(o)));
+    let before = Listed {
+        open_before: true,
+        ..Listed::default()
+    };
+    let mut draft = row(pr(1, 14, PrState::Open), CREATED, off(Off::Conflict));
+    draft.pr.is_draft = true;
+    let mut older = released(2, "v2.4.0");
+    older.pr.merged_at_ms = Some(NOW - DAY);
+    let rows = vec![
+        older,
+        released(1, "v2.4.0"),
+        released(3, "v2.5.0"),
+        row(
+            pr(1, 4, PrState::Merged),
+            MERGED,
+            Some(standing(Stage::Unreleased, Track::On)),
+        ),
+        row(pr(1, 5, PrState::Merged), MERGED, None),
+        row(
+            pr(1, 6, PrState::Merged),
+            MERGED,
+            Some(standing(Stage::MergedElsewhere, Track::On)),
+        ),
+        row(
+            pr(1, 10, PrState::Open),
+            CREATED,
+            off(Off::ChecksFail(Some(1))),
+        ),
+        row(pr(1, 11, PrState::Open), before, off(Off::ChangesRequested)),
+        row(pr(1, 12, PrState::Open), CREATED, None),
+        draft,
+        row(
+            pr(1, 20, PrState::Closed),
+            Listed {
+                closed: true,
+                ..Listed::default()
+            },
+            None,
+        ),
+        // Opened and merged, but the merged search did not list it.
+        row(pr(1, 30, PrState::Merged), CREATED, None),
+    ];
+    let refs: Vec<(u64, &Row)> = rows.iter().map(|r| (r.pr.number, r)).collect();
+    let groups = groups(&refs);
+    let said: Vec<(String, Vec<u64>)> = (groups.iter())
+        .map(|(o, numbers)| (o.words(), numbers.clone()))
+        .collect();
+    let want: Vec<(&str, Vec<u64>)> = vec![
+        ("released in v2.4.0 \u{b7} org/repo1", vec![1, 2]),
+        ("released in v2.5.0 \u{b7} org/repo1", vec![3]),
+        ("not seen in a release", vec![4]),
+        ("merged into another branch", vec![6]),
+        ("merged, release not known", vec![5]),
+        ("open, waits on you", vec![10, 11]),
+        ("open, whether it waits on you is not known", vec![12]),
+        ("open", vec![14]),
+        ("closed without a merge", vec![20]),
+        ("opened, outcome not read", vec![30]),
+    ];
+    let want: Vec<(String, Vec<u64>)> =
+        (want.into_iter()).map(|(w, n)| (w.to_owned(), n)).collect();
+    assert_eq!(said, want);
+    let total: usize = groups.iter().map(|(_, r)| r.len()).sum();
+    assert_eq!(total, rows.len(), "each row in one group");
+    assert_eq!(groups[5].0.is(), "waiting-on-you");
+    // The header: the merged search read 6 of 7, so its counts are floors;
+    // whether PR 12 waits on me is not known, so the wait is one too.
+    let search = |kind, total, read| Search {
+        kind,
+        total,
+        read,
+        hidden: 0,
+    };
+    let stored = Stored {
+        days: 30,
+        from_ms: NOW - 30 * DAY,
+        to_ms: NOW,
+        read_at_ms: NOW,
+        scopes: "repo".into(),
+        // Open-before is whole: the wait's floor comes from PR 12 alone.
+        searches: vec![
+            Search {
+                hidden: 1,
+                ..search(Kind::Merged, 7, 6)
+            },
+            search(Kind::Closed, 1, 1),
+            search(Kind::Created, 4, 4),
+            search(Kind::OpenBefore, 1, 1),
+        ],
+        rows,
+    };
+    let view = View::of(&stored, &Filter::default());
+    assert_eq!(
+        crate::shipped::text::tab_counts(&view),
+        "4 opened \u{2192} 6+ merged \u{2192} 3+ released \u{b7} 0+ reverted \u{b7} 1 closed \u{b7} 4 open, 2+ wait on you"
+    );
+    assert_eq!(
+        crate::shipped::text::tab_read(&view),
+        "12 of 13 search results read \u{b7} 1 hidden from your token \u{b7} what your token sees"
+    );
+    // Every search whole: the PRs, each once, though PRs 1 and 2, opened
+    // and merged in the window, are in two searches: 14 search results
+    // (review of #938).
+    let mut whole = Stored {
+        searches: vec![
+            search(Kind::Merged, 6, 6),
+            search(Kind::Closed, 1, 1),
+            search(Kind::Created, 6, 6),
+            search(Kind::OpenBefore, 1, 1),
+        ],
+        ..stored
+    };
+    for r in whole.rows.iter_mut().filter(|r| r.pr.number <= 2) {
+        r.listed.created = true;
+    }
+    assert_eq!(whole.rows.len(), 12);
+    assert_eq!(
+        crate::shipped::text::tab_read(&View::of(&whole, &Filter::default())),
+        "12 of 12 PRs read \u{b7} what your token sees"
+    );
+}
+
 #[test]
 fn filters_choose_rows() {
     let p = pr(1, 1, PrState::Open);

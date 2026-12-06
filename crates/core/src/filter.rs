@@ -1509,6 +1509,75 @@ impl Fields for crate::followed::FollowedRow {
     }
 }
 
+/// The values of the Shipped tab's `is:` (NEX-440): the count of each
+/// row's outcome (`shipped::Outcome::is`), in the tab's order. `open`
+/// and the waits hold my open PRs of the window and from before it.
+pub const SHIPPED_IS: &[&str] = &[
+    "released",
+    "prereleased",
+    "not-seen-in-release",
+    "merged-elsewhere",
+    "release-not-known",
+    "waiting-on-you",
+    "waiting-not-known",
+    "open",
+    "closed",
+    "opened",
+];
+
+const SHIPPED_FIELDS: &[Field] = &[
+    text("repo"),
+    text("org"),
+    text("label"),
+    // The head branch: an agent's prefix (`codex/`).
+    text("branch"),
+    values("is", SHIPPED_IS),
+];
+
+/// A row of the Shipped tab (NEX-440): my PR, so no author field.
+impl Fields for crate::shipped::Row {
+    const FIELDS: &'static [Field] = SHIPPED_FIELDS;
+    const AT: &'static str = "label";
+
+    fn facet_texts<'a>(&'a self, field: &str, out: &mut Vec<Cow<'a, str>>) {
+        let pr = &self.pr;
+        match field {
+            "repo" => out.push(pr.repo.full_name.as_str().into()),
+            "org" => out.extend(owner(&pr.repo.full_name).map(Cow::Borrowed)),
+            "label" => out.extend(pr.labels.iter().map(|l| Cow::Borrowed(l.as_str()))),
+            "branch" => out.extend(pr.head_ref.as_deref().map(Cow::Borrowed)),
+            _ => {}
+        }
+    }
+
+    fn plain(&self, n: &Needle) -> bool {
+        self.title.as_deref().is_some_and(|t| n.has(t))
+            || n.has(&self.pr.repo.full_name)
+            || n.has(&format!("#{}", self.pr.number))
+    }
+
+    fn text(&self, field: &str, n: &Needle) -> Option<bool> {
+        let pr = &self.pr;
+        match field {
+            "repo" => Some(repo_is(&pr.repo.full_name, n)),
+            "org" => Some(org_is(&pr.repo.full_name, n)),
+            // Labels not read whole cannot say a label is missing.
+            "label" if pr.labels.iter().any(|l| n.has(l)) => Some(true),
+            "label" => pr.labels_whole.then_some(false),
+            // A deleted fork's branch has no name: not known.
+            "branch" => pr.head_ref.as_deref().map(|h| n.has(h)),
+            _ => None,
+        }
+    }
+
+    fn value(&self, field: &str, value: &str, _now_ms: i64) -> Option<bool> {
+        match field {
+            "is" => Some(crate::shipped::Outcome::of(self).is() == value),
+            _ => None,
+        }
+    }
+}
+
 /// One item of the `:ci` board (NEX-159).
 #[derive(Debug, Clone, Copy)]
 pub enum BoardItem<'a> {

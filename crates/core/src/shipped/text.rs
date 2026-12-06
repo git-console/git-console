@@ -270,6 +270,104 @@ fn counts_line(view: &View<'_>, said: &Said<'_>) -> String {
     )
 }
 
+/// The Shipped tab's first line (the founder's mockup, doc 72): `41
+/// opened → 29 merged → 24 released · 1 reverted · 3 closed · 9 open, 6
+/// wait on you`. The same counts and marks as the md: a floor is `41+`,
+/// a search not read `?`. Open and wait on you count my open PRs of the
+/// window and those from before it.
+pub fn tab_counts(view: &View<'_>) -> String {
+    let said = Said::of(view);
+    let m = Kind::Merged;
+    let open_kinds_complete = view.complete(Kind::Created) && view.complete(Kind::OpenBefore);
+    let both_read = view.stored.search(Kind::Created).is_some()
+        && view.stored.search(Kind::OpenBefore).is_some();
+    let open_shown = |n: usize, floor: bool| match (both_read, open_kinds_complete && !floor) {
+        (false, _) => "?".to_owned(),
+        (true, false) => format!("{n}+"),
+        (true, true) => n.to_string(),
+    };
+    let open = said.n(Word::Open) + said.n(Word::OpenBefore);
+    let on_me = said.n(Word::WaitingOnYou) + said.n(Word::WaitingOnYouBefore);
+    let not_known = said.n(Word::WaitingNotKnown) + said.n(Word::WaitingNotKnownBefore);
+    format!(
+        "{} opened \u{2192} {} merged \u{2192} {} released \u{b7} {} reverted \u{b7} {} closed \u{b7} {} open, {} wait on you",
+        shown(view, said.n(Word::Opened), Kind::Created, false),
+        shown(view, said.n(Word::Merged), m, false),
+        shown(
+            view,
+            said.n(Word::Released),
+            m,
+            said.n(Word::ReleaseNotKnown) > 0
+        ),
+        shown(
+            view,
+            said.n(Word::Reverted),
+            m,
+            said.n(Word::RevertNotKnown) > 0
+        ),
+        shown(view, said.n(Word::Closed), Kind::Closed, false),
+        open_shown(open, false),
+        open_shown(on_me, not_known > 0),
+    )
+}
+
+/// The Shipped tab's second line: how much of the census was read, and
+/// for whom. `41 of 41 PRs read · what your token sees` when every search
+/// read every row: then the stored rows are all the PRs, each once.
+/// Else `900 of 1,016 search results read`: a PR opened and merged in
+/// the window is in two searches, and GitHub's counts say nothing of how
+/// many PRs that is (review of #938). Rows GitHub hid from the token are
+/// counted. A search not stored counts as not read.
+pub fn tab_read(view: &View<'_>) -> String {
+    let s = view.stored;
+    let searches: Vec<_> = Kind::ALL.iter().filter_map(|k| s.search(*k)).collect();
+    let read: u64 = searches.iter().map(|x| x.read).sum();
+    let total: u64 = searches.iter().map(|x| x.total).sum();
+    let hidden: u64 = searches.iter().map(|x| x.hidden).sum();
+    let whole = searches.len() == Kind::ALL.len() && searches.iter().all(|x| x.complete());
+    let mut out = if whole {
+        let prs = thousands(s.rows.len() as u64);
+        let unit = if s.rows.len() == 1 { "PR" } else { "PRs" };
+        format!("{prs} of {prs} {unit} read")
+    } else {
+        format!(
+            "{} of {} search results read",
+            thousands(read),
+            thousands(total)
+        )
+    };
+    if searches.len() < Kind::ALL.len() {
+        out.push_str(" \u{b7} a search not read");
+    }
+    if hidden > 0 {
+        out.push_str(&format!(
+            " \u{b7} {} hidden from your token",
+            thousands(hidden)
+        ));
+    }
+    out.push_str(" \u{b7} what your token sees");
+    if view.not_known > 0 {
+        out.push_str(&format!(
+            " \u{b7} {} not known to pass the filter",
+            view.not_known
+        ));
+    }
+    out
+}
+
+/// `1,016`.
+fn thousands(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// `--format md`: the window, the counts, then Released (by repo and
 /// release), In a prerelease (by repo and prerelease, #904), Merged, not
 /// released, Release not known, and Waits, each PR

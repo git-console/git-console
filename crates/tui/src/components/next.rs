@@ -4,7 +4,8 @@
 //! `r`. `z` snoozes the chosen PR until its head, CI or review changes.
 //! Two tabs, with the PR list's tab keys (NEX-158): what waits on me, and
 //! the snoozed PRs, where `z` wakes one. `Z` switches too. A third one,
-//! what is followed, once the session sent it (NEX-438, `following`). Stale review
+//! what is followed, once the session sent it (NEX-438, `following`), and
+//! with it a fourth, Shipped: my PRs of a window (NEX-440, `shipped`). Stale review
 //! requests fold into one line at their lane's end; `l` and `h` unfold
 //! and fold them (NEX-341).
 
@@ -34,6 +35,7 @@ use super::following::{self, Following};
 use super::form;
 use super::landed::TITLE_CAP;
 use super::rows::{Gone, Kind, Places, Rows};
+use super::shipped::Shipped;
 use super::status::{Fresh, NOT_KNOWN, filter_fact};
 use super::text::{clean, fit, width};
 use super::{Component, Ctx, Fact};
@@ -190,8 +192,8 @@ const KEYS_2: [Entry; XRAY + 1] = [
     crate::keys::XRAY,
 ];
 
-/// The keys with the third tab, which is there once the session sent what
-/// is followed (NEX-438).
+/// The keys with the third and fourth tabs, which are there once the
+/// session sent what is followed (NEX-438; Shipped, NEX-440).
 const KEYS_3: &[Entry] = &{
     let mut keys = KEYS_2;
     keys[TABS] = Entry {
@@ -201,9 +203,10 @@ const KEYS_3: &[Entry] = &{
             Key::char('1'),
             Key::char('2'),
             Key::char('3'),
+            Key::char('4'),
         ],
-        hint: "tab/1-3",
-        label: "waiting/snoozed/following",
+        hint: "tab/1-4",
+        label: "waiting/snoozed/following/shipped",
         ..keys[TABS]
     };
     keys
@@ -350,10 +353,12 @@ enum Tab {
     Snoozed,
     /// Only once the session sent what is followed.
     Following,
+    /// With Following (NEX-440): the tabs are numbered by their place.
+    Shipped,
 }
 
 impl Tab {
-    const ALL: [Self; 3] = [Self::Waiting, Self::Snoozed, Self::Following];
+    const ALL: [Self; 4] = [Self::Waiting, Self::Snoozed, Self::Following, Self::Shipped];
 }
 
 /// What the cursor is on: a PR, or one of its group lines, or an issue.
@@ -727,6 +732,10 @@ pub struct NextView {
     /// What is followed (NEX-438), with its own cursor. `None` until the
     /// session sent it: there is no such tab then.
     followed: Option<Following>,
+    /// My PRs of a window (NEX-440), shown with Following.
+    shipped: Shipped,
+    /// `:shipped` came before what is followed: its tab opens with it.
+    shipped_wanted: bool,
     /// The local time zone (ADR 0020), for the Following tab (#669).
     tz: jiff::tz::TimeZone,
     /// The lines under the column heads, built with the rows.
@@ -813,6 +822,10 @@ impl NextView {
                     f.toggle(&word);
                     return Action::Consumed;
                 }
+                if let Some(sh) = self.shipping_mut() {
+                    sh.toggle(&word);
+                    return Action::Consumed;
+                }
                 let step = filter_line::toggle(&mut self.query, &word);
                 return self.filter_step(step);
             }
@@ -825,6 +838,14 @@ impl NextView {
             };
             let step = q.key(key, &values);
             f.step(step);
+            return Action::Consumed;
+        }
+        if let Some(sh) = self.shipping_mut() {
+            let Some(q) = sh.editing() else {
+                return crate::keys::dispatch(self, key);
+            };
+            let step = q.key(key, &values);
+            sh.step(step);
             return Action::Consumed;
         }
         match self.query.as_mut().filter(|q| q.editing()) {
@@ -1041,7 +1062,7 @@ impl NextView {
         match (&self.shown, self.tab) {
             (Some(s), Tab::Waiting) => &s.queue.issues,
             (Some(s), Tab::Snoozed) => &s.snoozed_issues,
-            (None, _) | (_, Tab::Following) => &[],
+            (None, _) | (_, Tab::Following | Tab::Shipped) => &[],
         }
     }
 
@@ -1097,6 +1118,7 @@ impl NextView {
     /// The local time zone: the Following tab says main CI's clock time
     /// in it (#669). The app loads it before the first frame (ADR 0020).
     pub fn with_zone(mut self, tz: jiff::tz::TimeZone) -> Self {
+        self.shipped = std::mem::take(&mut self.shipped).with_zone(tz.clone());
         self.tz = tz;
         self
     }
@@ -1116,6 +1138,8 @@ impl NextView {
             tab: Tab::Waiting,
             by_f: false,
             followed: None,
+            shipped: Shipped::default(),
+            shipped_wanted: false,
             tz: jiff::tz::TimeZone::UTC,
             places: Places::default(),
             layout: Vec::new(),
@@ -1154,6 +1178,9 @@ impl NextView {
         if let Some(f) = self.following() {
             return f.facets();
         }
+        if let Some(sh) = self.shipping() {
+            return sh.facets();
+        }
         let all = self.tab_rows();
         let rows = self
             .passing
@@ -1174,7 +1201,7 @@ impl NextView {
         match (&self.shown, self.tab) {
             (Some(s), Tab::Waiting) => &s.queue.rows,
             (Some(s), Tab::Snoozed) => &s.snoozed,
-            (None, _) | (_, Tab::Following) => &[],
+            (None, _) | (_, Tab::Following | Tab::Shipped) => &[],
         }
     }
 
@@ -1195,8 +1222,28 @@ impl NextView {
             .filter(|_| self.tab == Tab::Following)
     }
 
+    /// The Shipped tab, when it is on screen (NEX-440).
+    fn shipping(&self) -> Option<&Shipped> {
+        (self.tab == Tab::Shipped).then_some(&self.shipped)
+    }
+
+    fn shipping_mut(&mut self) -> Option<&mut Shipped> {
+        (self.tab == Tab::Shipped).then_some(&mut self.shipped)
+    }
+
+    /// What the Shipped tab asks the session for.
+    fn ask_shipped(&self, sync: bool) -> Command {
+        Command::Shipped {
+            days: self.shipped.days(),
+            sync,
+        }
+    }
+
     /// The `/` text of the tab on screen, and whether it has the keys.
     fn filter_text(&self) -> &str {
+        if let Some(sh) = self.shipping() {
+            return sh.query().map_or("", FilterLine::text);
+        }
         match self.following() {
             Some(f) => f.query().map_or("", FilterLine::text),
             None => self.query.as_ref().map_or("", FilterLine::text),
@@ -1204,6 +1251,9 @@ impl NextView {
     }
 
     fn editing(&self) -> bool {
+        if let Some(sh) = self.shipping() {
+            return sh.query().is_some_and(FilterLine::editing);
+        }
         match self.following() {
             Some(f) => f.query().is_some_and(FilterLine::editing),
             None => self.query.as_ref().is_some_and(FilterLine::editing),
@@ -1212,7 +1262,7 @@ impl NextView {
 
     /// The tab beside the one on screen, of those that are there.
     fn beside(&self, next: bool) -> Tab {
-        let n = if self.followed.is_some() { 3 } else { 2 };
+        let n = if self.followed.is_some() { 4 } else { 2 };
         let at = self.tab as usize;
         Tab::ALL[(at + if next { 1 } else { n - 1 }) % n]
     }
@@ -1225,6 +1275,22 @@ impl NextView {
             FILTER => f.filter(),
             CLEAR => f.clear(),
             _ => return self.run_followed_row(index),
+        }
+        Some(Action::Consumed)
+    }
+
+    /// A key of the Shipped tab (NEX-440); `None`: it is the same in each
+    /// tab.
+    fn run_shipped(&mut self, index: usize, code: KeyCode) -> Option<Action> {
+        let sh = self.shipping_mut()?;
+        match index {
+            MOVE | ENDS | PAGE => sh.moves(code),
+            FILTER => sh.filter(),
+            CLEAR => sh.clear(),
+            SYNC => return Some(Action::Send(self.ask_shipped(true))),
+            OPEN => return Some(sh.subject().pr?.open(Goal::Pr)),
+            BROWSE => return Some(Action::Send(Command::Browse(sh.page()?))),
+            _ => return None,
         }
         Some(Action::Consumed)
     }
@@ -2249,12 +2315,23 @@ impl NextView {
         if let Some(f) = &self.followed {
             let held = f.held();
             out.push(tab("Following", count(held.unwrap_or(0), held.is_some())));
+            let held = self.shipped.held();
+            out.push(tab("Shipped", count(held.unwrap_or(0), held.is_some())));
         }
         out
     }
 
     fn header(&self, ctx: &Ctx<'_>, cols: usize) -> Vec<Line<'static>> {
         let t = ctx.theme;
+        if let Some(sh) = self.shipping() {
+            let tabs = self.tabs(t);
+            let at = self.tab as usize;
+            let mut out = vec![super::tabs::line(t, &tabs, at, sh.more(t), cols)];
+            out.extend(sh.header(t));
+            // Why the census read failed.
+            out.extend(sh.problem().map(|p| super::form::failed(p, t)));
+            return out;
+        }
         if let Some(f) = self.following() {
             let tabs = self.tabs(t);
             let at = self.tab as usize;
@@ -2432,6 +2509,10 @@ impl Component for NextView {
     }
 
     fn outside_scope(&self, scope: &ngt_core::scope::Scope) -> bool {
+        // NEX-440: the census is mine alone; the scope does not narrow it.
+        if self.shipping().is_some() {
+            return false;
+        }
         if let Some(f) = self.following() {
             return (f.query()).is_some_and(|q| scope.asked_outside(q.applied()));
         }
@@ -2439,6 +2520,7 @@ impl Component for NextView {
     }
 
     fn scope_tally(&self) -> Option<ngt_core::scope::Tally> {
+        self.shipping().is_none().then_some(())?;
         if let Some(f) = self.following() {
             let asked = f.query().into_iter().flat_map(|q| q.applied().full_repos());
             let mut tally = ngt_core::scope::Tally::new(asked.map(str::to_owned));
@@ -2509,6 +2591,10 @@ impl Component for NextView {
     /// The chosen row's PR from the cache, when the preview shows
     /// (founder, 2026-11-05).
     fn wants_preview(&mut self) -> Option<Command> {
+        // The Shipped tab has no preview yet (NEX-440).
+        if self.shipping().is_some() {
+            return None;
+        }
         if let Some(f) = self.following() {
             let want = f.below().want();
             return self.pane.wants(Some(want));
@@ -2538,6 +2624,19 @@ impl Component for NextView {
     /// long the oldest review request waits, and the filter. A search
     /// never synced may hold more: its count is `?`, its wait not known.
     fn facts(&self, ctx: &Ctx<'_>) -> Vec<Fact> {
+        if let Some(sh) = self.shipping() {
+            let (n, all) = sh.matched();
+            let showing = match sh.held() {
+                None => NOT_KNOWN.to_owned(),
+                Some(_) if n == all => format!("{all} PRs"),
+                Some(_) => format!("{n} of {all} PRs"),
+            };
+            return vec![
+                Fact::new("showing", showing),
+                Fact::new("window", format!("last {} days", sh.days())),
+                Fact::new("filter", filter_fact(sh.query().map(FilterLine::text))),
+            ];
+        }
         if let Some(f) = self.following() {
             let known = |fact: Option<String>| fact.unwrap_or_else(|| NOT_KNOWN.to_owned());
             return vec![
@@ -2630,6 +2729,9 @@ impl Component for NextView {
     }
 
     fn chosen_pr(&self) -> Option<&ngt_core::cache::PrSummary> {
+        if self.shipping().is_some() {
+            return None;
+        }
         if let Some(f) = self.following() {
             return f.chosen_pr();
         }
@@ -2637,6 +2739,9 @@ impl Component for NextView {
     }
 
     fn reopen(&self) -> Option<Command> {
+        if self.shipping().is_some() {
+            return Some(self.ask_shipped(false));
+        }
         Some(Command::Next { sync: false })
     }
 
@@ -2651,6 +2756,9 @@ impl Component for NextView {
     /// `d`, `C` and `T` keep their cells on an issue row with no fix
     /// (NEX-441), while a PR row or one with a fix is shown.
     fn reserved(&self, index: usize) -> bool {
+        if let Some(sh) = self.shipping() {
+            return matches!(index, DIFF | CHECKS | XRAY) && sh.matched().0 > 0;
+        }
         if let Some(f) = self.following() {
             return matches!(index, DIFF | CHECKS | XRAY) && f.any_pr();
         }
@@ -2660,6 +2768,9 @@ impl Component for NextView {
     }
 
     fn subject(&self) -> Subject<'_> {
+        if let Some(sh) = self.shipping() {
+            return sh.subject();
+        }
         if let Some(f) = self.following() {
             return f.subject();
         }
@@ -2683,6 +2794,17 @@ impl Component for NextView {
     }
 
     fn available(&self, index: usize) -> bool {
+        if let Some(sh) = self.shipping() {
+            return match index {
+                SYNC | TABS | SWITCH => true,
+                FILTER | FACETS => sh.held().is_some(),
+                CLEAR => sh.query().is_some(),
+                MOVE | ENDS | PAGE | OPEN | BROWSE | COPY => sh.chosen().is_some(),
+                // A snooze, a fold, the preview and since you looked are
+                // of the queue's rows.
+                _ => false,
+            };
+        }
         if let Some(f) = self.following() {
             return match index {
                 SYNC | TABS | SWITCH | FILTER | FACETS => true,
@@ -2715,6 +2837,10 @@ impl Component for NextView {
     }
 
     fn typing_hints(&self) -> Option<&'static [crate::keys::Entry]> {
+        if let Some(sh) = self.shipping() {
+            let q = sh.query().filter(|q| q.editing());
+            return q.map(FilterLine::typing_hints);
+        }
         if let Some(f) = self.following() {
             let q = f.query().filter(|q| q.editing());
             return q.map(FilterLine::typing_hints);
@@ -2750,6 +2876,9 @@ impl Component for NextView {
     /// What changed since the last read is marked and tinted until its
     /// row is chosen (NEX-255).
     fn next_frame_ms(&self, now_ms: i64, t: &crate::theme::Theme) -> Option<i64> {
+        if self.shipping().is_some() {
+            return None;
+        }
         if let Some(f) = self.following() {
             return self.pane.next_frame_ms(Some(f.below()), now_ms);
         }
@@ -2784,6 +2913,14 @@ impl Component for NextView {
             f.step(step);
             return Action::Consumed;
         }
+        if let Some(sh) = self.shipping_mut() {
+            let Some(q) = sh.editing() else {
+                return Action::None;
+            };
+            let step = q.paste(text);
+            sh.step(step);
+            return Action::Consumed;
+        }
         match self.query.as_mut().filter(|q| q.editing()) {
             Some(q) => {
                 let step = q.paste(text);
@@ -2796,6 +2933,20 @@ impl Component for NextView {
     /// The stalest search says how old the queue is; one that never
     /// synced makes it "not synced yet" (NEX-157).
     fn status(&self, ctx: &Ctx<'_>) -> Line<'static> {
+        // When the census was read; the read that runs, or why it failed.
+        if let Some(sh) = self.shipping() {
+            return Fresh {
+                at_ms: sh.age(),
+                reading: sh.syncing(),
+                connecting: false,
+                failed: sh.problem().map(|_| super::status::SYNC_FAILED),
+                stale_after_ms: STALE_AFTER_MS,
+                ended_ms: None,
+                no_age: Some("not read yet"),
+                no_age_short: Some("not read"),
+            }
+            .line(ctx);
+        }
         if let Some(f) = self.following() {
             return Fresh {
                 at_ms: f.age(ctx.now_ms),
@@ -2839,6 +2990,9 @@ impl Component for NextView {
         if self.following().is_some()
             && let Some(done) = self.run_following(index, key.code)
         {
+            return done;
+        }
+        if let Some(done) = self.run_shipped(index, key.code) {
             return done;
         }
         match (index, key.code) {
@@ -2891,13 +3045,20 @@ impl Component for NextView {
                     KeyCode::Char('1') => Tab::Waiting,
                     KeyCode::Char('2') => Tab::Snoozed,
                     KeyCode::Char('3') => Tab::Following,
+                    KeyCode::Char('4') => Tab::Shipped,
                     KeyCode::Char(_) if self.tab == Tab::Waiting => Tab::Snoozed,
                     KeyCode::Char(_) => Tab::Waiting,
                     KeyCode::BackTab => self.beside(false),
                     _ => self.beside(true),
                 };
                 self.by_f = false;
+                let before = self.tab;
                 self.go_to_tab(tab);
+                // The census as stored, and a read when none of its window
+                // is (NEX-440).
+                if self.tab == Tab::Shipped && before != Tab::Shipped {
+                    return Action::Send(self.ask_shipped(false));
+                }
             }
             (SYNC, _) => return Action::Send(Command::Next { sync: true }),
             (FOLD, code) => self.fold(code == KeyCode::Char('l')),
@@ -2985,6 +3146,19 @@ impl Component for NextView {
             if self.tab == Tab::Following {
                 self.pane.refresh();
             }
+            // `:shipped` came before what is followed (NEX-440).
+            if std::mem::take(&mut self.shipped_wanted) {
+                self.go_to_tab(Tab::Shipped);
+            }
+        }
+        if let Update::Shipped {
+            census,
+            days,
+            syncing,
+            problem,
+        } = event
+        {
+            (self.shipped).set(census.clone(), *days, *syncing, problem.clone());
         }
         if let Update::Scope(scope) = event {
             if let Some(f) = &mut self.followed {
@@ -2998,7 +3172,12 @@ impl Component for NextView {
             self.syncing = false;
             self.problem = Some(problem.clone());
         }
-        if self.facets.is_open() && matches!(event, Update::Next { .. } | Update::Followed(_)) {
+        if self.facets.is_open()
+            && matches!(
+                event,
+                Update::Next { .. } | Update::Followed(_) | Update::Shipped { .. }
+            )
+        {
             let text = self.filter_text().to_owned();
             self.facets.refresh(self.facet_data(), &text);
         }
@@ -3011,6 +3190,21 @@ impl Component for NextView {
 
     fn follow_key(&self) -> Option<ngt_core::follows::Key> {
         self.following()?.chosen_key()
+    }
+
+    fn show_shipped(&mut self, days: u32) -> Option<Command> {
+        self.by_f = false;
+        self.shipped.ask(days);
+        match self.followed {
+            Some(_) => self.go_to_tab(Tab::Shipped),
+            None => self.shipped_wanted = true,
+        }
+        Some(self.ask_shipped(true))
+    }
+
+    fn shared_text(&self, host: &str) -> Option<(&'static str, String)> {
+        let text = self.shipping()?.as_text(host)?;
+        Some(("shipped as text", text))
     }
 
     fn show_followed(&mut self, at: &[(String, u64)]) {
@@ -3030,7 +3224,11 @@ impl Component for NextView {
             height: area.height.saturating_sub(1),
             ..area
         };
-        if let Some(f) = self.following() {
+        if let Some(sh) = self.shipping() {
+            if let Some(q) = sh.query() {
+                q.render_popup(frame, above, ctx.theme, &self.values);
+            }
+        } else if let Some(f) = self.following() {
             if let Some(q) = f.query() {
                 q.render_popup(frame, above, ctx.theme, &self.values);
             }
@@ -3056,6 +3254,19 @@ impl Component for NextView {
             Layout::vertical([Constraint::Length(head_h), Constraint::Fill(1)]).areas(area);
         frame.render_widget(Paragraph::new(head), top);
         self.now_ms.set(ctx.now_ms);
+        if let Some(sh) = self.shipping() {
+            let body = match sh.query().filter(|q| q.shown()) {
+                Some(q) => {
+                    let [body, row] =
+                        Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(body);
+                    q.render_row(frame, row, t, &self.values, sh.matched());
+                    body
+                }
+                None => body,
+            };
+            sh.render(frame, body, ctx);
+            return;
+        }
         if let Some(f) = self.following() {
             let body = match f.query().filter(|q| q.shown()) {
                 Some(q) => {

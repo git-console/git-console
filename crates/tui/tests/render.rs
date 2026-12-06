@@ -6074,7 +6074,7 @@ fn bar_popup_80x24() {
     let h = bar_popup(IconSet::Unicode);
     let screen = h.screen(80, 24);
     // NEX-259: the count in the title, the keys on the bottom border.
-    assert!(screen.contains(" 9 of 34 "), "{screen}");
+    assert!(screen.contains(" 9 of 35 "), "{screen}");
     assert!(screen.contains("up/down choose · enter run"), "{screen}");
     assert!(screen.contains("› copy menu "), "{screen}");
     insta::assert_snapshot!(screen);
@@ -55342,6 +55342,10 @@ mod following_tab {
         let on = |h: &Harness| {
             let screen = h.screen(200, 50);
             let of = |what: &str| screen.contains(what);
+            // NEX-440: the Shipped tab says its window after the tabs.
+            if of("\u{b7} last 30 days") {
+                return 4;
+            }
             match (of("WHERE IT IS NOW"), of("each comes back when it changes")) {
                 (true, false) => 3,
                 (false, true) => 2,
@@ -55352,13 +55356,16 @@ mod following_tab {
         let mut h = shown(IconSet::Unicode);
         assert_eq!(on(&h), 3);
         let keys = [
+            (KeyCode::Tab, 4),
             (KeyCode::Tab, 1),
             (KeyCode::Tab, 2),
             (KeyCode::Tab, 3),
             (KeyCode::BackTab, 2),
             (KeyCode::BackTab, 1),
+            (KeyCode::BackTab, 4),
             (KeyCode::BackTab, 3),
             (KeyCode::Char('2'), 2),
+            (KeyCode::Char('4'), 4),
             (KeyCode::Char('3'), 3),
             (KeyCode::Char('1'), 1),
             (KeyCode::Char('Z'), 2),
@@ -55722,7 +55729,7 @@ mod following_tab {
         };
         assert_eq!(hint(&h), ["tab/1-2 waiting/snoozed"]);
         send(&mut h);
-        assert_eq!(hint(&h), ["tab/1-3 waiting/snoozed/following"]);
+        assert_eq!(hint(&h), ["tab/1-4 waiting/snoozed/following/shipped"]);
         // No row of the palette does nothing: not the place it is on.
         h.press(KeyCode::Char('3'));
         h.press(KeyCode::Char(':'));
@@ -56560,6 +56567,320 @@ mod following_tab {
         // Too few is what the rules say, not a fixture's slip.
         assert!(matches!(usual_ci(19), Expected::TooFew(_)));
         assert_eq!(usual_releases(4), Rhythm::TooFew);
+    }
+}
+
+/// NEX-440: the Shipped tab of `:next` (`docs/specs/follow.md` section 5),
+/// tab 4 beside Following.
+mod shipped_tab {
+    use super::*;
+    use ngt_core::cache::RepoRecord;
+    use ngt_core::shipped::{CensusPr, Kind, Listed, Row, Search, Stored};
+    use ngt_core::standing::{MainCi, Off, Stage, Standing, Track, Unknown};
+    use ngt_proto::{PrId, PrState};
+
+    fn at(stage: Stage, track: Track) -> Option<Standing> {
+        Some(Standing {
+            stage,
+            track,
+            ci: MainCi::Passed,
+            ci_unknown: None,
+            since_ms: Some(NOW - HOUR),
+            as_of_ms: Some(NOW - 3 * MIN),
+            old_ms: None,
+            old_after_ms: None,
+            release: (stage == Stage::Released).then(|| "v2.4.0".into()),
+            via: None,
+            prerelease: None,
+        })
+    }
+
+    const MERGED: Listed = Listed {
+        merged: true,
+        closed: false,
+        created: true,
+        open_before: false,
+    };
+    const OPEN: Listed = Listed {
+        merged: false,
+        closed: false,
+        created: true,
+        open_before: false,
+    };
+
+    fn row(
+        repo: (u64, &str),
+        number: u64,
+        title: Option<&str>,
+        state: PrState,
+        listed: Listed,
+        standing: Option<Standing>,
+        ago: i64,
+    ) -> Row {
+        let full_name = format!("ochre-labs/{}", repo.1);
+        Row {
+            id: PrId {
+                host: ngt_proto::Host::github_com(),
+                repo_db_id: repo.0,
+                number,
+            },
+            pr: CensusPr {
+                repo: RepoRecord {
+                    db_id: repo.0,
+                    node_id: format!("R_{}", repo.0),
+                    full_name: full_name.clone(),
+                    is_private: false,
+                },
+                number,
+                node_id: format!("PR_{number}"),
+                url: format!("https://github.com/{full_name}/pull/{number}"),
+                state,
+                is_draft: false,
+                created_at_ms: NOW - ago - DAY,
+                merged_at_ms: (state == PrState::Merged).then_some(NOW - ago),
+                closed_at_ms: (state != PrState::Open).then_some(NOW - ago),
+                head_ref: Some(format!("codex/fix-{number}")),
+                base_ref: Some("main".into()),
+                merge_oid: None,
+                labels: vec!["agent".into()],
+                labels_whole: true,
+            },
+            listed,
+            standing,
+            release_unknown: false,
+            title: title.map(str::to_owned),
+        }
+    }
+
+    const API: (u64, &str) = (1, "api-gateway");
+    const IOS: (u64, &str) = (2, "mobile-ios");
+    const WEB: (u64, &str) = (3, "web-app");
+    const BILL: (u64, &str) = (4, "billing");
+
+    pub(super) fn census(days: u32) -> Stored {
+        let m = PrState::Merged;
+        let rows = vec![
+            row(
+                API,
+                4801,
+                Some("Split the middleware"),
+                m,
+                MERGED,
+                at(Stage::Released, Track::On),
+                6 * DAY,
+            ),
+            row(
+                API,
+                4790,
+                Some("Drop the old session table"),
+                m,
+                MERGED,
+                at(Stage::Released, Track::On),
+                8 * DAY,
+            ),
+            row(
+                IOS,
+                2210,
+                Some("Cache avatar images"),
+                m,
+                MERGED,
+                at(Stage::Unreleased, Track::On),
+                HOUR,
+            ),
+            row(
+                WEB,
+                9921,
+                Some("Move settings to new router"),
+                m,
+                MERGED,
+                at(Stage::Unreleased, Track::Off(Off::MainRedSince)),
+                2 * DAY,
+            ),
+            row(
+                BILL,
+                1180,
+                None,
+                m,
+                MERGED,
+                at(Stage::Landed, Track::Unknown(Unknown::ReleaseNotKnown)),
+                21 * DAY,
+            ),
+            row(
+                BILL,
+                1204,
+                Some("Retry Stripe webhooks once"),
+                PrState::Open,
+                OPEN,
+                at(Stage::Review, Track::Off(Off::ChecksFail(Some(2)))),
+                3 * HOUR,
+            ),
+            row(API, 4812, None, PrState::Open, OPEN, None, 5 * HOUR),
+        ];
+        let search = |kind, n| Search {
+            kind,
+            total: n,
+            read: n,
+            hidden: 0,
+        };
+        Stored {
+            days,
+            from_ms: NOW - i64::from(days) * DAY,
+            to_ms: NOW - 3 * MIN,
+            read_at_ms: NOW - 3 * MIN,
+            scopes: "repo".into(),
+            searches: vec![
+                search(Kind::Merged, 5),
+                search(Kind::Closed, 0),
+                search(Kind::Created, 7),
+                search(Kind::OpenBefore, 0),
+            ],
+            rows,
+        }
+    }
+
+    pub(super) fn answered(h: &mut Harness, census: Option<Stored>, days: u32, syncing: bool) {
+        h.app.update(&Update::Shipped {
+            census: census.map(std::sync::Arc::new),
+            days,
+            syncing,
+            problem: None,
+        });
+    }
+
+    /// The Following tab, then `4`: the census of 30 days as stored.
+    fn opened(mut h: Harness) -> Harness {
+        super::following_tab::sent(&mut h, Vec::new(), Some(NOW - 3 * MIN));
+        h.press(KeyCode::Char('F'));
+        super::next_view::answered(&mut h, super::next_view::shown(), false, None);
+        h.press(KeyCode::Char('4'));
+        answered(&mut h, Some(census(30)), 30, false);
+        let _ = commands_of(&mut h);
+        h
+    }
+
+    pub(super) fn shown(icons: IconSet) -> Harness {
+        opened(Harness::new(icons).with(normal()))
+    }
+
+    #[test]
+    fn shipped_80x24() {
+        insta::assert_snapshot!(shown(IconSet::Unicode).screen(80, 24));
+    }
+
+    #[test]
+    fn shipped_200x50() {
+        insta::assert_snapshot!(shown(IconSet::Unicode).screen(200, 50));
+    }
+
+    #[test]
+    fn shipped_ascii_80x24() {
+        insta::assert_snapshot!(shown(IconSet::Ascii).screen(80, 24));
+    }
+
+    /// The tab asks for its census when it shows, `r` reads it again, and
+    /// `:shipped --since 7d` reads that window. The header says the counts
+    /// and how much was read; the status line how old it is. Each row is
+    /// in one group; Enter finds the PR; `y` offers `shipped as text`.
+    #[test]
+    fn the_tab_asks_counts_and_acts_on_the_row() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        super::following_tab::sent(&mut h, Vec::new(), Some(NOW - 3 * MIN));
+        h.press(KeyCode::Char('F'));
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('4'));
+        assert!(
+            commands_of(&mut h).contains(&Command::Shipped {
+                days: 30,
+                sync: false
+            }),
+            "the tab asks for its census"
+        );
+        answered(&mut h, None, 30, true);
+        let screen = h.screen(120, 34);
+        assert!(
+            screen.contains("Reading my PRs of the last 30 days"),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("4 Shipped ?"),
+            "not known, never 0: {screen}"
+        );
+        answered(&mut h, Some(census(30)), 30, false);
+        let screen = h.screen(160, 40);
+        assert!(
+            screen.contains("7 opened \u{2192} 5 merged \u{2192} 2+ released"),
+            "{screen}"
+        );
+        // Seven PRs; twelve search results, as five are opened and merged
+        // in the window (review of #938).
+        assert!(screen.contains("7 of 7 PRs read"), "{screen}");
+        assert!(screen.contains("released in v2.4.0"), "{screen}");
+        assert!(screen.contains("not seen in a release  2"), "{screen}");
+        assert!(screen.contains("3m ago"), "the census's age: {screen}");
+        h.press(KeyCode::Char('r'));
+        assert!(commands_of(&mut h).contains(&Command::Shipped {
+            days: 30,
+            sync: true
+        }));
+        // Enter finds the PR by its repo and number: the census holds no
+        // summary to open from.
+        h.press(KeyCode::Enter);
+        let screen = h.screen(160, 40);
+        assert!(screen.contains("#4801"), "{screen}");
+        // `y`: the copy menu's last row is the text to share.
+        let mut h = shown(IconSet::Unicode);
+        h.press(KeyCode::Char('y'));
+        let screen = h.screen(120, 34);
+        assert!(screen.contains("shipped as text"), "{screen}");
+        // `f` keeps one count's rows.
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Char('f'));
+        let screen = h.screen(120, 34);
+        assert!(screen.contains("not-seen-in-release"), "{screen}");
+        // `:shipped --since 7d` reads the census of 7 days.
+        let mut h = shown(IconSet::Unicode);
+        h.press(KeyCode::Char(':'));
+        type_text(&mut h, "shipped --since 7d");
+        h.press(KeyCode::Enter);
+        assert!(commands_of(&mut h).contains(&Command::Shipped {
+            days: 7,
+            sync: true
+        }));
+        // "Reading" only while the session reads it (review of #938).
+        answered(&mut h, Some(census(30)), 7, true);
+        let screen = h.screen(160, 40);
+        assert!(screen.contains("reading the last 7 days"), "{screen}");
+        answered(&mut h, Some(census(30)), 7, false);
+        let screen = h.screen(160, 40);
+        assert!(
+            screen.contains("last 30 days shown, 7 days not read"),
+            "{screen}"
+        );
+        assert!(!screen.contains("reading the last"), "{screen}");
+    }
+
+    /// A group's head names a release and a repo, host text: it is cleaned
+    /// as every cell is, so it is as wide on every terminal (review of
+    /// #938). A skin tone and a variation selector go.
+    #[test]
+    fn a_group_head_is_cleaned_as_the_cells_are() {
+        let mut h = shown(IconSet::Unicode);
+        let mut c = census(30);
+        for r in &mut c.rows {
+            if let Some(s) = &mut r.standing
+                && s.release.is_some()
+            {
+                s.release = Some("v2.4.0-\u{2764}\u{FE0F}\u{1F3FD}".into());
+            }
+        }
+        answered(&mut h, Some(c), 30, false);
+        let screen = h.screen(120, 34);
+        assert!(
+            screen.contains("released in v2.4.0-\u{2764} \u{b7}"),
+            "{screen}"
+        );
+        assert!(!screen.contains('\u{1F3FD}'), "{screen}");
+        assert!(!screen.contains('\u{FE0F}'), "{screen}");
     }
 }
 

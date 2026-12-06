@@ -331,6 +331,13 @@ impl Demo {
                 }
             }
             Command::Next { .. } => Answer::one(self.next()),
+            // NEX-440: the world holds no census of my PRs.
+            Command::Shipped { days, .. } => Answer::one(Update::Shipped {
+                census: None,
+                days,
+                syncing: false,
+                problem: Some(not_held()),
+            }),
             // Kept for this run only: the queue shows it, no file does.
             Command::Snooze { id, fingerprint } => {
                 match fingerprint {

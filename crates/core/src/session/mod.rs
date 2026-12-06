@@ -645,6 +645,15 @@ pub enum Update {
     /// What is followed (NEX-438). Until the first one nothing is known of
     /// it, and no view offers it.
     Followed(std::sync::Arc<crate::followed::FollowedView>),
+    /// The Shipped tab (NEX-440): the stored census, whatever its window
+    /// (`None`: none stored), the window asked for in days, `syncing`
+    /// while its read from the host runs, and why the last read failed.
+    Shipped {
+        census: Option<std::sync::Arc<crate::shipped::Stored>>,
+        days: u32,
+        syncing: bool,
+        problem: Option<String>,
+    },
     /// Viewed marks ready to confirm (NEX-297).
     ViewedPrepared(Box<crate::viewed::Plan>),
     /// Viewed marks that did not reach the host: the PR moved, the read
@@ -888,6 +897,7 @@ impl Update {
             Self::Next { .. } => "Next",
             Self::NextFailed { .. } => "NextFailed",
             Self::Followed(_) => "Followed",
+            Self::Shipped { .. } => "Shipped",
             Self::JobLogFailed { .. } => "JobLogFailed",
             Self::LandingRuns(_) => "LandingRuns",
             Self::LandingRunsFailed { .. } => "LandingRunsFailed",
@@ -970,6 +980,9 @@ pub enum CopyWhat {
     /// A PR's head branch name (NEX-170): host text, copied only when it
     /// passes `web::checked_branch`, never changed.
     Branch(String),
+    /// Text a view built to share (NEX-440: the Shipped tab's md, counts
+    /// and links built by ngt, host text escaped): copied as it is.
+    Text(String),
 }
 
 /// What the front-end asks for.
@@ -1228,6 +1241,11 @@ pub enum Command {
     /// built-in search is due for a focused refresh, sync the searches
     /// and my PRs' details, and send it again. Answered with `Next`.
     Next { sync: bool },
+    /// The Shipped tab (NEX-440) shows the census of `days`: send it as
+    /// stored, then read it from the host when `sync` (`r`) or when the
+    /// cache holds no census of that window, and send it again.
+    /// Answered with `Shipped`.
+    Shipped { days: u32, sync: bool },
     /// The issues view shows tab `tab` (NEX-422): send it as stored, then
     /// sync it when `sync` (`r`) or when it is due, and while it stays on
     /// screen. Answered with `IssueTab` and `IssueTabSizes`.
@@ -1452,6 +1470,14 @@ fn ms(d: Duration) -> i64 {
 /// (NEX-212). The log gets `log_text`, which keeps host messages out;
 /// `Internal` and `Cache` messages are logged whole, so they must hold
 /// no host text. The view gets the whole message.
+/// The Shipped tab's read of the stored census (NEX-440), off the loop.
+fn shipped_stored<'a, P: 'a>(cache: Cache, days: u32, sync: bool, clock: Clock) -> Pending<'a, P> {
+    Box::pin(async move {
+        let read = cache.census(clock()).await;
+        Done::ShippedStored(cache, days, sync, read)
+    })
+}
+
 fn logged(what: &str, e: &Error) -> String {
     tracing::warn!(code = e.code().as_str(), "{what}: {}", e.log_text());
     e.to_string()
@@ -2786,6 +2812,12 @@ struct PrefetchContext {
 
 enum Done<P> {
     Connected(Result<Connected<P>>),
+    /// The stored census read for the Shipped tab (NEX-440): the cache it
+    /// was read from, the window asked, whether to read it from the host
+    /// next, and what the read gave.
+    ShippedStored(Cache, u32, bool, Result<Option<crate::shipped::Stored>>),
+    /// The census read from the host and stored (NEX-440).
+    ShippedSynced(Cache, u32, Result<()>),
     /// An issue tab's sync (NEX-422): the cache it wrote to, the tab's
     /// index, and what it did.
     IssuesSynced(
@@ -9117,6 +9149,14 @@ async fn run_loop<P, C, F>(
     let mut log_for: Option<(String, u64)> = None;
     let mut log_again: Option<(String, u64)> = None;
     let mut jobs_pending: Option<Pending<'_, P>> = None;
+    // The Shipped tab's reads (NEX-440): the stored census, then the
+    // host's; a newer ask replaces one that runs, except an ask that does
+    // not sync, for the window a running sync reads (review of #938: the
+    // tab shown again dropped the read of `r`). `shipped_syncing`: the
+    // cache and window of the sync that runs, or that the stored read was
+    // asked to start.
+    let mut shipped_pending: Option<Pending<'_, P>> = None;
+    let mut shipped_syncing: Option<(std::path::PathBuf, u32)> = None;
     // `:xray path` (NEX-234): one read at a time, and the path it is for.
     let mut path_pending: Option<Pending<'_, P>> = None;
     let mut path_for: Option<crate::xray::path::Ask> = None;
@@ -9820,6 +9860,30 @@ async fn run_loop<P, C, F>(
                     }
                     true
                 }
+                Some(Command::Shipped { days, sync }) => match s.shown.clone() {
+                    // The sync of this window runs: its answer comes.
+                    Some((cache, _))
+                        if !sync
+                            && (shipped_syncing.as_ref())
+                                .is_some_and(|(at, d)| *d == days && at == cache.path()) =>
+                    {
+                        true
+                    }
+                    Some((cache, _)) => {
+                        shipped_syncing = sync.then(|| (cache.path().to_owned(), days));
+                        shipped_pending = Some(shipped_stored(cache, days, sync, s.clock));
+                        true
+                    }
+                    None => {
+                        s.send(Update::Shipped {
+                            census: None,
+                            days,
+                            syncing: false,
+                            problem: Some(s.no_account().to_owned()),
+                        })
+                        .await
+                    }
+                },
                 Some(Command::IssueTab { tab, sync }) => s.issue_tab_shown(tab, sync).await,
                 Some(Command::IssuesLeft) => {
                     s.issues_left();
@@ -10369,6 +10433,8 @@ async fn run_loop<P, C, F>(
                     | Done::Prefetched(..)
                     | Done::PrefetchPlanned(..)
                     | Done::Resynced(..)
+                    | Done::ShippedStored(..)
+                    | Done::ShippedSynced(..)
                     | Done::Events(..) => {
                         unreachable!("finds and writes run in their own slots")
                     }
@@ -10593,6 +10659,63 @@ async fn run_loop<P, C, F>(
                         .await
                     }
                     _ => unreachable!("only logs run here"),
+                }
+            },
+            done = async { shipped_pending.as_mut().expect("guarded").await }, if shipped_pending.is_some() => {
+                shipped_pending = None;
+                shipped_syncing = None;
+                let shown = s.shown.as_ref().map(|(c, _)| c.path().to_owned());
+                match done {
+                    // Another account's cache is on screen now.
+                    Done::ShippedStored(cache, ..) | Done::ShippedSynced(cache, ..)
+                        if shown.as_deref() != Some(cache.path()) => true,
+                    Done::ShippedStored(cache, days, sync, read) => {
+                        let (census, problem) = match read {
+                            Ok(c) => (c, None),
+                            Err(e) => (None, Some(logged("reading the census failed", &e))),
+                        };
+                        // No census of this window, or `r`: read it.
+                        let read = problem.is_none()
+                            && (sync || census.as_ref().is_none_or(|c| c.days != days));
+                        let host = s.provider.clone().filter(|_| read && s.reads_host());
+                        let syncing = host.is_some();
+                        if let Some(provider) = host {
+                            shipped_syncing = Some((cache.path().to_owned(), days));
+                            let clock = s.clock;
+                            let cache = cache.clone();
+                            shipped_pending = Some(Box::pin(as_user(async move {
+                                let done =
+                                    crate::shipped::sync(provider.as_ref(), &cache, days, clock).await;
+                                Done::ShippedSynced(cache, days, done)
+                            })));
+                        }
+                        s.send(Update::Shipped {
+                            census: census.map(Arc::new),
+                            days,
+                            syncing,
+                            problem,
+                        })
+                        .await
+                    }
+                    Done::ShippedSynced(cache, days, done) => match done {
+                        Ok(()) => {
+                            shipped_pending = Some(shipped_stored(cache, days, false, s.clock));
+                            true
+                        }
+                        Err(e) => {
+                            let problem = logged("reading the census from the host failed", &e);
+                            // What is stored stays: a failed read stores nothing.
+                            let census = cache.census((s.clock)()).await.ok().flatten();
+                            s.send(Update::Shipped {
+                                census: census.map(Arc::new),
+                                days,
+                                syncing: false,
+                                problem: Some(problem),
+                            })
+                            .await
+                        }
+                    },
+                    _ => unreachable!("only the census runs here"),
                 }
             },
             done = async { jobs_pending.as_mut().expect("guarded").await }, if jobs_pending.is_some() => {

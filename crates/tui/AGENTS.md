@@ -1088,3 +1088,11 @@ actionable.
 - `:next`'s approval facts (#672 part 2) are title tags (`[approval
   old]`, `[bot approval only]`), not parts of WHY: WHY is cut first at
   80 and 120 columns, and an added part there was never seen.
+- The Shipped tab (NEX-440, `components/shipped.rs`) is tab 4 of
+  `:next`. `tabs::line` numbers tabs by their place, so it shows only
+  with tab 3 (Following); a `:shipped` that comes first is kept
+  (`shipped_wanted`) and opens the tab when what is followed arrives.
+  Its rows group by `shipped::Outcome` in core; pass `(index, &Row)` to
+  `shipped::groups`, never look a row up by pointer per row (quadratic at
+  5,000 rows). A view's text for the copy menu's last row comes from
+  `Component::shared_text` (`CopyWhat::Text`).

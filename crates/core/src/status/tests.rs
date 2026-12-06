@@ -81,6 +81,7 @@ fn census_row(number: u64, state: PrState, listed: Listed, standing: Option<Stan
         listed,
         standing,
         release_unknown: false,
+        title: None,
     }
 }
 

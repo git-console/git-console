@@ -172,10 +172,13 @@ pub(super) fn census(conn: &Connection, host: &Host, now_ms: i64) -> Result<Opti
             repo_db_id: pr.repo.db_id,
             number: pr.number,
         };
+        let held = stored.remove(&(pr.repo.db_id, pr.number));
+        // The title of the row ngt holds, whatever its state.
+        let title = held.as_ref().map(|(s, _)| s.title.clone());
         let (standing, release_unknown) = standing_of(
             host,
             &pr,
-            stored.remove(&(pr.repo.db_id, pr.number)),
+            held,
             (read_at_ms, now_ms),
             (&tx, &id, &mut facts),
         )?;
@@ -185,6 +188,7 @@ pub(super) fn census(conn: &Connection, host: &Host, now_ms: i64) -> Result<Opti
             listed,
             standing,
             release_unknown,
+            title,
         });
     }
     tx.commit().map_err(|e| Error::cache("end read", e))?;

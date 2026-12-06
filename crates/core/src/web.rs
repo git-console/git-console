@@ -313,6 +313,7 @@ pub fn copy_text(page: &Page, what: &CopyWhat, host: Option<&Host>) -> Option<St
             pr_of(page)?;
             checked_branch(name).map(str::to_owned)
         }
+        CopyWhat::Text(text) => Some(text.clone()),
         CopyWhat::Title(title) => {
             pr_of(page)?;
             let title = crate::text::clean(title);

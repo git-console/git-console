@@ -2340,8 +2340,29 @@ impl App {
             grammar::Command::AgentContext(_) => {
                 return Err("agent-context runs in a shell: ngt agent-context <PR>".into());
             }
-            grammar::Command::Shipped(_) => {
-                return Err("shipped runs in a shell: ngt shipped --sync".into());
+            // NEX-440 (founder, 2026-12-05): `:shipped --since 7d` opens
+            // the Shipped tab of `:next` with that window. Text to share and
+            // the filters run in a shell; the tab's `/` filters.
+            grammar::Command::Shipped(args) => {
+                if args.format.is_some()
+                    || args.receipt
+                    || args.public
+                    || args.repo.is_some()
+                    || args.head_prefix.is_some()
+                    || args.label.is_some()
+                {
+                    return Err(
+                        "shipped's text and filters run in a shell: ngt shipped --format md; \
+                                the tab filters with /"
+                            .into(),
+                    );
+                }
+                self.bar = None;
+                self.handle_action(self.next_view());
+                if let Some(c) = self.top_mut().show_shipped(args.since) {
+                    self.send(c);
+                }
+                return Ok(());
             }
             grammar::Command::Status(_) => {
                 return Err("status runs in a shell: ngt status --line".into());
@@ -3168,6 +3189,11 @@ impl App {
         // Last: the rows above keep their places.
         let account = self.account.clone().filter(|_| self.accounts > 1);
         wants.push((CopyWhat::AgentContext(account), "agent context"));
+        // NEX-440: what the view builds to share, after every PR row.
+        let domain = host.as_ref().map_or("github.com", |h| h.domain());
+        if let Some((name, text)) = self.top().shared_text(domain) {
+            wants.push((CopyWhat::Text(text), name));
+        }
         let items: Vec<(CopyWhat, &'static str, String)> = wants
             .into_iter()
             .filter_map(|(what, name)| {

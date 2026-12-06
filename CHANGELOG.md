@@ -7,6 +7,13 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- The Shipped tab of `:next` (NEX-440), tab 4 beside Following: my PRs
+  of the window, counted (`41 opened → 29 merged → 24 released · 1
+  reverted · 3 closed · 9 open, 6 wait on you`), how much of the census
+  was read, then each PR in the group of its outcome with its path cells,
+  words and age. `r` reads the census again; `:shipped --since 7d` opens
+  the tab on that window; `f` keeps one count's rows; `y`'s menu ends
+  with `shipped as text` (the md of `ngt shipped --format md`).
 - `ngt status --line` (NEX-440): one line for tmux, herdr or a
   statusline, from the cache only: `2 off track · 6+ wait on you · 4 not
   released · 3m ago`. Off track is the Following tab's count; wait on

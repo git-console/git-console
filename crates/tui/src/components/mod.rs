@@ -42,6 +42,7 @@ mod rows;
 pub mod runs;
 pub mod scope_picker;
 pub mod search;
+pub mod shipped;
 pub mod status;
 mod tabs;
 pub(crate) mod text;
@@ -717,6 +718,20 @@ pub trait Component {
     /// `F` came to this view: show what is followed, on the first of these
     /// PRs and issues that is.
     fn show_followed(&mut self, _at: &[(String, u64)]) {}
+
+    /// `:shipped --since 7d` came to this view (NEX-440): show the Shipped
+    /// tab with that window. What to ask the session; `None`: it does not
+    /// show Shipped.
+    fn show_shipped(&mut self, _days: u32) -> Option<ngt_core::session::Command> {
+        None
+    }
+
+    /// Text the view builds to share, for the copy menu's last row: its
+    /// name and the text (NEX-440: `shipped as text`). `host`: the
+    /// account's host's domain.
+    fn shared_text(&self, _host: &str) -> Option<(&'static str, String)> {
+        None
+    }
 
     /// What the cursor is on (NEX-441), from what the view holds. Asked
     /// for in each frame: it allocates nothing.

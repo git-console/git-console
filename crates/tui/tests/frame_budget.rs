@@ -5105,6 +5105,168 @@ fn a_keystroke_in_a_full_following_tab_repaints_within_budget() {
     within_budget("following: key to frame", times);
 }
 
+/// NEX-440: the Shipped tab with a census of 5,000 PRs (a busy account's
+/// 90 days held about 2,000; doc 72), every outcome, long titles and
+/// repo names. Its arrival, the moves, the `f` picker and a typed filter
+/// fit the budget.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_keystroke_in_a_full_shipped_tab_repaints_within_budget() {
+    use ngt_core::cache::RepoRecord;
+    use ngt_core::shipped::{CensusPr, Kind, Listed, Row, Search, Stored};
+    use ngt_core::standing::{MainCi, Off, Stage, Standing, Track, Unknown};
+    use ngt_proto::PrState;
+    const ROWS: u64 = 5_000;
+    let _serial = serial();
+    let (mut app, mut term) = queue::app_with_full_list();
+    let rows: Vec<Row> = (0..ROWS)
+        .map(|i| {
+            let (state, stage, track) = match i % 6 {
+                0 => (PrState::Merged, Stage::Released, Track::On),
+                1 => (
+                    PrState::Merged,
+                    Stage::Unreleased,
+                    Track::Off(Off::MainRedSince),
+                ),
+                2 => (
+                    PrState::Merged,
+                    Stage::Landed,
+                    Track::Unknown(Unknown::ReleaseNotKnown),
+                ),
+                3 => (
+                    PrState::Open,
+                    Stage::Review,
+                    Track::Off(Off::ChecksFail(Some(3))),
+                ),
+                4 => (PrState::Open, Stage::Review, Track::On),
+                _ => (PrState::Closed, Stage::Closed, Track::On),
+            };
+            let listed = Listed {
+                merged: state == PrState::Merged,
+                closed: state == PrState::Closed,
+                created: true,
+                open_before: false,
+            };
+            let repo_id = 1 + i % 40;
+            let full_name = format!(
+                "example-org-{}/service-with-a-long-name-{repo_id:02}",
+                i % 7
+            );
+            Row {
+                id: ngt_proto::PrId {
+                    host: ngt_proto::Host::github_com(),
+                    repo_db_id: repo_id,
+                    number: 10_000 + i,
+                },
+                pr: CensusPr {
+                    repo: RepoRecord {
+                        db_id: repo_id,
+                        node_id: format!("R_{repo_id}"),
+                        full_name: full_name.clone(),
+                        is_private: false,
+                    },
+                    number: 10_000 + i,
+                    node_id: format!("PR_{i}"),
+                    url: format!("https://github.com/{full_name}/pull/{}", 10_000 + i),
+                    state,
+                    is_draft: false,
+                    created_at_ms: queue::NOW - (i as i64 * 7_919 % 90) * 86_400_000,
+                    merged_at_ms: (state == PrState::Merged)
+                        .then_some(queue::NOW - i as i64 * 60_000),
+                    closed_at_ms: (state != PrState::Open)
+                        .then_some(queue::NOW - i as i64 * 60_000),
+                    head_ref: Some(format!("codex/fix-{i}")),
+                    base_ref: Some("main".into()),
+                    merge_oid: None,
+                    labels: vec!["agent".into(), format!("area-{}", i % 30)],
+                    labels_whole: true,
+                },
+                listed,
+                standing: Some(Standing {
+                    stage,
+                    track,
+                    ci: MainCi::Passed,
+                    ci_unknown: None,
+                    since_ms: Some(queue::NOW - (i as i64 * 7_919 % 500) * 60_000),
+                    as_of_ms: Some(queue::NOW),
+                    old_ms: None,
+                    old_after_ms: None,
+                    release: (stage == Stage::Released).then(|| format!("v2.{}.0", i % 300)),
+                    via: None,
+                    prerelease: None,
+                }),
+                release_unknown: false,
+                title: (i % 9 != 0)
+                    .then(|| "Retry token refresh on 401 with a backoff that grows ".repeat(5)),
+            }
+        })
+        .collect();
+    let search = |kind, n| Search {
+        kind,
+        total: n,
+        read: n,
+        hidden: 0,
+    };
+    let census = std::sync::Arc::new(Stored {
+        days: 90,
+        from_ms: queue::NOW - 90 * 86_400_000,
+        to_ms: queue::NOW,
+        read_at_ms: queue::NOW,
+        scopes: "repo".into(),
+        searches: vec![
+            search(Kind::Merged, ROWS / 2),
+            search(Kind::Closed, ROWS / 6),
+            search(Kind::Created, ROWS),
+            search(Kind::OpenBefore, 0),
+        ],
+        rows,
+    });
+    let followed = std::sync::Arc::new(ngt_core::followed::FollowedView {
+        rows: Vec::new(),
+        read_at_ms: Some(queue::NOW),
+        held_out: Some(0),
+        problem: None,
+    });
+    app.update(&ngt_core::session::Update::Followed(followed));
+    app.handle_key(KeyEvent::from(KeyCode::Char('F')));
+    app.handle_key(KeyEvent::from(KeyCode::Char('4')));
+    let update = ngt_core::session::Update::Shipped {
+        census: Some(census),
+        days: 30,
+        syncing: false,
+        problem: None,
+    };
+    // The window asked for is the tab's (30 days by default).
+    let arrivals = timed_arrivals(&mut app, &mut term, &update);
+    within_budget("shipped: arrival", arrivals);
+    let keys = [
+        KeyCode::Char('j'),
+        KeyCode::PageDown,
+        KeyCode::Char('G'),
+        KeyCode::Char('k'),
+        KeyCode::Char('f'),
+        KeyCode::Esc,
+        KeyCode::Char('g'),
+    ];
+    let times: Vec<Duration> = (0..200)
+        .map(|i| {
+            let start = Instant::now();
+            app.handle_key(KeyEvent::from(keys[i % keys.len()]));
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    within_budget("shipped: key to frame", times);
+    within_budget(
+        "shipped filter key to frame",
+        typed_filter(
+            &mut app,
+            &mut term,
+            "is:not-seen-in-release service-with-a-long-name-07",
+        ),
+    );
+}
+
 /// #669: the Following tab at its limit, every row waiting on main CI or
 /// on a release with its repo's number, which its preview says. The
 /// numbers come with the read: the frame reads nothing. Its arrival and

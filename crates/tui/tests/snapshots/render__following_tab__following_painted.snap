@@ -4,7 +4,7 @@ expression: "super::diff_view::painted(&h, 120, 24)"
 ---
  ngt · torben@github.com · next                                                                           synced 3m ago
 ccccc
- 1 Waiting on me 6   2 Snoozed 1   3 Following 7   ────────────────────────────────────────────────────────────────────
+ 1 Waiting on me 6   2 Snoozed 1   3 Following 7   4 Shipped ?   ──────────────────────────────────────────────────────
 ..............................................cc
 
   PR                        TITLE                                     PATH  WHERE IT IS NOW                       SINCE
@@ -32,4 +32,4 @@ c.....................................................................gc
 
 
 
- j/k move · enter open · : command · r sync · / filter · A activity · L landed · tab/1-3 tabs · esc back · ? all keys
+ j/k move · enter open · : command · r sync · / filter · A activity · L landed · tab/1-4 tabs · esc back · ? all keys

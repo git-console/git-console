@@ -54,6 +54,10 @@ type ActivityCall = (u64, Option<String>, Option<String>);
 
 #[derive(Default)]
 struct State {
+    /// `census_page` answers (NEX-440); with none queued, an empty page.
+    /// And how many pages were asked.
+    census: Mutex<VecDeque<Result<crate::shipped::CensusPage>>>,
+    census_asked: AtomicU32,
     /// Lookups of a repo by name, and whether `down/` answers (#775).
     lookups: AtomicU32,
     up: AtomicBool,
@@ -427,6 +431,23 @@ struct Fake(Arc<State>);
 impl Provider for Fake {
     fn graphql_budget(&self) -> Option<crate::provider::Budget> {
         *self.0.budget.lock().unwrap()
+    }
+
+    async fn census_page(
+        &self,
+        _kind: crate::shipped::Kind,
+        _from_ms: i64,
+        _to_ms: i64,
+        _after: Option<String>,
+    ) -> Result<crate::shipped::CensusPage> {
+        self.0.census_asked.fetch_add(1, Ordering::SeqCst);
+        let next = self.0.census.lock().unwrap().pop_front();
+        next.unwrap_or(Ok(crate::shipped::CensusPage {
+            prs: Vec::new(),
+            count: 0,
+            hidden: 0,
+            next: None,
+        }))
     }
 
     async fn viewer(&self) -> Result<Viewer> {
@@ -30724,6 +30745,84 @@ async fn the_session_sends_what_is_followed() {
         "{problem:?}"
     );
     STATE_DIR.with(|s| *s.borrow_mut() = None);
+}
+
+/// NEX-440: the Shipped tab gets the stored census at once, then a read
+/// from the host when none of its window is stored (four searches), and
+/// the census again. The same window again reads nothing; `r` (sync)
+/// reads; another window reads. A failed read keeps the stored census
+/// and says why.
+#[tokio::test(start_paused = true)]
+async fn the_shipped_tab_gets_the_stored_census_then_reads_it() {
+    fresh_clock();
+    let dir = Dir::new("shipped-tab");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let state = Arc::new(State::default());
+    let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+    let mut run = Run::start(Some((cache, "me@github.com".into())), connect);
+    let shipped = async |run: &mut Run| {
+        let Update::Shipped {
+            census,
+            days,
+            syncing,
+            problem,
+        } = run.until(|u| matches!(u, Update::Shipped { .. })).await
+        else {
+            unreachable!()
+        };
+        (census.map(|c| c.days), days, syncing, problem.is_some())
+    };
+    let asked = || state.census_asked.load(Ordering::SeqCst);
+    run.send(Command::Shipped {
+        days: 30,
+        sync: false,
+    })
+    .await;
+    assert_eq!(shipped(&mut run).await, (None, 30, true, false));
+    assert_eq!(shipped(&mut run).await, (Some(30), 30, false, false));
+    assert_eq!(asked(), 4, "the four searches, one page each");
+    run.send(Command::Shipped {
+        days: 30,
+        sync: false,
+    })
+    .await;
+    assert_eq!(shipped(&mut run).await, (Some(30), 30, false, false));
+    assert_eq!(asked(), 4, "stored: nothing read");
+    run.send(Command::Shipped {
+        days: 30,
+        sync: true,
+    })
+    .await;
+    assert_eq!(shipped(&mut run).await, (Some(30), 30, true, false));
+    assert_eq!(shipped(&mut run).await, (Some(30), 30, false, false));
+    assert_eq!(asked(), 8);
+    // `r`, then the tab shown again before the read ends (review of
+    // #938): the ask that does not sync keeps the read of `r`.
+    run.send(Command::Shipped {
+        days: 30,
+        sync: true,
+    })
+    .await;
+    run.send(Command::Shipped {
+        days: 30,
+        sync: false,
+    })
+    .await;
+    while shipped(&mut run).await.2 {}
+    assert_eq!(asked(), 12, "the read of `r` ran whole");
+    // Another window: read; it fails, and the stored census stays.
+    state
+        .census
+        .lock()
+        .unwrap()
+        .push_back(Err(Error::Internal("down".into())));
+    run.send(Command::Shipped {
+        days: 7,
+        sync: false,
+    })
+    .await;
+    assert_eq!(shipped(&mut run).await, (Some(30), 7, true, false));
+    assert_eq!(shipped(&mut run).await, (Some(30), 7, false, true));
 }
 
 /// #899: PR `number`, mine (the cache's login in another case).

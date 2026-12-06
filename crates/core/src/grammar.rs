@@ -1829,8 +1829,6 @@ pub const SHELL_ONLY: &[&str] = &[
     "config",
     "stats",
     "issue",
-    // NEX-440: the Shipped tab of `:next` comes later.
-    "shipped",
     // NEX-440: one line for a statusline; the views show their own counts.
     "status",
 ];

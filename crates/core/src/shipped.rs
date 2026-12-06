@@ -299,6 +299,9 @@ pub struct Row {
     /// unknown reasons: not placed, a revert of a revert, …), whatever
     /// its track says. Then whether a release holds it is not known.
     pub release_unknown: bool,
+    /// The title of the PR ngt holds, for the Shipped tab (host text).
+    /// `None`: ngt holds no row of it; the census does not read titles.
+    pub title: Option<String>,
 }
 
 /// Whether a merged PR's landing leaves its release not known: its tip's
@@ -602,6 +605,134 @@ fn merged_words(standing: Option<&Standing>, release_unknown: bool) -> Vec<Word>
         _ => {}
     }
     out
+}
+
+/// Where a row shows in the Shipped tab: one outcome each, so the
+/// groups add up to the rows. The order is the tab's.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Outcome {
+    /// Merged, and this release holds it (`released`): by repo and tag.
+    /// The tag is `None` when the standing names none.
+    Released {
+        repo: String,
+        tag: Option<String>,
+    },
+    /// In a prerelease, no stable release yet (#904).
+    Prereleased {
+        repo: String,
+        tag: Option<String>,
+    },
+    NotSeenInRelease,
+    MergedElsewhere,
+    ReleaseNotKnown,
+    /// Open, and it waits on me (of the window or from before it).
+    WaitsOnYou,
+    /// Open, and whether it waits on me is not known.
+    WaitsNotKnown,
+    /// Open, and it does not wait on me (drafts too).
+    Open,
+    /// Closed without a merge.
+    Closed,
+    /// Listed only as opened: no count of an outcome holds it (a search
+    /// that did not read every row).
+    OnlyOpened,
+}
+
+impl Outcome {
+    /// The words of its group's head.
+    pub fn words(&self) -> String {
+        let tag = |t: &Option<String>| t.as_deref().map_or("?".into(), crate::text::clean);
+        match self {
+            Self::Released { repo, tag: t } => {
+                format!("released in {} \u{b7} {}", tag(t), crate::text::clean(repo))
+            }
+            Self::Prereleased { repo, tag: t } => format!(
+                "in a prerelease, no stable yet: {} \u{b7} {}",
+                tag(t),
+                crate::text::clean(repo)
+            ),
+            Self::NotSeenInRelease => "not seen in a release".into(),
+            Self::MergedElsewhere => "merged into another branch".into(),
+            Self::ReleaseNotKnown => "merged, release not known".into(),
+            Self::WaitsOnYou => "open, waits on you".into(),
+            Self::WaitsNotKnown => "open, whether it waits on you is not known".into(),
+            Self::Open => "open".into(),
+            Self::Closed => "closed without a merge".into(),
+            Self::OnlyOpened => "opened, outcome not read".into(),
+        }
+    }
+
+    /// Where a row shows: the part of `merged` it is in, else its wait,
+    /// else its state's count.
+    pub fn of(row: &Row) -> Self {
+        let words = words(row);
+        let has = |w| words.contains(&w);
+        let repo = || row.pr.repo.full_name.clone();
+        let s = row.standing.as_ref();
+        if has(Word::Released) {
+            let tag = s.and_then(|s| s.release.clone());
+            return Self::Released { repo: repo(), tag };
+        }
+        if has(Word::Prereleased) {
+            let tag = s.and_then(|s| s.prerelease.as_ref().map(|p| p.name.clone()));
+            return Self::Prereleased { repo: repo(), tag };
+        }
+        let order = [
+            (Word::NotSeenInRelease, Self::NotSeenInRelease),
+            (Word::MergedElsewhere, Self::MergedElsewhere),
+            (Word::ReleaseNotKnown, Self::ReleaseNotKnown),
+            (Word::WaitingOnYou, Self::WaitsOnYou),
+            (Word::WaitingOnYouBefore, Self::WaitsOnYou),
+            (Word::WaitingNotKnown, Self::WaitsNotKnown),
+            (Word::WaitingNotKnownBefore, Self::WaitsNotKnown),
+            (Word::Open, Self::Open),
+            (Word::OpenBefore, Self::Open),
+            (Word::Closed, Self::Closed),
+        ];
+        (order.into_iter())
+            .find(|(w, _)| has(*w))
+            .map_or(Self::OnlyOpened, |(_, o)| o)
+    }
+
+    /// The filter word (`is:`) of the count it is in, for the tab's `f`.
+    pub fn is(&self) -> &'static str {
+        match self {
+            Self::Released { .. } => "released",
+            Self::Prereleased { .. } => "prereleased",
+            Self::NotSeenInRelease => "not-seen-in-release",
+            Self::MergedElsewhere => "merged-elsewhere",
+            Self::ReleaseNotKnown => "release-not-known",
+            Self::WaitsOnYou => "waiting-on-you",
+            Self::WaitsNotKnown => "waiting-not-known",
+            Self::Open => "open",
+            Self::Closed => "closed",
+            Self::OnlyOpened => "opened",
+        }
+    }
+}
+
+/// When a row's outcome came: the merge, the close, else the open. The
+/// tab's AGE.
+pub fn age_ms(row: &Row) -> i64 {
+    (row.pr.merged_at_ms)
+        .or(row.pr.closed_at_ms)
+        .unwrap_or(row.pr.created_at_ms)
+}
+
+/// Rows by outcome, in the tab's order; the newest first in each, ties by
+/// repo and number. Each row is in one group. `T` names a row for the
+/// caller (its index, or the row).
+pub fn groups<'a, T: Copy>(rows: &[(T, &'a Row)]) -> Vec<(Outcome, Vec<T>)> {
+    let mut by: std::collections::BTreeMap<Outcome, Vec<(T, &'a Row)>> = Default::default();
+    for &(t, row) in rows {
+        by.entry(Outcome::of(row)).or_default().push((t, row));
+    }
+    (by.into_iter())
+        .map(|(outcome, mut rows)| {
+            rows.sort_by_key(|(_, r)| (std::cmp::Reverse(age_ms(r)), r.pr.repo.db_id, r.pr.number));
+            (outcome, rows.into_iter().map(|(t, _)| t).collect())
+        })
+        .collect()
 }
 
 /// Each count with its rows, in `Word::ALL`'s order.

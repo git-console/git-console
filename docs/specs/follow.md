@@ -521,8 +521,9 @@ v6.14.0 · release not known`, short `in v6.14.0 ?`.
 
 The tabs of `:next`: 1 waiting, 2 snoozed, 3 Following, 4 Shipped. Digits
 are additive: 1 and 2 keep their tabs (the mockup has Following at 2).
-Until the session sent what is followed there is no tab 3, and `3` and `F`
-are in no footer, help or palette.
+Until the session sent what is followed there is no tab 3 and no tab 4
+(tabs are numbered by their place), and `3`, `4` and `F` are in no
+footer, help or palette.
 
 The Following tab: off track, on the way, arrived; in each the newest
 change first, one with no known time last. Off needs a fact. An end stays
@@ -619,6 +620,33 @@ the numbers are in doc 72):
 
 Stored in the cache (it can be read again). Private repos are marked;
 `--public` leaves them out, and `--receipt` has counts only.
+
+**The tab** (NEX-440, the founder's mockup `72-mockups/shipped.html`):
+tab 4 of `:next`, shown with Following. Under the tabs, the md's counts
+with arrows (`41 opened → 29 merged → 24 released · 1 reverted · 3 closed
+· 9 open, 6 wait on you`, floors `41+`, `?` for a search not read), then
+how much was read: `41 of 41 PRs read · what your token sees` when every
+search read every row; else `900 of 1,016 search results read`, since a
+PR opened and merged in the window is in two searches, and GitHub's counts
+do not say how many PRs that is. Rows hidden from the token are counted.
+After the tabs: `last 30 days`; while another window shows, `reading the
+last 7 days` while the session reads it, else `last 30 days shown, 7 days
+not read`. A request that does not read from GitHub (the tab shown again)
+never stops a running read of the same window. The status line says when
+the census was read. The rows, each in one group, in this
+order: released (one group per repo and release), in a prerelease, not
+seen in a release, merged into another branch, merged with its release
+not known, open and waits on you, open with the wait not known, open,
+closed without a merge, and opened with no outcome read (a search that
+did not read every row). The groups add up to the rows. Each row: PR,
+title (of the PR ngt holds; `title not read` else: the census reads no
+titles), the path cells and words of section 4, and the age of its
+outcome (merge, close, else open). Opening the tab sends the stored
+census at once; the session reads it from GitHub when none of that
+window is stored, on `r`, and on `:shipped --since`. A failed read keeps
+what is stored and says why. Not yet: a page at a time, the read of
+only what changed, the preview, and the scope (the census is mine
+alone).
 
 ## 6. Proof
 

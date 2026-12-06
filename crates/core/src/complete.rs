@@ -731,16 +731,20 @@ mod tests {
         assert_eq!(
             texts("", &[]),
             [
-                "pr", "doctor", "sync", "activity", "landed", "next", "issues", "ci", "search",
-                "xray", "theme", "scope", "quit", "mine", "sh"
+                "pr", "doctor", "sync", "activity", "landed", "next", "shipped", "issues", "ci",
+                "search", "xray", "theme", "scope", "quit", "mine", "sh"
             ]
         );
         // Prefix, then alias prefix; substring last.
-        assert_eq!(texts("s", &[]), ["sync", "search", "scope", "sh", "issues"]);
-        assert_eq!(texts("sh", &[]), ["sh"], "exact");
+        // NEX-440: `shipped` opens the Shipped tab.
+        assert_eq!(
+            texts("s", &[]),
+            ["sync", "shipped", "search", "scope", "sh", "issues"]
+        );
+        assert_eq!(texts("sh", &[]), ["sh", "shipped"], "exact first");
         assert_eq!(
             texts("i", &[]),
-            ["issues", "activity", "ci", "quit", "mine"],
+            ["issues", "activity", "shipped", "ci", "quit", "mine"],
             "substring"
         );
     }
@@ -830,7 +834,7 @@ mod tests {
         // NEX-422: `issues` holds an `s` too, in a lower tier.
         assert_eq!(
             texts("s", &["sh"]),
-            ["sync", "search", "scope", "sh", "issues", "sh"]
+            ["sync", "shipped", "search", "scope", "sh", "issues", "sh"]
         );
     }
 
