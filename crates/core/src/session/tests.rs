@@ -5253,17 +5253,23 @@ async fn next_never_holds_the_loop_for_the_seen_file() {
 /// #815: `:next` reads the snoozes after the saves before them, and the
 /// loop does not wait: another ngt that holds the snooze file holds no
 /// other command. The snooze saved first is in the queue that comes.
+/// The snooze holds PR 1 at its stored state (#955): a snooze that does
+/// not hold wakes at the first `:next` that lists PR 1, and a save after
+/// that answer drops it from the file.
 #[tokio::test(start_paused = true)]
 async fn next_never_holds_the_loop_for_the_snooze_file() {
     fresh_clock();
     let state_dir = Dir::new("next-slow-snooze-state");
     STATE_DIR.with(|s| *s.borrow_mut() = Some(state_dir.0.clone()));
-    let (mut run, _state, _dir) = open_session("next-slow-snooze").await;
+    let (mut run, _state, dir) = open_session("next-slow-snooze").await;
+    let stored = Cache::open(&dir.0, &owner()).unwrap();
+    let pr = stored.get_pr_summary(pr_id(1)).await.unwrap().unwrap();
+    let at = crate::next::fingerprint(&pr);
     let file = crate::next::snooze::file(&state_dir.0, &owner().account);
     let lock = hold_saves(&file);
     run.send(Command::Snooze {
         id: pr_id(1),
-        fingerprint: Some("f".into()),
+        fingerprint: Some(at.clone()),
     })
     .await;
     run.send(Command::Next { sync: false }).await;
@@ -5277,12 +5283,14 @@ async fn next_never_holds_the_loop_for_the_snooze_file() {
         "the queue waits for the snoozes"
     );
     drop(lock);
-    run.until(|u| matches!(u, Update::Next { .. })).await;
+    // A `:next` that lists PR 1 shows it snoozed; a lost save never does.
+    run.until(|u| {
+        matches!(u, Update::Next { shown, .. }
+            if shown.snoozed.iter().any(|r| r.pr.id == pr_id(1)))
+    })
+    .await;
     let saved = crate::next::snooze::load(&file).unwrap();
-    assert_eq!(
-        saved.get(&pr_id(1).to_string()).map(String::as_str),
-        Some("f")
-    );
+    assert_eq!(saved.get(&pr_id(1).to_string()), Some(&at));
     STATE_DIR.with(|s| *s.borrow_mut() = None);
 }
 

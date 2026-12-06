@@ -178,6 +178,12 @@ actionable.
   A test waits for a save with
   `saved(..)`, or ends the session (`Run::quit`): an answer to a later
   command proves nothing.
+  A test that reads the snooze file snoozes with a fingerprint that
+  holds (`next::fingerprint` of the stored PR), never a made-up one
+  such as `"f"`: the first complete `:next` wakes such a snooze, and
+  its save drops it from the file while the test reads (#955). The
+  file lock waits in real time (`std::thread::sleep`), not on the
+  paused clock.
   Two processes lose them too: read, change and write a state file only
   inside `paths::locked`, through its module's `update` (seen, prefs,
   snoozes). Change only the keys of this change; never save a map you
