@@ -1529,3 +1529,8 @@ actionable.
 - The log's pass (`follow_pass`) finds only stored PRs: a followed PR
   that only Landed knows (#897) has a standing and no events. Test the
   log with a stored PR (`merged_prs`) and chosen follows.
+- A quiet repo's landed sync (no landing to map, nothing active in
+  reach) reads `Provider::default_tip` when `landed_sync.tip_read_ms`
+  is NULL or a day old (`landed::TIP_REFRESH`; #908, rule 105). The session tests' `Fake` answers `Ok(None)`
+  when no answer is queued (an empty repo: nothing stored), so a test of
+  a quiet repo stores no branch unless it queues one in `default_tips`.

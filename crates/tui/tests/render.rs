@@ -19487,6 +19487,24 @@ mod landed_view {
         );
     }
 
+    /// #908: a quiet repo with no landing stored says how old its tip
+    /// is: its commit time, not a push's, and no landing is made up.
+    #[test]
+    fn an_empty_window_of_a_quiet_repo_says_how_old_its_tip_is() {
+        let mut h = opened(IconSet::Unicode);
+        let mut f = feed();
+        f.rows.clear();
+        (f.total, f.failed, f.failing, f.problem) = (0, 0, 0, None);
+        (f.last_landed_ms, f.last_commit_ms) = (None, Some(NOW - 40 * DAY));
+        h.app.update(&Update::Landed(Box::new(f)));
+        let screen = h.screen(100, 24);
+        assert!(
+            screen.contains("Nothing landed in this window · last commit 5w ago"),
+            "{screen}"
+        );
+        assert!(!screen.contains("last landing"), "{screen}");
+    }
+
     /// The empty window of `an_empty_window_says_when_the_last_landing_was`.
     fn empty_window(icons: IconSet) -> Harness {
         let mut h = opened(icons);
@@ -24202,6 +24220,7 @@ mod ci_board {
             }],
             branches: 5,
             branches_unknown: 1,
+            quiet: Vec::new(),
             landed_synced_at_ms: Some(NOW - 2 * MIN),
             branch_synced_at_ms: Default::default(),
             failing_repos: 0,
@@ -24590,6 +24609,68 @@ mod ci_board {
         }
         assert!(!screen.contains("Review queue"), "{screen}");
         assert!(!screen.contains("flaky"), "{screen}");
+    }
+
+    /// #908: a branch with no landing in reach stays not known, never
+    /// green, and its line under DEFAULT BRANCHES says why: how old its
+    /// tip is, as a quiet landed sync read it.
+    #[test]
+    fn a_quiet_branch_says_why_its_ci_is_not_known() {
+        let mut b = board();
+        b.quiet = vec![ngt_core::ci::QuietBranch {
+            repo: "org/quiet".into(),
+            tip_at_ms: NOW - 40 * DAY,
+        }];
+        let mut h = asked(IconSet::Unicode).no_preview();
+        h.app.update(&Update::CiBoard(std::sync::Arc::new(b)));
+        let screen = h.screen(200, 50);
+        let want = "org/quiet · not known: no landing in 30 days · last commit 5w ago";
+        assert!(screen.contains(want), "{screen}");
+        assert!(
+            screen.contains("2 of 5 branches red, 1 not known"),
+            "{screen}"
+        );
+    }
+
+    /// #908 review: quiet lines pass the board's filter, by repo, and
+    /// after five one line counts the rest, so many quiet repos do not
+    /// push the merge queue down.
+    #[test]
+    fn quiet_branches_pass_the_filter_and_fold_after_five() {
+        let mut b = board();
+        b.quiet = (0..7)
+            .map(|i| ngt_core::ci::QuietBranch {
+                repo: format!("org/quiet{i}"),
+                tip_at_ms: NOW - 40 * DAY,
+            })
+            .collect();
+        let mut h = asked(IconSet::Unicode).no_preview();
+        h.app.update(&Update::CiBoard(std::sync::Arc::new(b)));
+        let screen = h.screen(200, 50);
+        let line = |i: usize| format!("org/quiet{i} · not known");
+        for i in 0..5 {
+            assert!(screen.contains(&line(i)), "{screen}");
+        }
+        assert!(!screen.contains(&line(5)), "{screen}");
+        assert!(!screen.contains(&line(6)), "{screen}");
+        assert!(screen.contains("2 more quiet branches"), "{screen}");
+        for key in "/repo:org/quiet6".chars() {
+            h.press(KeyCode::Char(key));
+        }
+        h.press(KeyCode::Enter);
+        let screen = h.screen(200, 50);
+        assert!(screen.contains(&line(6)), "{screen}");
+        assert!(!screen.contains(&line(0)), "{screen}");
+        assert!(!screen.contains("more quiet"), "{screen}");
+        h.press(KeyCode::Esc);
+        // Its CI is not known: `ci:fail` hides it, as a red branch's
+        // filter would not keep a branch whose CI it does not know.
+        for key in "/ci:fail".chars() {
+            h.press(KeyCode::Char(key));
+        }
+        h.press(KeyCode::Enter);
+        let screen = h.screen(200, 50);
+        assert!(!screen.contains("org/quiet"), "{screen}");
     }
 
     /// NEX-308: GitHub's rollup can count a cancelled check as failing.

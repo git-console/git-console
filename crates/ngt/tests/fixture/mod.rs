@@ -388,6 +388,7 @@ impl Events {
             closes,
             run_facts: Default::default(),
             rollups: Default::default(),
+            tip: Default::default(),
         };
         self.rt
             .block_on(self.cache.record_landed(landed, now_ms, now_ms))
@@ -712,6 +713,7 @@ impl Events {
             closes: Default::default(),
             run_facts: Default::default(),
             rollups: Default::default(),
+            tip: Default::default(),
         };
         self.rt
             .block_on(self.cache.record_landed(landed, now, now))
@@ -1023,6 +1025,7 @@ impl Events {
                 closes: Default::default(),
                 run_facts: Default::default(),
                 rollups: Default::default(),
+                tip: Default::default(),
             }
         };
         let app = landed(

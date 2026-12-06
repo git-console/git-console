@@ -9361,6 +9361,7 @@ mod golden {
                 }],
                 branches: 3,
                 branches_unknown: 1,
+                quiet: Vec::new(),
                 landed_synced_at_ms: Some(5),
                 branch_synced_at_ms: [("o/r".to_owned(), Some(6)), ("o/s".to_owned(), None)].into(),
                 failing_repos: 1,

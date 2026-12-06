@@ -5221,17 +5221,28 @@ pub(super) fn record_landed(
     let read = |list: &Option<crate::landed::RunsRead>, answered: bool, old: bool| {
         ((list.is_some() || answered) && !old).then_some(started_ms)
     };
+    // #908: the tip time a quiet sync read, and when (the sync's start),
+    // cleared by a sync that read the history, kept by one that read
+    // neither. A new branch name comes with a read (`coalesce` takes it).
+    let (tip_at, tip_kept) = match l.tip {
+        crate::landed::TipRead::Keep => (None, true),
+        crate::landed::TipRead::Quiet(at) => (Some(at), false),
+        crate::landed::TipRead::Clear => (None, false),
+    };
     // An old copy is no read: its ETag and reach are not stored, the
     // runs are not complete, and the repo shows as not synced now. The
     // next sync reads the list again with the stored ETag.
     tx.execute(
         "INSERT INTO landed_sync (repo_db_id, branch, push_etag, queue_etag, push_since_ms,
            queue_since_ms, last_attempt_ms, last_success_ms, last_error, runs_full_ms,
-           push_kept_ms, queue_kept_ms, push_read_ms, queue_read_ms)
+           push_kept_ms, queue_kept_ms, push_read_ms, queue_read_ms, tip_at_ms, tip_read_ms)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, CASE WHEN ?11 IS NULL THEN ?7 END, ?11,
-                 CASE WHEN ?10 THEN ?7 END, ?12, ?13, ?14, ?15)
+                 CASE WHEN ?10 THEN ?7 END, ?12, ?13, ?14, ?15, ?17,
+                 CASE WHEN ?17 IS NOT NULL THEN ?7 END)
          ON CONFLICT (repo_db_id) DO UPDATE SET
            branch = coalesce(excluded.branch, landed_sync.branch),
+           tip_at_ms = CASE WHEN ?18 THEN landed_sync.tip_at_ms ELSE excluded.tip_at_ms END,
+           tip_read_ms = CASE WHEN ?18 THEN landed_sync.tip_read_ms ELSE excluded.tip_read_ms END,
            push_etag = CASE WHEN ?8 THEN excluded.push_etag ELSE landed_sync.push_etag END,
            push_since_ms = CASE WHEN ?8 THEN excluded.push_since_ms ELSE landed_sync.push_since_ms END,
            queue_etag = CASE WHEN ?9 THEN excluded.queue_etag ELSE landed_sync.queue_etag END,
@@ -5262,7 +5273,9 @@ pub(super) fn record_landed(
             queue_kept,
             read(&l.push, l.run_facts.push_answered, push_old),
             read(&l.queue, l.run_facts.queue_answered, queue_old),
-            newest_attempt
+            newest_attempt,
+            tip_at,
+            tip_kept
         ],
     )
     .map_err(|e| Error::cache("store landed sync", e))?;

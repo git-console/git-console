@@ -272,6 +272,13 @@ fn answer(head: &str, token: &str, body: &Value, s: &mut HostState) -> Reply {
                 .to_string(),
         );
     }
+    // #908: the repo has no landing event, so its landed sync reads the
+    // default branch's tip once.
+    if query.contains("defaultBranchRef") && !query.contains("history(") {
+        return ok(&json!({ "data": { "node": { "__typename": "Repository",
+            "defaultBranchRef": { "name": "main", "target": { "__typename": "Commit",
+                "oid": "0".repeat(40), "committedDate": time(0) } } } } }));
+    }
     let world = s.worlds.get(who.token).cloned().unwrap_or_default();
     if query.contains("ISSUE_ADVANCED") {
         if vars["q"].as_str().is_some_and(|q| q.starts_with(QUERY)) {

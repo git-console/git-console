@@ -2935,6 +2935,19 @@ ALTER TABLE landed_commits ADD COLUMN rollup_passed TEXT
   CHECK (rollup_passed IS NULL OR (rollup_read_ms IS NOT NULL
          AND json_valid(rollup_passed) AND json_type(rollup_passed) = 'array'));
 "#,
+    // Step 105 (#908): a quiet default branch. `tip_at_ms`: the commit
+    // time of the default branch's tip, as the host said it, read by a
+    // landed sync that found no landing to map in reach. `tip_read_ms`:
+    // when that sync started; the tip is read again a day later. Both
+    // NULL: not read, or a later sync read the history (its tip time is
+    // then old). CHECKs keep them NULL until the branch is known, and
+    // set or NULL together.
+    r#"
+ALTER TABLE landed_sync ADD COLUMN tip_at_ms INTEGER
+  CHECK (tip_at_ms IS NULL OR branch IS NOT NULL);
+ALTER TABLE landed_sync ADD COLUMN tip_read_ms INTEGER
+  CHECK ((tip_read_ms IS NULL) = (tip_at_ms IS NULL));
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

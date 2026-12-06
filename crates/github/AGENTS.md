@@ -712,3 +712,10 @@ actionable.
   `associatedPullRequests(first: 5)` with `reviews` is 6 connections a
   commit, so 24 commits cost 1 point and 25 cost 2. Check with
   `rateLimit(dryRun: true) { cost }` before you change a page size.
+- Fixture names are one flat folder (`tests/fixtures`): `ls` it before
+  you write one. A new `branch_tip_cli.json` once overwrote the rollups'
+  tip fixture of that name (#908). `Provider::branch_tip` is a base
+  branch's rollup tip (`origin`); the default branch's name and tip time
+  alone is `Provider::default_tip`. A new call site of `.graphql` needs
+  its document in `documents.rs` (both lists), and a new fixture a
+  `contract.rs` case.

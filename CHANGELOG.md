@@ -2843,6 +2843,18 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- A quiet repo's landed sync now stores its default branch (#908).
+  Before, a repo with no push in the 30-day reach recorded a successful
+  sync that read nothing: no branch, and the CI board counted it "not
+  known" with no reason. Now such a sync reads the branch and its tip's
+  commit time (one small read a day, no history), so a renamed default
+  branch is followed too. The board says why under DEFAULT BRANCHES
+  (`org/app · not known: no landing in 30 days · last commit 5w ago`;
+  filtered by the board's filter, at most 5 lines), and Landed's empty
+  window of that repo says `last commit 5w ago`. A read older than 2
+  days, or a failed sync, shows no time. Its CI stays not known, never
+  passing. A failed read keeps the stored row and shows the error.
+  Schema step 105.
 - Follow's cells and words turn old with the clock, also when no new
   read comes (#899). Before, the star's cells and a row's words kept
   fresh colours long after their facts were old: the session sent what

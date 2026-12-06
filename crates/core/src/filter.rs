@@ -1642,6 +1642,48 @@ impl Fields for BoardItem<'_> {
     }
 }
 
+/// A quiet default branch of the `:ci` board (#908): a line, not an
+/// item, filtered by the board's filter (`Query::cast`). It has a repo
+/// and is a branch whose CI is not known; it has no author.
+#[derive(Debug, Clone, Copy)]
+pub struct QuietItem<'a>(pub &'a crate::ci::QuietBranch);
+
+impl Fields for QuietItem<'_> {
+    const FIELDS: &'static [Field] = BOARD_FIELDS;
+    const AT: &'static str = "author";
+    const ALIASES: &'static [Alias] = &[IS_BOT];
+
+    fn facet_texts<'a>(&'a self, field: &str, out: &mut Vec<Cow<'a, str>>) {
+        match field {
+            "repo" => out.push(self.0.repo.as_str().into()),
+            "org" => out.extend(owner(&self.0.repo).map(Cow::Borrowed)),
+            _ => {}
+        }
+    }
+
+    fn plain(&self, n: &Needle) -> bool {
+        n.has(&self.0.repo)
+    }
+
+    fn text(&self, field: &str, n: &Needle) -> Option<bool> {
+        Some(match field {
+            "repo" => repo_is(&self.0.repo, n),
+            "org" => org_is(&self.0.repo, n),
+            // No author: as a branch tip without one.
+            "author" => false,
+            _ => return None,
+        })
+    }
+
+    fn value(&self, field: &str, value: &str, _now_ms: i64) -> Option<bool> {
+        match field {
+            "kind" => Some(value == "branch"),
+            "ci" => Some(value == "unknown"),
+            _ => None,
+        }
+    }
+}
+
 /// A row with no fields, as the checks view, the path view and the
 /// x-ray tree show it (NEX-389): the texts it shows, cleaned. `/` there
 /// is one literal text, as the diff's (NEX-296): a check's name holds

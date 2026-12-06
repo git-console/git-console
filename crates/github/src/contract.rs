@@ -711,6 +711,11 @@ fn cases() -> Vec<Case> {
                 json!({ "id": CLI_REPO, "after": null }),
             ),
         },
+        // #908: the default branch and its tip's time alone.
+        Case {
+            fixtures: &["default_branch_tip_cli.json"],
+            replay: Replay::Graphql(crate::landed::DEFAULT_TIP.into(), json!({ "id": CLI_REPO })),
+        },
         // NEX-175: the history below a stored commit, cut to 3, and the
         // PRs merged in a past window. Neither answer changes.
         Case {

@@ -3829,6 +3829,54 @@ No CLI or MCP command starts this optional work.
       reads, after the failing rollups (rule 65).
     - Host data, not derived. A cache from before the step has NULL in
       every row: those landings are read again as they are due.
+105. A quiet default branch (schema step 105, #908).
+    ```sql
+    ALTER TABLE landed_sync ADD COLUMN tip_at_ms INTEGER
+      CHECK (tip_at_ms IS NULL OR branch IS NOT NULL);
+    ALTER TABLE landed_sync ADD COLUMN tip_read_ms INTEGER
+      CHECK ((tip_read_ms IS NULL) = (tip_at_ms IS NULL));
+    ```
+    - A landed sync that finds no landing to map in reach (no landing
+      event on the default branch, or on any ref while the branch is
+      not known, and no landed commit in reach) reads no history. Before
+      #908 such a sync recorded a success that read nothing, and a repo
+      with no push in reach never got its branch: the CI board counted
+      it not known with no reason. Now, when `tip_read_ms` is NULL or
+      older than `landed::TIP_REFRESH` (1 day), it reads
+      `defaultBranchRef { name target { oid committedDate } }`
+      (`Provider::default_tip`, 1 point, no history page) and stores
+      the branch, the tip's commit time as the host said it
+      (`tip_at_ms`) and the sync's start (`tip_read_ms`)
+      (`TipRead::Quiet`). A quiet sync within the day keeps them and
+      reads nothing (`TipRead::Keep`). A sync that walks the history or
+      maps landings sets both to NULL (`TipRead::Clear`): the tip moved
+      on. So a quiet repo costs 1 point a day.
+    - The daily read follows a renamed default branch (`master` to
+      `main`): `branch = coalesce(excluded.branch, landed_sync.branch)`
+      stores the new name, and the next sync walks the pushes to it.
+      Before the read the walk looks for pushes to the old name only.
+    - It is the commit time, not when the commit was pushed: GitHub
+      keeps no push time. No landing, run or CI result is made from it:
+      the branch's CI stays not known, never passing.
+    - A failed read fails the repo's landed sync, as other reads there
+      do: a tip read that keeps failing keeps the repo's landed sync
+      failing. The row keeps its branch, times and last success, and
+      `last_error` says why. An empty repo (no default branch) stores
+      nothing (`TipRead::Clear`) and is read again at each quiet sync.
+    - The CHECKs keep both NULL until `branch` is known, and set or
+      NULL together.
+    - Readers, both by one rule: a stored tip whose last landed sync did
+      not fail (it may not have mapped a new push) and whose read is not
+      older than `landed::TIP_SHOWN` (2 days: the refresh period and a
+      day of margin for an app that was not running; an older read may
+      name a moved or renamed branch). The CI board's `quiet`
+      (`ci::QuietBranch`): a branch of my world with no landed row in
+      reach, one muted line each under DEFAULT BRANCHES, filtered by the
+      board's filter (`filter::QuietItem`), at most 5 and then one line
+      `N more quiet branches`. Landed's `last_commit_ms`: an empty
+      window of one repo with no landing stored, and no people terms in
+      the scope.
+    - Host data, not derived: not in `KEPT`; a rebuild reads it again.
 
 ## Tests the implementation must have
 
@@ -3876,6 +3924,14 @@ No CLI or MCP command starts this optional work.
 - Shipped's census is stored whole and replaced whole; a merged PR stays
   merged; a merged PR of a repo with no landed sync is "release not
   known"; the prune keeps its repos; a failed read keeps it (rule 101).
+- A quiet repo stores its branch and its tip's commit time from one
+  read, reads it no more within a day, and a day later reads it again
+  and stores a renamed branch; a failed read keeps the row and records
+  the error; a sync that reads the history clears the time; the board
+  lists the branch as not known with the time, never green; a failed
+  sync or a read older than 2 days hides the time on the board and in
+  Landed; the schema refuses a tip time without its branch or its read
+  time (rule 105).
 - Two account directories never see each other's rows.
 - DB, WAL and SHM files are 0600 on Unix.
 - Every exported ID round-trips through the parser.

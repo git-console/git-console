@@ -199,6 +199,11 @@ struct State {
     /// Answers for the landed calls (NEX-50), and what each asked for.
     history: Mutex<VecDeque<Result<crate::landed::MainHistory>>>,
     history_calls: Mutex<Vec<Option<String>>>,
+    /// `default_tip` answers (#908); with none queued, an empty repo
+    /// (`None`), as before the read: other tests' quiet repos store
+    /// nothing new. Each call's repo node ID.
+    default_tips: Mutex<VecDeque<Result<Option<crate::landed::DefaultTip>>>>,
+    default_tip_calls: Mutex<Vec<String>>,
     /// Each `main_history` call takes this long: a slow landed step
     /// (NEX-169).
     history_delay: Mutex<Duration>,
@@ -925,6 +930,16 @@ impl Provider for Fake {
         }
         let next = self.0.history.lock().unwrap().pop_front();
         next.unwrap_or_else(|| Err(Error::Internal("no history answer".into())))
+    }
+
+    async fn default_tip(&self, repo_node_id: &str) -> Result<Option<crate::landed::DefaultTip>> {
+        self.0
+            .default_tip_calls
+            .lock()
+            .unwrap()
+            .push(repo_node_id.to_owned());
+        let next = self.0.default_tips.lock().unwrap().pop_front();
+        next.unwrap_or(Ok(None))
     }
 
     async fn history_from(
@@ -13505,6 +13520,7 @@ mod landed {
             closes: Default::default(),
             run_facts: Default::default(),
             rollups: Default::default(),
+            tip: Default::default(),
         };
         cache.record_landed(landed, clock(), clock()).await.unwrap();
     }
@@ -14154,6 +14170,133 @@ mod landed {
             })
             .unwrap();
         assert_eq!(stored, (Some("main".into()), None, None));
+    }
+
+    /// #908: a quiet repo (no landing event in reach, no branch stored)
+    /// gets its default branch and its tip's commit time from one small
+    /// read, and no history page. Within `TIP_REFRESH` nothing is read
+    /// again. After it the tip is read again, and a renamed default
+    /// branch is stored, so the next sync walks the pushes to it (review
+    /// of #941). A failed read stores nothing new: the row stays, and
+    /// the sync says it failed.
+    #[tokio::test(start_paused = true)]
+    async fn a_quiet_repo_reads_its_tip_again_each_day() {
+        fresh_clock();
+        let (_dir, cache, state) = setup("landed-quiet-tip").await;
+        let fake = Fake(state.clone());
+        let choices = crate::follows::Choices::new();
+        let sync = || crate::events::sync_world(&fake, &cache, &[], &choices, clock);
+        let path = cache.path().to_owned();
+        type Stored = (Option<String>, Option<i64>, Option<i64>, Option<i64>, bool);
+        let stored = || -> Stored {
+            let conn = rusqlite::Connection::open(&path).unwrap();
+            let sql = "SELECT branch, tip_at_ms, tip_read_ms, last_success_ms,
+                         last_error IS NOT NULL
+                       FROM landed_sync";
+            conn.query_row(sql, [], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            })
+            .unwrap()
+        };
+        let calls = || state.default_tip_calls.lock().unwrap().len();
+        let unchanged = || {
+            let mut activity = state.activity.lock().unwrap();
+            activity.push_back(Ok(ActivityPage::NotModified));
+        };
+        let tip = |branch: &str, at: i64| {
+            let tip = crate::landed::DefaultTip {
+                branch: branch.into(),
+                committed_at_ms: at,
+            };
+            state.default_tips.lock().unwrap().push_back(Ok(Some(tip)));
+        };
+        // A read a day old, without a day of other timers: the stored
+        // read time moves back.
+        let day_old = || {
+            let day = crate::landed::TIP_REFRESH.as_millis() as i64;
+            rusqlite::Connection::open(&path)
+                .unwrap()
+                .execute(
+                    "UPDATE landed_sync SET tip_read_ms = tip_read_ms - ?1",
+                    [day],
+                )
+                .unwrap();
+        };
+        let tip_at = clock() - 40 * 24 * 60 * 60 * 1_000;
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Ok(ActivityPage::Page {
+                events: Vec::new(),
+                next: None,
+                etag: Some("E".into()),
+            }));
+        tip("master", tip_at);
+        let first = clock();
+        let w = sync().await.unwrap();
+        assert!(w.failed.is_empty(), "{:?}", w.failed);
+        let master = Some("master".to_owned());
+        let want = (
+            master.clone(),
+            Some(tip_at),
+            Some(first),
+            Some(first),
+            false,
+        );
+        assert_eq!(stored(), want);
+        assert_eq!(calls(), 1);
+        assert!(state.history_calls.lock().unwrap().is_empty(), "no history");
+
+        // Still quiet, within a day: the stored tip stands, and nothing
+        // is read again.
+        tokio::time::sleep(Duration::from_secs(11 * 60)).await;
+        unchanged();
+        let second = clock();
+        let w = sync().await.unwrap();
+        assert!(w.failed.is_empty(), "{:?}", w.failed);
+        let want = (master, Some(tip_at), Some(first), Some(second), false);
+        assert_eq!(stored(), want);
+        assert_eq!(calls(), 1, "read once a day");
+
+        // A day later the tip is read again: the branch was renamed, and
+        // the new name is stored.
+        day_old();
+        tokio::time::sleep(Duration::from_secs(11 * 60)).await;
+        unchanged();
+        tip("main", tip_at + 1_000);
+        let third = clock();
+        let w = sync().await.unwrap();
+        assert!(w.failed.is_empty(), "{:?}", w.failed);
+        let main = Some("main".to_owned());
+        let want = (
+            main.clone(),
+            Some(tip_at + 1_000),
+            Some(third),
+            Some(third),
+            false,
+        );
+        assert_eq!(stored(), want, "the new branch");
+        assert_eq!(calls(), 2);
+
+        // A failed read stores nothing and says so.
+        day_old();
+        let day = crate::landed::TIP_REFRESH.as_millis() as i64;
+        tokio::time::sleep(Duration::from_secs(11 * 60)).await;
+        unchanged();
+        let failed = Error::Internal("the tip read failed".into());
+        state.default_tips.lock().unwrap().push_back(Err(failed));
+        let w = sync().await.unwrap();
+        assert!(!w.failed.is_empty(), "the sync failed");
+        let want = (
+            main,
+            Some(tip_at + 1_000),
+            Some(third - day),
+            Some(third),
+            true,
+        );
+        assert_eq!(stored(), want, "the row stays");
+        assert_eq!(calls(), 3);
     }
 
     /// #725: between two whole reads a changed runs list is read down to the
@@ -15685,6 +15828,7 @@ mod landed {
                     closes: Default::default(),
                     run_facts: Default::default(),
                     rollups: Default::default(),
+                    tip: Default::default(),
                 },
                 at,
                 at,
@@ -15943,6 +16087,7 @@ mod landed {
                     closes: Default::default(),
                     run_facts: Default::default(),
                     rollups,
+                    tip: Default::default(),
                 },
                 at,
                 at,
@@ -20711,6 +20856,7 @@ mod landing_runs {
             closes: Default::default(),
             run_facts: Default::default(),
             rollups: Default::default(),
+            tip: Default::default(),
         }
     }
 

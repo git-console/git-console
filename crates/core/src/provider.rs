@@ -742,6 +742,14 @@ pub trait Provider {
         after: Option<String>,
     ) -> impl Future<Output = Result<crate::landed::MainHistory>> + Send;
 
+    /// A repo's default branch and its tip's commit time, by the repo's
+    /// node ID, and nothing else (#908). `None`: the repo has no default
+    /// branch (an empty repo).
+    fn default_tip(
+        &self,
+        repo_node_id: &str,
+    ) -> impl Future<Output = Result<Option<crate::landed::DefaultTip>>> + Send;
+
     /// One page of the history from `oid`, a commit of the repo: the
     /// commit and its ancestors, newest first (NEX-175). `after`: the
     /// cursor of an older page. `None`: the repo has no such commit.
@@ -1363,6 +1371,13 @@ impl<P: Provider> Provider for Guarded<P> {
         after: Option<String>,
     ) -> impl Future<Output = Result<crate::landed::MainHistory>> + Send {
         self.inner.main_history(repo_node_id, after)
+    }
+
+    fn default_tip(
+        &self,
+        repo_node_id: &str,
+    ) -> impl Future<Output = Result<Option<crate::landed::DefaultTip>>> + Send {
+        self.inner.default_tip(repo_node_id)
     }
 
     fn history_from(

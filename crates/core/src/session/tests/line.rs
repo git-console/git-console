@@ -534,6 +534,7 @@ async fn land(cache: &Cache, oid: &str, link: crate::landed::PrLink, now: i64) {
         closes: Default::default(),
         run_facts: Default::default(),
         rollups: Default::default(),
+        tip: Default::default(),
     };
     cache.record_landed(landed, now, now).await.unwrap();
 }

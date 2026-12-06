@@ -1535,7 +1535,15 @@ struct BranchRows {
     /// sync row), as the landed feed counts them (NEX-406).
     failing: usize,
     unsynced: usize,
+    /// Each repo's name, the tip time a quiet landed sync stored, and
+    /// when it read it (#908), in the same order. `None`: none stored,
+    /// or the last sync failed.
+    tips: Vec<Option<StoredTip>>,
 }
+
+/// A quiet repo's tip as a landed sync stored it (#908): the repo's
+/// name, the tip's commit time and when the sync read it.
+type StoredTip = (String, i64, i64);
 
 /// Each synced repo of `world`. `facts`: what the read transaction
 /// read before (NEX-378).
@@ -1572,38 +1580,45 @@ fn branch_rows(
 fn branch_state(tx: &Connection, world: &[u64]) -> Result<(BranchRows, Vec<i64>)> {
     let mut in_sync = Vec::new();
     let mut synced = Vec::new();
+    let mut tips = Vec::new();
     let mut never = false;
     let mut oldest: Option<i64> = None;
     let (mut failing, mut unsynced) = (0, 0);
     {
         let mut stmt = tx
             .prepare_cached(
-                "SELECT last_success_ms, last_error IS NOT NULL FROM landed_sync
-                 WHERE repo_db_id = ?1",
+                "SELECT s.last_success_ms, s.last_error IS NOT NULL, s.tip_at_ms,
+                   s.tip_read_ms, r.full_name
+                 FROM landed_sync s JOIN repos r ON r.repo_db_id = s.repo_db_id
+                 WHERE s.repo_db_id = ?1",
             )
             .map_err(|e| Error::cache("prepare landed state", e))?;
+        type State = (Option<i64>, bool, Option<i64>, Option<i64>, String);
         for id in world {
             let repo = to_i64(*id, "repo ID")?;
-            let state: Option<(Option<i64>, bool)> = stmt
-                .query_row([repo], |r| Ok((r.get(0)?, r.get(1)?)))
+            let state: Option<State> = stmt
+                .query_row([repo], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+                })
                 .optional()
                 .map_err(|e| Error::cache("read landed state", e))?;
-            match state {
-                Some((_, true)) => failing += 1,
-                Some((_, false)) => {}
+            match &state {
+                Some((_, true, ..)) => failing += 1,
+                Some((_, false, ..)) => {}
                 None => unsynced += 1,
             }
-            match state.map(|(at, _)| at) {
-                Some(Some(at)) => {
-                    in_sync.push(repo);
-                    synced.push(Some(at));
-                    oldest = Some(oldest.map_or(at, |o| o.min(at)));
-                }
-                Some(None) => {
-                    in_sync.push(repo);
-                    synced.push(None);
-                    never = true;
-                }
+            let Some((at, failed, tip_at, tip_read, name)) = state else {
+                never = true;
+                continue;
+            };
+            in_sync.push(repo);
+            synced.push(at);
+            // A failed last sync may not have mapped a new push: its
+            // stored tip time is no reason any more.
+            let tip = tip_at.zip(tip_read).filter(|_| !failed);
+            tips.push(tip.map(|(t, read)| (name, t, read)));
+            match at {
+                Some(at) => oldest = Some(oldest.map_or(at, |o| o.min(at))),
                 None => never = true,
             }
         }
@@ -1616,6 +1631,7 @@ fn branch_state(tx: &Connection, world: &[u64]) -> Result<(BranchRows, Vec<i64>)
             oldest,
             failing,
             unsynced,
+            tips,
         },
         in_sync,
     ))
@@ -1658,9 +1674,21 @@ pub(super) fn ci_board(
         oldest,
         failing,
         unsynced,
+        tips,
     } = branch_rows(&tx, world, now_ms, &mut RowFacts::default())?;
     tx.commit().map_err(|e| Error::cache("end read", e))?;
     let branches = repos.len();
+    // #908: no landing in reach, and a quiet sync read the tip's time
+    // lately: an older read may tell a renamed or moved branch.
+    let shown_from = now_ms - crate::landed::TIP_SHOWN.as_millis() as i64;
+    let quiet = repos
+        .iter()
+        .zip(tips)
+        .filter(|(rows, _)| rows.is_empty())
+        .filter_map(|(_, tip)| tip)
+        .filter(|(_, _, read)| *read >= shown_from)
+        .map(|(repo, tip_at_ms, _)| crate::ci::QuietBranch { repo, tip_at_ms })
+        .collect();
     let branch_synced_at_ms = repos
         .iter()
         .zip(synced)
@@ -1678,6 +1706,7 @@ pub(super) fn ci_board(
         retried,
         branches,
         branches_unknown,
+        quiet,
         landed_synced_at_ms: if never { None } else { oldest },
         branch_synced_at_ms,
         failing_repos: failing,
@@ -7601,6 +7630,16 @@ pub(super) fn landed_work(
         .optional()
         .map_err(|e| Error::cache("read the landed frontier", e))?
         .flatten();
+    // #908: when a quiet sync read the tip; `None` or a day old asks for it.
+    let tip_read_ms: Option<i64> = tx
+        .query_row(
+            "SELECT tip_read_ms FROM landed_sync WHERE repo_db_id = ?1",
+            [repo],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| Error::cache("read the tip read time", e))?
+        .flatten();
     let kinds =
         serde_json::to_string(&LANDING_KINDS).map_err(|e| Error::Internal(e.to_string()))?;
     // Not mapped yet (`state` NULL), or not reached (NEX-175): those only
@@ -7984,6 +8023,7 @@ pub(super) fn landed_work(
         node_id,
         full_name,
         branch,
+        tip_read_ms,
         push_etag,
         queue_etag,
         push_since_ms,
@@ -11079,6 +11119,26 @@ pub(super) fn landed_feed(
     } else {
         None
     };
+    // #908: one quiet repo with no landing stored: how old its tip is,
+    // by the CI board's rule (a good last sync, a recent read). A tip has
+    // no person of the scope's people terms: not with them.
+    let shown_from = now_ms - crate::landed::TIP_SHOWN.as_millis() as i64;
+    let last_commit_ms: Option<i64> = match &f.repo {
+        Some(name) if total == 0 && last_landed_ms.is_none() && people_args.is_empty() => tx
+            .query_row(
+                "SELECT s.tip_at_ms FROM landed_sync s
+                 JOIN repos r ON r.repo_db_id = s.repo_db_id
+                 WHERE s.repo_db_id IN (SELECT value FROM json_each(?1))
+                   AND r.full_name = ?2 COLLATE NOCASE
+                   AND s.last_error IS NULL AND s.tip_read_ms >= ?3",
+                params![world_json, name, shown_from],
+                |r| r.get::<_, Option<i64>>(0),
+            )
+            .optional()
+            .map_err(|e| Error::cache("read the tip time", e))?
+            .flatten(),
+        _ => None,
+    };
     // The last mapping number given out, and which cache gave it (NEX-380).
     let (cursor, cache_id): (i64, String) = tx
         .query_row(
@@ -11096,6 +11156,7 @@ pub(super) fn landed_feed(
         held,
         asked: crate::events::RepoAsked::Read,
         last_landed_ms,
+        last_commit_ms,
         last_looked: None,
         looked_at_ms: None,
         new_count: n(new_count),

@@ -194,6 +194,7 @@ pub(crate) fn documents() -> Vec<(Hosts, String, String)> {
         (All, "compare_start", crate::compare::START.into()),
         (All, "compare_trees", crate::compare::trees_query(2)),
         (All, "landed_history", crate::landed::HISTORY.into()),
+        (All, "landed_default_tip", crate::landed::DEFAULT_TIP.into()),
         (
             All,
             "landed_history_from",
@@ -366,6 +367,7 @@ mod tests {
         ("compare.rs", "START", "compare_start"),
         ("compare.rs", "&trees_query(oids.len())", "compare_trees"),
         ("landed.rs", "HISTORY", "landed_history"),
+        ("landed.rs", "DEFAULT_TIP", "landed_default_tip"),
         ("landed.rs", "HISTORY_FROM", "landed_history_from"),
         ("landed.rs", "ANCESTORS", "landed_ancestors"),
         ("landed.rs", "MERGED_SEARCH", "landed_merged_search"),

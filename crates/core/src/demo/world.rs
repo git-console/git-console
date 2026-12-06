@@ -2337,6 +2337,7 @@ pub fn board(now: Time) -> crate::ci::CiBoard {
         }],
         branches: REPOS.len(),
         branches_unknown: 0,
+        quiet: Vec::new(),
         landed_synced_at_ms: Some(now.read(MIN)),
         branch_synced_at_ms: Default::default(),
         failing_repos: 0,

@@ -1,0 +1,28 @@
+{
+ "data": {
+  "node": {
+   "__typename": "Repository",
+   "defaultBranchRef": {
+    "name": "trunk",
+    "target": {
+     "__typename": "Commit",
+     "oid": "a2e5290fb623f189fd78b631d755e295a454ee42",
+     "committedDate": "2026-12-04T18:58:56Z"
+    }
+   }
+  }
+ },
+ "extensions": {
+  "warnings": [
+   {
+    "type": "DEPRECATION",
+    "message": "The id MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk= is deprecated. Update your cache to use the next_global_id from the data payload.",
+    "data": {
+     "legacy_global_id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+     "next_global_id": "R_kgDODKw3uQ"
+    },
+    "link": "https://docs.github.com"
+   }
+  ]
+ }
+}

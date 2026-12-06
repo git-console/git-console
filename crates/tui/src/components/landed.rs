@@ -3560,6 +3560,9 @@ impl Component for LandedView {
                 hints.push((":landed", "shows the last 24 hours"));
             } else if let Some(at) = feed.last_landed_ms {
                 quiet.push_str(&format!(" · last landing {}", ago(ctx.now_ms, at)));
+            } else if let Some(at) = feed.last_commit_ms {
+                // #908: a quiet repo; the tip's commit time, not a push's.
+                quiet.push_str(&format!(" · last commit {}", ago(ctx.now_ms, at)));
             }
             if self.available(OLDER) {
                 hints.push(("m", "reads older landings"));

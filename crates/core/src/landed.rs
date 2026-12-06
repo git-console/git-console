@@ -30,6 +30,15 @@ pub mod health;
 /// Landings are mapped this far back (and `:landed` shows at most this).
 pub const REACH: Duration = Duration::from_secs(30 * 24 * 3600);
 
+/// A quiet repo's default branch and tip are read again after this
+/// (#908): the branch can be renamed, and the tip moves. One small read
+/// per quiet repo per day.
+pub const TIP_REFRESH: Duration = Duration::from_secs(24 * 3600);
+
+/// A stored tip read older than this is not shown (#908): the refresh
+/// period and a day of margin for an app that was not running.
+pub const TIP_SHOWN: Duration = Duration::from_secs(2 * 24 * 3600);
+
 /// History pages (100 commits each) read in one sync of one repo: from
 /// the tip first, then below the stored frontier (NEX-175).
 pub const MAX_HISTORY_PAGES: usize = 10;
@@ -2659,6 +2668,10 @@ pub struct Feed {
     /// its repos, before the window (NEX-340). `None`: the window holds
     /// some, or the cache holds none.
     pub last_landed_ms: Option<i64>,
+    /// When the window holds no landing and the cache none before it, for
+    /// a feed of one repo: the commit time of its default branch's tip, as
+    /// a quiet landed sync read it (#908). `None`: not read, or not asked.
+    pub last_commit_ms: Option<i64>,
     /// My looks at Landed before this one (NEX-380): a view keeps them
     /// for its refreshes, as activity does.
     pub last_looked: Option<crate::events::Looks>,
@@ -2746,6 +2759,9 @@ pub struct LandedWork {
     pub full_name: String,
     /// The default branch, once known.
     pub branch: Option<String>,
+    /// When a quiet sync last read the default branch's tip (#908).
+    /// `None`: not read since the last walk.
+    pub tip_read_ms: Option<i64>,
     pub push_etag: Option<String>,
     pub queue_etag: Option<String>,
     pub push_since_ms: Option<i64>,
@@ -2858,6 +2874,33 @@ pub struct RepoLanded {
     pub run_facts: RunFacts,
     /// Rollups and failed checks read in this sync (NEX-333).
     pub rollups: RollupsRead,
+    /// What this sync read of the default branch's tip time (#908).
+    pub tip: TipRead,
+}
+
+/// A default branch and the commit time of its tip, as the host says it
+/// now (#908).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DefaultTip {
+    /// The branch name, for example `main`.
+    pub branch: String,
+    /// The tip commit's commit time.
+    pub committed_at_ms: i64,
+}
+
+/// What a landed sync did with the stored tip time of the default branch
+/// (#908, `landed_sync.tip_at_ms` and `tip_read_ms`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TipRead {
+    /// Not read: what is stored stays.
+    #[default]
+    Keep,
+    /// Read by a sync that found no landing to map in reach: the tip's
+    /// commit time. The read time is the sync's start.
+    Quiet(i64),
+    /// The sync read the history or maps landings, or the host says the
+    /// repo has no default branch: a stored tip time is old.
+    Clear,
 }
 
 /// The commit a later sync reads the history on from, below the commits
@@ -3959,14 +4002,35 @@ async fn sync_repo_steps<P: crate::provider::Provider>(
         closes: ClosesRead::default(),
         run_facts: RunFacts::default(),
         rollups: RollupsRead::default(),
+        // The history or the landings in reach move on from the tip that
+        // a quiet sync read (#908).
+        tip: TipRead::Clear,
     };
     // No landing in reach waits below it: rows above it need not stay.
     if work.frontier.is_some() && work.unreached.is_empty() {
         out.frontier = Frontier::Clear;
     }
     // Nothing landed in reach: record the sync, so the view knows this
-    // repo is read and not waiting.
+    // repo is read and not waiting. #908: no walk tells the default
+    // branch, so read its tip: the branch and how old its tip is, the
+    // reason its CI is not known. Read it again each `TIP_REFRESH`: a
+    // renamed default branch is then stored, and the next sync walks
+    // the pushes to it. A failed read fails the sync, as any other read
+    // here does. An empty repo has no branch to store: it is read at
+    // each quiet sync.
     if !needs_history && !needs_deep && !work.active {
+        out.tip = TipRead::Keep;
+        let refresh = TIP_REFRESH.as_millis() as i64;
+        if work.tip_read_ms.is_none_or(|at| now_ms - at >= refresh) {
+            out.tip = match provider.default_tip(&work.node_id).await? {
+                Some(tip) => {
+                    out.branch = Some(tip.branch);
+                    TipRead::Quiet(tip.committed_at_ms)
+                }
+                None => TipRead::Clear,
+            };
+        }
+        steps.mark("tip");
         return Ok(out);
     }
     let mut answered = RunFacts::default();

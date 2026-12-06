@@ -1053,7 +1053,11 @@ is the form for a column or a cut line; wide is the form for text.
   releases or tags`, or `? not known yet`. An empty window says when
   the newest stored landing of its repos was and the next step:
   `Nothing landed in this window · last landing 9d ago · m reads older
-  landings` (no time when the cache holds none).
+  landings` (no time when the cache holds none). For one repo with no
+  landing stored, it says how old the default branch's tip is, when a
+  quiet landed sync read it in the last 2 days and did not fail (#908):
+  `Nothing landed in this window · last commit 5w ago` (the tip's
+  commit time, not a push's).
   Above the column heads, the quick filters as tabs, as the PR
   list's sections: All, Red (`ci:fail`), Reverts (`is:revert|reverted`),
   Direct (`is:direct`), Bots (`is:bot`), Unreleased (`is:unreleased`,

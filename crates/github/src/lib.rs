@@ -788,6 +788,13 @@ impl Provider for GitHub {
         landed::history(&self.client, repo_node_id, after).await
     }
 
+    async fn default_tip(
+        &self,
+        repo_node_id: &str,
+    ) -> Result<Option<ngt_core::landed::DefaultTip>> {
+        landed::default_tip(&self.client, repo_node_id).await
+    }
+
     async fn history_from(
         &self,
         repo_node_id: &str,

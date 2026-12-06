@@ -52,6 +52,20 @@ pub const HISTORY: &str = "query ($id: ID!, $after: String) {
   }
 }";
 
+/// The default branch and its tip's commit time alone (#908), for a repo
+/// with no landing to map: no history page.
+pub const DEFAULT_TIP: &str = "query ($id: ID!) {
+  node(id: $id) {
+    __typename
+    ... on Repository {
+      defaultBranchRef {
+        name
+        target { __typename ... on Commit { oid committedDate } }
+      }
+    }
+  }
+}";
+
 /// The same page from a stored commit down (NEX-175): 1 point, about
 /// 1.3 s and 200 KB a page on microsoft/vscode (2026-10-10).
 pub const HISTORY_FROM: &str = "query ($id: ID!, $oid: GitObjectID!, $after: String) {
@@ -232,6 +246,29 @@ struct Tip {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct TipRepo {
+    #[serde(rename = "__typename")]
+    typename: String,
+    default_branch_ref: Option<TipRef>,
+}
+
+#[derive(Debug, Deserialize)]
+struct TipRef {
+    name: String,
+    target: Option<TipCommit>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TipCommit {
+    #[serde(rename = "__typename")]
+    typename: String,
+    oid: Option<String>,
+    committed_date: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct FromRepo {
     #[serde(rename = "__typename")]
     typename: String,
@@ -400,6 +437,38 @@ pub async fn history(
         commits: page.commits,
         next: page.next,
     })
+}
+
+/// The default branch and its tip's commit time (#908). `None`: the repo
+/// has no default branch (an empty repo). A branch whose tip is no
+/// commit, or an answer with no time, is an error: never a guessed time.
+pub async fn default_tip(
+    client: &Client,
+    repo_node_id: &str,
+) -> Result<Option<ngt_core::landed::DefaultTip>> {
+    let answer = client
+        .graphql::<NodeData<TipRepo>>(DEFAULT_TIP, serde_json::json!({ "id": repo_node_id }))
+        .await?;
+    let repo = answer.data.node.ok_or_else(gone)?;
+    if repo.typename != "Repository" {
+        return Err(bad(client, "type"));
+    }
+    let Some(branch) = repo.default_branch_ref else {
+        return Ok(None);
+    };
+    let tip = branch.target.ok_or_else(|| bad(client, "branch tip"))?;
+    if tip.typename != "Commit" || !tip.oid.as_deref().is_some_and(is_oid) {
+        return Err(bad(client, "branch tip"));
+    }
+    let at = tip
+        .committed_date
+        .as_deref()
+        .and_then(parse_ms)
+        .ok_or_else(|| bad(client, "commit time"))?;
+    Ok(Some(ngt_core::landed::DefaultTip {
+        branch: branch.name,
+        committed_at_ms: at,
+    }))
 }
 
 /// One page of the history from `oid` down (NEX-175). `None`: the repo

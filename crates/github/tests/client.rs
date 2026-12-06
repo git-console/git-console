@@ -3183,6 +3183,60 @@ mod landed {
         mock2.assert_async().await;
     }
 
+    /// #908: a quiet repo's default branch and its tip's commit time, and
+    /// no history (cli/cli, 2026-12-06). An empty repo has no default
+    /// branch: `None`. A tip with no commit time is an error, never a
+    /// guessed time.
+    #[tokio::test]
+    async fn a_default_branch_tip_is_read_with_its_commit_time() {
+        let (server, gh) = setup().await;
+        let answer: Value =
+            serde_json::from_str(include_str!("fixtures/default_branch_tip_cli.json")).unwrap();
+        let query = ngt_github::landed::DEFAULT_TIP;
+        let mock1 = server
+            .mock_async(|when, then| {
+                when.method("POST").json_body_includes(
+                    json!({ "query": query, "variables": { "id": "R_1" } }).to_string(),
+                );
+                then.status(200).json_body(answer);
+            })
+            .await;
+        // 2026-12-04T18:58:56Z.
+        assert_eq!(
+            gh.default_tip("R_1").await.unwrap(),
+            Some(ngt_core::landed::DefaultTip {
+                branch: "trunk".into(),
+                committed_at_ms: 1_796_410_736_000,
+            })
+        );
+        assert!(!query.contains("history"), "one small read");
+
+        let mock2 = server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .json_body_includes(json!({ "variables": { "id": "R_2" } }).to_string());
+                then.status(200).json_body(json!({ "data": { "node": {
+                    "__typename": "Repository", "defaultBranchRef": null } } }));
+            })
+            .await;
+        assert_eq!(gh.default_tip("R_2").await.unwrap(), None, "an empty repo");
+
+        let mock3 = server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .json_body_includes(json!({ "variables": { "id": "R_3" } }).to_string());
+                then.status(200).json_body(json!({ "data": { "node": {
+                    "__typename": "Repository", "defaultBranchRef": { "name": "main",
+                    "target": { "__typename": "Commit", "oid": "a".repeat(40),
+                                "committedDate": null } } } } }));
+            })
+            .await;
+        assert!(gh.default_tip("R_3").await.is_err(), "no time");
+        mock1.assert_async().await;
+        mock2.assert_async().await;
+        mock3.assert_async().await;
+    }
+
     /// Founder report 2026-11-06: a release off the first-parent chain is
     /// placed by the IDs of its newest ancestors. The query asks for IDs
     /// only. A missing commit is `None`; a history that does not begin
@@ -5039,6 +5093,7 @@ mod landed {
                 closes: Default::default(),
                 run_facts: Default::default(),
                 rollups: Default::default(),
+                tip: Default::default(),
             };
             cache.record_landed(landed, at, at).await.unwrap();
         }

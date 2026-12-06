@@ -247,6 +247,9 @@ pub struct CiBoard {
     /// branch has no settled CI in its newest landings.
     pub branches: usize,
     pub branches_unknown: usize,
+    /// Of those not known, the branches with no landing in reach whose
+    /// tip a quiet landed sync read (#908): why their CI is not known.
+    pub quiet: Vec<QuietBranch>,
     /// The stalest landed sync of my world; `None` if a repo never synced.
     pub landed_synced_at_ms: Option<i64>,
     /// Each synced repo's last successful landed sync, by `owner/name`:
@@ -280,6 +283,15 @@ impl BoardRow {
         let runs = self.pr.details.as_ref().and_then(|d| d.runs);
         unfinished(CiNow::Known(Some(self.ci)), runs)
     }
+}
+
+/// A default branch with no landing in reach (#908): its repo, and the
+/// commit time of its tip as a quiet landed sync read it. Nothing landed
+/// to judge its CI by: it stays not known, never passing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuietBranch {
+    pub repo: String,
+    pub tip_at_ms: i64,
 }
 
 /// A default branch on the board: its newest landed commit with settled

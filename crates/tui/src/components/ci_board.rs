@@ -17,8 +17,10 @@ use jiff::tz::TimeZone;
 use ngt_core::changes::Change;
 use ngt_core::checks::Outcome;
 use ngt_core::checks::Runs;
-use ngt_core::ci::{BoardRow, BranchRow, CiBoard, CiNow, QueueRow, RedSince, Unfinished};
-use ngt_core::filter::{BoardItem, Query};
+use ngt_core::ci::{
+    BoardRow, BranchRow, CiBoard, CiNow, QueueRow, QuietBranch, RedSince, Unfinished,
+};
+use ngt_core::filter::{BoardItem, Query, QuietItem};
 use ngt_core::scope::People;
 use ngt_core::session::{Command, Update};
 use ngt_core::web::Page;
@@ -331,6 +333,12 @@ enum Row {
     Empty(Part),
     /// The part has items, and the filter hides them all: how many.
     Hidden(Part, usize),
+    /// A default branch with no landing in reach (#908): why its CI is
+    /// not known. A line, not an item.
+    Quiet(usize),
+    /// The quiet branches the filter passes after the first
+    /// `QUIET_LINES`: how many.
+    QuietMore(usize),
     Mine(usize),
     Red(usize),
     Retried(usize),
@@ -352,11 +360,16 @@ impl Row {
     fn kind(self) -> Kind {
         match self {
             Row::Heading(_) => Kind::Head,
-            Row::Empty(_) | Row::Hidden(..) => Kind::Text,
+            Row::Empty(_) | Row::Hidden(..) | Row::Quiet(_) | Row::QuietMore(_) => Kind::Text,
             Row::Mine(_) | Row::Red(_) | Row::Retried(_) | Row::Queue(_) => Kind::Item,
         }
     }
 }
+
+/// The quiet branches the board names one by one (#908); one line counts
+/// the rest, so a world of many quiet repos does not push the merge
+/// queue down.
+const QUIET_LINES: usize = 5;
 
 /// The item the cursor is on, to keep it there when the board changes.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -883,6 +896,14 @@ impl CiBoardView {
             .filter(|&i| pass(BoardItem::Queue(&b.queue[i])))
             .map(Row::Queue)
             .collect();
+        // #908: lines, not items, by the same filter.
+        let quiet_filter: Option<Query<QuietItem<'_>>> = filter.as_ref().map(|f| f.cast());
+        let quiet: Vec<usize> = (0..b.quiet.len())
+            .filter(|&i| {
+                let item = QuietItem(&b.quiet[i]);
+                quiet_filter.as_ref().is_none_or(|f| f.matches(&item, now))
+            })
+            .collect();
         let all = b.mine.len() + b.red.len() + b.retried.len() + b.queue.len();
         self.passing = (mine.len() + red.len() + retried.len() + queue.len(), all);
         let mut rows = vec![Row::Heading(Part::Mine)];
@@ -901,6 +922,10 @@ impl CiBoardView {
         }
         rows.extend(red);
         rows.extend(retried);
+        rows.extend(quiet.iter().copied().take(QUIET_LINES).map(Row::Quiet));
+        if quiet.len() > QUIET_LINES {
+            rows.push(Row::QuietMore(quiet.len() - QUIET_LINES));
+        }
         rows.push(Row::Heading(Part::Queue));
         if b.queue.is_empty() {
             rows.push(Row::Empty(Part::Queue));
@@ -1134,6 +1159,14 @@ impl CiBoardView {
                 ),
                 t.muted,
             )],
+            Row::Quiet(i) => vec![Self::quiet_line(&b.quiet[i], ctx)],
+            Row::QuietMore(n) => vec![Line::styled(
+                format!(
+                    "   {}",
+                    plural(n as u64, "more quiet branch", "more quiet branches")
+                ),
+                t.muted,
+            )],
             Row::Mine(i) => {
                 let r = &b.mine[i];
                 let mut out = vec![Self::pr_line(r, c, &self.widths.repos, ctx)];
@@ -1350,6 +1383,21 @@ impl CiBoardView {
             ));
         }
         out
+    }
+
+    /// A default branch with no landing in reach (#908): its CI is not
+    /// known, and how old its tip is says why. The tip's commit time, as
+    /// the host said it: not when it was pushed.
+    fn quiet_line(q: &QuietBranch, ctx: &Ctx<'_>) -> Line<'static> {
+        let days = ngt_core::landed::REACH.as_secs() / 86_400;
+        Line::styled(
+            format!(
+                "   {} · not known: no landing in {days} days · last commit {}",
+                clean(&q.repo),
+                ago(ctx.now_ms, q.tip_at_ms)
+            ),
+            ctx.theme.muted,
+        )
     }
 
     /// A PR in a merge queue: its place, the queue's state for it, and
