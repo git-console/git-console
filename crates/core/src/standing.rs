@@ -505,13 +505,15 @@ fn open(f: &Facts<'_>, j: &journey::Journey) -> (Stage, Track, Ages, Option<i64>
     let head = row.and_then(|r| r.head_sha.as_deref());
     // The detail of this head: the facts of another are not this one's.
     let detail = (f.detail).filter(|d| d.head_sha.is_some() && d.head_sha.as_deref() == head);
-    // Auto-merge, as the detail of this head read it (#758). Past the
-    // detail's limit an on claims nothing (#900): the author can turn it
-    // off with no push, and an old detail still says on. An old off still
-    // counts, with the detail's age, as other old facts do (review of
-    // #923): details of followed PRs are read again rarely.
-    let fresh = detail.is_some_and(|d| f.now_ms - d.fetched_at_ms <= DETAIL_OLD_MS);
-    let auto = match (detail.and_then(|d| d.merge.as_ref())).map(|m| m.auto_merge) {
+    // Auto-merge, as the newest read of this head saw it (#758, #928):
+    // the list reads it too, so it ages with the list. Past the detail's
+    // limit an on claims nothing (#900): the author can turn it off with
+    // no push. An old off still counts, with its age, as other old facts
+    // do (review of #923).
+    let auto_read = merge::auto_merge(s, f.detail);
+    let auto_at = auto_read.map(|(_, at)| at);
+    let fresh = auto_at.is_some_and(|at| f.now_ms - at <= DETAIL_OLD_MS);
+    let auto = match auto_read.map(|(auto, _)| auto) {
         Some(AutoMerge::On { .. }) if !fresh => AutoMerge::NotKnown,
         Some(auto) => auto,
         None => AutoMerge::NotKnown,
@@ -549,10 +551,14 @@ fn open(f: &Facts<'_>, j: &journey::Journey) -> (Stage, Track, Ages, Option<i64>
         },
     };
     let detail_at = detail.map(|d| d.fetched_at_ms);
-    // At `queue`, the stage and `via` come from the detail (#900): every
-    // answer rests on its read too.
-    let list = || match stage {
-        Stage::Queue => Ages::default()
+    // At `queue`, the stage and `via` come from the detail's queue entry
+    // (#900), or from the read that saw auto-merge on (#928): every answer
+    // rests on that read too, within the detail's limit.
+    let list = || match (stage, via) {
+        (Stage::Queue, Some(Via::AutoMerge)) => {
+            Ages::default().list(Some(s.fetched_at_ms)).detail(auto_at)
+        }
+        (Stage::Queue, _) => Ages::default()
             .list(Some(s.fetched_at_ms))
             .detail(detail_at),
         _ => Ages::default().list(Some(s.fetched_at_ms)),
@@ -601,7 +607,12 @@ fn open(f: &Facts<'_>, j: &journey::Journey) -> (Stage, Track, Ages, Option<i64>
     // Auto-merge is on, and GitHub holds it: a blocker that needs someone
     // to act. Checks that run or have not reported yet are its wait.
     // A draft's old detail can still say on: GitHub turns it off there.
-    let (verdict, blockers) = merge::of(s, f.detail);
+    // GitHub's merge state and the blockers come from a detail of this
+    // head that is not old: the list can say auto-merge is on while the
+    // detail is hours old (#928), and its blockers can be gone. With no
+    // such detail, whether GitHub holds it is not known.
+    let judged = detail.filter(|d| f.now_ms - d.fetched_at_ms <= DETAIL_OLD_MS);
+    let (verdict, blockers) = merge::of(s, judged);
     if let (Some(_), Some(r), false) = (auto_on, row, s.is_draft)
         && verdict == Verdict::Blocked
         && let Some(b) = blockers.iter().find(|b| holds(b))
@@ -1930,6 +1941,57 @@ mod tests {
                 Some(NOW - 3 * HOUR)
             )
         );
+    }
+
+    /// #928: the list reads auto-merge too, so it ages with the list. An
+    /// on that a list read saw a minute ago keeps the PR at `queue` by
+    /// auto-merge, also when the detail is past its limit. The newer read
+    /// decides: a newer detail that says off wins over an older list read.
+    #[test]
+    fn an_on_the_list_read_keeps_the_queue_past_the_details_limit() {
+        let mut v = view(4812);
+        auto_on(&mut v, "CLEAN");
+        v.detail.as_mut().unwrap().fetched_at_ms = NOW - 3 * HOUR;
+        let s = of_view(&v, NOW);
+        assert_eq!(
+            (s.stage, s.via),
+            (Stage::Review, None),
+            "the old detail alone"
+        );
+        let on = AutoMerge::On {
+            enabled_at_ms: Some(NOW - HOUR),
+        };
+        row(&mut v).auto_merge = Some((on, NOW - MIN));
+        let s = of_view(&v, NOW);
+        assert_eq!(
+            (s.stage, s.via, s.since_ms),
+            (Stage::Queue, Some(Via::AutoMerge), Some(NOW - HOUR))
+        );
+        // A newer detail decides, also when the list's on is fresh: the
+        // list read two minutes ago, the detail one.
+        row(&mut v).auto_merge = Some((on, NOW - 2 * MIN));
+        v.detail.as_mut().unwrap().fetched_at_ms = NOW - MIN;
+        facts(&mut v).auto_merge = AutoMerge::Off;
+        let s = of_view(&v, NOW);
+        assert_eq!((s.stage, s.via), (Stage::Review, None), "a newer detail");
+    }
+
+    /// Review of #942: the list can say auto-merge is on while the detail
+    /// of the head is hours old. Its blockers can be gone since: no
+    /// `blocked` from them, and with no detail that is not old, whether
+    /// GitHub holds the auto-merge is not known.
+    #[test]
+    fn an_old_details_blocker_does_not_hold_a_listed_auto_merge() {
+        let mut v = view(4812);
+        auto_on(&mut v, "BEHIND");
+        let on = AutoMerge::On {
+            enabled_at_ms: Some(NOW - HOUR),
+        };
+        row(&mut v).auto_merge = Some((on, NOW - MIN));
+        assert_eq!(says(&v).1, "off blocked behind_base", "a detail not old");
+        v.detail.as_mut().unwrap().fetched_at_ms = NOW - 3 * HOUR;
+        let (stage, track, _) = says(&v);
+        assert_eq!((stage, track.as_str()), (Stage::Queue, "unknown not_read"));
     }
 
     /// #900: "not released" and "this repo makes no releases" rest on

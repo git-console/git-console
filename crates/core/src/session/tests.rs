@@ -116,6 +116,8 @@ struct State {
     auto_details: std::sync::atomic::AtomicBool,
     /// The node each `pr_detail` call asked for.
     detail_nodes: Mutex<Vec<String>>,
+    /// `pr_details` drops the last row of its answer (review of #942).
+    short_batches: std::sync::atomic::AtomicBool,
     /// Holds the next `pr_detail` call until the sender fires or drops.
     detail_gate: Mutex<Option<oneshot::Receiver<()>>>,
     /// The GraphQL budget the host names (#459).
@@ -484,6 +486,9 @@ impl Provider for Fake {
                 return Err(row.err().unwrap());
             }
             rows.push(row);
+        }
+        if self.0.short_batches.load(Ordering::SeqCst) {
+            rows.pop();
         }
         Ok(rows)
     }
@@ -1515,6 +1520,7 @@ fn waiting_pr(number: u64) -> PrRecord {
         opinions: None,
         size: None,
         mergeable: None,
+        auto_merge: None,
     });
     p
 }
@@ -4875,6 +4881,7 @@ async fn ci_state_refreshes_when_updated_at_does_not_change() {
                 opinions: None,
                 size: None,
                 mergeable: None,
+                auto_merge: None,
             });
             p
         };
@@ -8412,6 +8419,7 @@ mod since_review {
             opinions: None,
             size: None,
             mergeable: None,
+            auto_merge: None,
         });
         d
     }
@@ -8788,6 +8796,7 @@ mod diffs {
             opinions: None,
             size: None,
             mergeable: None,
+            auto_merge: None,
         });
         d
     }
@@ -11931,6 +11940,114 @@ mod events {
         // Marked now: its stay in my world starts again.
         let world = cache.world_repos(clock()).await.unwrap();
         assert!(world.contains(&9), "{world:?}");
+    }
+
+    /// #928: a followed open PR that no section holds gets its detail
+    /// read again with the world sync, so its auto-merge does not stay
+    /// old. Once read, the next sync leaves it; an hour on, past the
+    /// detail's limit, it is read again, also after a read that failed.
+    #[tokio::test(start_paused = true)]
+    async fn the_world_sync_reads_followed_details_that_no_list_reads() {
+        use crate::follows::{Choice, Choices, How};
+        fresh_clock();
+        let dir = Dir::new("events-followed-details");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let theirs = pr_in(9, 5);
+        seed(&cache, vec![pr(1), theirs.clone()], MIN).await;
+        let key = Section::review_queue().key;
+        let at = clock();
+        let node = vec![theirs.node_id.clone()];
+        let left = cache.drop_members(key, node, at, vec![], vec![], at);
+        assert_eq!(left.await.unwrap(), 1);
+        let state = Arc::new(State::default());
+        let mut follows = Choices::new();
+        let id = PrId {
+            repo_db_id: 9,
+            ..pr_id(5)
+        };
+        let choice = Choice {
+            how: How::Follow,
+            at_ms: 1,
+        };
+        follows.insert(id.to_string(), choice);
+        let world = || {
+            let fake = Fake(state.clone());
+            let follows = follows.clone();
+            let cache = cache.clone();
+            async move {
+                crate::events::sync_world_with(&fake, &cache, &[], &follows, clock, &|| {}, &|| {
+                    None
+                })
+                .await
+                .unwrap()
+            }
+        };
+        let read = || state.detail_nodes.lock().unwrap().clone();
+        let mut answer = detail_of(5, "SUCCESS");
+        answer.pr = theirs.clone();
+        state.details.lock().unwrap().push_back(Ok(answer));
+        world().await;
+        assert_eq!(read(), std::slice::from_ref(&theirs.node_id));
+        let stored = cache.get_pr(id.clone()).await.unwrap().unwrap();
+        assert!(stored.detail.is_some(), "the detail is stored");
+        world().await;
+        assert_eq!(read().len(), 1, "a fresh detail is not read again");
+        // Past the detail's limit: read again. This read fails (no
+        // answer); its claim holds for the hour all the same.
+        tokio::time::advance(std::time::Duration::from_millis(
+            crate::standing::DETAIL_OLD_MS as u64 + 1_000,
+        ))
+        .await;
+        world().await;
+        assert_eq!(read().len(), 2);
+        world().await;
+        assert_eq!(read().len(), 2, "a failed read waits for its hour");
+    }
+
+    /// Review of #942: a batch answer with another count of rows than PRs
+    /// asked is no answer: nothing of it is stored, and the log says so.
+    #[tokio::test(start_paused = true)]
+    async fn a_short_batch_of_followed_details_is_said_and_not_stored() {
+        use crate::follows::{Choice, Choices, How};
+        fresh_clock();
+        let logs = Logs::new();
+        let _logging = logs.install();
+        let dir = Dir::new("events-followed-details-short");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let theirs = pr_in(9, 5);
+        seed(&cache, vec![pr(1), theirs.clone()], MIN).await;
+        let key = Section::review_queue().key;
+        let at = clock();
+        let node = vec![theirs.node_id.clone()];
+        let left = cache.drop_members(key, node, at, vec![], vec![], at);
+        assert_eq!(left.await.unwrap(), 1);
+        let state = Arc::new(State::default());
+        state.short_batches.store(true, Ordering::SeqCst);
+        let mut answer = detail_of(5, "SUCCESS");
+        answer.pr = theirs.clone();
+        state.details.lock().unwrap().push_back(Ok(answer));
+        let id = PrId {
+            repo_db_id: 9,
+            ..pr_id(5)
+        };
+        let mut follows = Choices::new();
+        let choice = Choice {
+            how: How::Follow,
+            at_ms: 1,
+        };
+        follows.insert(id.to_string(), choice);
+        let fake = Fake(state.clone());
+        crate::events::sync_world_with(&fake, &cache, &[], &follows, clock, &|| {}, &|| None)
+            .await
+            .unwrap();
+        assert_eq!(*state.detail_nodes.lock().unwrap(), [theirs.node_id]);
+        let stored = cache.get_pr(id).await.unwrap().unwrap();
+        assert!(stored.detail.is_none(), "nothing of the answer is stored");
+        let lines = logs.lines();
+        assert!(
+            lines.iter().any(|l| l.contains("another row count")),
+            "{lines:#?}"
+        );
     }
 
     /// NEX-337: the newest page of every repo goes first, then the rest
@@ -19232,6 +19349,7 @@ async fn a_sync_of_my_review_requests_reads_when_they_were_asked() {
             opinions: None,
             size: None,
             mergeable: None,
+            auto_merge: None,
         });
         p
     };
@@ -19379,6 +19497,7 @@ async fn a_sync_reads_what_changed_since_my_reviews() {
             opinions: None,
             size: None,
             mergeable: None,
+            auto_merge: None,
         });
         p
     };
@@ -19624,6 +19743,7 @@ async fn a_sync_reads_the_issues_its_rows_close() {
             opinions: None,
             size: None,
             mergeable: None,
+            auto_merge: None,
         });
         p
     };
@@ -19795,6 +19915,7 @@ async fn a_sync_reads_the_workflows_that_wait_for_approval() {
                 opinions: None,
                 size: None,
                 mergeable: None,
+                auto_merge: None,
             });
             p
         };
@@ -20347,6 +20468,7 @@ async fn rows_show_before_the_waiting_workflows_are_read() {
             opinions: None,
             size: None,
             mergeable: None,
+            auto_merge: None,
         });
         let state = Arc::new(State::default());
         state
@@ -20425,6 +20547,7 @@ async fn a_rate_limited_waiting_read_holds_the_sections() {
             opinions: None,
             size: None,
             mergeable: None,
+            auto_merge: None,
         });
         let state = Arc::new(State::default());
         // A partial search leaves one member unseen. Its follow-up state
@@ -20524,6 +20647,7 @@ async fn merge_read_gaps(name: &str, pr_state: PrState) -> Vec<i64> {
             opinions: None,
             size: None,
             mergeable: None,
+            auto_merge: None,
         });
         d.merge = Some(crate::merge::MergeFacts {
             state: Some(s.into()),
@@ -20580,6 +20704,7 @@ async fn pr_status_sync_reads_again_while_the_state_is_unknown() {
             opinions: None,
             size: None,
             mergeable: None,
+            auto_merge: None,
         });
         d.merge = Some(crate::merge::MergeFacts {
             state: Some(s.into()),
@@ -22788,6 +22913,7 @@ async fn a_waiting_failure_stops_the_next_sources() {
             opinions: None,
             size: None,
             mergeable: None,
+            auto_merge: None,
         });
         *state.fallback.lock().unwrap() = Some(vec![p]);
         let expected = error.code();
@@ -23566,6 +23692,7 @@ mod origin {
             opinions: None,
             size: None,
             mergeable: None,
+            auto_merge: None,
         });
         d
     }
@@ -24661,6 +24788,7 @@ async fn a_newly_failing_pr_of_mine_alerts_when_away() {
         opinions: None,
         size: None,
         mergeable: None,
+        auto_merge: None,
     });
     *state.fallback.lock().unwrap() = Some(vec![pr(1), failing]);
     let Update::Alert { text } = run.until(|u| matches!(u, Update::Alert { .. })).await else {
@@ -24997,6 +25125,7 @@ mod xray {
             opinions: None,
             size: None,
             mergeable: None,
+            auto_merge: None,
         });
         d
     }

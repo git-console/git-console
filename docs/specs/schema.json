@@ -2721,7 +2721,22 @@
             },
             "auto_merge": {
               "$ref": "#/$defs/OrUnknown10",
-              "description": "Whether auto-merge is on (#758), as the detail of `head` read it at\n`checked_at_ms`. `null`: off. `unknown`: not read (no detail of\nthis head, or one stored before ngt asked); never \"off\"."
+              "description": "Whether auto-merge is on (#758), as the newest list or detail read\nof `head` saw it, at `auto_merge_at_ms` (#928). `null`: off.\n`unknown`, with `auto_merge_unknown`: not read, or on as read more\nthan an hour ago (the author can turn it off with no push); never\n\"off\"."
+            },
+            "auto_merge_at_ms": {
+              "description": "When ngt read `auto_merge` from GitHub (#928): the start of the\nnewest list or detail read of `head` that asked; with an old on,\nthat read's time. `null`: not read.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "auto_merge_unknown": {
+              "description": "Why `auto_merge` is `unknown` (#928): `not_read` (no read of `head`\nasked) or `old_read` (on, read more than an hour ago, as the\nstanding judges it). `null` when known.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "blockers": {
               "description": "In the order to act on them.",
@@ -2935,6 +2950,8 @@
             "changes_requested_by_bots",
             "pending_review",
             "auto_merge",
+            "auto_merge_at_ms",
+            "auto_merge_unknown",
             "ci",
             "ci_unknown",
             "ci_at_ms",
@@ -15238,7 +15255,22 @@
             },
             "auto_merge": {
               "$ref": "#/$defs/OrUnknown8",
-              "description": "Whether auto-merge is on (#758), as the detail of `head` read it at\n`checked_at_ms`. `null`: off. `unknown`: not read (no detail of\nthis head, or one stored before ngt asked); never \"off\"."
+              "description": "Whether auto-merge is on (#758), as the newest list or detail read\nof `head` saw it, at `auto_merge_at_ms` (#928). `null`: off.\n`unknown`, with `auto_merge_unknown`: not read, or on as read more\nthan an hour ago (the author can turn it off with no push); never\n\"off\"."
+            },
+            "auto_merge_at_ms": {
+              "description": "When ngt read `auto_merge` from GitHub (#928): the start of the\nnewest list or detail read of `head` that asked; with an old on,\nthat read's time. `null`: not read.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "auto_merge_unknown": {
+              "description": "Why `auto_merge` is `unknown` (#928): `not_read` (no read of `head`\nasked) or `old_read` (on, read more than an hour ago, as the\nstanding judges it). `null` when known.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "blockers": {
               "description": "In the order to act on them.",
@@ -15452,6 +15484,8 @@
             "changes_requested_by_bots",
             "pending_review",
             "auto_merge",
+            "auto_merge_at_ms",
+            "auto_merge_unknown",
             "ci",
             "ci_unknown",
             "ci_at_ms",

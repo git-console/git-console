@@ -58,6 +58,7 @@ fn details(d: &PrDetailsView) -> PrDetails {
         opinions: Some(d.opinions),
         size: Some(d.size),
         mergeable: Some(d.mergeable.map(|(m, _)| m)),
+        auto_merge: None,
     }
 }
 

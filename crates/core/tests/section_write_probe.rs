@@ -56,6 +56,7 @@ fn row(n: u64) -> PrRecord {
                 changed_files: 2,
             })),
             mergeable: Some(Some(Mergeable::Mergeable)),
+            auto_merge: None,
         }),
     }
 }

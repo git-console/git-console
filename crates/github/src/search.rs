@@ -43,6 +43,7 @@ macro_rules! pr_fields {
         baseRefName
         isReadByViewer
         additions deletions changedFiles mergeable
+        autoMergeRequest { enabledAt }
         "
     };
 }
@@ -175,6 +176,16 @@ pub struct Node {
     changed_files: Option<Option<u64>>,
     #[serde(default, deserialize_with = "present")]
     mergeable: Option<Option<String>>,
+    /// #928. Missing: not asked for; `null`: auto-merge is off.
+    #[serde(default, deserialize_with = "present")]
+    auto_merge_request: Option<Option<AutoMergeRequest>>,
+}
+
+/// GitHub's `autoMergeRequest`, with only its time asked for (#928).
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AutoMergeRequest {
+    enabled_at: Option<String>,
 }
 
 /// Distinct null search rows named by access errors. Missing paths are
@@ -463,6 +474,7 @@ pub(crate) fn to_record(host: &Host, n: Node) -> Result<PrRecord> {
             opinions: n.latest_opinionated_reviews.map(opinions),
             size: size(n.additions, n.deletions, n.changed_files),
             mergeable: n.mergeable.map(|m| mergeable(m.as_deref())),
+            auto_merge: n.auto_merge_request.map(auto_merge),
             ..details(n.review_decision.as_deref(), n.commits, n.head_ref_oid)
         }),
     })
@@ -537,6 +549,18 @@ fn size(
             _ => None,
         },
     )
+}
+
+/// GitHub's `autoMergeRequest` as one read saw it (#928): `null` is off;
+/// on, since `enabledAt` (`None`: GitHub gave no time it can read).
+fn auto_merge(request: Option<AutoMergeRequest>) -> ngt_core::merge::AutoMerge {
+    use ngt_core::merge::AutoMerge;
+    match request {
+        None => AutoMerge::Off,
+        Some(r) => AutoMerge::On {
+            enabled_at_ms: r.enabled_at.as_deref().and_then(parse_ms),
+        },
+    }
 }
 
 /// GitHub's `mergeable` (NEX-160). A value new to ngt is unknown, never
@@ -635,6 +659,7 @@ fn details(
         opinions: None,
         size: None,
         mergeable: None,
+        auto_merge: None,
         ci_known,
         head_at_ms,
     }

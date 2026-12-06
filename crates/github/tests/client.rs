@@ -2403,6 +2403,51 @@ async fn read_by_viewer_is_read_null_or_missing() {
     assert_eq!(got, [Some(Some(false)), Some(Some(true)), Some(None), None]);
 }
 
+/// #928: `autoMergeRequest` in the list's fields, so auto-merge ages with
+/// the list. `null`: off. On: since `enabledAt`, or with no time when
+/// GitHub gave none. Missing: not asked, so the stored value stays.
+#[tokio::test]
+async fn auto_merge_is_read_with_the_list() {
+    use ngt_core::merge::AutoMerge;
+    let (server, gh) = setup().await;
+    server
+        .mock_async(|when, then| {
+            when.method("POST").body_includes("autoMergeRequest");
+            then.status(200).json_body(page(
+                4,
+                vec![
+                    pr_node(1, json!({ "autoMergeRequest": null })),
+                    pr_node(
+                        2,
+                        json!({ "autoMergeRequest": { "enabledAt": "2026-09-24T10:11:12Z" } }),
+                    ),
+                    pr_node(3, json!({ "autoMergeRequest": { "enabledAt": null } })),
+                    pr_node(4, json!({})),
+                ],
+                None,
+            ));
+        })
+        .await;
+    let prs = gh.search_prs("q").await.unwrap().prs;
+    let got: Vec<_> = prs
+        .iter()
+        .map(|p| p.details.as_ref().unwrap().auto_merge)
+        .collect();
+    assert_eq!(
+        got,
+        [
+            Some(AutoMerge::Off),
+            Some(AutoMerge::On {
+                enabled_at_ms: Some(1_790_244_672_000)
+            }),
+            Some(AutoMerge::On {
+                enabled_at_ms: None
+            }),
+            None
+        ]
+    );
+}
+
 /// NEX-160: size and `mergeable` from a real answer of the list's fields
 /// (2026-10-04): cli/cli#14592 MERGEABLE, cli/cli#13894 CONFLICTING and
 /// NixOS/nixpkgs#413644 UNKNOWN (GitHub had not computed it yet). The

@@ -659,6 +659,7 @@ fn summary(now: Time, p: &Pr) -> PrSummary {
             size: Some(size_of(p)),
             mergeable: open.then_some((Mergeable::Mergeable, now.read(MIN))),
             areas: Some(areas(now, p)),
+            auto_merge: None,
         }),
         seen_ms: Some(now.read(MIN)),
     }

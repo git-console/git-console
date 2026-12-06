@@ -68,6 +68,12 @@ pub struct PrDetailsView {
     /// fetch that read it. `None`: not read for this head, or a value new
     /// to ngt. `Mergeable::Unknown` is GitHub's: it is still checking.
     pub mergeable: Option<(Mergeable, i64)>,
+    /// Whether auto-merge is on for `head_sha` (#928), as the newest list
+    /// or detail read that asked saw it, and the start of that read.
+    /// `None`: not read for this head. Read it through
+    /// `merge::auto_merge`, which also takes a detail stored before
+    /// step 106.
+    pub auto_merge: Option<(crate::merge::AutoMerge, i64)>,
     /// Where the PR changes (NEX-173), from its file list for `head_sha`
     /// and `base_ref`. `None`: not read for them.
     pub areas: Option<crate::files::Areas>,
@@ -1238,7 +1244,11 @@ macro_rules! pr_columns {
     CASE WHEN ",
             approval_answered!(),
             " THEN 1 ELSE 0 END, ",
-            runs_of_head!()
+            runs_of_head!(),
+            ",
+    CASE WHEN p.auto_merge_head = p.head_sha THEN p.auto_merge END,
+    CASE WHEN p.auto_merge_head = p.head_sha THEN p.auto_merge_enabled_ms END,
+    CASE WHEN p.auto_merge_head = p.head_sha THEN p.auto_merge_at_ms END"
         )
     };
 }
@@ -1248,7 +1258,7 @@ const COLUMNS: &str =
 const LIST_COLUMNS: &str = pr_columns!("NULL");
 /// How many columns `COLUMNS` and `LIST_COLUMNS` hold: a read's extra
 /// column comes next.
-const COLUMN_COUNT: usize = 50;
+const COLUMN_COUNT: usize = 53;
 
 pub(super) fn section(
     conn: &Connection,
@@ -3630,6 +3640,30 @@ fn followed_set(
         Key::Issue(_) => usize::MAX,
     });
     Ok(set)
+}
+
+/// The PRs that are followed and not muted (#928), as many as `followed`
+/// reads (twice the limit): mine by themselves and those the follow file
+/// chose. An issue's fix is not one of them.
+pub(super) fn followed_pr_ids(
+    conn: &Connection,
+    host: &Host,
+    login: &str,
+    choices: &crate::follows::Choices,
+    now_ms: i64,
+) -> Result<Vec<PrId>> {
+    use crate::follows::Key;
+    use crate::standing::Follow;
+    let set = followed_set(conn, host, login, choices, now_ms)?;
+    Ok(set
+        .into_iter()
+        .filter(|(_, follow, _)| *follow != Follow::Muted)
+        .take(2 * crate::followed::LIMIT)
+        .filter_map(|(key, ..)| match key {
+            Key::Pr(id) => Some(id),
+            Key::Issue(_) => None,
+        })
+        .collect())
 }
 
 /// My PRs, at most `room`: open, or whose last change is after `since`,
@@ -7186,6 +7220,10 @@ struct Raw {
     approval_answered: bool,
     /// `runs_of_head!`: `running`, `waiting` or NULL (#876).
     runs: Option<String>,
+    /// #928: only for the row's head; NULL otherwise.
+    auto_merge: Option<String>,
+    auto_merge_enabled_ms: Option<i64>,
+    auto_merge_at_ms: Option<i64>,
 }
 
 fn raw(row: &Row<'_>) -> Result<Raw> {
@@ -7241,6 +7279,9 @@ fn raw(row: &Row<'_>) -> Result<Raw> {
         links: row.get(47).map_err(e)?,
         approval_answered: row.get(48).map_err(e)?,
         runs: row.get(49).map_err(e)?,
+        auto_merge: row.get(50).map_err(e)?,
+        auto_merge_enabled_ms: row.get(51).map_err(e)?,
+        auto_merge_at_ms: row.get(52).map_err(e)?,
     })
 }
 
@@ -7511,6 +7552,17 @@ impl Raw {
                         at_ms,
                     )),
                     _ => None,
+                },
+                auto_merge: match (self.auto_merge.as_deref(), self.auto_merge_at_ms) {
+                    (None, _) => None,
+                    (Some("off"), Some(at_ms)) => Some((crate::merge::AutoMerge::Off, at_ms)),
+                    (Some("on"), Some(at_ms)) => Some((
+                        crate::merge::AutoMerge::On {
+                            enabled_at_ms: self.auto_merge_enabled_ms,
+                        },
+                        at_ms,
+                    )),
+                    (Some(v), _) => return Err(corrupt("auto-merge", v)),
                 },
                 areas: self.areas.as_deref().map(stored_areas).transpose()?,
                 asked_at_ms: self.asked_at_ms,

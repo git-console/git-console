@@ -3877,6 +3877,45 @@ No CLI or MCP command starts this optional work.
       window of one repo with no landing stored, and no people terms in
       the scope.
     - Host data, not derived: not in `KEPT`; a rebuild reads it again.
+106. Auto-merge with the row, and the claim of followed details (schema
+    step 106, #928; `follow.md` sections 1 and 2).
+    ```sql
+    ALTER TABLE pull_requests ADD COLUMN auto_merge TEXT
+      CHECK (auto_merge IN ('off', 'on'));
+    ALTER TABLE pull_requests ADD COLUMN auto_merge_enabled_ms INTEGER
+      CHECK (auto_merge_enabled_ms IS NULL OR auto_merge IS 'on');
+    ALTER TABLE pull_requests ADD COLUMN auto_merge_head TEXT;
+    ALTER TABLE pull_requests ADD COLUMN auto_merge_at_ms INTEGER
+      CHECK (auto_merge IS NULL OR auto_merge_at_ms IS NOT NULL);
+    ALTER TABLE pull_requests ADD COLUMN follow_read_ms INTEGER;
+    CREATE INDEX pr_follow_read ON pull_requests (follow_read_ms)
+      WHERE follow_read_ms IS NOT NULL;
+    ```
+    - The list's fields ask for `autoMergeRequest { enabledAt }` (the
+      same GraphQL cost: 2 points for 50 PRs and 3 for 100, before and
+      after, `repo:cli/cli is:pr is:open`, 2026-12-06), and so does the
+      detail, which reads the list's fields too. Both write the columns
+      with the other details (`write::record_auto_merge`), so the newest
+      read that asked wins, by its start, and an older read never
+      replaces it. A read that did not ask keeps them; a failed or
+      partial read writes nothing. They keep the head they were read
+      for, as `mergeable` does (rule 33): a read of another head shows
+      none. `merge::auto_merge` takes the newer of the row's and the
+      detail's `MergeFacts::auto_merge` (a detail stored before the
+      step has it only there).
+    - `follow_read_ms`: when the world sync last claimed the PR's
+      detail read as a followed PR that no list read saw within the
+      detail's limit (`write::claim_follow_details`; a section's
+      `section_members.last_seen_ms`). A claim holds for that limit
+      (1 hour), also when its read fails; the claims of the last hour,
+      over every process, count against the hourly cap. Each world sync
+      counts them; `pr_follow_read` holds only the claimed rows, so the
+      count reads no other. A read before the IMMEDIATE transaction
+      finds most syncs with nothing due and takes no write lock.
+    - CHECKs: `auto_merge` is `off` or `on`; `auto_merge_enabled_ms`
+      only with `on`; `auto_merge_at_ms` with every value. A cache from
+      before the step has NULL: auto-merge comes from the detail until
+      the next list read.
 
 ## Tests the implementation must have
 

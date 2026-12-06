@@ -36,12 +36,18 @@ fn newer_than_any_step() -> i64 {
     i64::try_from(schema::STEPS.len()).unwrap() + 1
 }
 
-/// Undoes steps 105 (#908), 104 (#905), 103 (#904: its column; step 103
-/// makes `change_events` again from its rows, so the table may stay) and
-/// 102 (#891): no tip time, no passed checks of a rollup, no review wait. Run it first in
-/// a test that sets `user_version` to 101. The other `UNDO_` texts undo
+/// Undoes steps 106 (#928), 105 (#908), 104 (#905), 103 (#904: its
+/// column; step 103 makes `change_events` again from its rows, so the
+/// table may stay) and 102 (#891): no auto-merge with the row, no tip
+/// time, no passed checks of a rollup, no review wait. Run it first in a
+/// test that sets `user_version` to 101. The other `UNDO_` texts undo
 /// them too.
 const UNDO_101: &str = "
+DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_head;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -53,6 +59,11 @@ DROP TABLE review_wait_prs; DROP TABLE review_wait_reads;
 /// change log. Run it first in a test that sets `user_version` to 99. The
 /// other `UNDO_` texts undo them too.
 const UNDO_99: &str = "
+DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_head;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -67,6 +78,11 @@ DROP TABLE change_events; DROP TABLE changes;
 /// again, `IF NOT EXISTS`). Run it first in a test that sets `user_version` to 97. The
 /// other `UNDO_` texts undo them too.
 const UNDO_97: &str = "
+DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_head;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -83,6 +99,11 @@ ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs 
 /// of the commits a squash of several reverts reverts. Run it first in a test that sets
 /// `user_version` to 96. The other `UNDO_` texts undo them too.
 const UNDO_96: &str = "
+DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_head;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -101,6 +122,11 @@ DROP TABLE landed_revert_targets; DROP TABLE chain_revert_targets;
 /// status. Run it first in a test that sets `user_version` to 94. The
 /// other `UNDO_` texts undo them too.
 const UNDO_95: &str = "
+DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_head;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -120,6 +146,11 @@ ALTER TABLE issues DROP COLUMN status_json;
 /// first in a test that sets `user_version` to 93. The other `UNDO_` texts
 /// undo it too.
 const UNDO_94: &str = "
+DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_head;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -140,6 +171,11 @@ ALTER TABLE issue_fixes DROP COLUMN head_oid;
 /// a test that sets `user_version` to 92. The other `UNDO_` texts undo
 /// them too.
 const UNDO_93: &str = "
+DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_head;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -162,6 +198,11 @@ ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 /// other `UNDO_` texts undo step 93 too, as for `UNDO_85`; step 92 needs
 /// no undo: it runs again (`IF NOT EXISTS`).
 const UNDO_91: &str = "
+DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_head;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -185,6 +226,11 @@ ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP C
 /// that sets `user_version` to 89. The other `UNDO_` texts undo it too, as
 /// for `UNDO_85`.
 const UNDO_90: &str = "
+DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_head;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -210,6 +256,11 @@ ALTER TABLE main_chain DROP COLUMN reverts_oid; ALTER TABLE main_chain DROP COLU
 /// first in a test that sets `user_version` to 88. The other `UNDO_` texts
 /// undo it too, as for `UNDO_85`.
 const UNDO_89: &str = "
+DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_head;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -236,6 +287,11 @@ ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
 /// first in a test that sets `user_version` to 87. The other `UNDO_` texts
 /// undo it too, as for `UNDO_85`.
 const UNDO_88: &str = "
+DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_head;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -266,6 +322,11 @@ ALTER TABLE pull_requests DROP COLUMN state_read_ms;
 /// Run it first in a test that sets `user_version` to 86. The other
 /// `UNDO_` texts undo it too, as for `UNDO_85`.
 const UNDO_87: &str = "
+DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_head;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -297,6 +358,11 @@ DROP TABLE issue_state_reads; ALTER TABLE issue_triage_facts DROP COLUMN updated
 /// check. Run it first in a test that sets `user_version` to 85. The other
 /// `UNDO_` texts undo it too, as for `UNDO_85`.
 const UNDO_86: &str = "
+DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_head;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -333,6 +399,11 @@ ALTER TABLE pr_checks DROP COLUMN is_required;
 /// Step 92's index holds `app_id`: each text that drops the column drops
 /// the index first, and the step makes it again.
 const UNDO_85: &str = "
+DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_head;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -366,6 +437,11 @@ ALTER TABLE pr_checks DROP COLUMN app_id; DROP INDEX IF EXISTS check_history_ok;
 /// digest of a PR's words. Run it first in a test that sets
 /// `user_version` to 82. The other `UNDO_` texts undo it too.
 const UNDO_83: &str = "
+DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_head;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -401,6 +477,11 @@ ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 /// a PR at a base change. Run it first in a test that sets
 /// `user_version` to 81. The other `UNDO_` texts undo it too.
 const UNDO_82: &str = "
+DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_head;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -438,6 +519,11 @@ DROP TABLE pr_base_change_left; DROP TABLE pr_base_change_reads;
 /// of landed PRs. Run it first in a test that sets `user_version` to 80.
 /// The other `UNDO_` texts undo it too.
 const UNDO_81: &str = "
+DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_head;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -476,6 +562,11 @@ DROP TABLE landed_pr_closes; DROP TABLE landed_pr_closes_failed;
 /// and no update time with an issue's detail. Run it first in a test
 /// that sets `user_version` to 79. The other `UNDO_` texts undo it too.
 const UNDO_80: &str = "
+DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_head;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -514,6 +605,11 @@ ALTER TABLE issues DROP COLUMN fields_json; ALTER TABLE issue_details DROP COLUM
 /// fix titles. Run it first in a test that sets `user_version` to 78.
 /// The other `UNDO_` texts undo it too.
 const UNDO_79: &str = "
+DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_head;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -554,6 +650,11 @@ DROP TABLE issue_related; ALTER TABLE issue_fixes DROP COLUMN title;
 /// sets `user_version` to 77. The other `UNDO_` texts drop these tables
 /// too.
 const UNDO_78: &str = "
+DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_head;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -595,6 +696,11 @@ DROP TABLE issue_triage_asked; DROP TABLE issue_triage_facts; DROP TABLE triage_
 /// first in a test that sets `user_version` below 77 and does not run
 /// `UNDO_76`, `UNDO_70` or `UNDO_58` (they hold it).
 const UNDO_77: &str = "
+DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_head;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -640,6 +746,11 @@ ALTER TABLE pr_checks DROP COLUMN attempt;
 /// and does not run `UNDO_70` or `UNDO_58` (they hold it), before
 /// `UNDO_75`.
 const UNDO_76: &str = "
+DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_head;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -713,6 +824,11 @@ DROP TABLE issue_bodies; DROP TABLE issue_fixes; DROP TABLE issues;
 /// NEX-384), no base commit with a detail (step 70, NEX-382). Run it
 /// first in a test that sets `user_version` below 70.
 const UNDO_70: &str = "
+DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_head;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -793,6 +909,11 @@ DELETE FROM meta WHERE key = 'landed_seq';
 /// the body in the PR row (here last), and the search indexes read it
 /// there.
 const UNDO_58: &str = "
+DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_head;
+ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
+ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -1099,6 +1220,7 @@ fn with_ci(mut p: PrRecord, ci: Option<CiState>, review: Option<ReviewDecision>)
         opinions: None,
         size: None,
         mergeable: None,
+        auto_merge: None,
     });
     p
 }
@@ -5446,6 +5568,168 @@ async fn a_new_head_makes_stored_size_and_conflicts_unknown() {
     assert_eq!((d.size, d.mergeable), (None, None));
 }
 
+/// #928: whether auto-merge is on is stored with the list's details, so
+/// it ages with the list. The newer read that asked decides, the list's
+/// or the detail's; a read that did not ask, a partial read without the
+/// PR and a failed read keep it with its own time; an older read never
+/// replaces it; a new head makes it unknown.
+#[tokio::test]
+async fn auto_merge_ages_with_the_list_and_the_newer_read_decides() {
+    use crate::merge::AutoMerge;
+    let dir = Dir::new("auto-merge-list");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let on = AutoMerge::On {
+        enabled_at_ms: Some(50),
+    };
+    let row = |auto: Option<AutoMerge>| {
+        let mut p = with_ci(pr(1, 1, "a", 10), Some(CiState::Success), None);
+        p.details.as_mut().unwrap().auto_merge = auto;
+        p
+    };
+    let store = |auto: Option<AutoMerge>, at: i64| fetch("s", at, true, vec![row(auto)]);
+    let shown = || async { summary(&cache, 1, 1).await.details.unwrap().auto_merge };
+    cache
+        .record_section_fetch(store(Some(on), 100))
+        .await
+        .unwrap();
+    assert_eq!(shown().await, Some((on, 100)), "the insert sets it");
+    cache
+        .record_section_fetch(store(Some(on), 200))
+        .await
+        .unwrap();
+    assert_eq!(shown().await, Some((on, 200)), "a newer list read dates it");
+    cache.record_section_fetch(store(None, 300)).await.unwrap();
+    assert_eq!(shown().await, Some((on, 200)), "not asked keeps it");
+    cache
+        .record_section_fetch(fetch("s", 350, false, vec![]))
+        .await
+        .unwrap();
+    assert_eq!(shown().await, Some((on, 200)), "a partial read without it");
+    let failed = crate::Error::RateLimited {
+        host: "github.com".into(),
+        retry_after_secs: 60,
+    };
+    cache
+        .record_section_failure("s".into(), 400, &failed, None)
+        .await
+        .unwrap();
+    assert_eq!(shown().await, Some((on, 200)), "a failed read keeps it");
+    cache
+        .record_section_fetch(store(Some(AutoMerge::Off), 250))
+        .await
+        .unwrap();
+    assert_eq!(shown().await, Some((on, 200)), "an older read never wins");
+    // The detail asks too.
+    let mut d = detail(vec![], vec![]);
+    d.pr = row(Some(AutoMerge::Off));
+    cache.record_pr_detail(500, d).await.unwrap();
+    assert_eq!(shown().await, Some((AutoMerge::Off, 500)), "a newer detail");
+    cache
+        .record_section_fetch(store(Some(on), 450))
+        .await
+        .unwrap();
+    assert_eq!(
+        shown().await,
+        Some((AutoMerge::Off, 500)),
+        "an older list read loses to the detail"
+    );
+    // A new head: what was read is of the old one.
+    let mut pushed = row(None);
+    pushed.details.as_mut().unwrap().head_sha = Some("b".repeat(40));
+    cache
+        .record_section_fetch(fetch("s", 600, true, vec![pushed]))
+        .await
+        .unwrap();
+    assert_eq!(shown().await, None);
+}
+
+/// #928: the world sync's claim of followed PRs whose detail no list
+/// reads: open, followed, that no list read saw within the detail's
+/// limit, with no detail or one past that limit. At most `per_sync` a time
+/// and `per_hour` an hour; a claimed PR waits an hour, also when its read
+/// failed; the least recently read or tried goes first. A section that
+/// keeps failing holds its PRs no longer than that (review of #942).
+#[tokio::test]
+async fn followed_details_are_claimed_within_their_caps() {
+    use crate::follows::{Choice, Choices, How};
+    let dir = Dir::new("follow-details-claim");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let hour = crate::standing::DETAIL_OLD_MS;
+    let now = 10 * hour;
+    let mut prs: Vec<PrRecord> = (1..=6).map(|n| pr(1, n, "a", 10)).collect();
+    prs[4].state = PrState::Closed;
+    cache
+        .record_section_fetch(fetch("s", now - 1, true, prs.clone()))
+        .await
+        .unwrap();
+    // PRs 1 to 5 leave the section; PR 6 stays in it.
+    let gone: Vec<String> = prs[..5].iter().map(|p| p.node_id.clone()).collect();
+    let left = cache.drop_members("s".into(), gone, now, vec![], vec![], now);
+    assert_eq!(left.await.unwrap(), 5);
+    let mut follows = Choices::new();
+    let choice = Choice {
+        how: How::Follow,
+        at_ms: 1,
+    };
+    for n in 1..=6 {
+        follows.insert(id(1, n).to_string(), choice);
+    }
+    let claim = |at: i64| {
+        let (cache, follows) = (cache.clone(), follows.clone());
+        async move {
+            let got = cache.claim_follow_details(follows, at, 2, 3).await.unwrap();
+            got.into_iter()
+                .map(|(id, _)| id.number)
+                .collect::<Vec<u64>>()
+        }
+    };
+    assert_eq!(claim(now).await, [1, 2], "two a sync");
+    assert_eq!(claim(now).await, [3], "three an hour");
+    assert!(claim(now + hour / 2).await.is_empty(), "the hour holds");
+    // The claims passed: the PR never tried goes first. The section read
+    // PR 6 again a moment ago.
+    let later = now + hour + 1;
+    cache
+        .record_section_fetch(fetch("s", later - 1, true, vec![prs[5].clone()]))
+        .await
+        .unwrap();
+    assert_eq!(claim(later).await, [4, 1]);
+    // A fresh detail is not read again.
+    let mut d = detail(vec![], vec![]);
+    d.pr = pr(1, 2, "a", 10);
+    cache.record_pr_detail(later, d).await.unwrap();
+    assert_eq!(claim(later).await, [3]);
+    // The section's reads fail for an hour: PR 6 is in it still, but no
+    // list read refreshes it, and it was never tried, so it goes first.
+    assert_eq!(claim(later + hour + 1).await, [6, 1]);
+}
+
+/// Review of #942: each world sync counts the claims of the last hour.
+/// The count reads the claimed rows through their index, never every PR.
+#[tokio::test]
+async fn the_claims_of_followed_details_are_counted_through_their_index() {
+    let dir = Dir::new("follow-details-index");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let plan = cache
+        .read(|conn| {
+            let mut stmt = conn
+                .prepare(&format!("EXPLAIN QUERY PLAN {}", write::FOLLOW_CLAIMS_SQL))
+                .unwrap();
+            Ok(stmt
+                .query_map([0, 1], |r| r.get::<_, String>(3))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect::<Vec<_>>())
+        })
+        .await
+        .unwrap();
+    assert!(plan.iter().all(|l| !l.starts_with("SCAN")), "{plan:?}");
+    assert!(
+        plan.iter().any(|l| l.contains("INDEX pr_follow_read")),
+        "{plan:?}"
+    );
+}
+
 /// NEX-160: the schema refuses part of a size, a negative count, a state
 /// it does not know, and a value with no fetch time.
 #[tokio::test]
@@ -5568,6 +5852,7 @@ fn no_checks_on_an_old_head_is_unknown() {
         size: None,
         mergeable: None,
         areas: None,
+        auto_merge: None,
     };
     // Unread: a public repo may keep CI for only 1 day (NEX-104).
     let unread = Retention::default();
@@ -6806,6 +7091,7 @@ mod since_review {
             opinions: None,
             size: None,
             mergeable: None,
+            auto_merge: None,
         });
         p
     }
@@ -37976,6 +38262,11 @@ fn step_103_keeps_the_change_log_and_its_sequence() {
            VALUES ('pr:a', 'pr:a', 'released', 'v1.0.0-rc.1', 1, 1, 0),
                   ('pr:a', 'pr:a', 'merged', 'merged', 1, 1, 0);
          DELETE FROM change_events WHERE seq = 2;
+         DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
+         ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
+         ALTER TABLE pull_requests DROP COLUMN auto_merge_head;
+         ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
+         ALTER TABLE pull_requests DROP COLUMN auto_merge;
          ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
          ALTER TABLE landed_commits DROP COLUMN rollup_passed;
          ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;

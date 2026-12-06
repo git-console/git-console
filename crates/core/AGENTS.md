@@ -1534,3 +1534,13 @@ actionable.
   is NULL or a day old (`landed::TIP_REFRESH`; #908, rule 105). The session tests' `Fake` answers `Ok(None)`
   when no answer is queued (an empty repo: nothing stored), so a test of
   a quiet repo stores no branch unless it queues one in `default_tips`.
+- Auto-merge has two stores (#928): the row (`PrDetailsView::auto_merge`,
+  written by the list and the detail with the other details) and the
+  detail's `MergeFacts::auto_merge` (a detail stored before step 106).
+  Read it only through `merge::auto_merge`: the newer read decides. A
+  test that wants an on past `DETAIL_OLD_MS` sets the row's too.
+- The world sync ends with a detail read of followed open PRs that no
+  list read saw within the hour (`section_members.last_seen_ms`;
+  `events::follow_details`, claimed by
+  `Cache::claim_follow_details`). A world sync test with such a PR sees
+  `pr_detail` calls on the fake, and they take its queued details.

@@ -1201,6 +1201,12 @@ line; ngt does no more.
   transaction, from stored reads only. It sends no request. A failed,
   partial or held fetch changes no stored fact, so it makes no event.
   Test `two_passes_at_once_store_one_event`.
+- **A read it causes (#928):** a followed open PR that no list read saw
+  within the hour gets its detail read again with the world sync, in the background
+  lane, at most 3 a sync and 60 an hour over every process. It is the
+  PR view's detail read (the same fields, parser and tables, the same
+  cleaning on output): no new kind of host text reaches the cache,
+  only newer copies of what it holds for that PR.
 
 ### The history file (ADR 0037, NEX-440)
 

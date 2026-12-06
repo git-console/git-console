@@ -97,6 +97,7 @@ fn pr(
             size: None,
             mergeable: None,
             areas: None,
+            auto_merge: None,
         }),
         seen_ms: None,
     }
@@ -8166,6 +8167,7 @@ mod since_review {
                 size: None,
                 mergeable: None,
                 areas: None,
+                auto_merge: None,
             });
             d.head_sha = Some(HEAD.into());
             d.my_review = Some(Some(ReviewedAt {

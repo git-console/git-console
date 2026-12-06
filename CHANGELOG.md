@@ -7,6 +7,10 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `pr status` says when it read `auto_merge` (#928):
+  `auto_merge_at_ms`, and `auto_merge_unknown` (`not_read`, or
+  `old_read`: on, read more than an hour ago). An on that old is now
+  `"unknown"`, as the standing judges it.
 - The Shipped tab of `:next` (NEX-440), tab 4 beside Following: my PRs
   of the window, counted (`41 opened → 29 merged → 24 released · 1
   reverted · 3 closed · 9 open, 6 wait on you`), how much of the census
@@ -2850,6 +2854,14 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- A followed PR with auto-merge on no longer reads "not known" an hour
+  after its detail was last read (#928). The PR list now reads
+  auto-merge too, at the same GraphQL cost, so it ages with the list;
+  the newer of the list's and the detail's reads decides. A followed
+  open PR that no list read saw within the hour gets its detail read
+  again with the world sync once it is an hour old: at most 3 a sync
+  and 60 an hour, and a failed read waits an hour. Auto-merge on is
+  `blocked` only by a detail read within the hour.
 - A quiet repo's landed sync now stores its default branch (#908).
   Before, a repo with no push in the 30-day reach recorded a successful
   sync that read nothing: no branch, and the CI board counted it "not

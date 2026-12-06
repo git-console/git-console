@@ -1866,6 +1866,7 @@ pub fn pr_status_row(pr: &crate::cache::PrView, now_ms: i64, vis: &Visibility) -
         Some(rhythm) => release_rhythm_record(Some(rhythm)),
         None => release_rhythm_record(Some(&crate::release_rhythm::Rhythm::NotRead)),
     };
+    let auto_merge = auto_merge_record(pr, now_ms);
     r::PrStatus {
         id: s.id.to_string(),
         repo: clean(&s.pr_ref.full_name),
@@ -1922,7 +1923,9 @@ pub fn pr_status_row(pr: &crate::cache::PrView, now_ms: i64, vis: &Visibility) -
             .and_then(|r| r.opinions?.bots)
             .map(|b| b.changes_requested),
         pending_review: pending_review_record(pr.detail.as_ref()),
-        auto_merge: auto_merge_record(pr),
+        auto_merge: auto_merge.0,
+        auto_merge_at_ms: auto_merge.1,
+        auto_merge_unknown: auto_merge.2,
         ci: ci_code(row, now_ms),
         ci_unknown: ci_unknown(row, now_ms),
         ci_at_ms: ci_at(row),
@@ -2089,21 +2092,31 @@ fn pending_review_record(
     }))
 }
 
-/// Whether auto-merge is on (#758), by the detail of the row's head.
-fn auto_merge_record(pr: &crate::cache::PrView) -> OrUnknown<Option<r::AutoMergeOn>> {
+/// Whether auto-merge is on (#758), by the newest list or detail read of
+/// the row's head (#928), with the start of that read and why it is not
+/// known. An on older than the detail's limit claims nothing, as in the
+/// standing: the author can turn it off with no push. An old off counts.
+fn auto_merge_record(
+    pr: &crate::cache::PrView,
+    now_ms: i64,
+) -> (
+    OrUnknown<Option<r::AutoMergeOn>>,
+    Option<i64>,
+    Option<&'static str>,
+) {
     use crate::merge::AutoMerge;
-    let head = pr
-        .summary
-        .details
-        .as_ref()
-        .and_then(|r| r.head_sha.as_deref());
-    let facts = (pr.detail.as_ref())
-        .filter(|d| d.head_sha.is_some() && d.head_sha.as_deref() == head)
-        .and_then(|d| d.merge.as_ref());
-    match facts.map_or(AutoMerge::NotKnown, |f| f.auto_merge) {
-        AutoMerge::NotKnown => OrUnknown::UNKNOWN,
-        AutoMerge::Off => OrUnknown::Known(None),
-        AutoMerge::On { enabled_at_ms } => OrUnknown::Known(Some(r::AutoMergeOn { enabled_at_ms })),
+    let read = crate::merge::auto_merge(&pr.summary, pr.detail.as_ref());
+    match read {
+        None | Some((AutoMerge::NotKnown, _)) => (OrUnknown::UNKNOWN, None, Some("not_read")),
+        Some((AutoMerge::Off, at)) => (OrUnknown::Known(None), Some(at), None),
+        Some((AutoMerge::On { .. }, at)) if now_ms - at > crate::standing::DETAIL_OLD_MS => {
+            (OrUnknown::UNKNOWN, Some(at), Some("old_read"))
+        }
+        Some((AutoMerge::On { enabled_at_ms }, at)) => (
+            OrUnknown::Known(Some(r::AutoMergeOn { enabled_at_ms })),
+            Some(at),
+            None,
+        ),
     }
 }
 
@@ -6433,6 +6446,7 @@ mod golden {
                     total: 9,
                     fetched_at_ms: 4,
                 }),
+                auto_merge: None,
             }),
             seen_ms: None,
         }
@@ -6751,6 +6765,69 @@ mod golden {
         assert_eq!(auto(&view), serde_json::json!({"enabled_at_ms": 4}));
         view.detail.as_mut().unwrap().head_sha = Some("f".repeat(40));
         assert_eq!(auto(&view), unknown, "a detail of another head");
+    }
+
+    /// #928: `pr status` says when `auto_merge` was read, from the newest
+    /// list or detail read of the head. An on past the detail's limit is
+    /// `unknown`, `old_read`, as the standing judges it; an old off counts.
+    #[test]
+    fn pr_status_says_when_auto_merge_was_read() {
+        use crate::merge::AutoMerge;
+        let vis = Visibility::default();
+        let mut view = PrView {
+            standing: None,
+            drift: None,
+            summary: summary(8, true),
+            body: String::new(),
+            code: Default::default(),
+            doc: std::sync::Arc::new(crate::markdown::Doc::parse("")),
+            node_id: "PR_8".into(),
+            detail: None,
+            since_review: None,
+            landing: None,
+            files: None,
+            overlap: None,
+            checked: None,
+            main_ci_time: None,
+            review_wait: None,
+        };
+        let read = |view: &PrView, now_ms: i64| {
+            let v = pr_status(view, now_ms, &vis);
+            (
+                v["auto_merge"].clone(),
+                v["auto_merge_at_ms"].clone(),
+                v["auto_merge_unknown"].clone(),
+            )
+        };
+        let null = serde_json::Value::Null;
+        let unknown = serde_json::json!("unknown");
+        assert_eq!(
+            read(&view, 10),
+            (unknown.clone(), null.clone(), serde_json::json!("not_read"))
+        );
+        let on = AutoMerge::On {
+            enabled_at_ms: Some(4),
+        };
+        view.summary.details.as_mut().unwrap().auto_merge = Some((on, 5));
+        assert_eq!(
+            read(&view, 10),
+            (
+                serde_json::json!({"enabled_at_ms": 4}),
+                serde_json::json!(5),
+                null.clone()
+            )
+        );
+        let late = 5 + crate::standing::DETAIL_OLD_MS + 1;
+        assert_eq!(
+            read(&view, late),
+            (unknown, serde_json::json!(5), serde_json::json!("old_read"))
+        );
+        view.summary.details.as_mut().unwrap().auto_merge = Some((AutoMerge::Off, 5));
+        assert_eq!(
+            read(&view, late),
+            (null.clone(), serde_json::json!(5), null),
+            "an old off counts"
+        );
     }
 
     /// NEX-404: a PR with 400 checks, named as pytorch names its jobs

@@ -724,6 +724,29 @@ pub fn mergeable(
     ))
 }
 
+/// Whether auto-merge is on for the row's head (#928), with the start of
+/// the read that saw it: the newer of the row's (the list or the detail,
+/// whichever read last) and the detail of this head (a detail stored
+/// before step 106 has it only there). `None`: no read of this head
+/// asked. An old answer is the caller's to judge: an on can be turned off
+/// with no push (`standing::DETAIL_OLD_MS`).
+pub fn auto_merge(
+    pr: &crate::cache::PrSummary,
+    detail: Option<&crate::cache::PrDetailView>,
+) -> Option<(AutoMerge, i64)> {
+    let row = pr.details.as_ref()?;
+    let listed = row.auto_merge.filter(|(a, _)| !a.not_known());
+    let read = detail
+        .filter(|d| d.head_sha.is_some() && d.head_sha == row.head_sha)
+        .and_then(|d| Some((d.merge.as_ref()?.auto_merge, d.fetched_at_ms)))
+        .filter(|(a, _)| !a.not_known());
+    match (listed, read) {
+        (Some(l), Some(d)) if d.1 > l.1 => Some(d),
+        (Some(l), _) => Some(l),
+        (None, d) => d,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

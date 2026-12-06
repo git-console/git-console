@@ -411,6 +411,7 @@ fn summary_of(host: &Host, pr: &CensusPr, read_at_ms: i64) -> PrSummary {
             asked_at_ms: None,
             since: None,
             links: None,
+            auto_merge: None,
         }),
         seen_ms: None,
     }

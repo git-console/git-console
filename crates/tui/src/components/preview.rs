@@ -2261,6 +2261,7 @@ mod tests {
             }),
             mergeable: None,
             areas: None,
+            auto_merge: None,
         }
     }
 

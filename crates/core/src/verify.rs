@@ -412,6 +412,7 @@ mod tests {
             size: None,
             mergeable: None,
             areas: None,
+            auto_merge: None,
         });
         let mut l = live(1, 10);
         l.details = Some(crate::cache::PrDetails {
@@ -429,6 +430,7 @@ mod tests {
             opinions: None,
             size: None,
             mergeable: None,
+            auto_merge: None,
         });
         let r = compare_prs(&[(id.clone(), s.clone())], std::slice::from_ref(&l));
         assert_eq!(

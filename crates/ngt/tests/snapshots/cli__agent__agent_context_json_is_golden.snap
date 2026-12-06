@@ -4,7 +4,7 @@ expression: v
 ---
 {
   "end": {
-    "bytes": 20872,
+    "bytes": 20928,
     "count": 15,
     "hidden_left_out": 0,
     "left_out": [],
@@ -30,7 +30,7 @@ expression: v
       "reviewed_by_me": false,
       "sections": [
         {
-          "bytes": 3449,
+          "bytes": 3505,
           "listed": null,
           "name": "status",
           "read_at_ms": "[time]",
@@ -107,7 +107,7 @@ expression: v
       "why": "body"
     },
     {
-      "bytes": 3449,
+      "bytes": 3505,
       "listed": null,
       "name": "status",
       "read_at_ms": "[time]",
@@ -123,6 +123,8 @@ expression: v
       "approvals_required": 1,
       "areas": "unknown",
       "auto_merge": "unknown",
+      "auto_merge_at_ms": null,
+      "auto_merge_unknown": "not_read",
       "blockers": [
         {
           "code": "conflicts"

@@ -95,6 +95,7 @@ pub fn pr(i: u64) -> PrSummary {
                 NOW,
             )),
             areas: None,
+            auto_merge: None,
         }),
         seen_ms: None,
     }

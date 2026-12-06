@@ -5,7 +5,8 @@ build step changes this page to what it built. Built: section 1 (`ngt_core::stan
 the types and `of`; `pr status` gives it as `standing`, and the cache fills
 `PrView::standing` in the read of the PR), and the star, cells and words of
 section 4 (`components/follow.rs`); the Following tab and the PR view's Path
-block; auto-merge (#758): `queue` and `blocked`, from the detail;
+block; auto-merge (#758): `queue` and `blocked`, from the newest list
+or detail read (#928);
 section 2's set (`follows`, `Cache::followed`): the session sends
 `Update::Followed` from the cache preload at start, when it connects
 and at each try to connect again (offline, a standing still moves
@@ -126,8 +127,8 @@ Rules
   is placed, also when a later revert is not known), `prereleased` (a
   prerelease is placed, no stable one), `landed`,
   `unreleased` (CI settled: passed, failed, cancelled or no run), else
-  `main_ci`; open: `queue` (in it now, or auto-merge on, by the detail
-  of this head; not a draft),
+  `main_ci`; open: `queue` (in it now, by the detail of this head, or
+  auto-merge on, by the newest read of this head; not a draft),
   `draft`, else `review`.
 - Off, the first that holds: open `left_queue` (detail of this head),
   `checks_fail` (the row's CI failure or error, not of a draft; the count
@@ -188,15 +189,21 @@ Rules
   this head whose queue events are whole and that read whether auto-merge
   is on (not for a draft: GitHub turns it off there). With auto-merge on,
   GitHub's merge state must be known too.
-- Auto-merge (#758) is read with the detail of this head
-  (`MergeFacts::auto_merge`). An on from a detail past its limit (1
-  hour) claims nothing: the author can turn it off with no push (#900):
-  no `queue` by auto-merge, no `blocked`, never `on`. An off from an
-  older detail still counts, with the detail's age in `old_ms`, as
-  other old facts do (review of #923): details of followed PRs are
-  read again rarely. On, the stage is `queue`, since it was turned on
+- Auto-merge (#758) is read with the list and with the detail of this
+  head (#928): `merge::auto_merge` takes the newer read that asked (the
+  row's, cache rule 106, or `MergeFacts::auto_merge`), so it ages with
+  the list. An on read more than the detail's limit ago (1 hour) claims
+  nothing: the author can turn it off with no push (#900): no `queue`
+  by auto-merge, no `blocked`, never `on`. An older off still counts,
+  with its read's age in `old_ms`, as other old facts do (review of
+  #923). A followed PR that no list read saw within the hour: the world
+  sync reads its detail again (section 2). On, the stage is `queue`, since it was turned on
   (`enabledAt`). `blocked` is the last off reason: auto-merge
   is on, GitHub says blocked, and a stored blocker needs someone to act.
+  GitHub's merge state and the blockers come from a detail of this head
+  read within the hour: the list can say on while the detail is hours
+  old, and its blockers can be gone (review of #942). With no such
+  detail, an on is not known: no `blocked`, never `on`.
   Required checks that run or have not reported yet, here or in a layer
   below, are no blocker of their own: auto-merge waits for them, and the
   track stays on. GitHub's "blocked" with no reason ngt can read
@@ -243,7 +250,9 @@ Rules
 - `as_of_ms` is the oldest read among the facts the answer rests on: an
   off reason's own fact and the row, every fact for on (the row, its CI,
   its `mergeable`, the detail). At `queue` the stage and `via` come from
-  the detail, so every answer there rests on it too (#900). "Not
+  the detail's queue entry, or from the read that saw auto-merge on
+  (#928), so every answer there rests on that read too (#900), within
+  the detail's limit. "Not
   released" and "this repo makes no releases" rest on the last releases
   read that ended well (`landed_sync.tags_success_ms`, #900): a landed
   sync can end well while its releases read fails. A fact is old past
@@ -299,7 +308,20 @@ sync takes the stored repos of what is followed and has not ended, not
 muted (an issue's own repo and its fix's), as it takes the sections'
 repos, so each keeps its 14 days (`events::STAY`) from its last day
 followed. A repo that is not stored is left out: the sync reads a repo by
-its stored name. A followed change keeps its rows too (#867): the daily
+its stored name. A followed PR that no section holds has no list read
+to refresh its facts (#928), and nor has one whose sections keep
+failing: after its other reads the world sync (also `ngt sync`) reads
+the detail of such PRs again, open, followed and not muted, that no
+list read saw within the detail's limit (1 hour), with no detail or one
+past that limit, the least recently read or tried first. A claim on the row
+(`follow_read_ms`, cache rule 106) holds for that hour, also when the
+read fails, or its batch answers another count of PRs (the log says
+so); at most 3 a sync (one batch request) and 60 an hour over
+every process (`events::FOLLOW_DETAILS_PER_SYNC`, `_PER_HOUR`; a
+batch of three cost 4 points on cli/cli, 2026-12-06, so at most about
+80 points an hour). In the background lane, never on the UI
+loop; a rate limit or a refused token stops the sync as other reads
+do. An issue's fix is not read this way. A followed change keeps its rows too (#867): the daily
 prune keeps each PR and issue that the change log holds as followed (the
 last pass found it, `gone_ms IS NULL`; an issue with no fix read has a
 row too), and every PR a still-followed issue's events ever named (its

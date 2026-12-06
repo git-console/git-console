@@ -2948,6 +2948,27 @@ ALTER TABLE landed_sync ADD COLUMN tip_at_ms INTEGER
 ALTER TABLE landed_sync ADD COLUMN tip_read_ms INTEGER
   CHECK ((tip_read_ms IS NULL) = (tip_at_ms IS NULL));
 "#,
+    // Step 106 (#928): whether auto-merge is on, with the other details:
+    // the list and the detail both ask, so it ages with the newest read
+    // that asked. It keeps the head it was read for and the start of its
+    // read, as `mergeable` does (step 33); a fetch that did not ask keeps
+    // it. NULL: not read. `auto_merge_enabled_ms` is GitHub's `enabledAt`
+    // (NULL: it gave none). `follow_read_ms` is when the world sync last
+    // claimed the PR's detail read as a followed PR that no list reads:
+    // its caps count these claims, each world sync, through
+    // `pr_follow_read`, which holds only the claimed rows.
+    r#"
+ALTER TABLE pull_requests ADD COLUMN auto_merge TEXT
+  CHECK (auto_merge IN ('off', 'on'));
+ALTER TABLE pull_requests ADD COLUMN auto_merge_enabled_ms INTEGER
+  CHECK (auto_merge_enabled_ms IS NULL OR auto_merge IS 'on');
+ALTER TABLE pull_requests ADD COLUMN auto_merge_head TEXT;
+ALTER TABLE pull_requests ADD COLUMN auto_merge_at_ms INTEGER
+  CHECK (auto_merge IS NULL OR auto_merge_at_ms IS NOT NULL);
+ALTER TABLE pull_requests ADD COLUMN follow_read_ms INTEGER;
+CREATE INDEX pr_follow_read ON pull_requests (follow_read_ms)
+  WHERE follow_read_ms IS NOT NULL;
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

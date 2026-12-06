@@ -999,14 +999,95 @@ async fn world<P: crate::provider::Provider>(
             ),
         }
     }
+    let retention_ms = began.elapsed().as_millis() as u64;
+    let began = std::time::Instant::now();
+    // Followed PRs that no list reads (#928): their detail again, once it
+    // passed its limit, so auto-merge and the other detail facts do not
+    // stay old. A few per sync and per hour.
+    let details = follow_details(provider, cache, follows, clock).await?;
     tracing::debug!(
         new_ms,
         push_ms,
         older_ms,
-        retention_ms = began.elapsed().as_millis() as u64,
+        retention_ms,
+        details,
+        details_ms = began.elapsed().as_millis() as u64,
         "world sync steps"
     );
     Ok(out)
+}
+
+/// Followed PRs whose detail one world sync reads at most (#928): one
+/// batch request.
+pub const FOLLOW_DETAILS_PER_SYNC: usize = crate::provider::DETAIL_BATCH;
+/// Followed PRs whose detail the world syncs read in an hour at most, over
+/// every process (#928): a batch of three cost 4 points (cli/cli,
+/// 2026-12-06), so at most about 80 points an hour.
+pub const FOLLOW_DETAILS_PER_HOUR: usize = 60;
+
+/// Read again the detail of followed PRs that no list reads (#928,
+/// `follow.md`, section 2), as `Cache::claim_follow_details` picks them:
+/// in the background lane, never on the UI loop. A rate limit or a
+/// refused token stops the sync; another failure is logged and its PR
+/// waits for its claim to pass (one hour). How many were stored.
+async fn follow_details<P: crate::provider::Provider>(
+    provider: &P,
+    cache: &crate::cache::Cache,
+    follows: &crate::follows::Choices,
+    clock: crate::session::Clock,
+) -> crate::Result<usize> {
+    let picked = cache
+        .claim_follow_details(
+            follows.clone(),
+            clock(),
+            FOLLOW_DETAILS_PER_SYNC,
+            FOLLOW_DETAILS_PER_HOUR,
+        )
+        .await?;
+    if picked.is_empty() {
+        return Ok(0);
+    }
+    let (ids, nodes): (Vec<ngt_proto::PrId>, Vec<String>) = picked.into_iter().unzip();
+    let started = clock();
+    let details = match provider.pr_details(&nodes).await {
+        Ok(details) => details,
+        Err(e) if e.stops_all() => return Err(e),
+        Err(e) => {
+            tracing::warn!(
+                code = e.code().as_str(),
+                "followed PRs' details: {}",
+                e.log_text()
+            );
+            return Ok(0);
+        }
+    };
+    // A batch answers each PR asked, in order: another count is no answer,
+    // as for the prefetch. The claims hold an hour.
+    if details.len() != ids.len() {
+        tracing::warn!(
+            asked = ids.len(),
+            got = details.len(),
+            "followed PRs' details: the batch returned another row count"
+        );
+        return Ok(0);
+    }
+    let mut stored = 0;
+    for (id, detail) in ids.iter().zip(details) {
+        match detail {
+            Ok(d) if d.pr.repo.db_id == id.repo_db_id && d.pr.number == id.number => {
+                cache.record_pr_detail(started, d).await?;
+                stored += 1;
+            }
+            Ok(_) => tracing::warn!("a followed PR's detail read gave another PR"),
+            Err(e) if e.stops_all() => return Err(e),
+            Err(e) => tracing::warn!(
+                code = e.code().as_str(),
+                "a followed PR's detail: {}",
+                e.log_text()
+            ),
+        }
+    }
+    Ok(stored)
 }
 
 /// One step of the world sync (NEX-337).

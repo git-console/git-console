@@ -2610,6 +2610,7 @@ mod tests {
             size: None,
             mergeable: mergeable.map(|m| (m, NOW - 3_600_000)),
             areas: None,
+            auto_merge: None,
         }
     }
 

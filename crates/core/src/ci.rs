@@ -756,6 +756,7 @@ mod board_tests {
                 size: None,
                 mergeable: None,
                 areas: None,
+                auto_merge: None,
             }),
             seen_ms: None,
         }

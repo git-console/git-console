@@ -89,6 +89,7 @@ fn pr(i: u64, now_ms: i64) -> PrRecord {
             })),
             size: None,
             mergeable: None,
+            auto_merge: None,
         }),
     }
 }
@@ -478,6 +479,7 @@ impl Events {
                     } else {
                         ngt_proto::Mergeable::Mergeable
                     })),
+                    auto_merge: None,
                 }),
             })
             .collect::<Vec<_>>();
@@ -538,6 +540,7 @@ impl Events {
                 })),
                 size: None,
                 mergeable: Some(Some(ngt_proto::Mergeable::Mergeable)),
+                auto_merge: None,
             }),
         };
         let prs = vec![
@@ -597,6 +600,7 @@ impl Events {
             opinions: None,
             size: None,
             mergeable: None,
+            auto_merge: None,
         };
         let row = |repo: RepoRecord, number: u64, title: &str, details| PrRecord {
             repo,

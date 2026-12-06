@@ -505,6 +505,7 @@ mod tests {
             size: None,
             mergeable: Some((Mergeable::Mergeable, NOW)),
             areas: None,
+            auto_merge: None,
         }
     }
 

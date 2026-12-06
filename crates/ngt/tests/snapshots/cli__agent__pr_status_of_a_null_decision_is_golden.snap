@@ -17,6 +17,8 @@ expression: v
       "approvals_required": 1,
       "areas": "unknown",
       "auto_merge": "unknown",
+      "auto_merge_at_ms": null,
+      "auto_merge_unknown": "not_read",
       "blockers": [
         {
           "code": "threads_unresolved",

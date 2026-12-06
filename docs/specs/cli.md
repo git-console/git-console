@@ -977,10 +977,16 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   `{comments, started_at_ms, updated_at_ms}` (GitHub's count and
   times), `null` for none, `"unknown"` when the read did not ask (a
   detail stored before ngt did). ngt never sends, submits or drops it.
-  `auto_merge` (#758) says whether auto-merge is on, as the detail of
-  `head` read it: `{enabled_at_ms}` (GitHub's `enabledAt`, or `null`),
-  `null` for off, `"unknown"` with no detail of this head or one stored
-  before ngt asked: never "off".
+  `auto_merge` (#758) says whether auto-merge is on, as the newest list
+  or detail read of `head` saw it (#928: the list asks too, so it ages
+  with the list): `{enabled_at_ms}` (GitHub's `enabledAt`, or `null`),
+  `null` for off, `"unknown"` with no read of this head that asked, or
+  with an on read more than an hour ago (the detail's limit, as the
+  standing judges it: the author can turn it off with no push): never
+  "off". `auto_merge_at_ms` is when that read started (`null`: not
+  read; with an old on, that read's time). `auto_merge_unknown` says
+  why `auto_merge` is `"unknown"`: `not_read` or `old_read`; `null`
+  when known.
   Each record with an author (`pr show`,
   `pr list`, `pr threads`, `next`, `pr overlap`, `agent-context`) has
   `author_kind`: `user`, `bot`, or `unknown` (no account given, or a

@@ -110,6 +110,10 @@ pub struct PrDetails {
     /// GitHub's `mergeable` for `head_sha` (NEX-160). Outer `None`: not
     /// asked for; inner `None`: a value new to ngt.
     pub mergeable: Option<Option<ngt_proto::Mergeable>>,
+    /// GitHub's `autoMergeRequest` for `head_sha` (#928): `Off` or `On`,
+    /// from the list or the detail, so it ages with the newest read.
+    /// `None`: not asked for (`AutoMerge::NotKnown` is stored as that).
+    pub auto_merge: Option<crate::merge::AutoMerge>,
 }
 
 /// A PR's size as GitHub counts it (NEX-160): `additions`, `deletions`
@@ -1781,6 +1785,7 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
             .map_err(|e| Error::cache(format!("store body of {}", what()), e))?;
         record_stack(tx, pk, pr.details.as_ref())?;
         record_size(tx, pk, pr.details.as_ref(), started)?;
+        record_auto_merge(tx, pk, pr.details.as_ref(), started)?;
         record_read(tx, pk, pr.details.as_ref(), started)?;
         return Ok(Outcome {
             pk,
@@ -1941,6 +1946,7 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
         .map_err(|e| Error::cache(format!("update details of {}", what()), e))?;
         record_stack(tx, pk, pr.details.as_ref())?;
         record_size(tx, pk, pr.details.as_ref(), started)?;
+        record_auto_merge(tx, pk, pr.details.as_ref(), started)?;
     }
     // Not with the other details: a detail fetch that does not ask for it
     // must not make a list fetch that started a moment before older news.
@@ -2180,6 +2186,41 @@ fn record_size(tx: &Connection, pk: i64, details: Option<&PrDetails>, started: i
         )
         .map_err(|e| Error::cache("store whether the PR merges", e))?;
     }
+    Ok(())
+}
+
+/// Whether auto-merge is on (#928), with the other details: the list
+/// and the detail both ask, so the newest read that asked wins, and an
+/// older one never replaces it (`upsert_pr` writes details only when not
+/// older). It keeps the head it was read for and the start of its read:
+/// a read shows it only while that is the row's head. Not asked keeps
+/// what is stored.
+fn record_auto_merge(
+    tx: &Connection,
+    pk: i64,
+    details: Option<&PrDetails>,
+    started: i64,
+) -> Result<()> {
+    use crate::merge::AutoMerge;
+    let Some(d) = details else {
+        return Ok(());
+    };
+    let (word, enabled_at_ms) = match d.auto_merge {
+        None | Some(AutoMerge::NotKnown) => return Ok(()),
+        Some(AutoMerge::Off) => ("off", None),
+        Some(AutoMerge::On { enabled_at_ms }) => ("on", enabled_at_ms),
+    };
+    execute_cached(
+        tx,
+        "UPDATE pull_requests SET auto_merge = ?2, auto_merge_enabled_ms = ?3,
+                                  auto_merge_head = ?4, auto_merge_at_ms = ?5
+         WHERE pk = ?1
+           AND (auto_merge_at_ms IS NOT ?5
+                OR (auto_merge, auto_merge_enabled_ms, auto_merge_head)
+                   IS NOT (?2, ?3, ?4))",
+        params![pk, word, enabled_at_ms, d.head_sha, started],
+    )
+    .map_err(|e| Error::cache("store whether auto-merge is on", e))?;
     Ok(())
 }
 
@@ -4016,6 +4057,116 @@ pub(super) fn mark_opened(conn: &Connection, host: &Host, id: &PrId, now_ms: i64
 /// How long the change log keeps an event, and a change that no pass saw
 /// (ADR 0036).
 pub const LOG_KEPT_MS: i64 = 90 * 24 * 60 * 60 * 1000;
+
+/// The followed PRs whose detail the world sync reads again (#928,
+/// `follow.md`, section 2), claimed for that read in one IMMEDIATE
+/// transaction: open, followed and not muted, that no list read saw
+/// within the detail's limit (`standing::DETAIL_OLD_MS`; a section that
+/// keeps failing refreshes nothing), with no detail or one past that
+/// limit, and not claimed within it, so a read that failed waits too. The
+/// least recently read or tried first. At most `per_sync`, and at most
+/// `per_hour` claims in the last hour, counted over every process: each
+/// claim stores its time on the row (`follow_read_ms`). Each PR with its
+/// node ID.
+pub(super) fn claim_follow_details(
+    conn: &mut Connection,
+    host: &Host,
+    login: &str,
+    choices: &crate::follows::Choices,
+    now_ms: i64,
+    per_sync: usize,
+    per_hour: usize,
+) -> Result<Vec<(PrId, String)>> {
+    let ids = super::read::followed_pr_ids(conn, host, login, choices, now_ms)?;
+    // Most syncs find none due: a read first keeps them off the write lock.
+    // The transaction asks again, so two processes never claim one PR.
+    if follow_details_due(conn, &ids, now_ms, per_sync, per_hour)?.is_empty() {
+        return Ok(Vec::new());
+    }
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| Error::cache("begin the claim of followed details", e))?;
+    let rows = follow_details_due(&tx, &ids, now_ms, per_sync, per_hour)?;
+    let mut claimed = Vec::with_capacity(rows.len());
+    for (pk, repo_db_id, number, node_id) in rows {
+        execute_cached(
+            &tx,
+            "UPDATE pull_requests SET follow_read_ms = ?2 WHERE pk = ?1",
+            params![pk, now_ms],
+        )
+        .map_err(|e| Error::cache("claim a followed PR's detail", e))?;
+        let n = |v: i64| u64::try_from(v).map_err(|_| Error::Internal("a negative PR key".into()));
+        let id = PrId {
+            host: host.clone(),
+            repo_db_id: n(repo_db_id)?,
+            number: n(number)?,
+        };
+        claimed.push((id, node_id));
+    }
+    tx.commit()
+        .map_err(|e| Error::cache("end the claim of followed details", e))?;
+    Ok(claimed)
+}
+
+/// The claims of followed details between two times: each world sync
+/// counts them. The partial index `pr_follow_read` (step 106) holds only
+/// the claimed rows, so the count reads no other.
+pub(super) const FOLLOW_CLAIMS_SQL: &str = "SELECT count(*) FROM pull_requests
+     WHERE follow_read_ms > ?1 AND follow_read_ms <= ?2";
+
+/// Of `ids`, the PRs due for a detail read, as `claim_follow_details`
+/// says, at most the room its caps leave: pk, repo ID, number, node ID.
+fn follow_details_due(
+    conn: &Connection,
+    ids: &[PrId],
+    now_ms: i64,
+    per_sync: usize,
+    per_hour: usize,
+) -> Result<Vec<(i64, i64, i64, String)>> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let limit = now_ms - crate::standing::DETAIL_OLD_MS;
+    // A time far ahead is from before a clock step (NEX-91).
+    let ahead = now_ms + CLOCK_STEP_MS;
+    let used: i64 = conn
+        .prepare_cached(FOLLOW_CLAIMS_SQL)
+        .and_then(|mut s| s.query_row(params![limit, ahead], |r| r.get(0)))
+        .map_err(|e| Error::cache("count the claims of followed details", e))?;
+    let used = usize::try_from(used).unwrap_or(usize::MAX);
+    let room = per_hour.saturating_sub(used).min(per_sync);
+    if room == 0 {
+        return Ok(Vec::new());
+    }
+    let keys: Vec<(u64, u64)> = ids.iter().map(|id| (id.repo_db_id, id.number)).collect();
+    let keys = serde_json::to_string(&keys).expect("integers serialize");
+    conn.prepare_cached(
+        "SELECT p.pk, p.repo_db_id, p.number, p.node_id
+         FROM json_each(?1) j
+         CROSS JOIN pull_requests p
+           ON p.repo_db_id = j.value ->> 0 AND p.number = j.value ->> 1
+         LEFT JOIN pr_detail_state d ON d.pr_pk = p.pk
+         WHERE p.state = 'open'
+           AND NOT EXISTS (SELECT 1 FROM section_members m
+                           WHERE m.pr_pk = p.pk
+                             AND m.last_seen_ms > ?2 AND m.last_seen_ms <= ?3)
+           AND (d.fetched_at_ms IS NULL OR d.fetched_at_ms <= ?2
+                OR d.fetched_at_ms > ?3)
+           AND (p.follow_read_ms IS NULL OR p.follow_read_ms <= ?2
+                OR p.follow_read_ms > ?3)
+         ORDER BY max(coalesce(d.fetched_at_ms, 0), coalesce(p.follow_read_ms, 0)),
+                  p.pk
+         LIMIT ?4",
+    )
+    .and_then(|mut s| {
+        s.query_map(
+            params![keys, limit, ahead, i64::try_from(room).unwrap_or(i64::MAX)],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )?
+        .collect()
+    })
+    .map_err(|e| Error::cache("read the followed PRs to read again", e))
+}
 
 /// How long a change's unchanged standing goes unwritten: a pass rewrites
 /// it only when it changed, or after this (its `passed_ms`, which the

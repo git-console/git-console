@@ -138,6 +138,7 @@ fn next_following_prints_the_change_logs_news() {
             opinions: None,
             size: None,
             mergeable: None,
+            auto_merge: None,
         }),
     };
     // A pass as the TUI runs one after a sync.
