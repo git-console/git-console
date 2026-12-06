@@ -9046,7 +9046,10 @@ async fn run_loop<P, C, F>(
             || !s.show_section().await
             || !s.send_values().await
             || !s.send_red_mains(false).await
-            || !s.send_accounts().await)
+            || !s.send_accounts().await
+            // What is followed, as stored (#899): before the first sync,
+            // and offline, the tab and the cells are not empty.
+            || !s.send_followed())
     {
         return;
     }
@@ -10393,9 +10396,12 @@ async fn run_loop<P, C, F>(
                             s.restore_events_claim().await;
                             let left = s.events_done(result);
                             // New actors for the bar's values (NEX-159).
+                            // New CI on main and releases reach what is
+                            // followed now, not at the next section sync (#899).
                             let told = s.send(Update::EventsChanged).await
                                 && s.send_values().await
-                                && s.send_red_mains(ok).await;
+                                && s.send_red_mains(ok).await
+                                && s.send_followed();
                             (told, left)
                         } else {
                             (true, false)
@@ -11007,7 +11013,8 @@ async fn run_loop<P, C, F>(
                     events_pending = s.start_events().await;
                     if std::mem::take(&mut s.events_elsewhere) {
                         feed_alive = s.send(Update::EventsChanged).await
-                            && s.send_red_mains(false).await;
+                            && s.send_red_mains(false).await
+                            && s.send_followed();
                     }
                 }
                 if issues_wake.is_some_and(|w| w <= now) {
@@ -11056,7 +11063,11 @@ async fn run_loop<P, C, F>(
                     s.blocked = false;
                     pending = Some(connecting(&mut connect, s.rebuild));
                     connect_pending = true;
-                    true
+                    // What is followed, as stored (review of #937): a
+                    // standing also moves with the clock (an old
+                    // auto-merge on claims nothing), and offline no sync
+                    // sends it. No host read: the cache and the log.
+                    s.send_followed()
                 } else if manual || s.due_ms().await.is_some_and(|d| d <= clock()) {
                     // Checked again: presence or another process may have
                     // moved the due time since the timer was set.
@@ -11072,17 +11083,19 @@ async fn run_loop<P, C, F>(
                         // Backoff, or another process holds the slot: show
                         // the cache as it is now; the status says why. The
                         // `r` that asked is answered, and its round goes.
+                        // What is followed too (#899): another process's
+                        // sync can have moved it, and a hold can be long.
                         None => {
                             if manual {
                                 s.round.clear();
                             }
-                            s.show_section().await
+                            s.show_section().await && s.send_followed()
                         }
                     }
                 } else {
                     // Not due after all: another process synced (show its
-                    // data), or the user went away.
-                    s.show_section().await
+                    // data and what is followed), or the user went away.
+                    s.show_section().await && s.send_followed()
                 }
             },
         };

@@ -2439,7 +2439,7 @@ fn row(
     // NEX-438: followed, as the set says; muted or not followed, its blank.
     if c.star {
         let followed = ctx.follows.and_then(|f| f.pr(&pr.id));
-        spans.extend(super::follow::mark(followed, t));
+        spans.extend(super::follow::mark(followed, ctx.now_ms, t));
     }
     // A draft's title is quieter than a ready PR's.
     let base = if pr.is_draft { t.muted } else { t.body };

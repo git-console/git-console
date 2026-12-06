@@ -3552,6 +3552,7 @@ mod tests {
                     since_ms: None,
                     as_of_ms: None,
                     old_ms: None,
+                    old_after_ms: None,
                     release: None,
                     via: None,
                     prerelease: None,

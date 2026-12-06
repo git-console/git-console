@@ -226,8 +226,16 @@ fn times_move(at: fn(i64) -> Demo) {
     assert!(a.len() > 3, "{a:?}");
     let fixed: Vec<&String> = a.intersection(&b).collect();
     assert!(fixed.is_empty(), "days that did not move: {fixed:?}");
-    // Not in the future, and not older than the feeds reach.
-    for t in times(&then) {
+    // Not in the future, and not older than the feeds reach. A
+    // standing's `old_after_ms` is a limit, not an event: it can be
+    // after now (#899). It moves with now, as above.
+    let events: String = (then.split("old_after_ms: Some(").enumerate())
+        .map(|(i, part)| match i {
+            0 => part,
+            _ => part.split_once(')').map_or("", |(_, rest)| rest),
+        })
+        .collect();
+    for t in times(&events) {
         assert!(
             (THEN - 120 * DAY..=THEN).contains(&t),
             "{t} is not in the world's window"

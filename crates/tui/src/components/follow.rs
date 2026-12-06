@@ -90,12 +90,13 @@ pub fn cells(standing: Option<&Standing>) -> [Cell; CELLS] {
     })
 }
 
-/// The path's cells as drawn, one cell each.
-pub fn path(standing: Option<&Standing>, t: &Theme) -> [Span<'static>; CELLS] {
+/// The path's cells as drawn at `now_ms`, one cell each.
+pub fn path(standing: Option<&Standing>, now_ms: i64, t: &Theme) -> [Span<'static>; CELLS] {
     let p = t.icons.path();
     // Old facts (review of #887): the cells in the muted tone, so an old
-    // read does not look fresh; the words say its age.
-    let old = standing.is_some_and(|s| s.old_ms.is_some());
+    // read does not look fresh; the words say its age. Old as of the
+    // frame, not of the read (#899): no new read may come.
+    let old = standing.is_some_and(|s| s.old_at(now_ms).is_some());
     cells(standing).map(|c| {
         let (glyph, tone) = match c {
             Cell::Done => (p.done, t.good),
@@ -128,7 +129,7 @@ pub fn tone(standing: Option<&Standing>, t: &Theme) -> Style {
 /// in the short ones, cut. Old facts say their age, which is cut last.
 /// Host texts are cleaned.
 pub fn words(standing: Option<&Standing>, cols: usize, now_ms: i64, t: &Theme) -> String {
-    let Some(at) = standing.and_then(|s| s.old_ms) else {
+    let Some(at) = standing.and_then(|s| s.old_at(now_ms)) else {
         return plain(standing, cols, t);
     };
     let (long, short) = both(standing);
@@ -311,8 +312,8 @@ const SHORT: usize = 18;
 const NAMES: [&str; CELLS] = ["review", "merge", "main CI", "release"];
 
 /// The path with each name at its cell, else the cells alone.
-pub fn track(standing: Option<&Standing>, room: usize, t: &Theme) -> Line<'static> {
-    let cells = path(standing, t);
+pub fn track(standing: Option<&Standing>, room: usize, now_ms: i64, t: &Theme) -> Line<'static> {
+    let cells = path(standing, now_ms, t);
     let names: usize = NAMES.iter().map(|n| width(n)).sum();
     if room < 2 * CELLS + names + 3 * (CELLS - 1) {
         return Line::from(cells.to_vec());
@@ -341,7 +342,7 @@ pub fn block(
         at.map_or(String::new(), |at| format!(" · {what}{}", ago(now_ms, at)))
     };
     // The times stay, the age of old facts last; the words are cut.
-    let old = standing.and_then(|s| s.old_ms);
+    let old = standing.and_then(|s| s.old_at(now_ms));
     let since = time(standing.and_then(|s| s.since_ms), "");
     let both = format!("{since}{}", time(old, "as of "));
     let (said, since) = if old.is_some() && room < width(&both) + SHORT {
@@ -351,7 +352,7 @@ pub fn block(
         (plain(standing, room.saturating_sub(width(&both)), t), both)
     };
     [
-        track(standing, room, t),
+        track(standing, room, now_ms, t),
         Line::from(vec![
             Span::styled(said, tone(standing, t)),
             Span::styled(since, t.muted),
@@ -453,14 +454,15 @@ impl Follows {
 /// only, from one function).
 pub const MARK_W: usize = STAR_W + CELLS + 1;
 
-/// A list row's mark: a followed change's star and the cells of its path;
-/// else, muted or not followed, its blank. Always `MARK_W` cells.
-pub fn mark(followed: Option<&Followed>, t: &Theme) -> Vec<Span<'static>> {
+/// A list row's mark: a followed change's star and the cells of its path
+/// as of `now_ms`; else, muted or not followed, its blank. Always `MARK_W`
+/// cells.
+pub fn mark(followed: Option<&Followed>, now_ms: i64, t: &Theme) -> Vec<Span<'static>> {
     match followed {
         Some(f) if f.follow != Follow::Muted => {
             let mut out = vec![star(Some(f), t)];
             if f.path {
-                out.extend(path(f.standing.as_ref(), t));
+                out.extend(path(f.standing.as_ref(), now_ms, t));
                 out.push(Span::raw(" "));
             } else {
                 // No path: the star, and blanks for its cells.
@@ -477,9 +479,10 @@ pub fn mark_of_ref(
     follows: &Follows,
     repo: &str,
     number: Option<u64>,
+    now_ms: i64,
     t: &Theme,
 ) -> Vec<Span<'static>> {
-    mark(number.and_then(|n| follows.by_ref(repo, n)), t)
+    mark(number.and_then(|n| follows.by_ref(repo, n)), now_ms, t)
 }
 
 /// The star of a row, or its blank: it always takes `STAR_W` cells, so no
@@ -510,6 +513,7 @@ mod tests {
             since_ms: None,
             as_of_ms: Some(NOW - 2 * 3_600_000),
             old_ms: None,
+            old_after_ms: None,
             release: (stage == Stage::Released).then(|| "v6.14.0".into()),
             via: (stage == Stage::Queue).then_some(Via::MergeQueue),
             prerelease: (stage == Stage::Prereleased).then(|| rc(false)),
@@ -642,7 +646,10 @@ mod tests {
     fn table(set: IconSet) -> String {
         let t = Theme::new(set, false);
         let row = |s: Option<&Standing>| {
-            let cells: String = path(s, &t).iter().map(|c| c.content.as_ref()).collect();
+            let cells: String = path(s, NOW, &t)
+                .iter()
+                .map(|c| c.content.as_ref())
+                .collect();
             let name = s.map_or_else(
                 || "no standing".to_owned(),
                 |s| {
@@ -822,12 +829,15 @@ mod tests {
                     let said: String = (said.spans.iter()).map(|s| s.content.as_ref()).collect();
                     let old = s.old_ms.is_some() && room >= 14;
                     assert!(!old || said.contains("2h ago"), "{room}: {said}");
-                    let track = track(Some(&s), room, &t);
+                    let track = track(Some(&s), room, NOW, &t);
                     // One shape at every width that holds it.
                     let named = track.spans.iter().any(|s| s.content == "main CI");
                     assert_eq!(named, room >= 42, "{room}");
-                    let of =
-                        |c: &Span<'_>| path(Some(&s), &t).iter().any(|p| p.content == c.content);
+                    let of = |c: &Span<'_>| {
+                        path(Some(&s), NOW, &t)
+                            .iter()
+                            .any(|p| p.content == c.content)
+                    };
                     assert!(track.spans.iter().filter(|c| of(c)).count() >= CELLS);
                 }
             }
@@ -846,7 +856,7 @@ mod tests {
                 assert_eq!(width(a), 1, "{set:?} {a:?}");
                 assert!(!all[..i].contains(a), "{set:?} {a:?}");
             }
-            let drawn = path(None, &t);
+            let drawn = path(None, NOW, &t);
             assert_eq!(drawn.len(), CELLS);
             assert!(drawn.iter().all(|c| c.content == p.unknown), "{set:?}");
         }
@@ -930,6 +940,9 @@ mod follows_tests {
     use ngt_core::config::IconSet;
     use ngt_core::followed::{FollowedRow, FollowedView, What};
 
+    const NOW: i64 = 1_800_000_000_000;
+    const HOUR: i64 = 3_600_000;
+
     fn row(number: u64, follow: Follow) -> FollowedRow {
         let id = PrId {
             host: ngt_proto::Host::github_com(),
@@ -976,7 +989,7 @@ mod follows_tests {
             standing: None,
             path: false,
         };
-        let drawn = text(mark(Some(&no_path), &t));
+        let drawn = text(mark(Some(&no_path), NOW, &t));
         assert_eq!(drawn, format!("{} {}", t.icons.star, " ".repeat(CELLS + 1)));
         assert_eq!(width(&drawn), MARK_W);
         let not_known = Followed {
@@ -984,7 +997,7 @@ mod follows_tests {
             ..no_path
         };
         assert_eq!(
-            text(mark(Some(&not_known), &t)),
+            text(mark(Some(&not_known), NOW, &t)),
             format!("{} ???? ", t.icons.star)
         );
         let mut s = Standing {
@@ -993,15 +1006,62 @@ mod follows_tests {
             ci: MainCi::Passed,
             ci_unknown: None,
             since_ms: None,
-            as_of_ms: Some(1_800_000_000_000),
+            as_of_ms: Some(NOW),
             old_ms: None,
+            old_after_ms: None,
             release: None,
             via: None,
             prerelease: None,
         };
-        assert!(path(Some(&s), &t).iter().any(|c| c.style != t.muted));
-        s.old_ms = Some(1_800_000_000_000);
-        assert!(path(Some(&s), &t).iter().all(|c| c.style == t.muted));
+        assert!(path(Some(&s), NOW, &t).iter().any(|c| c.style != t.muted));
+        s.old_ms = Some(NOW);
+        assert!(path(Some(&s), NOW, &t).iter().all(|c| c.style == t.muted));
+    }
+
+    /// #899: a standing read while its facts were fresh, and no read
+    /// since. Drawn after its first fact passed its limit, its cells are
+    /// muted and its words say how old it is, in a list mark, the
+    /// Following path and the Path block alike.
+    #[test]
+    fn facts_that_pass_their_limit_after_the_read_look_old() {
+        let t = Theme::new(IconSet::Unicode, true);
+        let s = Standing {
+            stage: Stage::Queue,
+            track: Track::On,
+            ci: MainCi::Passed,
+            ci_unknown: None,
+            since_ms: None,
+            as_of_ms: Some(NOW),
+            // Read fresh: not old when read.
+            old_ms: None,
+            old_after_ms: Some(NOW + HOUR),
+            release: None,
+            via: Some(Via::MergeQueue),
+            prerelease: None,
+        };
+        let followed = Followed {
+            follow: Follow::Chosen,
+            standing: Some(s.clone()),
+            path: true,
+        };
+        let muted = |spans: &[Span<'_>]| spans.iter().all(|c| c.style == t.muted);
+        // At its limit it is not old yet.
+        let at = NOW + HOUR;
+        assert!(!muted(&path(Some(&s), at, &t)));
+        assert!(!muted(&mark(Some(&followed), at, &t)[1..CELLS + 1]));
+        assert_eq!(words(Some(&s), 60, at, &t), "in the merge queue");
+        // Past it, with no new read.
+        let at = NOW + 2 * HOUR;
+        assert!(muted(&path(Some(&s), at, &t)));
+        assert!(muted(&mark(Some(&followed), at, &t)[1..CELLS + 1]));
+        assert_eq!(
+            words(Some(&s), 60, at, &t),
+            "in the merge queue · as of 2h ago"
+        );
+        let [track, said] = block(Some(&s), at, 80, &t);
+        assert_eq!(track.spans[0].style, t.muted);
+        let said: String = said.spans.iter().map(|c| c.content.as_ref()).collect();
+        assert!(said.ends_with("as of 2h ago"), "{said}");
     }
 
     /// NEX-438: only a whole set says what is not followed: no pass yet, a

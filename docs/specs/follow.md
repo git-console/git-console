@@ -7,8 +7,11 @@ the types and `of`; `pr status` gives it as `standing`, and the cache fills
 section 4 (`components/follow.rs`); the Following tab and the PR view's Path
 block; auto-merge (#758): `queue` and `blocked`, from the detail;
 section 2's set (`follows`, `Cache::followed`): the session sends
-`Update::Followed` when it connects, after each section and `:next`
-sync, and after `*` (`Command::Follow`, saved in the follow file first);
+`Update::Followed` from the cache preload at start, when it connects
+and at each try to connect again (offline, a standing still moves
+with the clock), after each section, world and `:next` sync, when it
+shows another process's sync or a hold stops its own (#899), and
+after `*` (`Command::Follow`, saved in the follow file first);
 a followed repo stays in my world (the world sync, also `ngt sync`);
 section 3's log and its pass (`follow_log`, `Cache::follow_pass`), a job
 of the cache's writer after each sync. The readers of the log (`ngt
@@ -252,7 +255,11 @@ Rules
   last standing, as of this time. It is no reason of its own: the track and
   its reason stay, so an off change stays off track, and the words add
   `as of 2h ago`. Old never alerts. `as_of_ms` is when the oldest fact was
-  read from the host.
+  read from the host. `old_ms` is decided when the facts are read;
+  `old_after_ms` is when the first fact passes its limit. A view that
+  draws later asks `Standing::old_at(now)`, the one rule for both (#899):
+  the TUI's cells and words turn old with the clock, also when no new
+  read comes.
 
 ## 2. What is followed
 
@@ -388,11 +395,18 @@ As built (schema step 100, `follow_log`):
   began (`began_ms`) is `silent` too. A pass stores its events in the
   order of their host times, those with none last; a reader orders by
   `seq`. An unchanged standing is written at most daily (`passed_ms`).
-  The session runs the pass where it sends `Followed` (after it
-  connects, after each section and `:next` sync, and after `*`) as a job
+  The session runs the pass where it sends `Followed` (section 2: at
+  start, when it connects or tries again, after each sync it runs or
+  sees, and after `*`) as a job
   of the cache's writer, after the sync's writes, never in the answers'
   queue: `Followed` is the reader's. With a follow file it cannot read,
-  it runs none.
+  it runs none. Cost (#899): the process that leads the syncs reads what
+  is followed and runs a pass after each section sync (30 s) and also
+  after each world sync (15 s). That is up to three passes in 30 s, each
+  one short IMMEDIATE write transaction on the cache's writer, never on
+  the UI loop. A process that does not lead reads and passes at the same
+  timers. The `Latest` ticket makes a burst cost one read and one pass,
+  and the log's flag allows one pass at a time.
 - **Kept:** a change 90 days after its last pass, with its events (a
   pruned fact of a change still followed would come back as news). A
   rebuild drops the log (it is not kept over one): its first pass is a
@@ -481,7 +495,8 @@ The cells
   check after the release does not change the track (section 1), and a
   `✓` would say that CI passed.
 - Not known: `?` from the stage on. With no standing, four `?`: never a
-  guess. Old facts keep their cells; their age is in the words.
+  guess. Old facts keep their cells, in the muted tone; their age is in
+  the words. Old is decided when the frame draws (`old_at`, #899).
 - `released`: each done, but main CI as `ci` says; not known and with no
   release named, its release is `?`. `prereleased` (#904): the release
   is now (`◉`, ascii `*`), as for `unreleased`: a stop on the way; in a

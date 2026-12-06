@@ -1850,8 +1850,13 @@ async fn paints_from_cache_then_syncs() {
         let mut run = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
         run.sync_done().await;
         // Cached list before any network; one Account only (same account).
+        // What is followed comes off the loop, from the cache's threads,
+        // at no fixed place (#899: from the preload on).
+        let kinds: Vec<String> = (kinds(&run.seen).into_iter())
+            .filter(|k| !k.starts_with("followed"))
+            .collect();
         assert_eq!(
-            kinds(&run.seen),
+            kinds,
             [
                 "account me@github.com was None",
                 "section [1]",
@@ -4166,8 +4171,15 @@ async fn a_new_account_shows_its_own_cache_before_syncing() {
         // comes after his account is connected; its place among the sync's
         // updates is not fixed, since the follow file is read on another
         // thread (`send_followed`): CI on Linux saw it after `syncing true`.
+        // Alice's preload sends hers too, at no fixed place (#899): take
+        // the first one after Bob's account.
         let mut seen = kinds(&run.seen);
-        let followed = seen.iter().position(|k| k == "followed []");
+        let bob = seen.iter().position(|k| k.starts_with("account bob"));
+        let followed = bob.and_then(|b| {
+            (seen.iter().skip(b))
+                .position(|k| k == "followed []")
+                .map(|f| b + f)
+        });
         let connected = seen.iter().position(|k| k == "connecting false");
         assert!(
             matches!((connected, followed), (Some(c), Some(f)) if f > c),
@@ -30564,6 +30576,209 @@ async fn the_session_sends_what_is_followed() {
             .as_deref()
             .is_some_and(|p| p.contains("follow file")),
         "{problem:?}"
+    );
+    STATE_DIR.with(|s| *s.borrow_mut() = None);
+}
+
+/// #899: PR `number`, mine (the cache's login in another case).
+fn my_pr(number: u64) -> PrRecord {
+    let mut p = pr(number);
+    p.author_login = Some("Me".into());
+    p
+}
+
+/// Whether `u` is what is followed, with PR `number` in it.
+fn followed_with(u: &Update, number: u64) -> bool {
+    matches!(u, Update::Followed(v) if v.rows.iter().any(|r| r.number() == number))
+}
+
+/// #899: the cache preload sends what is followed, before the first sync
+/// and with no connect at all (offline): the tab and the cells are not
+/// empty until a sync ends.
+#[tokio::test(start_paused = true)]
+async fn the_preload_sends_what_is_followed() {
+    fresh_clock();
+    let dir = Dir::new("followed-preload");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    seed(&cache, vec![my_pr(1)], 10 * MIN).await;
+    // Offline: the connect never ends.
+    let mut run = Run::start_with(Some((cache, "me@github.com".into())), || {
+        std::future::pending::<Result<Connected<Fake>>>()
+    });
+    let Update::Followed(view) = run.until(|u| matches!(u, Update::Followed(_))).await else {
+        unreachable!()
+    };
+    let rows: Vec<u64> = view.rows.iter().map(|r| r.number()).collect();
+    assert_eq!(rows, [1]);
+}
+
+/// Review of #937: offline, what is followed still moves with the clock.
+/// An auto-merge "on" claims nothing past the detail's limit
+/// (`DETAIL_OLD_MS`): the stage goes from queue to review. Each try to
+/// connect sends what is followed, so the tab agrees with `pr status`.
+#[tokio::test(start_paused = true)]
+async fn offline_what_is_followed_moves_with_the_clock() {
+    use crate::merge::{AutoMerge, MergeFacts};
+    use crate::standing::{DETAIL_OLD_MS, Stage};
+    fresh_clock();
+    let dir = Dir::new("followed-offline-clock");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let mut mine = waiting_pr(1);
+    mine.author_login = Some("Me".into());
+    seed(&cache, vec![mine.clone()], 10 * MIN).await;
+    let mut d = detail_of(1, "SUCCESS");
+    d.pr = mine;
+    d.merge = Some(MergeFacts {
+        state: Some("BLOCKED".into()),
+        auto_merge: AutoMerge::On {
+            enabled_at_ms: Some(clock() - ms_of(MIN)),
+        },
+        ..MergeFacts::default()
+    });
+    cache.record_pr_detail(clock(), d).await.unwrap();
+    // Offline: every connect fails with a network error.
+    let offline = || {
+        err(Error::Network {
+            host: "github.com".into(),
+            message: "offline".into(),
+        })
+    };
+    let (connect, _) = connects((0..200).map(|_| offline()).collect());
+    let mut run = Run::start(Some((cache, "me@github.com".into())), connect);
+    let stage = |u: &Update| match u {
+        Update::Followed(v) => (v.rows.iter())
+            .find(|r| r.number() == 1)
+            .and_then(|r| r.standing.as_ref())
+            .map(|s| s.stage),
+        _ => None,
+    };
+    let first = run.until(|u| stage(u).is_some()).await;
+    assert_eq!(stage(&first), Some(Stage::Queue));
+    // The detail's limit passes with no read.
+    tokio::time::sleep(Duration::from_millis(DETAIL_OLD_MS as u64) + MIN).await;
+    let later = run.until(|u| stage(u) == Some(Stage::Review)).await;
+    let Update::Followed(view) = later else {
+        unreachable!()
+    };
+    let row = view.rows.iter().find(|r| r.number() == 1).unwrap();
+    let standing = row.standing.as_ref().unwrap();
+    assert_eq!(standing.via, None);
+}
+
+/// #899: another process holds the sync slot and stores its sync: this
+/// one shows its rows and sends what is followed, with my new PR, before
+/// a sync of its own.
+#[tokio::test(start_paused = true)]
+async fn another_processs_sync_reaches_what_is_followed() {
+    fresh_clock();
+    let dir = Dir::new("followed-elsewhere");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    seed(&cache, vec![my_pr(1)], 10 * MIN).await;
+    let state = Arc::new(State::default());
+    *state.fallback.lock().unwrap() = Some(vec![my_pr(1)]);
+    let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+    let mut run = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+    run.sync_done().await;
+    run.until(|u| matches!(u, Update::Followed(_))).await;
+    tokio::time::sleep(10 * SEC).await;
+    let other = Cache::open(&dir.0, &owner()).unwrap();
+    let now = clock();
+    assert!(
+        other
+            .claim_sync(Section::review_queue().key, now, now + 27_000, true)
+            .await
+            .unwrap()
+    );
+    seed(&other, vec![my_pr(7), my_pr(1)], Duration::ZERO).await;
+    let u = run
+        .until(|u| matches!(u, Update::Syncing(true)) || followed_with(u, 7))
+        .await;
+    assert!(
+        matches!(u, Update::Followed(_)),
+        "no new Followed before this one synced: {:#?}",
+        kinds(&run.seen)
+    );
+    assert_eq!(state.calls.lock().unwrap().len(), 1);
+}
+
+/// #899: a world sync sends what is followed when it ends: what it
+/// stored (CI on main, releases) does not wait for the next section
+/// sync. Here a choice saved since the last read shows with it.
+#[tokio::test(start_paused = true)]
+async fn a_world_sync_sends_what_is_followed() {
+    use crate::follows::{Choice, How, Key};
+    fresh_clock();
+    let state_dir = Dir::new("followed-world-state");
+    STATE_DIR.with(|s| *s.borrow_mut() = Some(state_dir.0.clone()));
+    let (mut run, state, _dir) = open_session("followed-world").await;
+    state
+        .activity
+        .lock()
+        .unwrap()
+        .extend(std::iter::repeat_with(|| Ok(crate::events::ActivityPage::NotModified)).take(4));
+    run.world_synced().await;
+    // Every read of before has come.
+    tokio::time::sleep(SEC).await;
+    run.drain();
+    let chosen = Choice {
+        how: How::Follow,
+        at_ms: 1,
+    };
+    let file = crate::follows::file(&state_dir.0, &owner().account);
+    crate::follows::choose(&file, &Key::Pr(pr_id(1)), Some(chosen)).unwrap();
+    run.until(|u| matches!(u, Update::Reading(r) if r.feeds))
+        .await;
+    let u = run
+        .until(|u| matches!(u, Update::Syncing(true)) || followed_with(u, 1))
+        .await;
+    assert!(
+        matches!(u, Update::Followed(_)),
+        "no Followed after the world sync: {:#?}",
+        kinds(&run.seen)
+    );
+    STATE_DIR.with(|s| *s.borrow_mut() = None);
+}
+
+/// #899: another process holds the world sync and stores it: this one
+/// sends what is followed when it would have run its own, not at its
+/// next section sync. Here a choice saved since the last read shows.
+#[tokio::test(start_paused = true)]
+async fn a_world_sync_elsewhere_sends_what_is_followed() {
+    use crate::follows::{Choice, How, Key};
+    fresh_clock();
+    let state_dir = Dir::new("followed-world-elsewhere-state");
+    STATE_DIR.with(|s| *s.borrow_mut() = Some(state_dir.0.clone()));
+    let dir = Dir::new("followed-world-elsewhere");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    seed(&cache, vec![pr(1)], 10 * MIN).await;
+    let state = Arc::new(State::default());
+    *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+    assert!(
+        cache
+            .claim_events(clock(), clock() + 600_000, false)
+            .await
+            .unwrap()
+    );
+    let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+    let mut run = Run::start(Some((cache, "me@github.com".into())), connect);
+    run.sync_done().await;
+    // Every read of before has come.
+    tokio::time::sleep(SEC).await;
+    run.drain();
+    let chosen = Choice {
+        how: How::Follow,
+        at_ms: 1,
+    };
+    let file = crate::follows::file(&state_dir.0, &owner().account);
+    crate::follows::choose(&file, &Key::Pr(pr_id(1)), Some(chosen)).unwrap();
+    run.send(Command::Active).await;
+    let u = run
+        .until(|u| matches!(u, Update::Syncing(true)) || followed_with(u, 1))
+        .await;
+    assert!(
+        matches!(u, Update::Followed(_)),
+        "no Followed for the world sync elsewhere: {:#?}",
+        kinds(&run.seen)
     );
     STATE_DIR.with(|s| *s.borrow_mut() = None);
 }

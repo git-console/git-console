@@ -1801,6 +1801,7 @@ impl NextView {
         if c.star {
             spans.extend(super::follow::mark(
                 ctx.follows.and_then(|f| f.pr(&row.pr.id)),
+                ctx.now_ms,
                 t,
             ));
         }
@@ -1870,6 +1871,7 @@ impl NextView {
         if c.star {
             spans.extend(super::follow::mark(
                 ctx.follows.and_then(|f| f.issue(&row.issue.id)),
+                ctx.now_ms,
                 t,
             ));
         }
@@ -2796,7 +2798,7 @@ impl Component for NextView {
     fn status(&self, ctx: &Ctx<'_>) -> Line<'static> {
         if let Some(f) = self.following() {
             return Fresh {
-                at_ms: f.age(),
+                at_ms: f.age(ctx.now_ms),
                 reading: self.syncing,
                 connecting: false,
                 failed: (f.problem().or(self.problem.as_deref()))

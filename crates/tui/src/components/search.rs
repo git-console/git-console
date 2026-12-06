@@ -772,7 +772,7 @@ impl SearchView {
         let pr_ref = pr_text(hit, repos, c.ref_cells(), ctx.theme.icons.ellipsis);
         // NEX-438: followed, as the set says; else its blank.
         let star = match ctx.follows.filter(|_| c.star) {
-            Some(f) => super::follow::mark(f.pr(&pr.id), ctx.theme),
+            Some(f) => super::follow::mark(f.pr(&pr.id), ctx.now_ms, ctx.theme),
             None => Vec::new(),
         };
         c.line(
@@ -808,7 +808,7 @@ impl SearchView {
             ngt_core::landed::PrLink::None | ngt_core::landed::PrLink::Unknown => None,
         };
         let star = match ctx.follows {
-            Some(f) => super::follow::mark_of_ref(f, &c.repo, number, ctx.theme),
+            Some(f) => super::follow::mark_of_ref(f, &c.repo, number, ctx.now_ms, ctx.theme),
             None => Vec::new(),
         };
         cols.line(

@@ -1270,6 +1270,7 @@ impl ActivityView {
                     follows,
                     group.repo(),
                     group.pr(),
+                    ctx.now_ms,
                     t,
                 ));
             }
@@ -1627,7 +1628,9 @@ impl ActivityView {
         }
         // NEX-438: the event's PR followed, as the set says; else its blank.
         if let (true, Some(follows)) = (w.star, ctx.follows) {
-            spans.extend(super::follow::mark_of_ref(follows, &r.repo, r.pr, t));
+            spans.extend(super::follow::mark_of_ref(
+                follows, &r.repo, r.pr, ctx.now_ms, t,
+            ));
         }
         if repo_w > 0 {
             let repo = widest.repos.cell(&r.repo, repo_w - 1, t.icons.ellipsis);

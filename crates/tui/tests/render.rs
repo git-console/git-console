@@ -2699,6 +2699,7 @@ mod journey_line {
             since_ms: Some(NOW - 14 * MIN),
             as_of_ms: Some(NOW),
             old_ms: None,
+            old_after_ms: None,
             release: (stage == Stage::Released).then(|| "v2.102.0".into()),
             via: (stage == Stage::Queue).then_some(ngt_core::standing::Via::MergeQueue),
             prerelease: None,
@@ -55027,6 +55028,7 @@ mod following_tab {
             since_ms: Some(NOW - ago),
             as_of_ms: Some(NOW - 3 * MIN),
             old_ms: None,
+            old_after_ms: None,
             release: (stage == Stage::Released).then(|| "v6.14.0".into()),
             via: (stage == Stage::Queue).then_some(ngt_core::standing::Via::MergeQueue),
             prerelease: None,
@@ -55537,6 +55539,47 @@ mod following_tab {
         );
         assert!(top(Some(NOW), None, 200).contains("age not known"));
         assert!(top(Some(NOW), None, 80).contains("age not known"));
+    }
+
+    /// #899: what the session sent once ages with the clock. Drawn after
+    /// its facts passed their limit, with no new read, a row's cells are
+    /// muted and its words say how old it is.
+    #[test]
+    fn facts_age_with_no_new_read() {
+        let mut s = at(Stage::Queue, Track::On, 6 * MIN).expect("known");
+        (s.as_of_ms, s.old_after_ms) = (Some(NOW), Some(NOW + 10 * MIN));
+        let t = Theme::new(IconSet::Unicode, true);
+        let mut h = Harness::themed(t).with(normal());
+        sent(&mut h, vec![row("api", 4812, "Split", Some(s))], Some(NOW));
+        h.press(KeyCode::Char('F'));
+        super::next_view::answered(&mut h, super::next_view::shown(), false, None);
+        let _ = commands_of(&mut h);
+        // The row's words, and the tones of its path's cells.
+        let drawn = |h: &Harness| {
+            let screen = h.screen(200, 50);
+            let y = (screen.lines().position(|l| l.contains(" api#4812 ")))
+                .unwrap_or_else(|| panic!("no row\n{screen}"));
+            let line = screen.lines().nth(y).unwrap_or_default().to_owned();
+            let buf = h.drawn(200, 50);
+            let p = t.icons.path();
+            let glyphs = [p.done, p.now, p.off, p.later, p.unknown];
+            let tones: Vec<_> = (0..200)
+                .map(|x| &buf.buffer()[(x, y as u16)])
+                .filter(|c| glyphs.contains(&c.symbol()))
+                .map(|c| c.fg == t.muted.fg.unwrap_or_default())
+                .collect();
+            (line, tones)
+        };
+        let (line, muted) = drawn(&h);
+        assert!(line.contains("in the merge queue "), "{line}");
+        assert_eq!(muted.len(), 4, "{line}");
+        assert!(muted.iter().any(|m| !m), "fresh: {muted:?}");
+        // Two hours on, and no new read.
+        h.app.set_now(NOW + 2 * HOUR);
+        let (line, muted) = drawn(&h);
+        // The column's short words: the age in brackets.
+        assert!(line.contains("in queue (2h ago)"), "{line}");
+        assert_eq!(muted, [true; 4], "{line}");
     }
 
     /// With no whole pass the header states no count.
@@ -57008,6 +57051,7 @@ mod star {
             since_ms: None,
             as_of_ms: Some(NOW - MIN),
             old_ms: None,
+            old_after_ms: None,
             release: None,
             prerelease: None,
             via: Some(ngt_core::standing::Via::MergeQueue),
@@ -57029,6 +57073,7 @@ mod star {
                 since_ms: None,
                 as_of_ms: Some(NOW - MIN),
                 old_ms: None,
+                old_after_ms: None,
                 release: None,
                 prerelease: None,
                 via: None,

@@ -1422,6 +1422,7 @@ fn row(i: &StoredIssue, c: &Columns, repos: &Repos, cols: usize, ctx: &Ctx<'_>) 
     if c.star {
         spans.extend(super::follow::mark(
             ctx.follows.and_then(|f| f.issue(&i.id)),
+            ctx.now_ms,
             t,
         ));
     }

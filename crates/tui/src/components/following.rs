@@ -196,9 +196,9 @@ fn tone(row: &FollowedRow, t: &Theme) -> ratatui::style::Style {
 }
 
 /// The row's cells. An issue that no PR closes has no path: `None`.
-fn cells(row: &FollowedRow, t: &Theme) -> Option<Vec<Span<'static>>> {
+fn cells(row: &FollowedRow, now_ms: i64, t: &Theme) -> Option<Vec<Span<'static>>> {
     // The rule of every view (`follow::has_path`).
-    follow::has_path(row).then(|| follow::path(row.standing.as_ref(), t).to_vec())
+    follow::has_path(row).then(|| follow::path(row.standing.as_ref(), now_ms, t).to_vec())
 }
 
 /// The widths of the columns.
@@ -317,12 +317,14 @@ impl Counts {
     }
 }
 
-/// The age of the rows at `of`: the oldest read from the host that one of
-/// them rests on. A row with old facts says its own age.
-fn age(view: &FollowedView, of: &[usize]) -> Option<i64> {
+/// The age of the rows at `of`, as of `now_ms`: the oldest read from the
+/// host that one of them rests on. A row with old facts says its own age.
+/// Old is decided at draw time (`old_at`, review of #937), as the cells
+/// do: no allocation, one comparison per row.
+fn age(view: &FollowedView, of: &[usize], now_ms: i64) -> Option<i64> {
     let standing = |i: &usize| view.rows[*i].standing.as_ref();
     (of.iter().filter_map(standing))
-        .filter(|s| s.old_ms.is_none())
+        .filter(|s| s.old_at(now_ms).is_none())
         .filter_map(|s| s.as_of_ms)
         .min()
 }
@@ -343,7 +345,7 @@ pub fn note(view: &FollowedView, now_ms: i64, scope: &Active) -> Option<String> 
     if out.off > 0 {
         parts.push(format!("{} off outside", out.off));
     }
-    parts.push(age(view, &shown).map_or(NO_AGE.to_owned(), |at| ago(now_ms, at)));
+    parts.push(age(view, &shown, now_ms).map_or(NO_AGE.to_owned(), |at| ago(now_ms, at)));
     Some(parts.join(", "))
 }
 
@@ -358,7 +360,6 @@ pub struct Following {
     /// What `/` may show, and what of its matches the scope hides.
     here: Counts,
     outside: Counts,
-    age: Option<i64>,
     /// A row shown leads to a PR.
     any_pr: bool,
     /// The rows that `/` may show.
@@ -384,7 +385,6 @@ impl Following {
             passing: Vec::new(),
             here: Counts::default(),
             outside: Counts::default(),
-            age: None,
             any_pr: false,
             held: Vec::new(),
             layout: Vec::new(),
@@ -446,7 +446,6 @@ impl Following {
         let hidden: Vec<usize> = hidden.into_iter().filter(passes).collect();
         self.here = Counts::of(&self.view, &shown);
         self.outside = Counts::of(&self.view, &hidden);
-        self.age = age(&self.view, &shown);
         self.passing = shown.iter().copied().filter(passes).collect();
         self.any_pr = (self.passing.iter()).any(|&i| rows[i].pr().is_some());
         self.layout = layout(rows, &self.passing);
@@ -564,8 +563,9 @@ impl Following {
         self.view.read_at_ms.map(|_| self.here.rows)
     }
 
-    pub fn age(&self) -> Option<i64> {
-        self.age
+    /// The age of the rows shown, as of `now_ms` (the frame's).
+    pub fn age(&self, now_ms: i64) -> Option<i64> {
+        age(&self.view, &self.held, now_ms)
     }
 
     pub fn problem(&self) -> Option<&str> {
@@ -712,7 +712,7 @@ impl Following {
         let name = Line::styled(name.join(" \u{b7} "), t.muted);
         let mut lines = preview::padded(&name, w.whole);
         lines.push(Line::raw(""));
-        let mut path = cells(row, t).unwrap_or_default();
+        let mut path = cells(row, ctx.now_ms, t).unwrap_or_default();
         let said = words(row, usize::MAX, ctx.now_ms, t);
         if !path.is_empty() {
             path.push(Span::raw("  "));
@@ -884,7 +884,7 @@ impl Following {
             spans.push(Span::styled(fit(&title, c.title - issue.len(), ell), style));
             spans.push(Span::raw(" ".repeat(GAP)));
         }
-        spans.extend(cells(row, t).unwrap_or_else(|| vec![Span::raw(" ".repeat(CELLS))]));
+        spans.extend(cells(row, now_ms, t).unwrap_or_else(|| vec![Span::raw(" ".repeat(CELLS))]));
         let said = words(row, c.words, now_ms, t);
         let since = row.standing.as_ref().and_then(|s| s.since_ms);
         let since = since.map_or_else(String::new, |at| ago(now_ms, at));
@@ -1113,6 +1113,7 @@ mod tests {
             since_ms: Some(NOW - ago),
             as_of_ms: Some(NOW - 3 * MIN),
             old_ms: None,
+            old_after_ms: None,
             release: (stage == Stage::Released).then(|| "v6.14.0".into()),
             via: (stage == Stage::Queue).then_some(ngt_core::standing::Via::MergeQueue),
             prerelease: None,
@@ -1368,10 +1369,17 @@ mod tests {
             pr(1, "web-app", "One", s)
         };
         let on = || at(Stage::Review, Track::On, MIN);
-        let age = |rows: Vec<FollowedRow>| tab(rows).age();
+        let age = |rows: Vec<FollowedRow>| tab(rows).age(NOW);
+        // Review of #937: a row whose facts passed their limit after the
+        // read is old at draw time, as one that was old at the read.
+        let mut aged = read(on(), Some(50 * MIN), false);
+        if let Some(s) = &mut aged.standing {
+            s.old_after_ms = Some(NOW - MIN);
+        }
         let all = vec![
             read(on(), Some(5 * MIN), false),
             read(on(), Some(40 * MIN), false),
+            aged,
             read(on(), Some(9 * HOUR), true),
             read(on(), None, false),
             read(None, None, false),
@@ -1517,14 +1525,17 @@ mod tests {
         // A fix whose standing is not known.
         let row = issue(1, fixes(vec![one()], 1), None, None);
         assert_eq!(said(&row, 44), "fix #4812 · not read yet");
-        assert_eq!(text(&Line::from(cells(&row, &t).expect("cells"))), "????");
+        assert_eq!(
+            text(&Line::from(cells(&row, NOW, &t).expect("cells"))),
+            "????"
+        );
         assert!(row.not_known());
         // No PR closes it: no path, and no unknown.
         let row = issue(1, fixes(vec![], 0), None, None);
         let none = "no PR that GitHub links as closing it was read";
         assert_eq!(said(&row, 60), none);
         assert_eq!(said(&row, 18), "no linked PR read");
-        assert_eq!(cells(&row, &t), None);
+        assert_eq!(cells(&row, NOW, &t), None);
         assert!(!row.not_known());
         assert_eq!((row.pr(), no_fix(&row)), (None, Some(none)));
         let row = issue(1, fixes(vec![], 0), Some(StateReason::NotPlanned), None);
@@ -1537,7 +1548,10 @@ mod tests {
             let row = issue(1, fixes, None, None);
             assert_eq!(said(&row, 44), long);
             assert_eq!(said(&row, 18), "fixes not read");
-            assert_eq!(text(&Line::from(cells(&row, &t).expect("cells"))), "????");
+            assert_eq!(
+                text(&Line::from(cells(&row, NOW, &t).expect("cells"))),
+                "????"
+            );
             assert!(row.not_known());
             assert_eq!(no_fix(&row), Some(long));
         }

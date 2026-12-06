@@ -35,8 +35,12 @@ pub struct Standing {
     pub as_of_ms: Option<i64>,
     /// A fact is older than its view's stale limit: this is the last
     /// standing, as of this time, with its track and reason. It never
-    /// alerts. `None`: not old.
+    /// alerts. `None`: not old. It is decided when the facts are read;
+    /// a view that draws later asks `old_at` (#899).
     pub old_ms: Option<i64>,
+    /// When the first fact passes its view's stale limit: from then on
+    /// the standing is old. `None`: no fact was read.
+    pub old_after_ms: Option<i64>,
     /// The first stable release that holds it: `released` only.
     pub release: Option<String>,
     /// The first prerelease that holds it, before any stable one (#904):
@@ -49,6 +53,14 @@ pub struct Standing {
 }
 
 impl Standing {
+    /// `old_ms` as of `now_ms` (#899): a view that draws after the read
+    /// asks this, so facts that passed their limit since look old with
+    /// no new read. The one rule of old, also for `old_ms`.
+    pub fn old_at(&self, now_ms: i64) -> Option<i64> {
+        let passed = self.old_after_ms.is_some_and(|at| now_ms > at);
+        self.old_ms.or(self.as_of_ms.filter(|_| passed))
+    }
+
     /// The change's path ends here: an end stage, or a prerelease of a
     /// repo that has only ever published prereleases (#904).
     pub fn ended(&self) -> bool {
@@ -359,8 +371,11 @@ impl Ages {
             .into_iter()
             .min()
     }
-    fn old(&self, now_ms: i64) -> bool {
-        (self.0.iter()).any(|(at, limit)| at.is_some_and(|at| now_ms - at > *limit))
+    /// When the first read passes its limit; `None`: none was read.
+    fn old_after_ms(&self) -> Option<i64> {
+        (self.0.iter())
+            .filter_map(|(at, limit)| Some(at.as_ref()? + limit))
+            .min()
     }
 }
 
@@ -443,19 +458,21 @@ pub fn of_landing(landing: &PrLanding, now_ms: i64) -> Standing {
 
 /// A standing from its parts, as of `now_ms`.
 fn standing(stage: Stage, track: Track, ages: &Ages, end: End, now_ms: i64) -> Standing {
-    let as_of_ms = ages.as_of_ms();
-    Standing {
+    let mut s = Standing {
         stage,
         ci: end.ci,
         ci_unknown: end.ci_unknown.filter(|_| stage.has_main_ci()),
         since_ms: end.since_ms,
-        as_of_ms,
-        old_ms: as_of_ms.filter(|_| ages.old(now_ms)),
+        as_of_ms: ages.as_of_ms(),
+        old_ms: None,
+        old_after_ms: ages.old_after_ms(),
         release: end.release,
         prerelease: end.prerelease,
         via: end.via,
         track,
-    }
+    };
+    s.old_ms = s.old_at(now_ms);
+    s
 }
 
 /// What only some stages have.
@@ -2285,6 +2302,16 @@ mod tests {
                 "#{number}: {old:?}"
             );
             assert_eq!(fresh.old_ms, None, "#{number}");
+            // #899: asked later with no new read, a standing is as old as
+            // a read then says: one rule, at read or at draw.
+            for later in [NOW + MIN, NOW + 20 * MIN, NOW + 2 * HOUR, NOW + 72 * HOUR] {
+                assert_eq!(
+                    fresh.old_at(later),
+                    of_view(&view(number), later).old_ms,
+                    "#{number}, {}m later",
+                    (later - NOW) / MIN
+                );
+            }
         }
     }
 

@@ -2414,7 +2414,9 @@ impl LandedView {
                 PrLink::Pr(n) => Some(n),
                 PrLink::None | PrLink::Unknown => None,
             };
-            spans.extend(super::follow::mark_of_ref(follows, &r.repo, number, t));
+            spans.extend(super::follow::mark_of_ref(
+                follows, &r.repo, number, ctx.now_ms, t,
+            ));
         }
         let text = clean(match &r.pr_facts {
             Some(f) if r.position == 0 => &f.title,

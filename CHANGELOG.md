@@ -2830,6 +2830,12 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- Follow's cells and words turn old with the clock, also when no new
+  read comes (#899). Before, the star's cells and a row's words kept
+  fresh colours long after their facts were old: the session sent what
+  is followed only after its own section syncs. Now it also sends it
+  from the cache at start (also offline), after a world sync, and when
+  another process syncs or a hold stops its own sync.
 - A check outside the push runs that failed on main no longer leaves a
   merged PR "not known" after main passed again (#905). The landed sync
   now reads the checks that passed on the landings after each red, at
