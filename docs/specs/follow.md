@@ -586,6 +586,19 @@ PR that a prerelease holds and no stable release does yet (also in a repo
 of prereleases only), beside it; old Landed facts make it "release not
 known", as they do "not seen in a release".
 
+`ngt status --line` (founder, 2026-12-05): `2 off track · 6+ wait on you ·
+4 not released · 3m ago`. Off track is the Following tab's count; wait
+on you is `waiting_on_you` and `waiting_on_you_before`; not released is
+`not_seen_in_release`, of the stored census whatever its window. From
+the cache only. `?` is not known (no census stored; for off track,
+nothing followed was read: no change chosen, and `:next`'s search for my
+PRs never read), never 0; `+` is a floor (a search not read whole, rows
+whose part is not known, the follow file not read, the limit's held-out
+changes). The age of the oldest part always ends the line: the oldest
+read from the host that a count rests on, old facts too, never the time
+of the cache read ("age not known" when there is none). `cli.md` has the
+records.
+
 **The read is light, then lazy** (measured 2026-11-25 on a busy account;
 the numbers are in doc 72):
 - Four searches for my PRs (merged, closed without a merge, created, and

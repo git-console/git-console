@@ -41,6 +41,7 @@ ngt watch pr  OWNER/NAME#N --until checks|failure|ready|merged|review
 ngt search    TERM... --ndjson [--limit N] [--fields a,b]
 ngt next      --ndjson [--sync] [--limit N]
 ngt shipped   --ndjson [--since 7d|30d|90d] [--repo OWNER/NAME] [--head-prefix P] [--label L] [--sync]
+ngt status    --ndjson
 ngt sync      --ndjson
 ngt issue list   --ndjson [--tab TITLE] [--repo OWNER/NAME] [--sync] [--limit N]
 ngt issue status OWNER/NAME#N --ndjson [--sync]

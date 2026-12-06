@@ -130,6 +130,14 @@ pub fn load(path: &Path) -> Result<Choices> {
     }
 }
 
+/// `load`, on the blocking pool (NEX-440: `ngt status`). A read that did
+/// not end is an error too, never "none chosen".
+pub async fn read(path: PathBuf) -> Result<Choices> {
+    tokio::task::spawn_blocking(move || load(&path))
+        .await
+        .map_err(|e| crate::Error::stopped("reading the follow file", &e))?
+}
+
 /// Save the file. Blocks on disk I/O: call it from a worker.
 fn save(path: &Path, stored: &Stored) -> Result<()> {
     if let Some(dir) = path.parent() {

@@ -799,6 +799,64 @@ pub async fn shipped(
     Ok(lines.join("\n"))
 }
 
+/// `ngt status` (NEX-440): what I follow that is off track, my PRs that
+/// wait on me and my merged PRs not released, from the cache only. The
+/// follow file as the TUI reads it: one that cannot be read leaves my PRs
+/// alone followed, and the count says it is a floor.
+pub async fn status(
+    args: &ngt_core::grammar::StatusArgs,
+    out: OutputMode,
+    src: &Source,
+) -> Result<String> {
+    use ngt_core::records::{Confidentiality, Integrity, Trust};
+    use ngt_core::status::{self, Status};
+    let file = ngt_core::follows::file(&src.state_dir, src.cache.account());
+    let (choices, follows_error) = match ngt_core::follows::read(file).await {
+        Ok(c) => (c, None),
+        Err(e) => {
+            tracing::warn!("{}", e.log_text());
+            // Its words name no path.
+            (Default::default(), Some(e.to_string()))
+        }
+    };
+    let (mut followed, mine_read_ms) = src.cache.followed_for_status(choices, src.now_ms).await?;
+    followed.problem.clone_from(&follows_error);
+    let census = src.cache.census(src.now_ms).await?;
+    let st = Status::of(&followed, mine_read_ms, census.as_ref());
+    if args.line {
+        return Ok(st.line(src.now_ms));
+    }
+    if out == OutputMode::Human {
+        return Ok(st.human(src.now_ms));
+    }
+    // Counts only, in ngt's words; they say something of the repos they
+    // count, so they are as private as the most private of them.
+    let vis = src.cache.visibility().await?;
+    let repos = (followed.followed().map(|r| r.repo.as_str())).chain(
+        census
+            .iter()
+            .flat_map(|c| c.rows.iter())
+            .map(|r| r.pr.repo.full_name.as_str()),
+    );
+    let trust = Trust {
+        integrity: Integrity::Trusted,
+        confidentiality: repos
+            .map(|r| vis.of_name(r))
+            .max()
+            .unwrap_or(Confidentiality::Public),
+    };
+    let mut records = status::records(
+        &st,
+        &src.account,
+        src.now_ms,
+        follows_error.as_deref(),
+        trust,
+    );
+    let end = records.pop().expect("an end record");
+    let meta = records.remove(0);
+    Ok(render(out, meta, records, end, None))
+}
+
 /// A PR's review threads (NEX-81), from the stored detail: the records,
 /// or per thread its place and comments in human output. Without a
 /// stored detail: `not_found`, with the hint to pass `--sync`.

@@ -7,6 +7,14 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `ngt status --line` (NEX-440): one line for tmux, herdr or a
+  statusline, from the cache only: `2 off track · 6+ wait on you · 4 not
+  released · 3m ago`. Off track is the Following tab's count; wait on
+  you and not released come from the stored Shipped census. `?` is not
+  known (no census stored, or my PRs never read), never 0; `6+` is at
+  least 6. The age of the oldest host read a count rests on is always
+  there, never the time of the cache read. Without `--line`: records (`meta`, a
+  `part` per count with why it is a floor, `end` with the line).
 - `ngt completions <bash|zsh|fish|powershell|elvish>` (NEX-225) prints
   a shell completion script: commands, flags and their fixed values.
   The release archives carry the five scripts in `completions/`.

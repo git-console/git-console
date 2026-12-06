@@ -6,7 +6,9 @@
 use ngt_proto::{Host, PrId, PrRef, PrState};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
-use super::read::{PrDetailsView, PrSummary, pr_landing, stored_summary_and_detail};
+use super::read::{
+    PrDetailView, PrDetailsView, PrSummary, RowFacts, census_summaries_and_details, pr_landing_in,
+};
 use super::write::{execute_cached, to_i64, upsert_repo};
 use crate::shipped::{Census, CensusPr, Kind, Listed, Row, Search, Stored};
 use crate::standing::{self, Facts};
@@ -158,6 +160,11 @@ pub(super) fn census(conn: &Connection, host: &Host, now_ms: i64) -> Result<Opti
         .map_err(|e| Error::cache("read the token scopes", e))?
         .unwrap_or_default();
     let mut rows = Vec::new();
+    // One statement for the stored PRs, and what the landings share
+    // (reverts, releases, runs) read once, for the whole census (NEX-440:
+    // a statement per row took about 100 ms for 1,300 rows).
+    let mut stored = census_summaries_and_details(&tx, host)?;
+    let mut facts = RowFacts::default();
     for raw in raw_rows(&tx)? {
         let (pr, listed) = raw?;
         let id = PrId {
@@ -165,7 +172,13 @@ pub(super) fn census(conn: &Connection, host: &Host, now_ms: i64) -> Result<Opti
             repo_db_id: pr.repo.db_id,
             number: pr.number,
         };
-        let (standing, release_unknown) = standing_of(&tx, host, &id, &pr, read_at_ms, now_ms)?;
+        let (standing, release_unknown) = standing_of(
+            host,
+            &pr,
+            stored.remove(&(pr.repo.db_id, pr.number)),
+            (read_at_ms, now_ms),
+            (&tx, &id, &mut facts),
+        )?;
         rows.push(Row {
             id,
             pr,
@@ -269,16 +282,15 @@ fn raw_rows(tx: &Connection) -> Result<Vec<RawRow>> {
 /// With it, whether the merged PR's landing leaves its release not known
 /// (`shipped::release_unknown`).
 fn standing_of(
-    tx: &Connection,
     host: &Host,
-    id: &PrId,
     pr: &CensusPr,
-    read_at_ms: i64,
-    now_ms: i64,
+    stored: Option<(PrSummary, Option<PrDetailView>)>,
+    (read_at_ms, now_ms): (i64, i64),
+    (tx, id, facts): (&Connection, &PrId, &mut RowFacts<'_>),
 ) -> Result<(Option<standing::Standing>, bool)> {
     // A stored row of another state is older than the census: it does
     // not speak for the PR.
-    let stored = stored_summary_and_detail(tx, host, id)?.filter(|(s, _)| s.state == pr.state);
+    let stored = stored.filter(|(s, _)| s.state == pr.state);
     match pr.state {
         // Closed without a merge: its stage is its state (review of #854).
         // With no stored detail the close time is the census's.
@@ -310,7 +322,7 @@ fn standing_of(
             false,
         )),
         PrState::Merged => {
-            let landing = pr_landing(tx, id, pr.merge_oid.as_deref())?;
+            let landing = pr_landing_in(tx, id, pr.merge_oid.as_deref(), facts)?;
             let census_only = stored.is_none();
             let (summary, detail) = match stored {
                 Some(s) => s,

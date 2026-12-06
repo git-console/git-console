@@ -69,6 +69,7 @@ pub mod sort;
 pub mod stack;
 pub mod standing;
 pub mod stats;
+pub mod status;
 pub mod syntax;
 pub mod text;
 pub mod threads;

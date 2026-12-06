@@ -2184,6 +2184,71 @@ pub struct ShippedEnd {
     pub complete: bool,
 }
 
+// `ngt status` (NEX-440)
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum StatusRecord {
+    Meta(StatusMeta),
+    Part(StatusPart),
+    End(StatusEnd),
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct StatusMeta {
+    pub schema: u32,
+    pub command: &'static str,
+    pub account: String,
+    /// When this output was made.
+    pub read_at_ms: i64,
+    /// The stored census's window in days (`ngt shipped --since`); `null`:
+    /// no census is stored.
+    pub census_days: Option<u32>,
+    /// When the census was read from GitHub; `null`: none is stored.
+    pub census_read_at_ms: Option<i64>,
+    /// Why the follow file could not be read (no path); `null` when it
+    /// was read or is missing. Then my PRs alone count as followed.
+    pub follows_error: Option<String>,
+    pub untrusted_fields: Untrusted,
+    pub trust: Trust,
+}
+
+/// One part of the line, in this order: `off_track` (followed changes
+/// off track), `waiting_on_you` (my open PRs that wait on me, of the
+/// census's window and from before it), `not_released` (my merged PRs of
+/// the window that no release holds: `not_seen_in_release`).
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct StatusPart {
+    pub part: &'static str,
+    /// `unknown` with `count_unknown`, never 0.
+    pub count: OrUnknown<u64>,
+    /// Why `count` is `unknown`: `not_read` (`off_track`: nothing followed
+    /// was read: no change is chosen and `next`'s search for my PRs never
+    /// read; `ngt next --sync` reads it), `no_census` (no census of my PRs
+    /// is stored: `ngt shipped --sync` reads one). `null` when it is known.
+    pub count_unknown: Option<&'static str>,
+    /// The count is whole: known, and `floor` is empty.
+    pub complete: bool,
+    /// Why the count is a floor (at least this many): `follow_file` (the
+    /// follow file could not be read), `held_out` (the limit of what is
+    /// followed held some out), `search` (a search of the census did not
+    /// read every row), `not_known` (some rows' track, wait or release is
+    /// not known).
+    pub floor: Vec<&'static str>,
+    /// When the oldest read from the host it rests on was made, old facts
+    /// too; never the time of the cache read. `null`: not known.
+    pub as_of_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct StatusEnd {
+    /// The oldest part's `as_of_ms`; `null`: not known (no part with a
+    /// count has one, or one with a count has none).
+    pub as_of_ms: Option<i64>,
+    /// What `ngt status --line` prints.
+    pub line: String,
+}
+
 // `ngt sync`
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]
@@ -5103,6 +5168,7 @@ pub const COMMANDS: &[&str] = &[
     "issue triage",
     "issue write",
     "shipped",
+    "status",
 ];
 
 /// The review writes: `ngt schema` names their shared records `pr write`.
@@ -5202,6 +5268,7 @@ pub fn schema_of(command: &str) -> Option<schemars::Schema> {
             generator().into_root_schema_for::<IssueWriteRecord>()
         }
         "shipped" => generator().into_root_schema_for::<ShippedRecord>(),
+        "status" => generator().into_root_schema_for::<StatusRecord>(),
         _ => return None,
     })
 }

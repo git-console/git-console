@@ -19400,6 +19400,29 @@ mod flow_rows {
         };
         let (view, reads) = followed(choices.clone()).await.unwrap();
         assert_eq!(reads, (1, 0), "one read of the push runs, for three rows");
+        // `ngt status` shows no wait: its read measures none (review of
+        // #935), and has the same rows.
+        let (status, status_reads) = cache
+            .read({
+                let choices = choices.clone();
+                move |conn| {
+                    conn.set_prepared_statement_cache_capacity(1_000);
+                    let n = |c: &Connection| {
+                        c.prepare_cached(read::MAIN_CI_TIME_SQL)
+                            .unwrap()
+                            .get_status(StatementStatus::Run)
+                    };
+                    let before = n(conn);
+                    let host = Host::github_com();
+                    let (view, _) = read::followed_for_status(conn, &host, "octocat", &choices, T)?;
+                    Ok((view, n(conn) - before))
+                }
+            })
+            .await
+            .unwrap();
+        assert_eq!(status_reads, 0, "no read of the push runs");
+        assert!(status.rows.iter().all(|r| r.waits.is_none()), "{status:?}");
+        assert_eq!(status.rows.len(), view.rows.len());
         // #871: the world sync's read keeps their repo at `main_ci`.
         let fast = cache.followed_repos(choices.clone(), T).await.unwrap();
         let whole = super::repos_by_the_whole_read(&cache, choices.clone(), T).await;
@@ -37932,4 +37955,123 @@ async fn step_102_upgrades_in_place() {
             .await
             .unwrap()
     );
+}
+
+/// NEX-440, wall clock: a census of 1,300 PRs (1,000 merged, 300 open
+/// that ngt holds) reads with each row's standing in a few ms, so `ngt
+/// status --line` stays fast. A statement per row took about 118 ms
+/// (bench profile, 2026-12-05); one statement for the stored PRs takes
+/// 7 ms. Run it alone with `--profile bench`.
+#[tokio::test]
+#[ignore = "wall clock: run it alone"]
+async fn reading_a_census_of_thirteen_hundred_prs_is_fast() {
+    use crate::shipped::{Census, CensusPr, Kind, KindRead};
+    let dir = Dir::new("census-time");
+    let now = 1_800_000_000_000;
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let census_pr = |repo: u64, number: u64, state: PrState| CensusPr {
+        repo: RepoRecord {
+            db_id: repo,
+            node_id: format!("R_{repo}"),
+            full_name: format!("org/repo{repo}"),
+            is_private: false,
+        },
+        number,
+        node_id: format!("PR_{repo}_{number}"),
+        url: format!("https://github.com/org/repo{repo}/pull/{number}"),
+        state,
+        is_draft: false,
+        created_at_ms: now - 5_000,
+        merged_at_ms: (state == PrState::Merged).then_some(now - 1_000),
+        closed_at_ms: (state != PrState::Open).then_some(now - 1_000),
+        head_ref: Some("codex/x".into()),
+        base_ref: Some("main".into()),
+        merge_oid: (state == PrState::Merged).then(|| format!("{number:040x}")),
+        labels: vec!["agent".into()],
+        labels_whole: true,
+    };
+    let open: Vec<PrRecord> = (1..=300)
+        .map(|n| pr(1 + n % 30, 5_000 + n, "t", n as i64))
+        .collect();
+    cache
+        .record_section_fetch(fetch("s", now - 100, true, open))
+        .await
+        .unwrap();
+    let kind = |kind, prs: Vec<CensusPr>| KindRead {
+        kind,
+        total: prs.len() as u64,
+        hidden: 0,
+        prs,
+    };
+    let census = Census {
+        days: 90,
+        from_ms: now - 90 * 86_400_000,
+        to_ms: now,
+        read_at_ms: now,
+        kinds: vec![
+            kind(
+                Kind::Merged,
+                (1..=1_000)
+                    .map(|n| census_pr(1 + n % 30, n, PrState::Merged))
+                    .collect(),
+            ),
+            kind(Kind::Closed, vec![]),
+            kind(
+                Kind::Created,
+                (1..=300)
+                    .map(|n| census_pr(1 + n % 30, 5_000 + n, PrState::Open))
+                    .collect(),
+            ),
+            kind(Kind::OpenBefore, vec![]),
+        ],
+    };
+    cache.record_census(census).await.unwrap();
+    let mut times = Vec::new();
+    for _ in 0..9 {
+        let start = Instant::now();
+        let stored = cache.census(now).await.unwrap().unwrap();
+        times.push(start.elapsed());
+        assert_eq!(stored.rows.len(), 1_300);
+        let held = stored.rows.iter().filter(|r| r.standing.is_some()).count();
+        assert_eq!(held, 1_300, "every merged row, and each open one ngt holds");
+    }
+    times.sort();
+    let median = times[4];
+    assert!(median.as_millis() < 40, "the census read took {median:?}");
+}
+
+/// Review of #935: `ngt status` reads whether `:next`'s search for my PRs
+/// ever read whole, in the read of what is followed. A failed read is no
+/// read; a good one gives the time it started.
+#[tokio::test]
+async fn status_reads_when_my_prs_were_read() {
+    use crate::next::Source;
+    let dir = Dir::new("status-mine-read");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let key = Source::Mine.section().key;
+    let (view, mine) = cache
+        .followed_for_status(Default::default(), 5_000)
+        .await
+        .unwrap();
+    assert!(view.rows.is_empty());
+    assert_eq!(mine, None, "never read");
+    let failed = Error::Internal("the search failed".into());
+    cache
+        .record_section_failure(key.clone(), 1_000, &failed, None)
+        .await
+        .unwrap();
+    let (_, mine) = cache
+        .followed_for_status(Default::default(), 5_000)
+        .await
+        .unwrap();
+    assert_eq!(mine, None, "a failed read is no read");
+    cache
+        .record_section_fetch(fetch(&key, 3_000, true, Vec::new()))
+        .await
+        .unwrap();
+    let (_, mine) = cache
+        .followed_for_status(Default::default(), 5_000)
+        .await
+        .unwrap();
+    assert_eq!(mine, Some(3_000));
 }

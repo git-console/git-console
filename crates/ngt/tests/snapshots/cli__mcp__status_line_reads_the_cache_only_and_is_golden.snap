@@ -1,0 +1,57 @@
+---
+source: crates/ngt/tests/cli.rs
+expression: records
+---
+{
+  "end": {
+    "as_of_ms": "[time]",
+    "line": "[line]",
+    "type": "end"
+  },
+  "items": [
+    {
+      "as_of_ms": "[time]",
+      "complete": true,
+      "count": 0,
+      "count_unknown": null,
+      "floor": [],
+      "part": "off_track",
+      "type": "part"
+    },
+    {
+      "as_of_ms": "[time]",
+      "complete": true,
+      "count": 0,
+      "count_unknown": null,
+      "floor": [],
+      "part": "waiting_on_you",
+      "type": "part"
+    },
+    {
+      "as_of_ms": "[time]",
+      "complete": false,
+      "count": 0,
+      "count_unknown": null,
+      "floor": [
+        "not_known"
+      ],
+      "part": "not_released",
+      "type": "part"
+    }
+  ],
+  "meta": {
+    "account": "speed@github.com",
+    "census_days": 30,
+    "census_read_at_ms": "[time]",
+    "command": "status",
+    "follows_error": null,
+    "read_at_ms": "[time]",
+    "schema": 1,
+    "trust": {
+      "confidentiality": "public",
+      "integrity": "trusted"
+    },
+    "type": "meta",
+    "untrusted_fields": []
+  }
+}

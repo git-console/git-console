@@ -448,6 +448,21 @@ me.
 | `pr` | `id`, `url` (stable), `repo`, `number`, `state`, `draft`, `created_at_ms`, `merged_at_ms`, `closed_at_ms`, `head_ref`, `base_ref`, `merge_commit`, `labels`, `labels_whole`, `standing` (as in `pr status`; a PR closed without a merge has stage `closed`; `"unknown"` for an open PR ngt holds no row of), `standing_unknown` (`not_held`, or `null`), `counts`, `trust`. No title |
 | `end` | `prs`, `complete` (every count complete: its search complete, and the filter left none of its rows out as not known) |
 
+## `ngt status` (NEX-440)
+
+Three counts from the cache only (never GitHub): followed changes off
+track, my open PRs that wait on me, my merged PRs not seen in a release.
+`meta`, one `part` record per part, `end`. A `count` of `"unknown"` is
+not known (no census stored: `ngt shipped --sync` reads one), never 0. A
+part with `complete: false` and a `floor` is at least that many: never
+read "no more" into it. `ngt status --line` prints `end.line` alone.
+
+| Record | Fields |
+|---|---|
+| `meta` | `schema`, `command` (`"status"`), `account`, `read_at_ms`, `census_days` and `census_read_at_ms` (`null`: no census), `follows_error` (why the follow file could not be read; `null` when read or missing), `untrusted_fields` (none), `trust` |
+| `part` | `part` (in order: `off_track`, `waiting_on_you`, `not_released`), `count` (or `"unknown"`), `count_unknown` (`not_read`: `off_track` only, nothing followed was read; `no_census`; or `null`), `complete`, `floor` (`follow_file`, `held_out`, `search`, `not_known`), `as_of_ms` |
+| `end` | `as_of_ms` (the oldest part's; `null` when not known), `line` |
+
 ## `ngt watch pr <PR> --until <state>` (NEX-81)
 
 A stream, one record per line, flushed as they come: `meta`, a `state`

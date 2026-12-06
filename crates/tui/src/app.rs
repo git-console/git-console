@@ -2343,6 +2343,9 @@ impl App {
             grammar::Command::Shipped(_) => {
                 return Err("shipped runs in a shell: ngt shipped --sync".into());
             }
+            grammar::Command::Status(_) => {
+                return Err("status runs in a shell: ngt status --line".into());
+            }
             // NEX-423: `:issue <ref>` opens the issue view; the rest runs
             // in a shell.
             grammar::Command::Issue(

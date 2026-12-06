@@ -6789,6 +6789,112 @@ if [ -e "{called}" ]; then echo "{later}"; else : > "{called}"; echo "{first}"; 
         }
     }
 
+    /// NEX-440: `status` reads the cache only, never GitHub: no cache is
+    /// `not_found` (4); with no census its two parts are `?`, never 0;
+    /// after `shipped --sync` it counts from the stored census. `--line`
+    /// prints the line also when stdout is not a terminal, and it ends
+    /// with the age. A follow file that cannot be read makes the off count
+    /// a floor and says why. Golden records.
+    #[test]
+    fn status_line_reads_the_cache_only_and_is_golden() {
+        let sb = Sandbox::new("status-line");
+        let gh = FakeGitHub::start();
+        let env = gh.env();
+        let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let status = |extra: &[&str]| {
+            let mut a = vec!["status"];
+            a.extend_from_slice(extra);
+            // GitHub's address too: any read of it would show in the fake.
+            sb.run(&a, &env)
+        };
+        let out = status(&["--line"]);
+        assert_eq!(out.status.code(), Some(4), "{out:?}");
+        assert!(out.stdout.is_empty(), "{out:?}");
+        // A cache with no census: `next --sync` makes one.
+        let out = sb.run(&["next", "--sync", "--json"], &env);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        let asked = gh.requests().len();
+        let line = |out: &std::process::Output| {
+            assert_eq!(out.status.code(), Some(0), "{out:?}");
+            let text = String::from_utf8(out.stdout.clone()).unwrap();
+            assert_eq!(text.lines().count(), 1, "{text}");
+            text.trim_end().to_owned()
+        };
+        let text = line(&status(&["--line"]));
+        assert!(
+            text.starts_with("0 off track \u{b7} ? wait on you \u{b7} ? not released \u{b7} "),
+            "{text}"
+        );
+        let age = text.rsplit(" \u{b7} ").next().unwrap();
+        assert!(age == "just now" || age.ends_with(" ago"), "{text}");
+        // The census: three merged PRs whose release is not known.
+        let out = sb.run(&["shipped", "--sync", "--json"], &env);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        let asked_after_sync = gh.requests().len();
+        let text = line(&status(&["--line"]));
+        assert!(
+            text.starts_with("0 off track \u{b7} 0 wait on you \u{b7} 0+ not released \u{b7} "),
+            "{text}"
+        );
+        // Every time moves with now.
+        fn mask(v: &mut serde_json::Value) {
+            match v {
+                serde_json::Value::Object(m) => {
+                    for (k, x) in m.iter_mut() {
+                        if k.ends_with("_ms") && !x.is_null() {
+                            *x = "[time]".into();
+                        } else if k == "line" {
+                            *x = "[line]".into();
+                        } else {
+                            mask(x);
+                        }
+                    }
+                }
+                serde_json::Value::Array(a) => a.iter_mut().for_each(mask),
+                _ => {}
+            }
+        }
+        let out = status(&["--json"]);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        let mut records: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(records["end"]["line"].as_str(), Some(text.as_str()));
+        mask(&mut records);
+        insta::assert_json_snapshot!(records);
+        // A follow file that cannot be read: my PRs alone, a floor.
+        let file = ngt_core::follows::file(&sb.root.join("state"), &fixture::owner().account);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "not json").unwrap();
+        let text = line(&status(&["--line"]));
+        assert!(text.starts_with("0+ off track \u{b7} "), "{text}");
+        let out = status(&["--json"]);
+        let records: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let error = records["meta"]["follows_error"].as_str().unwrap();
+        assert!(error.contains("follow file"), "{error}");
+        assert!(
+            !error.contains(&*sb.root.to_string_lossy()),
+            "no path: {error}"
+        );
+        assert_eq!(
+            records["items"][0]["floor"],
+            serde_json::json!(["follow_file"])
+        );
+        // Not a terminal: the records, as `--json`.
+        let piped: serde_json::Value = serde_json::from_slice(&status(&[]).stdout).unwrap();
+        assert_eq!(piped["meta"]["command"], "status");
+        assert_eq!(gh.requests().len(), asked_after_sync, "status read GitHub");
+        assert!(asked_after_sync > asked);
+        // Flags it does not take.
+        for bad in [
+            &["--sync"][..],
+            &["--limit", "3"],
+            &["--line", "--json"],
+            &["--line", "--ndjson"],
+        ] {
+            let out = status(bad);
+            assert_eq!(out.status.code(), Some(2), "{bad:?}: {out:?}");
+        }
+    }
+
     /// NEX-207: the `xray_pr` tool runs `xray pr`: with `sync` it reads
     /// the PR and its commits, and returns the records the CLI prints.
     #[test]

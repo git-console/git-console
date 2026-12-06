@@ -181,6 +181,7 @@ fn feed_flags_of(words: &[&str]) -> &'static [&'static str] {
             &["ndjson", "sync"]
         }
         ["pr", "threads"] => &["after", "ndjson", "sync"],
+        ["status"] => &["ndjson"],
         ["issue", "list" | "triage"] => &["limit", "ndjson", "sync"],
         ["issue", "show" | "status"] => &["ndjson", "sync"],
         // The issue writes.
@@ -774,6 +775,25 @@ where
                 .into(),
         ));
     }
+    // NEX-440: one line from the cache only; never a read of GitHub.
+    let status_line = matches!(command, Command::Status(_));
+    if status_line && (paging || cli.feed.sync) {
+        return Err(Error::Usage(
+            "`status` reads only the cache and prints one line or its records: it takes \
+             --line, --json or --ndjson; run `ngt shipped --sync` for a fresh census"
+                .into(),
+        ));
+    }
+    if let Command::Status(args) = command
+        && args.line
+        && (cli.json || cli.feed.ndjson)
+    {
+        return Err(Error::Usage(
+            "`status --line` prints the line as text: drop --json and --ndjson, or drop \
+             --line for the records"
+                .into(),
+        ));
+    }
     // `search` reads only the cache; `ngt sync` first refreshes it.
     if search && cli.feed.sync {
         return Err(Error::Usage(
@@ -810,6 +830,7 @@ where
         && !ci_view
         && !issue_read
         && !shipped
+        && !status_line
         && cli.feed_flags()
     {
         return Err(Error::Usage(
@@ -818,7 +839,7 @@ where
              `pr list`, `pr threads`, `pr overlap`, `xray pr`, `xray compare`, `xray path`, \
              `agent-context`, `ci`, `ci <PR>`, `ci rerun`, \
              `ci failures`, `sync`, `issue list`, `issue show`, `issue status`, `shipped`, \
-             the review writes and the issue writes"
+             `status`, the review writes and the issue writes"
                 .into(),
         ));
     }
@@ -1184,6 +1205,15 @@ where
             .await?;
             feeds::shipped(args, out, &src).await.map(Printed::from)
         }
+        Command::Status(args) => {
+            let src = source(Fetch::Nothing)
+                .await
+                .map_err(Error::for_cache_only)?;
+            feeds::status(args, out, &src)
+                .await
+                .map(Printed::from)
+                .map_err(Error::for_cache_only)
+        }
         Command::Search(args) => {
             let src = source(Fetch::Nothing)
                 .await
@@ -1351,6 +1381,7 @@ mod tests {
         (&["xray", "path", "o/r", "src"], &["ndjson", "sync"]),
         (&["agent-context", "o/r#1"], &["ndjson", "sync"]),
         (&["shipped"], &["ndjson", "sync"]),
+        (&["status"], &["ndjson"]),
         (&["ci", "rerun", "o/r#1"], &["ndjson"]),
         (&["ci", "failures", "o/r#1"], &["ndjson"]),
         (&["ci", "o/r#1"], &["ndjson", "sync"]),

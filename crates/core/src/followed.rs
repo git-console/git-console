@@ -28,6 +28,13 @@ pub struct FollowedView {
     pub problem: Option<String>,
 }
 
+impl FollowedView {
+    /// The rows that are followed: a muted change is not.
+    pub fn followed(&self) -> impl Iterator<Item = &FollowedRow> {
+        (self.rows.iter()).filter(|r| r.follow != Follow::Muted)
+    }
+}
+
 /// One followed, or muted, change.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FollowedRow {

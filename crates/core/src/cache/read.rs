@@ -3036,45 +3036,44 @@ pub(super) fn get_pr_summary(
     .transpose()
 }
 
-/// A stored PR's summary (no body) and its detail, as the PR view reads
-/// them (#661: an end in the detail of a PR whose fetch said open is of an
-/// earlier close). For Shipped's standing (NEX-440).
-pub(super) fn stored_summary_and_detail(
-    conn: &Connection,
-    host: &Host,
-    id: &PrId,
-) -> Result<Option<(PrSummary, Option<PrDetailView>)>> {
-    if &id.host != host {
-        return Ok(None);
-    }
+/// Each stored PR of the census, by repo ID and number.
+pub(super) type CensusStored =
+    std::collections::HashMap<(u64, u64), (PrSummary, Option<PrDetailView>)>;
+
+/// The stored summary (no body) and detail of every PR the stored census
+/// lists, as the PR view reads them (#661: an end in the detail of a PR
+/// whose fetch said open is of an earlier close), keyed by repo ID and
+/// number. For Shipped's standing (NEX-440). One statement: one per row
+/// parsed `LIST_COLUMNS` 1,300 times, about 100 ms.
+pub(super) fn census_summaries_and_details(conn: &Connection, host: &Host) -> Result<CensusStored> {
     let sql = format!(
-        "SELECT {LIST_COLUMNS}, p.pk FROM pull_requests p
-         JOIN repos r ON r.repo_db_id = p.repo_db_id
-         WHERE p.repo_db_id = ?1 AND p.number = ?2"
+        "SELECT {LIST_COLUMNS}, p.pk FROM census_prs c
+         CROSS JOIN pull_requests p ON p.repo_db_id = c.repo_db_id AND p.number = c.number
+         JOIN repos r ON r.repo_db_id = p.repo_db_id"
     );
-    let found = conn
-        .query_row(
-            &sql,
-            params![
-                to_i64(id.repo_db_id, "repo ID")?,
-                to_i64(id.number, "PR number")?
-            ],
-            |row| Ok((raw(row), row.get::<_, i64>(COLUMN_COUNT)?)),
-        )
-        .optional()
-        .map_err(|e| Error::cache("read PR summary", e))?;
-    let Some((raw, pk)) = found else {
-        return Ok(None);
-    };
-    let summary = raw?.into_summary(host)?;
-    let mut detail = pr_detail(conn, pk)?;
-    if summary.state != PrState::Open
-        && let Some(life) = detail.as_mut().and_then(|d| d.life.as_mut())
-        && fetched_open(conn, pk)?
-    {
-        (life.merged_at_ms, life.closed_at_ms) = (None, None);
+    let mut q = conn
+        .prepare(&sql)
+        .map_err(|e| Error::cache("read census PR summaries", e))?;
+    let found = q
+        .query_map([], |row| Ok((raw(row), row.get::<_, i64>(COLUMN_COUNT)?)))
+        .and_then(Iterator::collect::<rusqlite::Result<Vec<_>>>)
+        .map_err(|e| Error::cache("read census PR summaries", e))?;
+    let mut out = std::collections::HashMap::with_capacity(found.len());
+    for (raw, pk) in found {
+        let summary = raw?.into_summary(host)?;
+        let mut detail = pr_detail(conn, pk)?;
+        if summary.state != PrState::Open
+            && let Some(life) = detail.as_mut().and_then(|d| d.life.as_mut())
+            && fetched_open(conn, pk)?
+        {
+            (life.merged_at_ms, life.closed_at_ms) = (None, None);
+        }
+        out.insert(
+            (summary.id.repo_db_id, summary.id.number),
+            (summary, detail),
+        );
     }
-    Ok(Some((summary, detail)))
+    Ok(out)
 }
 
 fn pr_head(
@@ -3267,6 +3266,27 @@ fn followed_read(
     }
     tx.commit().map_err(|e| Error::cache("end read", e))?;
     Ok(view)
+}
+
+/// What `ngt status` reads of what is followed (NEX-440), in one read:
+/// the view without `waits`, which the line never shows, and when the
+/// last good read of `:next`'s search for my PRs started. `None`: it
+/// never read whole, so no read says what is mine.
+pub(super) fn followed_for_status(
+    conn: &Connection,
+    host: &Host,
+    login: &str,
+    choices: &crate::follows::Choices,
+    now_ms: i64,
+) -> Result<(crate::followed::FollowedView, Option<i64>)> {
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| Error::cache("begin read", e))?;
+    let view = followed_rows(&tx, host, login, choices, now_ms, &mut Vec::new(), None)?;
+    let mine = crate::next::Source::Mine.section().key;
+    let mine_read_ms = sync_status(&tx, &mine)?.and_then(|s| s.last_synced_at_ms);
+    tx.commit().map_err(|e| Error::cache("end read", e))?;
+    Ok((view, mine_read_ms))
 }
 
 /// What a followed row waits on (#669): the stage, the repo it waits in
@@ -4215,7 +4235,7 @@ pub(super) fn pr_landing(
 /// next PR of the same transaction: every revert of the cache, each
 /// repo's releases and runs (#897: a Following read of 500 PRs read them
 /// 500 times).
-fn pr_landing_in(
+pub(super) fn pr_landing_in(
     conn: &Connection,
     id: &PrId,
     merge: Option<&str>,
@@ -9250,7 +9270,7 @@ type RepoTags = (
 /// sees one state, so a fact read once holds for every call in it.
 /// Never keep it past the transaction.
 #[derive(Default)]
-struct RowFacts<'a> {
+pub(super) struct RowFacts<'a> {
     /// The chain's runs of the repos in scope, when the read took them
     /// once for the red streaks and Health.
     chain: Option<&'a ChainRuns>,

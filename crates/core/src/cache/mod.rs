@@ -2200,6 +2200,20 @@ impl Cache {
         Ok(view)
     }
 
+    /// What is followed, for `ngt status` (NEX-440): rows without their
+    /// `waits`, and when `:next`'s search for my PRs last read. See
+    /// [`read::followed_for_status`].
+    pub async fn followed_for_status(
+        &self,
+        choices: crate::follows::Choices,
+        now_ms: i64,
+    ) -> Result<(crate::followed::FollowedView, Option<i64>)> {
+        let host = self.account.host.clone();
+        let login = self.login.clone();
+        self.read(move |conn| read::followed_for_status(conn, &host, &login, &choices, now_ms))
+            .await
+    }
+
     /// Whether `*` on PR `id` mutes it, as of `now_ms` (#865): mine, and
     /// followed by itself by the rule of [`Cache::followed`]. `None`: no
     /// stored fact says who wrote it (#897). See [`read::mine_to_follow`].

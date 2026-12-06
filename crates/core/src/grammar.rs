@@ -40,6 +40,10 @@ pub enum Command {
     /// what was reverted, and what waits.
     #[command(long_about = SHIPPED_HELP, after_long_help = EXAMPLES_SHIPPED)]
     Shipped(ShippedArgs),
+    /// One line for tmux or a statusline: what I follow off track, my PRs
+    /// that wait on me, my merged PRs not released.
+    #[command(long_about = STATUS_HELP, after_long_help = EXAMPLES_STATUS)]
+    Status(StatusArgs),
     /// Issues assigned to me, reported by me or that mention me, each with
     /// the PR that fixes it and the release that ships it.
     // NEX-422: a view of the TUI only (`TUI_ONLY`): hidden in the shell.
@@ -463,6 +467,19 @@ Local only: it reads the cache, never the host, so it finds what a sync stored. 
 
 Qualifiers test what the cache stores, alone or with terms: `author:lena`, `repo:cli/cli`, `org:cli` (a part of the text), `is:pr`, `is:commit`, `is:open`, `is:closed`, `is:merged`, `is:draft`, `#123` and `since:7d` (30m, 12h, 7d, 2w). `|` is OR (`author:lena|sam`), a leading - excludes (`ngt search -- token -is:draft`). A landed commit has no PR state: `is:open` and `-is:open` both leave it out. Any other `name:value` is a term.";
 
+const STATUS_HELP: &str = "One line for tmux, herdr or a statusline: what I follow that is off track, my PRs that wait on me, and my merged PRs not seen in a release, then how old the oldest part is.
+
+From the cache only: it never reads GitHub, and it is fast enough to run every few seconds. Off track is the Following tab's count. Wait on you and not released come from the stored census of my PRs (`ngt shipped --sync` reads it, or the Shipped tab of :next), whatever its window: wait on you counts my open PRs of the window and from before it; not released counts my merged PRs of the window that no release holds.
+
+A count is never a guess: ? is not known (no census is stored), and 6+ is at least 6 (a search did not read every row, or some rows' track, wait or release is not known). --line prints only the line, also when stdout is not a terminal; without it, the records (--json, --ndjson), or the line and why a part is ? or a floor.";
+
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
+pub struct StatusArgs {
+    /// Print only the line, also when stdout is not a terminal.
+    #[arg(long)]
+    pub line: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct ShippedArgs {
     /// The window: 7d, 30d or 90d, up to now.
@@ -844,6 +861,17 @@ const EXAMPLES_SHIPPED: &str = "Examples:
   # Counts only, in a box
   ngt shipped --receipt";
 
+const EXAMPLES_STATUS: &str = "Examples:
+  # The line for a statusline
+  ngt status --line
+
+  # In tmux, every 15 seconds
+  set -g status-interval 15
+  set -g status-right '#(ngt status --line)'
+
+  # The records, with why a part is not whole
+  ngt status --json";
+
 const EXAMPLES_CI: &str = "Examples:
   # What is red in my work
   ngt ci
@@ -1203,6 +1231,7 @@ impl Command {
             | Self::Landed(_)
             | Self::Next(_)
             | Self::Shipped(_)
+            | Self::Status(_)
             | Self::Issues
             | Self::Search(_)
             | Self::Schema(_)
@@ -1802,6 +1831,8 @@ pub const SHELL_ONLY: &[&str] = &[
     "issue",
     // NEX-440: the Shipped tab of `:next` comes later.
     "shipped",
+    // NEX-440: one line for a statusline; the views show their own counts.
+    "status",
 ];
 
 /// Commands that are views of the TUI only (NEX-422): the shell hides
