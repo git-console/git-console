@@ -19603,8 +19603,10 @@ mod flow_rows {
     /// replaces the list, and the standing follows it through the cache:
     /// GitHub's flag, a SemVer part with no flag (ratatui's `-alpha`), a
     /// PEP 440 one, a repo of tags only, and a repo that has only ever
-    /// published prereleases, which ends there. The log stores the
-    /// prerelease as `prereleased` and only the stable one as `released`.
+    /// published prereleases, which ends there: `released`, marked (pre)
+    /// (#949). The log stores the prerelease as `prereleased` and only the
+    /// stable one as `released`; in the repo of prereleases only, the
+    /// prerelease as `released`.
     #[tokio::test]
     async fn a_prerelease_is_a_stop_on_the_way() {
         use crate::follows::{Choice, Choices, How};
@@ -19696,8 +19698,8 @@ mod flow_rows {
                 TagSource::Releases,
                 vec![tag("v0.1.0-beta.2", true, T - 10 * MIN)],
                 true,
-                Stage::Prereleased,
-                None,
+                Stage::Released,
+                Some("v0.1.0-beta.2"),
                 Some(pre("v0.1.0-beta.2", Some(T - 10 * MIN), true)),
                 Some(T - 10 * MIN),
                 true,
@@ -19784,8 +19786,9 @@ mod flow_rows {
                 .await
                 .unwrap();
             // The log: a prerelease is an event of its own, and only the
-            // stable release is `released`.
-            if i < 2 {
+            // stable release is `released`; in a repo of prereleases
+            // only, the prerelease is (#949).
+            if i < 2 || name == "a repo of prereleases only" {
                 pass(T - (14 - i as i64) * MIN).await.unwrap();
             }
             let view = cache.followed(choices.clone(), T).await.unwrap();
@@ -19800,6 +19803,9 @@ mod flow_rows {
             );
             assert_eq!((&s.prerelease, s.since_ms), (&prerelease, since), "{name}");
             assert_eq!((s.ended(), row.ended()), (ended, ended), "{name}");
+            // #949: released, marked (pre), only in a repo of prereleases
+            // only; every other prerelease is a stop on the way.
+            assert_eq!(s.pre_release(), only, "{name}");
             // #945: the PR's journey and `pr status` say what the standing
             // says. The release stage is done only where the path ended,
             // at the standing's time; a prerelease before it is a stop.
@@ -19850,7 +19856,8 @@ mod flow_rows {
             news,
             [
                 ("prereleased".to_owned(), "v2.0.0-rc.1".to_owned()),
-                ("released".to_owned(), "v2.0.0".to_owned())
+                ("released".to_owned(), "v2.0.0".to_owned()),
+                ("released".to_owned(), "v0.1.0-beta.2".to_owned())
             ]
         );
     }
@@ -19959,6 +19966,172 @@ mod flow_rows {
                 row("released", "v2.0.0", false),
             ]
         );
+    }
+
+    /// Review of #951: in a repo of prereleases only, the log tells the
+    /// prerelease once, and a stable release later is news. PR #70
+    /// landed as `b`; v0.1.0-beta.2 came out 15 minutes before T. "cut":
+    /// the first read did not know the repo publishes only prereleases
+    /// (a list cut by its pages), so the log told `prereleased`; the
+    /// next read knows it, and `released` of that tag is silent.
+    /// "whole": known from the first read, so `released` is the news,
+    /// and `prereleased` of that tag is silent later. Then v1.0.0 comes
+    /// out: not placed yet, the change is on the way again
+    /// (`prereleased`, not ended); placed, `released v1.0.0` is news.
+    /// The log keeps the (pre) mark of the standing it stores.
+    #[tokio::test]
+    async fn a_prerelease_is_told_once() {
+        use crate::follows::{Choice, Choices, How};
+        use crate::landed::{ChainUpdate, ReleasesRead, StoredTag, Tag, TagSource};
+        use crate::standing::Stage;
+        const MIN: i64 = 60_000;
+        const BETA: &str = "v0.1.0-beta.2";
+        let main = "refs/heads/main";
+        let row = |kind: &str, tag: &str, silent| (kind.to_owned(), tag.to_owned(), silent);
+        let cases = [
+            (
+                "prerelease-told-cut",
+                vec![false, true],
+                [
+                    row("prereleased", BETA, false),
+                    row("released", BETA, true),
+                    row("released", "v1.0.0", false),
+                ],
+            ),
+            (
+                "prerelease-told-whole",
+                vec![true],
+                [
+                    row("released", BETA, false),
+                    row("prereleased", BETA, true),
+                    row("released", "v1.0.0", false),
+                ],
+            ),
+        ];
+        for (name, onlys, expected) in cases {
+            let (_dir, cache) = setup(name, vec![ev(21, "push", main, 'b')]).await;
+            // The tags, earliest first: (name, flag, publish time, placed).
+            let read = |tags: Vec<(&str, bool, i64, Option<i64>)>, only: bool| {
+                let commits = vec![{
+                    let mut c = commit(21, 'b', 0, PrLink::Pr(70), Some("Fix"));
+                    c.pr_facts.as_mut().unwrap().author_login = Some("user1".into());
+                    c
+                }];
+                let runs = vec![run(1, 1, "CI", 'b', "success", 1)];
+                let mut read = listed(landed(commits, &[21], runs), T - 40 * 86_400_000);
+                let tags = (tags.into_iter())
+                    .map(|(name, flag, at_ms, base_seq)| StoredTag {
+                        tag: Tag {
+                            name: name.into(),
+                            commit_oid: oid('b'),
+                            at_ms,
+                            prerelease: flag,
+                            latest: false,
+                        },
+                        moving: false,
+                        base_seq,
+                    })
+                    .collect();
+                read.releases = Some(ReleasesRead::Read {
+                    source: TagSource::Releases,
+                    tags,
+                    complete_from_ms: 0,
+                    only_prereleases: only,
+                });
+                read
+            };
+            let mut first = read(Vec::new(), false);
+            first.chain = Some(ChainUpdate {
+                reset: false,
+                cut_above: None,
+                rows: vec![(oid('b'), 1)],
+            });
+            cache.record_landed(first, T, T).await.unwrap();
+            merged_prs(&cache, &[(70, 'b')]).await;
+            let mut choices = Choices::new();
+            let follow = Choice {
+                how: How::Follow,
+                at_ms: 1,
+            };
+            choices.insert(id(1, 70).to_string(), follow);
+            let pass = |at| cache.follow_pass(choices.clone(), at);
+            // The baseline, before any release.
+            pass(T - 20 * MIN).await.unwrap();
+            let beta = (BETA, true, T - 15 * MIN, Some(1));
+            let mut at = T - 14 * MIN;
+            for only in onlys {
+                cache
+                    .record_landed(read(vec![beta], only), T, T)
+                    .await
+                    .unwrap();
+                pass(at).await.unwrap();
+                at += MIN;
+            }
+            // Released, marked (pre): the log's reader says so.
+            let page = cache.change_log(Some(0), 0, 500).await.unwrap();
+            let last = page.rows.last().expect(name);
+            let stored = last.standing.as_ref().expect(name);
+            assert_eq!(
+                (
+                    stored.stage.as_str(),
+                    stored.release.as_deref(),
+                    stored.only_prereleases
+                ),
+                ("released", Some(BETA), true),
+                "{name}"
+            );
+            let record = crate::agent::following_change(last, &Default::default());
+            assert_eq!(
+                record["standing"]["only_prereleases"],
+                serde_json::json!(true),
+                "{name}: {record}"
+            );
+            // A stable release, not placed yet: on the way again.
+            let stable = |placed: bool| ("v1.0.0", false, T - 5 * MIN, placed.then_some(1));
+            let tags = vec![beta, stable(false)];
+            cache.record_landed(read(tags, false), T, T).await.unwrap();
+            pass(T - 4 * MIN).await.unwrap();
+            let view = cache.followed(choices.clone(), T).await.unwrap();
+            let r = (view.rows.iter()).find(|r| r.number() == 70).expect(name);
+            let s = r.standing.as_ref().expect(name);
+            assert_eq!(
+                (s.stage, s.release.as_deref(), s.ended(), s.pre_release()),
+                (Stage::Prereleased, None, false, false),
+                "{name}"
+            );
+            // Placed: released, stable.
+            let tags = vec![beta, stable(true)];
+            cache.record_landed(read(tags, false), T, T).await.unwrap();
+            pass(T - 3 * MIN).await.unwrap();
+            let view = cache.followed(choices.clone(), T).await.unwrap();
+            let r = (view.rows.iter()).find(|r| r.number() == 70).expect(name);
+            let s = r.standing.as_ref().expect(name);
+            assert_eq!(
+                (s.stage, s.release.as_deref(), s.ended(), s.pre_release()),
+                (Stage::Released, Some("v1.0.0"), true, false),
+                "{name}"
+            );
+            let log: Vec<_> = (change_events(&cache).into_iter())
+                .filter(|(kind, _, _)| kind.ends_with("released"))
+                .collect();
+            assert_eq!(log, expected, "{name}");
+            // A standing stored before #949 has no mark: it reads as none.
+            let conn = Connection::open(cache.path()).unwrap();
+            conn.execute(
+                "UPDATE changes
+                 SET standing_json = json_remove(standing_json, '$.only_prereleases')",
+                [],
+            )
+            .unwrap();
+            drop(conn);
+            let page = cache.change_log(Some(0), 0, 500).await.unwrap();
+            let stored = (page.rows.last().and_then(|r| r.standing.as_ref())).expect(name);
+            assert_eq!(
+                (stored.release.as_deref(), stored.only_prereleases),
+                (Some("v1.0.0"), false),
+                "{name}"
+            );
+        }
     }
 
     /// #897 (review of the design, 3): over the limit, the PRs only

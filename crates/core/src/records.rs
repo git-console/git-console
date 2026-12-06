@@ -1122,8 +1122,10 @@ pub struct Standing {
     /// `draft`, `review`, `queue`, `main_ci`, `unreleased`, `prereleased`
     /// (#904: a prerelease holds it, and no stable release does yet; on the
     /// way), `landed` (merged, CI settled, and the repo makes no releases),
-    /// `released` (a stable release holds it), `closed` or
-    /// `merged_elsewhere`.
+    /// `released` (a stable release holds it; in a repo that has only ever
+    /// published prereleases, its first prerelease does, #949: released,
+    /// marked by `prerelease.only_prereleases`; before #949 that was
+    /// `prereleased`), `closed` or `merged_elsewhere`.
     pub stage: &'static str,
     /// `on` its path, `off` it, or `unknown`.
     pub track: &'static str,
@@ -1160,12 +1162,13 @@ pub struct Standing {
     /// `merged_elsewhere`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ci_unknown: Option<Option<&'static str>>,
-    /// The first stable release that holds it, with `released`; else
-    /// `null`.
+    /// The release that holds it, with `released`: the first stable one,
+    /// or, in a repo that has only ever published prereleases, its first
+    /// prerelease (#949, `prerelease.only_prereleases`); else `null`.
     pub release: Option<String>,
     /// The first prerelease that holds it, before any stable release
-    /// (#904): with `prereleased`, and with `released` when one came first;
-    /// else `null`.
+    /// (#904): with `prereleased`, and with `released` when one came first
+    /// or when it is the release (`only_prereleases`, #949); else `null`.
     pub prerelease: Option<StandingPrerelease>,
     /// At `main_ci` (#669): how long the first attempt of CI on the default
     /// branch usually takes on its repo, and when the PR's is usually done.
@@ -1211,7 +1214,8 @@ pub struct StandingPrerelease {
     /// Releases (no publish time), or not known.
     pub at_ms: Option<i64>,
     /// The repo has only ever published prereleases: the change's path
-    /// ends here, and it has arrived.
+    /// ends here, and it has arrived. A standing is then `released`, with
+    /// this tag as its `release` (#949).
     pub only_prereleases: bool,
 }
 
@@ -1487,8 +1491,10 @@ pub struct FollowingChange {
     pub number: u64,
     /// `opened`, `ready`, `approved`, `changes_requested`,
     /// `checks_failed`, `checks_passed`, `queued`, `left_queue`, `merged`,
-    /// `closed`, `main_passed`, `main_failed`, `reverted` or `released`
-    /// (`docs/specs/follow.md`, section 3).
+    /// `closed`, `main_passed`, `main_failed`, `reverted`, `prereleased`
+    /// (#904: a prerelease holds it; on the way) or `released` (a stable
+    /// release, or the prerelease of a repo that has only ever published
+    /// prereleases, #949). See `docs/specs/follow.md`, section 3.
     pub kind: &'static str,
     /// What it is about: a head, revert or tip commit, a tag (host text),
     /// a time, or the kind itself (a merge, a close).
@@ -1515,7 +1521,9 @@ pub struct FollowingChange {
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct FollowingStanding {
     /// `draft`, `review`, `queue`, `main_ci`, `unreleased`, `prereleased`
-    /// (#904), `released`, `landed`, `closed` or `merged_elsewhere`.
+    /// (#904), `released` (also the prerelease of a repo that has only ever
+    /// published prereleases, #949), `landed`, `closed` or
+    /// `merged_elsewhere`.
     pub stage: String,
     /// `on`, `off` or `unknown`.
     pub track: String,
@@ -1524,12 +1532,16 @@ pub struct FollowingStanding {
     /// CI on its commit on the default branch: `passed`, `failed`,
     /// `no_checks` or `not_known`.
     pub ci: String,
-    /// The first stable release that holds it (a tag: host text). `null`:
-    /// none.
+    /// The release that holds it (a tag: host text): the first stable one,
+    /// or the prerelease of a repo of prereleases only (#949). `null`: none.
     pub release: Option<String>,
     /// The first prerelease that holds it (#904; a tag: host text).
     /// `null`: none, or the log stored the standing before #904.
     pub prerelease: Option<String>,
+    /// The repo has only ever published prereleases (#949): with stage
+    /// `released`, `release` is that prerelease, released, marked (pre).
+    /// `false`: not so, or the log stored the standing before #949.
+    pub only_prereleases: bool,
     /// GitHub's review decision as the log last knew it: `approved`,
     /// `changes_requested` or `neither`. `null`: not known.
     pub review: Option<String>,

@@ -401,7 +401,8 @@ pub enum Word {
     /// `Prereleased`, `NotSeenInRelease`, `MergedElsewhere` and
     /// `ReleaseNotKnown`.
     Merged,
-    /// Merged, and a stable release holds it (#904).
+    /// Merged, and a stable release holds it (#904); in a repo that has
+    /// only ever published prereleases, a prerelease does (#949).
     Released,
     /// Merged, and a stored commit reverts it.
     Reverted,
@@ -438,10 +439,11 @@ pub enum Word {
     WaitingOnYouBefore,
     /// `WaitingNotKnown`, of `OpenBefore`.
     WaitingNotKnownBefore,
-    /// Merged, and a prerelease holds it, no stable release yet (#904).
-    /// Old Landed facts make it `ReleaseNotKnown`, as "not seen in a
-    /// release": a stable release since the read is not seen yet. Last
-    /// in the order (review of #924).
+    /// Merged, and a prerelease holds it, no stable release yet (#904):
+    /// never in a repo of prereleases only, where that is `Released`
+    /// (#949). Old Landed facts make it `ReleaseNotKnown`, as "not seen
+    /// in a release": a stable release since the read is not seen yet.
+    /// Last in the order (review of #924).
     Prereleased,
 }
 
@@ -588,8 +590,8 @@ fn merged_words(standing: Option<&Standing>, release_unknown: bool) -> Vec<Word>
         (Stage::Unreleased | Stage::Landed | Stage::Prereleased, _) if s.old_ms.is_some() => {
             Word::ReleaseNotKnown
         }
-        // In a prerelease, and no stable release holds it yet (#904);
-        // also in a repo of prereleases only, where that is its end.
+        // In a prerelease, and no stable release holds it yet (#904). In
+        // a repo of prereleases only the standing is `Released` (#949).
         (Stage::Prereleased, _) => Word::Prereleased,
         (Stage::Unreleased | Stage::Landed, _) => Word::NotSeenInRelease,
         _ => Word::ReleaseNotKnown,
@@ -612,10 +614,12 @@ fn merged_words(standing: Option<&Standing>, release_unknown: bool) -> Vec<Word>
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Outcome {
     /// Merged, and this release holds it (`released`): by repo and tag.
-    /// The tag is `None` when the standing names none.
+    /// The tag is `None` when the standing names none. `pre`: the tag is
+    /// a prerelease of a repo that publishes only prereleases (#949).
     Released {
         repo: String,
         tag: Option<String>,
+        pre: bool,
     },
     /// In a prerelease, no stable release yet (#904).
     Prereleased {
@@ -643,9 +647,12 @@ impl Outcome {
     pub fn words(&self) -> String {
         let tag = |t: &Option<String>| t.as_deref().map_or("?".into(), crate::text::clean);
         match self {
-            Self::Released { repo, tag: t } => {
-                format!("released in {} \u{b7} {}", tag(t), crate::text::clean(repo))
-            }
+            Self::Released { repo, tag: t, pre } => format!(
+                "released in {}{} \u{b7} {}",
+                tag(t),
+                if *pre { " (pre)" } else { "" },
+                crate::text::clean(repo)
+            ),
             Self::Prereleased { repo, tag: t } => format!(
                 "in a prerelease, no stable yet: {} \u{b7} {}",
                 tag(t),
@@ -671,7 +678,12 @@ impl Outcome {
         let s = row.standing.as_ref();
         if has(Word::Released) {
             let tag = s.and_then(|s| s.release.clone());
-            return Self::Released { repo: repo(), tag };
+            let pre = s.is_some_and(Standing::pre_release);
+            return Self::Released {
+                repo: repo(),
+                tag,
+                pre,
+            };
         }
         if has(Word::Prereleased) {
             let tag = s.and_then(|s| s.prerelease.as_ref().map(|p| p.name.clone()));

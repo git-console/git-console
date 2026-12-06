@@ -41,11 +41,14 @@ pub struct Standing {
     /// When the first fact passes its view's stale limit: from then on
     /// the standing is old. `None`: no fact was read.
     pub old_after_ms: Option<i64>,
-    /// The first stable release that holds it: `released` only.
+    /// The release that holds it, `released` only: the first stable one;
+    /// in a repo that has only ever published prereleases, its first
+    /// prerelease (#949), which `prerelease` names with `only`.
     pub release: Option<String>,
     /// The first prerelease that holds it, before any stable one (#904):
-    /// at `prereleased`, and at `released` when one came first. `None`:
-    /// none, or not known.
+    /// at `prereleased`, and at `released` when one came first or when it
+    /// is the release of a repo of prereleases only (`only`, #949).
+    /// `None`: none, or not known.
     pub prerelease: Option<Prerelease>,
     /// How it is at `queue`: in the merge queue, or with auto-merge on
     /// (#758). `None` at every other stage.
@@ -61,12 +64,17 @@ impl Standing {
         self.old_ms.or(self.as_of_ms.filter(|_| passed))
     }
 
-    /// The change's path ends here: an end stage, or a prerelease of a
-    /// repo that has only ever published prereleases (#904).
+    /// The change's path ends here: an end stage. The prerelease of a
+    /// repo that has only ever published prereleases is one: `released`
+    /// (#904, #949).
     pub fn ended(&self) -> bool {
         self.stage.ended()
-            || (self.stage == Stage::Prereleased
-                && self.prerelease.as_ref().is_some_and(|p| p.only))
+    }
+
+    /// Its release is a prerelease: the end in a repo that has only ever
+    /// published prereleases (#949). Released, marked (pre).
+    pub fn pre_release(&self) -> bool {
+        self.stage == Stage::Released && self.prerelease.as_ref().is_some_and(|p| p.only)
     }
 }
 
@@ -79,7 +87,8 @@ pub struct Prerelease {
     /// When it was published. `None`: a tag, which has no publish time,
     /// or not known.
     pub at_ms: Option<i64>,
-    /// Its repo has only ever published prereleases: the path ends here.
+    /// Its repo has only ever published prereleases: the path ends here,
+    /// and the stage is `Released` with this as its release (#949).
     pub only: bool,
 }
 
@@ -104,14 +113,15 @@ pub enum Stage {
     /// Merged, CI settled, no release holds it.
     Unreleased,
     /// A prerelease holds it, and no stable release does yet (#904): on
-    /// the way. In a repo that has only ever published prereleases it is
-    /// the end (`Standing::ended`).
+    /// the way. In a repo that has only ever published prereleases the
+    /// prerelease is its end: `Released`, marked (pre) (#949).
     Prereleased,
     /// Merged, CI settled, and the repo makes no releases: a complete read
     /// of its tags found none (end). A first release later makes it
     /// `Released`.
     Landed,
-    /// A release holds it (end).
+    /// A stable release holds it, or, in a repo that has only ever
+    /// published prereleases, a prerelease does (#949) (end).
     Released,
     /// Closed without a merge (end).
     Closed,
@@ -142,8 +152,8 @@ impl Stage {
         )
     }
 
-    /// The change's path ends here, whatever its prerelease: see
-    /// `Standing::ended`, which every reader of an end reads.
+    /// The change's path ends here: `Standing::ended`, which every reader
+    /// of an end reads, says the same.
     pub fn ended(self) -> bool {
         match self {
             Self::Released | Self::Landed | Self::Closed | Self::MergedElsewhere => true,
@@ -802,13 +812,18 @@ fn merged(
         ) => Some((name.clone(), *prerelease)),
         _ => None,
     };
-    let release = named(&stable, &tip.stable_release()).map(|(name, _)| name);
     // A prerelease that came before every stable one.
     let prerelease = tip.first_prerelease().map(|(name, at_ms)| Prerelease {
         name: name.to_owned(),
         at_ms,
         only: tip.only_prereleases(),
     });
+    // In a repo that has only ever published prereleases, the prerelease
+    // is its release (#904): released, marked (pre) (#949). The journey
+    // ends there too (#945).
+    let only = prerelease.as_ref().filter(|p| p.only);
+    let release = (named(&stable, &tip.stable_release()).map(|(name, _)| name))
+        .or_else(|| only.map(|p| p.name.clone()));
     let settled = !(now.not_finished() || now == Ci::Unknown);
     let stage = match (&placement, &release, &prerelease) {
         (_, Some(_), _) => Stage::Released,
@@ -822,7 +837,10 @@ fn merged(
         ci,
         ci_unknown,
         since_ms: match stage {
-            Stage::Released => tip.stable_after_ms().map(|after| tip.landed_at_ms + after),
+            Stage::Released => match only {
+                Some(p) => p.at_ms,
+                None => tip.stable_after_ms().map(|after| tip.landed_at_ms + after),
+            },
             Stage::Prereleased => prerelease.as_ref().and_then(|p| p.at_ms),
             _ => merged_at,
         },

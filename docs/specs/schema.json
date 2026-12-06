@@ -3736,10 +3736,10 @@
                   "type": "null"
                 }
               ],
-              "description": "The first prerelease that holds it, before any stable release\n(#904): with `prereleased`, and with `released` when one came first;\nelse `null`."
+              "description": "The first prerelease that holds it, before any stable release\n(#904): with `prereleased`, and with `released` when one came first\nor when it is the release (`only_prereleases`, #949); else `null`."
             },
             "release": {
-              "description": "The first stable release that holds it, with `released`; else\n`null`.",
+              "description": "The release that holds it, with `released`: the first stable one,\nor, in a repo that has only ever published prereleases, its first\nprerelease (#949, `prerelease.only_prereleases`); else `null`.",
               "type": [
                 "string",
                 "null"
@@ -3772,7 +3772,7 @@
               ]
             },
             "stage": {
-              "description": "`draft`, `review`, `queue`, `main_ci`, `unreleased`, `prereleased`\n(#904: a prerelease holds it, and no stable release does yet; on the\nway), `landed` (merged, CI settled, and the repo makes no releases),\n`released` (a stable release holds it), `closed` or\n`merged_elsewhere`.",
+              "description": "`draft`, `review`, `queue`, `main_ci`, `unreleased`, `prereleased`\n(#904: a prerelease holds it, and no stable release does yet; on the\nway), `landed` (merged, CI settled, and the repo makes no releases),\n`released` (a stable release holds it; in a repo that has only ever\npublished prereleases, its first prerelease does, #949: released,\nmarked by `prerelease.only_prereleases`; before #949 that was\n`prereleased`), `closed` or `merged_elsewhere`.",
               "type": "string"
             },
             "track": {
@@ -3812,7 +3812,7 @@
               ]
             },
             "only_prereleases": {
-              "description": "The repo has only ever published prereleases: the change's path\nends here, and it has arrived.",
+              "description": "The repo has only ever published prereleases: the change's path\nends here, and it has arrived. A standing is then `released`, with\nthis tag as its `release` (#949).",
               "type": "boolean"
             },
             "tag": {
@@ -11853,7 +11853,7 @@
               "type": "boolean"
             },
             "kind": {
-              "description": "`opened`, `ready`, `approved`, `changes_requested`,\n`checks_failed`, `checks_passed`, `queued`, `left_queue`, `merged`,\n`closed`, `main_passed`, `main_failed`, `reverted` or `released`\n(`docs/specs/follow.md`, section 3).",
+              "description": "`opened`, `ready`, `approved`, `changes_requested`,\n`checks_failed`, `checks_passed`, `queued`, `left_queue`, `merged`,\n`closed`, `main_passed`, `main_failed`, `reverted`, `prereleased`\n(#904: a prerelease holds it; on the way) or `released` (a stable\nrelease, or the prerelease of a repo that has only ever published\nprereleases, #949). See `docs/specs/follow.md`, section 3.",
               "type": "string"
             },
             "next": {
@@ -11999,6 +11999,10 @@
               "description": "CI on its commit on the default branch: `passed`, `failed`,\n`no_checks` or `not_known`.",
               "type": "string"
             },
+            "only_prereleases": {
+              "description": "The repo has only ever published prereleases (#949): with stage\n`released`, `release` is that prerelease, released, marked (pre).\n`false`: not so, or the log stored the standing before #949.",
+              "type": "boolean"
+            },
             "prerelease": {
               "description": "The first prerelease that holds it (#904; a tag: host text).\n`null`: none, or the log stored the standing before #904.",
               "type": [
@@ -12007,7 +12011,7 @@
               ]
             },
             "release": {
-              "description": "The first stable release that holds it (a tag: host text). `null`:\nnone.",
+              "description": "The release that holds it (a tag: host text): the first stable one,\nor the prerelease of a repo of prereleases only (#949). `null`: none.",
               "type": [
                 "string",
                 "null"
@@ -12021,7 +12025,7 @@
               ]
             },
             "stage": {
-              "description": "`draft`, `review`, `queue`, `main_ci`, `unreleased`, `prereleased`\n(#904), `released`, `landed`, `closed` or `merged_elsewhere`.",
+              "description": "`draft`, `review`, `queue`, `main_ci`, `unreleased`, `prereleased`\n(#904), `released` (also the prerelease of a repo that has only ever\npublished prereleases, #949), `landed`, `closed` or\n`merged_elsewhere`.",
               "type": "string"
             },
             "track": {
@@ -12043,6 +12047,7 @@
             "ci",
             "release",
             "prerelease",
+            "only_prereleases",
             "review"
           ],
           "type": "object"
@@ -16125,10 +16130,10 @@
                   "type": "null"
                 }
               ],
-              "description": "The first prerelease that holds it, before any stable release\n(#904): with `prereleased`, and with `released` when one came first;\nelse `null`."
+              "description": "The first prerelease that holds it, before any stable release\n(#904): with `prereleased`, and with `released` when one came first\nor when it is the release (`only_prereleases`, #949); else `null`."
             },
             "release": {
-              "description": "The first stable release that holds it, with `released`; else\n`null`.",
+              "description": "The release that holds it, with `released`: the first stable one,\nor, in a repo that has only ever published prereleases, its first\nprerelease (#949, `prerelease.only_prereleases`); else `null`.",
               "type": [
                 "string",
                 "null"
@@ -16161,7 +16166,7 @@
               ]
             },
             "stage": {
-              "description": "`draft`, `review`, `queue`, `main_ci`, `unreleased`, `prereleased`\n(#904: a prerelease holds it, and no stable release does yet; on the\nway), `landed` (merged, CI settled, and the repo makes no releases),\n`released` (a stable release holds it), `closed` or\n`merged_elsewhere`.",
+              "description": "`draft`, `review`, `queue`, `main_ci`, `unreleased`, `prereleased`\n(#904: a prerelease holds it, and no stable release does yet; on the\nway), `landed` (merged, CI settled, and the repo makes no releases),\n`released` (a stable release holds it; in a repo that has only ever\npublished prereleases, its first prerelease does, #949: released,\nmarked by `prerelease.only_prereleases`; before #949 that was\n`prereleased`), `closed` or `merged_elsewhere`.",
               "type": "string"
             },
             "track": {
@@ -16201,7 +16206,7 @@
               ]
             },
             "only_prereleases": {
-              "description": "The repo has only ever published prereleases: the change's path\nends here, and it has arrived.",
+              "description": "The repo has only ever published prereleases: the change's path\nends here, and it has arrived. A standing is then `released`, with\nthis tag as its `release` (#949).",
               "type": "boolean"
             },
             "tag": {
@@ -17977,10 +17982,10 @@
                   "type": "null"
                 }
               ],
-              "description": "The first prerelease that holds it, before any stable release\n(#904): with `prereleased`, and with `released` when one came first;\nelse `null`."
+              "description": "The first prerelease that holds it, before any stable release\n(#904): with `prereleased`, and with `released` when one came first\nor when it is the release (`only_prereleases`, #949); else `null`."
             },
             "release": {
-              "description": "The first stable release that holds it, with `released`; else\n`null`.",
+              "description": "The release that holds it, with `released`: the first stable one,\nor, in a repo that has only ever published prereleases, its first\nprerelease (#949, `prerelease.only_prereleases`); else `null`.",
               "type": [
                 "string",
                 "null"
@@ -18013,7 +18018,7 @@
               ]
             },
             "stage": {
-              "description": "`draft`, `review`, `queue`, `main_ci`, `unreleased`, `prereleased`\n(#904: a prerelease holds it, and no stable release does yet; on the\nway), `landed` (merged, CI settled, and the repo makes no releases),\n`released` (a stable release holds it), `closed` or\n`merged_elsewhere`.",
+              "description": "`draft`, `review`, `queue`, `main_ci`, `unreleased`, `prereleased`\n(#904: a prerelease holds it, and no stable release does yet; on the\nway), `landed` (merged, CI settled, and the repo makes no releases),\n`released` (a stable release holds it; in a repo that has only ever\npublished prereleases, its first prerelease does, #949: released,\nmarked by `prerelease.only_prereleases`; before #949 that was\n`prereleased`), `closed` or `merged_elsewhere`.",
               "type": "string"
             },
             "track": {
@@ -18053,7 +18058,7 @@
               ]
             },
             "only_prereleases": {
-              "description": "The repo has only ever published prereleases: the change's path\nends here, and it has arrived.",
+              "description": "The repo has only ever published prereleases: the change's path\nends here, and it has arrived. A standing is then `released`, with\nthis tag as its `release` (#949).",
               "type": "boolean"
             },
             "tag": {

@@ -369,9 +369,10 @@ fn thousands(n: u64) -> String {
 }
 
 /// `--format md`: the window, the counts, then Released (by repo and
-/// release), In a prerelease (by repo and prerelease, #904), Merged, not
-/// released, Release not known, and Waits, each PR
-/// as its URL. No titles.
+/// release; `(pre)` after the prerelease of a repo that publishes only
+/// prereleases, #949), In a prerelease (by repo and prerelease, #904),
+/// Merged, not released, Release not known, and Waits, each PR as its
+/// URL. No titles.
 /// `host`: the account's host's domain; github.com when it does not parse.
 pub fn md(view: &View<'_>, local: Local, host: &str) -> String {
     let host = &Host::parse(host).unwrap_or_else(|_| Host::github_com());
@@ -418,6 +419,12 @@ pub fn md(view: &View<'_>, local: Local, host: &str) -> String {
         let tag = (row.standing.as_ref())
             .and_then(|st| st.release.as_deref())
             .map_or_else(|| "?".to_owned(), md_code);
+        // A repo of prereleases only: its prerelease is its release,
+        // marked as such (#949).
+        let tag = match row.standing.as_ref().is_some_and(|st| st.pre_release()) {
+            true => format!("{tag} (pre)"),
+            false => tag,
+        };
         released
             .entry((md_text(&row.pr.repo.full_name), tag))
             .or_default()

@@ -4256,6 +4256,13 @@ pub(super) fn follow_pass(
                  WHERE key = ?1 AND pr = ?2 AND kind = 'released'",
             )
             .map_err(e("prepare a change's log"))?;
+        // The log's `prereleased` events of a PR: their tags (#949).
+        let mut prereleased = tx
+            .prepare_cached(
+                "SELECT subject FROM change_events
+                 WHERE key = ?1 AND pr = ?2 AND kind = 'prereleased'",
+            )
+            .map_err(e("prepare a change's log"))?;
         // When this cache took the prerelease rule; `None`: it held no
         // `released` event then (schema step 103).
         let rule_from: Option<i64> = tx
@@ -4347,6 +4354,18 @@ pub(super) fn follow_pass(
                     .and_then(|rows| rows.collect())
                     .map_err(e("read a change's log"))?
             };
+            // Prereleases told as `prereleased` before, when the change is
+            // now released, marked (pre) (#949): its repo was not known to
+            // publish only prereleases then (a list cut by its pages, or a
+            // log from before #949).
+            let pre_told: Vec<String> = if baseline || new_pr || !f.standing.pre_release() {
+                Vec::new()
+            } else {
+                prereleased
+                    .query_map(params![key, pr], |r| r.get(0))
+                    .and_then(|rows| rows.collect())
+                    .map_err(e("read a change's log"))?
+            };
             for fact in f.facts {
                 let mut silent = baseline || fact.host_ms.map_or(new_pr, |at| at < began);
                 silent |= match fact.kind {
@@ -4357,12 +4376,17 @@ pub(super) fn follow_pass(
                     // A stable release out before the log took the rule,
                     // after the old rule told a prerelease as released:
                     // late, and the change was told released.
+                    //
+                    // The prerelease of a repo of prereleases only, told as
+                    // `prereleased` already: the same tag, no news again
+                    // (#949, as #904 above). A stable release is news.
                     crate::follow_log::Kind::Released => {
-                        told.iter().any(|(tag, old)| *old && *tag != fact.subject)
+                        (told.iter().any(|(tag, old)| *old && *tag != fact.subject)
                             && fact
                                 .host_ms
                                 .zip(rule_from)
-                                .is_some_and(|(at, from)| at < from)
+                                .is_some_and(|(at, from)| at < from))
+                            || pre_told.contains(&fact.subject)
                     }
                     _ => false,
                 };

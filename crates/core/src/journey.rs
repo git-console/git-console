@@ -1341,7 +1341,8 @@ mod tests {
 
         // A repo that has only ever published prereleases: rc.1 is its
         // end, the release itself, and no stop on the way (review of #947,
-        // as the issue's journey).
+        // as the issue's journey). The standing says `released`, marked
+        // (pre) (#949).
         tip.stable = stable(Release::NotYet, RevertState::None, None, true);
         let (j, s) = of_tip(&tip);
         assert_eq!(release_of(&j), (State::Done, Some(30 * H)));
@@ -1350,9 +1351,15 @@ mod tests {
             (Some(("v2.0.0-rc.1".into(), true)), None)
         );
         assert_eq!(
-            (s.stage, s.ended(), s.since_ms),
-            (crate::standing::Stage::Prereleased, true, Some(30 * H))
+            (s.stage, s.ended(), s.release.as_deref(), s.since_ms),
+            (
+                crate::standing::Stage::Released,
+                true,
+                Some("v2.0.0-rc.1"),
+                Some(30 * H)
+            )
         );
+        assert_eq!((s.pre_release(), s.prerelease), (true, Some(rc(true))));
 
         // Reverted after rc.1, before any stable release: v2.0.0 holds the
         // revert too. Not released; rc.1 held it on the way.

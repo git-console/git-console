@@ -1810,6 +1810,19 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- A PR in a repo that has only ever published prereleases ends as
+  released, marked (pre) (#949, founder 2026-12-06), as an issue's ship
+  does (#944). Its standing's `stage` was `prereleased`; it is
+  `released` now, with that prerelease as `release` and
+  `prerelease.only_prereleases: true` (`pr status`, `next`, `shipped`);
+  `next --following` gives the mark as `standing.only_prereleases:
+  true`, a new field. The Path says `released in v0.3.0-beta.2 (pre) ·
+  this repo publishes only prereleases`; Shipped counts it under
+  `released` (`is:released`, not `is:prereleased`), with `(pre)` after
+  its tag; the change log tells it as `released`, at the prerelease's
+  publish time, and silent when the log told that tag as `prereleased`
+  before. A repo with a stable release keeps a prerelease as a
+  stop on the way.
 - The JSON `ship` value `released` of `issue list` and `issue status`
   now means a stable release (#927), as for PRs (#904). A fix that only
   a prerelease holds was `released` before; it is `prereleased` now, on

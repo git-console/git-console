@@ -28,7 +28,8 @@ pub enum Kind {
     MainFailed,
     Reverted,
     /// A prerelease holds it (#904): a stop on the way. Not alerted by
-    /// default: only a stable release arrives (`Released`).
+    /// default: only a stable release arrives (`Released`), or, in a repo
+    /// that has only ever published prereleases, its prerelease (#949).
     Prereleased,
     Released,
 }
@@ -230,13 +231,21 @@ pub fn facts(
             add(Fact::new(Kind::Reverted, oid.clone(), None));
         }
         // Its first prerelease, also once a stable release holds it: the
-        // stop it made on the way (#904).
-        if let Some(p) = &standing.prerelease {
+        // stop it made on the way (#904). In a repo of prereleases only it
+        // is no stop: it is the release, told as `released` (#949).
+        let only = (standing.prerelease.as_ref()).filter(|p| p.only);
+        if let Some(p) = &standing.prerelease
+            && !p.only
+        {
             add(Fact::new(Kind::Prereleased, p.name.clone(), p.at_ms));
         }
-        // Only a stable release arrives.
+        // Only a stable release arrives, or the prerelease of a repo that
+        // publishes only prereleases.
         if let Some(tag) = &standing.release {
-            let at = tip.stable_after_ms().map(|after| tip.landed_at_ms + after);
+            let at = match only {
+                Some(p) => p.at_ms,
+                None => tip.stable_after_ms().map(|after| tip.landed_at_ms + after),
+            };
             add(Fact::new(Kind::Released, tag.clone(), at));
         }
     }
@@ -245,8 +254,9 @@ pub fn facts(
     out
 }
 
-/// A standing as the log keeps it: its stage, track and why, and the
-/// review decision the log last knew (`None`: not known yet).
+/// A standing as the log keeps it: its stage, track and why, its releases
+/// with the (pre) mark (#949), and the review decision the log last knew
+/// (`None`: not known yet).
 pub fn standing_json(s: &Standing, decision: Option<Decision>) -> String {
     let (track, why) = match &s.track {
         Track::On => ("on", None),
@@ -260,6 +270,7 @@ pub fn standing_json(s: &Standing, decision: Option<Decision>) -> String {
         "ci": s.ci.as_str(),
         "release": s.release,
         "prerelease": s.prerelease.as_ref().map(|p| &p.name),
+        "only_prereleases": s.prerelease.as_ref().is_some_and(|p| p.only),
         "review": decision.map(Decision::as_str),
     })
     .to_string()
@@ -337,6 +348,12 @@ pub struct StoredStanding {
     /// before #904.
     #[serde(default)]
     pub prerelease: Option<String>,
+    /// The repo has only ever published prereleases: a `released` stage
+    /// is that prerelease, released, marked (pre) (#949). `false`: not so,
+    /// or stored before #949 (no `released` standing was a prerelease
+    /// then).
+    #[serde(default)]
+    pub only_prereleases: bool,
     pub review: Option<String>,
 }
 

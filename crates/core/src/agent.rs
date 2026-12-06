@@ -1746,6 +1746,7 @@ pub fn following_change(row: &crate::follow_log::Logged, vis: &Visibility) -> Va
             ci: s.ci.clone(),
             release: s.release.as_deref().map(clean),
             prerelease: s.prerelease.as_deref().map(clean),
+            only_prereleases: s.only_prereleases,
             review: s.review.clone(),
         }),
         standing_read_ms: row.standing_read_ms,

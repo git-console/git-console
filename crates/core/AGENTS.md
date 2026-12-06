@@ -1536,6 +1536,10 @@ actionable.
   (the repo publishes only prereleases, `TagState`) it is the end, as
   `Standing::ended`; with `reverted_by` the revert decides. Every
   reader (filter, JSON, journey, TUI and CLI words) goes by these.
+  A PR's standing there is `Stage::Released`, with the prerelease as
+  `release` and in `prerelease` with `only` (#949): ask
+  `Standing::pre_release()` for the (pre) mark. `Stage::Prereleased`
+  is always on the way, never an end.
 - A new schema step that adds a column: every `UNDO_` text in
   `cache/tests.rs` that a test runs first must drop it, first. SQLite's
   `DROP COLUMN` has no `IF EXISTS`, so the texts that only run after

@@ -29,11 +29,12 @@ read of only what changed since the last whole read.
 `core::standing::of(change) -> Standing { stage, track, ci, since_ms,
 as_of_ms, old_ms, release, prerelease }`, a pure function of stored facts.
 Every view, the JSON, the alerts and the log read it. `release` is the
-first stable release that holds a `released` change; `prerelease` (#904)
-is the first prerelease that holds it before any stable one (`name`,
-`at_ms`: its publish time, `null` for a tag; `only`: the repo has only
-ever published prereleases), at `prereleased` and at `released` when one
-came first. A reason holds what its words need (the number of the revert,
+first stable release that holds a `released` change, or, in a repo that
+has only ever published prereleases, its first prerelease (#949);
+`prerelease` (#904) is the first prerelease that holds it before any
+stable one (`name`, `at_ms`: its publish time, `null` for a tag; `only`:
+the repo has only ever published prereleases), at `prereleased`, and at
+`released` when one came first or when it is the release (`only`). A reason holds what its words need (the number of the revert,
 the count of checks, GitHub's reason, the blocker).
 
 `ci` is how CI on the change's commit on the default branch ended. It has
@@ -53,9 +54,9 @@ a meaning from `unreleased` on.
 | `queue` | in the merge queue, or auto-merge is on |
 | `main_ci` | merged; CI on its commit has not settled |
 | `unreleased` | merged, CI settled, no release holds it |
-| `prereleased` | a prerelease holds it, and no stable release does yet (#904): a stop on the way, not the end. In a repo that has only ever published prereleases it is the end (`Standing::ended`) |
+| `prereleased` | a prerelease holds it, and no stable release does yet (#904): a stop on the way, not the end. Never in a repo that has only ever published prereleases: there the prerelease is the end, `released` (#949) |
 | `landed` | merged, CI settled, and a complete read of the repo's tags found none: it makes no releases (end; a first release later makes it `released`). Words: "landed; this repo makes no releases", short "landed" |
-| `released` | a stable release holds it (end) |
+| `released` | a stable release holds it (end). In a repo that has only ever published prereleases, its first prerelease does (#949, founder 2026-12-06): released, marked (pre). `release` is that tag, and `prerelease` names it with `only` |
 | `closed` | closed without a merge (end) |
 | `merged_elsewhere` | merged into a branch that is not the default (end) |
 
@@ -109,13 +110,21 @@ Rules
   track, and a revert after it leaves the change in it (`off`,
   `reverted`). With the stable release not known, the stage stays
   `prereleased` and the track is `unknown`, `release_not_known`.
+- In a repo that has only ever published prereleases (#949, founder
+  2026-12-06), the first prerelease is the change's end, and every side
+  says so alike: released, marked (pre). The PR's standing is
+  `released`, with `release` and `prerelease` that tag (`only`,
+  `Standing::pre_release`); the issue's ship is `released` with
+  `prerelease: true` (#944); the journey's `release` stage is done there
+  (#947). A repo with one stable release keeps the stop-on-the-way rule.
+  JSON before #949 said `prereleased` for this standing.
 - The PR's journey reads the same rule (#945): its `release` stage is
   done at the first stable release, or, in a repo that has only ever
   published prereleases, at its first prerelease. A prerelease before
   a stable one is a stop on the way (`Journey::prerelease`,
   `LandedRow::first_prerelease`, the standing's `prerelease`). So the
-  stage is done exactly where the standing ends at `released` or at an
-  ended `prereleased`; at `prereleased` on the way it is not done. It
+  stage is done exactly where the standing ends at `released`; at
+  `prereleased`, on the way, it is not done. It
   joins the two placements by the rule of an issue's ship
   (`landed::any_ships`, #927), so a PR and the issue it fixes say the
   same: a commit above a prerelease that was not read leaves the stage
@@ -138,8 +147,9 @@ Rules
   `placement`, `red`). Its stage, in order: `closed`; merged: no landing
   read is `main_ci` and not read, no landed commit is as the journey says
   (`merged_elsewhere`, not synced, not landed), else `released` (a release
-  is placed, also when a later revert is not known), `prereleased` (a
-  prerelease is placed, no stable one), `landed`,
+  is placed, also when a later revert is not known; in a repo of
+  prereleases only, a prerelease), `prereleased` (a prerelease is placed,
+  no stable one), `landed`,
   `unreleased` (CI settled: passed, failed, cancelled or no run), else
   `main_ci`; open: `queue` (in it now, by the detail of this head, or
   auto-merge on, by the newest read of this head; not a draft),
@@ -399,8 +409,8 @@ Tables and the pass: ADR 0036. `kind`: `opened`, `ready`, `approved`,
 oid, tip oid, tag, the host's event time, the pass's time (a review
 decision), or the kind itself (a merge, a close: once). Alerts on by
 default: `main_failed` with `main_red_since`, `left_queue`, `reverted`,
-`released` (a stable release only; `prereleased` is not alerted by
-default, #904).
+`released` (a stable release only, or the prerelease of a repo of
+prereleases only, #949; `prereleased` is not alerted by default, #904).
 
 As built (schema step 100, `follow_log`):
 - **The facts** of a change (`follow_log::facts`), from stored reads
@@ -412,7 +422,9 @@ As built (schema step 100, `follow_log`):
   it), and, by the standing's own rules, `main_passed` and `main_failed`
   (`ci`), `reverted` (off, `reverted`, with the reverting oid),
   `prereleased` (`prerelease`, its tag; also once a stable release holds
-  it) and `released` (`release`, a stable release only, #904). An issue's are its fix's, and each event names
+  it; not in a repo of prereleases only) and `released` (`release`, a
+  stable release only, #904, or the prerelease of a repo of prereleases
+  only, at its publish time, #949). An issue's are its fix's, and each event names
   the PR it is about (`pr`). A fact that is not known is none.
 - **The review decision** is the whole PR's, not a head's: `approved`
   and `changes_requested` are events when GitHub's decision changes from
@@ -434,7 +446,13 @@ As built (schema step 100, `follow_log`):
   `gone_ms`): what moved while the log did not look is no news. A row
   the limit of 500 holds out after it was read is found: its facts are
   stored. A fact the host dates before the change's log
-  began (`began_ms`) is `silent` too. A pass stores its events in the
+  began (`began_ms`) is `silent` too. A prerelease is told once:
+  `prereleased <tag>` after a `released` event of that tag (a log from
+  before #904) is silent, and so is `released <tag>` of a repo of
+  prereleases only after a `prereleased` event of that tag (#949: the
+  repo was not known to publish only prereleases then, from a list cut
+  by its pages, or in a log from before #949). A stable release is
+  news. A pass stores its events in the
   order of their host times, those with none last; a reader orders by
   `seq`. An unchanged standing is written at most daily (`passed_ms`).
   The session runs the pass where it sends `Followed` (section 2: at
@@ -461,7 +479,7 @@ As built (schema step 100, `follow_log`):
   review of the plan): the news after a cursor, or of the last 24 hours,
   oldest first, at most 2000 a page; silent events are left out and the
   cursor goes past them. Each record has the change's standing as the log
-  keeps it, `standing_read_ms` (when a pass last found it so: never
+  keeps it (with `only_prereleases`, the (pre) mark, #949), `standing_read_ms` (when a pass last found it so: never
   live; `meta.passed_ms` is the last pass) and the command that shows it
   now by the PR's ID. A cursor below events the prune removed with their
   change (`meta` `change_events_gone_seq`) is `cursor_gone`. `--sync` runs
@@ -540,9 +558,9 @@ The cells
   guess. Old facts keep their cells, in the muted tone; their age is in
   the words. Old is decided when the frame draws (`old_at`, #899).
 - `released`: each done, but main CI as `ci` says; not known and with no
-  release named, its release is `?`. `prereleased` (#904): the release
-  is now (`◉`, ascii `*`), as for `unreleased`: a stop on the way; in a
-  repo of prereleases only, its end, each done. `merged_elsewhere`: two
+  release named, its release is `?`; in a repo of prereleases only, at
+  its prerelease (#949). `prereleased` (#904): the release is now (`◉`,
+  ascii `*`), as for `unreleased`: a stop on the way. `merged_elsewhere`: two
   done, two later. `closed`: four later.
 - An issue that no PR closes has no path: four blanks.
 
@@ -551,8 +569,9 @@ review`, `in the merge queue`, `CI on main runs`, `not released`,
 `released in <tag>`, `closed without a merge`, `merged into another
 branch`. A prerelease (#904): `in v4.2.0-rc.1 (pre) · no stable yet`,
 short `in rc.1 (pre)` (its pre-release part, else the whole tag); in a
-repo of prereleases only `in v0.1.0-beta.2 (pre) · this repo publishes
-only prereleases`. A stable release after one: `released in v4.2.0 ·
+repo of prereleases only, released, marked (pre) (#949): `released in
+v0.1.0-beta.2 (pre) · this repo publishes only prereleases`, short `in
+beta.2 (pre)`. A stable release after one: `released in v4.2.0 ·
 first in rc.1, 6d before` (no time where one is not known), short `in
 v4.2.0`. A prerelease stays when the rest is not known, as a release
 does, and so after a revert: `in v4.2.0-rc.1 (pre) · release not known`,
@@ -624,10 +643,12 @@ Tab 4 of `:next`, beside Following; `ngt shipped [--since 7d|30d|90d]
 Counts in this order: opened, merged, released, reverted, closed, open
 (and how many wait on me). Each count keeps its rows. "Not known" and
 "not seen in a release" are counts of their own; the counts add up.
-`released` means a stable release (#904); `prereleased` counts a merged
-PR that a prerelease holds and no stable release does yet (also in a repo
-of prereleases only), beside it; old Landed facts make it "release not
-known", as they do "not seen in a release".
+`released` means a stable release (#904), or, in a repo that has only
+ever published prereleases, its prerelease, marked `(pre)` after the tag
+(the group's head, `--format md`, #949); `prereleased` counts a merged
+PR that a prerelease holds and no stable release does yet, beside it
+(never in a repo of prereleases only); old Landed facts make it "release
+not known", as they do "not seen in a release".
 
 `ngt status --line` (founder, 2026-12-05): `2 off track · 6+ wait on you ·
 4 not released · 3m ago`. Off track is the Following tab's count; wait

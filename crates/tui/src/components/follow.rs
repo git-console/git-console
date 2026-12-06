@@ -44,8 +44,6 @@ pub fn cells(standing: Option<&Standing>) -> [Cell; CELLS] {
         Stage::Draft | Stage::Review => 0,
         Stage::Queue => 1,
         Stage::MainCi => 2,
-        // A repo of prereleases only ends at its prerelease (#904).
-        Stage::Prereleased if s.ended() => CELLS,
         // An end with no release: the release is later, for good. A
         // prerelease is a stop on the way: the release is now (#904).
         Stage::Unreleased | Stage::Landed | Stage::Prereleased => 3,
@@ -171,6 +169,12 @@ fn both(standing: Option<&Standing>) -> (String, String) {
         (Stage::MainCi, _) => pair("CI on main runs", "main CI"),
         (Stage::Unreleased, _) => same("not released"),
         (Stage::Landed, _) => pair("landed; this repo makes no releases", "landed"),
+        // A repo of prereleases only: its prerelease is its release
+        // (#904), released, marked (pre) (#949).
+        (Stage::Released, Some(_)) if s.pre_release() => {
+            let (long, short) = prereleased(s, true);
+            (format!("released {long}"), short)
+        }
         (Stage::Released, Some(tag)) => {
             let tag = clean(tag);
             let long = format!("released in {tag}");
@@ -222,8 +226,8 @@ fn both(standing: Option<&Standing>) -> (String, String) {
 
 /// The words of a prerelease (#904): `in v4.2.0-rc.1 (pre) · no stable
 /// yet`, short `in rc.1 (pre)`; in a repo of prereleases only, that is
-/// its end and the words say so. `tail`: with those last words; without,
-/// for words that say the rest.
+/// its release (#949) and the words say so. `tail`: with those last
+/// words; without, for words that say the rest.
 fn prereleased(s: &Standing, tail: bool) -> (String, String) {
     let Some(p) = &s.prerelease else {
         return ("in a prerelease".into(), "in a prerelease".into());
@@ -531,6 +535,36 @@ mod tests {
 
     const DAY: i64 = 86_400_000;
 
+    /// #949: in a repo that has only ever published prereleases, the
+    /// prerelease is the release. The path ends there, and the words say
+    /// released, marked (pre), with why; short, the tag as a prerelease.
+    #[test]
+    fn a_repo_of_prereleases_only_is_released_marked_pre() {
+        let only = Standing {
+            release: Some("v6.14.0-rc.1".into()),
+            prerelease: Some(rc(true)),
+            ..at(Stage::Released, Track::On)
+        };
+        assert!(only.ended());
+        assert_eq!(cells(Some(&only)), [Cell::Done; CELLS]);
+        assert_eq!(
+            both(Some(&only)),
+            (
+                "released in v6.14.0-rc.1 (pre) · this repo publishes only prereleases".to_owned(),
+                "in rc.1 (pre)".to_owned()
+            )
+        );
+        // Reverted after it: the release stays, then the revert.
+        let reverted = Standing {
+            track: Track::Off(Off::Reverted(Some(4830))),
+            ..only
+        };
+        assert_eq!(
+            both(Some(&reverted)).0,
+            "released in v6.14.0-rc.1 (pre) · this repo publishes only prereleases · reverted by #4830"
+        );
+    }
+
     /// #758: at `queue` by auto-merge the words say so, never "merge
     /// queue": a repo with auto-merge can have none.
     #[test]
@@ -601,11 +635,13 @@ mod tests {
                 ..unknown(Stage::Released, Unknown::ReleaseNotKnown)
             },
         ]);
-        // #904: a prerelease is a stop on the way.
+        // #904: a prerelease is a stop on the way; in a repo of
+        // prereleases only it is the release, marked (pre) (#949).
         all.extend([
             Standing {
+                release: Some("v6.14.0-rc.1".into()),
                 prerelease: Some(rc(true)),
-                ..at(Stage::Prereleased, Track::On)
+                ..at(Stage::Released, Track::On)
             },
             Standing {
                 prerelease: Some(ngt_core::standing::Prerelease {

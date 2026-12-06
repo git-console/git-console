@@ -989,6 +989,77 @@ mod text {
         assert!(text.contains("? open (? on me"), "{text}");
     }
 
+    /// #949: a PR in a repo that has only ever published prereleases is
+    /// released there, marked (pre), as its standing says. Shipped counts
+    /// it under `released`; its group and the md say its tag with
+    /// `(pre)`; `is:released` keeps it and `is:prereleased` does not. A
+    /// prerelease of a repo with a stable release stays a stop on the way.
+    #[test]
+    fn a_repo_of_prereleases_only_counts_as_released() {
+        let pre = |name: &str, only| crate::standing::Prerelease {
+            name: name.into(),
+            at_ms: Some(NOV_17),
+            only,
+        };
+        let mut only = standing(Stage::Released, Track::On);
+        only.release = Some("v0.3.0-beta.2".into());
+        only.prerelease = Some(pre("v0.3.0-beta.2", true));
+        let mut rc = standing(Stage::Prereleased, Track::On);
+        rc.prerelease = Some(pre("v2.5.0-rc.1", false));
+        let stored = Stored {
+            days: 7,
+            from_ms: NOV_17,
+            to_ms: NOV_17 + 7 * DAY,
+            read_at_ms: NOV_17 + 7 * DAY,
+            scopes: "repo".into(),
+            searches: vec![],
+            rows: vec![
+                row(pr(1, 1, PrState::Merged), MERGED, Some(only)),
+                row(pr(2, 2, PrState::Merged), MERGED, Some(rc)),
+                released(3, 3, "v1.0.0"),
+            ],
+        };
+        let rows = &stored.rows;
+        assert_eq!(words(&rows[0]), [Word::Merged, Word::Released]);
+        assert_eq!(words(&rows[1]), [Word::Merged, Word::Prereleased]);
+        assert_eq!(
+            Outcome::of(&rows[0]).words(),
+            "released in v0.3.0-beta.2 (pre) \u{b7} org/repo1"
+        );
+        assert_eq!(
+            Outcome::of(&rows[2]).words(),
+            "released in v1.0.0 \u{b7} org/repo3"
+        );
+        let kept = |line: &str| {
+            let q = crate::filter::Query::<Row>::parse(line).unwrap();
+            (rows.iter())
+                .filter(|r| q.matches(r, NOV_17))
+                .map(|r| r.pr.number)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(kept("is:released"), [1, 3]);
+        assert_eq!(kept("is:prereleased"), [2]);
+        let text = md(
+            &View::of(&stored, &Filter::default()),
+            Local::UTC,
+            "github.com",
+        );
+        assert!(
+            text.contains(
+                "- org/repo1 `v0.3.0-beta.2` (pre): https://github.com/org/repo1/pull/1\n"
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains("- org/repo2 `v2.5.0-rc.1` (pre): https://github.com/org/repo2/pull/2\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("- org/repo3 `v1.0.0`: https://github.com/org/repo3/pull/3\n"),
+            "{text}"
+        );
+    }
+
     /// #925: a release tag can hold a dot after a space, which GFM reads
     /// as a `www.` autolink when the text is pasted into GitHub. The tag
     /// goes in a code span, fenced past its own backticks.

@@ -183,6 +183,8 @@ fn next_following_prints_the_change_logs_news() {
     assert_eq!(change["change"], "pr:gh:7:5");
     assert_eq!(change["repo"], "org/app");
     assert_eq!(change["standing"]["review"], "changes_requested");
+    // #949: the (pre) mark, `false` for a PR no prerelease holds.
+    assert_eq!(change["standing"]["only_prereleases"], false, "{v}");
     assert_eq!(change["standing_read_ms"], now - 30_000);
     assert_eq!(change["next"], "ngt pr status pr:gh:7:5");
     let next = v["end"]["next"].as_str().unwrap().to_owned();
