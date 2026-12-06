@@ -34186,9 +34186,10 @@ mod issue_model {
     static CASE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
     proptest! {
-        // Each case opens a cache: 128 cases of up to 24 steps.
+        // Each case opens a cache: 128 cases of up to 24 steps; 32 on PR
+        // runs, all 128 on the daily run on main (#939).
         #![proptest_config(ProptestConfig {
-            cases: 128,
+            cases: crate::test_scale::cases(128),
             ..ProptestConfig::default()
         })]
         #[test]

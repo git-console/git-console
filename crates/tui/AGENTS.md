@@ -440,7 +440,9 @@ actionable.
   at `opt-level = 1`, which keeps overflow checks. The 0x0 to 120x40 sweep
   still runs one thread per view. Measure a new slow test on CI before
   merging: the runner has fewer cores (the sweep took 111 s there at
-  first).
+  first, 133 s by 2026-12). PR runs draw about a quarter of its sizes
+  (`scale::sizes`, #939); a new sweep over many sizes takes them from
+  there too.
 - tmux with `mouse on` (the default from 3.8) swallows the wheel in an
   alternate-screen app that asks for no mouse events. Check it with an
   attached client in a python pty and SGR wheel bytes (`\x1b[<64;10;5M`).

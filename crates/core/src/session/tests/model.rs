@@ -469,11 +469,13 @@ fn check(
 static CASE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 proptest! {
-    // Each case opens a cache: 256 cases of up to 24 steps take about 6 s.
-    // 48 cases missed a planted bug (an older answer overwriting newer
-    // fields) in some runs; 3,000 found it within 31.
+    // Each case opens a cache: 256 cases of up to 24 steps take about 6 s
+    // locally, 48 s on CI. 48 cases missed a planted bug (an older answer
+    // overwriting newer fields) in some runs; 3,000 found it within 31.
+    // PR runs take 64 cases; the daily run on main takes all 256 (#939).
+    // A failure prints its smallest steps: run them as a plain test.
     #![proptest_config(ProptestConfig {
-        cases: 256,
+        cases: crate::test_scale::cases(256),
         ..ProptestConfig::default()
     })]
     #[test]

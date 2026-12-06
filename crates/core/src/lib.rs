@@ -71,6 +71,8 @@ pub mod standing;
 pub mod stats;
 pub mod status;
 pub mod syntax;
+#[cfg(test)]
+mod test_scale;
 pub mod text;
 pub mod threads;
 pub mod time;

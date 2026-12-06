@@ -45,6 +45,11 @@ jobs:
     # The test profile takes this from dev. Local builds keep full info.
     env:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      # Light PR runs (#939, founder 2026-12-06): the size sweep in
+      # render.rs draws about a quarter of its sizes and ngt-core's
+      # property tests run a quarter of their cases. The daily run on main
+      # and workflow_dispatch leave it empty and run the whole suite.
+      NGT_TEST_SCALE: ${{ github.event_name == 'pull_request' && 'quarter' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

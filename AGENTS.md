@@ -243,6 +243,18 @@ nearest one.
   The check job builds with line tables only
   (`CARGO_PROFILE_DEV_DEBUG`, #939): a test there must not need more
   debug info than a file and line.
+  PR runs are light (`NGT_TEST_SCALE=quarter`, founder 2026-12-06,
+  #939): the size sweep `no_view_panics_at_any_size_or_under_random_keys`
+  draws about a quarter of its sizes (`crates/tui/tests/support/scale.rs`)
+  and ngt-core's property tests run a quarter of their cases, at least
+  32 (`crates/core/src/test_scale.rs`). The daily run on `main`,
+  `workflow_dispatch` and a local `cargo test` leave it unset and run
+  the whole suite (`gh workflow run CI --ref <branch>` runs it on a
+  branch); `NGT_TEST_SCALE=quarter cargo test` runs a PR's light suite.
+  A new slow sweep or property test takes its size from these helpers,
+  never from a random choice per run, so a failure comes back. A
+  failure on the daily run names its size (`{w}x{rows}`) or its smallest
+  proptest input: add that case as a plain test in the fix.
   The speed gates run on a PR only with the `speed` label
   (`speed.yml`, founder 2026-11-11). Add it to a PR that changes the
   render path, the cache, sync timing or the bench; run

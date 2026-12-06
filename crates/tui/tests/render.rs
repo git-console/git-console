@@ -11,6 +11,8 @@ mod doctor_fixture;
 mod go_to_picker;
 #[path = "support/line_card.rs"]
 mod line_card;
+#[path = "support/scale.rs"]
+mod scale;
 
 use std::cell::RefCell;
 use std::io::{self, Write};
@@ -21869,7 +21871,8 @@ fn every_view_draws_on_tiny_terminals() {
 /// NEX-78: no view panics at any size from 0x0 to 120x40, nor under a
 /// fixed, seeded run of keys with the size changing between them. ratatui
 /// fixed several panics at edge sizes in 0.30.1; this keeps ngt's own
-/// layout code honest.
+/// layout code honest. PR runs draw about a quarter of the sizes, the
+/// daily run on main all of them (`scale::sizes`, #939).
 #[test]
 fn no_view_panics_at_any_size_or_under_random_keys() {
     let keys: Vec<KeyEvent> = (' '..='~')
@@ -21896,24 +21899,24 @@ fn no_view_panics_at_any_size_or_under_random_keys() {
                 .map(|c| KeyEvent::new(KeyCode::Char(c), crossterm::event::KeyModifiers::CONTROL)),
         )
         .collect();
-    // One thread per view: 5,000 sizes each. Debug on purpose: its
-    // overflow checks catch the size bugs a release build wraps silently.
+    // One thread per view: 5,000 sizes each, 1,250 on a light run. Debug
+    // on purpose: its overflow checks catch the size bugs a release build
+    // wraps silently.
+    let sizes = scale::sizes(0..=120, 0..=40);
     std::thread::scope(|scope| {
         for i in 0..every_view().len() {
-            let keys = &keys;
+            let (keys, sizes) = (&keys, &sizes);
             scope.spawn(move || {
                 let (name, mut h) = every_view().swap_remove(i);
                 let draw = |h: &Harness, w: u16, rows: u16| {
                     let mut t = Terminal::new(TestBackend::new(w, rows)).unwrap();
                     t.draw(|frame| h.app.render(frame)).unwrap();
                 };
-                for w in 0..=120 {
-                    for rows in 0..=40 {
-                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                            draw(&h, w, rows);
-                        }))
-                        .unwrap_or_else(|_| panic!("{name} panicked at {w}x{rows}"));
-                    }
+                for &(w, rows) in sizes {
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        draw(&h, w, rows);
+                    }))
+                    .unwrap_or_else(|_| panic!("{name} panicked at {w}x{rows}"));
                 }
                 // xorshift64: the same "random" run every time.
                 let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
