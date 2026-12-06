@@ -2116,7 +2116,7 @@
           "type": "object"
         },
         "MainCiUsual": {
-          "description": "How long CI on a repo's default branch usually takes (#669,\n`main_ci_time`): the newest 20 landings in the 30 days before the push\nruns list's read whose GitHub Actions first attempts all passed. A\nlanding's time spans its workflows, from its first run's creation to\nits last run's end (as `ci_took_ms`). Only first attempts that ngt saw:\na re-run never counts, and a run whose first attempt ngt did not see\nleaves its landing out (`first_not_seen`). Percentiles by nearest rank\n(`rule` `main_ci_time`).",
+          "description": "How long CI on a repo's default branch usually takes (#669,\n`main_ci_time`): the newest 20 landings in the 30 days before the push\nruns list's read whose GitHub Actions first attempts all passed. A\nlanding's time spans its workflows, from its first run's creation to\nits last run's end (as `ci_took_ms`). Only first attempts that ngt saw:\na re-run never counts, and a run whose first attempt ngt did not see\nleaves its landing out (`first_not_seen`). Percentiles by nearest rank\n(`rule` `main_ci_time`). When the cache holds under 20, the history\nfile's landings in the 90 days before the read, by the same rule, in\nhours read whole (`source` `history`, ADR 0037).",
           "properties": {
             "done_by_ms": {
               "description": "When the PR's CI on the default branch is usually done: `within_ms`\nafter its first push run was created, or after it landed when no\nrun is stored yet. `null`: its landed commit is not stored.",
@@ -2133,7 +2133,7 @@
               "type": "integer"
             },
             "from_ms": {
-              "description": "When the oldest landing measured had its first run, and when ngt\nread the push runs list.",
+              "description": "When the oldest landing measured had its first run (from the\nhistory: when it landed), and when ngt read the push runs list\n(from the history: the read of the file).",
               "format": "int64",
               "type": "integer"
             },
@@ -2165,7 +2165,7 @@
               "type": "string"
             },
             "source": {
-              "description": "`actions_first_attempts`.",
+              "description": "`actions_first_attempts` (the cache), or `history` (the history\nfile).",
               "type": "string"
             },
             "to_ms": {
@@ -3683,7 +3683,7 @@
               "description": "At `main_ci` (#669): how long the first attempt of CI on the default\nbranch usually takes on its repo, and when the PR's is usually done.\n`unknown`, with `main_ci_usual_unknown` saying why, where ngt has no\nnumber. Left out at the other stages."
             },
             "main_ci_usual_unknown": {
-              "description": "Why `main_ci_usual` is `unknown`: `not_read` (ngt never read the\nrepo's push runs list, or not for this answer), `no_actions` (the\nlist holds no GitHub Actions push run in the last 30 days: other\napps' checks have no time here), `too_few` (under 20 green first\nattempts) or `too_wide` (their 90th percentile is over 3 times the\nmedian). `null` when known; left out with `main_ci_usual`.",
+              "description": "Why `main_ci_usual` is `unknown`: `not_read` (ngt never read the\nrepo's push runs list, or not for this answer), `no_actions` (the\nlist holds no GitHub Actions push run in the last 30 days: other\napps' checks have no time here), `too_few` (under 20 green first\nattempts, in the cache and in the history file), `history_not_read`\n(under 20 in the cache, and the history file could not be read:\nlocked, broken, a newer ngt's or another account's) or `too_wide`\n(their 90th percentile is over 3 times the median). `null` when\nknown; left out with `main_ci_usual`.",
               "type": [
                 "string",
                 "null"
@@ -14649,7 +14649,7 @@
           "type": "object"
         },
         "MainCiUsual": {
-          "description": "How long CI on a repo's default branch usually takes (#669,\n`main_ci_time`): the newest 20 landings in the 30 days before the push\nruns list's read whose GitHub Actions first attempts all passed. A\nlanding's time spans its workflows, from its first run's creation to\nits last run's end (as `ci_took_ms`). Only first attempts that ngt saw:\na re-run never counts, and a run whose first attempt ngt did not see\nleaves its landing out (`first_not_seen`). Percentiles by nearest rank\n(`rule` `main_ci_time`).",
+          "description": "How long CI on a repo's default branch usually takes (#669,\n`main_ci_time`): the newest 20 landings in the 30 days before the push\nruns list's read whose GitHub Actions first attempts all passed. A\nlanding's time spans its workflows, from its first run's creation to\nits last run's end (as `ci_took_ms`). Only first attempts that ngt saw:\na re-run never counts, and a run whose first attempt ngt did not see\nleaves its landing out (`first_not_seen`). Percentiles by nearest rank\n(`rule` `main_ci_time`). When the cache holds under 20, the history\nfile's landings in the 90 days before the read, by the same rule, in\nhours read whole (`source` `history`, ADR 0037).",
           "properties": {
             "done_by_ms": {
               "description": "When the PR's CI on the default branch is usually done: `within_ms`\nafter its first push run was created, or after it landed when no\nrun is stored yet. `null`: its landed commit is not stored.",
@@ -14666,7 +14666,7 @@
               "type": "integer"
             },
             "from_ms": {
-              "description": "When the oldest landing measured had its first run, and when ngt\nread the push runs list.",
+              "description": "When the oldest landing measured had its first run (from the\nhistory: when it landed), and when ngt read the push runs list\n(from the history: the read of the file).",
               "format": "int64",
               "type": "integer"
             },
@@ -14698,7 +14698,7 @@
               "type": "string"
             },
             "source": {
-              "description": "`actions_first_attempts`.",
+              "description": "`actions_first_attempts` (the cache), or `history` (the history\nfile).",
               "type": "string"
             },
             "to_ms": {
@@ -16042,7 +16042,7 @@
               "description": "At `main_ci` (#669): how long the first attempt of CI on the default\nbranch usually takes on its repo, and when the PR's is usually done.\n`unknown`, with `main_ci_usual_unknown` saying why, where ngt has no\nnumber. Left out at the other stages."
             },
             "main_ci_usual_unknown": {
-              "description": "Why `main_ci_usual` is `unknown`: `not_read` (ngt never read the\nrepo's push runs list, or not for this answer), `no_actions` (the\nlist holds no GitHub Actions push run in the last 30 days: other\napps' checks have no time here), `too_few` (under 20 green first\nattempts) or `too_wide` (their 90th percentile is over 3 times the\nmedian). `null` when known; left out with `main_ci_usual`.",
+              "description": "Why `main_ci_usual` is `unknown`: `not_read` (ngt never read the\nrepo's push runs list, or not for this answer), `no_actions` (the\nlist holds no GitHub Actions push run in the last 30 days: other\napps' checks have no time here), `too_few` (under 20 green first\nattempts, in the cache and in the history file), `history_not_read`\n(under 20 in the cache, and the history file could not be read:\nlocked, broken, a newer ngt's or another account's) or `too_wide`\n(their 90th percentile is over 3 times the median). `null` when\nknown; left out with `main_ci_usual`.",
               "type": [
                 "string",
                 "null"
@@ -17312,7 +17312,7 @@
           "type": "string"
         },
         "MainCiUsual": {
-          "description": "How long CI on a repo's default branch usually takes (#669,\n`main_ci_time`): the newest 20 landings in the 30 days before the push\nruns list's read whose GitHub Actions first attempts all passed. A\nlanding's time spans its workflows, from its first run's creation to\nits last run's end (as `ci_took_ms`). Only first attempts that ngt saw:\na re-run never counts, and a run whose first attempt ngt did not see\nleaves its landing out (`first_not_seen`). Percentiles by nearest rank\n(`rule` `main_ci_time`).",
+          "description": "How long CI on a repo's default branch usually takes (#669,\n`main_ci_time`): the newest 20 landings in the 30 days before the push\nruns list's read whose GitHub Actions first attempts all passed. A\nlanding's time spans its workflows, from its first run's creation to\nits last run's end (as `ci_took_ms`). Only first attempts that ngt saw:\na re-run never counts, and a run whose first attempt ngt did not see\nleaves its landing out (`first_not_seen`). Percentiles by nearest rank\n(`rule` `main_ci_time`). When the cache holds under 20, the history\nfile's landings in the 90 days before the read, by the same rule, in\nhours read whole (`source` `history`, ADR 0037).",
           "properties": {
             "done_by_ms": {
               "description": "When the PR's CI on the default branch is usually done: `within_ms`\nafter its first push run was created, or after it landed when no\nrun is stored yet. `null`: its landed commit is not stored.",
@@ -17329,7 +17329,7 @@
               "type": "integer"
             },
             "from_ms": {
-              "description": "When the oldest landing measured had its first run, and when ngt\nread the push runs list.",
+              "description": "When the oldest landing measured had its first run (from the\nhistory: when it landed), and when ngt read the push runs list\n(from the history: the read of the file).",
               "format": "int64",
               "type": "integer"
             },
@@ -17361,7 +17361,7 @@
               "type": "string"
             },
             "source": {
-              "description": "`actions_first_attempts`.",
+              "description": "`actions_first_attempts` (the cache), or `history` (the history\nfile).",
               "type": "string"
             },
             "to_ms": {
@@ -17894,7 +17894,7 @@
               "description": "At `main_ci` (#669): how long the first attempt of CI on the default\nbranch usually takes on its repo, and when the PR's is usually done.\n`unknown`, with `main_ci_usual_unknown` saying why, where ngt has no\nnumber. Left out at the other stages."
             },
             "main_ci_usual_unknown": {
-              "description": "Why `main_ci_usual` is `unknown`: `not_read` (ngt never read the\nrepo's push runs list, or not for this answer), `no_actions` (the\nlist holds no GitHub Actions push run in the last 30 days: other\napps' checks have no time here), `too_few` (under 20 green first\nattempts) or `too_wide` (their 90th percentile is over 3 times the\nmedian). `null` when known; left out with `main_ci_usual`.",
+              "description": "Why `main_ci_usual` is `unknown`: `not_read` (ngt never read the\nrepo's push runs list, or not for this answer), `no_actions` (the\nlist holds no GitHub Actions push run in the last 30 days: other\napps' checks have no time here), `too_few` (under 20 green first\nattempts, in the cache and in the history file), `history_not_read`\n(under 20 in the cache, and the history file could not be read:\nlocked, broken, a newer ngt's or another account's) or `too_wide`\n(their 90th percentile is over 3 times the median). `null` when\nknown; left out with `main_ci_usual`.",
               "type": [
                 "string",
                 "null"

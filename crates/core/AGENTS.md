@@ -1491,6 +1491,21 @@ actionable.
   Dropping a `Cache` never waits for the history thread (it can drop on
   an async worker); a one-shot process calls `history_file::flush` when
   it ends (the binary's `block_on`).
+  A number reads the file in `Cache`'s async method, after the cache's
+  read (`main_ci_from_history`): all repos of a view through one
+  `spawn_blocking`, a read-only connection with no busy wait, and one
+  `HISTORY_READ_WAIT` for the whole view. Never from a `read::`
+  function: those run on the cache's reader thread. `get_pr` does not
+  read the file: only a read that shows the number calls
+  `Cache::with_main_ci_history` (the session's PR view sends,
+  `pr status`, `agent context`). Walk only the newest span of hours
+  read (`reads`), and stop at the first row of another rule: a filter
+  by `rule = RULE` or a skip of unread hours takes older rows as the
+  newest (review of #936). To test a lock that keeps
+  WAL readers out: `PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE;`
+  and one write. In `cache/tests.rs` a followed PR at `main_ci` has
+  ended at the real time (the fixture `T` is fixed): ask `followed` at
+  `T`, and place history rows relative to the time asked.
 - `workflow_runs` holds only `push` and `merge_group` runs (a schema
   CHECK): a test run of another event fails to store, so a feed's
   `CiTiming` never sees one.

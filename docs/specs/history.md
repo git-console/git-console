@@ -2,10 +2,9 @@
 
 Status: built in part (ADR 0037, NEX-440, slice 6 of doc 72 section 7).
 Built: the file, its schema step 1, the writes after each landed sync and
-before the daily prune, `ngt stats forget`, and the doctor line. Not built
-yet: a number that reads the file. The first reader is main CI's usual
-time ("usually done by", #669), when the cache's 30 days hold too few
-landings.
+before the daily prune, `ngt stats forget`, the doctor line, and the first
+number that reads it: main CI's usual time ("usually done by", #669), when
+the cache's 30 days hold too few landings (see "Readers").
 
 The cache keeps 30 days, and a rebuild empties it. `history.db` keeps
 the numbers of each landed commit for 400 days, so a number such as "CI
@@ -119,6 +118,53 @@ the other can still get landings.
   current cache, never the file's own list.
 - Numbers from the file go through `stats::Measure`, with their count,
   window, coverage, source and rule.
+
+## Readers
+
+**Main CI's usual time** (`main_ci_time::Expected::of_history`, read by
+`history_file::kept_first_attempts`). When the cache's window holds under
+20 green first attempts for a repo, the PR view
+(`Cache::with_main_ci_history` on each PR the session shows), Following (`Cache::followed`), `pr status`
+and `agent context` read the file for that repo. Other reads of a PR
+(`Cache::get_pr`) do not read the file.
+- Rows of the 90 days before the read (`HISTORY_DAYS`), with push runs
+  of their own (`attempts` not `NULL`, `first` not `push_tip`): the same
+  landings the cache's rule measures. The index `landings_by_time`
+  serves the read; it stops at the 20th green row.
+- Only landings in the newest span of hours read (`reads`) in those 90
+  days. An hour not read is not known, never quiet: the read never
+  crosses one to older rows, and the measure's coverage starts at the
+  span's start. A repo whose newest span holds under 20 green keeps the
+  cache's answer.
+- Only rows of this build's `RULE`: the read stops at the first row of
+  another rule. A newer ngt writes its rule on the newest rows, and the
+  rows past them are not the newest. Numbers of two rules are never
+  compared.
+- The same rule as the cache's: the newest 20 green first attempts,
+  the newer landings left out by their `first` (`not_seen` is not known).
+  The history answers only with 20; else the cache's answer stays. The
+  line then says `history` as its source: `CI on main usually done by
+  14:32 (20 landings, 40 days, history)`; `pr status` says
+  `source: "history"`. The days run from the oldest landing counted to
+  the last hour of the newest span read, never to now: hours after it
+  were not read (`main_ci_usual.to_ms` is that hour's end). It counts from the PR's own commit's first run in
+  the cache.
+- The read opens the file read-only, on a thread of tokio's blocking pool
+  with a connection of its own, never on the cache's threads or the
+  frame. It never waits for a lock. A view reads all its repos on one
+  thread, one after another, and waits for them at most 200 ms in all
+  (`HISTORY_READ_WAIT`). A repo not read by then is not read. A file
+  that is missing holds nothing. A file that is locked, broken, of
+  another version or of another account is not read: the view keeps the cache's answer, `pr status` says
+  `main_ci_usual_unknown: "history_not_read"`, and the log says why.
+- A repo with no Actions push run in the cache's 30 days says
+  `no_actions` (another app's checks, or no push in 30 days) and does not
+  read the file: the file cannot tell a repo without Actions from a
+  quiet one. A repo whose last push is older than 30 days shows no
+  usual time, even when the file holds one (decision 2026-12-05).
+- A PR's running checks ("usually ends by", #875) do not read the file:
+  its rows are landings on the default branch, not the checks of PR
+  heads.
 
 ## Red spans
 

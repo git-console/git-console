@@ -1042,11 +1042,17 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   newer landings by reason (as `ci_took_unknown`); `first_not_seen` the
   newer landings with a run whose first attempt ngt did not see: a
   re-run never stands in for it. `source` is `actions_first_attempts`,
+  or `history` when the cache's window holds under 20 and the history
+  file (`docs/specs/history.md`) holds 20 in the 90 days before the read
+  (then `from_ms` is when the oldest landed, and `to_ms` the read);
   `rule` `main_ci_time`. `"unknown"` where ngt has no number, and
   `standing.main_ci_usual_unknown` says why: `not_read` (the push runs
   list was never read), `no_actions` (it holds no Actions push run in
   the window: another app's checks have no time here), `too_few` (under
-  20) or `too_wide` (the 90th percentile is over 3 times the median).
+  20, in the cache and in the history file), `history_not_read` (under
+  20 in the cache, and the history file could not be read: locked,
+  broken, a newer ngt's or another account's) or `too_wide` (the 90th
+  percentile is over 3 times the median).
   Both are left out at the other stages.
   While the PR waits for review (#891: `standing.stage` `review`,
   neither approved nor sent back with changes requested),

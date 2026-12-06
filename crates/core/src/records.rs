@@ -1167,8 +1167,11 @@ pub struct Standing {
     /// repo's push runs list, or not for this answer), `no_actions` (the
     /// list holds no GitHub Actions push run in the last 30 days: other
     /// apps' checks have no time here), `too_few` (under 20 green first
-    /// attempts) or `too_wide` (their 90th percentile is over 3 times the
-    /// median). `null` when known; left out with `main_ci_usual`.
+    /// attempts, in the cache and in the history file), `history_not_read`
+    /// (under 20 in the cache, and the history file could not be read:
+    /// locked, broken, a newer ngt's or another account's) or `too_wide`
+    /// (their 90th percentile is over 3 times the median). `null` when
+    /// known; left out with `main_ci_usual`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub main_ci_usual_unknown: Option<Option<&'static str>>,
     /// While the PR waits for review (#891: `review`, neither approved
@@ -1242,7 +1245,9 @@ pub struct ReviewWaitUsual {
 /// its last run's end (as `ci_took_ms`). Only first attempts that ngt saw:
 /// a re-run never counts, and a run whose first attempt ngt did not see
 /// leaves its landing out (`first_not_seen`). Percentiles by nearest rank
-/// (`rule` `main_ci_time`).
+/// (`rule` `main_ci_time`). When the cache holds under 20, the history
+/// file's landings in the 90 days before the read, by the same rule, in
+/// hours read whole (`source` `history`, ADR 0037).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct MainCiUsual {
     /// 1.25 times `p90_ms`: CI is usually done this long after its first
@@ -1263,11 +1268,13 @@ pub struct MainCiUsual {
     /// Newer landings left out as not known: ngt did not see the first
     /// attempt of one of their runs.
     pub first_not_seen: u64,
-    /// When the oldest landing measured had its first run, and when ngt
-    /// read the push runs list.
+    /// When the oldest landing measured had its first run (from the
+    /// history: when it landed), and when ngt read the push runs list
+    /// (from the history: the read of the file).
     pub from_ms: i64,
     pub to_ms: i64,
-    /// `actions_first_attempts`.
+    /// `actions_first_attempts` (the cache), or `history` (the history
+    /// file).
     pub source: &'static str,
     /// `main_ci_time`.
     pub rule: &'static str,

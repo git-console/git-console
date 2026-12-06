@@ -3565,6 +3565,10 @@ impl<P: Provider + Send + Sync> Session<P> {
     /// (closed, ready, CI), and the list must not show the old one until
     /// the next sync.
     async fn show_fresh_pr(&self, pr: Box<crate::cache::PrView>) -> bool {
+        let pr = match &self.shown {
+            Some((cache, _)) => Box::new(cache.with_main_ci_history(*pr).await),
+            None => pr,
+        };
         // The open PR's Fixes line follows the read (NEX-422).
         let fixes = match (&self.shown, &self.open_pr) {
             (Some((cache, _)), Some((open, _))) if *open == pr.summary.id => {
@@ -4038,6 +4042,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         });
         match cache.get_pr(id.clone()).await {
             Ok(Some(pr)) => {
+                let pr = cache.with_main_ci_history(pr).await;
                 // Cached detail first; fetch again if it is older than 15 s.
                 let now = (self.clock)();
                 let fresh = pr
@@ -8435,6 +8440,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         };
         match cache.get_pr(id.clone()).await {
             Ok(Some(pr)) => {
+                let pr = cache.with_main_ci_history(pr).await;
                 let links = pr_links(&pr);
                 self.send(Update::Pr(Box::new(pr))).await
                     && self.send_pr_fixes(cache, id.clone(), links).await

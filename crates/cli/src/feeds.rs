@@ -1593,6 +1593,7 @@ pub async fn pr_status(
     src: &Source,
 ) -> Result<String> {
     let pr = agent::pr_for_status(&src.cache, target).await?;
+    let pr = src.cache.with_main_ci_history(pr).await;
     let vis = src.cache.visibility().await?;
     let mut meta = agent::pr_status_meta(&src.account, &pr, src.now_ms, &vis);
     note_repo_from(&mut meta, src.repo_from.as_deref());
@@ -1916,6 +1917,7 @@ pub async fn agent_context(
 ) -> Result<String> {
     use ngt_core::context::{self, Document, Format};
     let pr = agent::pr_for_status(&src.cache, target).await?;
+    let pr = src.cache.with_main_ci_history(pr).await;
     let stored = src.cache.xray(pr.summary.id.clone()).await?;
     let vis = src.cache.visibility().await?;
     let inputs = context::Inputs {

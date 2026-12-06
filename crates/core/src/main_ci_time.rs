@@ -25,6 +25,12 @@
 //!   run's creation of the waiting commit (or its landing, before a run
 //!   is stored). Doc 72 measured it true for 90 to 98% of later runs in
 //!   six repos.
+//! - When the cache's window holds too few, the history file (ADR 0037)
+//!   answers in its place, by the same rule over its own rows
+//!   (`Expected::of_history`): the landings of one repo in the
+//!   `HISTORY_DAYS` before now, written by the same `history_file::RULE`,
+//!   with push runs of their own, in hours read whole. It answers only
+//!   with `SAMPLES` green first attempts; else the cache's answer stays.
 
 use std::collections::BTreeMap;
 
@@ -58,6 +64,16 @@ pub const SOURCE: &str = "actions_first_attempts";
 
 /// The words for `SOURCE`.
 pub const SOURCE_WORDS: &str = "Actions first attempts";
+
+/// Where the samples come from when the history file gives them (ADR
+/// 0037): the same first attempts, kept beyond the cache's window.
+pub const HISTORY_SOURCE: &str = "history";
+
+/// The words for `HISTORY_SOURCE`.
+pub const HISTORY_SOURCE_WORDS: &str = "history";
+
+/// The window the history file is read over, in days before now.
+pub const HISTORY_DAYS: i64 = 90;
 
 const DAY_MS: i64 = 86_400_000;
 
@@ -195,7 +211,7 @@ pub enum Expected {
     /// repo's CI is other apps' checks, or none.
     NoActions,
     /// Under `SAMPLES` green first attempts.
-    TooFew(Measure),
+    TooFew(Few),
     /// The 90th percentile is over `SPREAD_MAX` times the median.
     TooWide(Measure),
     Usual(Usual),
@@ -208,6 +224,7 @@ impl Expected {
             Self::Usual(_) => None,
             Self::NotRead => Some("not_read"),
             Self::NoActions => Some("no_actions"),
+            Self::TooFew(f) if f.history_not_read => Some("history_not_read"),
             Self::TooFew(_) => Some("too_few"),
             Self::TooWide(_) => Some("too_wide"),
         }
@@ -295,37 +312,123 @@ impl Expected {
                 },
                 list.start_ms,
             );
+        let repo_db_id = runs.first().map_or(0, |r| r.repo_db_id);
+        let starts_ms = waiting.map(|w| starts(runs, w));
+        Ok(Self::judge(m, repo_db_id, oldest_ms, starts_ms))
+    }
+
+    /// The rule over the history file's rows of one repo (ADR 0037), as
+    /// `of` over the cache's runs: the newest `SAMPLES` green first
+    /// attempts; the newer landings left out by their reason, or not
+    /// known. `starts_ms`: when the waiting commit's CI starts
+    /// (`Few::starts_ms`).
+    pub fn of_history(kept: &Kept, starts_ms: Option<i64>) -> Self {
+        let mut samples = Vec::new();
+        let mut oldest_ms = kept.window.to_ms;
+        let mut first_not_seen = 0;
+        let mut left_out: BTreeMap<&'static str, u64> = BTreeMap::new();
+        for l in &kept.landings {
+            if samples.len() as u64 >= SAMPLES {
+                break;
+            }
+            match (l.first, l.took_ms) {
+                ("green", Some(ms)) => {
+                    samples.push(ms);
+                    oldest_ms = l.landed_at_ms;
+                }
+                ("not_seen", _) => first_not_seen += 1,
+                (why, _) => *left_out.entry(why).or_default() += 1,
+            }
+        }
+        let m = Measure::of_repo(RULE, HISTORY_SOURCE, kept.repo_db_id, samples)
+            .with_unknown(first_not_seen)
+            .with_excluded(left_out)
+            .in_window(kept.window, kept.covered_from_ms);
+        Self::judge(m, kept.repo_db_id, oldest_ms, starts_ms)
+    }
+
+    /// What measure `m` of repo `repo_db_id` says: too few, too wide, or
+    /// when CI is usually done, counted from `starts_ms`.
+    fn judge(m: Measure, repo_db_id: u64, oldest_ms: i64, starts_ms: Option<i64>) -> Self {
         let (Some(p50_ms), Some(p90_ms)) = (m.value, m.p90) else {
-            return Ok(Self::TooFew(m));
+            return Self::TooFew(Few {
+                measure: m,
+                repo_db_id,
+                starts_ms,
+                history_not_read: false,
+            });
         };
         if p90_ms > p50_ms.saturating_mul(SPREAD_MAX) {
-            return Ok(Self::TooWide(m));
+            return Self::TooWide(m);
         }
         let within_ms = (p90_ms.saturating_mul(MARGIN.0) + MARGIN.1 - 1) / MARGIN.1;
-        let done_by_ms = waiting.map(|w| done_by(runs, within_ms, w));
-        Ok(Self::Usual(Usual {
+        Self::Usual(Usual {
             within_ms,
             p50_ms,
             p90_ms,
             oldest_ms,
-            done_by_ms,
+            done_by_ms: starts_ms.map(|s| s.saturating_add(within_ms)),
             measure: m,
-        }))
+        })
     }
 }
 
-/// When `waiting`'s CI is usually done: `within_ms` after its first run
-/// in `runs`, as the samples count; before one is stored, after its
-/// landing.
-fn done_by(runs: &[PushRun], within_ms: i64, waiting: &Waiting) -> i64 {
+/// Under `SAMPLES` green first attempts: what the count rests on, and
+/// what the history file needs to answer in its place.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Few {
+    pub measure: Measure,
+    /// The repo measured.
+    pub repo_db_id: u64,
+    /// When the waiting commit's CI starts: its first run in the cache,
+    /// else its landing. `None`: no commit waits.
+    pub starts_ms: Option<i64>,
+    /// The history file was asked, and could not be read (a lock, a
+    /// broken file, a newer ngt's or another account's file): a number it
+    /// holds is not known (ADR 0037).
+    pub history_not_read: bool,
+}
+
+/// One landing the history file kept (ADR 0037): what attempt 1 of its
+/// own push runs says (`history_file::First`'s key) and, when green or
+/// failed, its time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeptLanding {
+    pub landed_at_ms: i64,
+    pub first: &'static str,
+    pub took_ms: Option<i64>,
+}
+
+/// What the history file holds of one repo for the usual time: its
+/// landings in `window` with push runs of their own, in the newest span
+/// of hours read whole, newest first, up to the first row of another
+/// rule than this build's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Kept {
+    pub repo_db_id: u64,
+    pub landings: Vec<KeptLanding>,
+    /// The window read: its end is the newest span's last hour read, or
+    /// now when no hour was read.
+    pub window: crate::stats::Window,
+    /// The start of the newest span of hours read whole, in the window.
+    /// `None`: no hour was read.
+    pub covered_from_ms: Option<i64>,
+}
+
+/// When `waiting`'s CI starts, as the samples count: its first run in
+/// `runs`; before one is stored, its landing.
+fn starts(runs: &[PushRun], waiting: &Waiting) -> i64 {
     let first_run = runs
         .iter()
         .filter(|r| r.head_sha == waiting.ci_oid)
         .map(|r| r.created_at_ms)
         .min();
-    first_run
-        .map_or(waiting.landed_at_ms, |f| f.max(waiting.landed_at_ms))
-        .saturating_add(within_ms)
+    first_run.map_or(waiting.landed_at_ms, |f| f.max(waiting.landed_at_ms))
+}
+
+/// When `waiting`'s CI is usually done: `within_ms` after it starts.
+fn done_by(runs: &[PushRun], within_ms: i64, waiting: &Waiting) -> i64 {
+    starts(runs, waiting).saturating_add(within_ms)
 }
 
 impl Expected {
@@ -337,6 +440,10 @@ impl Expected {
             Self::Usual(u) => Self::Usual(Usual {
                 done_by_ms: waiting.map(|w| done_by(runs, u.within_ms, w)),
                 ..u.clone()
+            }),
+            Self::TooFew(f) => Self::TooFew(Few {
+                starts_ms: waiting.map(|w| starts(runs, w)),
+                ..f.clone()
             }),
             other => other.clone(),
         }
@@ -363,7 +470,7 @@ pub struct Usual {
 }
 
 impl Usual {
-    /// The days the samples span, to the list's read: at least 1.
+    /// The days the samples span, to the window's end: at least 1.
     pub fn days(&self) -> i64 {
         let to = self.measure.window.map_or(self.oldest_ms, |w| w.to_ms);
         ((to - self.oldest_ms + DAY_MS / 2) / DAY_MS).max(1)
@@ -383,8 +490,13 @@ impl Usual {
         let landings = format!("{n} {}", if n == 1 { "landing" } else { "landings" });
         let days = self.days();
         let days = format!("{days} {}", if days == 1 { "day" } else { "days" });
+        let source = if self.measure.source == HISTORY_SOURCE {
+            HISTORY_SOURCE_WORDS
+        } else {
+            SOURCE_WORDS
+        };
         match fit {
-            Fit::Whole => format!("({landings}, {days}, {SOURCE_WORDS})"),
+            Fit::Whole => format!("({landings}, {days}, {source})"),
             Fit::NoSource => format!("({landings}, {days})"),
             Fit::CountOnly => format!("({landings})"),
         }
@@ -546,15 +658,16 @@ mod tests {
         runs.push(run(800, 800, at, 3 * MIN, "failure"));
         runs.push(run(801, 801, at - 1, 2 * MIN, "cancelled"));
         runs.push(run(802, 802, at - 2, 0, "skipped"));
-        let Expected::TooFew(m) = of(&runs) else {
-            panic!("{:?}", of(&runs))
+        let few = of(&runs);
+        let Expected::TooFew(Few { measure: m, .. }) = &few else {
+            panic!("{few:?}")
         };
         assert_eq!((m.n, m.value, m.p90), (19, None, None));
         assert_eq!(
             m.excluded,
             BTreeMap::from([("cancelled", 1), ("failed", 1), ("skipped", 1)])
         );
-        assert_eq!(Expected::TooFew(m).unknown_code(), Some("too_few"));
+        assert_eq!(few.unknown_code(), Some("too_few"));
         runs.extend(green(20, |_| 10 * MIN).into_iter().skip(38));
         assert!(matches!(of(&runs), Expected::Usual(_)), "{:?}", of(&runs));
     }
@@ -574,7 +687,7 @@ mod tests {
             r.attempt = 2;
             (r.first_started_ms, r.first_ended_ms, r.first_conclusion) = (None, None, None);
         }
-        let Expected::TooFew(m) = of(&runs) else {
+        let Expected::TooFew(Few { measure: m, .. }) = of(&runs) else {
             panic!("{:?}", of(&runs))
         };
         assert_eq!((m.n, m.unknown), (18, 2));
@@ -590,7 +703,7 @@ mod tests {
         // A first attempt that failed and passed when run again is no
         // green first attempt.
         seen[0].first_conclusion = Some("failure".into());
-        let Expected::TooFew(m) = of(&seen) else {
+        let Expected::TooFew(Few { measure: m, .. }) = of(&seen) else {
             panic!("{:?}", of(&seen))
         };
         assert_eq!(m.excluded, BTreeMap::from([("failed", 1)]));
@@ -663,7 +776,9 @@ mod tests {
             retention: crate::ci::Retention { days: Some(1) },
             ..list()
         };
-        let Expected::TooFew(m) = Expected::of(&runs, short, None, READ).unwrap() else {
+        let Expected::TooFew(Few { measure: m, .. }) =
+            Expected::of(&runs, short, None, READ).unwrap()
+        else {
             panic!()
         };
         assert_eq!(m.excluded.get("not_settled"), Some(&1));

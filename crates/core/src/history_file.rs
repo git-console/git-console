@@ -454,6 +454,173 @@ fn to_i64(n: u64) -> Result<i64> {
     i64::try_from(n).map_err(|_| Error::Internal(format!("{n} does not fit the history file")))
 }
 
+/// The first-attempt rows of one repo that main CI's usual time reads
+/// (`main_ci_time::Expected::of_history`): in a span of time, with push
+/// runs of their own, newest first, with the rule that wrote each. It
+/// walks the repo's rows by `landings_by_time`
+/// (`the_usual_main_ci_read_walks_one_repos_rows`).
+pub(crate) const KEPT_SQL: &str = "SELECT landed_at_ms, first, first_took_ms, rule
+     FROM landings INDEXED BY landings_by_time
+     WHERE repo_db_id = ?1 AND landed_at_ms >= ?2 AND landed_at_ms <= ?3
+       AND attempts IS NOT NULL AND first <> 'push_tip'
+     ORDER BY landed_at_ms DESC";
+
+/// The keys a row's `first` can hold, as the schema's CHECK lists them.
+const FIRST_KEYS: &[&str] = &[
+    "no_runs",
+    "green",
+    "failed",
+    "cancelled",
+    "skipped",
+    "rerun",
+    "running",
+    "queue",
+    "not_reached",
+    "not_settled",
+    "expired",
+    "not_known",
+    "not_seen",
+    "push_tip",
+];
+
+/// What the file at `path` holds of repo `repo_db_id` for main CI's usual
+/// time, over the `main_ci_time::HISTORY_DAYS` before `now_ms`: only the
+/// landings in the newest span of hours read whole, newest first. An
+/// hour not read is not known, never quiet, so the walk never crosses
+/// one to older rows, and the coverage starts at the span's start. It
+/// reads until it has `main_ci_time::SAMPLES` green first attempts, and
+/// stops at the first row of another rule than this build's `RULE`: two
+/// rules are never compared, and rows past a newer rule's are not the
+/// newest.
+///
+/// It never creates, migrates or changes the file, and it never waits for
+/// a lock: a view does not wait for the file (ADR 0037). `Ok(None)`: no
+/// file, or nothing written in it yet. An error: not read (a lock, a
+/// broken file, a newer ngt's file, or another account's).
+pub fn kept_first_attempts(
+    path: &Path,
+    account: &AccountId,
+    repo_db_id: u64,
+    now_ms: i64,
+) -> Result<Option<crate::main_ci_time::Kept>> {
+    use crate::main_ci_time::{HISTORY_DAYS, Kept, KeptLanding, SAMPLES};
+    if !path.exists() {
+        return Ok(None);
+    }
+    let fail = |e| Error::cache("read the history file", e);
+    let mut conn = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(fail)?;
+    conn.busy_timeout(std::time::Duration::ZERO).map_err(fail)?;
+    // One snapshot for the version, the account, the hours and the rows.
+    let tx = conn.transaction().map_err(fail)?;
+    match user_version(&tx)? {
+        0 => return Ok(None),
+        VERSION => {}
+        v if v > VERSION => {
+            return Err(Error::Internal(
+                "the history file is from a newer ngt: this ngt does not read it".into(),
+            ));
+        }
+        _ => {
+            return Err(Error::Internal(
+                "the history file is of an older version: the next write migrates it".into(),
+            ));
+        }
+    }
+    let owner: Option<String> = tx
+        .query_row("SELECT value FROM meta WHERE key = 'account'", [], |r| {
+            r.get(0)
+        })
+        .optional()
+        .map_err(fail)?;
+    match owner {
+        None => return Ok(None),
+        Some(o) if o != owner_text(account) => {
+            return Err(Error::Internal(
+                "the history file belongs to another account; it is not read".into(),
+            ));
+        }
+        Some(_) => {}
+    }
+    let repo = to_i64(repo_db_id)?;
+    let window = crate::stats::Window {
+        from_ms: now_ms - HISTORY_DAYS * DAY_MS,
+        to_ms: now_ms,
+    };
+    // The newest span of hours read whole in the window. Spans never
+    // overlap or touch (`add_hours`).
+    let span: Option<(i64, i64)> = tx
+        .query_row(
+            "SELECT from_hour, to_hour FROM reads
+             WHERE repo_db_id = ?1 AND to_hour > ?2 AND from_hour <= ?3
+             ORDER BY from_hour DESC LIMIT 1",
+            params![
+                repo,
+                window.from_ms.div_euclid(HOUR_MS),
+                window.to_ms.div_euclid(HOUR_MS)
+            ],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(fail)?;
+    let Some((from_hour, to_hour)) = span else {
+        return Ok(Some(Kept {
+            repo_db_id,
+            landings: Vec::new(),
+            window,
+            covered_from_ms: None,
+        }));
+    };
+    let from_ms = (from_hour * HOUR_MS).max(window.from_ms);
+    let to_ms = (to_hour * HOUR_MS - 1).min(window.to_ms);
+    let mut landings = Vec::new();
+    let mut green = 0;
+    {
+        let mut stmt = tx.prepare_cached(KEPT_SQL).map_err(fail)?;
+        let mut rows = stmt.query(params![repo, from_ms, to_ms]).map_err(fail)?;
+        while green < SAMPLES {
+            let Some(r) = rows.next().map_err(fail)? else {
+                break;
+            };
+            let rule: i64 = r.get(3).map_err(fail)?;
+            if rule != RULE {
+                break;
+            }
+            let landed_at_ms: i64 = r.get(0).map_err(fail)?;
+            let first: String = r.get(1).map_err(fail)?;
+            let first = FIRST_KEYS
+                .iter()
+                .find(|k| **k == first)
+                .copied()
+                .unwrap_or("not_known");
+            let took_ms: Option<i64> = r.get(2).map_err(fail)?;
+            if first == "green" && took_ms.is_some() {
+                green += 1;
+            }
+            landings.push(KeptLanding {
+                landed_at_ms,
+                first,
+                took_ms,
+            });
+        }
+    }
+    // The window ends where the span ends (review of #936): hours after
+    // it were not read, so the days counted stop there, never at now.
+    let window = crate::stats::Window {
+        from_ms: window.from_ms,
+        to_ms,
+    };
+    Ok(Some(Kept {
+        repo_db_id,
+        landings,
+        window,
+        covered_from_ms: Some(from_ms),
+    }))
+}
+
 /// Join the hours read to the repo's stored spans: spans that overlap or
 /// touch become one.
 fn add_hours(tx: &Connection, repo_db_id: u64, hours: &[i64]) -> Result<()> {
@@ -1257,6 +1424,295 @@ mod tests {
                 !PathBuf::from(format!("{}{end}", file.display())).exists(),
                 "{end}"
             );
+        }
+    }
+
+    /// Landing `i` of repo 1, green with a first attempt of `took`, at
+    /// hour `hour` (an hour number) and 10 minutes.
+    fn landing(i: u64, hour: i64, took: i64) -> Landing {
+        Landing {
+            oid: format!("{i:040x}"),
+            ..green('a', hour * HOUR_MS + 600_000, took)
+        }
+    }
+
+    /// The usual time's read of the file (ADR 0037): only rows with push
+    /// runs of their own, in hours read whole, newest first, until 20 are
+    /// green. The rule over them is main CI's:
+    /// the newer failed and not seen landings left out, the window and
+    /// from when the hours read cover it.
+    #[test]
+    fn the_usual_time_reads_kept_rows_of_its_rule_in_hours_read() {
+        use crate::main_ci_time::{Expected, HISTORY_DAYS, HISTORY_SOURCE};
+        const MIN: i64 = 60_000;
+        let dir = Dir::new("kept");
+        let file = path(&dir.0, &account(1));
+        let mut conn = opened(&dir);
+        let now_hour = T.div_euclid(HOUR_MS);
+        // 25 green landings an hour apart, 40 days ago: 10m to 12m.
+        let start = now_hour - 40 * 24;
+        let mut landings: Vec<Landing> = (0..25)
+            .map(|i| landing(i, start + i as i64, 10 * MIN + i as i64 * 5_000))
+            .collect();
+        // Newer: one failed, one not seen, one with no push run of its
+        // own, one inside a push.
+        let mut failed = landing(100, start + 30, 3 * MIN);
+        failed.first = First::Ran {
+            actions: Actions::Failed,
+            took_ms: Some(3 * MIN),
+            ended_at_ms: Some(1),
+            queued_ms: None,
+        };
+        let mut not_seen = landing(101, start + 31, 0);
+        not_seen.first = First::NotSeen;
+        let mut no_runs = landing(102, start + 32, 0);
+        (no_runs.first, no_runs.attempts) = (ran_without(Actions::None), None);
+        let mut inside = landing(103, start + 33, 0);
+        (inside.first, inside.ci_on_tip, inside.attempts) = (First::PushTip, true, None);
+        landings.extend([failed, not_seen, no_runs, inside]);
+        // Every hour from the first landing's read whole.
+        let hours: Vec<i64> = (start..start + 40).collect();
+        write(&mut conn, &rows(landings, hours), T).unwrap();
+        let kept = kept_first_attempts(&file, &account(1), 1, T)
+            .unwrap()
+            .unwrap();
+        // The window ends at the span's last hour read, not at now
+        // (review of #936): the hours after it were not read.
+        let window = crate::stats::Window {
+            from_ms: T - HISTORY_DAYS * DAY,
+            to_ms: (start + 40) * HOUR_MS - 1,
+        };
+        assert_eq!((kept.repo_db_id, kept.window), (1, window));
+        assert_eq!(kept.covered_from_ms, Some(start * HOUR_MS));
+        let firsts: Vec<&str> = kept.landings.iter().map(|l| l.first).collect();
+        // Newest first; the read stops at the 20th green.
+        assert_eq!(&firsts[..2], ["not_seen", "failed"]);
+        assert_eq!(firsts.len(), 22);
+        assert_eq!(
+            kept.landings[2].landed_at_ms,
+            (start + 24) * HOUR_MS + 600_000
+        );
+        let Expected::Usual(u) = Expected::of_history(&kept, Some(T)) else {
+            panic!("{:?}", Expected::of_history(&kept, Some(T)))
+        };
+        // The newest 20 green: landings 5 to 24, 10m 25s to 12m.
+        assert_eq!((u.measure.n, u.measure.unknown), (20, 1));
+        assert_eq!(
+            u.measure.excluded,
+            std::collections::BTreeMap::from([("failed", 1)])
+        );
+        assert_eq!(
+            (u.p50_ms, u.p90_ms),
+            (10 * MIN + 70_000, 10 * MIN + 110_000)
+        );
+        assert_eq!(u.oldest_ms, (start + 5) * HOUR_MS + 600_000);
+        assert_eq!(u.done_by_ms, Some(T + u.within_ms));
+        assert_eq!(
+            (u.measure.source, u.measure.window, u.measure.coverage),
+            (HISTORY_SOURCE, Some(window), Some(start * HOUR_MS))
+        );
+        assert_eq!(
+            u.words(crate::main_ci_time::Fit::Whole),
+            "usually done by 15m (20 landings, 1 day, history)"
+        );
+        // Another repo's rows are not this one's.
+        let none = kept_first_attempts(&file, &account(1), 2, T)
+            .unwrap()
+            .unwrap();
+        assert!(none.landings.is_empty());
+    }
+
+    /// Gaps are data (ADR 0037): a landing in an hour not read whole is
+    /// not counted, and an hour not read is not quiet. The count says what
+    /// was read; the coverage starts at the first hour read.
+    #[test]
+    fn hours_not_read_are_not_counted() {
+        use crate::main_ci_time::Expected;
+        let dir = Dir::new("gaps");
+        let file = path(&dir.0, &account(1));
+        let mut conn = opened(&dir);
+        let start = T.div_euclid(HOUR_MS) - 40 * 24;
+        let landings: Vec<Landing> = (0..25)
+            .map(|i| landing(i, start + i as i64, 600_000))
+            .collect();
+        // Only the newest 15 hours were read whole.
+        let hours: Vec<i64> = (start + 10..start + 25).collect();
+        write(&mut conn, &rows(landings, hours), T).unwrap();
+        let kept = kept_first_attempts(&file, &account(1), 1, T)
+            .unwrap()
+            .unwrap();
+        assert_eq!(kept.landings.len(), 15);
+        assert_eq!(kept.covered_from_ms, Some((start + 10) * HOUR_MS));
+        let Expected::TooFew(few) = Expected::of_history(&kept, None) else {
+            panic!("too few")
+        };
+        assert_eq!(few.measure.n, 15);
+        // No hour read: no coverage, and nothing counted.
+        let bare_dir = Dir::new("gaps-none");
+        let mut bare = opened(&bare_dir);
+        write(&mut bare, &rows(vec![landing(1, start, 1)], vec![]), T).unwrap();
+        let none = kept_first_attempts(&path(&bare_dir.0, &account(1)), &account(1), 1, T)
+            .unwrap()
+            .unwrap();
+        assert_eq!((none.landings.len(), none.covered_from_ms), (0, None));
+    }
+
+    /// Rows of another rule end the walk (review of #936): a newer ngt
+    /// writes its rule on the newest rows, and the rows past them are not
+    /// the newest. Two rules are never compared.
+    #[test]
+    fn rows_of_another_rule_end_the_walk() {
+        let dir = Dir::new("rules");
+        let file = path(&dir.0, &account(1));
+        let mut conn = opened(&dir);
+        let start = T.div_euclid(HOUR_MS) - 40 * 24;
+        let landings: Vec<Landing> = (0..30)
+            .map(|i| landing(i, start + i as i64, 600_000))
+            .collect();
+        write(&mut conn, &rows(landings, (start..start + 40).collect()), T).unwrap();
+        let read = || {
+            kept_first_attempts(&file, &account(1), 1, T)
+                .unwrap()
+                .unwrap()
+                .landings
+        };
+        assert_eq!(read().len(), 20);
+        // A newer rule wrote the newest five rows: nothing is counted.
+        conn.execute(
+            "UPDATE landings SET rule = ?1 WHERE landed_at_ms >= ?2",
+            params![RULE + 1, (start + 25) * HOUR_MS],
+        )
+        .unwrap();
+        assert_eq!(read(), []);
+        // One row of another rule among them: the walk ends at it.
+        conn.execute("UPDATE landings SET rule = ?1", [RULE])
+            .unwrap();
+        conn.execute(
+            "UPDATE landings SET rule = ?1 WHERE landed_at_ms >= ?2 AND landed_at_ms < ?3",
+            params![RULE + 1, (start + 20) * HOUR_MS, (start + 21) * HOUR_MS],
+        )
+        .unwrap();
+        let newest = read();
+        assert_eq!(newest.len(), 9);
+        assert_eq!(
+            newest.last().unwrap().landed_at_ms,
+            (start + 21) * HOUR_MS + 600_000
+        );
+    }
+
+    /// Only the newest span of hours read counts (review of #936): an hour
+    /// not read is not known, never quiet, so the walk never crosses it
+    /// to older rows. The coverage starts at the newer span.
+    #[test]
+    fn only_the_newest_span_of_hours_read_counts() {
+        use crate::main_ci_time::Expected;
+        let dir = Dir::new("spans");
+        let file = path(&dir.0, &account(1));
+        let mut conn = opened(&dir);
+        let start = T.div_euclid(HOUR_MS) - 60 * 24;
+        // 30 landings in hours read, 3 in hours not read, 5 in hours read
+        // after them.
+        let landings: Vec<Landing> = (0..30)
+            .map(|i| (i, start + i as i64))
+            .chain([(30, start + 32), (31, start + 33), (32, start + 34)])
+            .chain((33..38).map(|i| (i, start + 8 + i as i64)))
+            .map(|(i, hour)| landing(i, hour, 600_000))
+            .collect();
+        let hours: Vec<i64> = (start..start + 30).chain(start + 40..start + 50).collect();
+        write(&mut conn, &rows(landings, hours), T).unwrap();
+        let kept = kept_first_attempts(&file, &account(1), 1, T)
+            .unwrap()
+            .unwrap();
+        assert_eq!(kept.landings.len(), 5);
+        assert_eq!(
+            kept.landings.last().unwrap().landed_at_ms,
+            (start + 41) * HOUR_MS + 600_000
+        );
+        assert_eq!(kept.covered_from_ms, Some((start + 40) * HOUR_MS));
+        let Expected::TooFew(few) = Expected::of_history(&kept, None) else {
+            panic!("too few")
+        };
+        assert_eq!(
+            (few.measure.n, few.measure.coverage),
+            (5, kept.covered_from_ms)
+        );
+    }
+
+    /// A file the read cannot use is "not read", at once: a lock, a broken
+    /// file, a newer ngt's file, another account's. No file is nothing
+    /// kept. The read changes nothing in the file.
+    #[test]
+    fn a_file_the_read_cannot_use_is_not_read_at_once() {
+        let dir = Dir::new("unread");
+        let file = path(&dir.0, &account(1));
+        assert_eq!(kept_first_attempts(&file, &account(1), 1, T).unwrap(), None);
+        let start = T.div_euclid(HOUR_MS) - 24;
+        let mut conn = opened(&dir);
+        write(&mut conn, &rows(vec![landing(1, start, 1)], vec![start]), T).unwrap();
+        drop(conn);
+        // Another account's file.
+        assert!(kept_first_attempts(&file, &account(2), 1, T).is_err());
+        // A lock that keeps readers out.
+        let lock = Connection::open(&file).unwrap();
+        lock.execute_batch(
+            "PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE; UPDATE meta SET value = value;",
+        )
+        .unwrap();
+        let at = std::time::Instant::now();
+        assert!(kept_first_attempts(&file, &account(1), 1, T).is_err());
+        let took = at.elapsed();
+        assert!(took < std::time::Duration::from_millis(100), "{took:?}");
+        drop(lock);
+        assert!(
+            kept_first_attempts(&file, &account(1), 1, T)
+                .unwrap()
+                .is_some()
+        );
+        // A newer ngt's file: not read, and left byte for byte.
+        let conn = Connection::open(&file).unwrap();
+        conn.execute_batch(&format!("PRAGMA user_version = {};", VERSION + 1))
+            .unwrap();
+        drop(conn);
+        let before = std::fs::read(&file).unwrap();
+        assert!(kept_first_attempts(&file, &account(1), 1, T).is_err());
+        assert_eq!(std::fs::read(&file).unwrap(), before);
+        // A broken file.
+        std::fs::write(
+            &file,
+            b"not a database, not at all, but long enough to be read",
+        )
+        .unwrap();
+        assert!(kept_first_attempts(&file, &account(1), 1, T).is_err());
+    }
+
+    /// The usual time's read walks one repo's rows in its window by
+    /// `landings_by_time`, never the whole table.
+    #[test]
+    fn the_usual_main_ci_read_walks_one_repos_rows() {
+        let dir = Dir::new("plan");
+        let conn = opened(&dir);
+        let plan: Vec<String> = conn
+            .prepare(&format!("EXPLAIN QUERY PLAN {KEPT_SQL}"))
+            .unwrap()
+            .query_map(params![1, 0, T], |r| r.get(3))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(
+            plan,
+            [
+                "SEARCH landings USING INDEX landings_by_time (repo_db_id=? AND landed_at_ms>? AND landed_at_ms<?)"
+            ]
+        );
+    }
+
+    /// A first attempt with no time.
+    fn ran_without(actions: Actions) -> First {
+        First::Ran {
+            actions,
+            took_ms: None,
+            ended_at_ms: None,
+            queued_ms: None,
         }
     }
 }

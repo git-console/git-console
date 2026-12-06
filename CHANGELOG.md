@@ -24,7 +24,12 @@ tool copies the matching section into the GitHub release notes.
   sync. `ngt stats forget` lists every account's file, and `--confirm`
   removes them (`--account` narrows it to one). `ngt doctor` shows each
   account's file in counts, and warns when it is from a newer ngt or
-  cannot be read. No number reads it yet.
+  cannot be read. When the cache's 30 days hold too few green first
+  attempts for "CI on main usually done by", that line reads the file's
+  last 90 days by the same rule (only the newest span of hours read
+  whole, only this build's rule) and says `history` as its source; `pr status` says
+  `source: "history"`, or `main_ci_usual_unknown: "history_not_read"`
+  when the file cannot be read.
 - A prerelease is a stop on the way (#904, founder 2026-11-30): a
   change that only a prerelease holds stays on the way, with the
   release cell at "now" and the words `in v4.2.0-rc.1 (pre) · no stable

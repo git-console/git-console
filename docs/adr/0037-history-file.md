@@ -73,6 +73,14 @@ The spec is `docs/specs/history.md`. What the build changed or settled:
   before its oldest commit's hour are not written as read.
 - **Older ngt:** it checks the version before any pragma, so a newer
   file stays byte for byte; doctor warns.
+- **The first reader** (NEX-440, 2026-12-05): main CI's usual time,
+  when the cache's 30 days hold under 20 green first attempts. It reads
+  one repo's rows of the last 90 days in the newest span of hours read
+  whole, up to the first row of another rule, read-only and with no
+  lock wait, off the cache's threads; a view waits at most 200 ms in
+  all. A file it cannot read leaves the cache's
+  answer, marked `history_not_read`. The running checks of a PR (#875)
+  do not read it: its rows hold no PR-head checks.
 - **`ngt stats forget`** (founder 2026-12-05): every account's file by
   default, `--account` for one; a preview without `--confirm` (exit 6).
   The doctor line gives counts only (founder 2026-12-05).

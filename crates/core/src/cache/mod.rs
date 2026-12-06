@@ -107,6 +107,105 @@ pub struct Cache {
     history: Arc<std::sync::OnceLock<crate::history_file::HistoryFile>>,
 }
 
+/// The longest a view waits for the history file in all, over every repo
+/// it reads (ADR 0037). Its read never waits for a lock, so this bounds
+/// only a slow disk: then the view shows the cache's answer, and says the
+/// file was not read.
+const HISTORY_READ_WAIT: std::time::Duration = std::time::Duration::from_millis(200);
+
+/// One repo's read of the history file: `history_file::kept_first_attempts`
+/// (a test gives a slow one).
+type KeptRead = fn(&Path, &AccountId, u64, i64) -> Result<Option<crate::main_ci_time::Kept>>;
+
+/// Give each too-few answer in `expected` the history file's answer by the
+/// same rule, when the file has enough (ADR 0037,
+/// `main_ci_time::Expected::of_history`). The repos are read once each,
+/// one after another, on one thread of tokio's blocking pool with a
+/// connection of their own, never on the cache's threads. The caller
+/// waits `HISTORY_READ_WAIT` in all: a repo not read by then, or a file
+/// that cannot be read, leaves the cache's answer, marked
+/// `history_not_read`.
+async fn main_ci_from_history(
+    path: &Path,
+    account: &AccountId,
+    expected: Vec<&mut crate::main_ci_time::Expected>,
+    now_ms: i64,
+    read: KeptRead,
+) {
+    use crate::main_ci_time::Expected;
+    let mut repos: Vec<u64> = expected
+        .iter()
+        .filter_map(|e| match e {
+            Expected::TooFew(few) => Some(few.repo_db_id),
+            _ => None,
+        })
+        .collect();
+    if repos.is_empty() {
+        return;
+    }
+    repos.sort_unstable();
+    repos.dedup();
+    let asked = repos.len();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let (path, account) = (path.to_owned(), account.clone());
+    // Not awaited: after the wait, the thread stops at its next repo.
+    tokio::task::spawn_blocking(move || {
+        for repo in repos {
+            if tx
+                .send((repo, read(&path, &account, repo, now_ms)))
+                .is_err()
+            {
+                break;
+            }
+        }
+    });
+    let deadline = tokio::time::Instant::now() + HISTORY_READ_WAIT;
+    // `None` inside: no file.
+    let mut answers = std::collections::HashMap::new();
+    let mut got = 0;
+    loop {
+        match tokio::time::timeout_at(deadline, rx.recv()).await {
+            Ok(Some((repo, answer))) => {
+                got += 1;
+                match answer {
+                    Ok(found) => {
+                        answers.insert(repo, found);
+                    }
+                    Err(e) => {
+                        tracing::warn!("cannot read the history file: {}", e.log_text());
+                    }
+                }
+            }
+            Ok(None) => {
+                if got < asked {
+                    tracing::warn!("the history file's read stopped");
+                }
+                break;
+            }
+            Err(_) => {
+                tracing::warn!("the history file did not answer in time");
+                break;
+            }
+        }
+    }
+    for e in expected {
+        let Expected::TooFew(few) = &mut *e else {
+            continue;
+        };
+        let from_history = match answers.get(&few.repo_db_id) {
+            None => {
+                few.history_not_read = true;
+                continue;
+            }
+            Some(None) => continue,
+            Some(Some(kept)) => Expected::of_history(kept, few.starts_ms),
+        };
+        if !matches!(from_history, Expected::TooFew(_)) {
+            *e = from_history;
+        }
+    }
+}
+
 impl Cache {
     /// The file for `account` under `cache_root` (`Dirs::cache`).
     pub fn file_path(cache_root: &Path, account: &AccountId) -> PathBuf {
@@ -2086,8 +2185,19 @@ impl Cache {
     ) -> Result<crate::followed::FollowedView> {
         let host = self.account.host.clone();
         let login = self.login.clone();
-        self.read(move |conn| read::followed(conn, &host, &login, &choices, now_ms))
-            .await
+        let mut view = self
+            .read(move |conn| read::followed(conn, &host, &login, &choices, now_ms))
+            .await?;
+        let expected = view
+            .rows
+            .iter_mut()
+            .filter_map(|row| match &mut row.waits {
+                Some(crate::followed::Waits::MainCi { expected, .. }) => Some(&mut **expected),
+                _ => None,
+            })
+            .collect();
+        self.main_ci_with_history(expected, now_ms).await;
+        Ok(view)
     }
 
     /// Whether `*` on PR `id` mutes it, as of `now_ms` (#865): mine, and
@@ -2116,13 +2226,48 @@ impl Cache {
             .await
     }
 
-    /// One PR by stable ID, or `None` if it is not cached.
+    /// One PR by stable ID, or `None` if it is not cached. Main CI's
+    /// usual time is the cache's: a read that shows it passes the view to
+    /// [`Cache::with_main_ci_history`].
     pub async fn get_pr(&self, id: PrId) -> Result<Option<PrView>> {
         let host = self.account.host.clone();
         // Its standing is as of the read (NEX-438).
         let now_ms = crate::time::now_ms();
         self.read(move |conn| read::get_pr(conn, &host, &id, now_ms))
             .await
+    }
+
+    /// `view` with main CI's usual time from the history file when the
+    /// cache's window holds too few (ADR 0037). Only the reads that show
+    /// the number call it: the PR view's, `pr status` and `agent context`;
+    /// Following reads it itself. The other readers of a PR never wait for
+    /// the file.
+    pub async fn with_main_ci_history(&self, mut view: PrView) -> PrView {
+        if let Some(expected) = view.main_ci_time.as_mut() {
+            self.main_ci_with_history(vec![expected], crate::time::now_ms())
+                .await;
+        }
+        view
+    }
+
+    /// `main_ci_from_history` on this account's history file, when the
+    /// handle keeps one.
+    async fn main_ci_with_history(
+        &self,
+        expected: Vec<&mut crate::main_ci_time::Expected>,
+        now_ms: i64,
+    ) {
+        let Some(history) = self.history.get() else {
+            return;
+        };
+        main_ci_from_history(
+            history.path(),
+            &self.account,
+            expected,
+            now_ms,
+            crate::history_file::kept_first_attempts,
+        )
+        .await;
     }
 
     /// One stored summary, without its body or full-view data.

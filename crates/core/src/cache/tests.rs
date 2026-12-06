@@ -18187,6 +18187,275 @@ mod flow_rows {
         );
     }
 
+    /// ADR 0037: PR #7 waits on main CI, and the cache's 30 days hold 5
+    /// green first attempts: too few. The history file keeps 30 more, 50
+    /// to 21 days ago: the PR view's read, `pr status` and Following say
+    /// the history's number, with its count, window and source, from the
+    /// PR's own commit's first run in the cache. A file that cannot be
+    /// read leaves the cache's answer at once, and says so.
+    #[tokio::test]
+    async fn too_few_in_the_cache_reads_the_history_file() {
+        use crate::followed::Waits;
+        use crate::follows::{Choice, Choices, How};
+        use crate::history_file::{First, Landing, RepoRows};
+        use crate::landed::{Actions, Ci};
+        use crate::main_ci_time::{Expected, Fit, HISTORY_DAYS};
+        const MIN: i64 = 60_000;
+        const HOUR: i64 = 3_600_000;
+        const DAY: i64 = 86_400_000;
+        let main = "refs/heads/main";
+        let (_dir, cache) = setup("main-ci-history", vec![ev(21, "push", main, 'b')]).await;
+        let mut running = run(1, 1, "CI", 'b', "success", 1);
+        (running.status, running.conclusion, running.updated_at_ms) =
+            ("in_progress".into(), None, None);
+        let mut runs: Vec<WorkflowRun> = (0..5)
+            .map(|i| {
+                let at = T - DAY - i * HOUR;
+                WorkflowRun {
+                    run_id: 100 + i as u64,
+                    head_sha: format!("{:040x}", 100 + i),
+                    created_at_ms: at,
+                    started_at_ms: Some(at + 5_000),
+                    updated_at_ms: Some(at + 10 * MIN),
+                    ..run(0, 1, "CI", 'b', "success", 1)
+                }
+            })
+            .collect();
+        runs.push(running);
+        let commits = vec![commit(21, 'b', 0, PrLink::Pr(7), Some("Land"))];
+        cache
+            .record_landed(listed(landed(commits, &[21], runs), T - 40 * DAY), T, T)
+            .await
+            .unwrap();
+        merged_prs(&cache, &[(7, 'b')]).await;
+        let status = async |view: &PrView| {
+            let row = crate::agent::pr_status_row(view, T, &Default::default());
+            serde_json::to_value(&row).unwrap()["standing"].clone()
+        };
+        let view = cache.get_pr(id(1, 7)).await.unwrap().unwrap();
+        let Some(Expected::TooFew(few)) = view.main_ci_time.clone() else {
+            panic!("{:?}", view.main_ci_time)
+        };
+        assert_eq!((few.measure.n, few.history_not_read), (5, false));
+        let starts_ms = few.starts_ms.expect("the PR's commit waits");
+        // The history file: one green landing a day, of 20 minutes, from
+        // 50 days ago, every hour read.
+        let state = Dir::new("main-ci-history-state");
+        cache.keep_history(&state.0).unwrap();
+        let file = crate::history_file::path(&state.0, cache.account());
+        let now = crate::time::now_ms();
+        // Rows of one green landing a day, from 50 days before `to`.
+        let rows = |to: i64, first_oid: i64| {
+            let start = (to - 50 * DAY).div_euclid(HOUR);
+            let landings = (0..30)
+                .map(|i| Landing {
+                    repo_db_id: 1,
+                    oid: format!("{:040x}", first_oid + i),
+                    landed_at_ms: (start + i * 24) * HOUR + MIN,
+                    kind: "push".into(),
+                    position: 0,
+                    pr: PrLink::None,
+                    author_kind: None,
+                    ci: Ci::Pass,
+                    ci_on_tip: false,
+                    first: First::Ran {
+                        actions: Actions::Green,
+                        took_ms: Some(20 * MIN),
+                        ended_at_ms: Some(1),
+                        queued_ms: None,
+                    },
+                    attempts: Some(1),
+                    ship: "unreleased",
+                    released_at_ms: None,
+                    reverted_at_ms: None,
+                    gone: false,
+                })
+                .collect();
+            RepoRows {
+                repo_db_id: 1,
+                landings,
+                hours_read: (start..start + 30 * 24).collect(),
+            }
+        };
+        let start = (now - 50 * DAY).div_euclid(HOUR);
+        let mut conn = crate::history_file::open(&file, cache.account())
+            .unwrap()
+            .unwrap();
+        crate::history_file::write(&mut conn, &rows(now, 500), now).unwrap();
+        // A read that does not show the number never reads the file
+        // (review of #936).
+        let plain = cache.get_pr(id(1, 7)).await.unwrap().unwrap();
+        let Some(Expected::TooFew(not_asked)) = &plain.main_ci_time else {
+            panic!("{:?}", plain.main_ci_time)
+        };
+        assert_eq!(
+            (not_asked.measure.n, not_asked.history_not_read),
+            (5, false)
+        );
+        let view = cache.with_main_ci_history(plain).await;
+        let Some(Expected::Usual(u)) = &view.main_ci_time else {
+            panic!("{:?}", view.main_ci_time)
+        };
+        assert_eq!((u.measure.n, u.measure.source), (20, "history"));
+        assert_eq!(
+            (u.p50_ms, u.p90_ms, u.within_ms),
+            (20 * MIN, 20 * MIN, 25 * MIN)
+        );
+        assert_eq!(u.done_by_ms, Some(starts_ms + 25 * MIN));
+        // The window starts 90 days before the read and ends at the last
+        // hour read, 20 days ago, not at now (review of #936): the days
+        // count only what was read.
+        let window = u.measure.window.unwrap();
+        let from = window.from_ms + HISTORY_DAYS * DAY;
+        assert!((now..now + 60_000).contains(&from), "{window:?}");
+        assert_eq!(window.to_ms, (start + 30 * 24) * HOUR - 1);
+        assert_eq!(u.measure.coverage, Some(start * HOUR));
+        assert_eq!(u.oldest_ms, (start + 10 * 24) * HOUR + MIN);
+        assert_eq!(u.basis(Fit::Whole), "(20 landings, 20 days, history)");
+        let json = status(&view).await;
+        assert_eq!(json["main_ci_usual"]["to_ms"].as_i64(), Some(window.to_ms));
+        let n = &json["main_ci_usual"];
+        assert_eq!(json["main_ci_usual_unknown"], serde_json::Value::Null);
+        assert_eq!(
+            (n["landings"].as_u64(), n["source"].as_str()),
+            (Some(20), Some("history"))
+        );
+        assert_eq!(n["from_ms"].as_i64(), Some(u.oldest_ms));
+        // Following says the same for the PR, as of the fixture's time (at
+        // the real time its path ended): rows of 50 to 21 days before it.
+        crate::history_file::write(&mut conn, &rows(T, 600), T).unwrap();
+        drop(conn);
+        let mut choices = Choices::new();
+        choices.insert(
+            id(1, 7).to_string(),
+            Choice {
+                how: How::Follow,
+                at_ms: 1,
+            },
+        );
+        let followed = cache.followed(choices, T).await.unwrap();
+        let row = followed.rows.iter().find(|r| r.number() == 7).unwrap();
+        let Some(Waits::MainCi { expected, .. }) = &row.waits else {
+            panic!("{:?}", row.waits)
+        };
+        let Expected::Usual(f) = &**expected else {
+            panic!("{expected:?}")
+        };
+        assert_eq!(
+            (f.measure.n, f.measure.source, f.done_by_ms),
+            (20, "history", u.done_by_ms)
+        );
+        // Another ngt holds the file locked: the cache's answer, at once,
+        // marked as not read.
+        let lock = rusqlite::Connection::open(&file).unwrap();
+        lock.execute_batch(
+            "PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE; UPDATE meta SET value = value;",
+        )
+        .unwrap();
+        let at = std::time::Instant::now();
+        let view = cache
+            .with_main_ci_history(cache.get_pr(id(1, 7)).await.unwrap().unwrap())
+            .await;
+        let took = at.elapsed();
+        assert!(took < std::time::Duration::from_secs(1), "{took:?}");
+        let Some(Expected::TooFew(locked)) = &view.main_ci_time else {
+            panic!("{:?}", view.main_ci_time)
+        };
+        assert_eq!((locked.measure.n, locked.history_not_read), (5, true));
+        let json = status(&view).await;
+        assert_eq!(json["main_ci_usual"], "unknown");
+        assert_eq!(json["main_ci_usual_unknown"], "history_not_read");
+    }
+
+    /// ADR 0037, review of #936: a view reads the history file for all its
+    /// repos on one thread, and waits `HISTORY_READ_WAIT` in all, not per
+    /// repo. A read that does not answer by then leaves each repo's cache
+    /// answer, marked as not read. A read in time gives the history's
+    /// answer.
+    #[tokio::test]
+    async fn a_view_waits_for_the_history_file_once_for_all_its_repos() {
+        use crate::main_ci_time::{Expected, Kept, KeptLanding};
+        const MIN: i64 = 60_000;
+        const DAY: i64 = 86_400_000;
+        let window = crate::stats::Window {
+            from_ms: T - 90 * DAY,
+            to_ms: T,
+        };
+        // 20 green landings of 10 minutes.
+        fn kept(repo: u64, now_ms: i64) -> Kept {
+            Kept {
+                repo_db_id: repo,
+                landings: (0..20)
+                    .map(|i| KeptLanding {
+                        landed_at_ms: now_ms - (i + 1) * 3_600_000,
+                        first: "green",
+                        took_ms: Some(10 * MIN),
+                    })
+                    .collect(),
+                window: crate::stats::Window {
+                    from_ms: now_ms - 90 * DAY,
+                    to_ms: now_ms,
+                },
+                covered_from_ms: Some(now_ms - 90 * DAY),
+            }
+        }
+        fn fast(_: &Path, _: &AccountId, repo: u64, now_ms: i64) -> Result<Option<Kept>> {
+            Ok(Some(kept(repo, now_ms)))
+        }
+        // Repo 1 at once, each other repo 120 ms: each read is shorter
+        // than the wait, but together they are longer (review of #936).
+        fn slow(_: &Path, _: &AccountId, repo: u64, now_ms: i64) -> Result<Option<Kept>> {
+            if repo != 1 {
+                std::thread::sleep(std::time::Duration::from_millis(120));
+            }
+            Ok(Some(kept(repo, now_ms)))
+        }
+        let too_few = |repo| {
+            let none = Kept {
+                repo_db_id: repo,
+                landings: Vec::new(),
+                window,
+                covered_from_ms: None,
+            };
+            Expected::of_history(&none, Some(T))
+        };
+        let account = AccountId {
+            host: Host::github_com(),
+            user_db_id: 1,
+        };
+        let file = Path::new("history.db");
+        // Five repos, two rows of the first.
+        let mut expected: Vec<Expected> = [1, 1, 2, 3, 4, 5].map(too_few).to_vec();
+        crate::cache::main_ci_from_history(file, &account, expected.iter_mut().collect(), T, fast)
+            .await;
+        for e in &expected {
+            let Expected::Usual(u) = e else {
+                panic!("{e:?}")
+            };
+            assert_eq!(
+                (u.measure.n, u.done_by_ms),
+                (20, Some(T + 12 * MIN + 30_000))
+            );
+        }
+        let mut expected: Vec<Expected> = [1, 1, 2, 3, 4, 5].map(too_few).to_vec();
+        let at = std::time::Instant::now();
+        crate::cache::main_ci_from_history(file, &account, expected.iter_mut().collect(), T, slow)
+            .await;
+        let took = at.elapsed();
+        // One wait of 200 ms in all, never one per repo: repo 1 is read,
+        // repos 3 to 5 (240 ms and later) are not. A wait per repo would
+        // read them all. Repo 2 (120 ms) can fall either side.
+        assert!(took < std::time::Duration::from_millis(600), "{took:?}");
+        for (repo, e) in [1, 1, 2, 3, 4, 5].iter().zip(&expected) {
+            match (repo, e) {
+                (1, Expected::Usual(u)) => assert_eq!(u.measure.n, 20),
+                (2, _) => {}
+                (3..=5, Expected::TooFew(few)) => assert!(few.history_not_read, "{few:?}"),
+                _ => panic!("repo {repo}: {e:?}"),
+            }
+        }
+    }
+
     /// The history file's row of commit `c` (ADR 0037): repo, PR, author
     /// kind, CI, whose CI, first attempt, its time, attempts, sealed, rule.
     type HistoryRow = (

@@ -2359,8 +2359,13 @@ is the form for a column or a cut line; wide is the form for text.
   percentile, from the commit's first run (doc 72: true for 90 to 98%
   of later runs in six repos). A run whose first attempt ngt did not
   see leaves its landing out, as not known; it is never filled in with
-  a re-run. No line under 20, for a 90th percentile over 3 times the
-  median, for a repo with no Actions push run (another app's checks
+  a re-run. When the cache's 30 days hold under 20, the history file
+  answers by the same rule (ADR 0037, `docs/specs/history.md`): its
+  landings of the last 90 days, in the newest span of hours read
+  whole, and the source says `history`
+  (`(20 landings, 40 days, history)`). No line under 20
+  in both, when the file cannot be read, for a 90th percentile over 3
+  times the median, for a repo with no Actions push run (another app's checks
   have no time here), or before the push runs list was read. A number
   about one repo's CI, never about a person. Read with the PR in
   `get_pr`, off the frame, only at `main_ci`; `pr status` gives it as
