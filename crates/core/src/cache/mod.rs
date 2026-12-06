@@ -2163,8 +2163,9 @@ impl Cache {
             .await
     }
 
-    /// The followed PRs that no list reads whose detail the world sync
-    /// reads again (#928), claimed for that read: at most `per_sync`, and
+    /// The followed PRs whose detail the world sync reads again: those
+    /// that no list reads (#928), then listed ones with auto-merge on and
+    /// an old detail (#948), claimed for that read: at most `per_sync`, and
     /// `per_hour` in an hour over every process. Each with its node ID.
     /// See [`write::claim_follow_details`].
     pub async fn claim_follow_details(

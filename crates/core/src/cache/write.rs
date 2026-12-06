@@ -4060,14 +4060,22 @@ pub const LOG_KEPT_MS: i64 = 90 * 24 * 60 * 60 * 1000;
 
 /// The followed PRs whose detail the world sync reads again (#928,
 /// `follow.md`, section 2), claimed for that read in one IMMEDIATE
-/// transaction: open, followed and not muted, that no list read saw
-/// within the detail's limit (`standing::DETAIL_OLD_MS`; a section that
-/// keeps failing refreshes nothing), with no detail or one past that
-/// limit, and not claimed within it, so a read that failed waits too. The
+/// transaction: open, followed and not muted, not claimed within the
+/// detail's limit (`standing::DETAIL_OLD_MS`), so a read that failed
+/// waits too, and either
+/// - no list read saw it within that limit (a section that keeps failing
+///   refreshes nothing), with no detail or one past that limit; or
+/// - a list read saw it within that limit and says auto-merge is on for
+///   its head, with no detail of that head within the limit (#948): the
+///   list keeps it at `queue`, but whether GitHub holds it comes only
+///   from such a detail.
+///
+/// The first kind goes first: a list reads none of its facts, while the
+/// second has the list's and lacks only its track. In each kind, the
 /// least recently read or tried first. At most `per_sync`, and at most
-/// `per_hour` claims in the last hour, counted over every process: each
-/// claim stores its time on the row (`follow_read_ms`). Each PR with its
-/// node ID.
+/// `per_hour` claims in the last hour over both kinds, counted over every
+/// process: each claim stores its time on the row (`follow_read_ms`).
+/// Each PR with its node ID.
 pub(super) fn claim_follow_details(
     conn: &mut Connection,
     host: &Host,
@@ -4141,21 +4149,28 @@ fn follow_details_due(
     let keys: Vec<(u64, u64)> = ids.iter().map(|id| (id.repo_db_id, id.number)).collect();
     let keys = serde_json::to_string(&keys).expect("integers serialize");
     conn.prepare_cached(
-        "SELECT p.pk, p.repo_db_id, p.number, p.node_id
-         FROM json_each(?1) j
-         CROSS JOIN pull_requests p
-           ON p.repo_db_id = j.value ->> 0 AND p.number = j.value ->> 1
-         LEFT JOIN pr_detail_state d ON d.pr_pk = p.pk
-         WHERE p.state = 'open'
-           AND NOT EXISTS (SELECT 1 FROM section_members m
-                           WHERE m.pr_pk = p.pk
-                             AND m.last_seen_ms > ?2 AND m.last_seen_ms <= ?3)
-           AND (d.fetched_at_ms IS NULL OR d.fetched_at_ms <= ?2
-                OR d.fetched_at_ms > ?3)
-           AND (p.follow_read_ms IS NULL OR p.follow_read_ms <= ?2
-                OR p.follow_read_ms > ?3)
-         ORDER BY max(coalesce(d.fetched_at_ms, 0), coalesce(p.follow_read_ms, 0)),
-                  p.pk
+        "WITH f AS (
+           SELECT p.pk, p.repo_db_id, p.number, p.node_id, p.state, p.head_sha,
+                  p.auto_merge, p.auto_merge_head, p.follow_read_ms,
+                  d.fetched_at_ms AS detail_ms, d.head_oid AS detail_head,
+                  EXISTS (SELECT 1 FROM section_members m
+                          WHERE m.pr_pk = p.pk
+                            AND m.last_seen_ms > ?2 AND m.last_seen_ms <= ?3) AS listed
+           FROM json_each(?1) j
+           CROSS JOIN pull_requests p
+             ON p.repo_db_id = j.value ->> 0 AND p.number = j.value ->> 1
+           LEFT JOIN pr_detail_state d ON d.pr_pk = p.pk
+         )
+         SELECT pk, repo_db_id, number, node_id FROM f
+         WHERE state = 'open'
+           AND (follow_read_ms IS NULL OR follow_read_ms <= ?2 OR follow_read_ms > ?3)
+           AND CASE WHEN listed
+                 THEN auto_merge = 'on' AND auto_merge_head = head_sha
+                      AND (detail_head IS NOT head_sha
+                           OR detail_ms <= ?2 OR detail_ms > ?3)
+                 ELSE detail_ms IS NULL OR detail_ms <= ?2 OR detail_ms > ?3
+               END
+         ORDER BY listed, max(coalesce(detail_ms, 0), coalesce(follow_read_ms, 0)), pk
          LIMIT ?4",
     )
     .and_then(|mut s| {

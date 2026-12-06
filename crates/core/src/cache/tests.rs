@@ -5704,6 +5704,138 @@ async fn followed_details_are_claimed_within_their_caps() {
     assert_eq!(claim(later + hour + 1).await, [6, 1]);
 }
 
+/// A followed PR for the claims of #948: its head is `head` 40 times, and
+/// the list or the detail says `auto` about auto-merge.
+fn followed_row(n: u64, head: char, auto: Option<crate::merge::AutoMerge>) -> PrRecord {
+    let mut p = with_ci(pr(1, n, "a", 10), Some(CiState::Success), None);
+    let d = p.details.as_mut().unwrap();
+    d.head_sha = Some(head.to_string().repeat(40));
+    d.auto_merge = auto;
+    p
+}
+
+/// Follow PRs 1 to `last` of repo 1, as the follow file chooses them.
+fn follow_all(last: u64) -> crate::follows::Choices {
+    use crate::follows::{Choice, How};
+    let choice = Choice {
+        how: How::Follow,
+        at_ms: 1,
+    };
+    (1..=last).map(|n| (id(1, n).to_string(), choice)).collect()
+}
+
+/// #948: a followed PR that a list read saw within the hour is claimed
+/// when the list says auto-merge is on for its head and no detail of that
+/// head is under an hour old: missing, old, or of another head. Not with
+/// a fresh detail of its head, with auto-merge off, or not read. A PR no
+/// list read saw goes first; then the oldest detail.
+#[tokio::test]
+async fn listed_prs_with_auto_merge_on_are_claimed_when_their_detail_is_old() {
+    use crate::merge::AutoMerge;
+    let dir = Dir::new("follow-details-auto-merge");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let hour = crate::standing::DETAIL_OLD_MS;
+    let now = 10 * hour;
+    let on = Some(AutoMerge::On {
+        enabled_at_ms: Some(5),
+    });
+    let off = Some(AutoMerge::Off);
+    let read = |at: i64, p: PrRecord| {
+        let cache = cache.clone();
+        async move {
+            let mut d = detail(vec![], vec![]);
+            d.pr = p;
+            cache.record_pr_detail(at, d).await.unwrap();
+        }
+    };
+    // Details first: PR 2's and 4's are old, PR 5's is fresh but of an
+    // older head.
+    read(now - hour - 1, followed_row(2, 'a', on)).await;
+    read(now - hour - 1, followed_row(4, 'a', off)).await;
+    read(now - 10, followed_row(5, 'b', on)).await;
+    // PR 7 is in a section that no read saw within the hour.
+    cache
+        .record_section_fetch(fetch(
+            "t",
+            now - hour - 10,
+            true,
+            vec![followed_row(7, 'a', None)],
+        ))
+        .await
+        .unwrap();
+    let listed = vec![
+        followed_row(1, 'a', on),
+        followed_row(2, 'a', on),
+        followed_row(3, 'a', on),
+        followed_row(4, 'a', off),
+        followed_row(5, 'a', on),
+        followed_row(6, 'a', None),
+    ];
+    cache
+        .record_section_fetch(fetch("s", now - 2, true, listed))
+        .await
+        .unwrap();
+    // PR 3's detail of this head is fresh.
+    read(now - 1, followed_row(3, 'a', on)).await;
+    let got = cache
+        .claim_follow_details(follow_all(7), now, 10, 10)
+        .await
+        .unwrap();
+    let got: Vec<u64> = got.into_iter().map(|(id, _)| id.number).collect();
+    assert_eq!(got, [7, 1, 2, 5]);
+}
+
+/// #948: the caps hold over both kinds of claim: at most `per_sync` a
+/// time and `per_hour` an hour, a PR no list read saw first.
+#[tokio::test]
+async fn the_caps_hold_over_both_kinds_of_followed_detail_claims() {
+    use crate::merge::AutoMerge;
+    let dir = Dir::new("follow-details-both-caps");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let hour = crate::standing::DETAIL_OLD_MS;
+    let now = 10 * hour;
+    let on = Some(AutoMerge::On {
+        enabled_at_ms: Some(5),
+    });
+    // PR 1 in a section no read saw within the hour; PRs 2 to 4 listed,
+    // with auto-merge on and no detail.
+    cache
+        .record_section_fetch(fetch(
+            "t",
+            now - hour - 10,
+            true,
+            vec![followed_row(1, 'a', None)],
+        ))
+        .await
+        .unwrap();
+    let listed: Vec<PrRecord> = (2..=4).map(|n| followed_row(n, 'a', on)).collect();
+    cache
+        .record_section_fetch(fetch("s", now - 1, true, listed.clone()))
+        .await
+        .unwrap();
+    let follows = follow_all(4);
+    let claim = |at: i64| {
+        let (cache, follows) = (cache.clone(), follows.clone());
+        async move {
+            let got = cache.claim_follow_details(follows, at, 2, 3).await.unwrap();
+            got.into_iter()
+                .map(|(id, _)| id.number)
+                .collect::<Vec<u64>>()
+        }
+    };
+    assert_eq!(claim(now).await, [1, 2], "two a sync");
+    assert_eq!(claim(now).await, [3], "three an hour");
+    assert!(claim(now + hour / 2).await.is_empty(), "the hour holds");
+    // The claims passed, and the list read PRs 2 to 4 again: PR 1 goes
+    // first, then PR 4, never tried.
+    let later = now + hour + 1;
+    cache
+        .record_section_fetch(fetch("s", later - 1, true, listed))
+        .await
+        .unwrap();
+    assert_eq!(claim(later).await, [1, 4]);
+}
+
 /// Review of #942: each world sync counts the claims of the last hour.
 /// The count reads the claimed rows through their index, never every PR.
 #[tokio::test]

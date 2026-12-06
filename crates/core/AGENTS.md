@@ -1556,5 +1556,7 @@ actionable.
 - The world sync ends with a detail read of followed open PRs that no
   list read saw within the hour (`section_members.last_seen_ms`;
   `events::follow_details`, claimed by
-  `Cache::claim_follow_details`). A world sync test with such a PR sees
+  `Cache::claim_follow_details`), and of listed ones whose row says
+  auto-merge is on for its head with no detail of that head under an
+  hour old (#948). A world sync test with such a PR sees
   `pr_detail` calls on the fake, and they take its queued details.

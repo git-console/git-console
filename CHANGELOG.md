@@ -2859,6 +2859,12 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- A followed PR that a section lists with auto-merge on no longer reads
+  "not known" an hour after its detail was last read (#948). The list
+  keeps it at `queue`, but only a detail of its head under an hour old
+  says whether GitHub holds it. The world sync now reads that detail
+  again too, in the same caps (3 a sync, 60 an hour): PRs that no list
+  reads go first.
 - A PR's journey counts only a stable release as its release (#945),
   as its standing does since #904. Before, a PR only in `v2.0.0-rc.1`
   had the release stage done in `pr status` and the PR view, while its

@@ -327,7 +327,13 @@ to refresh its facts (#928), and nor has one whose sections keep
 failing: after its other reads the world sync (also `ngt sync`) reads
 the detail of such PRs again, open, followed and not muted, that no
 list read saw within the detail's limit (1 hour), with no detail or one
-past that limit, the least recently read or tried first. A claim on the row
+past that limit. The same read takes a followed open PR that a list read
+saw within the hour when the list says auto-merge is on for its head and
+no detail of that head is under an hour old (#948): the list keeps it at
+`queue`, but whether GitHub holds it (the track: on, or off with a
+blocker) comes only from such a detail. PRs that no list read saw go
+first, as a list reads none of their facts; then these. In each group,
+the least recently read or tried first. A claim on the row
 (`follow_read_ms`, cache rule 106) holds for that hour, also when the
 read fails, or its batch answers another count of PRs (the log says
 so); at most 3 a sync (one batch request) and 60 an hour over

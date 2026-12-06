@@ -1025,7 +1025,8 @@ pub const FOLLOW_DETAILS_PER_SYNC: usize = crate::provider::DETAIL_BATCH;
 /// 2026-12-06), so at most about 80 points an hour.
 pub const FOLLOW_DETAILS_PER_HOUR: usize = 60;
 
-/// Read again the detail of followed PRs that no list reads (#928,
+/// Read again the detail of followed PRs that no list reads (#928), and
+/// of listed ones with auto-merge on whose detail is old (#948;
 /// `follow.md`, section 2), as `Cache::claim_follow_details` picks them:
 /// in the background lane, never on the UI loop. A rate limit or a
 /// refused token stops the sync; another failure is logged and its PR
