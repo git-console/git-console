@@ -417,6 +417,34 @@ impl Placed {
     }
 }
 
+/// Whether a change's placement among all releases (`any`) says where it
+/// ships, and not its placement among the stable ones (`stable`, of the
+/// first stable release `stable_release`). The one rule of an issue's
+/// ship (`issues::ship_placement`, #927) and a PR's journey
+/// (`LandedRow::ship_placement`, #945). A prerelease is a stop on the way
+/// (#904): when no stable release holds the change yet, the first
+/// prerelease that does is its place, and a commit above it that was not
+/// read cannot release it. A revert before any stable release: `any` says
+/// whether a prerelease held the change first, or that this is not
+/// known; never "reverted" when that is not known. A repo that publishes
+/// prereleases makes releases.
+pub fn any_ships(any: &Placement, stable: &Placement, stable_release: &Release) -> bool {
+    let on_the_way = matches!(
+        any,
+        Placement::Release(Release::Tag {
+            prerelease: true,
+            ..
+        })
+    );
+    let no_stable = matches!(stable_release, Release::NotYet | Release::NoReleases);
+    match stable {
+        Placement::Reverted | Placement::Release(Release::NoReleases) => true,
+        Placement::Release(Release::NotYet) => on_the_way,
+        Placement::RevertNotKnown => on_the_way && no_stable,
+        _ => false,
+    }
+}
+
 /// Where a landed change stands among the stable releases only (#904):
 /// `RepoReverts::place` of its repo's list without the prereleases, by
 /// the same rules (placement, reverts, a revert of a revert).
@@ -2172,6 +2200,39 @@ impl LandedRow {
     /// Its repo has only ever published prereleases (#904).
     pub fn only_prereleases(&self) -> bool {
         self.stable.as_ref().is_some_and(|s| s.only_prereleases)
+    }
+
+    /// Where its change ships (#945), by the rule of an issue's ship
+    /// (`any_ships`, #927): its first stable release, or, with none yet,
+    /// the first prerelease that holds it. With the time from the landing
+    /// to that release (`released_after_ms` or `stable_after_ms`).
+    pub fn ship_placement(&self) -> (Placement, Option<i64>) {
+        let any = self.placement();
+        let stable = self.stable_placement();
+        match any_ships(&any, &stable, &self.stable_release()) {
+            true => (any, self.released_after_ms),
+            false => (stable, self.stable_after_ms()),
+        }
+    }
+
+    /// The first prerelease that holds it, before any stable one (#904):
+    /// a stop on the way. Its tag, and its publish time when it is a
+    /// GitHub Release. `None`: its first release is stable, or none is
+    /// known. The standing and the PR's journey read this one rule (#945).
+    pub fn first_prerelease(&self) -> Option<(&str, Option<i64>)> {
+        match (self.placement(), &self.release) {
+            (
+                Placement::Release(Release::Tag { .. }) | Placement::RevertNotKnown,
+                Release::Tag {
+                    name,
+                    prerelease: true,
+                },
+            ) => Some((
+                name.as_str(),
+                (self.released_after_ms).map(|after| self.landed_at_ms + after),
+            )),
+            _ => None,
+        }
     }
 
     /// It reached the branch without a PR (NEX-162): a direct push the

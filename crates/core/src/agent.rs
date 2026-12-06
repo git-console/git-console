@@ -2422,6 +2422,11 @@ fn journey_record(pr: &crate::cache::PrView, now_ms: i64) -> r::Journey {
             stage: stage(Kind::Release),
             tag: release.map(|(tag, _)| clean(tag)),
             prerelease: release.map(|(_, pre)| *pre),
+            first_prerelease: j.prerelease.as_ref().map(|p| r::StandingPrerelease {
+                tag: clean(&p.name),
+                at_ms: p.at_ms,
+                only_prereleases: p.only,
+            }),
             reverted_by: j.reverted_by.clone().map(commit_link),
             reverted_by_unknown: j.reverted_by_unknown,
         },

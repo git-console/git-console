@@ -2859,6 +2859,23 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- A PR's journey counts only a stable release as its release (#945),
+  as its standing does since #904. Before, a PR only in `v2.0.0-rc.1`
+  had the release stage done in `pr status` and the PR view, while its
+  standing said `prereleased`. Now the stage waits until a stable
+  release holds the change, and is done at that release's own time. The
+  prerelease is a stop on the way: `pr status` names it in the release
+  stage's new `first_prerelease` (`{tag, at_ms, only_prereleases}`), and
+  the PR view says `in v2.0.0-rc.1 (pre) · no stable yet` where the
+  Path does not say it. A repo that has only ever published prereleases
+  still ends at its first one; there `tag` is that prerelease and
+  `first_prerelease` is `null`, as for an issue. The stage uses the
+  rule of an issue's `ship` (#927), so a PR and the issue it fixes give
+  one answer: in a prerelease with an unread commit above it, the stage
+  is `none`, not `unknown`; reverted before any stable release, where it
+  is not known whether a prerelease held it first, it is `unknown`, not
+  `reverted`. Landed and its rows keep the first release of any kind,
+  with `(pre)`.
 - An issue whose fix is only in a prerelease is no longer shown as
   released (#927). A prerelease is a stop on the way, as for PRs
   (#904): only a stable release ships a fix. The row's tag is

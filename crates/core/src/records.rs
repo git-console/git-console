@@ -1406,7 +1406,19 @@ pub struct ReleaseStage {
     pub stage: Stage,
     /// The release or tag; `null` unless `done`.
     pub tag: Option<String>,
+    /// Whether `tag` is a prerelease; `null` unless `done`. Only a stable
+    /// release makes a change released (#904, #945): `true` only in a
+    /// repo that has only ever published prereleases, whose path ends at
+    /// its first one.
     pub prerelease: Option<bool>,
+    /// The first prerelease that holds the change, before any stable
+    /// release (#945, as `standing.prerelease`): a stop on the way. With
+    /// `none`, the change waits for a stable release; with `done`, it is
+    /// the stop it made. `null`: none, or not known; and in a repo that
+    /// has only ever published prereleases, where `tag` is the prerelease,
+    /// with `prerelease: true`. So `only_prereleases` is always `false`
+    /// here.
+    pub first_prerelease: Option<StandingPrerelease>,
     /// The commit that reverts the change, or one of a rebase merge's
     /// commits (#662). With `done`, it landed after the release: that
     /// release holds the change, a later one may not. `null`: none stored,

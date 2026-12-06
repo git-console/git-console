@@ -109,6 +109,20 @@ Rules
   track, and a revert after it leaves the change in it (`off`,
   `reverted`). With the stable release not known, the stage stays
   `prereleased` and the track is `unknown`, `release_not_known`.
+- The PR's journey reads the same rule (#945): its `release` stage is
+  done at the first stable release, or, in a repo that has only ever
+  published prereleases, at its first prerelease. A prerelease before
+  a stable one is a stop on the way (`Journey::prerelease`,
+  `LandedRow::first_prerelease`, the standing's `prerelease`). So the
+  stage is done exactly where the standing ends at `released` or at an
+  ended `prereleased`; at `prereleased` on the way it is not done. It
+  joins the two placements by the rule of an issue's ship
+  (`landed::any_ships`, #927), so a PR and the issue it fixes say the
+  same: a commit above a prerelease that was not read leaves the stage
+  `none`, not `unknown`; a revert before any stable release, where
+  whether a prerelease held the change first is not known, is
+  `unknown`, not `reverted`. In a repo that has only ever published
+  prereleases, the prerelease is the release, and no stop on the way.
 - A released change that is reverted later keeps its release:
   `released`, off, `reverted`. A failing check after the release does
   not change it. When that revert was itself reverted, `reverted_by` is

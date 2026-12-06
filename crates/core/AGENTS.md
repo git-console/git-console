@@ -1524,9 +1524,16 @@ actionable.
   standing, the log and Shipped read the stable one. An issue's ship
   has no `LandedRow`: the cache places the fix twice, with all
   releases and with `landed::stable_tags`, and `issues::ship_placement`
-  joins them (#927). `Ship::In { prerelease: true }` alone is not "on
-  the way": ask `Ship::on_the_way()`. With `only_prereleases` (the
-  repo publishes only prereleases, `TagState`) it is the end, as
+  joins them (#927). The PR's journey (#945) joins its row's two
+  placements with `LandedRow::ship_placement`; both call
+  `landed::any_ships`, the one rule: never join them a second way
+  (review of #947 found two answers for one change).
+  `first_prerelease()` is the one rule of the stop on the way. A
+  `LandedRow` test fixture with a prerelease `release` and `stable:
+  None` is a stable placement not read (`Release::Unknown`): give it a
+  `Stable`, as the cache does. `Ship::In { prerelease: true }` alone is
+  not "on the way": ask `Ship::on_the_way()`. With `only_prereleases`
+  (the repo publishes only prereleases, `TagState`) it is the end, as
   `Standing::ended`; with `reverted_by` the revert decides. Every
   reader (filter, JSON, journey, TUI and CLI words) goes by these.
 - A new schema step that adds a column: every `UNDO_` text in

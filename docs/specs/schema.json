@@ -3330,7 +3330,19 @@
                 "null"
               ]
             },
+            "first_prerelease": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/StandingPrerelease"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The first prerelease that holds the change, before any stable\nrelease (#945, as `standing.prerelease`): a stop on the way. With\n`none`, the change waits for a stable release; with `done`, it is\nthe stop it made. `null`: none, or not known; and in a repo that\nhas only ever published prereleases, where `tag` is the prerelease,\nwith `prerelease: true`. So `only_prereleases` is always `false`\nhere."
+            },
             "prerelease": {
+              "description": "Whether `tag` is a prerelease; `null` unless `done`. Only a stable\nrelease makes a change released (#904, #945): `true` only in a\nrepo that has only ever published prereleases, whose path ends at\nits first one.",
               "type": [
                 "boolean",
                 "null"
@@ -3392,6 +3404,7 @@
             "unknown_reason",
             "tag",
             "prerelease",
+            "first_prerelease",
             "reverted_by",
             "reverted_by_unknown"
           ],
@@ -15824,7 +15837,19 @@
                 "null"
               ]
             },
+            "first_prerelease": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/StandingPrerelease"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The first prerelease that holds the change, before any stable\nrelease (#945, as `standing.prerelease`): a stop on the way. With\n`none`, the change waits for a stable release; with `done`, it is\nthe stop it made. `null`: none, or not known; and in a repo that\nhas only ever published prereleases, where `tag` is the prerelease,\nwith `prerelease: true`. So `only_prereleases` is always `false`\nhere."
+            },
             "prerelease": {
+              "description": "Whether `tag` is a prerelease; `null` unless `done`. Only a stable\nrelease makes a change released (#904, #945): `true` only in a\nrepo that has only ever published prereleases, whose path ends at\nits first one.",
               "type": [
                 "boolean",
                 "null"
@@ -15886,6 +15911,7 @@
             "unknown_reason",
             "tag",
             "prerelease",
+            "first_prerelease",
             "reverted_by",
             "reverted_by_unknown"
           ],

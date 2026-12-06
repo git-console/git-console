@@ -150,6 +150,7 @@ expression: v
         },
         "release": {
           "at_ms": null,
+          "first_prerelease": null,
           "prerelease": null,
           "reverted_by": null,
           "reverted_by_unknown": false,

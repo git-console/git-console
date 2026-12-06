@@ -1210,33 +1210,12 @@ pub fn ship_placement(
     any: crate::landed::Placed,
     stable: Option<crate::landed::Placed>,
 ) -> (Placement, Option<RevertLink>) {
-    use crate::landed::Release;
-    let Some(stable) = stable else {
-        return (any.placement(), Some(any.by));
-    };
-    let on_the_way = matches!(
-        any.placement(),
-        Placement::Release(Release::Tag {
-            prerelease: true,
-            ..
-        })
-    );
-    let no_stable = matches!(stable.release, Release::NotYet | Release::NoReleases);
-    match stable.placement() {
-        // Reverted before any stable release: whether a prerelease held
-        // it before the revert is the placement among all releases to
-        // say (`AfterRelease`, `Reverted`, or `RevertReleaseNotKnown`),
-        // never "reverted" when that is not known (#927).
-        Placement::Reverted => (any.placement(), Some(any.by)),
-        Placement::Release(Release::NotYet | Release::NoReleases) if on_the_way => {
-            (any.placement(), Some(any.by))
+    // One rule with a PR's journey (`LandedRow::ship_placement`, #945).
+    match stable {
+        Some(s) if !crate::landed::any_ships(&any.placement(), &s.placement(), &s.release) => {
+            (s.placement(), Some(s.by))
         }
-        // No stable release holds it, and a commit above it was not read:
-        // `any.by` says that a later revert is not known (`unread_above`).
-        Placement::RevertNotKnown if on_the_way && no_stable => (any.placement(), Some(any.by)),
-        // The repo publishes prereleases: it makes releases.
-        Placement::Release(Release::NoReleases) => (any.placement(), Some(any.by)),
-        placement => (placement, Some(stable.by)),
+        _ => (any.placement(), Some(any.by)),
     }
 }
 

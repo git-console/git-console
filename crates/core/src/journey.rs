@@ -27,11 +27,15 @@
 //! - merged: GitHub's merge time, and who merged.
 //! - CI on the default branch: when the last workflow run on the landed
 //!   commit ended, as the landed store reads it (NEX-50, NEX-333).
-//! - release: the first release that holds the landed commit, by
+//! - release: the first stable release that holds the landed commit, by
 //!   ancestry (NEX-65, NEX-313), unless the change was reverted or that
-//!   is not known (#662, `LandedRow::placement`); its publish time when it
-//!   is a GitHub Release, none for a tag. Its wait counts from the merge (DORA's
-//!   lead time, the "released in" bots).
+//!   is not known (#662, `LandedRow::ship_placement`, the rule of an
+//!   issue's ship); its publish time when it is a GitHub Release, none
+//!   for a tag. Its wait counts from the merge (DORA's lead time, the
+//!   "released in" bots). A prerelease is a stop on the way (#904, #945,
+//!   `Journey::prerelease`), as the standing says: in a repo that has
+//!   only ever published prereleases, the first prerelease is the
+//!   release (`Standing::ended`).
 
 use ngt_proto::PrState;
 
@@ -228,8 +232,16 @@ pub struct Journey {
     /// Why CI's stage, `done`, has no time (#663). `None`: it has one, or is
     /// not done.
     pub ci_no_time: Option<NoTime>,
-    /// The first release that holds it, when it is a release or a tag.
+    /// The release that holds it, when it is a release or a tag, and
+    /// whether it is a prerelease: the first stable one (#945), or the
+    /// first prerelease in a repo that has only ever published them.
     pub release: Option<(String, bool)>,
+    /// The first prerelease that holds it, before any stable one (#945,
+    /// as `Standing::prerelease`): a stop on the way. With no stable
+    /// release yet the release stage is not done. `None`: none, or not
+    /// known; and in a repo that has only ever published prereleases,
+    /// where `release` is the prerelease (as `issue_journey`).
+    pub prerelease: Option<crate::standing::Prerelease>,
     /// The commit that reverts it, or one of a rebase merge's commits, and
     /// its PR (#662): also one after its release. `None`: none stored.
     pub reverted_by: Option<(String, PrLink)>,
@@ -523,6 +535,7 @@ pub fn of(input: &Input<'_>) -> Journey {
     let mut ci = None;
     let mut ci_no_time = None;
     let mut release = None;
+    let mut prerelease = None;
     let reverted_by = input.landing.and_then(|l| {
         l.commits.iter().find_map(|c| match &c.reverted_by {
             RevertLink::Commit { oid, pr } => Some((oid.clone(), *pr)),
@@ -563,11 +576,39 @@ pub fn of(input: &Input<'_>) -> Journey {
                     Ci::Running | Ci::Waiting | Ci::Pending | Ci::NoRuns => NONE,
                     Ci::Unknown => (State::Unknown(Why::LandedUnknown), None),
                 };
-                let placement = tip.placement();
+                // Only a stable release ends the path, as the standing
+                // says (#904, #945), by the rule of an issue's ship
+                // (#927). In a repo that has only ever published
+                // prereleases, the prerelease is the release itself, and
+                // no stop on the way (as `issue_journey`).
+                let only = tip.only_prereleases();
+                prerelease = match only {
+                    true => None,
+                    false => {
+                        (tip.first_prerelease()).map(|(name, at_ms)| crate::standing::Prerelease {
+                            name: name.to_owned(),
+                            at_ms,
+                            only,
+                        })
+                    }
+                };
+                let (placement, after) = tip.ship_placement();
                 let release_stage = match &placement {
-                    Placement::Release(Release::Tag { name, prerelease }) => {
-                        release = Some((name.clone(), *prerelease));
-                        done(tip.released_after_ms.map(|after| tip.landed_at_ms + after))
+                    // In a prerelease, no stable yet: on the way. Reverted
+                    // before any stable release: none will hold it, and
+                    // the revert decides (#927).
+                    Placement::Release(Release::Tag {
+                        prerelease: true, ..
+                    }) if !only => match reverted_by {
+                        Some(_) => (State::Reverted, None),
+                        None => NONE,
+                    },
+                    Placement::Release(Release::Tag {
+                        name,
+                        prerelease: pre,
+                    }) => {
+                        release = Some((name.clone(), *pre));
+                        done(after.map(|after| tip.landed_at_ms + after))
                     }
                     Placement::Release(Release::NotYet) => NONE,
                     Placement::Release(Release::NoReleases) => (State::NoReleases, None),
@@ -625,6 +666,7 @@ pub fn of(input: &Input<'_>) -> Journey {
         ci,
         ci_no_time,
         release,
+        prerelease,
         reverted_by,
         reverted_by_unknown,
     }
@@ -1207,6 +1249,224 @@ mod tests {
             State::Unknown(Why::LandedUnknown)
         );
         assert_eq!(j.stage(Kind::Release).state, State::NoReleases);
+    }
+
+    /// #945: only a stable release ends the journey, as the standing says
+    /// (#904). In rc.1 only, the release stage waits, and rc.1 is a stop
+    /// on the way. Then v2.0.0 holds it: done at the stable release's own
+    /// time. A repo that has only ever published prereleases ends at its
+    /// first one. A revert after rc.1, before any stable release: not
+    /// released. Each time the stage is done exactly when the standing
+    /// ends.
+    #[test]
+    fn only_a_stable_release_ends_the_journey() {
+        use crate::landed::{LandedRow, RevertState, Stable};
+        use crate::standing::Prerelease;
+        let life = Life {
+            merged_at_ms: Some(10 * H),
+            journey: Some(JourneyFacts::default()),
+            ..Life::default()
+        };
+        let of_tip = |tip: &LandedRow| {
+            let landing = PrLanding {
+                commits: vec![tip.clone()],
+                branch: Some("main".into()),
+                synced: true,
+                read_ms: Some(50 * H),
+                ..Default::default()
+            };
+            let mut i = input(PrState::Merged, Some(&life));
+            i.landing = Some(&landing);
+            (of(&i), crate::standing::of_landing(&landing, 100 * H))
+        };
+        let stable = |release: Release, revert: RevertState, after: Option<i64>, only: bool| {
+            Some(Box::new(Stable {
+                release,
+                revert,
+                released_after_ms: after,
+                only_prereleases: only,
+            }))
+        };
+        let rc = |only: bool| Prerelease {
+            name: "v2.0.0-rc.1".into(),
+            at_ms: Some(30 * H),
+            only,
+        };
+        let v2 = Release::Tag {
+            name: "v2.0.0".into(),
+            prerelease: false,
+        };
+        // rc.1 holds it, published 20 h after it landed.
+        let mut tip = landed_row(10 * H);
+        tip.ci = Ci::Pass;
+        tip.release = Release::Tag {
+            name: "v2.0.0-rc.1".into(),
+            prerelease: true,
+        };
+        tip.released_after_ms = Some(20 * H);
+        let release_of = |j: &Journey| {
+            let s = j.stage(Kind::Release);
+            (s.state, s.at_ms)
+        };
+
+        // In rc.1 only: on the way.
+        tip.stable = stable(Release::NotYet, RevertState::None, None, false);
+        let (j, s) = of_tip(&tip);
+        assert_eq!(release_of(&j), (State::None, None));
+        assert_eq!((j.release, j.prerelease), (None, Some(rc(false))));
+        assert_eq!(
+            (s.stage, s.ended(), s.prerelease),
+            (crate::standing::Stage::Prereleased, false, Some(rc(false)))
+        );
+
+        // Then v2.0.0, 50 h after it landed: done at its time, from the
+        // merge; rc.1 is the stop it made.
+        tip.stable = stable(v2.clone(), RevertState::None, Some(50 * H), false);
+        let (j, s) = of_tip(&tip);
+        assert_eq!(release_of(&j), (State::Done, Some(60 * H)));
+        assert_eq!(j.stage(Kind::Release).wait.map(|w| w.ms), Some(50 * H));
+        assert_eq!(
+            (j.release, j.prerelease),
+            (Some(("v2.0.0".into(), false)), Some(rc(false)))
+        );
+        assert_eq!(
+            (s.stage, s.ended(), s.release.as_deref(), s.since_ms),
+            (
+                crate::standing::Stage::Released,
+                true,
+                Some("v2.0.0"),
+                Some(60 * H)
+            )
+        );
+
+        // A repo that has only ever published prereleases: rc.1 is its
+        // end, the release itself, and no stop on the way (review of #947,
+        // as the issue's journey).
+        tip.stable = stable(Release::NotYet, RevertState::None, None, true);
+        let (j, s) = of_tip(&tip);
+        assert_eq!(release_of(&j), (State::Done, Some(30 * H)));
+        assert_eq!(
+            (j.release, j.prerelease),
+            (Some(("v2.0.0-rc.1".into(), true)), None)
+        );
+        assert_eq!(
+            (s.stage, s.ended(), s.since_ms),
+            (crate::standing::Stage::Prereleased, true, Some(30 * H))
+        );
+
+        // Reverted after rc.1, before any stable release: v2.0.0 holds the
+        // revert too. Not released; rc.1 held it on the way.
+        tip.revert = RevertState::AfterRelease;
+        tip.reverted_by = RevertLink::Commit {
+            oid: "f".repeat(40),
+            pr: PrLink::Pr(7),
+        };
+        tip.stable = stable(v2, RevertState::Reverted, None, false);
+        let (j, s) = of_tip(&tip);
+        assert_eq!(release_of(&j), (State::Reverted, None));
+        assert_eq!((j.release, j.prerelease), (None, Some(rc(false))));
+        assert_eq!(
+            (s.stage, s.ended()),
+            (crate::standing::Stage::Prereleased, false)
+        );
+    }
+
+    /// Review of #947: the PR's journey and an issue's ship join the two
+    /// placements by one rule (`landed::any_ships`). In a prerelease, no
+    /// stable release yet, and a commit above it not read: not released,
+    /// on the way; that commit cannot release it. Reverted before any
+    /// stable release, and whether a prerelease held it first is not
+    /// known: not known, never "reverted".
+    #[test]
+    fn the_journey_and_an_issue_place_a_change_alike() {
+        use crate::issues::{ShipUnknown, ship_placement};
+        use crate::landed::{LandedRow, Placed, RevertState, Stable};
+        let life = Life {
+            merged_at_ms: Some(10 * H),
+            journey: Some(JourneyFacts::default()),
+            ..Life::default()
+        };
+        let rc = Release::Tag {
+            name: "v2.0.0-rc.1".into(),
+            prerelease: true,
+        };
+        let by = RevertLink::Commit {
+            oid: "f".repeat(40),
+            pr: PrLink::Pr(7),
+        };
+        // A landed row, and the same two placements as an issue's fix.
+        let row = |release: &Release, revert, link: &RevertLink, stable: (Release, RevertState)| {
+            let mut tip = landed_row(10 * H);
+            tip.ci = Ci::Pass;
+            tip.release = release.clone();
+            tip.revert = revert;
+            tip.reverted_by = link.clone();
+            tip.released_after_ms = matches!(release, Release::Tag { .. }).then_some(20 * H);
+            tip.stable = Some(Box::new(Stable {
+                release: stable.0.clone(),
+                revert: stable.1,
+                released_after_ms: None,
+                only_prereleases: false,
+            }));
+            let any = Placed {
+                release: release.clone(),
+                revert,
+                by: link.clone(),
+            };
+            let stable = Placed {
+                release: stable.0,
+                revert: stable.1,
+                by: link.clone(),
+            };
+            (tip, ship_placement(any, Some(stable)).0)
+        };
+        let journey = |tip: &LandedRow| {
+            let landing = PrLanding {
+                commits: vec![tip.clone()],
+                branch: Some("main".into()),
+                synced: true,
+                read_ms: Some(50 * H),
+                ..Default::default()
+            };
+            let mut i = input(PrState::Merged, Some(&life));
+            i.landing = Some(&landing);
+            let j = of(&i);
+            (j.stage(Kind::Release).state, j.release, j.prerelease)
+        };
+
+        // In rc.1; among the stable releases, the unread commit above it
+        // makes a revert not known.
+        let (tip, issue) = row(
+            &rc,
+            RevertState::None,
+            &RevertLink::Unknown,
+            (Release::NotYet, RevertState::NotKnown),
+        );
+        assert_eq!(issue, Placement::Release(rc.clone()));
+        assert_eq!(tip.ship_placement().0, issue);
+        let (state, release, prerelease) = journey(&tip);
+        assert_eq!((state, release), (State::None, None));
+        assert_eq!(prerelease.map(|p| p.name), Some("v2.0.0-rc.1".into()));
+
+        // Reverted before any stable release; whether a release held it
+        // before the revert is not known.
+        let (tip, issue) = row(
+            &Release::Unknown,
+            RevertState::ReleaseNotKnown,
+            &by,
+            (Release::NotYet, RevertState::Reverted),
+        );
+        assert_eq!(issue, Placement::RevertReleaseNotKnown);
+        assert_eq!(tip.ship_placement().0, issue);
+        let (state, release, prerelease) = journey(&tip);
+        assert_eq!(
+            (state, release, prerelease),
+            (
+                State::Unknown(Why::Ship(ShipUnknown::RevertReleaseNotKnown)),
+                None,
+                None
+            )
+        );
     }
 
     fn approvals(approvals: Vec<ReviewRecord>, items: Vec<Item>) -> Life {

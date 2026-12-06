@@ -19668,6 +19668,47 @@ mod flow_rows {
             );
             assert_eq!((&s.prerelease, s.since_ms), (&prerelease, since), "{name}");
             assert_eq!((s.ended(), row.ended()), (ended, ended), "{name}");
+            // #945: the PR's journey and `pr status` say what the standing
+            // says. The release stage is done only where the path ended,
+            // at the standing's time; a prerelease before it is a stop.
+            let view = cache.get_pr(id(1, 70)).await.unwrap().unwrap();
+            let j = crate::journey::of_view(&view, T);
+            let r = j.stage(crate::journey::Kind::Release);
+            let done = r.state == crate::journey::State::Done;
+            assert_eq!(
+                (done, r.at_ms),
+                (ended, since.filter(|_| ended)),
+                "{name}: journey"
+            );
+            let only = prerelease.as_ref().filter(|p| p.only);
+            let tag = release.or(only.map(|p| p.name.as_str()));
+            assert_eq!(
+                j.release.as_ref().map(|(t, _)| t.as_str()),
+                tag,
+                "{name}: journey"
+            );
+            // In a repo of prereleases only, the prerelease is the release
+            // itself, and no stop on the way (review of #947, as the
+            // issue's journey).
+            let stop = prerelease.clone().filter(|p| !p.only);
+            assert_eq!(j.prerelease, stop, "{name}: journey");
+            let status = crate::agent::pr_status_row(&view, T, &Default::default());
+            let status = serde_json::to_value(&status).unwrap();
+            let journey = &status["journey"]["release"];
+            assert_eq!(
+                (
+                    status["standing"]["stage"].as_str(),
+                    journey["state"] == "done",
+                    journey["tag"].as_str(),
+                ),
+                (Some(stage.as_str()), ended, tag),
+                "{name}: pr status"
+            );
+            assert_eq!(
+                journey["first_prerelease"]["tag"].as_str(),
+                stop.as_ref().map(|p| p.name.as_str()),
+                "{name}: pr status"
+            );
         }
         let news: Vec<(String, String)> = (super::change_events(&cache).into_iter())
             .filter(|(kind, _, silent)| !silent && kind.ends_with("released"))
@@ -21911,22 +21952,27 @@ mod flow_rows {
             (109, '3'),
         ];
         merged_prs(&cache, &numbers).await;
-        let check = async |want: [&str; 6]| {
+        let check = async |want: [Said; 6]| {
             for ((number, c), want) in numbers.iter().zip(want) {
-                assert_eq!(
-                    said(&cache, *number, *c).await,
-                    Said::all(want),
-                    "#{number}"
-                );
+                assert_eq!(said(&cache, *number, *c).await, want, "#{number}");
             }
         };
+        let all = Said::all;
+        // #945: the journey and `pr status` place #102 among the stable
+        // releases only, as the standing does (#904): in the pre-release
+        // alone it is on the way. The others keep its first release.
+        let on_the_way = |word: &str, stable: &str| Said {
+            journey: stable.into(),
+            status: stable.into(),
+            ..Said::all(word)
+        };
         check([
-            "revert_not_known",
-            "v1.0.0-rc true",
-            "reverted",
-            "revert_reverted",
-            "unreleased",
-            "not_placed",
+            all("revert_not_known"),
+            on_the_way("v1.0.0-rc true", "unreleased"),
+            all("reverted"),
+            all("revert_reverted"),
+            all("unreleased"),
+            all("not_placed"),
         ])
         .await;
         // The tip, as a row from before NEX-69: its message was not read. It
@@ -21942,13 +21988,16 @@ mod flow_rows {
             }
         };
         links_read(0);
+        // No stable release holds #102. The unread tip above its
+        // pre-release could revert it, but cannot release it: not
+        // released, on the way, as the issue says (review of #947).
         check([
-            "revert_not_known",
-            "v1.0.0-rc true",
-            "revert_undone_not_known",
-            "revert_reverted",
-            "unreleased",
-            "not_placed",
+            all("revert_not_known"),
+            on_the_way("v1.0.0-rc true", "unreleased"),
+            all("revert_undone_not_known"),
+            all("revert_reverted"),
+            all("unreleased"),
+            all("not_placed"),
         ])
         .await;
         links_read(1);
@@ -21957,12 +22006,12 @@ mod flow_rows {
         none.releases = Some(tags(TagSource::None, None));
         cache.record_landed(none, T + 1, T + 1).await.unwrap();
         check([
-            "no_releases",
-            "no_releases",
-            "reverted",
-            "revert_reverted",
-            "no_releases",
-            "no_releases",
+            all("no_releases"),
+            all("no_releases"),
+            all("reverted"),
+            all("revert_reverted"),
+            all("no_releases"),
+            all("no_releases"),
         ])
         .await;
     }

@@ -848,7 +848,8 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   `ship` to say that a change shipped. `released` with a `reverted_by` is
   a change that a later commit reverts: that release holds it, a later
   one may not. In `pr status` the journey's `release`
-  stage says the same: `state` `reverted`, or `unknown` with one of
+  stage says the same among the stable releases only (#945; a change
+  only in a prerelease is `none` there): `state` `reverted`, or `unknown` with one of
   these reasons, and `reverted_by`; an issue's ship has `reverted_by`
   too. Those two name a commit or are `null`, and `reverted_by_unknown`
   beside them is `true` when ngt cannot tell whether one reverts it: a
@@ -1193,9 +1194,26 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   `landed`; `at_ms` and `wait_ms` are of the last GitHub Actions push run
   with `source: "actions"`, never the end of all CI, and `null` without
   such a time, with the reason in `time_unknown`, as `ci_took_unknown`,
-  #663) and `release` (`tag`, `prerelease`; `at_ms` is a GitHub
+  #663) and `release` come from the landed store. `release` (#945,
+  as the standing, #904) is done at the first stable release that
+  holds the change, or, in a repo that has only ever published
+  prereleases, at its first prerelease; `tag` and `prerelease` name it
+  (`prerelease: true` only in that case), `null` unless `done`. Its
+  `first_prerelease` is the first prerelease that holds the change
+  before any stable one, `{tag, at_ms, only_prereleases}` as the
+  standing's `prerelease`, else `null`: with `none` the change waits
+  for a stable release (the standing's `prereleased`), with `done` it is
+  the stop it made. In a repo that has only ever published prereleases
+  it is `null`: `tag` is the prerelease, with `prerelease: true`, as an
+  issue's `ship` says it. So its `only_prereleases` is always `false`.
+  The stage joins the two placements by the rule of an issue's `ship`
+  (#927, `landed::any_ships`), so the two never differ: in a
+  prerelease, with no stable release yet, it is `none` also when a
+  commit above it was not read; reverted before any stable release, and
+  whether a prerelease held it first is not known, it is `unknown`
+  (`revert_release_not_known`), never `reverted`. `at_ms` is a GitHub
   Release's publish time, `null` for a tag; its wait counts from the
-  merge, as DORA's lead time does) come from the landed store.
+  merge, as DORA's lead time does.
   The stages come from the stored detail (`read_at_ms`); the detail
   read asks for them at no extra cost.
   `drift` (NEX-387) says what landed on the PR's base branch since its

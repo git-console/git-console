@@ -1934,10 +1934,16 @@ mod merged_pr {
             name: "v2.102.0-rc.1".into(),
             prerelease: true,
         };
-        h.app.update(&Update::Pr(Box::new(merged(
-            vec![landed('a', Ci::Fail, pre)],
-            None,
-        ))));
+        // In the prerelease only, as the cache places it (#945): no
+        // stable release holds it yet, so the journey waits on.
+        let mut row = landed('a', Ci::Fail, pre);
+        row.stable = Some(Box::new(ngt_core::landed::Stable {
+            release: Release::NotYet,
+            revert: ngt_core::landed::RevertState::None,
+            released_after_ms: None,
+            only_prereleases: false,
+        }));
+        h.app.update(&Update::Pr(Box::new(merged(vec![row], None))));
         insta::assert_snapshot!(h.screen(80, 24));
     }
 
@@ -2862,6 +2868,48 @@ mod journey_line {
             said.contains("in the merge queue · 14m ago ? stage times not read yet"),
             "{said}"
         );
+    }
+
+    /// Review of #947: in a prerelease only, with CI on main green, the
+    /// Path says "in v2.102.0-rc.1 (pre) · no stable yet". The Journey's
+    /// release stage is not done, and its words do not say it again.
+    #[test]
+    fn a_prerelease_on_the_path_is_said_once() {
+        use ngt_core::journey::{Kind, State};
+        use ngt_core::landed::{RevertState, Stable};
+        let mut v = on_path(merged_red(), Stage::Prereleased, Track::On);
+        let s = v.standing.as_mut().expect("known");
+        s.ci = MainCi::Passed;
+        s.prerelease = Some(ngt_core::standing::Prerelease {
+            name: "v2.102.0-rc.1".into(),
+            at_ms: Some(NOW - HOUR),
+            only: false,
+        });
+        // A synced landing in rc.1 only, as the cache places it.
+        let tip = &mut v.landing.as_mut().expect("landed").commits[0];
+        tip.ci = Ci::Pass;
+        tip.failed = vec![];
+        tip.release = Release::Tag {
+            name: "v2.102.0-rc.1".into(),
+            prerelease: true,
+        };
+        tip.released_after_ms = Some(NOW - HOUR - tip.landed_at_ms);
+        tip.stable = Some(Box::new(Stable {
+            release: Release::NotYet,
+            revert: RevertState::None,
+            released_after_ms: None,
+            only_prereleases: false,
+        }));
+        let j = ngt_core::journey::of_view(&v, NOW);
+        assert_eq!(j.stage(Kind::Release).state, State::None);
+        assert!(j.prerelease.is_some());
+        let rows = path_rows(&screen_of(IconSet::Unicode, &v, 200, 50));
+        let said = rows.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            said.contains("in v2.102.0-rc.1 (pre) · no stable yet"),
+            "{said}"
+        );
+        assert_eq!(said.matches("no stable yet").count(), 1, "{said}");
     }
 
     #[test]

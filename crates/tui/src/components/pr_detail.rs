@@ -2325,12 +2325,19 @@ impl PrDetailView {
             }
             // The Path's words say it.
             State::None
-                if (self.standing.as_ref())
-                    .is_some_and(|s| s.stage == Stage::Unreleased && s.track == Track::On) => {}
-            State::None => parts.push(Part::Said(vec![Span::styled(
-                "not released yet",
-                t.pending,
-            )])),
+                if (self.standing.as_ref()).is_some_and(|s| {
+                    matches!(s.stage, Stage::Unreleased | Stage::Prereleased)
+                        && s.track == Track::On
+                }) => {}
+            // In a prerelease only: a stop on the way, in the standing's
+            // words (#904, #945).
+            State::None => {
+                let words = match &j.prerelease {
+                    Some(p) => format!("in {} (pre) · no stable yet", clean(&p.name)),
+                    None => "not released yet".to_owned(),
+                };
+                parts.push(Part::Said(vec![Span::styled(words, t.pending)]))
+            }
             State::NoReleases => parts.push(Part::Said(vec![Span::styled("no releases", t.muted)])),
             State::Reverted => parts.push(Part::Said(vec![Span::styled("reverted", t.notable)])),
             State::Unknown(why) => not_known(&mut parts, "release", why, String::new()),

@@ -804,14 +804,11 @@ fn merged(
     };
     let release = named(&stable, &tip.stable_release()).map(|(name, _)| name);
     // A prerelease that came before every stable one.
-    let prerelease = match named(&placement, &tip.release) {
-        Some((name, true)) => Some(Prerelease {
-            name,
-            at_ms: tip.released_after_ms.map(|after| tip.landed_at_ms + after),
-            only: tip.only_prereleases(),
-        }),
-        _ => None,
-    };
+    let prerelease = tip.first_prerelease().map(|(name, at_ms)| Prerelease {
+        name: name.to_owned(),
+        at_ms,
+        only: tip.only_prereleases(),
+    });
     let settled = !(now.not_finished() || now == Ci::Unknown);
     let stage = match (&placement, &release, &prerelease) {
         (_, Some(_), _) => Stage::Released,
