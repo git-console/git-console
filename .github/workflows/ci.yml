@@ -40,6 +40,11 @@ jobs:
     # two runs stopped at the old 25-min limit on 2026-12-05. A hang must
     # not bill 6 h (NEX-267).
     timeout-minutes: 40
+    # Line tables only (#939): less debug info to write and link. A panic
+    # and a backtrace still name the file and line; no step reads more.
+    # The test profile takes this from dev. Local builds keep full info.
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

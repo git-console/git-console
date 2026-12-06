@@ -4340,9 +4340,9 @@ fn every_debug_variable_is_read_only_in_a_debug_build() {
             );
         }
     }
-    // The seven variables, and the two texts of a test crash.
+    // The nine variables, and the two texts of a test crash.
     assert!(
-        reads >= 9,
+        reads >= 11,
         "the search found {reads} lines: it reads the wrong files"
     );
 }

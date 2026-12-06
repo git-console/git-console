@@ -40,6 +40,9 @@ const PAGE: usize = 6;
 /// The client gives up on an answer after this; a fault test needs it
 /// short, and a loaded machine needs it longer than any good answer.
 const READ_TIMEOUT: Duration = Duration::from_secs(3);
+/// After a failure the TUI looks at the cache this often, not every
+/// 15 s (#939): a recovery by another process shows sooner.
+const READ_AGAIN: Duration = Duration::from_secs(1);
 /// No step waits longer.
 const PATIENCE: Duration = Duration::from_secs(20);
 
@@ -488,6 +491,10 @@ impl Sandbox {
             (
                 "NGT_DEBUG_READ_TIMEOUT_MS",
                 READ_TIMEOUT.as_millis().to_string(),
+            ),
+            (
+                "NGT_DEBUG_READ_AGAIN_MS",
+                READ_AGAIN.as_millis().to_string(),
             ),
         ]
     }
@@ -1088,8 +1095,8 @@ impl Rig {
             "{step}: {now:?}"
         );
         assert_eq!(now.synced.3, Some(want.len() as u64), "{step}");
-        // The TUI shows what the other process stored, with no key: it
-        // looks at the cache every 15 s after a failure (#760).
+        // The TUI shows what the other process stored, with no key: after
+        // a failure it looks at the cache every `READ_AGAIN` (#760).
         let newest = want.values().max_by_key(|r| r.3).unwrap().2.clone();
         tui.until_in(2 * PATIENCE, "the recovered list", |s| {
             s.contains(&newest) && !s.contains("sync failed")

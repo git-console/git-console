@@ -2658,6 +2658,29 @@ fn allowed(
     }
 }
 
+/// How often the session looks at the cache after a failure, or while
+/// a wait holds (#760): as often as the feeds poll. A debug build takes
+/// `NGT_DEBUG_READ_AGAIN_MS` while the user is here, so a test of a
+/// recovery need not wait 15 s for each look (#939).
+fn read_again(presence: Presence) -> Option<Duration> {
+    #[cfg(debug_assertions)]
+    {
+        static SET: std::sync::OnceLock<Option<Duration>> = std::sync::OnceLock::new();
+        let set = SET.get_or_init(|| {
+            std::env::var("NGT_DEBUG_READ_AGAIN_MS")
+                .ok()
+                .and_then(|v| v.trim().parse().ok())
+                .map(Duration::from_millis)
+        });
+        if let Some(every) = *set
+            && presence == Presence::Here
+        {
+            return Some(every);
+        }
+    }
+    crate::events::interval(presence)
+}
+
 /// The shared schedule without times from before a backward clock step
 /// (NEX-91): a last attempt, a claim or a wait further ahead than any real
 /// one can be would hold every sync until the clock catches up.
@@ -3658,7 +3681,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         let failing = self.failures > 0;
         let clock = self.clock;
         let interval = schedule::interval(self.presence());
-        let look = crate::events::interval(self.presence());
+        let look = read_again(self.presence());
         let key = self.section().key.clone();
         let ours = self.last_attempt_ms.get(&key).copied();
         let cache = self.shown.as_ref().map(|(c, _)| c.clone());

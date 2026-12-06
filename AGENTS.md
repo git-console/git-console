@@ -129,6 +129,10 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   in `crates/ngt/tests/cli.rs` serves writes and failures end to end
   (NEX-174). `NGT_DEBUG_RELEASES_URL` does the same for the update
   check (NEX-191; `release_server` in `crates/ngt/tests/terminal.rs`).
+  `NGT_DEBUG_READ_AGAIN_MS` sets how often the TUI looks at the cache
+  after a failure, or while a wait holds, when the user is here (15 s
+  otherwise): `fault_soak` uses 1 s, so it does not wait 15 s for each
+  recovery (#939).
 - Speed gates (ADR 0014): `crates/ngt/tests/terminal.rs` (cold start, smoke,
   tmux), `crates/tui/tests/frame_budget.rs` (optimized builds only:
   `cargo test --profile bench -p ngt-tui --test frame_budget`, as the
@@ -236,6 +240,9 @@ nearest one.
   `main`; they run daily there. Push a PR only when it is ready: each
   push runs CI again, and a cancelled run still bills its minutes.
   Merge `origin/main` into a PR only when it conflicts.
+  The check job builds with line tables only
+  (`CARGO_PROFILE_DEV_DEBUG`, #939): a test there must not need more
+  debug info than a file and line.
   The speed gates run on a PR only with the `speed` label
   (`speed.yml`, founder 2026-11-11). Add it to a PR that changes the
   render path, the cache, sync timing or the bench; run
