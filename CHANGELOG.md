@@ -7,6 +7,12 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- The Following tab says how long a review usually takes (#903): the
+  preview of a PR that waits for review shows how long the repo's merged
+  PRs waited for a first review, in the PR view's words (`merged PRs
+  here: half within 6h, 1 in 4 over 9h (93 of 101)`). It reads only what
+  is stored, once per repo. Too few, not read, not whole, or another
+  stage: no line.
 - `pr status` says when it read `auto_merge` (#928):
   `auto_merge_at_ms`, and `auto_merge_unknown` (`not_read`, or
   `old_read`: on, read more than an hour ago). An on that old is now

@@ -898,8 +898,8 @@ impl Following {
     }
 }
 
-/// When the thing a row waits on usually comes (#669), as the PR view
-/// says it (`waits::line`), from what the read measured
+/// When the thing a row waits on usually comes (#669, #903), as the PR
+/// view says it (`waits::line`), from what the read measured
 /// (`FollowedRow::waits`). The row's cell is too narrow even for the
 /// count, so only the preview says it.
 fn usual_wait(
@@ -918,6 +918,10 @@ fn usual_wait(
         },
         Waits::Release(rhythm) => super::waits::Usual {
             rhythm: Some(rhythm),
+            ..Default::default()
+        },
+        Waits::Review(wait) => super::waits::Usual {
+            review: Some(&**wait),
             ..Default::default()
         },
     };

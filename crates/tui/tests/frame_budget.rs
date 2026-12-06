@@ -5267,10 +5267,10 @@ fn a_keystroke_in_a_full_shipped_tab_repaints_within_budget() {
     );
 }
 
-/// #669: the Following tab at its limit, every row waiting on main CI or
-/// on a release with its repo's number, which its preview says. The
-/// numbers come with the read: the frame reads nothing. Its arrival and
-/// every key fit the budget.
+/// #669, #903: the Following tab at its limit, every row waiting on a
+/// review, main CI or a release with its repo's number, which its preview
+/// says. The numbers come with the read: the frame reads nothing. Its
+/// arrival and every key fit the budget.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn a_following_tab_with_the_numbers_that_wait_repaints_within_budget() {
@@ -5341,12 +5341,53 @@ fn a_following_tab_with_the_numbers_that_wait_repaints_within_budget() {
         only_prereleases: false,
     };
     let rhythm = ngt_core::release_rhythm::of(tags.iter().map(|t| (1, t)), &state);
+    // #903: the newest 100 merged PRs, the most one read takes.
+    let review = {
+        use ngt_core::review_wait::{MergedPr, Read, Review, StoredPr, Wait};
+        let prs: Vec<StoredPr> = (1..=100u64)
+            .map(|i| {
+                let created = read - DAY - i as i64 * 3_600_000;
+                StoredPr {
+                    repo_db_id: 1,
+                    pr: MergedPr {
+                        number: i,
+                        created_at_ms: created,
+                        merged_at_ms: created + DAY / 2,
+                        author: Some("author".into()),
+                        switches: Vec::new(),
+                        switches_total: 0,
+                        reviews: vec![Review {
+                            login: Some("reviewer".into()),
+                            kind: ngt_proto::AuthorKind::User,
+                            state: "APPROVED".into(),
+                            at_ms: Some(created + i as i64 * 60_000),
+                        }],
+                        reviews_total: 1,
+                    },
+                }
+            })
+            .collect();
+        let last = Read {
+            branch: "main".into(),
+            window: Some(ngt_core::stats::Window {
+                from_ms: read - 30 * DAY,
+                to_ms: read,
+            }),
+            whole: true,
+            read_ms: read,
+        };
+        Wait::of(&prs, Some(&last), "main").unwrap()
+    };
+    assert!(
+        matches!(review, ngt_core::review_wait::Wait::Usual(_)),
+        "{review:?}"
+    );
     let rows: Vec<FollowedRow> = (0..LIMIT as u64)
         .map(|i| {
             let mut pr = queue::pr(i);
             pr.id.number = 10_000 + i;
             pr.title = "Retry token refresh on 401 with a backoff that grows ".repeat(5);
-            let (stage, waits) = match i % 2 {
+            let (stage, waits) = match i % 3 {
                 0 => (
                     Stage::MainCi,
                     Waits::MainCi {
@@ -5354,7 +5395,8 @@ fn a_following_tab_with_the_numbers_that_wait_repaints_within_budget() {
                         branch: Some("main".into()),
                     },
                 ),
-                _ => (Stage::Unreleased, Waits::Release(rhythm.clone())),
+                1 => (Stage::Unreleased, Waits::Release(rhythm.clone())),
+                _ => (Stage::Review, Waits::Review(Box::new(review.clone()))),
             };
             FollowedRow {
                 what: What::Pr(pr.id.clone(), Some(Box::new(pr))),
@@ -5393,7 +5435,9 @@ fn a_following_tab_with_the_numbers_that_wait_repaints_within_budget() {
     shown.draw(|f| app.render(f)).unwrap();
     let screen = shown.backend().to_string();
     assert!(
-        screen.contains("usually done by") || screen.contains("stable releases about every"),
+        screen.contains("usually done by")
+            || screen.contains("stable releases about every")
+            || screen.contains("merged PRs here"),
         "{screen}"
     );
     let arrivals: Vec<Duration> = (0..20)

@@ -664,6 +664,11 @@ pub(super) const REVIEW_WAIT_SQL: &str =
      FROM review_wait_prs INDEXED BY review_wait_prs_time
      WHERE repo_db_id = ?1 AND merged_at_ms >= ?2 AND merged_at_ms <= ?3";
 
+/// A repo's last review wait read (#891), by its key.
+pub(super) const REVIEW_WAIT_READ_SQL: &str =
+    "SELECT branch, read_ms, whole, from_ms, to_ms FROM review_wait_reads
+     WHERE repo_db_id = ?1";
+
 /// When the repo's last review wait read started (#891). `None`: never.
 pub(super) fn review_wait_read_ms(conn: &Connection, repo_db_id: u64) -> Result<Option<i64>> {
     let repo = to_i64(repo_db_id, "repo ID")?;
@@ -684,10 +689,7 @@ pub(super) fn review_wait(
     let repo = to_i64(repo_db_id, "repo ID")?;
     type Stored = (String, i64, i64, Option<i64>, Option<i64>);
     let stored: Option<Stored> = conn
-        .prepare_cached(
-            "SELECT branch, read_ms, whole, from_ms, to_ms FROM review_wait_reads
-             WHERE repo_db_id = ?1",
-        )
+        .prepare_cached(REVIEW_WAIT_READ_SQL)
         .and_then(|mut s| {
             s.query_row([repo], |r| {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
@@ -3265,9 +3267,9 @@ pub const FOLLOWED_AFTER_END_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 /// `choices` on this host, each with its standing as of `now_ms`. At most
 /// `followed::LIMIT` followed: the ended ones leave first, the oldest end
 /// first; `held_out` counts the rest. Muted rows are in it, with no
-/// standing, and count toward neither. A row whose stage waits on main CI
-/// or on a release has how long that usually takes (`FollowedRow::waits`,
-/// #669), from one measure of its repo.
+/// standing, and count toward neither. A row whose stage waits on a
+/// review, main CI or a release has how long that usually takes
+/// (`FollowedRow::waits`, #669, #903), from one measure of its repo.
 pub(super) fn followed(
     conn: &Connection,
     host: &Host,
@@ -3328,36 +3330,45 @@ pub(super) fn followed_for_status(
     Ok((view, mine_read_ms))
 }
 
-/// What a followed row waits on (#669): the stage, the repo it waits in
-/// (an issue's fix's) and, at `main_ci`, the commit that waits and the
-/// branch.
+/// What a followed row waits on (#669, #903): the stage, the repo it
+/// waits in (an issue's fix's), at `main_ci` the commit that waits and the
+/// branch, and in review the base.
 struct WaitNeed {
     repo_db_id: u64,
     stage: crate::standing::Stage,
     waiting: Option<crate::main_ci_time::Waiting>,
     branch: Option<String>,
+    /// The branch the PR targets, as stored. `None`: not known.
+    base: Option<String>,
 }
 
 impl WaitNeed {
     /// What row `f` waits on, as `followed_pr` read it in repo
-    /// `repo_db_id`: only a stage that waits on main CI or a release, and
+    /// `repo_db_id`: only a stage that waits on main CI or a release, or
+    /// on a review (`review_wait::waits`, as `get_pr` decides it), and
     /// not after its path ended.
     fn of(repo_db_id: u64, f: &FollowedPr, now_ms: i64) -> Option<Self> {
         use crate::standing::Stage;
         let stage = f.standing.as_ref()?.stage;
-        let waits = matches!(stage, Stage::MainCi | Stage::Unreleased);
+        let details = f.pr.details.as_ref();
+        let decision = details.and_then(|d| d.review().flatten());
+        let waits = matches!(stage, Stage::MainCi | Stage::Unreleased)
+            || crate::review_wait::waits(stage, decision);
         (waits && !f.past_end(now_ms)).then(|| Self {
             repo_db_id,
             stage,
             waiting: f.waiting.clone(),
             branch: f.branch.clone(),
+            base: details.and_then(|d| d.base_ref.clone()),
         })
     }
 }
 
-/// Each row's `waits` (#669): its repo's main CI time at `main_ci`, its
-/// repo's release rhythm while `unreleased`. Each repo is measured once,
-/// for all its rows that need it: bounded reads per repo, never per row.
+/// Each row's `waits` (#669, #903): its repo's main CI time at `main_ci`,
+/// its repo's release rhythm while `unreleased`, its repo's review wait
+/// into its base while it waits for review. Each repo is measured once,
+/// for all its rows that need it (the review wait once per repo and
+/// base): bounded reads per repo, never per row.
 fn followed_waits(
     conn: &Connection,
     rows: &mut [crate::followed::FollowedRow],
@@ -3372,6 +3383,7 @@ fn followed_waits(
     use std::collections::hash_map::Entry;
     let mut main_ci: HashMap<u64, (Vec<PushRun>, Expected)> = HashMap::new();
     let mut rhythm: HashMap<u64, crate::release_rhythm::Rhythm> = HashMap::new();
+    let mut review: HashMap<(u64, String), crate::review_wait::Wait> = HashMap::new();
     for row in rows {
         let key = match &row.what {
             What::Pr(id, _) => Key::Pr(id.clone()),
@@ -3406,6 +3418,15 @@ fn followed_waits(
                 };
                 Some(Waits::Release(rhythm.clone()))
             }
+            // `WaitNeed::of` takes this stage only while it waits for a
+            // review. With no stored base, not read: as `get_pr`.
+            Stage::Review => Some(Waits::Review(Box::new(match &need.base {
+                Some(base) => match review.entry((repo, base.clone())) {
+                    Entry::Occupied(e) => e.into_mut().clone(),
+                    Entry::Vacant(e) => e.insert(review_wait(conn, repo, base)?).clone(),
+                },
+                None => crate::review_wait::Wait::NotRead,
+            }))),
             _ => None,
         };
     }

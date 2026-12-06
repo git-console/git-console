@@ -15526,7 +15526,8 @@ async fn agent_cache(dir: &Dir, prs: u64, mine: u64, body_kb: usize) -> Cache {
 
 /// Wall clock (review of #840, 2): Following's read after each sync, in a
 /// cache of 1,000 PRs with 30 KB bodies, 500 of them mine with a stored
-/// detail (10 checks, 5 threads of 3 comments). Prints its median and p95,
+/// detail (10 checks, 5 threads of 3 comments), in review, in 10 repos
+/// with a whole review wait read each (#903). Prints its median and p95,
 /// and those of `followed_repos` (the world sync's read). Run it alone,
 /// before and after a change:
 /// `cargo test --release -p ngt-core --lib -- --ignored --exact cache::tests::following_reads_500_of_mine --nocapture`
@@ -15544,8 +15545,24 @@ async fn following_reads_500_of_mine() {
     wait_until_closed(&db);
     let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
     let now = 1_000_000;
+    // #903: the PRs wait for review, and each repo's review wait was read
+    // whole (100 merged PRs, the most one read takes): the read measures
+    // each of the 10 repos once and gives every row its number.
+    for repo in 1..=10 {
+        let read = review_wait_read(100, now, "main");
+        assert!(cache.record_review_waits(repo, read).await.unwrap());
+    }
     let view = cache.followed(Default::default(), now).await.unwrap();
     assert_eq!(view.rows.len(), 500);
+    let usual = (view.rows.iter())
+        .filter(|r| match &r.waits {
+            Some(crate::followed::Waits::Review(w)) => {
+                matches!(**w, crate::review_wait::Wait::Usual(_))
+            }
+            _ => false,
+        })
+        .count();
+    eprintln!("  rows with a review wait  {usual}");
     let mut t = Vec::new();
     for _ in 0..40 {
         let start = Instant::now();
@@ -20194,8 +20211,10 @@ mod flow_rows {
     /// repo's push runs gives each row the repo's number, with its own
     /// commit's clock time, as the PR view's read gives it. Then their CI
     /// passed and they wait on a release: one read of the repo's releases.
-    /// PR #43, mine, is in review, and #5, mine, is muted: neither has a
-    /// number, and neither reads one. The log's pass reads none.
+    /// PR #43, mine, is in review with no base stored: its review wait is
+    /// not read (#903, as `get_pr` says), and it reads nothing. #5, mine,
+    /// is muted: it has no number, and reads none. The log's pass reads
+    /// none.
     #[tokio::test]
     async fn followed_rows_measure_each_repo_once() {
         use crate::followed::{FollowedView, Waits};
@@ -20344,7 +20363,8 @@ mod flow_rows {
         let muted = view.rows.iter().find(|r| r.number() == 5).expect("muted");
         assert_eq!((muted.follow, &muted.waits), (Follow::Muted, &None));
         let review = rows_now.iter().find(|r| r.0 == 43).expect("mine");
-        assert_eq!((review.1, &review.2), (Some(Stage::Review), &None));
+        let not_read = Some(Waits::Review(Box::new(crate::review_wait::Wait::NotRead)));
+        assert_eq!((review.1, &review.2), (Some(Stage::Review), &not_read));
         for (n, ago) in [(7, 20), (8, 15), (9, 10)] {
             let row = rows_now.iter().find(|r| r.0 == n).expect("followed");
             assert_eq!(row.1, Some(Stage::MainCi), "#{n}");
@@ -20394,7 +20414,9 @@ mod flow_rows {
         assert_eq!(reads, (0, 1), "one read of the releases, for three rows");
         for (n, stage, waits) in rows(&view) {
             if !matches!(n, 7..=9) {
-                assert_eq!(waits, None, "#{n}");
+                let review =
+                    (n == 43).then(|| Waits::Review(Box::new(crate::review_wait::Wait::NotRead)));
+                assert_eq!(waits, review, "#{n}");
                 continue;
             }
             assert_eq!(stage, Some(Stage::Unreleased), "#{n}");
@@ -20432,6 +20454,140 @@ mod flow_rows {
         let fast = cache.followed_repos(choices.clone(), T).await.unwrap();
         let whole = super::repos_by_the_whole_read(&cache, choices, T).await;
         assert_eq!((fast.as_slice(), whole.as_slice()), (&[][..], &[][..]));
+    }
+
+    /// #903: Following reads the review wait once per repo and base. PRs
+    /// #31, #32 and #33, mine, wait for review on `main` of repo 1: one
+    /// read of the repo's last read and one of its merged PRs give each
+    /// row the number that the PR view's read gives. #34 is approved and
+    /// #35 sent back: they wait on no review. #36 is a draft: another
+    /// stage. Neither has one. The log's pass and `ngt status` read none.
+    /// Not whole, too few and not read stay what they are, never a number
+    /// in their place; the view shows no line for them (`waits::line`).
+    #[tokio::test]
+    async fn followed_rows_read_the_review_wait_once_per_repo() {
+        use crate::followed::{FollowedView, Waits};
+        use crate::follows::Choices;
+        use crate::review_wait::Wait;
+        use crate::standing::Stage;
+        use rusqlite::StatementStatus;
+        let dir = Dir::new("followed-review-wait");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let on_main = |n: u64, decision: Option<ReviewDecision>| {
+            let mut p = with_ci(pr(1, n, "Wait", 10), Some(CiState::Success), decision);
+            p.details.as_mut().unwrap().base_ref = Some("main".into());
+            p
+        };
+        let mut draft = on_main(36, None);
+        draft.is_draft = true;
+        let prs = vec![
+            on_main(31, None),
+            on_main(32, None),
+            on_main(33, None),
+            on_main(34, Some(ReviewDecision::Approved)),
+            on_main(35, Some(ReviewDecision::ChangesRequested)),
+            draft,
+        ];
+        cache
+            .record_section_fetch(fetch("s", T, true, prs))
+            .await
+            .unwrap();
+        // The view, and how often the reads of the review wait ran in it,
+        // in the log's pass and in `ngt status`'s read.
+        type Runs = (i32, i32);
+        let followed = || {
+            cache.read(move |conn| {
+                // Every statement stays cached, so its count holds.
+                conn.set_prepared_statement_cache_capacity(1_000);
+                let runs = |c: &Connection| -> Runs {
+                    let n = |sql| {
+                        c.prepare_cached(sql)
+                            .unwrap()
+                            .get_status(StatementStatus::Run)
+                    };
+                    (n(read::REVIEW_WAIT_READ_SQL), n(read::REVIEW_WAIT_SQL))
+                };
+                let host = Host::github_com();
+                let choices = Choices::new();
+                let at0 = runs(conn);
+                let view = read::followed(conn, &host, "octocat", &choices, T)?;
+                let at1 = runs(conn);
+                let pass = read::followed_in(conn, &host, "octocat", &choices, T, &mut Vec::new())?;
+                let (status, _) = read::followed_for_status(conn, &host, "octocat", &choices, T)?;
+                let at2 = runs(conn);
+                assert_eq!(at2, at1, "the log's pass and the status line read none");
+                for r in pass.rows.iter().chain(&status.rows) {
+                    assert_eq!(r.waits, None, "#{}", r.number());
+                }
+                Ok((view, (at1.0 - at0.0, at1.1 - at0.1)))
+            })
+        };
+        let waits = |view: &FollowedView, n: u64| {
+            let row = view.rows.iter().find(|r| r.number() == n).expect("mine");
+            (row.standing.as_ref().map(|s| s.stage), row.waits.clone())
+        };
+        let others = |view: &FollowedView| {
+            for n in [34, 35, 36] {
+                assert_eq!(waits(view, n).1, None, "#{n}: {:?}", waits(view, n).0);
+            }
+        };
+        // A whole read of 40 merged PRs into `main`.
+        cache
+            .record_review_waits(1, review_wait_read(40, T, "main"))
+            .await
+            .unwrap();
+        let (view, reads) = followed().await.unwrap();
+        assert_eq!(reads, (1, 1), "one read of the repo, for three rows");
+        for n in [31, 32, 33] {
+            let (stage, w) = waits(&view, n);
+            assert_eq!(stage, Some(Stage::Review), "#{n}");
+            let Some(Waits::Review(wait)) = &w else {
+                panic!("#{n}: {w:?}")
+            };
+            assert!(matches!(**wait, Wait::Usual(_)), "#{n}: {wait:?}");
+            // The PR view's read says the same.
+            let pr = cache.get_pr(id(1, n)).await.unwrap().unwrap();
+            assert_eq!(pr.review_wait.as_ref(), Some(&**wait), "#{n}");
+        }
+        others(&view);
+        // Each case that has no number keeps its reason, read once.
+        // A failed read of `main`; then a whole one of 39; then a failed
+        // one of another branch.
+        let cases: [(&str, Runs); 3] = [
+            ("not_whole", (1, 0)),
+            ("too_few", (1, 1)),
+            ("not_read", (1, 0)),
+        ];
+        for (i, (want, runs)) in cases.into_iter().enumerate() {
+            let at = T + 1 + i as i64;
+            let stored = match want {
+                "not_whole" => {
+                    cache
+                        .record_review_waits_failed(1, "main".into(), "host", at)
+                        .await
+                }
+                "too_few" => {
+                    cache
+                        .record_review_waits(1, review_wait_read(39, at, "main"))
+                        .await
+                }
+                _ => {
+                    cache
+                        .record_review_waits_failed(1, "dev".into(), "partial", at)
+                        .await
+                }
+            };
+            assert!(stored.unwrap(), "{want}");
+            let (view, reads) = followed().await.unwrap();
+            assert_eq!(reads, runs, "{want}");
+            for n in [31, 32, 33] {
+                let Some(Waits::Review(w)) = waits(&view, n).1 else {
+                    panic!("{want} #{n}")
+                };
+                assert_eq!(w.unknown_code(), Some(want), "#{n}: {w:?}");
+            }
+            others(&view);
+        }
     }
 
     /// A chain of `rows` (oldest first, numbered from 1) and release

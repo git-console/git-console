@@ -3350,7 +3350,7 @@ mod journey_line {
 
     /// The repo's merged PRs: `n` that a person reviewed 7m, 14m, …
     /// after they were ready, and 8 that no person reviewed, in 30 days.
-    fn usual_review(n: u64) -> Wait {
+    pub(super) fn usual_review(n: u64) -> Wait {
         use review_wait::{MergedPr, Read, Review, StoredPr};
         let pr = |i: u64, wait: Option<i64>| {
             let created = NOW - DAY - i as i64 * HOUR;
@@ -56666,14 +56666,52 @@ mod following_tab {
         );
     }
 
+    /// #903: a row that waits for review says how long the repo's
+    /// merged PRs waited for a first review, in the PR view's words
+    /// (`the_review_wait_sits_under_the_path`). Beside the rows at 200 the
+    /// count stays alone; at 80 there is no preview, and the row is as
+    /// before.
+    #[test]
+    fn the_review_wait_sits_in_the_preview() {
+        let wait = super::journey_line::usual_review;
+        let review = || waiting(Stage::Review, Some(Waits::Review(Box::new(wait(93)))));
+        let wide = says(review(), 200, 50);
+        assert!(
+            wide.contains("merged PRs here: half within 6h, 1 in 4 over 9h (93 of 101)"),
+            "{wide}"
+        );
+        let below = says(review(), 120, 35);
+        assert!(below.contains("merged PRs here: half within 6h"), "{below}");
+        let ascii = {
+            let mut h = Harness::new(IconSet::Ascii).with(normal());
+            h.app.set_time_zone(jiff::tz::TimeZone::UTC);
+            sent(&mut h, vec![review()], Some(NOW - 3 * MIN));
+            h.press(KeyCode::Char('F'));
+            super::next_view::answered(&mut h, super::next_view::shown(), false, None);
+            let _ = commands_of(&mut h);
+            h.screen(200, 50)
+        };
+        assert!(
+            ascii.contains("merged PRs here: half within 6h, 1 in 4 over 9h (93 of 101)"),
+            "{ascii}"
+        );
+        let narrow = says(review(), 80, 24);
+        assert!(!narrow.contains("merged PRs here"), "{narrow}");
+        assert!(narrow.contains("web-app#9921"), "{narrow}");
+    }
+
     /// No number, too few, any reason it is not known, no commit that
     /// waits, or another stage: no line, and never a default in its place.
     #[test]
     fn no_number_no_line() {
+        use ngt_core::review_wait::Wait;
         let usual = || main_ci(usual_ci(20));
         let rhythm = || Some(Waits::Release(usual_releases(5)));
+        let review = |w: Wait| Some(Waits::Review(Box::new(w)));
+        let wait = super::journey_line::usual_review;
         assert!(says(waiting(Stage::MainCi, usual()), 200, 50).contains("usually done by"));
         assert!(says(waiting(Stage::Unreleased, rhythm()), 200, 50).contains("about every"));
+        assert!(says(waiting(Stage::Review, review(wait(93))), 200, 50).contains("half within"));
         let Expected::Usual(mut no_commit) = usual_ci(20) else {
             panic!("usual")
         };
@@ -56724,11 +56762,39 @@ mod following_tab {
             ("released, a CI time", waiting(Stage::Released, usual())),
             ("released, a rhythm", waiting(Stage::Released, rhythm())),
             ("in review, a CI time", waiting(Stage::Review, usual())),
+            // #903: the review wait.
+            ("in review, none", waiting(Stage::Review, None)),
+            (
+                "in review, too few",
+                waiting(Stage::Review, review(wait(39))),
+            ),
+            (
+                "in review, not read",
+                waiting(Stage::Review, review(Wait::NotRead)),
+            ),
+            (
+                "in review, not whole",
+                waiting(Stage::Review, review(Wait::NotWhole)),
+            ),
+            ("in review, a rhythm", waiting(Stage::Review, rhythm())),
+            (
+                "main CI, a review wait",
+                waiting(Stage::MainCi, review(wait(93))),
+            ),
+            (
+                "unreleased, a review wait",
+                waiting(Stage::Unreleased, review(wait(93))),
+            ),
+            (
+                "queued, a review wait",
+                waiting(Stage::Queue, review(wait(93))),
+            ),
         ];
         for (name, row) in cases {
             for (w, h) in [(80, 24), (120, 35), (200, 50)] {
                 let said = says(row.clone(), w, h);
-                for word in ["usually", "about every", "landings", "gaps"] {
+                let words = ["usually", "about every", "landings", "gaps"];
+                for word in words.into_iter().chain(["merged PRs here", "half within"]) {
                     assert!(!said.contains(word), "{name} {w}: {said}");
                 }
             }
@@ -56736,6 +56802,7 @@ mod following_tab {
         // Too few is what the rules say, not a fixture's slip.
         assert!(matches!(usual_ci(19), Expected::TooFew(_)));
         assert_eq!(usual_releases(4), Rhythm::TooFew);
+        assert!(matches!(wait(39), Wait::TooFew(_)));
     }
 }
 

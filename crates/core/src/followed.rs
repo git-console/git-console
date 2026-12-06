@@ -54,9 +54,9 @@ pub struct FollowedRow {
     /// only title such a row has. `None` for every other row: its title is
     /// its stored PR's or issue's. Host text.
     pub title: Option<String>,
-    /// How long the thing it waits on usually takes (#669 items 1 and 2),
-    /// as the read measured its repo. `None`: its stage waits on neither,
-    /// it is muted, or its path ended.
+    /// How long the thing it waits on usually takes (#669 items 1 and 2,
+    /// #903), as the read measured its repo. `None`: it waits on no review,
+    /// main CI or release, it is muted, or its path ended.
     pub waits: Option<Waits>,
 }
 
@@ -75,6 +75,11 @@ pub enum Waits {
     },
     /// While `unreleased`: how often the repo releases.
     Release(crate::release_rhythm::Rhythm),
+    /// In review and waiting for one (`review_wait::waits`): how long the
+    /// repo's merged PRs into the row's base waited for a first review
+    /// (#891 item 5, #903). With no stored base: `Wait::NotRead`, as the
+    /// PR view's read says.
+    Review(Box<crate::review_wait::Wait>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

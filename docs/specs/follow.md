@@ -600,6 +600,21 @@ says it first (`2 outside (2 off), 5 here`) and cuts the rest.
 The title keeps 20 cells from 80 columns on; the words take the rest, in
 their short form where it must be, and the reference gives its cells before
 them. The preview has the words in full, since when, and as of when.
+Under the Path it says how long the thing the row waits on usually takes,
+on a muted row, in the PR view's words (`waits::line`; design.md has the
+rules): in review and waiting for one (neither approved nor sent back with
+changes requested), how long the repo's merged PRs into its base waited for
+a first review (#903); at `main_ci`, when CI on main is usually done; while
+`unreleased`, how often the repo releases (#669). The row says nothing: its
+cell is too narrow even for the count.
+
+`Cache::followed` reads these numbers in its read, never in a frame, and
+only from what is stored: it starts no host read (the review wait's
+background read starts only from the PR view). It measures each repo once
+for all its rows, the review wait once per repo and base. A muted row and
+a row whose path ended have none. Too few, not read, not whole, any other
+reason it is not known, or another stage: no line, never a guessed number.
+The log's pass and `ngt status --line` read none.
 
 An issue names its fix (`fix #4812+1 · in the merge queue`; with its repo
 when that is another one, `?` before it when another PR can come first);

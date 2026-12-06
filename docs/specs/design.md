@@ -2463,7 +2463,11 @@ is the form for a column or a cut line; wide is the form for text.
   few, not read, not whole, or another stage: no line. At 80 columns
   the source goes first, then the window, then the count with no
   person review; `93 of 101` stays. `pr status` gives the same number
-  (`standing.review_wait_usual`).
+  (`standing.review_wait_usual`). The Following tab says it in the
+  preview of a row that waits for review (#903), on a muted row under
+  the Path, as main CI's usual time; the row says nothing.
+  `Cache::followed` reads it once per repo and base for all its rows,
+  from what is stored: it starts no read of the host.
 - Popups: a box over a statically dimmed view, at once, with no
   transition (built, NEX-259; the theme picker does not dim, since the
   view is its preview). The title names the popup (`copy`, `sort`,
