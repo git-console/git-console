@@ -1212,11 +1212,32 @@ impl IssueView {
                         prerelease: *pre,
                     });
                 let (name, style) = super::landed::release_label(&r, 40, t);
-                parts.push(vec![
+                let mut part = vec![
                     Span::styled(name, style),
                     Span::raw(plus(released.wait, before)),
-                ]);
+                ];
+                // The stop it made on the way (#927).
+                if let Some((pre, _)) = &j.prerelease {
+                    part.push(Span::styled(format!(" · first in {}", clean(pre)), t.muted));
+                }
+                // A prerelease that is the end: the repo publishes only
+                // prereleases (review of #944, as a PR's standing).
+                if j.release.as_ref().is_some_and(|(_, pre)| *pre) {
+                    part.push(Span::styled(
+                        " · this repo publishes only prereleases",
+                        t.muted,
+                    ));
+                }
+                parts.push(part);
                 before = Kind::Released;
+            }
+            // In a prerelease, no stable yet: on the way (#927).
+            State::None if j.prerelease.is_some() => {
+                let pre = j.prerelease.as_ref().map_or("", |(name, _)| name.as_str());
+                parts.push(vec![Span::styled(
+                    format!("in {} (pre) · no stable yet", clean(pre)),
+                    t.pending,
+                )]);
             }
             State::None => parts.push(vec![Span::styled("not released yet", t.pending)]),
             State::NoReleases => parts.push(vec![Span::styled("no releases", t.muted)]),
@@ -2156,10 +2177,13 @@ impl Component for IssueView {
             match &i.ship {
                 Ship::In {
                     release,
+                    prerelease,
                     reverted_by,
                     ..
                 } => {
-                    fix.push_str(&format!(", in {}", clean(release)));
+                    // A prerelease is a stop on the way (#927).
+                    let pre = if *prerelease { " (pre)" } else { "" };
+                    fix.push_str(&format!(", in {}{pre}", clean(release)));
                     if reverted_by.is_some() {
                         fix.push_str(", reverted");
                     }

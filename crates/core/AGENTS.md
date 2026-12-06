@@ -1521,7 +1521,14 @@ actionable.
   its change twice by the same rules: `release` is the first release of
   any kind (Landed keeps `(pre)`), `stable_*()` the first stable one
   (`stable: None` when the repo's list holds no prerelease). The
-  standing, the log and Shipped read the stable one.
+  standing, the log and Shipped read the stable one. An issue's ship
+  has no `LandedRow`: the cache places the fix twice, with all
+  releases and with `landed::stable_tags`, and `issues::ship_placement`
+  joins them (#927). `Ship::In { prerelease: true }` alone is not "on
+  the way": ask `Ship::on_the_way()`. With `only_prereleases` (the
+  repo publishes only prereleases, `TagState`) it is the end, as
+  `Standing::ended`; with `reverted_by` the revert decides. Every
+  reader (filter, JSON, journey, TUI and CLI words) goes by these.
 - A new schema step that adds a column: every `UNDO_` text in
   `cache/tests.rs` that a test runs first must drop it, first. SQLite's
   `DROP COLUMN` has no `IF EXISTS`, so the texts that only run after

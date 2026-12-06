@@ -590,11 +590,19 @@ pub fn ship_of(stored: &StoredIssue) -> r::IssueShip {
             prerelease,
             reverted_by,
             reverted_unknown,
+            only_prereleases,
         } => {
             reverted_by_unknown = *reverted_unknown;
             reverted = reverted_by.clone().map(crate::agent::commit_link);
             (
-                if claimed { "released" } else { "not_claimed" },
+                // A prerelease is a stop on the way (#927); in a repo of
+                // prereleases only, it is the end: released, with
+                // `prerelease` true (review of #944).
+                match (claimed, *prerelease && !*only_prereleases) {
+                    (false, _) => "not_claimed",
+                    (true, true) => "prereleased",
+                    (true, false) => "released",
+                },
                 None,
                 Some(clean(release)),
                 Some(*prerelease),
@@ -1377,6 +1385,7 @@ mod tests {
             prerelease: false,
             reverted_by: None,
             reverted_unknown: false,
+            only_prereleases: false,
         };
         let rows = [
             closed(released, AuthorKind::Bot),
@@ -1404,12 +1413,54 @@ mod tests {
         let facets = crate::filter::Facets::for_rows(&rows, 10);
         for (field, values) in facets.fields() {
             for (value, count) in values {
-                let alias = field == "is" && ["bot", "released", "unreleased"].contains(&&**value);
+                let alias = field == "is"
+                    && ["bot", "released", "unreleased", "prereleased"].contains(&&**value);
                 assert!(!alias, "{field}:{value} is offered");
                 let word = crate::filter::facet_word(field, value);
                 assert_eq!(kept(&rows, &word).len(), *count, "{word}");
             }
         }
+    }
+
+    /// Review of #944: `ship:prereleased` and `is:prereleased` keep only
+    /// a fix on the way. In a repo of prereleases only, the prerelease is
+    /// the end: released, in the filter and in the JSON, as a PR's
+    /// standing ends there (#904). A fix reverted before any stable
+    /// release is on no way: neither, as a PR off its path (reverted).
+    #[test]
+    fn a_prerelease_ships_only_where_it_ends() {
+        let closed = |ship: Ship| {
+            let mut s = stored(issue(IssueState::Closed, None, None));
+            s.ship = ship;
+            s
+        };
+        let pre =
+            |reverted_by: Option<(String, crate::landed::PrLink)>, only_prereleases| Ship::In {
+                release: "v0.3.0-beta.2".into(),
+                prerelease: true,
+                reverted_by,
+                reverted_unknown: false,
+                only_prereleases,
+            };
+        let by = Some(("f".repeat(40), crate::landed::PrLink::Pr(9)));
+        let rows = [
+            closed(pre(None, false)),
+            closed(pre(None, true)),
+            closed(pre(by.clone(), false)),
+            closed(pre(by, true)),
+        ];
+        assert_eq!(kept(&rows, "ship:prereleased"), [1]);
+        assert_eq!(kept(&rows, "is:prereleased"), [1]);
+        assert_eq!(kept(&rows, "-is:prereleased"), [2, 3, 4]);
+        assert_eq!(kept(&rows, "ship:released"), [2, 4]);
+        assert_eq!(kept(&rows, "is:released"), [2, 4]);
+        assert!(kept(&rows, "ship:unreleased").is_empty());
+        let ships: Vec<_> = rows.iter().map(|r| ship_of(r).ship).collect();
+        assert_eq!(
+            ships,
+            ["prereleased", "released", "prereleased", "released"]
+        );
+        assert!(rows.iter().all(|r| ship_of(r).prerelease == Some(true)));
     }
 
     /// #671: in `:next`, YOUR ISSUES read `is:bot` as `author-kind:bot`:

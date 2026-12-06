@@ -1026,9 +1026,11 @@ pub enum Ship {
     NoFix,
     /// The PRs that close it were all read, and none merged.
     NotMerged,
-    /// A stored release holds the fix's merge commit. `reverted_by`: the
-    /// commit that reverts it and its PR; the revert came after the release
-    /// (#662).
+    /// A stored release holds the fix's merge commit: the first stable
+    /// release that does (#927). With no stable release that holds it
+    /// yet, the first prerelease that does (`prerelease`): a stop on the
+    /// way, not released (#904). `reverted_by`: the commit that reverts
+    /// it and its PR; the revert came after the release (#662).
     In {
         release: String,
         prerelease: bool,
@@ -1036,6 +1038,11 @@ pub enum Ship {
         /// Whether a commit reverts it is not known: `reverted_by` is then
         /// `None`.
         reverted_unknown: bool,
+        /// With `prerelease`: the fix's repo has only ever published
+        /// prereleases (`TagState::only_prereleases`). No stable release
+        /// will come, so the prerelease is the end: released, as a PR's
+        /// standing ends there (`standing::Standing::ended`, #904).
+        only_prereleases: bool,
     },
     /// The repo has stored releases, and none holds the merge commit yet.
     NotReleased,
@@ -1070,6 +1077,38 @@ impl Ship {
             Self::In { .. } | Self::NotReleased => fixed,
             _ => false,
         }
+    }
+
+    /// A prerelease holds the fix, and no stable release does yet: a
+    /// stop on the way, not released (#927). Not in a repo of
+    /// prereleases only, where that is the end, and not when a commit
+    /// reverts the fix: no stable release will hold it, and the revert
+    /// decides, as a PR's standing is off (reverted).
+    pub fn on_the_way(&self) -> bool {
+        matches!(
+            self,
+            Self::In {
+                prerelease: true,
+                only_prereleases: false,
+                reverted_by: None,
+                ..
+            }
+        )
+    }
+
+    /// A prerelease holds the fix, no stable release does, and a commit
+    /// reverts it (#927): the revert decides, and "no stable yet" is
+    /// never said.
+    pub fn reverted_before_stable(&self) -> bool {
+        matches!(
+            self,
+            Self::In {
+                prerelease: true,
+                only_prereleases: false,
+                reverted_by: Some(_),
+                ..
+            }
+        )
     }
 }
 
@@ -1157,10 +1196,60 @@ fn merged_in_order(f: &Fixes) -> Vec<usize> {
     merged
 }
 
+/// Where an issue's fix ships (#927): its placement among the stable
+/// releases (`stable`), by the rule of a PR's standing (#904). A
+/// prerelease is a stop on the way: when no stable release holds the
+/// change yet, or a revert came before one, the first prerelease that
+/// holds it is the placement (`any`, with `prerelease` set). A revert
+/// before any stable release: `any` says whether a prerelease held the
+/// change first, or that this is not known. `stable`:
+/// the placement among the repo's releases without its prereleases
+/// (`landed::stable_tags`); `None` when the list holds none, so `any`
+/// decides.
+pub fn ship_placement(
+    any: crate::landed::Placed,
+    stable: Option<crate::landed::Placed>,
+) -> (Placement, Option<RevertLink>) {
+    use crate::landed::Release;
+    let Some(stable) = stable else {
+        return (any.placement(), Some(any.by));
+    };
+    let on_the_way = matches!(
+        any.placement(),
+        Placement::Release(Release::Tag {
+            prerelease: true,
+            ..
+        })
+    );
+    let no_stable = matches!(stable.release, Release::NotYet | Release::NoReleases);
+    match stable.placement() {
+        // Reverted before any stable release: whether a prerelease held
+        // it before the revert is the placement among all releases to
+        // say (`AfterRelease`, `Reverted`, or `RevertReleaseNotKnown`),
+        // never "reverted" when that is not known (#927).
+        Placement::Reverted => (any.placement(), Some(any.by)),
+        Placement::Release(Release::NotYet | Release::NoReleases) if on_the_way => {
+            (any.placement(), Some(any.by))
+        }
+        // No stable release holds it, and a commit above it was not read:
+        // `any.by` says that a later revert is not known (`unread_above`).
+        Placement::RevertNotKnown if on_the_way && no_stable => (any.placement(), Some(any.by)),
+        // The repo publishes prereleases: it makes releases.
+        Placement::Release(Release::NoReleases) => (any.placement(), Some(any.by)),
+        placement => (placement, Some(stable.by)),
+    }
+}
+
+/// Where Landed's store puts a fix's merge commit (`ship_placement`),
+/// the commit that reverts it, and whether the fix's repo has only ever
+/// published prereleases (`TagState::only_prereleases`, #927): then a
+/// prerelease that holds the fix is its end.
+pub type ShipLanding = (Placement, Option<RevertLink>, bool);
+
 /// Whether the fix of an issue with closing PRs `fixes` shipped. `state`:
 /// the issue's own. `landing`: where Landed's store puts a merged PR's
-/// merge commit, with the commit that reverts it, asked only when there is
-/// one.
+/// merge commit (`ShipLanding`), with the commit that reverts it, asked
+/// only when there is one.
 ///
 /// With the place in `fixes.prs` of the PR whose merge decides it (`None`:
 /// no PR does). The first merged PR decides, unless a stored commit
@@ -1173,7 +1262,7 @@ fn merged_in_order(f: &Fixes) -> Vec<usize> {
 pub fn ship_placed(
     fixes: Option<&Fixes>,
     state: IssueState,
-    mut landing: impl FnMut(&FixPr, &str) -> (Placement, Option<RevertLink>),
+    mut landing: impl FnMut(&FixPr, &str) -> ShipLanding,
 ) -> (Ship, Option<usize>) {
     use crate::landed::Release;
     let unknown = |why| (Ship::Unknown(why), None);
@@ -1204,7 +1293,8 @@ pub fn ship_placed(
             placed = Some((at, None));
             break;
         };
-        match landing(pr, oid) {
+        let (placement, link, only) = landing(pr, oid);
+        match (placement, link) {
             (Placement::Reverted, _) => continue,
             (Placement::RevertReverted, _) => {
                 return (Ship::Unknown(ShipUnknown::RevertReverted), Some(at));
@@ -1213,11 +1303,11 @@ pub fn ship_placed(
                 return (Ship::Unknown(ShipUnknown::RevertUndoneNotKnown), Some(at));
             }
             (other, Some(RevertLink::Commit { oid, pr })) => {
-                shipped.get_or_insert((at, Some((other, Some((oid, pr)), false))));
+                shipped.get_or_insert((at, Some((other, Some((oid, pr)), false, only))));
             }
             (other, link) => {
                 let unknown = link == Some(RevertLink::Unknown);
-                placed = Some((at, Some((other, None, unknown))));
+                placed = Some((at, Some((other, None, unknown, only))));
                 break;
             }
         }
@@ -1233,7 +1323,7 @@ pub fn ship_placed(
     }
     let ship = match landing {
         None => Ship::Unknown(ShipUnknown::NoMergeCommit),
-        Some((placement, reverted_by, reverted_unknown)) => match placement {
+        Some((placement, reverted_by, reverted_unknown, only)) => match placement {
             Placement::Reverted => Ship::Reverted,
             Placement::RevertReverted => Ship::Unknown(ShipUnknown::RevertReverted),
             Placement::RevertUndoneNotKnown => Ship::Unknown(ShipUnknown::RevertUndoneNotKnown),
@@ -1244,6 +1334,7 @@ pub fn ship_placed(
                 prerelease,
                 reverted_by,
                 reverted_unknown,
+                only_prereleases: prerelease && only,
             },
             Placement::Release(Release::NotYet) => Ship::NotReleased,
             Placement::Release(Release::NoReleases) => Ship::NoReleases,
@@ -1401,7 +1492,7 @@ mod tests {
         state: IssueState,
         mut landing: impl FnMut(&FixPr, &str) -> Placement,
     ) -> (Ship, Option<usize>) {
-        super::ship_placed(fixes, state, |pr, oid| (landing(pr, oid), None))
+        super::ship_placed(fixes, state, |pr, oid| (landing(pr, oid), None, false))
     }
 
     fn ship_of(
@@ -1824,6 +1915,7 @@ mod tests {
                 prerelease: false,
                 reverted_by: None,
                 reverted_unknown: false,
+                only_prereleases: false,
             }
         );
         // The first merged PR's merge commit.
@@ -1920,11 +2012,12 @@ mod tests {
             prerelease: false,
             reverted_by: Some(by.clone()),
             reverted_unknown: false,
+            only_prereleases: false,
         };
         let one = fixes(vec![merged(5, 10)]);
         for state in [IssueState::Closed, IssueState::Open] {
             assert_eq!(
-                super::ship_placed(Some(&one), state, |_, _| (in_v1(), link())),
+                super::ship_placed(Some(&one), state, |_, _| (in_v1(), link(), false)),
                 (shipped.clone(), Some(0))
             );
             assert!(shipped.tagged(match state {
@@ -1934,13 +2027,157 @@ mod tests {
         }
         let two = fixes(vec![merged(6, 50), merged(5, 10)]);
         let landing = |p: &FixPr, _: &str| match p.number {
-            5 => (in_v1(), link()),
-            _ => (Placement::Release(Release::NotYet), None),
+            5 => (in_v1(), link(), false),
+            _ => (Placement::Release(Release::NotYet), None, false),
         };
         assert_eq!(
             super::ship_placed(Some(&two), IssueState::Closed, landing),
             (Ship::NotReleased, Some(0))
         );
+    }
+
+    /// #927: a fix ships by its placement among the stable releases, as
+    /// a PR's standing (#904). A prerelease that holds it before any
+    /// stable one is a stop on the way: the ship names it with
+    /// `prerelease` set, also when a revert came before a stable release.
+    /// A stable placement that is not known stays not known, and a repo
+    /// that publishes prereleases makes releases.
+    #[test]
+    fn only_a_stable_release_ships_a_fix() {
+        use crate::landed::{Placed, PrLink, Release, RevertState};
+        let placed = |release: Release, revert: RevertState, by: RevertLink| Placed {
+            release,
+            revert,
+            by,
+        };
+        let tag = |name: &str, prerelease: bool| Release::Tag {
+            name: name.into(),
+            prerelease,
+        };
+        let rc = || {
+            placed(
+                tag("v2.0.0-rc.1", true),
+                RevertState::None,
+                RevertLink::None,
+            )
+        };
+        let in_rc = (
+            Placement::Release(tag("v2.0.0-rc.1", true)),
+            Some(RevertLink::None),
+        );
+        let none = RevertState::None;
+        // No prerelease in the list: its own placement.
+        assert_eq!(ship_placement(rc(), None), in_rc);
+        // No stable release holds it yet: the prerelease, on the way.
+        let not_yet = placed(Release::NotYet, none, RevertLink::None);
+        assert_eq!(ship_placement(rc(), Some(not_yet.clone())), in_rc);
+        // A stable release holds it: that one.
+        let v2 = placed(tag("v2.0.0", false), none, RevertLink::None);
+        assert_eq!(
+            ship_placement(rc(), Some(v2)),
+            (
+                Placement::Release(tag("v2.0.0", false)),
+                Some(RevertLink::None)
+            )
+        );
+        // Reverted after the prerelease, before any stable release: the
+        // prerelease holds the fix.
+        let by = RevertLink::Commit {
+            oid: "f".repeat(40),
+            pr: PrLink::Pr(9),
+        };
+        let after = placed(
+            tag("v2.0.0-rc.1", true),
+            RevertState::AfterRelease,
+            by.clone(),
+        );
+        let reverted = placed(Release::NotYet, RevertState::Reverted, by.clone());
+        assert_eq!(
+            ship_placement(after, Some(reverted.clone())),
+            (
+                Placement::Release(tag("v2.0.0-rc.1", true)),
+                Some(by.clone())
+            )
+        );
+        // Reverted before any stable release, and whether a prerelease
+        // held it before the revert is not known: not known, never
+        // "reverted" (review of #944).
+        let pre_not_known = placed(Release::Unknown, RevertState::ReleaseNotKnown, by.clone());
+        assert_eq!(
+            ship_placement(pre_not_known, Some(reverted.clone())),
+            (Placement::RevertReleaseNotKnown, Some(by.clone()))
+        );
+        // Reverted before any release: reverted.
+        let gone = placed(Release::NotYet, RevertState::Reverted, by.clone());
+        assert_eq!(
+            ship_placement(gone, Some(reverted)),
+            (Placement::Reverted, Some(by))
+        );
+        // No stable release holds it, and a commit above it was not read:
+        // in the prerelease, and a later revert is not known.
+        let unread =
+            |release: Release, revert: RevertState| placed(release, revert, RevertLink::Unknown);
+        assert_eq!(
+            ship_placement(
+                unread(tag("v2.0.0-rc.1", true), none),
+                Some(unread(Release::NotYet, RevertState::NotKnown))
+            ),
+            (
+                Placement::Release(tag("v2.0.0-rc.1", true)),
+                Some(RevertLink::Unknown)
+            )
+        );
+        // A stable release holds it, and a later revert is not known: as
+        // before #927.
+        assert_eq!(
+            ship_placement(
+                unread(tag("v2.0.0-rc.1", true), none),
+                Some(unread(tag("v2.0.0", false), RevertState::NotKnown))
+            ),
+            (Placement::RevertNotKnown, Some(RevertLink::Unknown))
+        );
+        // The stable placement is not known: not known, never "no stable".
+        let unknown = placed(Release::Unknown, none, RevertLink::None);
+        assert_eq!(
+            ship_placement(rc(), Some(unknown)),
+            (Placement::Release(Release::Unknown), Some(RevertLink::None))
+        );
+        // Prereleases only, none holds it: not released, never "makes no
+        // releases".
+        let pending = placed(Release::NotYet, none, RevertLink::None);
+        let no_stable = placed(Release::NoReleases, none, RevertLink::None);
+        assert_eq!(
+            ship_placement(pending, Some(no_stable)),
+            (Placement::Release(Release::NotYet), Some(RevertLink::None))
+        );
+        // Through `ship_placed`: the row's ship. `only`: the repo has
+        // only ever published prereleases.
+        let one = fixes(vec![merged(5, 10)]);
+        let ship = |stable: Placed, only: bool| {
+            super::ship_placed(Some(&one), IssueState::Closed, |_, _| {
+                let (placement, by) = ship_placement(rc(), Some(stable.clone()));
+                (placement, by, only)
+            })
+        };
+        let shipped = |release: &str, prerelease: bool, only_prereleases: bool| Ship::In {
+            release: release.into(),
+            prerelease,
+            reverted_by: None,
+            reverted_unknown: false,
+            only_prereleases,
+        };
+        let on_the_way = shipped("v2.0.0-rc.1", true, false);
+        assert_eq!(ship(not_yet, false), (on_the_way.clone(), Some(0)));
+        assert!(on_the_way.on_the_way());
+        // Review of #944: a repo of prereleases only. Its stable list is
+        // empty, and the prerelease is the end, as a PR's standing says.
+        let ended = shipped("v2.0.0-rc.1", true, true);
+        let empty = placed(Release::NoReleases, none, RevertLink::None);
+        assert_eq!(ship(empty, true), (ended.clone(), Some(0)));
+        assert!(!ended.on_the_way());
+        // Only a prerelease takes the flag.
+        let v2 = placed(tag("v2.0.0", false), none, RevertLink::None);
+        assert_eq!(ship(v2, true), (shipped("v2.0.0", false, false), Some(0)));
     }
 
     /// Second review of NEX-422: the first merged PR decides the ship
@@ -2065,6 +2302,7 @@ mod tests {
             prerelease: false,
             reverted_by: None,
             reverted_unknown: false,
+            only_prereleases: false,
         };
         for (standing, want) in [
             (Standing::Done, true),

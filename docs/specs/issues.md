@@ -103,8 +103,21 @@ config error.
   else GitHub's order. With more PRs than read and none of those read
   merged, the glyph is `?` with the stored PR's number and `+N`: a PR
   not read could come first. With none read at all, `?` and `+N`.
-- **Ship tag**, after the title: `in vX` (good) when a stored release
-  holds the fix's merge commit; `not released` (notable) when the repo
+- **Ship tag**, after the title: `in vX` (good) when a stable release
+  holds the fix's merge commit; `in vX-rc.1ᵖ` (pending) when only a
+  prerelease holds it, and the preview says `in vX-rc.1 (pre-release) ·
+  no stable yet` (#927: a prerelease is a stop on the way, as for a PR,
+  `follow.md` section 1; it is a prerelease by GitHub's flag or its
+  name, `landed::is_prerelease`; the placement is among the stable
+  releases, `issues::ship_placement`, by the rule of Landed's stable
+  placement; a revert after the prerelease and before a stable release
+  leaves the fix in the prerelease, and the revert words decide: the tag
+  is muted, with `reverted`, and the preview says `in vX-rc.1
+  (pre-release) · reverted by #12`, never "no stable yet"; in a repo
+  that has only ever published prereleases, the prerelease is the end,
+  as a PR's standing ends there: the tag is good, and the preview says
+  `in v0.3.0-beta.2 (pre-release) · this repo publishes only
+  prereleases`); `not released` (notable) when the repo
   has stored releases and none holds it yet; nothing when the repo has
   no releases or the chain is not known. Other tags: `not planned`,
   `duplicate`, `moved`, `blocked`, `agent` (the fix PR is a bot's).
@@ -140,9 +153,10 @@ config error.
   open". An issue closed as not planned or as a duplicate shows no
   ship tag: the PR that links it did not fix it. Its preview says only
   where that PR is ("the linked PR is in v3.8.0; the issue was closed
-  as not planned", muted), and `ship:released` and `ship:unreleased`
-  (also `is:released` and `is:unreleased`, as landed says them, #671)
-  leave it out. A fix in another repo
+  as not planned", muted), and `ship:released`, `ship:unreleased` and
+  `ship:prereleased`
+  (also `is:released` and `is:unreleased`, as landed says them, #671,
+  and `is:prereleased`, as Shipped says it) leave it out. A fix in another repo
   names that repo's release: `in cli/go-gh v2.11.0`, `in go-gh
   v2.11.0` where the REPO column shows no owners; the preview names
   the repo too. The tags lose their brackets only where the
@@ -282,7 +296,14 @@ once; in the Triage tab decisions are staged (see Triage). Keys go into
   follow the PR whose merge decides the ship; CI on the
   default branch is that PR's landing (NEX-50); released is the row's
   ship, with its publish time when the landing was placed in the same
-  release. An issue closed as not planned or as a duplicate has no fix
+  release. Only a stable release is the release (#927): a fix only in a
+  prerelease is not released (`in v2.0.0-rc.1 (pre) · no stable yet`),
+  and once a stable release holds it, the prerelease is the stop it
+  made (`v2.0.0 +3d · first in v2.0.0-rc.1`). In a repo that has only
+  ever published prereleases, the prerelease is the release, at its
+  publish time (`v0.3.0-beta.2ᵖ +3d · this repo publishes only
+  prereleases`). Reverted after the prerelease, before any stable
+  release: `reverted`. An issue closed as not planned or as a duplicate has no fix
   stages; a close no merged fix explains is a stage of its own. A wait
   that counts from a stage other than the one listed just before it
   names that stage: `triaged +5h after opened` when the first reply came

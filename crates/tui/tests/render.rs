@@ -49066,6 +49066,7 @@ mod issues_view {
             prerelease: false,
             reverted_by: None,
             reverted_unknown: false,
+            only_prereleases: false,
         };
         let mut spot = closed(
             issue("infra", 305, "Use spot instances for CI runners", 7 * DAY),
@@ -49505,6 +49506,7 @@ mod issues_view {
             prerelease: false,
             reverted_by: None,
             reverted_unknown: false,
+            only_prereleases: false,
         };
         other.ship_at = Some(0);
         let mut reverted = closed(
@@ -49528,6 +49530,7 @@ mod issues_view {
             prerelease: false,
             reverted_by: None,
             reverted_unknown: false,
+            only_prereleases: false,
         };
         vec![other, reverted, open_merged, dropped]
     }
@@ -49545,6 +49548,7 @@ mod issues_view {
                 prerelease: false,
                 reverted_by: Some(("f".repeat(40), ngt_core::landed::PrLink::None)),
                 reverted_unknown: false,
+                only_prereleases: false,
             };
             let theme = Theme::new(IconSet::Unicode, false);
             let screen = open_with(theme, vec![i], sync(MIN, None)).screen(200, 50);
@@ -52827,6 +52831,7 @@ with 50 workers.\n2. Wait for the token to expire.\n3. Count the 401s.\n\n</deta
             prerelease: false,
             reverted_by: None,
             reverted_unknown: false,
+            only_prereleases: false,
         };
         i.ship_at = Some(0);
         i.record.comments_total = Some(2);
@@ -53151,6 +53156,116 @@ with 50 workers.\n2. Wait for the token to expire.\n3. Count the 401s.\n\n</deta
         );
     }
 
+    /// #927: a fix only in a prerelease is on the way, not released: the
+    /// Ship line and the Journey say "no stable yet", with no release
+    /// time and no report to release. Once a stable release holds it,
+    /// that is the release, and the prerelease is the stop it made.
+    #[test]
+    fn a_fix_only_in_a_prerelease_is_not_released() {
+        use ngt_core::landed::{RevertState, Stable};
+        // The fix landed 4 days ago, v3.9.0-rc.1 came 2 days after it.
+        let page = |ship: &str, prerelease: bool, stable: Release, after: Option<i64>| {
+            let mut p = released();
+            p.issue.ship = Ship::In {
+                release: ship.into(),
+                prerelease,
+                reverted_by: None,
+                reverted_unknown: false,
+                only_prereleases: false,
+            };
+            let tip = &mut p.landing.as_mut().unwrap().commits[0];
+            tip.release = Release::Tag {
+                name: "v3.9.0-rc.1".into(),
+                prerelease: true,
+            };
+            tip.stable = Some(Box::new(Stable {
+                release: stable,
+                revert: RevertState::None,
+                released_after_ms: after,
+                only_prereleases: false,
+            }));
+            opened(IconSet::Unicode, p).screen(120, 34)
+        };
+        let screen = page("v3.9.0-rc.1", true, Release::NotYet, None);
+        let ship = line_of(&screen, "Ship");
+        assert!(
+            ship.contains("in v3.9.0-rc.1 (pre-release) · no stable yet")
+                && !ship.contains(", released"),
+            "{screen}"
+        );
+        let words = journey_words(&screen);
+        assert!(
+            words.contains("in v3.9.0-rc.1 (pre) · no stable yet"),
+            "{screen}"
+        );
+        assert!(!screen.contains("report to release"), "{screen}");
+        // v3.9.0 came 3 days after the landing.
+        let v3 = Release::Tag {
+            name: "v3.9.0".into(),
+            prerelease: false,
+        };
+        let screen = page("v3.9.0", false, v3, Some(3 * DAY));
+        let ship = line_of(&screen, "Ship");
+        assert!(ship.contains("in v3.9.0, released"), "{screen}");
+        let words = journey_words(&screen);
+        assert!(words.contains("· first in v3.9.0-rc.1"), "{screen}");
+        assert!(screen.contains("report to release"), "{screen}");
+        // Review of #944: only in v3.9.0-rc.1, no stable release. `only`:
+        // the repo publishes only prereleases; `reverted_by`: a commit
+        // reverts the fix after the prerelease.
+        let pre_only = |reverted_by: Option<(String, PrLink)>, only: bool| {
+            let mut p = released();
+            p.issue.ship = Ship::In {
+                release: "v3.9.0-rc.1".into(),
+                prerelease: true,
+                reverted_by,
+                reverted_unknown: false,
+                only_prereleases: only,
+            };
+            let tip = &mut p.landing.as_mut().unwrap().commits[0];
+            tip.release = Release::Tag {
+                name: "v3.9.0-rc.1".into(),
+                prerelease: true,
+            };
+            tip.stable = Some(Box::new(Stable {
+                release: Release::NotYet,
+                revert: RevertState::None,
+                released_after_ms: None,
+                only_prereleases: only,
+            }));
+            opened(IconSet::Unicode, p).screen(120, 34)
+        };
+        // A repo of prereleases only: the prerelease is the end, released
+        // at its time, in the words of a PR's standing.
+        let screen = pre_only(None, true);
+        let ship = line_of(&screen, "Ship");
+        assert!(
+            ship.contains("in v3.9.0-rc.1 (pre-release), released")
+                && ship.contains("· this repo publishes only prereleases")
+                && !ship.contains("no stable yet"),
+            "{screen}"
+        );
+        assert!(
+            !journey_words(&screen).contains("no stable yet"),
+            "{screen}"
+        );
+        assert!(screen.contains("report to release"), "{screen}");
+        // Reverted before any stable release: the revert words decide.
+        let screen = pre_only(Some(("f".repeat(40), PrLink::Pr(1299))), false);
+        let ship = line_of(&screen, "Ship");
+        assert!(
+            ship.contains("in v3.9.0-rc.1 (pre-release) · reverted by #1299")
+                && !ship.contains("no stable yet"),
+            "{screen}"
+        );
+        let words = journey_words(&screen);
+        assert!(
+            words.contains("reverted") && !words.contains("no stable yet"),
+            "{screen}"
+        );
+        assert!(!screen.contains("report to release"), "{screen}");
+    }
+
     /// #714: the Fix says passing, or no checks, only by the PR's own row
     /// and its check.
     #[test]
@@ -53182,6 +53297,7 @@ with 50 workers.\n2. Wait for the token to expire.\n3. Count the 401s.\n\n</deta
             prerelease: false,
             reverted_by: None,
             reverted_unknown: false,
+            only_prereleases: false,
         };
         p.landing = None;
         let screen = opened(IconSet::Unicode, p).screen(120, 34);

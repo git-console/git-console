@@ -56,10 +56,11 @@ fn release_words(r: &Value) -> String {
 }
 
 /// The ship as the issues view's tag says it: only `in vX`, `not
-/// released` and `reverted` (the row's tags); else nothing.
+/// released` and `reverted` (the row's tags); else nothing. A prerelease
+/// says so in its words (#927).
 fn ship_tag(r: &Value) -> Option<String> {
     match r["ship"].as_str()? {
-        "released" => Some(match crate::feeds::reverted_by(r) {
+        "released" | "prereleased" => Some(match crate::feeds::reverted_by(r) {
             Some(_) => format!("in {}, reverted", release_words(r)),
             None => format!("in {}", release_words(r)),
         }),
@@ -78,9 +79,23 @@ fn ship_words(r: &Value) -> Option<String> {
     Some(match r["ship"].as_str()? {
         "no_fix" => return None,
         "not_merged" => "not merged".into(),
-        "released" => match crate::feeds::reverted_by(r) {
+        "released" => {
+            // A prerelease that is released: the repo publishes only
+            // prereleases, and that is the end (review of #944).
+            let only = match r["prerelease"] == true {
+                true => " · this repo publishes only prereleases",
+                false => "",
+            };
+            match crate::feeds::reverted_by(r) {
+                Some(by) => format!("in {}{only} · {by}", release_words(r)),
+                None => format!("in {}{only}", release_words(r)),
+            }
+        }
+        // In a prerelease, no stable yet: on the way (#927). Reverted
+        // before any stable release: the revert words decide.
+        "prereleased" => match crate::feeds::reverted_by(r) {
             Some(by) => format!("in {} · {by}", release_words(r)),
-            None => format!("in {}", release_words(r)),
+            None => format!("in {} · no stable yet", release_words(r)),
         },
         "unreleased" => format!("merged{in_repo}, not released"),
         "no_releases" => match ship_repo(r) {
@@ -537,6 +552,19 @@ mod tests {
                 "release": release, "prerelease": release.map(|_| false), "ship_pr": pr,
                 "ship_unknown": null })
         };
+        let mut pre = row(
+            "prereleased",
+            "completed",
+            Some("v2.0.0-rc.1"),
+            "org/app#17",
+        );
+        pre["prerelease"] = true.into();
+        // Review of #944: reverted before any stable release, and a repo
+        // of prereleases only, where the prerelease is the end.
+        let mut pre_reverted = pre.clone();
+        pre_reverted["reverted_by"] = serde_json::json!({ "oid": "f".repeat(40), "pr": 12 });
+        let mut only = row("released", "completed", Some("v0.3.0-beta.2"), "org/app#18");
+        only["prerelease"] = true.into();
         let mut after = row("released", "completed", Some("v1.0.0"), "org/app#10");
         after["reverted_by"] = serde_json::json!({ "oid": "f".repeat(40), "pr": 12 });
         let cases = [
@@ -578,6 +606,22 @@ mod tests {
                 Some("not released"),
             ),
             (row("no_fix", "completed", None, ""), None, None),
+            // #927: in a prerelease, no stable yet.
+            (
+                pre,
+                Some("in v2.0.0-rc.1 (pre-release) · no stable yet"),
+                Some("in v2.0.0-rc.1 (pre-release)"),
+            ),
+            (
+                pre_reverted,
+                Some("in v2.0.0-rc.1 (pre-release) · reverted by #12"),
+                Some("in v2.0.0-rc.1 (pre-release), reverted"),
+            ),
+            (
+                only,
+                Some("in v0.3.0-beta.2 (pre-release) · this repo publishes only prereleases"),
+                Some("in v0.3.0-beta.2 (pre-release)"),
+            ),
         ];
         for (r, words, tag) in cases {
             assert_eq!(ship_words(&r).as_deref(), words, "{r}");

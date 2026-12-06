@@ -18004,6 +18004,7 @@ mod flow_rows {
                         prerelease: false,
                         reverted_by: None,
                         reverted_unknown: false,
+                        only_prereleases: false,
                     }
                 ),
             ]
@@ -18107,6 +18108,249 @@ mod flow_rows {
                 ("org/repo1".to_owned(), 20, true)
             ]
         );
+    }
+
+    /// #927: a prerelease is a stop on the way, as for a PR (#904). A fix
+    /// only in a prerelease is not released: the row names the prerelease,
+    /// the journey's release waits, `ship:released` leaves it out and the
+    /// JSON says `prereleased`. A fix in a prerelease and then in a stable
+    /// release is released at the stable one. The name rule counts: the
+    /// first prerelease has no flag.
+    #[tokio::test]
+    async fn a_fix_only_in_a_prerelease_is_not_released() {
+        use crate::issues::Ship;
+        use crate::landed::{ChainUpdate, ReleasesRead, StoredTag, Tag, TagSource};
+        let main = "refs/heads/main";
+        let (_dir, cache) = setup(
+            "landed-issue-prerelease",
+            vec![
+                ev(10, "push", main, 'a'),
+                ev(9, "push", main, 'b'),
+                ev(8, "push", main, 'c'),
+            ],
+        )
+        .await;
+        let mut read = landed(
+            vec![
+                commit(10, 'a', 0, PrLink::Pr(5), Some("Five")),
+                commit(9, 'b', 0, PrLink::Pr(6), Some("Six")),
+                commit(8, 'c', 0, PrLink::Pr(7), Some("Seven")),
+            ],
+            &[10, 9, 8],
+            vec![],
+        );
+        read.chain = Some(ChainUpdate {
+            reset: false,
+            cut_above: None,
+            rows: vec![(oid('c'), 3), (oid('b'), 2), (oid('a'), 1)],
+        });
+        let tag = |name: &str, at: char, ms: i64, base: i64, prerelease: bool| StoredTag {
+            tag: Tag {
+                name: name.into(),
+                commit_oid: oid(at),
+                at_ms: ms,
+                prerelease,
+                latest: false,
+            },
+            moving: false,
+            base_seq: Some(base),
+        };
+        read.releases = Some(ReleasesRead::Read {
+            source: TagSource::Releases,
+            tags: vec![
+                tag("v2.0.0-rc.1", 'a', T - 570_000, 1, false),
+                tag("v2.0.0", 'b', T - 300_000, 2, false),
+                tag("v2.1.0-rc.1", 'c', T - 60_000, 3, true),
+            ],
+            complete_from_ms: 0,
+            only_prereleases: false,
+        });
+        cache.record_landed(read, T, T).await.unwrap();
+        // 20's fix merged as `a` (in v2.0.0-rc.1, then v2.0.0); 21's as
+        // `b`; 22's as `c`, in v2.1.0-rc.1 only.
+        let ships = ships_of(
+            &cache,
+            vec![
+                (20, vec![(5, 'a')]),
+                (21, vec![(6, 'b')]),
+                (22, vec![(7, 'c')]),
+            ],
+        )
+        .await;
+        let shipped = |release: &str, prerelease: bool| Ship::In {
+            release: release.into(),
+            prerelease,
+            reverted_by: None,
+            reverted_unknown: false,
+            only_prereleases: false,
+        };
+        assert_eq!(
+            ships,
+            [
+                (20, shipped("v2.0.0", false), Some(0)),
+                (21, shipped("v2.0.0", false), Some(0)),
+                (22, shipped("v2.1.0-rc.1", true), Some(0)),
+            ]
+        );
+        let rows = cache.issue_rows("is:issue mine".into(), 10).await.unwrap();
+        let mut rows = rows.issues;
+        rows.sort_by_key(|i| i.record.number);
+        // The journey: released at the stable release only.
+        let released: Vec<_> = (rows.iter())
+            .map(|i| {
+                let j = crate::issue_journey::of(&crate::issue_journey::Input {
+                    issue: i,
+                    detail: None,
+                    landing: None,
+                    intake: None,
+                    now_ms: T,
+                });
+                (
+                    j.stage(crate::issue_journey::Kind::Released).state,
+                    j.prerelease,
+                )
+            })
+            .collect();
+        let done = crate::issue_journey::State::Done;
+        assert_eq!(
+            released,
+            [
+                (done, None),
+                (done, None),
+                (
+                    crate::issue_journey::State::None,
+                    Some(("v2.1.0-rc.1".to_owned(), None))
+                ),
+            ]
+        );
+        // The filter and the JSON say it as the row does.
+        let kept = |line: &str| {
+            let f = crate::filter::Query::<crate::cache::StoredIssue>::parse(line).unwrap();
+            (rows.iter())
+                .filter(|i| f.matches(*i, T))
+                .map(|i| i.record.number)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(kept("ship:released"), [20, 21]);
+        assert_eq!(kept("is:released"), [20, 21]);
+        assert_eq!(kept("ship:prereleased"), [22]);
+        assert_eq!(kept("ship:unreleased"), Vec::<u64>::new());
+        let json: Vec<_> = (rows.iter())
+            .map(crate::issue_records::ship_of)
+            .map(|s| (s.ship, s.release, s.prerelease))
+            .collect();
+        assert_eq!(
+            json,
+            [
+                ("released", Some("v2.0.0".to_owned()), Some(false)),
+                ("released", Some("v2.0.0".to_owned()), Some(false)),
+                ("prereleased", Some("v2.1.0-rc.1".to_owned()), Some(true)),
+            ]
+        );
+    }
+
+    /// Review of #944: a repo that has only ever published prereleases
+    /// (the last read of its releases says so, `TagState`). No stable
+    /// release will come, so the prerelease is the end, as a PR's
+    /// standing ends there (#904): the ship is released, the journey's
+    /// release is done, `ship:released` keeps it, and the JSON says
+    /// `released` with `prerelease` true. Before, the fix was on the way
+    /// for ever: "no stable yet", and `ship:released` left it out.
+    #[tokio::test]
+    async fn a_fix_in_a_repo_of_prereleases_only_is_released() {
+        use crate::issues::Ship;
+        use crate::landed::{ChainUpdate, ReleasesRead, StoredTag, Tag, TagSource};
+        let main = "refs/heads/main";
+        let (_dir, cache) = setup(
+            "landed-issue-only-prereleases",
+            vec![ev(10, "push", main, 'a'), ev(9, "push", main, 'b')],
+        )
+        .await;
+        let mut read = landed(
+            vec![
+                commit(10, 'a', 0, PrLink::Pr(5), Some("Five")),
+                commit(9, 'b', 0, PrLink::Pr(6), Some("Six")),
+            ],
+            &[10, 9],
+            vec![],
+        );
+        read.chain = Some(ChainUpdate {
+            reset: false,
+            cut_above: None,
+            rows: vec![(oid('b'), 2), (oid('a'), 1)],
+        });
+        let tag = |name: &str, at: char, ms: i64, base: i64| StoredTag {
+            tag: Tag {
+                name: name.into(),
+                commit_oid: oid(at),
+                at_ms: ms,
+                prerelease: true,
+                latest: false,
+            },
+            moving: false,
+            base_seq: Some(base),
+        };
+        read.releases = Some(ReleasesRead::Read {
+            source: TagSource::Releases,
+            tags: vec![
+                tag("v0.2.0-beta.1", 'a', T - 300_000, 1),
+                tag("v0.3.0-beta.2", 'b', T - 60_000, 2),
+            ],
+            complete_from_ms: 0,
+            only_prereleases: true,
+        });
+        cache.record_landed(read, T, T).await.unwrap();
+        let ships = ships_of(&cache, vec![(20, vec![(5, 'a')]), (21, vec![(6, 'b')])]).await;
+        let ended = |release: &str| Ship::In {
+            release: release.into(),
+            prerelease: true,
+            reverted_by: None,
+            reverted_unknown: false,
+            only_prereleases: true,
+        };
+        assert_eq!(
+            ships,
+            [
+                (20, ended("v0.2.0-beta.1"), Some(0)),
+                (21, ended("v0.3.0-beta.2"), Some(0)),
+            ]
+        );
+        let rows = cache.issue_rows("is:issue mine".into(), 10).await.unwrap();
+        let mut rows = rows.issues;
+        rows.sort_by_key(|i| i.record.number);
+        for i in &rows {
+            let j = crate::issue_journey::of(&crate::issue_journey::Input {
+                issue: i,
+                detail: None,
+                landing: None,
+                intake: None,
+                now_ms: T,
+            });
+            let released = j.stage(crate::issue_journey::Kind::Released).state;
+            assert_eq!(
+                released,
+                crate::issue_journey::State::Done,
+                "{}",
+                i.record.number
+            );
+            assert_eq!(j.prerelease, None);
+        }
+        let kept = |line: &str| {
+            let f = crate::filter::Query::<crate::cache::StoredIssue>::parse(line).unwrap();
+            (rows.iter())
+                .filter(|i| f.matches(*i, T))
+                .map(|i| i.record.number)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(kept("ship:released"), [20, 21]);
+        assert_eq!(kept("is:released"), [20, 21]);
+        assert_eq!(kept("ship:prereleased"), Vec::<u64>::new());
+        assert_eq!(kept("is:prereleased"), Vec::<u64>::new());
+        let json: Vec<_> = (rows.iter())
+            .map(crate::issue_records::ship_of)
+            .map(|s| (s.ship, s.prerelease))
+            .collect();
+        assert_eq!(json, [("released", Some(true)), ("released", Some(true))]);
     }
 
     /// The issue tab `is:issue mine` of repo 1, read at `T`: each issue
@@ -18231,6 +18475,7 @@ mod flow_rows {
                         prerelease: false,
                         reverted_by: None,
                         reverted_unknown: false,
+                        only_prereleases: false,
                     },
                     Some(1)
                 ),
@@ -18319,6 +18564,7 @@ mod flow_rows {
             prerelease: false,
             reverted_by: None,
             reverted_unknown: false,
+            only_prereleases: false,
         };
         let not_known = Ship::Unknown(ShipUnknown::RevertUndoneNotKnown);
         assert_eq!(
@@ -20321,6 +20567,7 @@ mod flow_rows {
                         reverted_by: None,
                         // The unread commit above v1.0.0 may revert it.
                         reverted_unknown: true,
+                        only_prereleases: false,
                     }
                 ),
                 (42, Ship::Unknown(ShipUnknown::RevertNotKnown)),

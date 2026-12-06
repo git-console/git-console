@@ -7035,6 +7035,7 @@ fn full_issue(i: usize) -> ngt_core::cache::StoredIssue {
                 prerelease: false,
                 reverted_by: None,
                 reverted_unknown: false,
+                only_prereleases: false,
             },
             1 => Ship::NotReleased,
             _ => Ship::NotMerged,

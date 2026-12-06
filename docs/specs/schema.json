@@ -6794,7 +6794,7 @@
               "type": "integer"
             },
             "prerelease": {
-              "description": "The release is a prerelease; `null` without a release.",
+              "description": "The release is a prerelease (`ship` `prereleased`, #927, or\n`released` in a repo of prereleases only); `null` without a\nrelease.",
               "type": [
                 "boolean",
                 "null"
@@ -6806,7 +6806,7 @@
               "type": "integer"
             },
             "release": {
-              "description": "The release's tag, with `released` (or `not_claimed` when the\nlinked PR is in one); else `null`.",
+              "description": "The release's tag, with `released` or `prereleased` (or\n`not_claimed` when the linked PR is in one); else `null`.",
               "type": [
                 "string",
                 "null"
@@ -6831,7 +6831,7 @@
               "type": "boolean"
             },
             "ship": {
-              "description": "`released` (a stored release holds the fix's merge commit:\n`release`), `unreleased` (the repo has stored releases, and none\nholds it yet), `no_releases` (the repo makes none), `reverted` (a\nstored commit reverts the merge of every merged PR read, before any\nrelease),\n`merged_open` (the fix merged, and the issue is open),\n`not_claimed` (closed as not planned or as a duplicate: the PR\nthat links it did not fix it; `release` says where that PR is),\n`not_merged` (every closing PR was read, and none merged),\n`no_fix` (no PR links it), or `unknown` with `ship_unknown`.",
+              "description": "`released` (a stable release holds the fix's merge commit:\n`release`; in a repo that has only ever published prereleases, a\nprerelease does, with `prerelease` `true`: no stable release will\ncome, so that is the end, as a PR's standing, #904),\n`prereleased` (a prerelease holds it, and no stable release does\nyet, #927: `release` is that prerelease, a stop on the way; with\n`reverted_by`, the revert came before any stable release),\n`unreleased` (the repo has stored releases, and none\nholds it yet), `no_releases` (the repo makes none), `reverted` (a\nstored commit reverts the merge of every merged PR read, before any\nrelease),\n`merged_open` (the fix merged, and the issue is open),\n`not_claimed` (closed as not planned or as a duplicate: the PR\nthat links it did not fix it; `release` says where that PR is),\n`not_merged` (every closing PR was read, and none merged),\n`no_fix` (no PR links it), or `unknown` with `ship_unknown`.",
               "type": "string"
             },
             "ship_pr": {
@@ -7919,14 +7919,14 @@
               "type": "integer"
             },
             "prerelease": {
-              "description": "The release is a prerelease; `null` without a release.",
+              "description": "The release is a prerelease (`ship` `prereleased`, #927, or\n`released` in a repo of prereleases only); `null` without a\nrelease.",
               "type": [
                 "boolean",
                 "null"
               ]
             },
             "release": {
-              "description": "The release's tag, with `released` (or `not_claimed` when the\nlinked PR is in one); else `null`.",
+              "description": "The release's tag, with `released` or `prereleased` (or\n`not_claimed` when the linked PR is in one); else `null`.",
               "type": [
                 "string",
                 "null"
@@ -7951,7 +7951,7 @@
               "type": "boolean"
             },
             "ship": {
-              "description": "`released` (a stored release holds the fix's merge commit:\n`release`), `unreleased` (the repo has stored releases, and none\nholds it yet), `no_releases` (the repo makes none), `reverted` (a\nstored commit reverts the merge of every merged PR read, before any\nrelease),\n`merged_open` (the fix merged, and the issue is open),\n`not_claimed` (closed as not planned or as a duplicate: the PR\nthat links it did not fix it; `release` says where that PR is),\n`not_merged` (every closing PR was read, and none merged),\n`no_fix` (no PR links it), or `unknown` with `ship_unknown`.",
+              "description": "`released` (a stable release holds the fix's merge commit:\n`release`; in a repo that has only ever published prereleases, a\nprerelease does, with `prerelease` `true`: no stable release will\ncome, so that is the end, as a PR's standing, #904),\n`prereleased` (a prerelease holds it, and no stable release does\nyet, #927: `release` is that prerelease, a stop on the way; with\n`reverted_by`, the revert came before any stable release),\n`unreleased` (the repo has stored releases, and none\nholds it yet), `no_releases` (the repo makes none), `reverted` (a\nstored commit reverts the merge of every merged PR read, before any\nrelease),\n`merged_open` (the fix merged, and the issue is open),\n`not_claimed` (closed as not planned or as a duplicate: the PR\nthat links it did not fix it; `release` says where that PR is),\n`not_merged` (every closing PR was read, and none merged),\n`no_fix` (no PR links it), or `unknown` with `ship_unknown`.",
               "type": "string"
             },
             "ship_pr": {

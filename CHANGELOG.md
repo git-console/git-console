@@ -1810,6 +1810,11 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- The JSON `ship` value `released` of `issue list` and `issue status`
+  now means a stable release (#927), as for PRs (#904). A fix that only
+  a prerelease holds was `released` before; it is `prereleased` now, on
+  the way. In a repo that has only ever published prereleases, the
+  prerelease is the end: `released`, with `prerelease: true`.
 - `released` means a stable release (#904): in the standing, the change
   log's `released` event and Shipped's `released` count. A change that a
   prerelease holds was `released` before; it is `prereleased` now, on
@@ -2854,6 +2859,26 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- An issue whose fix is only in a prerelease is no longer shown as
+  released (#927). A prerelease is a stop on the way, as for PRs
+  (#904): only a stable release ships a fix. The row's tag is
+  `in v2.0.0-rc.1ᵖ` in the pending tone, the preview says `in
+  v2.0.0-rc.1 (pre-release) · no stable yet`, and the Journey's release
+  waits. Once a stable release holds the fix, it is released there, and
+  the Journey names the prerelease as the stop it made (`first in
+  v2.0.0-rc.1`). Before, the first release of any kind counted, so a
+  fix stayed "in v2.0.0-rc.1" after v2.0.0 too. `ship:released` and
+  `is:released` keep only fixes in a stable release; `ship:prereleased`
+  and `is:prereleased` are new. JSON: `issue list` and `issue status`
+  give the new `ship` value `prereleased` (with `release` and
+  `prerelease: true`) where they gave `released`. In a repo that has
+  only ever published prereleases, the prerelease is the end, as for a
+  PR: the fix is released there (`in v0.3.0-beta.2 (pre-release) · this
+  repo publishes only prereleases`). A fix reverted after a prerelease
+  and before any stable release says the revert, not "no stable yet",
+  and `ship:prereleased` leaves it out. A fix reverted before any stable
+  release, where ngt does not know whether a prerelease held it first,
+  is not known; before, it showed as reverted before any release.
 - A followed PR with auto-merge on no longer reads "not known" an hour
   after its detail was last read (#928). The PR list now reads
   auto-merge too, at the same GraphQL cost, so it ages with the list;

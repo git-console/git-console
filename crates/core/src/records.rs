@@ -4845,8 +4845,14 @@ pub struct IssueFix {
 /// and the same rules.
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct IssueShip {
-    /// `released` (a stored release holds the fix's merge commit:
-    /// `release`), `unreleased` (the repo has stored releases, and none
+    /// `released` (a stable release holds the fix's merge commit:
+    /// `release`; in a repo that has only ever published prereleases, a
+    /// prerelease does, with `prerelease` `true`: no stable release will
+    /// come, so that is the end, as a PR's standing, #904),
+    /// `prereleased` (a prerelease holds it, and no stable release does
+    /// yet, #927: `release` is that prerelease, a stop on the way; with
+    /// `reverted_by`, the revert came before any stable release),
+    /// `unreleased` (the repo has stored releases, and none
     /// holds it yet), `no_releases` (the repo makes none), `reverted` (a
     /// stored commit reverts the merge of every merged PR read, before any
     /// release),
@@ -4871,10 +4877,12 @@ pub struct IssueShip {
     /// The merged PR whose merge decides `ship` (`owner/repo#n`). Its
     /// repo can be another than the issue's: `release` is that repo's.
     pub ship_pr: Option<String>,
-    /// The release's tag, with `released` (or `not_claimed` when the
-    /// linked PR is in one); else `null`.
+    /// The release's tag, with `released` or `prereleased` (or
+    /// `not_claimed` when the linked PR is in one); else `null`.
     pub release: Option<String>,
-    /// The release is a prerelease; `null` without a release.
+    /// The release is a prerelease (`ship` `prereleased`, #927, or
+    /// `released` in a repo of prereleases only); `null` without a
+    /// release.
     pub prerelease: Option<bool>,
     /// With `release`: the commit that reverts the fix, landed after that
     /// release (#662): the release holds the fix, a later one may not.

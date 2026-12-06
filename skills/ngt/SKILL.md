@@ -286,7 +286,10 @@ ngt issue comment|label|assign|close|reopen|transfer OWNER/NAME#N ... --ndjson [
   it (`merged`, `failing`, `approved`, `open`, `draft`, `closed`),
   `no_linked_pr`, or `unknown` with `fix_unknown` (`more_than_read`;
   `not_read`). `ship` says whether it shipped, as the TUI's issues view
-  does: `released` (in `release`, a release of `ship_pr`'s repo),
+  does: `released` (in `release`, a stable release of `ship_pr`'s
+  repo, or a prerelease where the repo publishes only prereleases:
+  then `prerelease` is `true`), `prereleased` (only a prerelease holds
+  it: not released yet),
   `unreleased`, `no_releases`, `reverted`, `merged_open` (merged, but
   the issue is open: no release), `not_claimed` (closed as not planned
   or a duplicate: never say its linked PR fixed it), `not_merged`,

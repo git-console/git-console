@@ -1269,11 +1269,22 @@ fn tags(i: &StoredIssue, repos: &Repos, t: &Theme) -> Vec<(String, Style)> {
                 reverted_by,
                 ..
             } => {
+                // A prerelease is a stop on the way, not released (#927);
+                // in a repo of prereleases only, it is the end. Reverted
+                // before any stable release: the revert tag decides
+                // (review of #944).
                 let pre = if *prerelease { t.icons.pre } else { "" };
+                let tone = if i.ship.on_the_way() {
+                    t.pending
+                } else if i.ship.reverted_before_stable() {
+                    t.muted
+                } else {
+                    t.good
+                };
                 // A fix in another repo ships in that repo's release.
                 let repo =
                     ship_repo(i).map_or(String::new(), |r| format!("{} ", clean(repos.shown(r))));
-                out.push((format!("in {repo}{}{pre}", clean(release)), t.good));
+                out.push((format!("in {repo}{}{pre}", clean(release)), tone));
                 if reverted_by.is_some() {
                     out.push(("reverted".into(), t.notable));
                 }
@@ -1773,12 +1784,37 @@ pub(super) fn ship_words(issue: &StoredIssue, t: &Theme) -> Option<Vec<Span<'sta
             reverted_by,
             ..
         } => {
-            let pre = if *prerelease { " (pre-release)" } else { "" };
             let repo = repo.map_or(String::new(), |r| format!("{r} "));
-            let mut out = vec![
-                Span::styled(t.icons.ok, t.good),
-                Span::styled(format!(" in {repo}{}{pre}", clean(release)), t.good),
-            ];
+            let name = clean(release);
+            // As a PR's standing says it (#904): in a prerelease, no
+            // stable yet, on the way (#927); reverted before any stable
+            // release, the revert words decide; in a repo of prereleases
+            // only, the prerelease is the end (review of #944).
+            let mut out = if issue.ship.on_the_way() {
+                vec![
+                    Span::styled(t.icons.pending, t.pending),
+                    Span::styled(
+                        format!(" in {repo}{name} (pre-release) · no stable yet"),
+                        t.pending,
+                    ),
+                ]
+            } else if issue.ship.reverted_before_stable() {
+                vec![Span::styled(
+                    format!("in {repo}{name} (pre-release)"),
+                    t.muted,
+                )]
+            } else if *prerelease {
+                vec![
+                    Span::styled(t.icons.ok, t.good),
+                    Span::styled(format!(" in {repo}{name} (pre-release)"), t.good),
+                    Span::styled(" · this repo publishes only prereleases", t.muted),
+                ]
+            } else {
+                vec![
+                    Span::styled(t.icons.ok, t.good),
+                    Span::styled(format!(" in {repo}{name}"), t.good),
+                ]
+            };
             if let Some((oid, pr)) = reverted_by {
                 let by = super::landed::commit_words("reverted by", oid, *pr);
                 out.push(Span::styled(format!(" · {by}"), t.notable));

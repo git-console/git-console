@@ -23,6 +23,8 @@
 //!   Journey reads it (NEX-50).
 //! - released: the ship the row shows (`StoredIssue::ship`), with the
 //!   release's publish time when Landed's landing of the fix has it.
+//!   Only a stable release is the release (#927, as a PR's standing,
+//!   #904): a prerelease is a stop on the way (`Journey::prerelease`).
 
 use crate::cache::{IssuePage, StoredIssue, StoredIssueDetail};
 use crate::issues::{Fix, Reply, Ship, ShipUnknown, Standing};
@@ -129,8 +131,16 @@ pub struct Journey {
     pub ci_no_time: Option<crate::landed::NoTime>,
     /// The default branch, once a landed sync learned it.
     pub branch: Option<String>,
-    /// The release that ships the fix, and whether it is a pre-release.
+    /// The stable release that ships the fix (#927). Its flag, whether it
+    /// is a prerelease, is `false`: a prerelease is `prerelease`. In a
+    /// repo of prereleases only, the prerelease is the end (#904): the
+    /// release, with the flag `true`.
     pub release: Option<(String, bool)>,
+    /// The first prerelease that holds the fix before any stable release
+    /// (#927): with no stable release yet, the `Released` stage is not
+    /// done; with one, it is the stop the fix made on the way. Its tag,
+    /// and its publish time when Landed's landing of the fix has it.
+    pub prerelease: Option<(String, Option<i64>)>,
     /// When a closed issue closed.
     pub closed_at_ms: Option<i64>,
     /// From the report to the release, when every stage that leads to
@@ -323,25 +333,68 @@ pub fn of(input: &Input<'_>) -> Journey {
         },
     };
 
-    // The release: the ship the row shows, never a second placement.
+    // The release: the ship the row shows, never a second placement. A
+    // publish time only from a landing placed in the same release: a tag
+    // has none. The stable one by the landing's stable placement (#927).
+    let stable_at = |name: &str| {
+        tip.and_then(|tip| match tip.stable_release() {
+            Release::Tag { name: n, .. } if n == name => {
+                tip.stable_after_ms().map(|after| tip.landed_at_ms + after)
+            }
+            _ => None,
+        })
+    };
+    let pre_at = |name: &str| {
+        tip.and_then(|tip| match &tip.release {
+            Release::Tag {
+                name: n,
+                prerelease: true,
+            } if n == name => tip.released_after_ms.map(|after| tip.landed_at_ms + after),
+            _ => None,
+        })
+    };
     let mut release = None;
+    let mut prerelease = None;
     let released = match &issue.ship {
         _ if not_fixed => NOT_CLAIMED,
+        // A repo of prereleases only: the prerelease is the end, as a
+        // PR's standing says (#904, review of #944).
         Ship::In {
             release: name,
-            prerelease,
+            prerelease: true,
+            only_prereleases: true,
             ..
         } => {
-            release = Some((name.clone(), *prerelease));
-            // The publish time only from a landing placed in the same
-            // release: a tag has none.
-            let at = tip.and_then(|tip| match &tip.release {
-                Release::Tag { name: n, .. } if n == name => {
-                    tip.released_after_ms.map(|after| tip.landed_at_ms + after)
-                }
+            release = Some((name.clone(), true));
+            done(pre_at(name.as_str()))
+        }
+        // In a prerelease, no stable yet: on the way (#927). Reverted
+        // before any stable release: none will hold it, and the revert
+        // decides (review of #944).
+        Ship::In {
+            release: name,
+            prerelease: true,
+            reverted_by,
+            ..
+        } => {
+            prerelease = Some((name.clone(), pre_at(name.as_str())));
+            match reverted_by {
+                Some(_) => (State::Reverted, None),
+                None => NONE,
+            }
+        }
+        Ship::In { release: name, .. } => {
+            release = Some((name.clone(), false));
+            // The stop it made on the way: the landing's first release,
+            // when that is a prerelease.
+            prerelease = tip.and_then(|tip| match &tip.release {
+                Release::Tag {
+                    name: n,
+                    prerelease: true,
+                } if n != name => Some((n.clone(), pre_at(n.as_str()))),
                 _ => None,
             });
-            done(at)
+            done(stable_at(name.as_str()))
         }
         Ship::NotReleased => NONE,
         Ship::NoReleases => (State::NoReleases, None),
@@ -392,6 +445,7 @@ pub fn of(input: &Input<'_>) -> Journey {
         ci_no_time,
         branch: input.landing.and_then(|l| l.branch.clone()),
         release,
+        prerelease,
         closed_at_ms: r
             .closed_at_ms
             .filter(|_| r.state == ngt_proto::IssueState::Closed),
@@ -769,6 +823,102 @@ mod tests {
         assert_eq!(j.triaged_by.as_deref(), Some("cliAutomation"));
     }
 
+    /// #927: a prerelease is a stop on the way, as a PR's standing says
+    /// (#904). A fix only in one is not released: the stage waits, and
+    /// the prerelease is named with its time. Once a stable release holds
+    /// it, that is the release, at its own time, and the prerelease is
+    /// the stop it made.
+    #[test]
+    fn a_prerelease_is_a_stop_on_the_way() {
+        use crate::landed::{RevertState, Stable};
+        let mut i = issue();
+        i.record.state = IssueState::Closed;
+        i.record.state_reason = Some(StateReason::Completed);
+        i.record.closed_at_ms = Some(11 * H);
+        i.record.fixes = Some(Fixes {
+            total: 1,
+            prs: vec![merged_fix(11 * H)],
+        });
+        i.ship_at = Some(0);
+        let shipped = |release: &str, prerelease: bool| Ship::In {
+            release: release.into(),
+            prerelease,
+            reverted_by: None,
+            reverted_unknown: false,
+            only_prereleases: false,
+        };
+        let rc = Release::Tag {
+            name: "v2.0.0-rc.1".into(),
+            prerelease: true,
+        };
+        let stable = |release: Release, after: Option<i64>| {
+            Some(Box::new(Stable {
+                release,
+                revert: RevertState::None,
+                released_after_ms: after,
+                only_prereleases: false,
+            }))
+        };
+        // In the prerelease only: published 24 h after the landing.
+        i.ship = shipped("v2.0.0-rc.1", true);
+        let mut l = landing(Ci::Pass, 12 * H + 1_800_000, rc, Some(24 * H));
+        l.commits[0].stable = stable(Release::NotYet, None);
+        let j = journey(&i, None, Some(&l));
+        let released = j.stage(Kind::Released);
+        assert_eq!((released.state, released.at_ms), (State::None, None));
+        assert_eq!(j.release, None);
+        assert_eq!(j.prerelease, Some(("v2.0.0-rc.1".into(), Some(36 * H))));
+        assert_eq!(j.total_ms, None);
+        // Then a stable release holds it, 60 h after the landing.
+        i.ship = shipped("v2.0.0", false);
+        let v2 = Release::Tag {
+            name: "v2.0.0".into(),
+            prerelease: false,
+        };
+        l.commits[0].stable = stable(v2, Some(60 * H));
+        let j = journey(&i, None, Some(&l));
+        let released = j.stage(Kind::Released);
+        assert_eq!(
+            (released.state, released.at_ms),
+            (State::Done, Some(72 * H))
+        );
+        assert_eq!(j.release, Some(("v2.0.0".into(), false)));
+        assert_eq!(j.prerelease, Some(("v2.0.0-rc.1".into(), Some(36 * H))));
+        assert_eq!(j.total_ms, Some(72 * H));
+        // Review of #944: a repo of prereleases only. The prerelease is
+        // the end: the stage is done at its publish time.
+        let in_rc = |reverted_by, only_prereleases| Ship::In {
+            release: "v2.0.0-rc.1".into(),
+            prerelease: true,
+            reverted_by,
+            reverted_unknown: false,
+            only_prereleases,
+        };
+        i.ship = in_rc(None, true);
+        l.commits[0].stable = Some(Box::new(Stable {
+            release: Release::NoReleases,
+            revert: RevertState::None,
+            released_after_ms: None,
+            only_prereleases: true,
+        }));
+        let j = journey(&i, None, Some(&l));
+        let released = j.stage(Kind::Released);
+        assert_eq!(
+            (released.state, released.at_ms),
+            (State::Done, Some(36 * H))
+        );
+        assert_eq!(j.release, Some(("v2.0.0-rc.1".into(), true)));
+        assert_eq!(j.prerelease, None);
+        assert_eq!(j.total_ms, Some(36 * H));
+        // Reverted after the prerelease, before any stable release: the
+        // revert decides, never "no stable yet".
+        let by = ("f".repeat(40), crate::landed::PrLink::Pr(9));
+        i.ship = in_rc(Some(by), false);
+        let j = journey(&i, None, Some(&l));
+        assert_eq!(j.stage(Kind::Released).state, State::Reverted);
+        assert_eq!(j.release, None);
+    }
+
     /// A fixed and released issue: each stage with its wait, the release
     /// from the merge, and report to release.
     #[test]
@@ -786,6 +936,7 @@ mod tests {
             prerelease: false,
             reverted_by: None,
             reverted_unknown: false,
+            only_prereleases: false,
         };
         i.ship_at = Some(0);
         let l = landing(

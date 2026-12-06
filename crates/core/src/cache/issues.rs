@@ -15,7 +15,7 @@ use crate::issues::{
     IssueLink, IssueLinkRepo, IssueRecord, PlanningStatus, Ship, StateReason, SubIssues, TabFetch,
     Timeline,
 };
-use crate::landed::{Placement, RevertLink};
+use crate::landed::Placement;
 use crate::{Error, Result};
 
 pub(super) fn tab_scope(tab_key: &str) -> String {
@@ -1065,7 +1065,11 @@ pub(super) fn read_issues(
                 Ok(r) => r,
                 Err(e) => {
                     failed = Some(e);
-                    (Placement::Release(crate::landed::Release::Unknown), None)
+                    (
+                        Placement::Release(crate::landed::Release::Unknown),
+                        None,
+                        false,
+                    )
                 }
             },
         );
@@ -1076,11 +1080,19 @@ pub(super) fn read_issues(
     Ok(out)
 }
 
+/// A repo's stored releases, its release state, and its stable releases
+/// when the list holds a prerelease (`landed::stable_tags`, #927).
+type RepoReleases = (
+    Vec<crate::landed::StoredTag>,
+    crate::landed::TagState,
+    Option<Vec<crate::landed::StoredTag>>,
+);
+
 /// The stored releases of the repos a read asks about, each read once,
 /// and the reverts.
 #[derive(Default)]
 struct Releases {
-    repos: std::collections::HashMap<i64, (Vec<crate::landed::StoredTag>, crate::landed::TagState)>,
+    repos: std::collections::HashMap<i64, RepoReleases>,
     reverts: Option<crate::landed::AllReverts>,
 }
 
@@ -1089,13 +1101,15 @@ impl Releases {
     /// places a landed commit (NEX-65, #662): by its number on the stored
     /// first-parent chain, its landing's time and when ngt read that
     /// landing; and the commit that reverts it, if one is stored. A commit
-    /// Landed has not placed is not known.
+    /// Landed has not placed is not known. Among the stable releases, as
+    /// Landed's rows place it too (`issues::ship_placement`, #927), and
+    /// whether the repo has only ever published prereleases.
     fn first(
         &mut self,
         conn: &Connection,
         pr: &FixPr,
         oid: &str,
-    ) -> Result<(Placement, Option<RevertLink>)> {
+    ) -> Result<crate::issues::ShipLanding> {
         let repo = to_i64(pr.repo.db_id, "repo ID")?;
         let placed: Option<(i64, i64, i64)> = conn
             .prepare_cached(
@@ -1116,12 +1130,13 @@ impl Releases {
             Some((seq, at, fetched)) => (Some(seq), at, fetched),
             None => (None, pr.merged_at_ms.unwrap_or(i64::MAX), i64::MAX),
         };
-        let (tags, state) = match self.repos.entry(repo) {
+        let (tags, state, stable_tags) = match self.repos.entry(repo) {
             std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
-            std::collections::hash_map::Entry::Vacant(e) => e.insert((
-                super::read::release_tags(conn, repo)?,
-                super::read::tag_state(conn, repo)?,
-            )),
+            std::collections::hash_map::Entry::Vacant(e) => {
+                let tags = super::read::release_tags(conn, repo)?;
+                let stable = crate::landed::stable_tags(&tags);
+                e.insert((tags, super::read::tag_state(conn, repo)?, stable))
+            }
         };
         let reverts = match &mut self.reverts {
             Some(r) => r,
@@ -1129,7 +1144,10 @@ impl Releases {
         }
         .of(repo);
         let placed = reverts.place(oid, seq, at, fetched, tags, state);
-        Ok((placed.placement(), Some(placed.by)))
+        let stable = (stable_tags.as_ref())
+            .map(|stable_tags| reverts.place(oid, seq, at, fetched, stable_tags, state));
+        let (placement, by) = crate::issues::ship_placement(placed, stable);
+        Ok((placement, by, state.only_prereleases))
     }
 }
 

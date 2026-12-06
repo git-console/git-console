@@ -145,7 +145,7 @@ const CI_WAITING_PART: Alias = Alias {
 };
 
 /// The issues view's `ship:` as landed says it (#671): `is:released`
-/// and `is:unreleased`.
+/// and `is:unreleased`; `is:prereleased` as Shipped says it (#927).
 const IS_RELEASED: Alias = Alias {
     field: "is",
     value: "released",
@@ -155,6 +155,11 @@ const IS_UNRELEASED: Alias = Alias {
     field: "is",
     value: "unreleased",
     means: &[("ship", "unreleased")],
+};
+const IS_PRERELEASED: Alias = Alias {
+    field: "is",
+    value: "prereleased",
+    means: &[("ship", "prereleased")],
 };
 
 /// The PR list's aliases, also `:next`'s, `:overlap`'s and landed's (#870).
@@ -926,10 +931,11 @@ const ISSUE_FIELDS: &[Field] = &[
             "blocked",
             "moved",
             // As other views say them (#671): `author-kind:bot`,
-            // `ship:released`, `ship:unreleased`.
+            // `ship:released`, `ship:unreleased`, `ship:prereleased`.
             "bot",
             "released",
             "unreleased",
+            "prereleased",
         ],
     ),
     values(
@@ -938,13 +944,13 @@ const ISSUE_FIELDS: &[Field] = &[
             "merged", "failing", "approved", "open", "draft", "closed", "none", "unknown",
         ],
     ),
-    values("ship", &["released", "unreleased"]),
+    values("ship", &["released", "unreleased", "prereleased"]),
 ];
 
 impl Fields for crate::cache::StoredIssue {
     const FIELDS: &'static [Field] = ISSUE_FIELDS;
     const AT: &'static str = "author";
-    const ALIASES: &'static [Alias] = &[IS_BOT, IS_RELEASED, IS_UNRELEASED];
+    const ALIASES: &'static [Alias] = &[IS_BOT, IS_RELEASED, IS_UNRELEASED, IS_PRERELEASED];
 
     fn facet_texts<'a>(&'a self, field: &str, out: &mut Vec<Cow<'a, str>>) {
         let r = &self.record;
@@ -1048,6 +1054,14 @@ impl Fields for crate::cache::StoredIssue {
                 Ship::In { .. } | Ship::NotReleased if !self.ship.tagged(self.standing()) => {
                     Some(false)
                 }
+                // In a prerelease, no stable yet: on the way, not
+                // released (#927, as Shipped's `is:prereleased`).
+                ship if ship.on_the_way() => Some(value == "prereleased"),
+                // Reverted before any stable release: none will hold it,
+                // so it is on no way (review of #944).
+                ship if ship.reverted_before_stable() => Some(false),
+                // A stable release, or the prerelease that ends a repo
+                // of prereleases only (#904).
                 Ship::In { .. } => Some(value == "released"),
                 Ship::NotReleased => Some(value == "unreleased"),
                 // Reverted: before any release, so none shipped it (#662).
