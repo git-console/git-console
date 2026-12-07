@@ -138,6 +138,13 @@ actionable.
   `RESET_DATABASE` makes other connections read "malformed" until the
   tables exist again; drop and create in one transaction instead. A read-only WAL
   reader still creates empty `-wal` and `-shm` files; that changes no data.
+- Only the last close of a file folds and deletes its `-wal` file: a
+  closing connection tries once for an exclusive lock. Two handles of
+  one file that close at the same moment can both fail, and the WAL
+  stays (#965; about 1 in 12 in a probe). That loses no data: the next
+  open reads it. A test that waits for the close (`wait_until_closed`)
+  closes such handles one after the other with `Cache::close`, which
+  joins the handle's threads.
 - Session tests run on tokio's paused clock. It jumps to the next timer
   whenever the runtime is idle, also while another thread (the cache)
   works. Core's test build therefore waits for the cache through

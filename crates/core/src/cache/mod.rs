@@ -105,6 +105,10 @@ pub struct Cache {
     /// The account's history file (ADR 0037), when the process keeps it
     /// (`keep_history`): a landed sync and the daily prune write to it.
     history: Arc<std::sync::OnceLock<crate::history_file::HistoryFile>>,
+    /// The writer thread, which closes the file after the reader:
+    /// `close` waits for it (#965).
+    #[cfg(test)]
+    writer: Arc<std::sync::Mutex<Option<std::thread::JoinHandle<()>>>>,
 }
 
 /// The longest a view waits for the history file in all, over every repo
@@ -254,7 +258,8 @@ impl Cache {
         // into the file. Without this order the WAL stayed after the cache
         // closed (`open_existing_never_creates_or_rebuilds`).
         let (reader_tx, reader_rx) = mpsc::sync_channel::<std::thread::JoinHandle<()>>(1);
-        std::thread::Builder::new()
+        #[cfg_attr(not(test), allow(unused_variables))]
+        let writer = std::thread::Builder::new()
             .name("ngt-cache".into())
             .spawn(move || {
                 write::WAL_GATE.with(|g| *g.borrow_mut() = Some(writer_gate));
@@ -326,7 +331,30 @@ impl Cache {
             settled: Arc::default(),
             kept_tabs: Arc::default(),
             history: Arc::default(),
+            #[cfg(test)]
+            writer: Arc::new(std::sync::Mutex::new(Some(writer))),
         })
+    }
+
+    /// Drop this handle, the last of its clones, and wait until its
+    /// threads have closed the file (#965). A dropped handle closes it
+    /// later, on its own threads. Two handles on one file that close at
+    /// the same moment can both leave the WAL: SQLite folds and deletes it
+    /// only on a close that gets an exclusive lock, and it tries once.
+    /// Close such handles one after the other with this.
+    #[cfg(test)]
+    pub(crate) fn close(self) {
+        let writer = self.writer.clone();
+        drop(self);
+        assert_eq!(
+            Arc::strong_count(&writer),
+            1,
+            "another clone of the cache is still open"
+        );
+        let thread = writer.lock().unwrap().take();
+        if let Some(thread) = thread {
+            thread.join().expect("the cache thread panicked");
+        }
     }
 
     /// Keep the account's history file under `state_dir` (ADR 0037): from

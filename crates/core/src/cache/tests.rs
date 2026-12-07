@@ -2426,7 +2426,9 @@ async fn an_open_says_when_it_rebuilt_the_cache() {
     // The next open finds the rebuilt cache as it is.
     let again = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
     assert_eq!(again.rebuilt(), None);
-    drop((c, again));
+    // One after the other: two closes at once can both leave the WAL.
+    again.close();
+    c.close();
     wait_until_closed(&path);
 
     let c = Cache::open(&dir.0, &owner(1, "read:org,repo")).unwrap();
@@ -3497,7 +3499,10 @@ fn data_bytes(path: &std::path::Path) -> Vec<u64> {
 }
 
 /// Wait until the cache thread has closed the file: its close folds the
-/// WAL into the database, which is not a change by the reader.
+/// WAL into the database, which is not a change by the reader. Only the
+/// last close folds it, and two handles of one file that close at once
+/// can both leave it (#965): close them one after the other with
+/// `Cache::close`.
 fn wait_until_closed(path: &std::path::Path) {
     let mut wal = path.as_os_str().to_owned();
     wal.push("-wal");
