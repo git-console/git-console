@@ -6066,7 +6066,8 @@ impl<P: Provider + Send + Sync> Session<P> {
             return false;
         };
         let now = (self.clock)();
-        let inputs = match cache.next_inputs(LIST_LIMIT).await {
+        // Each row's standing (#883), in the same read.
+        let inputs = match cache.next_inputs_with_standings(LIST_LIMIT, now).await {
             Ok(i) => i,
             Err(e) => {
                 tracing::warn!(

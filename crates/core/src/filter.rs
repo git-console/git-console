@@ -3827,6 +3827,7 @@ mod tests {
                 ask_mark: None,
                 unsent_mark: None,
                 move_since_ms: None,
+                standing: None,
                 approvals: Default::default(),
             }
         };
@@ -3878,6 +3879,7 @@ mod tests {
             ask_mark: None,
             unsent_mark: None,
             move_since_ms: None,
+            standing: None,
             approvals: HeadApprovals {
                 old,
                 bots_only,
@@ -4173,6 +4175,7 @@ mod tests {
             ask_mark: None,
             unsent_mark: None,
             move_since_ms: None,
+            standing: None,
             approvals: Default::default(),
         }
     }

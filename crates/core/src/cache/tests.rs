@@ -14086,6 +14086,136 @@ mod next {
             .collect()
     }
 
+    /// #883: the session's `:next` read gives each row its standing from
+    /// the stored facts, by Following's rule: a row that is not followed
+    /// stands as `Cache::followed` says once it is followed. Open rows
+    /// with a detail of their head (auto-merge on from the list, checks,
+    /// threads), merged rows with a detail and with only a landing. An
+    /// open row with no stored detail, or only a detail of an older head,
+    /// has none (not known, four `?`), where Following reads one from the
+    /// row alone. A read that does not ask (a sync, `ngt next`) has none.
+    #[tokio::test]
+    async fn a_next_row_stands_as_following_says() {
+        use crate::follows::{Choice, Choices, How};
+        use crate::landed::PrLink;
+        use crate::merge::AutoMerge;
+        use crate::standing::{Off, Stage, Track, Via};
+        let dir = Dir::new("next-standings");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let failing = |n| row(n, 10, Some(CiState::Failure), None);
+        let merged = |n| {
+            let mut p = failing(n);
+            p.state = PrState::Merged;
+            p
+        };
+        // 1 asks my review, with auto-merge on (from the list, #942) and
+        // a detail of its head: checks and a thread. 3 asks it, with no
+        // detail.
+        let asks = |n| row(n, 10, Some(CiState::Success), None);
+        let mut queued = asks(1);
+        queued.details.as_mut().unwrap().auto_merge = Some(AutoMerge::On {
+            enabled_at_ms: Some(50),
+        });
+        store(
+            &cache,
+            Source::ReviewRequested,
+            vec![queued.clone(), asks(3)],
+        )
+        .await;
+        let mut d = detail(
+            vec![check("run:11", "SUCCESS"), check("run:12", "SUCCESS")],
+            vec![thread("T1", false, &[11, 12])],
+        );
+        d.pr = queued;
+        d.merge = Some(facts("BLOCKED", None));
+        cache.record_pr_detail(200, d).await.unwrap();
+        // Mine, all failing. 2 has only a detail of an older head: the
+        // list read since saw a new one. 5 has a detail of its head with
+        // a failing check. 4 merged since, with a detail; 6 too, with no
+        // detail but a landing.
+        let mut older = failing(2);
+        older.details.as_mut().unwrap().head_sha = Some("b".repeat(40));
+        stored_detail(&cache, older, facts("BLOCKED", None)).await;
+        let mine = vec![failing(2), merged(4), failing(5), merged(6)];
+        cache
+            .record_section_fetch(fetch(&Source::Mine.section().key, 300, true, mine))
+            .await
+            .unwrap();
+        let mut d = detail(
+            vec![check("run:51", "FAILURE"), check("run:52", "SUCCESS")],
+            vec![thread("T5", true, &[51])],
+        );
+        d.pr = failing(5);
+        d.merge = Some(facts("BLOCKED", None));
+        cache.record_pr_detail(400, d).await.unwrap();
+        let mut d = detail(vec![], vec![]);
+        d.pr = merged(4);
+        d.life = Some(crate::life::Life {
+            merged_at_ms: Some(NOW - 1_000),
+            closed_at_ms: Some(NOW - 1_000),
+            reviews: vec![],
+            reviews_total: 0,
+            journey: None,
+        });
+        cache.record_pr_detail(NOW - 500, d).await.unwrap();
+        let commit = (9, NOW - 2_000, "Land it", PrLink::Pr(6));
+        search_more::landed(&cache, &[commit], NOW - 1_000).await;
+        let q = derive(
+            cache.next_inputs_with_standings(100, NOW).await.unwrap(),
+            NOW,
+        );
+        let mut numbers: Vec<u64> = q.rows.iter().map(|r| r.pr.id.number).collect();
+        numbers.sort_unstable();
+        assert_eq!(numbers, [1, 2, 3, 4, 5, 6], "{:?}", codes(&q));
+        let standing = |n: u64| {
+            let row = q.rows.iter().find(|r| r.pr.id.number == n).unwrap();
+            row.standing.clone()
+        };
+        assert_eq!(standing(3), None, "no stored detail: not known");
+        assert_eq!(standing(2), None, "a detail of an older head: not known");
+        let mut choices = Choices::new();
+        for n in 1..=6 {
+            let follow = Choice {
+                how: How::Follow,
+                at_ms: 1,
+            };
+            choices.insert(id(1, n).to_string(), follow);
+        }
+        let followed = cache.followed(choices, NOW).await.unwrap();
+        let following = |n: u64| {
+            let row = followed.rows.iter().find(|r| r.number() == n).unwrap();
+            row.standing.clone()
+        };
+        for n in [1, 4, 5, 6] {
+            let got = standing(n).expect("a standing");
+            assert_eq!(Some(&got), following(n).as_ref(), "#{n}");
+        }
+        let one = standing(1).unwrap();
+        assert_eq!((one.stage, one.via), (Stage::Queue, Some(Via::AutoMerge)));
+        let five = standing(5).unwrap();
+        assert_eq!(five.stage, Stage::Review);
+        assert!(
+            matches!(five.track, Track::Off(Off::ChecksFail(_))),
+            "{:?}",
+            five.track
+        );
+        let open = |s: Stage| matches!(s, Stage::Draft | Stage::Review | Stage::Queue);
+        for n in [4, 6] {
+            let s = standing(n);
+            assert!(s.as_ref().is_some_and(|s| !open(s.stage)), "#{n}: {s:?}");
+        }
+        for n in [2, 3] {
+            assert!(
+                following(n).is_some(),
+                "#{n}: Following reads the row alone"
+            );
+        }
+        // A read that does not ask gives no row one.
+        let q = derive(cache.next_inputs(100).await.unwrap(), NOW);
+        assert_eq!(q.rows.len(), 6);
+        assert!(q.rows.iter().all(|r| r.standing.is_none()));
+    }
+
     /// NEX-126: a merge reason carries the read time of the stored detail
     /// it rests on. Older than `STALE_MS` (a refresh failed, or the PR is
     /// past the `DETAILS` cap), the row says its facts are old; a reason
@@ -15459,7 +15589,20 @@ async fn an_old_busy_cache_reads_fast() {
 /// first `mine` are mine (`:next`), each with a stored detail: 10
 /// checks, 5 threads of 3 comments, a review.
 async fn agent_cache(dir: &Dir, prs: u64, mine: u64, body_kb: usize) -> Cache {
-    use crate::next::Source;
+    let mine = [(crate::next::Source::Mine, 1..=mine)];
+    agent_cache_with(dir, prs, body_kb, &mine, 0).await
+}
+
+/// `agent_cache` with each of `sections`: a `:next` search's PRs, each
+/// with a stored detail. Every `merged_every`th PR is merged, its
+/// detail with its merge time (0: none is).
+async fn agent_cache_with(
+    dir: &Dir,
+    prs: u64,
+    body_kb: usize,
+    sections: &[(crate::next::Source, std::ops::RangeInclusive<u64>)],
+    merged_every: u64,
+) -> Cache {
     const REPOS: u64 = 10;
     let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
     // Markdown with a code block, as agents write; the same paragraph
@@ -15477,19 +15620,27 @@ async fn agent_cache(dir: &Dir, prs: u64, mine: u64, body_kb: usize) -> Cache {
         let mut p = on_base(1 + n % REPOS, n, &head(n), "main", n as i64 * 1_000);
         p.title = format!("Fix the session token refresh, part {n}");
         p.body = body.clone();
+        if n.is_multiple_of(merged_every) {
+            p.state = PrState::Merged;
+        }
         p
     };
-    let all: Vec<PrRecord> = (1..=prs).map(record).collect();
-    let my: Vec<PrRecord> = all.iter().take(mine as usize).cloned().collect();
+    let all: Vec<PrRecord> = (1..=prs).map(&record).collect();
     cache
         .record_section_fetch(fetch("s", 100, true, all))
         .await
         .unwrap();
-    cache
-        .record_section_fetch(fetch(&Source::Mine.section().key, 100, true, my.clone()))
-        .await
-        .unwrap();
-    for p in my {
+    for (source, numbers) in sections {
+        let listed: Vec<PrRecord> = numbers.clone().map(&record).collect();
+        cache
+            .record_section_fetch(fetch(&source.section().key, 100, true, listed))
+            .await
+            .unwrap();
+    }
+    for p in sections
+        .iter()
+        .flat_map(|(_, numbers)| numbers.clone().map(&record))
+    {
         let n = p.number;
         let mut d = detail(
             (0..10)
@@ -15502,6 +15653,15 @@ async fn agent_cache(dir: &Dir, prs: u64, mine: u64, body_kb: usize) -> Cache {
                 })
                 .collect(),
         );
+        if p.state == PrState::Merged {
+            d.life = Some(crate::life::Life {
+                merged_at_ms: Some(n as i64 * 1_000 + 500),
+                closed_at_ms: Some(n as i64 * 1_000 + 500),
+                reviews: vec![],
+                reviews_total: 0,
+                journey: None,
+            });
+        }
         d.pr = p;
         cache.record_pr_detail(200, d).await.unwrap();
     }
@@ -15610,6 +15770,77 @@ async fn following_reads_500_of_mine() {
     eprintln!(
         "  the log's pass, 500     median {:>8.2?}  p95 {:>8.2?}",
         t[20], t[37]
+    );
+}
+
+/// Wall clock (#883): the session's `:next` read with each row's
+/// standing, at the list's limit: 1,000 PRs in each of the three
+/// searches, each with a stored detail (10 checks, 5 threads of 3
+/// comments) and a 30 KB body. Every tenth is merged, with its merge
+/// time: the costly path, a landing read per ended row. Prints the read's
+/// median and p95 with and without the standings. The standings add at
+/// most a tenth (at least 25 ms) to the read's median. The read itself is
+/// over the cache reads' 100 ms at this limit before #883 (CI, release,
+/// 2026-12-07: median 405 ms without, 416 ms with): a separate issue.
+/// Run it alone, before and after a change:
+/// `cargo test --release -p ngt-core --lib -- --ignored --exact cache::tests::next_reads_standings_at_its_limit --nocapture`
+#[tokio::test]
+#[ignore = "wall clock: run by hand"]
+async fn next_reads_standings_at_its_limit() {
+    use crate::next::Source;
+    let limit = crate::session::LIST_LIMIT;
+    let n = limit as u64;
+    let dir = Dir::new("next-standings-limit");
+    let sections = [
+        (Source::Mine, 1..=n),
+        (Source::ReviewRequested, n + 1..=2 * n),
+        (Source::Reviewed, 2 * n + 1..=3 * n),
+    ];
+    let cache = agent_cache_with(&dir, 3 * n, 30, &sections, 10).await;
+    // Read as after a restart, with the planner's statistics (NEX-219).
+    let db = cache.path().to_owned();
+    drop(cache);
+    wait_until_closed(&db);
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let now = 1_000_000;
+    let inputs = cache.next_inputs_with_standings(limit, now).await.unwrap();
+    let rows = [&inputs.mine, &inputs.review_requested, &inputs.reviewed];
+    assert!(rows.iter().all(|r| r.len() == limit), "each search is full");
+    let merged = (rows.iter().flat_map(|r| r.iter()))
+        .filter(|p| p.state == PrState::Merged)
+        .count();
+    assert_eq!(merged, 3 * limit / 10);
+    assert_eq!(
+        inputs.standings.len(),
+        3 * limit,
+        "each has a stored detail"
+    );
+    let mut medians = [std::time::Duration::ZERO; 2];
+    for with in [false, true] {
+        let mut t = Vec::new();
+        for _ in 0..40 {
+            let start = Instant::now();
+            let read = if with {
+                cache.next_inputs_with_standings(limit, now).await
+            } else {
+                cache.next_inputs(limit).await
+            };
+            assert!(read.is_ok());
+            t.push(start.elapsed());
+        }
+        t.sort();
+        eprintln!(
+            "  next inputs, standings {with:<5}  median {:>8.2?}  p95 {:>8.2?}",
+            t[20], t[37]
+        );
+        medians[usize::from(with)] = t[20];
+    }
+    let [without, with] = medians;
+    let allowed = (without / 10).max(std::time::Duration::from_millis(25));
+    assert!(
+        with.saturating_sub(without) <= allowed,
+        "the standings add {:?} to a median of {without:?} (allowed {allowed:?})",
+        with.saturating_sub(without)
     );
 }
 

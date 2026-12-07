@@ -535,9 +535,23 @@ before the title (`✶ ✓◉◦◦`, seven cells with the space after them; one
 function, `follow::mark`): the PR list, `:next` (PR and issue rows),
 landed, Activity (after the time, also on By PR), search (PR hits by ID,
 landed commits by repo and number) and the issues view (an issue by its
-ID). For now `:next` has cells on its followed rows only; every row gets
-cells once core computes a path for every row of the queue (a core task,
-#883). The Stack line counts layers; it has no row to mark.
+ID). For now `:next` draws cells on its followed rows only. Core gives
+every PR row of the queue its standing (#883, `NextRow::standing`), for
+the cells every row is to get: in the session's `:next` read, on the
+cache's reader, never in a frame; by `standing::of` on the facts that
+Following reads (`Cache::followed`), from stored facts only, with no
+host read. So a row that is not followed stands as it would if it were.
+It is read for at most the rows of that read (`LIST_LIMIT` per search).
+An open row has one only with a stored detail of its head. With no
+stored detail, or only a detail of an older head, it has none: four
+`?`, never a guess. Following reads a standing from the row alone
+there; `:next` does not. A merged or closed row always has one, as in
+Following: a merged one rests on its landing, a closed one on its row.
+YOUR ISSUES' rows have none yet, and `ngt next` reads none. The TUI
+draws them in a later change. A muted row has a standing in `:next`,
+but Following gives a muted change none: the change that draws the
+cells must not draw them on a muted row. The Stack line counts layers;
+it has no row to mark.
 
 The cells
 - Before the stage: done. At it: now. After it: later.

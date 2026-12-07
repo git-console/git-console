@@ -6810,6 +6810,7 @@ mod tests {
                                     ask_mark: None,
                                     unsent_mark: None,
                                     move_since_ms: None,
+                                    standing: None,
                                     approvals: Default::default(),
                                 }],
                                 unknown: ngt_core::next::Unknown::default(),

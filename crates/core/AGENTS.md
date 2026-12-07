@@ -1570,3 +1570,15 @@ actionable.
   auto-merge is on for its head with no detail of that head under an
   hour old (#948). A world sync test with such a PR sees
   `pr_detail` calls on the fake, and they take its queued details.
+- `:next`'s standings (#883, `NextRow::standing`) come only from
+  `Cache::next_inputs_with_standings`, the session's read; `next_inputs`
+  (the syncs, `ngt next`) reads none. `next_standing` takes the detail
+  that read already holds (`Words::DigestOnly`) and reads no second one:
+  an open PR has a standing only with a detail of its head; an ended
+  one always, through `standing_facts_of`, as Following. A fact that
+  `standing::of` starts to read must be in both `Words::Standing` and
+  `Words::DigestOnly`, or a `:next` row and Following disagree.
+  `a_next_row_stands_as_following_says` compares them on open rows with
+  auto-merge on from the list, checks and threads, and on merged rows
+  with a detail and with only a landing. It has no merge queue entry,
+  draft or closed row.

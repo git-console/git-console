@@ -26061,6 +26061,7 @@ mod next_view {
             ask_mark: None,
             unsent_mark: None,
             move_since_ms: None,
+            standing: None,
             approvals: Default::default(),
         }
     }

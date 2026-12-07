@@ -5597,6 +5597,7 @@ fn open_full_next(
             ask_mark: None,
             unsent_mark: None,
             move_since_ms: None,
+            standing: None,
             // Both approval tags (#672): the longest title tags.
             approvals: ngt_core::checked::HeadApprovals {
                 old: Some(true),

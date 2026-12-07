@@ -660,6 +660,11 @@ pub struct NextRow {
     /// `approval:bot`, and the row's mark. From the stored detail the
     /// queue reads.
     pub approvals: crate::checked::HeadApprovals,
+    /// Where the PR stands (#883, `standing::of`), from the stored facts
+    /// that Following reads, as of the queue's read: every row's, also
+    /// one that is not followed. `None`: not known (no stored detail), or
+    /// not asked (`Inputs::standings`). Never a guess.
+    pub standing: Option<crate::standing::Standing>,
 }
 
 impl NextRow {
@@ -888,6 +893,10 @@ pub struct Inputs {
     pub me: Option<String>,
     /// YOUR ISSUES' searches and details (NEX-426).
     pub issues: issues::IssueInputs,
+    /// By PR ID, the standing of each PR with a stored detail (#883),
+    /// when the read asked for them (`Cache::next_inputs_with_standings`,
+    /// the session's read). Empty when not asked.
+    pub standings: std::collections::HashMap<ngt_proto::PrId, crate::standing::Standing>,
 }
 
 /// Whether the author can act on a blocker. Reviews to come, checks that
@@ -958,6 +967,7 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
                 ask_mark: None,
                 unsent_mark: None,
                 move_since_ms: None,
+                standing: None,
                 approvals: Default::default(),
             });
             rows.len() - 1
@@ -1210,6 +1220,7 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
         row.ask_mark = ask_marks.get(&row.pr.id).copied();
         row.unsent_mark = unsent_marks.get(&row.pr.id).cloned();
         row.approvals = crate::checked::head_approvals(&row.pr, inputs.details.get(&row.pr.id));
+        row.standing = inputs.standings.get(&row.pr.id).cloned();
         row.reasons.sort_by_key(Reason::group);
         if row.group() <= 2 {
             row.gates = Gate::of(&row.pr);
@@ -1930,6 +1941,7 @@ mod tests {
                     ask_mark: None,
                     unsent_mark: None,
                     move_since_ms: None,
+                    standing: None,
                     approvals: Default::default(),
                 })
                 .collect(),
@@ -2130,6 +2142,7 @@ mod tests {
                 ask_mark: None,
                 unsent_mark: None,
                 move_since_ms: None,
+                standing: None,
                 approvals: Default::default(),
             }
         };
@@ -2192,6 +2205,7 @@ mod tests {
                 ask_mark: None,
                 unsent_mark: None,
                 move_since_ms: None,
+                standing: None,
                 approvals: Default::default(),
             }
         };

@@ -2138,12 +2138,33 @@ impl Cache {
             .await
     }
 
-    /// What `:next` is derived from. See [`read::next_inputs`].
+    /// What `:next` is derived from, without the rows' standings. See
+    /// [`read::next_inputs`].
     pub async fn next_inputs(&self, limit: usize) -> Result<crate::next::Inputs> {
+        self.next_inputs_at(limit, None).await
+    }
+
+    /// What `:next` is derived from, with each PR's standing as of
+    /// `now_ms` (#883): the session's read, on the cache's reader, never
+    /// in a frame. From stored facts only; it asks the host nothing. See
+    /// [`read::next_inputs`].
+    pub async fn next_inputs_with_standings(
+        &self,
+        limit: usize,
+        now_ms: i64,
+    ) -> Result<crate::next::Inputs> {
+        self.next_inputs_at(limit, Some(now_ms)).await
+    }
+
+    async fn next_inputs_at(
+        &self,
+        limit: usize,
+        standings_at: Option<i64>,
+    ) -> Result<crate::next::Inputs> {
         let host = self.account.host.clone();
         let me = self.login.clone();
         let mut inputs = self
-            .read(move |conn| read::next_inputs(conn, &host, limit))
+            .read(move |conn| read::next_inputs(conn, &host, limit, standings_at))
             .await?;
         inputs.me = Some(me);
         Ok(inputs)

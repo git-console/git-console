@@ -2629,11 +2629,14 @@ fn search_commits(
 
 /// What `:next` needs (NEX-64): each built-in search's rows and sync, and
 /// the stored details of my PRs. One read transaction, so the rows and
-/// the details are one moment's.
+/// the details are one moment's. With `standings_at`, each PR's standing
+/// as of then too (#883, `next_standing`); a sync, which reads only the
+/// rows, does not ask.
 pub(super) fn next_inputs(
     conn: &Connection,
     host: &Host,
     limit: usize,
+    standings_at: Option<i64>,
 ) -> Result<crate::next::Inputs> {
     use crate::next::{Inputs, Source};
     let tx = conn
@@ -2659,6 +2662,8 @@ pub(super) fn next_inputs(
     // Others' PRs I reviewed too: their threads (NEX-343). And the PRs
     // that ask my review: my unsent review there (#676).
     let all = inputs.mine.iter().chain(&inputs.reviewed);
+    // What the landings of ended PRs share, read once (as Following).
+    let mut row_facts = RowFacts::default();
     for pr in all.chain(&inputs.review_requested) {
         if inputs.details.contains_key(&pr.id) {
             continue;
@@ -2679,6 +2684,12 @@ pub(super) fn next_inputs(
             .map(|pk| pr_detail_with(&tx, pk, Words::DigestOnly))
             .transpose()?
             .flatten();
+        if let (Some(now_ms), Some(pk)) = (standings_at, pk)
+            && let Some(standing) =
+                next_standing(&tx, pr, pk, detail.as_ref(), now_ms, &mut row_facts)?
+        {
+            inputs.standings.insert(pr.id.clone(), standing);
+        }
         if let Some(detail) = detail {
             inputs.details.insert(pr.id.clone(), detail);
         }
@@ -2709,6 +2720,46 @@ pub(super) fn next_inputs(
     }
     tx.commit().map_err(|e| Error::cache("end read", e))?;
     Ok(inputs)
+}
+
+/// A `:next` row's standing as of `now_ms` (#883): `standing::of` on the
+/// facts that Following reads for the PR (`standing_facts`), so a row
+/// that is not followed stands as it would if it were. `detail` is the
+/// one `next_inputs` read already (`Words::DigestOnly`, which holds all
+/// that `Words::Standing` holds); it is not read again.
+/// - Open: only with a stored detail of the row's head. With none, or
+///   one of an older head (`standing::of` drops it), `None`: not known,
+///   where Following reads one from the row alone.
+/// - Ended: always, as Following: a merged PR's standing rests on its
+///   landing, and a closed one's on its row.
+fn next_standing(
+    conn: &Connection,
+    pr: &PrSummary,
+    pk: i64,
+    detail: Option<&PrDetailView>,
+    now_ms: i64,
+    facts: &mut RowFacts<'_>,
+) -> Result<Option<crate::standing::Standing>> {
+    if pr.state == PrState::Open {
+        let head = pr.details.as_ref().and_then(|d| d.head_sha.as_deref());
+        let of_head = |d: &&PrDetailView| d.head_sha.is_some() && d.head_sha.as_deref() == head;
+        let Some(detail) = detail.filter(of_head) else {
+            return Ok(None);
+        };
+        return Ok(Some(crate::standing::of(&crate::standing::Facts {
+            summary: pr,
+            detail: Some(detail),
+            landing: None,
+            now_ms,
+        })));
+    }
+    let (detail, landing) = standing_facts_of(conn, &pr.id, pr, pk, detail.cloned(), facts)?;
+    Ok(Some(crate::standing::of(&crate::standing::Facts {
+        summary: pr,
+        detail: detail.as_ref(),
+        landing: landing.as_ref(),
+        now_ms,
+    })))
 }
 
 /// The PRs fetched most recently, with their node IDs, at most `limit`:
@@ -3239,7 +3290,20 @@ fn standing_facts(
     words: Words,
     facts: &mut RowFacts<'_>,
 ) -> Result<(Option<PrDetailView>, Option<crate::landed::PrLanding>)> {
-    let mut detail = pr_detail_with(conn, pk, words)?;
+    let detail = pr_detail_with(conn, pk, words)?;
+    standing_facts_of(conn, id, summary, pk, detail, facts)
+}
+
+/// `standing_facts` on a `detail` read already (`:next`, #883): the
+/// detail as a standing reads it, and a merged PR's landing.
+fn standing_facts_of(
+    conn: &Connection,
+    id: &PrId,
+    summary: &PrSummary,
+    pk: i64,
+    mut detail: Option<PrDetailView>,
+    facts: &mut RowFacts<'_>,
+) -> Result<(Option<PrDetailView>, Option<crate::landed::PrLanding>)> {
     // The fetch said open, and the PR ended since (#661): an end in the
     // detail is of an earlier close, before a reopen.
     if summary.state != PrState::Open

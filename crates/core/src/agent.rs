@@ -6080,6 +6080,7 @@ mod golden {
                 ask_mark: None,
                 unsent_mark: None,
                 move_since_ms: None,
+                standing: None,
                 approvals: Default::default(),
             };
             assert_eq!(
@@ -7967,6 +7968,7 @@ mod golden {
                 ask_mark: None,
                 unsent_mark: None,
                 move_since_ms: None,
+                standing: None,
                 approvals: Default::default(),
             };
             let view = PrView {
@@ -8394,6 +8396,7 @@ mod golden {
                 ask_mark: None,
                 unsent_mark: None,
                 move_since_ms: None,
+                standing: None,
                 approvals: Default::default(),
             }],
             unknown: Unknown {

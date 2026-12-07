@@ -1191,6 +1191,7 @@ pub fn next(now: Time, snoozed: &std::collections::BTreeSet<u64>) -> crate::next
             details,
             me: Some(ME.into()),
             issues: Default::default(),
+            standings: Default::default(),
         },
         now.ms(),
     );
