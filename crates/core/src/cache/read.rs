@@ -2627,23 +2627,48 @@ fn search_commits(
     ))
 }
 
+/// How much of `:next`'s inputs a read takes (#963).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum NextRead {
+    /// All that `:next` is derived from. With `Some`, each PR's standing
+    /// as of then too (#883, `next_standing`); a sync does not ask.
+    All(Option<i64>),
+    /// Only what the sync's detail reads use (`next::replies_to_read`):
+    /// the rows of my PRs and of others' PRs I reviewed, and the details
+    /// of the reviewed ones. No rows that ask my review, no links, no
+    /// issues. The whole read reads the details of every row (about 9
+    /// statements per PR), and a sync ran it twice before the session's
+    /// read that draws.
+    SyncDetails,
+}
+
+/// The key of `next_inputs`' read of a PR whose detail it reads: one run
+/// per such PR.
+pub(super) const NEXT_PR_KEY_SQL: &str =
+    "SELECT pk FROM pull_requests WHERE repo_db_id = ?1 AND number = ?2";
+
 /// What `:next` needs (NEX-64): each built-in search's rows and sync, and
 /// the stored details of my PRs. One read transaction, so the rows and
-/// the details are one moment's. With `standings_at`, each PR's standing
-/// as of then too (#883, `next_standing`); a sync, which reads only the
-/// rows, does not ask.
+/// the details are one moment's. `read` says how much (`NextRead`).
 pub(super) fn next_inputs(
     conn: &Connection,
     host: &Host,
     limit: usize,
-    standings_at: Option<i64>,
+    read: NextRead,
 ) -> Result<crate::next::Inputs> {
     use crate::next::{Inputs, Source};
+    let standings_at = match read {
+        NextRead::All(at) => at,
+        NextRead::SyncDetails => None,
+    };
     let tx = conn
         .unchecked_transaction()
         .map_err(|e| Error::cache("begin read", e))?;
     let mut inputs = Inputs::default();
     for source in Source::ALL {
+        if read == NextRead::SyncDetails && source == Source::ReviewRequested {
+            continue;
+        }
         let key = source.section().key;
         let (sync, rows) = section_rows(&tx, host, &key, limit)?;
         inputs.syncs.push((source, sync));
@@ -2657,11 +2682,16 @@ pub(super) fn next_inputs(
     // the files and their overlap, which `:next` drops. For my PRs and
     // others' PRs I reviewed (their threads, NEX-343).
     let mut pk_of = tx
-        .prepare_cached("SELECT pk FROM pull_requests WHERE repo_db_id = ?1 AND number = ?2")
+        .prepare_cached(NEXT_PR_KEY_SQL)
         .map_err(|e| Error::cache("prepare a PR's key", e))?;
     // Others' PRs I reviewed too: their threads (NEX-343). And the PRs
-    // that ask my review: my unsent review there (#676).
-    let all = inputs.mine.iter().chain(&inputs.reviewed);
+    // that ask my review: my unsent review there (#676). The sync's read
+    // reads only the reviewed ones (#963).
+    let mine: &[PrSummary] = match read {
+        NextRead::All(_) => &inputs.mine,
+        NextRead::SyncDetails => &[],
+    };
+    let all = mine.iter().chain(&inputs.reviewed);
     // What the landings of ended PRs share, read once (as Following).
     let mut row_facts = RowFacts::default();
     for pr in all.chain(&inputs.review_requested) {
@@ -2695,6 +2725,10 @@ pub(super) fn next_inputs(
         }
     }
     drop(pk_of);
+    if read == NextRead::SyncDetails {
+        tx.commit().map_err(|e| Error::cache("end read", e))?;
+        return Ok(inputs);
+    }
     link_rows(
         &tx,
         inputs
@@ -2703,23 +2737,49 @@ pub(super) fn next_inputs(
             .chain(&mut inputs.mine)
             .chain(&mut inputs.reviewed),
     )?;
-    // YOUR ISSUES (NEX-426): the two issue searches, in the same moment
-    // as the PR rows, and the stored details of the mentioned issues.
-    for source in crate::next::IssueSource::ALL {
-        let tab = super::issues::tab(&tx, host, &source.tab().key, limit)?;
-        inputs.issues.syncs.push((source, tab.sync));
-        match source {
-            crate::next::IssueSource::Assigned => inputs.issues.assigned = tab.issues,
-            crate::next::IssueSource::Mentioned => inputs.issues.mentioned = tab.issues,
-        }
-    }
-    for issue in &inputs.issues.mentioned {
-        if let Some(d) = super::issues::detail(&tx, &issue.id)? {
-            inputs.issues.details.insert(issue.id.clone(), d);
-        }
-    }
+    // YOUR ISSUES (NEX-426), in the same moment as the PR rows.
+    inputs.issues = next_issues_in(&tx, host, limit)?;
     tx.commit().map_err(|e| Error::cache("end read", e))?;
     Ok(inputs)
+}
+
+/// YOUR ISSUES' inputs alone (NEX-426): what the sync's issue reads use
+/// (`IssueInputs::details_to_read`), without `:next`'s PRs (#963).
+pub(super) fn next_issues(
+    conn: &Connection,
+    host: &Host,
+    limit: usize,
+) -> Result<crate::next::issues::IssueInputs> {
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| Error::cache("begin read", e))?;
+    let issues = next_issues_in(&tx, host, limit)?;
+    tx.commit().map_err(|e| Error::cache("end read", e))?;
+    Ok(issues)
+}
+
+/// The two issue searches and the stored details of the mentioned
+/// issues, inside a transaction the caller holds.
+fn next_issues_in(
+    tx: &Connection,
+    host: &Host,
+    limit: usize,
+) -> Result<crate::next::issues::IssueInputs> {
+    let mut issues = crate::next::issues::IssueInputs::default();
+    for source in crate::next::IssueSource::ALL {
+        let tab = super::issues::tab(tx, host, &source.tab().key, limit)?;
+        issues.syncs.push((source, tab.sync));
+        match source {
+            crate::next::IssueSource::Assigned => issues.assigned = tab.issues,
+            crate::next::IssueSource::Mentioned => issues.mentioned = tab.issues,
+        }
+    }
+    for issue in &issues.mentioned {
+        if let Some(d) = super::issues::detail(tx, &issue.id)? {
+            issues.details.insert(issue.id.clone(), d);
+        }
+    }
+    Ok(issues)
 }
 
 /// A `:next` row's standing as of `now_ms` (#883): `standing::of` on the
@@ -3548,20 +3608,34 @@ fn followed_rows(
     // out unread.
     let mut read = 0;
     let mut unread = 0u64;
-    let mut rows = Vec::new();
-    for (key, mut follow, _) in set {
-        let muted = follow == Follow::Muted;
-        if !muted {
+    let mut kept = Vec::new();
+    for (key, follow, _) in set {
+        if follow != Follow::Muted {
             if read == 2 * limit {
                 unread += 1;
                 continue;
             }
             read += 1;
         }
+        kept.push((key, follow));
+    }
+    // The stored rows of the PRs it reads, in one statement (#963).
+    let mut stored = followed_prs(
+        tx,
+        host,
+        kept.iter().filter_map(|(key, _)| match key {
+            Key::Pr(id) => Some(id),
+            Key::Issue(_) => None,
+        }),
+    )?;
+    let mut rows = Vec::new();
+    for (key, mut follow) in kept {
+        let muted = follow == Follow::Muted;
         let row = match key {
             Key::Pr(id) => {
+                let found = stored.remove(&(id.repo_db_id, id.number));
                 let (pr, standing, past_end, title) =
-                    match followed_pr(tx, host, &id, now_ms, !muted, &mut row_facts)? {
+                    match followed_pr_of(tx, &id, found, now_ms, !muted, &mut row_facts)? {
                         Some(f) => {
                             // 30 days after its end its path ended (one rule
                             // with `*`, #865): mine is then no longer followed
@@ -3930,6 +4004,76 @@ fn landed_only(
     }))
 }
 
+/// The rows of Following's stored PRs, without their bodies: `LIST_COLUMNS`,
+/// then `pk` and `state_read_ms`. The keys are a JSON list of
+/// `[repo ID, number]`. One statement for all rows (#963): a statement
+/// with `p.repo_db_id = ?1 AND p.number = ?2`, joined with `repos`, used
+/// the planner's STAT4 samples for its bound values, so SQLite prepared
+/// it again on each run (97.5 µs against 8 µs). A key from `json_each` is
+/// no bound value.
+pub(super) const FOLLOWED_PRS_SQL: &str = concat!(
+    "SELECT ",
+    pr_columns!("NULL"),
+    ", p.pk, p.state_read_ms FROM json_each(?1) j
+     CROSS JOIN pull_requests p ON p.repo_db_id = j.value ->> 0 AND p.number = j.value ->> 1
+     JOIN repos r ON r.repo_db_id = p.repo_db_id"
+);
+
+/// A stored PR as Following reads it (`FOLLOWED_PRS_SQL`).
+struct StoredPr {
+    pr: PrSummary,
+    pk: i64,
+    state_read_ms: Option<i64>,
+}
+
+/// The stored PRs of `ids`, by repo ID and number. A PR that is not
+/// stored has no entry.
+fn followed_prs<'a>(
+    conn: &Connection,
+    host: &Host,
+    ids: impl Iterator<Item = &'a PrId>,
+) -> Result<std::collections::HashMap<(u64, u64), StoredPr>> {
+    let keys: Vec<[i64; 2]> = ids
+        .map(|id| {
+            [
+                to_i64(id.repo_db_id, "repo ID").unwrap_or(-1),
+                to_i64(id.number, "PR number").unwrap_or(-1),
+            ]
+        })
+        .collect();
+    let mut out = std::collections::HashMap::with_capacity(keys.len());
+    if keys.is_empty() {
+        return Ok(out);
+    }
+    let keys = serde_json::to_string(&keys).expect("integers serialize");
+    let found = conn
+        .prepare_cached(FOLLOWED_PRS_SQL)
+        .and_then(|mut s| {
+            s.query_map([keys], |row| {
+                Ok((
+                    raw(row),
+                    row.get::<_, i64>(COLUMN_COUNT)?,
+                    row.get::<_, Option<i64>>(COLUMN_COUNT + 1)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .map_err(|e| Error::cache("read followed PRs", e))?;
+    for (raw, pk, state_read_ms) in found {
+        let pr = raw?.into_summary(host)?;
+        let key = (pr.id.repo_db_id, pr.id.number);
+        out.insert(
+            key,
+            StoredPr {
+                pr,
+                pk,
+                state_read_ms,
+            },
+        );
+    }
+    Ok(out)
+}
+
 /// A stored PR, without its body, and its standing as of `now_ms` when
 /// `standing`. `None`: not stored.
 fn followed_pr(
@@ -3940,34 +4084,28 @@ fn followed_pr(
     standing: bool,
     facts: &mut RowFacts<'_>,
 ) -> Result<Option<FollowedPr>> {
-    let sql = format!(
-        "SELECT {LIST_COLUMNS}, p.pk, p.state_read_ms FROM pull_requests p
-         JOIN repos r ON r.repo_db_id = p.repo_db_id
-         WHERE p.repo_db_id = ?1 AND p.number = ?2"
-    );
-    let found = conn
-        .prepare_cached(&sql)
-        .and_then(|mut s| {
-            s.query_row(
-                params![
-                    to_i64(id.repo_db_id, "repo ID").unwrap_or(-1),
-                    to_i64(id.number, "PR number").unwrap_or(-1)
-                ],
-                |row| {
-                    Ok((
-                        raw(row),
-                        row.get::<_, i64>(COLUMN_COUNT)?,
-                        row.get::<_, Option<i64>>(COLUMN_COUNT + 1)?,
-                    ))
-                },
-            )
-            .optional()
-        })
-        .map_err(|e| Error::cache("read a followed PR", e))?;
-    let Some((raw, pk, state_read_ms)) = found else {
+    let row = followed_prs(conn, host, std::iter::once(id))?.remove(&(id.repo_db_id, id.number));
+    followed_pr_of(conn, id, row, now_ms, standing, facts)
+}
+
+/// `followed_pr` on the PR's row read already (`followed_prs`). `None`:
+/// not stored.
+fn followed_pr_of(
+    conn: &Connection,
+    id: &PrId,
+    row: Option<StoredPr>,
+    now_ms: i64,
+    standing: bool,
+    facts: &mut RowFacts<'_>,
+) -> Result<Option<FollowedPr>> {
+    let Some(StoredPr {
+        pr,
+        pk,
+        state_read_ms,
+    }) = row
+    else {
         return Ok(None);
     };
-    let pr = raw?.into_summary(host)?;
     let last_ms = pr.updated_at_ms.max(state_read_ms.unwrap_or(0));
     if !standing && pr.state == PrState::Open {
         return Ok(Some(FollowedPr {

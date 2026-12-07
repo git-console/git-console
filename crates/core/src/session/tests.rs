@@ -23099,6 +23099,45 @@ async fn the_next_sync_reads_reviewed_prs_for_their_threads() {
     }
 }
 
+/// #963: a full `:next` sync reads only what its detail reads use: of
+/// the stored details, only those of others' PRs I reviewed. It read
+/// all of `:next` twice before (for my PRs and for the issues), each
+/// time with the details of every row, and the session's read that
+/// draws read it once more. Review requested: #1; mine: #2; reviewed:
+/// #3. The sync still reads the same details from the host.
+#[tokio::test(start_paused = true)]
+async fn a_next_sync_reads_the_whole_inputs_only_to_draw() {
+    fresh_clock();
+    let dir = Dir::new("next-sync-reads-once");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let state = Arc::new(State::default());
+    for prs in [vec![pr(1)], vec![pr(2)], vec![pr(3)]] {
+        state.answers.lock().unwrap().push_back(found(prs));
+    }
+    let before = cache.next_detail_reads().await.unwrap();
+    let result = crate::next::sync(&Fake(state.clone()), &cache, &[], clock, true).await;
+    assert!(result.is_ok(), "{result:?}");
+    let synced = cache.next_detail_reads().await.unwrap();
+    assert_eq!(synced - before, 1, "only the reviewed PR's stored detail");
+    let read: Vec<u64> = (state.by_number_calls.lock().unwrap().iter())
+        .map(|(_, n)| *n)
+        .collect();
+    assert_eq!(read, vec![2, 3], "my PR's detail, then the reviewed one's");
+    // The session's read that draws: every row's stored detail, once.
+    let inputs = cache
+        .next_inputs_with_standings(LIST_LIMIT, clock())
+        .await
+        .unwrap();
+    let rows = (
+        inputs.review_requested.len(),
+        inputs.mine.len(),
+        inputs.reviewed.len(),
+    );
+    assert_eq!(rows, (1, 1, 1));
+    let drawn = cache.next_detail_reads().await.unwrap();
+    assert_eq!(drawn - synced, 3, "one read of each row's detail");
+}
+
 /// NEX-126: a rate limit on the first detail stops `:next`'s sync: no
 /// more detail requests, and the view says why.
 #[tokio::test(start_paused = true)]

@@ -20840,6 +20840,102 @@ mod flow_rows {
         }
     }
 
+    /// #963: Following reads the rows of its PRs in one statement. A
+    /// statement per row, by repo ID and number and joined with `repos`,
+    /// used the planner's STAT4
+    /// samples for its bound values: SQLite prepared it again on each run
+    /// (97.5 µs against 8 µs). On a cache with statistics, as after a
+    /// restart, 40 rows take one run and are not prepared again. Each row
+    /// is the PR's own read (`get_pr_summary`), in the same order.
+    #[tokio::test]
+    async fn followed_reads_its_rows_in_one_statement() {
+        use crate::follows::Choices;
+        use rusqlite::StatementStatus;
+        const ROWS: u64 = 40;
+        let dir = Dir::new("followed-one-statement");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let prs = (1..=ROWS)
+            .map(|n| pr(1, n, "Mine", 10 + n as i64))
+            .collect();
+        cache
+            .record_section_fetch(fetch("s", T, true, prs))
+            .await
+            .unwrap();
+        // Statistics with STAT4 samples, as `PRAGMA optimize` stores them.
+        // The reader loads them when it opens.
+        cache
+            .call(|conn| {
+                conn.execute_batch("ANALYZE").unwrap();
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let db = cache.path().to_owned();
+        drop(cache);
+        wait_until_closed(&db);
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let (view, by_key, runs, prepared, summaries) = cache
+            .read(|conn| {
+                // Every statement stays cached, so its count holds.
+                conn.set_prepared_statement_cache_capacity(1_000);
+                let host = Host::github_com();
+                // The cache has the statistics: a read of one PR by repo ID
+                // and number that joins its repo, as Following's read was,
+                // is prepared again on each run after the first.
+                let mut key_read = conn
+                    .prepare_cached(
+                        "SELECT p.pk FROM pull_requests p
+                         JOIN repos r ON r.repo_db_id = p.repo_db_id
+                         WHERE p.repo_db_id = ?1 AND p.number = ?2",
+                    )
+                    .unwrap();
+                let before = key_read.get_status(StatementStatus::RePrepare);
+                for n in 1..=3i64 {
+                    let _: i64 = key_read
+                        .query_row(rusqlite::params![1i64, n], |r| r.get(0))
+                        .unwrap();
+                }
+                let by_key = key_read.get_status(StatementStatus::RePrepare) - before;
+                drop(key_read);
+                let status = |c: &Connection| {
+                    let s = c.prepare_cached(read::FOLLOWED_PRS_SQL).unwrap();
+                    (
+                        s.get_status(StatementStatus::Run),
+                        s.get_status(StatementStatus::RePrepare),
+                    )
+                };
+                let at0 = status(conn);
+                let view = read::followed(conn, &host, "octocat", &Choices::new(), T)?;
+                let at1 = status(conn);
+                let mut summaries = Vec::new();
+                for n in 1..=ROWS {
+                    summaries.push(read::get_pr_summary(conn, &host, &id(1, n))?);
+                }
+                Ok((view, by_key, at1.0 - at0.0, at1.1 - at0.1, summaries))
+            })
+            .await
+            .unwrap();
+        // Each run after the first. A precondition on SQLite itself (its
+        // STAT4 re-prepares, #963), not on ngt: if a newer SQLite fails
+        // it, check #963 and drop this line; the two below still hold.
+        assert_eq!(
+            by_key, 2,
+            "precondition: this SQLite no longer prepares the plain read again; check #963"
+        );
+        assert_eq!(runs, 1, "one statement for {ROWS} rows");
+        assert!(prepared <= 1, "never prepared again per row: {prepared}");
+        let numbers: Vec<u64> = view.rows.iter().map(|r| r.number()).collect();
+        assert_eq!(numbers, (1..=ROWS).collect::<Vec<_>>());
+        for (row, want) in view.rows.iter().zip(&summaries) {
+            let crate::followed::What::Pr(_, pr) = &row.what else {
+                panic!("#{}: not a PR", row.number())
+            };
+            assert!(want.is_some(), "#{}", row.number());
+            assert_eq!(pr.as_deref(), want.as_ref(), "#{}", row.number());
+            assert!(row.standing.is_some(), "#{}", row.number());
+        }
+    }
+
     /// A chain of `rows` (oldest first, numbered from 1) and release
     /// v1.0.0 at `tag`'s place, for the #831 tests.
     fn chain_and_v1(read: &mut RepoLanded, rows: &[char], tag: char) {

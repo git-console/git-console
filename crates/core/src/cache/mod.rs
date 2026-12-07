@@ -2156,18 +2156,57 @@ impl Cache {
         self.next_inputs_at(limit, Some(now_ms)).await
     }
 
+    /// What `:next`'s sync reads details by (#963): the rows of my PRs
+    /// and of others' PRs I reviewed, and the details of the reviewed
+    /// ones (`next::replies_to_read`). Nothing else: no rows that ask my
+    /// review, no other details, no standings, links or issues. See
+    /// [`read::NextRead::SyncDetails`].
+    /// Crate-only (review of #964): a partial `Inputs` must never reach
+    /// a view, where missing rows would read as none.
+    pub(crate) async fn next_sync_inputs(&self, limit: usize) -> Result<crate::next::Inputs> {
+        self.next_read(limit, read::NextRead::SyncDetails).await
+    }
+
+    /// YOUR ISSUES' inputs alone (#963): what the sync's issue reads use.
+    /// See [`read::next_issues`].
+    pub async fn next_issues(&self, limit: usize) -> Result<crate::next::issues::IssueInputs> {
+        let host = self.account.host.clone();
+        self.read(move |conn| read::next_issues(conn, &host, limit))
+            .await
+    }
+
     async fn next_inputs_at(
         &self,
         limit: usize,
         standings_at: Option<i64>,
     ) -> Result<crate::next::Inputs> {
+        self.next_read(limit, read::NextRead::All(standings_at))
+            .await
+    }
+
+    async fn next_read(&self, limit: usize, what: read::NextRead) -> Result<crate::next::Inputs> {
         let host = self.account.host.clone();
         let me = self.login.clone();
         let mut inputs = self
-            .read(move |conn| read::next_inputs(conn, &host, limit, standings_at))
+            .read(move |conn| read::next_inputs(conn, &host, limit, what))
             .await?;
         inputs.me = Some(me);
         Ok(inputs)
+    }
+
+    /// How often the reader ran `next_inputs`' key read of a PR whose
+    /// detail it reads (`read::NEXT_PR_KEY_SQL`): one run per such PR.
+    /// It keeps every statement cached from now on, so the count holds.
+    #[cfg(test)]
+    pub(crate) async fn next_detail_reads(&self) -> Result<i32> {
+        self.read(|conn| {
+            conn.set_prepared_statement_cache_capacity(1_000);
+            let stmt = conn
+                .prepare_cached(read::NEXT_PR_KEY_SQL)
+                .map_err(|e| Error::cache("prepare a PR's key", e))?;
+            Ok(stmt.get_status(rusqlite::StatementStatus::Run))
+        })
+        .await
     }
 
     /// The log's pass (NEX-438, ADR 0036): each new fact of what is

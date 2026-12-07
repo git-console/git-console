@@ -1817,6 +1817,11 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- Following and `:next`'s sync read the cache faster (#963). Following
+  reads the rows of its PRs in one statement: SQLite no longer prepares
+  the read again for each row. A `:next` sync no longer reads all of
+  `:next` twice: its detail pass reads only the reviewed PRs' details,
+  and its issue pass only the issues.
 - A PR in a repo that has only ever published prereleases ends as
   released, marked (pre) (#949, founder 2026-12-06), as an issue's ship
   does (#944). Its standing's `stage` was `prereleased`; it is

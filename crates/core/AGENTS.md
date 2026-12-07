@@ -299,6 +299,20 @@ actionable.
   big-table statistics the planner read every event and sorted it
   (#258 review). Test plans on a fresh cache and on one with statistics
   (fake `sqlite_stat1` rows, then `ANALYZE sqlite_schema`).
+- STAT4 samples (`PRAGMA optimize` stores them) make SQLite prepare a
+  statement again on every run after the first (rusqlite binds anew
+  each run) when its plan used a sample for a bound value: `p.repo_db_id = ?1 AND p.number = ?2` joined with
+  `repos r ON r.repo_db_id = p.repo_db_id` took 97.5 µs, against 8 µs
+  by `p.pk` (#963). The join gives `r` the bound value too, and the
+  planner samples it. The same read without the join, a key from
+  `json_each`, or a lookup by `pk` is not affected (SQLite 3.53). Read rows of many PRs in one
+  statement over `json_each` of the keys (`FOLLOWED_PRS_SQL`), or by
+  `pk`. Count runs and new prepares with `Statement::get_status`
+  (`StatementStatus::Run`, `RePrepare`) on a cache with statistics:
+  `ANALYZE` on the writer, then open the cache again, so the reader
+  loads them (`followed_reads_its_rows_in_one_statement`). The
+  `sqlite3` CLI shows the same count: `.stats stmt`, then
+  `.parameter set ?1 …`.
 - FTS5 plans its own page lookups with the statistics of its shadow
   tables. `PRAGMA optimize` on a new cache records them while the index
   is nearly empty, and every later write of that connection gets slower

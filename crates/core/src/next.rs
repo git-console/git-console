@@ -137,7 +137,9 @@ async fn searches_and_details<P: crate::provider::Provider>(
     if !details {
         return Ok(());
     }
-    let inputs = cache.next_inputs(crate::session::LIST_LIMIT).await?;
+    // Only what the detail reads use (#963): the session's read after the
+    // sync reads all of `:next` again, and draws it.
+    let inputs = cache.next_sync_inputs(crate::session::LIST_LIMIT).await?;
     for pr in inputs.mine.iter().take(DETAILS) {
         let target = crate::grammar::PrTarget::Id(pr.id.clone());
         match crate::agent::fetch_pr(provider, cache, &target, clock).await {
@@ -229,9 +231,9 @@ async fn sync_issues<P: crate::provider::Provider>(
             failed = Some(f.error);
         }
     }
-    let inputs = cache.next_inputs(crate::session::LIST_LIMIT).await?;
-    let ids: Vec<ngt_proto::IssueId> = inputs
-        .issues
+    // The issues alone (#963): no read of `:next`'s PRs.
+    let issues = cache.next_issues(crate::session::LIST_LIMIT).await?;
+    let ids: Vec<ngt_proto::IssueId> = issues
         .details_to_read()
         .into_iter()
         .map(|i| i.id.clone())
