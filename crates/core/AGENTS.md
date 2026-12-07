@@ -320,6 +320,22 @@ actionable.
   loads them (`followed_reads_its_rows_in_one_statement`). The
   `sqlite3` CLI shows the same count: `.stats stmt`, then
   `.parameter set ?1 …`.
+- `:next` reads its details in one statement per kind of fact for all
+  its PRs (`next_details`, #963): keys and states, checks, threads,
+  comments, each over `json_each` of the keys, `CROSS JOIN` after it.
+  It sorts each PR's rows in Rust as the one-PR reads sort them (an
+  `ORDER BY` over all rows cost 12 to 77 ms at the limit): text by its
+  bytes, as SQLite's BINARY collation, a NULL line first. Each search
+  reads only what it uses (`next::NextDetail`): my PRs and others' PRs
+  I reviewed get each comment's facts, never its text
+  (`Comments::Facts`; `thread_facts` reads my own PRs' threads too, so
+  they need them); a PR that only asks my review gets no comment
+  (`Comments::NotRead`). A new fact that `derive` reads from a comment
+  must be in `NEXT_COMMENTS_SQL`. `next_reads_what_each_search_uses`
+  compares the queue with the one the whole details give;
+  `next_reads_each_kind_of_fact_in_one_statement` counts runs and checks
+  the plans, fresh and with statistics. `Cache::next_detail_reads`
+  counts PRs through a thread-local of the reader thread.
 - FTS5 plans its own page lookups with the statistics of its shadow
   tables. `PRAGMA optimize` on a new cache records them while the index
   is nearly empty, and every later write of that connection gets slower
@@ -639,8 +655,8 @@ actionable.
   (the PR view, search). `list_reads_do_not_take_the_body` breaks every
   body, then drops `pr_bodies`, and reads the lists. A read that needs
   one field of the PR view reads that field (`next_inputs` reads
-  `pr_detail`), not `get_pr_in`: that also parses the body and reads the
-  files and their overlap.
+  `next_details`), not `get_pr_in`: that also parses the body and reads
+  the files and their overlap.
 - A big column costs a read that does not select it: SQLite walks a
   row's overflow pages to reach each later column. So a PR's body lives
   in `pr_bodies` (step 58), not in `pull_requests`; the list read of
@@ -1007,7 +1023,7 @@ actionable.
   was read at or after the PR's update. The write runs the rule for the
   cache's login and keeps the answer in `asks_json` (rule 83);
   `next_inputs` reads that digest and never parses conversations
-  (`Words::DigestOnly`): 150 PRs of 100 words cost 11.5 ms of the cache
+  (`next_details`): 150 PRs of 100 words cost 11.5 ms of the cache
   thread parsed, about 1 ms as a digest. A detail written without
   `record_pr_detail`'s login has no digest. The row's snooze fingerprint
   adds `|asked=<newest ms>` (0 for none) only when the words are known;
@@ -1594,11 +1610,12 @@ actionable.
 - `:next`'s standings (#883, `NextRow::standing`) come only from
   `Cache::next_inputs_with_standings`, the session's read; `next_inputs`
   (the syncs, `ngt next`) reads none. `next_standing` takes the detail
-  that read already holds (`Words::DigestOnly`) and reads no second one:
+  that read already holds (`next_details`) and reads no second one:
   an open PR has a standing only with a detail of its head; an ended
   one always, through `standing_facts_of`, as Following. A fact that
   `standing::of` starts to read must be in both `Words::Standing` and
-  `Words::DigestOnly`, or a `:next` row and Following disagree.
+  `next_details` (also for `Comments::NotRead`), or a `:next` row and
+  Following disagree.
   `a_next_row_stands_as_following_says` compares them on open rows with
   auto-merge on from the list, checks and threads, and on merged rows
   with a detail and with only a landing. It has no merge queue entry,

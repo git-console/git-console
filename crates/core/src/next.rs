@@ -273,7 +273,10 @@ pub fn replies_to_read<'a>(inputs: &'a Inputs, me: &str) -> Vec<&'a PrSummary> {
         .filter(|p| !mine.contains(&p.id))
         .filter(|p| match inputs.details.get(&p.id) {
             None => true,
-            Some(d) => {
+            // #963: no comment read; the cache's read never gives a
+            // reviewed PR such a detail.
+            Some(n) if n.comments == Comments::NotRead => true,
+            Some(NextDetail { detail: d, .. }) => {
                 !read_since_update(d, p)
                     || words_of(d, me).is_none_or(|s| matches!(s, asks::AskState::Asked(_)))
                     || thread_facts(d, me, p.author_login.as_deref())
@@ -888,8 +891,10 @@ pub struct Inputs {
     pub mine: Vec<PrSummary>,
     pub reviewed: Vec<PrSummary>,
     pub syncs: Vec<(Source, Option<SyncStatus>)>,
-    /// By PR ID, for my PRs and others' PRs I reviewed (NEX-343).
-    pub details: std::collections::HashMap<ngt_proto::PrId, PrDetailView>,
+    /// By PR ID, the stored details of the rows: my PRs, others' PRs I
+    /// reviewed (NEX-343), and the PRs that ask my review (#676). Each
+    /// as much as its searches use (#963, `NextDetail`).
+    pub details: std::collections::HashMap<ngt_proto::PrId, NextDetail>,
     /// The account's login, who "me" is in threads (NEX-343). `None`:
     /// not given (tests); no thread is then read.
     pub me: Option<String>,
@@ -899,6 +904,45 @@ pub struct Inputs {
     /// when the read asked for them (`Cache::next_inputs_with_standings`,
     /// the session's read). Empty when not asked.
     pub standings: std::collections::HashMap<ngt_proto::PrId, crate::standing::Standing>,
+}
+
+/// A stored detail as `:next` reads it (#963): each search reads only
+/// what it uses. A part the read left out is empty in `detail`, and
+/// `comments` says which: not read, never "none". No view shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NextDetail {
+    /// No conversation (`asks` holds the digest of its words, NEX-372),
+    /// no check medians and no run-again answers (`PrDetailView` says
+    /// so). Each thread's comments as `comments` says.
+    pub detail: PrDetailView,
+    pub comments: Comments,
+}
+
+impl From<PrDetailView> for NextDetail {
+    /// A detail read whole (`Comments::Whole`): the demo's, a test's.
+    fn from(detail: PrDetailView) -> Self {
+        NextDetail {
+            detail,
+            comments: Comments::Whole,
+        }
+    }
+}
+
+/// How much of each thread's comments a `NextDetail` holds (#963).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Comments {
+    /// Each comment whole.
+    Whole,
+    /// What `thread_facts` reads alone: each comment's ID, author,
+    /// author's kind, state and times. Their text (`body`, `diff_hunk`),
+    /// association and hidden marks are empty: not read. The cache's read
+    /// of my PRs and of others' PRs I reviewed.
+    Facts,
+    /// No comment: each thread's `comments` is empty, while
+    /// `comments_total` counts them. The cache's read of a PR that only
+    /// asks my review: `derive` reads no thread of it, and its standing
+    /// reads only whether each thread is resolved (`merge::of`).
+    NotRead,
 }
 
 /// Whether the author can act on a blocker. Reviews to come, checks that
@@ -983,7 +1027,11 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
     // whether that is not known whole. `None`: no login given.
     let mut threads = |pr: &PrSummary, author: Option<&str>| {
         let me = me?;
-        let Some(d) = inputs.details.get(&pr.id) else {
+        // #963: with no comment read, who waits is not known.
+        let Some(d) = (inputs.details.get(&pr.id))
+            .filter(|n| n.comments != Comments::NotRead)
+            .map(|n| &n.detail)
+        else {
             return Some((None, true));
         };
         let f = thread_facts(d, me, author);
@@ -998,7 +1046,7 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
     // known" is a cut list that a sync cannot help. `None`: no login.
     let mut asked = |pr: &PrSummary| {
         let me = me?;
-        let Some(d) = inputs.details.get(&pr.id) else {
+        let Some(d) = inputs.details.get(&pr.id).map(|n| &n.detail) else {
             return Some((asks::AskState::NotKnown, None, false));
         };
         let (state, cut) = match words_of(d, me) {
@@ -1020,7 +1068,7 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
     // old it is (`facts_at_ms`).
     let mut unsent_marks: HashMap<ngt_proto::PrId, Option<String>> = HashMap::new();
     let mut unsent = |pr: &PrSummary| {
-        let d = inputs.details.get(&pr.id)?;
+        let d = &inputs.details.get(&pr.id)?.detail;
         let p = d.pending_review.as_ref()?;
         unsent_marks.insert(pr.id.clone(), p.as_ref().map(|p| p.id.clone()));
         p.clone().map(|p| (p, d.fetched_at_ms))
@@ -1125,7 +1173,7 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
             crate::ci::CiNow::Unknown(_) => not_known = true,
         }
         unknown.state_not_known += usize::from(not_known);
-        let detail = inputs.details.get(&pr.id);
+        let detail = inputs.details.get(&pr.id).map(|n| &n.detail);
         let mut merge_not_read = false;
         let (verdict, blockers) = crate::merge::of(pr, detail);
         match verdict {
@@ -1221,7 +1269,8 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
         row.reply_mark = marks.get(&row.pr.id).copied().flatten();
         row.ask_mark = ask_marks.get(&row.pr.id).copied();
         row.unsent_mark = unsent_marks.get(&row.pr.id).cloned();
-        row.approvals = crate::checked::head_approvals(&row.pr, inputs.details.get(&row.pr.id));
+        let detail = inputs.details.get(&row.pr.id).map(|n| &n.detail);
+        row.approvals = crate::checked::head_approvals(&row.pr, detail);
         row.standing = inputs.standings.get(&row.pr.id).cloned();
         row.reasons.sort_by_key(Reason::group);
         if row.group() <= 2 {

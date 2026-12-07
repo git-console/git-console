@@ -1177,7 +1177,10 @@ pub fn next(now: Time, snoozed: &std::collections::BTreeSet<u64>) -> crate::next
     let details = MINE
         .iter()
         .chain(&REVIEWED)
-        .map(|n| (pr(now, *n).id, detail(now, find(*n))))
+        .map(|n| {
+            let detail = crate::next::NextDetail::from(detail(now, find(*n)));
+            (pr(now, *n).id, detail)
+        })
         .collect();
     let mut queue = derive(
         Inputs {

@@ -2222,19 +2222,13 @@ impl Cache {
         Ok(inputs)
     }
 
-    /// How often the reader ran `next_inputs`' key read of a PR whose
-    /// detail it reads (`read::NEXT_PR_KEY_SQL`): one run per such PR.
-    /// It keeps every statement cached from now on, so the count holds.
+    /// How many PRs the reader read the stored details of for `:next`
+    /// (`read::next_details`), all reads so far: one per PR, also when a
+    /// read takes many in one statement (#963).
     #[cfg(test)]
     pub(crate) async fn next_detail_reads(&self) -> Result<i32> {
-        self.read(|conn| {
-            conn.set_prepared_statement_cache_capacity(1_000);
-            let stmt = conn
-                .prepare_cached(read::NEXT_PR_KEY_SQL)
-                .map_err(|e| Error::cache("prepare a PR's key", e))?;
-            Ok(stmt.get_status(rusqlite::StatementStatus::Run))
-        })
-        .await
+        self.read(|_| Ok(read::NEXT_DETAIL_KEYS.with(std::cell::Cell::get)))
+            .await
     }
 
     /// The log's pass (NEX-438, ADR 0036): each new fact of what is

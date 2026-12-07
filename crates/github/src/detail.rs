@@ -2316,7 +2316,11 @@ mod opinion_tests {
     fn next(view: &PrView) -> ngt_core::next::NextQueue {
         let inputs = ngt_core::next::Inputs {
             mine: vec![view.summary.clone()],
-            details: [(view.summary.id.clone(), view.detail.clone().unwrap())].into(),
+            details: [(
+                view.summary.id.clone(),
+                ngt_core::next::NextDetail::from(view.detail.clone().unwrap()),
+            )]
+            .into(),
             ..Default::default()
         };
         ngt_core::next::derive(inputs, NOW)
@@ -2395,7 +2399,11 @@ mod opinion_tests {
         let inputs = ngt_core::next::Inputs {
             mine,
             reviewed,
-            details: [(view.summary.id.clone(), view.detail.clone().unwrap())].into(),
+            details: [(
+                view.summary.id.clone(),
+                ngt_core::next::NextDetail::from(view.detail.clone().unwrap()),
+            )]
+            .into(),
             me: Some(me.into()),
             ..Default::default()
         };
@@ -2675,7 +2683,11 @@ mod opinion_tests {
         let row = |v: &PrView| {
             let inputs = ngt_core::next::Inputs {
                 review_requested: vec![v.summary.clone()],
-                details: [(v.summary.id.clone(), v.detail.clone().unwrap())].into(),
+                details: [(
+                    v.summary.id.clone(),
+                    ngt_core::next::NextDetail::from(v.detail.clone().unwrap()),
+                )]
+                .into(),
                 ..Default::default()
             };
             ngt_core::next::derive(inputs, NOW).rows.remove(0)

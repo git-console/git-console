@@ -2636,16 +2636,241 @@ pub(super) enum NextRead {
     /// Only what the sync's detail reads use (`next::replies_to_read`):
     /// the rows of my PRs and of others' PRs I reviewed, and the details
     /// of the reviewed ones. No rows that ask my review, no links, no
-    /// issues. The whole read reads the details of every row (about 9
-    /// statements per PR), and a sync ran it twice before the session's
-    /// read that draws.
+    /// issues. The whole read reads the details of every row, and a sync
+    /// ran it twice before the session's read that draws.
     SyncDetails,
 }
 
-/// The key of `next_inputs`' read of a PR whose detail it reads: one run
-/// per such PR.
-pub(super) const NEXT_PR_KEY_SQL: &str =
-    "SELECT pk FROM pull_requests WHERE repo_db_id = ?1 AND number = ?2";
+/// The keys and detail states of `:next`'s PRs, in one statement
+/// (#963). `?1` is a JSON list of `[repo ID, number]`. Each row: the
+/// key's place in that list, the PR's `pk`, whether it has a detail, and
+/// `DetailState`'s columns, without the conversation (`:next` reads the
+/// digest of its words, `asks_json`, NEX-372). A key from `json_each` is
+/// no bound value: STAT4 samples do not make SQLite prepare it again
+/// (`FOLLOWED_PRS_SQL`). Plan, fresh or with statistics: `SCAN j`, then
+/// `SEARCH p USING INDEX sqlite_autoindex_pull_requests_2 (repo_db_id=?
+/// AND number=?)` and `SEARCH d USING INTEGER PRIMARY KEY (rowid=?)`.
+pub(super) const NEXT_DETAILS_SQL: &str = "SELECT j.key, p.pk, d.pr_pk IS NOT NULL,
+            d.fetched_at_ms, d.checks_total, d.threads_total, d.requested_total,
+            d.requested_json, d.reviews_json, d.head_oid, d.merge_known, d.merge_oid,
+            coalesce(d.checks_at_ms, d.fetched_at_ms), d.events_known, d.merge_json,
+            d.pr_updated_at_ms, d.stack_json, d.opinions_json,
+            NULL, d.life_json, d.ci_state, d.base_oid, d.asks_json, d.pending_review_json
+     FROM json_each(?1) j
+     CROSS JOIN pull_requests p ON p.repo_db_id = j.value ->> 0 AND p.number = j.value ->> 1
+     LEFT JOIN pr_detail_state d ON d.pr_pk = p.pk";
+
+/// The checks of `:next`'s PRs with a detail, in one statement (#963):
+/// `?1` is a JSON list of their `pk`s. Each row: the `pk`, then
+/// `check_record`'s columns. In no order: `next_details` sorts each PR's
+/// as `DETAIL_CHECKS_SQL` does (an `ORDER BY` over all rows cost 12 to
+/// 77 ms at the limit). Plan: `SCAN j`, then `SEARCH c USING PRIMARY
+/// KEY (pr_pk=?)`.
+pub(super) const NEXT_CHECKS_SQL: &str =
+    "SELECT c.pr_pk, c.check_key, c.kind, c.name, c.workflow, c.status, c.conclusion,
+            c.started_at_ms, c.completed_at_ms, c.url, c.event, c.attempt, c.description,
+            c.app_id, c.is_required
+     FROM json_each(?1) j CROSS JOIN pr_checks c ON c.pr_pk = j.value";
+
+/// The review threads of `:next`'s PRs with a detail, in one statement
+/// (#963), as `NEXT_CHECKS_SQL`: the `pk`, then `thread_row`'s columns.
+/// Plan: `SCAN j`, then `SEARCH t USING INDEX review_threads_pr
+/// (pr_pk=?)`.
+pub(super) const NEXT_THREADS_SQL: &str =
+    "SELECT t.pr_pk, t.thread_node_id, t.path, t.line, t.original_line, t.start_line,
+            t.diff_side, t.is_resolved, t.is_outdated, t.comments_total,
+            t.viewer_can_resolve, t.viewer_can_unresolve, t.commit_known, t.commit_oid
+     FROM json_each(?1) j CROSS JOIN review_threads t ON t.pr_pk = j.value";
+
+/// What `next::thread_facts` reads of the comments of the threads of
+/// `:next`'s PRs that need them (#963): `?1` is a JSON list of the PRs'
+/// `pk`s. Each row: the thread's node ID, the comment's ID, author,
+/// author's kind, written time, state and sent time. Never the body or
+/// the diff hunk. In no order, as `NEXT_CHECKS_SQL`. Plan: `SCAN j`,
+/// `SEARCH t USING INDEX review_threads_pr (pr_pk=?)`, then `SEARCH c
+/// USING INDEX review_comments_thread (thread_node_id=?)`.
+pub(super) const NEXT_COMMENTS_SQL: &str =
+    "SELECT c.thread_node_id, c.comment_db_id, c.author_login, c.author_kind,
+            c.created_at_ms, c.state, c.published_at_ms
+     FROM json_each(?1) j
+     CROSS JOIN review_threads t ON t.pr_pk = j.value
+     CROSS JOIN review_comments c ON c.thread_node_id = t.thread_node_id";
+
+#[cfg(test)]
+thread_local! {
+    /// How many PRs `next_details` read the stored details of, on this
+    /// thread: the cache's reader (`Cache::next_detail_reads`).
+    pub(super) static NEXT_DETAIL_KEYS: std::cell::Cell<i32> = const { std::cell::Cell::new(0) };
+}
+
+/// A `:next` PR's `pk` and its stored detail, `None` when it has none
+/// (`next_details`).
+type NextFound = (i64, Option<PrDetailView>);
+
+/// The stored details of `:next`'s PRs (#963), in one statement per kind
+/// of fact for all of them, never one per PR: keys and states, checks,
+/// threads, and comments for the PRs whose `bool` is true. Each holds
+/// what `NextDetail` says: with that `bool`, each comment's facts
+/// (`Comments::Facts`); without, no comment (`Comments::NotRead`).
+/// Returns, in `wanted`'s order, each PR's `pk` and detail: `None` for a
+/// PR that is not stored, `Some((pk, None))` for one with no detail.
+fn next_details(
+    conn: &Connection,
+    wanted: &[(&PrSummary, bool)],
+) -> Result<Vec<Option<NextFound>>> {
+    use std::collections::HashMap;
+    #[cfg(test)]
+    NEXT_DETAIL_KEYS.with(|n| n.set(n.get() + wanted.len() as i32));
+    if wanted.is_empty() {
+        return Ok(Vec::new());
+    }
+    let keys = wanted
+        .iter()
+        .map(|(pr, _)| {
+            Ok([
+                to_i64(pr.id.repo_db_id, "repo ID")?,
+                to_i64(pr.id.number, "PR number")?,
+            ])
+        })
+        .collect::<Result<Vec<[i64; 2]>>>()?;
+    let keys = serde_json::to_string(&keys).expect("integers serialize");
+    let rows = conn
+        .prepare_cached(NEXT_DETAILS_SQL)
+        .and_then(|mut s| {
+            s.query_map([keys], |r| {
+                let state = match r.get::<_, bool>(2)? {
+                    true => Some(detail_state(r, 3)?),
+                    false => None,
+                };
+                Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, state))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .map_err(|e| Error::cache("read details", e))?;
+    let mut found: Vec<Option<(i64, Option<DetailState>)>> = Vec::with_capacity(wanted.len());
+    found.resize_with(wanted.len(), || None);
+    for (at, pk, state) in rows {
+        let Some(i) = usize::try_from(at).ok().filter(|&i| i < found.len()) else {
+            return Err(Error::Internal(format!("a detail read gave key {at}")));
+        };
+        found[i] = Some((pk, state));
+    }
+    let with_detail: Vec<i64> = (found.iter().flatten())
+        .filter(|(_, state)| state.is_some())
+        .map(|(pk, _)| *pk)
+        .collect();
+    let with_words: Vec<i64> = (wanted.iter().zip(&found))
+        .filter_map(|((_, words), f)| match f {
+            Some((pk, Some(_))) if *words => Some(*pk),
+            _ => None,
+        })
+        .collect();
+    let mut checks: HashMap<i64, Vec<CheckRecord>> = HashMap::new();
+    let mut threads: HashMap<i64, Vec<ThreadRow>> = HashMap::new();
+    let mut said: HashMap<String, Vec<CommentRecord>> = HashMap::new();
+    if !with_detail.is_empty() {
+        let pks = serde_json::to_string(&with_detail).expect("integers serialize");
+        let rows = conn
+            .prepare_cached(NEXT_CHECKS_SQL)
+            .and_then(|mut s| {
+                s.query_map([pks.as_str()], |r| {
+                    Ok((r.get::<_, i64>(0)?, check_record(r, 1)?))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()
+            })
+            .map_err(|e| Error::cache("read checks", e))?;
+        for (pk, check) in rows {
+            checks.entry(pk).or_default().push(check);
+        }
+        let rows = conn
+            .prepare_cached(NEXT_THREADS_SQL)
+            .and_then(|mut s| {
+                s.query_map([pks.as_str()], |r| {
+                    Ok((r.get::<_, i64>(0)?, thread_row(r, 1)?))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()
+            })
+            .map_err(|e| Error::cache("read threads", e))?;
+        for (pk, thread) in rows {
+            threads.entry(pk).or_default().push(thread);
+        }
+    }
+    if !with_words.is_empty() {
+        let pks = serde_json::to_string(&with_words).expect("integers serialize");
+        let rows = conn
+            .prepare_cached(NEXT_COMMENTS_SQL)
+            .and_then(|mut s| {
+                s.query_map([pks.as_str()], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, Option<String>>(3)?,
+                        CommentRecord {
+                            db_id: r.get::<_, i64>(1)? as u64,
+                            author_login: r.get(2)?,
+                            author_kind: ngt_proto::AuthorKind::Unknown,
+                            // Not read (`Comments::Facts`).
+                            body: String::new(),
+                            created_at_ms: r.get(4)?,
+                            published_at_ms: r.get(6)?,
+                            diff_hunk: String::new(),
+                            author_association: None,
+                            state: r.get(5)?,
+                            minimized: None,
+                            minimized_reason: None,
+                        },
+                    ))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()
+            })
+            .map_err(|e| Error::cache("read comments", e))?;
+        for (node, kind, mut comment) in rows {
+            comment.author_kind = stored_kind(kind.as_deref())?;
+            said.entry(node).or_default().push(comment);
+        }
+    }
+    let mut out = Vec::with_capacity(wanted.len());
+    for (&(_, words), f) in wanted.iter().zip(found) {
+        let Some((pk, state)) = f else {
+            out.push(None);
+            continue;
+        };
+        let Some(state) = state else {
+            out.push(Some((pk, None)));
+            continue;
+        };
+        // In the order of the reads of one PR (`DETAIL_CHECKS_SQL`,
+        // `DETAIL_THREADS_SQL`, `DETAIL_COMMENTS_SQL`). Text compares by
+        // its bytes, as SQLite's BINARY collation; a missing line sorts
+        // first, as NULL does.
+        let mut its_checks = checks.remove(&pk).unwrap_or_default();
+        its_checks.sort_by(|a, b| (&a.name, &a.key).cmp(&(&b.name, &b.key)));
+        let mut rows = threads.remove(&pk).unwrap_or_default();
+        rows.sort_by(|a, b| {
+            (&a.path, a.line.or(a.original_line), &a.node_id).cmp(&(
+                &b.path,
+                b.line.or(b.original_line),
+                &b.node_id,
+            ))
+        });
+        let mut its_threads = Vec::with_capacity(rows.len());
+        let mut thread_commits = std::collections::BTreeMap::new();
+        for t in rows {
+            // NEX-33: a row stored before step 42 was not asked.
+            if t.commit_known {
+                thread_commits.insert(t.node_id.clone(), t.commit_oid.clone());
+            }
+            let mut comments = match words {
+                true => said.remove(&t.node_id).unwrap_or_default(),
+                false => Vec::new(),
+            };
+            comments.sort_by_key(|c| (c.created_at_ms, c.db_id));
+            its_threads.push(thread_record(t, comments)?);
+        }
+        let detail = detail_view(state, its_checks, its_threads, thread_commits)?;
+        out.push(Some((pk, Some(detail))));
+    }
+    Ok(out)
+}
 
 /// What `:next` needs (NEX-64): each built-in search's rows and sync, and
 /// the stored details of my PRs. One read transaction, so the rows and
@@ -2656,7 +2881,7 @@ pub(super) fn next_inputs(
     limit: usize,
     read: NextRead,
 ) -> Result<crate::next::Inputs> {
-    use crate::next::{Inputs, Source};
+    use crate::next::{Comments, Inputs, NextDetail, Source};
     let standings_at = match read {
         NextRead::All(at) => at,
         NextRead::SyncDetails => None,
@@ -2679,52 +2904,52 @@ pub(super) fn next_inputs(
         }
     }
     // Only the detail: the PR view's read also parses the body and reads
-    // the files and their overlap, which `:next` drops. For my PRs and
-    // others' PRs I reviewed (their threads, NEX-343).
-    let mut pk_of = tx
-        .prepare_cached(NEXT_PR_KEY_SQL)
-        .map_err(|e| Error::cache("prepare a PR's key", e))?;
-    // Others' PRs I reviewed too: their threads (NEX-343). And the PRs
-    // that ask my review: my unsent review there (#676). The sync's read
-    // reads only the reviewed ones (#963).
+    // the files and their overlap, which `:next` drops. Each PR once,
+    // with what its searches use (#963): the comments' facts for my PRs
+    // and others' PRs I reviewed (their threads, NEX-343); none for the
+    // PRs that ask my review (my unsent review there, #676, and their
+    // standing, which reads no comment). The sync's read reads only the
+    // reviewed ones.
     let mine: &[PrSummary] = match read {
         NextRead::All(_) => &inputs.mine,
         NextRead::SyncDetails => &[],
     };
-    let all = mine.iter().chain(&inputs.reviewed);
+    let mut wanted: Vec<(&PrSummary, bool)> = Vec::new();
+    let mut place: std::collections::HashMap<&PrId, usize> = std::collections::HashMap::new();
+    let with_words = mine.iter().chain(&inputs.reviewed).map(|p| (p, true));
+    let without = inputs.review_requested.iter().map(|p| (p, false));
+    for (pr, words) in with_words.chain(without) {
+        match place.get(&pr.id).copied() {
+            Some(i) => wanted[i].1 |= words,
+            None => {
+                place.insert(&pr.id, wanted.len());
+                wanted.push((pr, words));
+            }
+        }
+    }
+    let found = next_details(&tx, &wanted)?;
     // What the landings of ended PRs share, read once (as Following).
     let mut row_facts = RowFacts::default();
-    for pr in all.chain(&inputs.review_requested) {
-        if inputs.details.contains_key(&pr.id) {
+    for (&(pr, words), found) in wanted.iter().zip(found) {
+        let Some((pk, detail)) = found else {
             continue;
-        }
-        let pk: Option<i64> = pk_of
-            .query_row(
-                params![
-                    to_i64(pr.id.repo_db_id, "repo ID")?,
-                    to_i64(pr.id.number, "PR number")?
-                ],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(|e| Error::cache("read a PR's key", e))?;
-        // The words' digest only (NEX-372): parsing every conversation
-        // cost 11 ms for 150 PRs of 100 words.
-        let detail = pk
-            .map(|pk| pr_detail_with(&tx, pk, Words::DigestOnly))
-            .transpose()?
-            .flatten();
-        if let (Some(now_ms), Some(pk)) = (standings_at, pk)
+        };
+        if let Some(now_ms) = standings_at
             && let Some(standing) =
                 next_standing(&tx, pr, pk, detail.as_ref(), now_ms, &mut row_facts)?
         {
             inputs.standings.insert(pr.id.clone(), standing);
         }
         if let Some(detail) = detail {
-            inputs.details.insert(pr.id.clone(), detail);
+            let comments = match words {
+                true => Comments::Facts,
+                false => Comments::NotRead,
+            };
+            inputs
+                .details
+                .insert(pr.id.clone(), NextDetail { detail, comments });
         }
     }
-    drop(pk_of);
     if read == NextRead::SyncDetails {
         tx.commit().map_err(|e| Error::cache("end read", e))?;
         return Ok(inputs);
@@ -2785,8 +3010,8 @@ fn next_issues_in(
 /// A `:next` row's standing as of `now_ms` (#883): `standing::of` on the
 /// facts that Following reads for the PR (`standing_facts`), so a row
 /// that is not followed stands as it would if it were. `detail` is the
-/// one `next_inputs` read already (`Words::DigestOnly`, which holds all
-/// that `Words::Standing` holds); it is not read again.
+/// one `next_inputs` read already (`next_details`, which holds all that
+/// `Words::Standing` holds); it is not read again.
 /// - Open: only with a stored detail of the row's head. With none, or
 ///   one of an older head (`standing::of` drops it), `None`: not known,
 ///   where Following reads one from the row alone.
@@ -6846,222 +7071,235 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
     pr_detail_with(conn, pk, Words::Read)
 }
 
-/// Whether a detail read parses the conversation (NEX-372): `:next`
-/// reads only the digest of its words (`asks_json`). It reads no check
-/// medians either: it shows none.
+/// How much a detail read of one PR takes: the PR view reads its words
+/// whole, a standing reads none. `:next` reads its details in one batch
+/// (`next_details`, #963).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Words {
+    /// The conversation, each thread's comments, the check medians and
+    /// the run-again answers: the PR view's read.
     Read,
-    DigestOnly,
-    /// What a standing rests on alone (NEX-438): as `DigestOnly`, and the
-    /// threads without their comments (their bodies and diff hunks), as
-    /// `merge::of` reads only whether each is resolved. Following reads
+    /// What a standing rests on alone (NEX-438): the digest of the words
+    /// (`asks_json`, NEX-372), and the threads without their comments
+    /// (their bodies and diff hunks), as `merge::of` reads only whether
+    /// each is resolved. No medians: no view shows them. Following reads
     /// it for each followed PR after each sync.
     Standing,
 }
 
+/// A PR's detail state by its `pk`, in `DetailState`'s order. The
+/// conversation only when `?2`.
+const DETAIL_STATE_SQL: &str = "SELECT fetched_at_ms, checks_total, threads_total, requested_total,
+            requested_json, reviews_json, head_oid, merge_known, merge_oid,
+            coalesce(checks_at_ms, fetched_at_ms), events_known, merge_json,
+            pr_updated_at_ms, stack_json, opinions_json,
+            CASE WHEN ?2 THEN conversation_json END, life_json,
+            ci_state, base_oid, asks_json, pending_review_json
+     FROM pr_detail_state WHERE pr_pk = ?1";
+
+/// A PR's checks by its `pk` (`check_record`'s columns), in the order
+/// the views show them: by name, then key.
+pub(super) const DETAIL_CHECKS_SQL: &str =
+    "SELECT check_key, kind, name, workflow, status, conclusion, started_at_ms,
+            completed_at_ms, url, event, attempt, description, app_id,
+            is_required
+     FROM pr_checks WHERE pr_pk = ?1 ORDER BY name, check_key";
+
+/// A PR's review threads by its `pk` (`thread_row`'s columns): by path,
+/// line, node ID.
+pub(super) const DETAIL_THREADS_SQL: &str =
+    "SELECT thread_node_id, path, line, original_line, start_line, diff_side,
+            is_resolved, is_outdated, comments_total, viewer_can_resolve,
+            viewer_can_unresolve, commit_known, commit_oid
+     FROM review_threads WHERE pr_pk = ?1
+     ORDER BY path, coalesce(line, original_line), thread_node_id";
+
+/// A thread's comments, whole: the PR view's read.
+pub(super) const DETAIL_COMMENTS_SQL: &str =
+    "SELECT comment_db_id, author_login, author_kind, body, created_at_ms, diff_hunk,
+            author_association, state, is_minimized, minimized_reason, published_at_ms
+     FROM review_comments WHERE thread_node_id = ?1
+     ORDER BY created_at_ms, comment_db_id";
+
+/// A row of `pr_detail_state` as a detail read takes it
+/// (`DETAIL_STATE_SQL`, `NEXT_DETAILS_SQL`).
+struct DetailState {
+    fetched_at_ms: i64,
+    checks_total: i64,
+    threads_total: i64,
+    requested_total: i64,
+    requested: String,
+    reviews: String,
+    head_sha: Option<String>,
+    merge_known: bool,
+    merge_oid: Option<String>,
+    checks_at_ms: i64,
+    events_known: bool,
+    merge_json: Option<String>,
+    pr_updated_at_ms: Option<i64>,
+    stack_json: Option<String>,
+    opinions_json: Option<String>,
+    conversation_json: Option<String>,
+    life_json: Option<String>,
+    ci_state: Option<String>,
+    base_oid: Option<String>,
+    asks_json: Option<String>,
+    pending_json: Option<String>,
+}
+
+/// `DetailState` from the 21 columns of `r` from `at` on.
+fn detail_state(r: &Row<'_>, at: usize) -> rusqlite::Result<DetailState> {
+    Ok(DetailState {
+        fetched_at_ms: r.get(at)?,
+        checks_total: r.get(at + 1)?,
+        threads_total: r.get(at + 2)?,
+        requested_total: r.get(at + 3)?,
+        requested: r.get(at + 4)?,
+        reviews: r.get(at + 5)?,
+        head_sha: r.get(at + 6)?,
+        merge_known: r.get(at + 7)?,
+        merge_oid: r.get(at + 8)?,
+        checks_at_ms: r.get(at + 9)?,
+        events_known: r.get(at + 10)?,
+        merge_json: r.get(at + 11)?,
+        pr_updated_at_ms: r.get(at + 12)?,
+        stack_json: r.get(at + 13)?,
+        opinions_json: r.get(at + 14)?,
+        conversation_json: r.get(at + 15)?,
+        life_json: r.get(at + 16)?,
+        ci_state: r.get(at + 17)?,
+        base_oid: r.get(at + 18)?,
+        asks_json: r.get(at + 19)?,
+        pending_json: r.get(at + 20)?,
+    })
+}
+
+/// A check from the 14 columns of `r` from `at` on
+/// (`DETAIL_CHECKS_SQL`, `NEXT_CHECKS_SQL`).
+fn check_record(r: &Row<'_>, at: usize) -> rusqlite::Result<CheckRecord> {
+    Ok(CheckRecord {
+        key: r.get(at)?,
+        kind: if r.get::<_, String>(at + 1)? == "run" {
+            CheckKind::Run
+        } else {
+            CheckKind::Status
+        },
+        name: r.get(at + 2)?,
+        workflow: r.get(at + 3)?,
+        status: r.get(at + 4)?,
+        conclusion: r.get(at + 5)?,
+        started_at_ms: r.get(at + 6)?,
+        completed_at_ms: r.get(at + 7)?,
+        url: r.get(at + 8)?,
+        event: r.get(at + 9)?,
+        attempt: r.get(at + 10)?,
+        description: r.get(at + 11)?,
+        // The schema holds it above 0.
+        app_id: r.get::<_, Option<i64>>(at + 12)?.map(i64::unsigned_abs),
+        is_required: r.get(at + 13)?,
+    })
+}
+
+/// A row of `review_threads` as a detail read takes it
+/// (`DETAIL_THREADS_SQL`, `NEXT_THREADS_SQL`).
+struct ThreadRow {
+    node_id: String,
+    path: String,
+    line: Option<i64>,
+    original_line: Option<i64>,
+    start_line: Option<i64>,
+    diff_side: Option<String>,
+    is_resolved: bool,
+    is_outdated: bool,
+    comments_total: i64,
+    viewer_can_resolve: Option<bool>,
+    viewer_can_unresolve: Option<bool>,
+    commit_known: bool,
+    commit_oid: Option<String>,
+}
+
+/// `ThreadRow` from the 13 columns of `r` from `at` on.
+fn thread_row(r: &Row<'_>, at: usize) -> rusqlite::Result<ThreadRow> {
+    Ok(ThreadRow {
+        node_id: r.get(at)?,
+        path: r.get(at + 1)?,
+        line: r.get(at + 2)?,
+        original_line: r.get(at + 3)?,
+        start_line: r.get(at + 4)?,
+        diff_side: r.get(at + 5)?,
+        is_resolved: r.get(at + 6)?,
+        is_outdated: r.get(at + 7)?,
+        comments_total: r.get(at + 8)?,
+        viewer_can_resolve: r.get(at + 9)?,
+        viewer_can_unresolve: r.get(at + 10)?,
+        commit_known: r.get(at + 11)?,
+        commit_oid: r.get(at + 12)?,
+    })
+}
+
+/// `t` as a thread with `comments`.
+fn thread_record(t: ThreadRow, comments: Vec<CommentRecord>) -> Result<ThreadRecord> {
+    let line = |v: Option<i64>| {
+        v.map(|v| u64::try_from(v).map_err(|_| corrupt("thread line", &v.to_string())))
+            .transpose()
+    };
+    let total = t.comments_total;
+    Ok(ThreadRecord {
+        line: line(t.line)?,
+        original_line: line(t.original_line)?,
+        start_line: line(t.start_line)?,
+        comments_total: u64::try_from(total)
+            .map_err(|_| corrupt("detail count", &total.to_string()))?,
+        node_id: t.node_id,
+        path: t.path,
+        diff_side: t.diff_side,
+        is_resolved: t.is_resolved,
+        is_outdated: t.is_outdated,
+        comments,
+        viewer_can_resolve: t.viewer_can_resolve,
+        viewer_can_unresolve: t.viewer_can_unresolve,
+    })
+}
+
 fn pr_detail_with(conn: &Connection, pk: i64, words: Words) -> Result<Option<PrDetailView>> {
     let err = |what: &'static str| move |e| Error::cache(what, e);
-    let Some((
-        (fetched_at_ms, checks_total, threads_total, requested_total),
-        (requested, reviews, head_sha, merge_known, merge_oid, checks_at_ms),
-        (events_known, merge_json, pr_updated_at_ms, stack_json, opinions_json, conversation_json),
-        (life_json, ci_state, base_oid, asks_json, pending_json),
-    )) = conn
-        .query_row(
-            "SELECT fetched_at_ms, checks_total, threads_total, requested_total,
-                    requested_json, reviews_json, head_oid, merge_known, merge_oid,
-                    coalesce(checks_at_ms, fetched_at_ms), events_known, merge_json,
-                    pr_updated_at_ms, stack_json, opinions_json,
-                    CASE WHEN ?2 THEN conversation_json END, life_json,
-                    ci_state, base_oid, asks_json, pending_review_json
-             FROM pr_detail_state WHERE pr_pk = ?1",
-            params![pk, words == Words::Read],
-            |r| {
-                Ok((
-                    (
-                        r.get::<_, i64>(0)?,
-                        r.get::<_, i64>(1)?,
-                        r.get::<_, i64>(2)?,
-                        r.get::<_, i64>(3)?,
-                    ),
-                    (
-                        r.get::<_, String>(4)?,
-                        r.get::<_, String>(5)?,
-                        r.get::<_, Option<String>>(6)?,
-                        r.get::<_, bool>(7)?,
-                        r.get::<_, Option<String>>(8)?,
-                        r.get::<_, i64>(9)?,
-                    ),
-                    (
-                        r.get::<_, bool>(10)?,
-                        r.get::<_, Option<String>>(11)?,
-                        r.get::<_, Option<i64>>(12)?,
-                        r.get::<_, Option<String>>(13)?,
-                        r.get::<_, Option<String>>(14)?,
-                        r.get::<_, Option<String>>(15)?,
-                    ),
-                    (
-                        r.get::<_, Option<String>>(16)?,
-                        r.get::<_, Option<String>>(17)?,
-                        r.get::<_, Option<String>>(18)?,
-                        r.get::<_, Option<String>>(19)?,
-                        r.get::<_, Option<String>>(20)?,
-                    ),
-                ))
-            },
-        )
+    let Some(state) = conn
+        .query_row(DETAIL_STATE_SQL, params![pk, words == Words::Read], |r| {
+            detail_state(r, 0)
+        })
         .optional()
         .map_err(err("read detail state"))?
     else {
         return Ok(None);
     };
-    let count = |v: i64| u64::try_from(v).map_err(|_| corrupt("detail count", &v.to_string()));
-    let requested_reviewers: Vec<String> =
-        serde_json::from_str(&requested).map_err(|_| corrupt("requested reviewers", "JSON"))?;
-    let reviews: Vec<serde_json::Value> =
-        serde_json::from_str(&reviews).map_err(|_| corrupt("reviews", "JSON"))?;
-    let reviews = review_records(reviews)?;
-    let opinions = opinions_json
-        .map(|j| {
-            let v: serde_json::Value =
-                serde_json::from_str(&j).map_err(|_| corrupt("opinions", "JSON"))?;
-            let list = v["reviews"]
-                .as_array()
-                .cloned()
-                .ok_or_else(|| corrupt("opinions", "reviews"))?;
-            Ok::<_, Error>(super::write::Opinionated {
-                reviews: review_records(list)?,
-                total: v["total"]
-                    .as_u64()
-                    .ok_or_else(|| corrupt("opinions", "total"))?,
-            })
-        })
-        .transpose()?;
-    let conversation = conversation_json.map(|j| conversation(&j)).transpose()?;
-    let asks = asks_json.map(|j| asks(&j)).transpose()?;
-    let pending_review = pending_json.map(|j| pending_review(&j)).transpose()?;
-    let life = life_json
-        .map(|j| {
-            let bad = |what: &str| corrupt("life line", what);
-            let v: serde_json::Value = serde_json::from_str(&j).map_err(|_| bad("JSON"))?;
-            let list = v["reviews"]
-                .as_array()
-                .cloned()
-                .ok_or_else(|| bad("reviews"))?;
-            Ok::<_, Error>(crate::life::Life {
-                merged_at_ms: v["merged"].as_i64(),
-                closed_at_ms: v["closed"].as_i64(),
-                reviews: review_records(list)?,
-                reviews_total: v["total"].as_u64().ok_or_else(|| bad("total"))?,
-                journey: match &v["journey"] {
-                    serde_json::Value::Null => None,
-                    j => Some(journey_facts(j)?),
-                },
-            })
-        })
-        .transpose()?;
-
     let mut stmt = conn
-        .prepare_cached(
-            "SELECT check_key, kind, name, workflow, status, conclusion, started_at_ms,
-                    completed_at_ms, url, event, attempt, description, app_id,
-                    is_required
-             FROM pr_checks WHERE pr_pk = ?1 ORDER BY name, check_key",
-        )
+        .prepare_cached(DETAIL_CHECKS_SQL)
         .map_err(err("read checks"))?;
     let checks = stmt
-        .query_map([pk], |r| {
-            Ok(CheckRecord {
-                key: r.get(0)?,
-                kind: if r.get::<_, String>(1)? == "run" {
-                    CheckKind::Run
-                } else {
-                    CheckKind::Status
-                },
-                name: r.get(2)?,
-                workflow: r.get(3)?,
-                status: r.get(4)?,
-                conclusion: r.get(5)?,
-                started_at_ms: r.get(6)?,
-                completed_at_ms: r.get(7)?,
-                url: r.get(8)?,
-                event: r.get(9)?,
-                attempt: r.get(10)?,
-                description: r.get(11)?,
-                // The schema holds it above 0.
-                app_id: r.get::<_, Option<i64>>(12)?.map(i64::unsigned_abs),
-                is_required: r.get(13)?,
-            })
-        })
+        .query_map([pk], |r| check_record(r, 0))
         .and_then(Iterator::collect::<rusqlite::Result<Vec<_>>>)
         .map_err(err("read checks"))?;
-
     let mut stmt = conn
-        .prepare_cached(
-            "SELECT thread_node_id, path, line, original_line, start_line, diff_side,
-                    is_resolved, is_outdated, comments_total, viewer_can_resolve,
-                    viewer_can_unresolve, commit_known, commit_oid
-             FROM review_threads WHERE pr_pk = ?1
-             ORDER BY path, coalesce(line, original_line), thread_node_id",
-        )
+        .prepare_cached(DETAIL_THREADS_SQL)
         .map_err(err("read threads"))?;
     let rows = stmt
-        .query_map([pk], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, Option<i64>>(2)?,
-                r.get::<_, Option<i64>>(3)?,
-                r.get::<_, Option<i64>>(4)?,
-                r.get::<_, Option<String>>(5)?,
-                r.get::<_, bool>(6)?,
-                r.get::<_, bool>(7)?,
-                r.get::<_, i64>(8)?,
-                r.get::<_, Option<bool>>(9)?,
-                r.get::<_, Option<bool>>(10)?,
-                (r.get::<_, bool>(11)?, r.get::<_, Option<String>>(12)?),
-            ))
-        })
+        .query_map([pk], |r| thread_row(r, 0))
         .and_then(Iterator::collect::<rusqlite::Result<Vec<_>>>)
         .map_err(err("read threads"))?;
     let mut comments = conn
-        .prepare_cached(
-            "SELECT comment_db_id, author_login, author_kind, body, created_at_ms, diff_hunk,
-                    author_association, state, is_minimized, minimized_reason, published_at_ms
-             FROM review_comments WHERE thread_node_id = ?1
-             ORDER BY created_at_ms, comment_db_id",
-        )
+        .prepare_cached(DETAIL_COMMENTS_SQL)
         .map_err(err("read comments"))?;
-    let line = |v: Option<i64>| {
-        v.map(|v| u64::try_from(v).map_err(|_| corrupt("thread line", &v.to_string())))
-            .transpose()
-    };
     let mut threads = Vec::with_capacity(rows.len());
     let mut thread_commits = std::collections::BTreeMap::new();
-    for (
-        node_id,
-        path,
-        l,
-        ol,
-        sl,
-        side,
-        resolved,
-        outdated,
-        total,
-        can_resolve,
-        can_unresolve,
-        (commit_known, commit_oid),
-    ) in rows
-    {
+    for t in rows {
         // NEX-33: a row stored before step 42 was not asked.
-        if commit_known {
-            thread_commits.insert(node_id.clone(), commit_oid);
+        if t.commit_known {
+            thread_commits.insert(t.node_id.clone(), t.commit_oid.clone());
         }
         let list = match words {
             Words::Standing => Vec::new(),
-            Words::Read | Words::DigestOnly => comments
-                .query_map([&node_id], |r| {
+            Words::Read => comments
+                .query_map([&t.node_id], |r| {
                     Ok((
                         r.get::<_, Option<String>>(2)?,
                         CommentRecord {
@@ -7090,71 +7328,122 @@ fn pr_detail_with(conn: &Connection, pk: i64, words: Words) -> Result<Option<PrD
                 })
                 .collect::<Result<Vec<_>>>()?,
         };
-        threads.push(ThreadRecord {
-            node_id,
-            path,
-            line: line(l)?,
-            original_line: line(ol)?,
-            start_line: line(sl)?,
-            diff_side: side,
-            is_resolved: resolved,
-            is_outdated: outdated,
-            comments: list,
-            comments_total: count(total)?,
-            viewer_can_resolve: can_resolve,
-            viewer_can_unresolve: can_unresolve,
-        });
+        threads.push(thread_record(t, list)?);
     }
+    let mut view = detail_view(state, checks, threads, thread_commits)?;
     // Only the checks view shows the medians. `:next` reads a detail for
     // each of my PRs and shows none: in a repo with much CI one PR's
     // medians were 12,000 rows of `check_history` (400,000 VM steps),
     // read while the session loop waited.
-    let check_medians = match words {
-        Words::Read => check_medians(conn, pk, head_sha.as_deref(), fetched_at_ms, &checks)?,
-        Words::DigestOnly | Words::Standing => Vec::new(),
-    };
-    // #669: as the medians, only where a view shows it.
-    let run_again = match words {
-        Words::Read => run_again(conn, pk, &checks, events_known)?,
-        Words::DigestOnly | Words::Standing => Vec::new(),
-    };
-    let ci_state = ci_state
-        .map(|s| match s.as_str() {
-            "" => Ok(None),
-            s => CiState::parse(s)
-                .map(Some)
-                .ok_or_else(|| corrupt("detail CI state", s)),
+    if words == Words::Read {
+        view.check_medians = check_medians(
+            conn,
+            pk,
+            view.head_sha.as_deref(),
+            view.fetched_at_ms,
+            &view.checks,
+        )?;
+        // #669: as the medians, only where a view shows it.
+        view.run_again = run_again(conn, pk, &view.checks, view.events_known)?;
+    }
+    Ok(Some(view))
+}
+
+/// The detail of `s` with its `checks` and `threads`, read already in
+/// their order. No check medians and no run-again answers: only the PR
+/// view's read takes them (`pr_detail_with`).
+fn detail_view(
+    s: DetailState,
+    checks: Vec<CheckRecord>,
+    threads: Vec<ThreadRecord>,
+    thread_commits: std::collections::BTreeMap<String, Option<String>>,
+) -> Result<PrDetailView> {
+    let count = |v: i64| u64::try_from(v).map_err(|_| corrupt("detail count", &v.to_string()));
+    let requested_reviewers: Vec<String> =
+        serde_json::from_str(&s.requested).map_err(|_| corrupt("requested reviewers", "JSON"))?;
+    let reviews: Vec<serde_json::Value> =
+        serde_json::from_str(&s.reviews).map_err(|_| corrupt("reviews", "JSON"))?;
+    let reviews = review_records(reviews)?;
+    let opinions = s
+        .opinions_json
+        .map(|j| {
+            let v: serde_json::Value =
+                serde_json::from_str(&j).map_err(|_| corrupt("opinions", "JSON"))?;
+            let list = v["reviews"]
+                .as_array()
+                .cloned()
+                .ok_or_else(|| corrupt("opinions", "reviews"))?;
+            Ok::<_, Error>(super::write::Opinionated {
+                reviews: review_records(list)?,
+                total: v["total"]
+                    .as_u64()
+                    .ok_or_else(|| corrupt("opinions", "total"))?,
+            })
         })
         .transpose()?;
-    Ok(Some(PrDetailView {
-        head_sha,
-        base_oid,
+    let conversation = s.conversation_json.map(|j| conversation(&j)).transpose()?;
+    let asks = s.asks_json.map(|j| asks(&j)).transpose()?;
+    let pending_review = s.pending_json.map(|j| pending_review(&j)).transpose()?;
+    let life = s
+        .life_json
+        .map(|j| {
+            let bad = |what: &str| corrupt("life line", what);
+            let v: serde_json::Value = serde_json::from_str(&j).map_err(|_| bad("JSON"))?;
+            let list = v["reviews"]
+                .as_array()
+                .cloned()
+                .ok_or_else(|| bad("reviews"))?;
+            Ok::<_, Error>(crate::life::Life {
+                merged_at_ms: v["merged"].as_i64(),
+                closed_at_ms: v["closed"].as_i64(),
+                reviews: review_records(list)?,
+                reviews_total: v["total"].as_u64().ok_or_else(|| bad("total"))?,
+                journey: match &v["journey"] {
+                    serde_json::Value::Null => None,
+                    j => Some(journey_facts(j)?),
+                },
+            })
+        })
+        .transpose()?;
+    let ci_state = s
+        .ci_state
+        .map(|c| match c.as_str() {
+            "" => Ok(None),
+            v => CiState::parse(v)
+                .map(Some)
+                .ok_or_else(|| corrupt("detail CI state", v)),
+        })
+        .transpose()?;
+    Ok(PrDetailView {
+        head_sha: s.head_sha,
+        base_oid: s.base_oid,
         ci_state,
-        fetched_at_ms,
-        pr_updated_at_ms,
-        checks_at_ms,
+        fetched_at_ms: s.fetched_at_ms,
+        pr_updated_at_ms: s.pr_updated_at_ms,
+        checks_at_ms: s.checks_at_ms,
         checks,
-        check_medians,
-        run_again,
-        checks_total: count(checks_total)?,
-        events_known,
-        merge: merge_json
+        check_medians: Vec::new(),
+        run_again: Vec::new(),
+        checks_total: count(s.checks_total)?,
+        events_known: s.events_known,
+        merge: s
+            .merge_json
             .map(|j| serde_json::from_str(&j).map_err(|_| corrupt("merge facts", "JSON")))
             .transpose()?,
         reviews,
         opinions,
         requested_reviewers,
-        requested_total: count(requested_total)?,
+        requested_total: count(s.requested_total)?,
         threads,
-        threads_total: count(threads_total)?,
+        threads_total: count(s.threads_total)?,
         thread_commits,
-        merge_oid: merge_known.then_some(merge_oid),
-        stack_layers: stack_json.map(|j| layers(&j)).transpose()?,
+        merge_oid: s.merge_known.then_some(s.merge_oid),
+        stack_layers: s.stack_json.map(|j| layers(&j)).transpose()?,
         conversation,
         life,
         asks,
         pending_review,
-    }))
+    })
 }
 
 /// The viewer's unsent review as `pending_review_json` stores it (#676):

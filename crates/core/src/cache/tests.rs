@@ -3814,6 +3814,18 @@ fn detail(checks: Vec<CheckRecord>, threads: Vec<ThreadRecord>) -> PrDetailRecor
     }
 }
 
+/// `d` as `:next` reads it for my PRs and others' PRs I reviewed
+/// (#963, `Comments::Facts`): each comment's facts, no text.
+fn comment_facts_only(d: &mut PrDetailView) {
+    for c in d.threads.iter_mut().flat_map(|t| t.comments.iter_mut()) {
+        c.body.clear();
+        c.diff_hunk.clear();
+        c.author_association = None;
+        c.minimized = None;
+        c.minimized_reason = None;
+    }
+}
+
 /// The preview preserves every displayed fact and reads no full file list.
 #[tokio::test]
 async fn preview_reads_match_full_facts_without_loading_files() {
@@ -14084,6 +14096,268 @@ mod next {
         );
     }
 
+    /// #963's fixture: the three searches, each PR with a stored detail
+    /// of its head: checks out of name order, threads out of path and
+    /// line order, comments written out of ID order. Mine: 1, and 2
+    /// merged. Reviewed: 3, and 4 merged. Review requested: 3 too (a PR
+    /// in two searches), and 5. On 3 I wrote first and the author's
+    /// reviewer answered: it waits on me.
+    async fn three_searches(cache: &Cache) {
+        let open = |n| row(n, 10, Some(CiState::Failure), None);
+        let merged = |n| {
+            let mut p = open(n);
+            p.state = PrState::Merged;
+            p
+        };
+        store(cache, Source::Mine, vec![open(1), merged(2)]).await;
+        store(cache, Source::Reviewed, vec![open(3), merged(4)]).await;
+        store(cache, Source::ReviewRequested, vec![open(3), open(5)]).await;
+        for p in [open(1), merged(2), open(3), merged(4), open(5)] {
+            let n = p.number;
+            let mut late = thread(&format!("T_{n}_a"), false, &[n * 10 + 2, n * 10 + 1]);
+            late.path = "src/z.rs".into();
+            if n == 3 {
+                // Comment 31, written first.
+                late.comments[1].author_login = Some("user1".into());
+            }
+            let mut early = thread(&format!("T_{n}_b"), false, &[n * 10 + 5]);
+            early.path = "src/a.rs".into();
+            early.line = None;
+            let mut resolved = thread(&format!("T_{n}_c"), true, &[n * 10 + 7]);
+            resolved.path = "src/a.rs".into();
+            resolved.line = Some(3);
+            let checks = vec![
+                check("run:c", "FAILURE"),
+                check("run:a", "SUCCESS"),
+                check("run:b", "SUCCESS"),
+            ];
+            let mut d = detail(checks, vec![late, early, resolved]);
+            // Read with the words (NEX-372): no word asks me.
+            d.conversation = Some(said(vec![], vec![]));
+            d.merge = Some(facts("BLOCKED", None));
+            if p.state == PrState::Merged {
+                d.life = Some(crate::life::Life {
+                    merged_at_ms: Some(NOW - 1_000),
+                    closed_at_ms: Some(NOW - 1_000),
+                    reviews: vec![],
+                    reviews_total: 0,
+                    journey: None,
+                });
+            }
+            d.pr = p;
+            cache.record_pr_detail(200, d).await.unwrap();
+        }
+    }
+
+    /// #963: `:next` reads of each detail what its searches use, and
+    /// gives what the whole details give: the same rows, reasons and
+    /// marks, the same PRs to read again, and standings as Following's.
+    /// My PRs and others' PRs I reviewed hold each comment's facts, never
+    /// its text; a PR that only asks my review holds no comment; a PR in
+    /// two searches holds what either needs. Checks, threads and comments
+    /// keep the order of the PR view's read.
+    #[tokio::test]
+    async fn next_reads_what_each_search_uses() {
+        use crate::follows::{Choice, Choices, How};
+        use crate::next::{Comments, NextDetail, replies_to_read};
+        let dir = Dir::new("next-what-each-uses");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        three_searches(&cache).await;
+        let inputs = cache.next_inputs_with_standings(100, NOW).await.unwrap();
+        // The details whole, as the PR view reads them, without what the
+        // read before #963 left out too: medians, run-again answers and
+        // the conversation (`asks` holds its digest).
+        let mut whole = inputs.clone();
+        for (pr, n) in whole.details.iter_mut() {
+            let got = cache.get_pr(pr.clone()).await.unwrap().unwrap();
+            let mut d = got.detail.expect("a stored detail");
+            d.check_medians.clear();
+            d.run_again.clear();
+            d.conversation = None;
+            *n = NextDetail::from(d);
+        }
+        let comments = |n: u64| inputs.details.get(&id(1, n)).map(|d| d.comments);
+        assert_eq!(comments(1), Some(Comments::Facts), "mine");
+        assert_eq!(comments(2), Some(Comments::Facts), "mine, merged");
+        assert_eq!(comments(3), Some(Comments::Facts), "reviewed and asked");
+        assert_eq!(comments(4), Some(Comments::Facts), "reviewed, merged");
+        assert_eq!(comments(5), Some(Comments::NotRead), "asked only");
+        assert_eq!(inputs.details.len(), 5);
+        for (pr, got) in &inputs.details {
+            let mut want = whole.details[pr].detail.clone();
+            match got.comments {
+                Comments::Facts => comment_facts_only(&mut want),
+                Comments::NotRead => want.threads.iter_mut().for_each(|t| t.comments.clear()),
+                Comments::Whole => panic!("the cache reads no whole comments for :next"),
+            }
+            assert_eq!(got.detail, want, "{pr:?}");
+        }
+        let texts = (inputs.details.values())
+            .flat_map(|n| &n.detail.threads)
+            .flat_map(|t| &t.comments);
+        assert!(
+            texts
+                .clone()
+                .all(|c| c.body.is_empty() && c.diff_hunk.is_empty()),
+            "never the text"
+        );
+        assert_eq!(texts.count(), 4 * 4, "4 comments of each PR with them");
+        let numbers = |prs: Vec<&PrSummary>| prs.iter().map(|p| p.id.number).collect::<Vec<_>>();
+        assert_eq!(
+            numbers(replies_to_read(&inputs, "user1")),
+            numbers(replies_to_read(&whole, "user1"))
+        );
+        let q = derive(inputs.clone(), NOW);
+        assert_eq!(q, derive(whole, NOW));
+        let waits = |n: u64| {
+            codes(&q)
+                .iter()
+                .any(|(m, c)| *m == n && c.contains(&"threads_wait_on_me"))
+        };
+        assert!(waits(1), "my PR: {:?}", codes(&q));
+        assert!(waits(3), "my thread on a reviewed PR: {:?}", codes(&q));
+        // Each standing as Following's (#883).
+        let mut choices = Choices::new();
+        for n in 1..=5 {
+            let follow = Choice {
+                how: How::Follow,
+                at_ms: 1,
+            };
+            choices.insert(id(1, n).to_string(), follow);
+        }
+        let followed = cache.followed(choices, NOW).await.unwrap();
+        assert_eq!(inputs.standings.len(), 5);
+        for n in 1..=5 {
+            let row = followed.rows.iter().find(|r| r.number() == n).unwrap();
+            assert!(row.standing.is_some(), "#{n}");
+            assert_eq!(
+                inputs.standings.get(&id(1, n)),
+                row.standing.as_ref(),
+                "#{n}"
+            );
+        }
+    }
+
+    /// #963: the `:next` read takes the details of all its PRs in one
+    /// statement per kind of fact: keys and states, checks, threads, and
+    /// comments. A statement per PR and kind ran about 27,000 times at the
+    /// limit. On a cache with statistics (STAT4), as after a restart, 25
+    /// PRs take one run of each, never prepared again per PR, and the
+    /// reads of one PR's checks, threads and comments (the PR view's)
+    /// do not run. Each plan, fresh and with statistics, scans only the
+    /// list of keys and searches each table by an index.
+    #[tokio::test]
+    async fn next_reads_each_kind_of_fact_in_one_statement() {
+        use crate::next::Comments;
+        use rusqlite::StatementStatus;
+        const BATCHED: [&str; 4] = [
+            read::NEXT_DETAILS_SQL,
+            read::NEXT_CHECKS_SQL,
+            read::NEXT_THREADS_SQL,
+            read::NEXT_COMMENTS_SQL,
+        ];
+        const PER_PR: [&str; 3] = [
+            read::DETAIL_CHECKS_SQL,
+            read::DETAIL_THREADS_SQL,
+            read::DETAIL_COMMENTS_SQL,
+        ];
+        let dir = Dir::new("next-one-statement-per-kind");
+        let sections = [
+            (Source::Mine, 1..=10),
+            (Source::Reviewed, 11..=20),
+            (Source::ReviewRequested, 16..=25),
+        ];
+        let cache = agent_cache_with(&dir, 30, 0, &sections, 5, 4).await;
+        let plans = |conn: &Connection| {
+            let mut out = Vec::new();
+            for sql in BATCHED {
+                let mut s = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
+                let rows = s.query_map(["[]"], |r| r.get::<_, String>(3))?;
+                out.push(rows.collect::<rusqlite::Result<Vec<_>>>()?);
+            }
+            Ok::<_, rusqlite::Error>(out)
+        };
+        let fresh = cache
+            .read(move |conn| plans(conn).map_err(|e| Error::cache("plan", e)))
+            .await
+            .unwrap();
+        // Statistics with STAT4 samples, as `PRAGMA optimize` stores them.
+        // The reader loads them when it opens.
+        cache
+            .call(|conn| {
+                conn.execute_batch("ANALYZE").unwrap();
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let db = cache.path().to_owned();
+        drop(cache);
+        wait_until_closed(&db);
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let (inputs, counts, analyzed) = cache
+            .read(move |conn| {
+                // Every statement stays cached, so its count holds.
+                conn.set_prepared_statement_cache_capacity(1_000);
+                let c: &Connection = conn;
+                let status = |c: &Connection| -> Vec<[i32; 2]> {
+                    (BATCHED.iter().chain(&PER_PR))
+                        .map(|sql| {
+                            let s = c.prepare_cached(sql).unwrap();
+                            [
+                                s.get_status(StatementStatus::Run),
+                                s.get_status(StatementStatus::RePrepare),
+                            ]
+                        })
+                        .collect()
+                };
+                let before = status(c);
+                let host = Host::github_com();
+                let inputs = read::next_inputs(c, &host, 100, read::NextRead::All(Some(NOW)))?;
+                let counts: Vec<[i32; 2]> = (status(c).iter().zip(&before))
+                    .map(|(a, b)| [a[0] - b[0], a[1] - b[1]])
+                    .collect();
+                let analyzed = plans(c).map_err(|e| Error::cache("plan", e))?;
+                Ok((inputs, counts, analyzed))
+            })
+            .await
+            .unwrap();
+        let names = [
+            "keys and states",
+            "checks",
+            "threads",
+            "comments",
+            "one PR's checks",
+            "one PR's threads",
+            "one PR's comments",
+        ];
+        for (i, (name, [runs, prepared])) in names.iter().zip(&counts).enumerate() {
+            let want = i32::from(i < BATCHED.len());
+            assert_eq!(*runs, want, "{name}: runs for 25 PRs");
+            assert!(*prepared <= 1, "{name}: prepared again {prepared} times");
+        }
+        assert_eq!(inputs.details.len(), 25, "each PR's detail");
+        for n in 1..=25 {
+            let want = if n <= 20 {
+                Comments::Facts
+            } else {
+                Comments::NotRead
+            };
+            let got = inputs.details[&id(1 + n % 10, n)].comments;
+            assert_eq!(got, want, "#{n}");
+        }
+        assert_eq!(inputs.standings.len(), 25);
+        // `SCAN j`, then a `SEARCH` of each table by its key (the plans
+        // are in each statement's comment): never a scan of a table, nor
+        // a sort.
+        for plan in fresh.iter().chain(&analyzed) {
+            let scans: Vec<&String> = plan.iter().filter(|s| s.starts_with("SCAN")).collect();
+            assert_eq!(scans.len(), 1, "{plan:?}");
+            assert!(scans[0].starts_with("SCAN j"), "{plan:?}");
+            assert!(plan.iter().any(|s| s.starts_with("SEARCH")), "{plan:?}");
+            assert!(!plan.iter().any(|s| s.contains("TEMP B-TREE")), "{plan:?}");
+        }
+    }
+
     fn codes(q: &crate::next::NextQueue) -> Vec<(u64, Vec<&'static str>)> {
         q.rows
             .iter()
@@ -15595,18 +15869,19 @@ async fn an_old_busy_cache_reads_fast() {
 /// checks, 5 threads of 3 comments, a review.
 async fn agent_cache(dir: &Dir, prs: u64, mine: u64, body_kb: usize) -> Cache {
     let mine = [(crate::next::Source::Mine, 1..=mine)];
-    agent_cache_with(dir, prs, body_kb, &mine, 0).await
+    agent_cache_with(dir, prs, body_kb, &mine, 0, 10).await
 }
 
 /// `agent_cache` with each of `sections`: a `:next` search's PRs, each
-/// with a stored detail. Every `merged_every`th PR is merged, its
-/// detail with its merge time (0: none is).
+/// with a stored detail of `checks` checks. Every `merged_every`th PR is
+/// merged, its detail with its merge time (0: none is).
 async fn agent_cache_with(
     dir: &Dir,
     prs: u64,
     body_kb: usize,
     sections: &[(crate::next::Source, std::ops::RangeInclusive<u64>)],
     merged_every: u64,
+    checks: u64,
 ) -> Cache {
     const REPOS: u64 = 10;
     let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
@@ -15648,7 +15923,7 @@ async fn agent_cache_with(
     {
         let n = p.number;
         let mut d = detail(
-            (0..10)
+            (0..checks)
                 .map(|c| check(&format!("run:{n}{c:02}"), "SUCCESS"))
                 .collect(),
             (0..5)
@@ -15780,8 +16055,8 @@ async fn following_reads_500_of_mine() {
 
 /// Wall clock (#883): the session's `:next` read with each row's
 /// standing, at the list's limit: 1,000 PRs in each of the three
-/// searches, each with a stored detail (10 checks, 5 threads of 3
-/// comments) and a 30 KB body. Every tenth is merged, with its merge
+/// searches, each with a stored detail (64 checks, the mean of a real
+/// cache, #963; 5 threads of 3 comments) and a 30 KB body. Every tenth is merged, with its merge
 /// time: the costly path, a landing read per ended row. Prints the read's
 /// median and p95 with and without the standings. The standings add at
 /// most a tenth (at least 25 ms) to the read's median. The read itself is
@@ -15801,7 +16076,7 @@ async fn next_reads_standings_at_its_limit() {
         (Source::ReviewRequested, n + 1..=2 * n),
         (Source::Reviewed, 2 * n + 1..=3 * n),
     ];
-    let cache = agent_cache_with(&dir, 3 * n, 30, &sections, 10).await;
+    let cache = agent_cache_with(&dir, 3 * n, 30, &sections, 10, 64).await;
     // Read as after a restart, with the planner's statistics (NEX-219).
     let db = cache.path().to_owned();
     drop(cache);
@@ -15972,11 +16247,15 @@ async fn reads_without_the_body_give_the_same_prs() {
     assert_eq!(next.details.len(), 12);
     for pr in &next.mine {
         let mut detail = cache.get_pr(pr.id.clone()).await.unwrap().unwrap().detail;
-        // `:next` reads no check medians: it shows none.
+        // `:next` reads no check medians: it shows none. Of my PRs'
+        // comments, only their facts (#963).
         if let Some(d) = detail.as_mut() {
             d.check_medians.clear();
+            comment_facts_only(d);
         }
-        assert_eq!(next.details.get(&pr.id), detail.as_ref(), "{:?}", pr.id);
+        let got = next.details.get(&pr.id);
+        assert_eq!(got.map(|n| &n.detail), detail.as_ref(), "{:?}", pr.id);
+        assert!(got.is_none_or(|n| n.comments == crate::next::Comments::Facts));
     }
     let overlap = cache.get_pr(id(2, 1)).await.unwrap().unwrap().overlap;
     let with = overlap.expect("an open PR with files").with;
@@ -16012,7 +16291,9 @@ async fn the_next_read_takes_no_check_history() {
     let next = cache.next_inputs(limit).await.unwrap();
     assert_eq!((next.mine.len(), next.details.len()), (5, 5));
     assert!(
-        next.details.values().all(|d| d.check_medians.is_empty()),
+        next.details
+            .values()
+            .all(|n| n.detail.check_medians.is_empty()),
         "not read, so none"
     );
 }

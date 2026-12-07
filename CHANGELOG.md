@@ -1817,6 +1817,12 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- `:next` reads the cache faster at large sizes (#963). It reads the
+  stored details of all its PRs in one statement per kind of fact
+  (states, checks, threads, comments), not about nine statements per
+  PR, and only what each search uses: no comment text, and no comments
+  for the PRs that only ask your review. Rows, reasons and standings
+  stay the same.
 - Following and `:next`'s sync read the cache faster (#963). Following
   reads the rows of its PRs in one statement: SQLite no longer prepares
   the read again for each row. A `:next` sync no longer reads all of
