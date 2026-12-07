@@ -20464,6 +20464,9 @@ mod flow_rows {
     /// stage. Neither has one. The log's pass and `ngt status` read none.
     /// Not whole, too few and not read stay what they are, never a number
     /// in their place; the view shows no line for them (`waits::line`).
+    /// #37 waits for review on `dev` of the same repo (#958): its own
+    /// lookup reads the repo's last read again, and it never gets the
+    /// number of `main`.
     #[tokio::test]
     async fn followed_rows_read_the_review_wait_once_per_repo() {
         use crate::followed::{FollowedView, Waits};
@@ -20480,6 +20483,8 @@ mod flow_rows {
         };
         let mut draft = on_main(36, None);
         draft.is_draft = true;
+        let mut on_dev = on_main(37, None);
+        on_dev.details.as_mut().unwrap().base_ref = Some("dev".into());
         let prs = vec![
             on_main(31, None),
             on_main(32, None),
@@ -20487,6 +20492,7 @@ mod flow_rows {
             on_main(34, Some(ReviewDecision::Approved)),
             on_main(35, Some(ReviewDecision::ChangesRequested)),
             draft,
+            on_dev,
         ];
         cache
             .record_section_fetch(fetch("s", T, true, prs))
@@ -20537,7 +20543,9 @@ mod flow_rows {
             .await
             .unwrap();
         let (view, reads) = followed().await.unwrap();
-        assert_eq!(reads, (1, 1), "one read of the repo, for three rows");
+        // One read of the repo's last read per base (`main`, `dev`), and
+        // one of its merged PRs: only for `main`, the branch it was read for.
+        assert_eq!(reads, (2, 1), "one read per repo and base, for four rows");
         for n in [31, 32, 33] {
             let (stage, w) = waits(&view, n);
             assert_eq!(stage, Some(Stage::Review), "#{n}");
@@ -20549,16 +20557,23 @@ mod flow_rows {
             let pr = cache.get_pr(id(1, n)).await.unwrap().unwrap();
             assert_eq!(pr.review_wait.as_ref(), Some(&**wait), "#{n}");
         }
+        // #37 on `dev`: the read was of `main`, so not read; never the
+        // number of `main`. The PR view's read says the same.
+        let (stage, w) = waits(&view, 37);
+        assert_eq!(stage, Some(Stage::Review));
+        assert_eq!(w, Some(Waits::Review(Box::new(Wait::NotRead))));
+        let pr = cache.get_pr(id(1, 37)).await.unwrap().unwrap();
+        assert_eq!(pr.review_wait, Some(Wait::NotRead));
         others(&view);
-        // Each case that has no number keeps its reason, read once.
-        // A failed read of `main`; then a whole one of 39; then a failed
-        // one of another branch.
-        let cases: [(&str, Runs); 3] = [
-            ("not_whole", (1, 0)),
-            ("too_few", (1, 1)),
-            ("not_read", (1, 0)),
+        // Each case that has no number keeps its reason, read once per
+        // base. A failed read of `main`; then a whole one of 39; then a
+        // failed one of `dev`, which #37 now reads as not whole.
+        let cases: [(&str, &str, Runs); 3] = [
+            ("not_whole", "not_read", (2, 0)),
+            ("too_few", "not_read", (2, 1)),
+            ("not_read", "not_whole", (2, 0)),
         ];
-        for (i, (want, runs)) in cases.into_iter().enumerate() {
+        for (i, (want, dev, runs)) in cases.into_iter().enumerate() {
             let at = T + 1 + i as i64;
             let stored = match want {
                 "not_whole" => {
@@ -20586,6 +20601,10 @@ mod flow_rows {
                 };
                 assert_eq!(w.unknown_code(), Some(want), "#{n}: {w:?}");
             }
+            let Some(Waits::Review(w)) = waits(&view, 37).1 else {
+                panic!("{want} #37")
+            };
+            assert_eq!(w.unknown_code(), Some(dev), "{want} #37: {w:?}");
             others(&view);
         }
     }

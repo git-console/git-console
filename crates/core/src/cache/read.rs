@@ -3383,7 +3383,8 @@ fn followed_waits(
     use std::collections::hash_map::Entry;
     let mut main_ci: HashMap<u64, (Vec<PushRun>, Expected)> = HashMap::new();
     let mut rhythm: HashMap<u64, crate::release_rhythm::Rhythm> = HashMap::new();
-    let mut review: HashMap<(u64, String), crate::review_wait::Wait> = HashMap::new();
+    // Keyed on the base in `needs`: a lookup allocates no key.
+    let mut review: HashMap<(u64, &str), crate::review_wait::Wait> = HashMap::new();
     for row in rows {
         let key = match &row.what {
             What::Pr(id, _) => Key::Pr(id.clone()),
@@ -3421,7 +3422,7 @@ fn followed_waits(
             // `WaitNeed::of` takes this stage only while it waits for a
             // review. With no stored base, not read: as `get_pr`.
             Stage::Review => Some(Waits::Review(Box::new(match &need.base {
-                Some(base) => match review.entry((repo, base.clone())) {
+                Some(base) => match review.entry((repo, base.as_str())) {
                     Entry::Occupied(e) => e.into_mut().clone(),
                     Entry::Vacant(e) => e.insert(review_wait(conn, repo, base)?).clone(),
                 },

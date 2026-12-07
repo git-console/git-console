@@ -610,7 +610,8 @@ cell is too narrow even for the count.
 
 `Cache::followed` reads these numbers in its read, never in a frame, and
 only from what is stored: it starts no host read (the review wait's
-background read starts only from the PR view). It measures each repo once
+background read starts only from the PR view; when that read is stored,
+the session sends what is followed again, #958). It measures each repo once
 for all its rows, the review wait once per repo and base. A muted row and
 a row whose path ended have none. Too few, not read, not whole, any other
 reason it is not known, or another stage: no line, never a guessed number.

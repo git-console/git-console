@@ -7561,8 +7561,9 @@ impl<P: Provider + Send + Sync> Session<P> {
     }
 
     /// The review wait of the open PR's repo was read (#891): show the PR
-    /// again. A host error is stored with the read; only a cache error is
-    /// here. A rate limit holds the account's reads, as the drift read's.
+    /// again, and what is followed (#958). A host error is stored with the
+    /// read; only a cache error is here. A rate limit holds the account's
+    /// reads, as the drift read's.
     async fn review_wait_read(
         &mut self,
         id: PrId,
@@ -7572,12 +7573,15 @@ impl<P: Provider + Send + Sync> Session<P> {
         if self.shown.as_ref().is_none_or(|(c, _)| c.path() != cache) {
             return true; // for an account no longer on screen
         }
-        match result {
-            Err(e) => tracing::warn!(
-                code = e.code().as_str(),
-                "cannot store the review wait: {}",
-                e.log_text()
-            ),
+        let stored = match result {
+            Err(e) => {
+                tracing::warn!(
+                    code = e.code().as_str(),
+                    "cannot store the review wait: {}",
+                    e.log_text()
+                );
+                false
+            }
             Ok(crate::review_wait::Outcome {
                 retry_after_secs: Some(secs),
                 ..
@@ -7589,8 +7593,15 @@ impl<P: Provider + Send + Sync> Session<P> {
                 {
                     tracing::warn!("cannot store the rate-limit wait: {}", e.log_text());
                 }
+                true
             }
-            Ok(_) => {}
+            Ok(_) => true,
+        };
+        // Following shows the same stored read (#958): send it now, or its
+        // line keeps the old number until its next read. At most once a
+        // day per repo (`review_wait::READ_EVERY_MS`).
+        if stored {
+            self.send_followed();
         }
         if self.open_pr.as_ref().is_some_and(|(o, _)| *o == id) {
             self.show_open_pr().await

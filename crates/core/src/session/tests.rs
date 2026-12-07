@@ -31576,3 +31576,90 @@ async fn an_open_pr_in_review_reads_the_review_wait_once_a_day() {
     assert_eq!(p.review_wait, None);
     assert_eq!(asked().len(), 1);
 }
+
+/// #958: a review wait read that stores a failure sends what is followed
+/// at once. Before, the PR view dropped its line, but Following kept the
+/// old number until its next read (the next section sync, 30 s later).
+#[tokio::test(start_paused = true)]
+async fn a_stored_review_wait_read_reaches_what_is_followed() {
+    use crate::followed::Waits;
+    use crate::review_wait::Wait;
+    const DAY: i64 = 86_400_000;
+    fresh_clock();
+    let dir = Dir::new("followed-review-wait-read");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    // Mine, in review on `main`, and waiting for one.
+    let mut mine = waiting_pr(1);
+    mine.author_login = Some("Me".into());
+    mine.details.as_mut().unwrap().base_ref = Some("main".into());
+    seed(&cache, vec![mine.clone()], 10 * MIN).await;
+    // A whole read of 45 merged PRs two days ago: a new read is due.
+    let at = clock() - 2 * DAY;
+    let prs = (review_wait_page(45).prs.into_iter())
+        .map(|mut p| {
+            p.created_at_ms -= 2 * DAY;
+            p.merged_at_ms -= 2 * DAY;
+            for r in &mut p.reviews {
+                r.at_ms = r.at_ms.map(|t| t - 2 * DAY);
+            }
+            p
+        })
+        .collect();
+    let read = crate::cache::ReviewWaitRead {
+        branch: "main".into(),
+        from_ms: at - 30 * DAY,
+        to_ms: at,
+        prs,
+        fetched_at_ms: at,
+    };
+    assert!(cache.record_review_waits(7, read).await.unwrap());
+    let state = Arc::new(State::default());
+    *state.fallback.lock().unwrap() = Some(vec![mine.clone()]);
+    for _ in 0..8 {
+        let mut d = detail_of(1, "SUCCESS");
+        d.pr = mine.clone();
+        state.details.lock().unwrap().push_back(Ok(d));
+    }
+    // The new read fails: it is stored as not whole.
+    state
+        .review_wait_pages
+        .lock()
+        .unwrap()
+        .push_back(Err(Error::Internal("down".into())));
+    let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+    let mut run = Run::start(Some((cache, "me@github.com".into())), connect);
+    // Following's review wait of #1: `Some(None)` is a number,
+    // `Some(Some(code))` the reason there is none.
+    let review = |u: &Update| match u {
+        Update::Followed(v) => {
+            v.rows
+                .iter()
+                .find(|r| r.number() == 1)
+                .and_then(|r| match &r.waits {
+                    Some(Waits::Review(w)) => Some(w.unknown_code()),
+                    _ => None,
+                })
+        }
+        _ => None,
+    };
+    run.sync_done().await;
+    run.until(|u| review(u) == Some(None)).await;
+    run.send(Command::Open(pr_id(1))).await;
+    run.until(|u| matches!(u, Update::Pr(p) if p.review_wait == Some(Wait::NotWhole)))
+        .await;
+    let dropped = Instant::now();
+    // Sent with the PR, before or after it; never at the next sync.
+    if !run
+        .seen
+        .iter()
+        .any(|u| review(u) == Some(Some("not_whole")))
+    {
+        run.until(|u| review(u) == Some(Some("not_whole"))).await;
+    }
+    assert!(
+        dropped.elapsed() < Duration::from_secs(1),
+        "Following kept the old number for {:?}",
+        dropped.elapsed()
+    );
+    assert_eq!(state.review_waits_asked.lock().unwrap().len(), 1);
+}
