@@ -1823,6 +1823,12 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- A refresh of the open PR reads the cache less (#932). It runs every
+  15 s while the PR is focused, and read the whole PR seven times: now
+  once, to show it. The six reads after it (changes since my review,
+  the diff ahead, the file list, the base drift, the review wait, the
+  x-ray's commits) read only the facts they decide on. What they decide
+  stays the same.
 - `:next` reads the cache faster at large sizes (#963). It reads the
   stored details of all its PRs in one statement per kind of fact
   (states, checks, threads, comments), not about nine statements per

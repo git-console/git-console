@@ -9,7 +9,8 @@ actionable.
 - `PrView::review_wait` (#891) is filled only by `read::get_pr`, only
   while the PR waits for review (`review_wait::waits`). Its host read
   is never in `get_pr`: the session reads it after the open PR's detail
-  (`read_open_review_wait`), at most daily per repo by
+  (`read_open_review_wait`, which asks `Cache::pr_waits_for_review`
+  the same question), at most daily per repo by
   `review_wait_reads.read_ms`, failed reads too. A failed or partial
   read keeps the PRs but sets `whole` to 0: `Wait::NotWhole`, no number.
   Shipped's `standing_record_of` leaves the review wait out.
@@ -82,6 +83,18 @@ actionable.
 - `fetch_by_number` stores the host answer and returns its stable ID.
   Find reads `get_pr_summary`; fetched previews read `get_pr_preview`.
   Do not read a full `PrView` to discard most of it.
+  A full `get_pr` runs about 14 statements, one more per thread and per
+  overlapping PR, and parses the body. Only a read that shows the PR
+  takes it (`open`, `detail_done`, `show_open_pr`, writes). The reads
+  after a refresh of the open PR take one fact beside the summary
+  (`pr_since_review`, `pr_file_count`, `pr_drift_kind`,
+  `pr_waits_for_review`) or `pr_handle` (ref, node ID, head, seen
+  base), with `get_pr`'s scope and "not stored" answer (#932). A test
+  counts each PR read by name with `Cache::pr_reads` (one refresh: one
+  `get_pr`, one of each small read). To count the reads of a loop arm,
+  end on the answer to a command the test sends after the arm's last
+  update: the loop takes commands only between arms. A sleep on the
+  paused clock does not wait for the reader.
 - Preview reads return `PrPreview`, not a partial `PrView`. Its detail
   is complete. Skip only the full view's unused files, overlap,
   comparisons, landing history and comment-code parsing. Keep displayed

@@ -2019,12 +2019,12 @@ pub(crate) async fn read_viewed_and_files<P: Provider>(
     clock: Clock,
 ) -> Result<()> {
     let pr = cache
-        .get_pr(id.clone())
+        .pr_handle(id.clone())
         .await?
         .ok_or_else(|| Error::Internal("the PR is not in the cache".into()))?;
     let started = clock();
     let (viewed, files) = provider
-        .viewed_files(&pr.summary.pr_ref.full_name, id.number, started)
+        .viewed_files(&pr.pr_ref.full_name, id.number, started)
         .await?;
     cache.record_pr_viewed(id.clone(), started, viewed).await?;
     if let Some(files) = files {
@@ -2037,17 +2037,21 @@ pub(crate) async fn read_viewed_and_files<P: Provider>(
 /// and base are known, and no list for them is stored, or a cut one that
 /// a read of every page could make longer.
 pub(crate) fn files_wanted(pr: &PrView) -> bool {
-    let known = pr
-        .summary
+    let list = pr.files.as_ref().map(|l| (l.files.len() as u64, l.total));
+    files_wanted_of(&pr.summary, list)
+}
+
+/// `files_wanted` from the summary and the stored list's length and
+/// total (`Cache::pr_file_count`, #932). A list is cut when it holds
+/// fewer files than GitHub counts (`FileList::complete`).
+pub(crate) fn files_wanted_of(summary: &PrSummary, list: Option<(u64, u64)>) -> bool {
+    let known = summary
         .details
         .as_ref()
         .is_some_and(|d| d.head_sha.is_some() && d.base_ref.is_some());
-    pr.summary.state == ngt_proto::PrState::Open
+    summary.state == ngt_proto::PrState::Open
         && known
-        && pr
-            .files
-            .as_ref()
-            .is_none_or(|l| !l.complete() && (l.files.len() as u64) < crate::files::MAX_FILES)
+        && list.is_none_or(|(listed, total)| listed < total && listed < crate::files::MAX_FILES)
 }
 
 /// PRs whose review requests one sync reads at most (NEX-261).
@@ -3072,12 +3076,12 @@ async fn colour_files<P: Provider + Send + Sync>(
         let provider =
             provider.ok_or_else(|| Error::Internal("not connected to the host".into()))?;
         let pr = cache
-            .get_pr(id.clone())
+            .pr_handle(id.clone())
             .await?
             .ok_or_else(|| Error::Internal("the PR is not in the cache".into()))?;
         crate::events::not_held(cache, clock).await?;
         let read: Vec<(String, Blob)> = provider
-            .blobs(&pr.summary.pr_ref.full_name, &missing)
+            .blobs(&pr.pr_ref.full_name, &missing)
             .await?
             .into_iter()
             .filter_map(|(oid, blob)| Some((oid, blob?)))
@@ -3183,13 +3187,13 @@ async fn context_text<P: Provider + Send + Sync>(
             let provider =
                 provider.ok_or_else(|| Error::Internal("not connected to the host".into()))?;
             let pr = cache
-                .get_pr(id.clone())
+                .pr_handle(id.clone())
                 .await?
                 .ok_or_else(|| Error::Internal("the PR is not in the cache".into()))?;
             crate::events::not_held(cache, clock).await?;
             let started = clock();
             let read: Vec<(String, Blob)> = provider
-                .blobs(&pr.summary.pr_ref.full_name, std::slice::from_ref(&oid))
+                .blobs(&pr.pr_ref.full_name, std::slice::from_ref(&oid))
                 .await?
                 .into_iter()
                 .filter_map(|(o, b)| Some((o, b?)))
@@ -4769,17 +4773,13 @@ impl<P: Provider + Send + Sync> Session<P> {
         let (Some(provider), Some((cache, _))) = (self.provider.clone(), self.shown.clone()) else {
             return Err(refused(pr, "not connected to the host".into()));
         };
-        let view = match cache.get_pr(pr.clone()).await {
-            Ok(Some(view)) => view,
+        let summary = match cache.get_pr_summary(pr.clone()).await {
+            Ok(Some(summary)) => summary,
             Ok(None) => return Err(refused(pr, "the PR is not in the cache".into())),
             Err(e) => return Err(refused(pr, logged("cannot read the PR to re-run", &e))),
         };
-        let pr_ref = view.summary.pr_ref.clone();
-        let pr_head = view
-            .summary
-            .details
-            .as_ref()
-            .and_then(|d| d.head_sha.clone());
+        let pr_ref = summary.pr_ref.clone();
+        let pr_head = summary.details.as_ref().and_then(|d| d.head_sha.clone());
         Ok(Box::pin(as_user(async move {
             let result = async {
                 let repo = &pr_ref.full_name;
@@ -4847,8 +4847,8 @@ impl<P: Provider + Send + Sync> Session<P> {
                 }));
             }
         };
-        let node_id = match cache.get_pr(plan.pr.clone()).await {
-            Ok(Some(view)) => Some(view.node_id),
+        let node_id = match cache.pr_handle(plan.pr.clone()).await {
+            Ok(Some(pr)) => Some(pr.node_id),
             _ => None,
         };
         let clock = self.clock;
@@ -5645,7 +5645,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         let Some((cache, _)) = self.shown.clone() else {
             return (self.send(failed("no account yet".into())).await, None);
         };
-        let pr = match cache.get_pr(id.clone()).await {
+        let pr = match cache.get_pr_summary(id.clone()).await {
             Ok(Some(pr)) => pr,
             Ok(None) => {
                 return (
@@ -5663,7 +5663,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         };
         match cache.get_pr_diff(id.clone()).await {
             Ok(Some(diff)) => {
-                let current = diff_current(pr.summary.details.as_ref(), &diff);
+                let current = diff_current(pr.details.as_ref(), &diff);
                 let rows = match rows_of(diff, self.diff_order).await {
                     Ok(rows) => rows,
                     Err(e) => {
@@ -5703,7 +5703,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                 None,
             );
         };
-        let (full_name, number, clock) = (pr.summary.pr_ref.full_name, id.number, self.clock);
+        let (full_name, number, clock) = (pr.pr_ref.full_name, id.number, self.clock);
         let order = self.diff_order;
         // The user waits for the diff (NEX-154).
         let fetch = Box::pin(crate::provider::as_user_at(self.diff_turn, async move {
@@ -6459,8 +6459,8 @@ impl<P: Provider + Send + Sync> Session<P> {
         };
         let current = match current {
             Some(c) => c,
-            None => match cache.get_pr(id.clone()).await {
-                Ok(pr) => pr.is_some_and(|pr| diff_current(pr.summary.details.as_ref(), &diff)),
+            None => match cache.get_pr_summary(id.clone()).await {
+                Ok(pr) => pr.is_some_and(|pr| diff_current(pr.details.as_ref(), &diff)),
                 Err(e) => return self.send(failed(&e)).await,
             },
         };
@@ -6513,7 +6513,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                 return None;
             }
         }
-        let pr = match cache.get_pr(id.clone()).await {
+        let pr = match cache.get_pr_summary(id.clone()).await {
             Ok(Some(pr)) => pr,
             Ok(None) => return None,
             Err(e) => {
@@ -6522,7 +6522,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             }
         };
         // An unknown size is not a small one.
-        let details = pr.summary.details.as_ref()?;
+        let details = pr.details.as_ref()?;
         if details.head_sha.is_none()
             || details
                 .size
@@ -6538,7 +6538,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                 return None;
             }
         }
-        let (full_name, number, clock) = (pr.summary.pr_ref.full_name, id.number, self.clock);
+        let (full_name, number, clock) = (pr.pr_ref.full_name, id.number, self.clock);
         Some(Box::pin(async move {
             let started = clock();
             let result = match provider.pr_diff(&full_name, number, started).await {
@@ -6600,7 +6600,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             return (self.send(failed("no account yet".into())).await, None);
         };
         // `open` said so already when the PR is not stored.
-        let pr = match cache.get_pr(id.clone()).await {
+        let pr = match cache.pr_handle(id.clone()).await {
             Ok(Some(pr)) => pr,
             Ok(None) => return (true, None),
             Err(e) => {
@@ -6622,12 +6622,8 @@ impl<P: Provider + Send + Sync> Session<P> {
             }
         };
         let now = (self.clock)();
-        let head = pr
-            .summary
-            .details
-            .as_ref()
-            .and_then(|d| d.head_sha.as_deref());
-        let base = pr.detail.as_ref().and_then(|d| d.seen_base());
+        let head = pr.head_sha.as_deref();
+        let base = pr.seen_base();
         let due = refresh
             || stored.commits.as_ref().is_none_or(|l| {
                 now - l.fetched_at_ms >= ms(COMMITS_ON_OPEN) || l.older(head, base)
@@ -6694,23 +6690,18 @@ impl<P: Provider + Send + Sync> Session<P> {
         }
         let (cache, _) = self.shown.clone()?;
         let needed: Result<Option<String>> = async {
-            let Some(pr) = cache.get_pr(id.clone()).await? else {
+            let Some(pr) = cache.pr_handle(id.clone()).await? else {
                 return Ok(None);
             };
-            let Some(head) = pr
-                .summary
-                .details
-                .as_ref()
-                .and_then(|d| d.head_sha.as_ref())
-            else {
+            let Some(head) = pr.head_sha.as_ref() else {
                 return Ok(None);
             };
-            let base = pr.detail.as_ref().and_then(|d| d.seen_base());
+            let base = pr.seen_base();
             let stored = cache.xray(id.clone()).await?;
             Ok(stored
                 .commits
                 .is_none_or(|l| l.older(Some(head), base))
-                .then_some(pr.node_id))
+                .then_some(pr.node_id.clone()))
         }
         .await;
         match needed {
@@ -6739,22 +6730,15 @@ impl<P: Provider + Send + Sync> Session<P> {
         Some(Box::pin(as_user(async move {
             let result = async {
                 let pr = cache
-                    .get_pr(id.clone())
+                    .pr_handle(id.clone())
                     .await?
                     .ok_or_else(|| Error::NotFound {
                         what: "the PR in the cache".into(),
                     })?;
                 crate::events::not_held(&cache, clock).await?;
-                crate::xray::read_files(
-                    &*provider,
-                    &cache,
-                    &id,
-                    &pr.summary.pr_ref.full_name,
-                    &oid,
-                    clock,
-                )
-                .await
-                .map(|_| ())
+                crate::xray::read_files(&*provider, &cache, &id, &pr.pr_ref.full_name, &oid, clock)
+                    .await
+                    .map(|_| ())
             }
             .await;
             Done::CommitFilesRead(id, oid, cache.path().to_owned(), result)
@@ -7409,8 +7393,8 @@ impl<P: Provider + Send + Sync> Session<P> {
         let (cache, _) = self.shown.clone()?;
         let provider = self.provider.clone()?;
         let (id, _) = self.open_pr.clone()?;
-        match cache.get_pr(id.clone()).await {
-            Ok(Some(pr)) if files_wanted(&pr) => {}
+        match cache.pr_file_count(id.clone()).await {
+            Ok(Some((summary, list))) if files_wanted_of(&summary, list) => {}
             Ok(_) => return None,
             Err(e) => {
                 tracing::warn!("cannot read the open PR's files: {}", e.log_text());
@@ -7453,22 +7437,22 @@ impl<P: Provider + Send + Sync> Session<P> {
                 return None;
             }
         }
-        let pr = match cache.get_pr(id.clone()).await {
-            Ok(Some(pr)) => pr,
+        let (summary, drift) = match cache.pr_drift_kind(id.clone()).await {
+            Ok(Some(read)) => read,
             Ok(None) => return None,
             Err(e) => {
                 tracing::warn!("cannot read the open PR's base drift: {}", e.log_text());
                 return None;
             }
         };
-        let target = crate::drift::Target::of(&pr.summary)?;
-        let wanted = match &pr.drift {
-            Some(crate::drift::Drift::NotRead { failed }) => {
+        let target = crate::drift::Target::of(&summary)?;
+        let wanted = match &drift {
+            Some(crate::cache::DriftKind::NotRead { failed }) => {
                 user || failed
                     .as_ref()
                     .is_none_or(|f| f.at_ms + ms(DRIFT_RETRY) <= now)
             }
-            Some(crate::drift::Drift::Read(_)) => user,
+            Some(crate::cache::DriftKind::Read) => user,
             None => false,
         };
         if !wanted {
@@ -7509,17 +7493,20 @@ impl<P: Provider + Send + Sync> Session<P> {
                 return None;
             }
         }
-        let pr = match cache.get_pr(id.clone()).await {
-            Ok(Some(pr)) => pr,
+        // Only while it waits for review: when `get_pr` fills
+        // `PrView::review_wait`.
+        let (summary, waits) = match cache.pr_waits_for_review(id.clone()).await {
+            Ok(Some(read)) => read,
             Ok(None) => return None,
             Err(e) => {
                 warn(e);
                 return None;
             }
         };
-        // Filled only while it waits for review.
-        pr.review_wait.as_ref()?;
-        let branch = pr.summary.details.as_ref()?.base_ref.clone()?;
+        if !waits {
+            return None;
+        }
+        let branch = summary.details.as_ref()?.base_ref.clone()?;
         let repo = id.repo_db_id;
         let since = now - ms(crate::events::STAY);
         match cache.world_repos(since).await {
@@ -7551,7 +7538,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             tracing::info!("review wait: not read, the GraphQL budget is low");
             return None;
         }
-        let full_name = pr.summary.pr_ref.full_name.clone();
+        let full_name = summary.pr_ref.full_name.clone();
         let clock = self.clock;
         Some(Box::pin(async move {
             let result =
@@ -11287,16 +11274,16 @@ async fn refresh_since_review<P: Provider>(
     node_id: &str,
     clock: Clock,
 ) -> Result<()> {
-    let Some(pr) = cache.get_pr(id.clone()).await? else {
+    let Some((summary, since)) = cache.pr_since_review(id.clone()).await? else {
         return Ok(());
     };
-    let Some(details) = pr.summary.details.as_ref() else {
+    let Some(details) = summary.details.as_ref() else {
         return Ok(());
     };
     let Some(Some(mine)) = &details.my_review else {
         return Ok(());
     };
-    if !details.changed_since_my_review() || pr.since_review.is_some() {
+    if !details.changed_since_my_review() || since.is_some() {
         return Ok(());
     }
     let started = clock();

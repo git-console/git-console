@@ -3943,6 +3943,294 @@ async fn summary_reads_skip_bodies_and_detail() {
     assert!(cache.get_pr_summary(foreign).await.unwrap().is_none());
 }
 
+/// The small reads of PR `n` of repo 1 (#932) against its whole view:
+/// the same facts, and the same decisions on them.
+async fn small_reads_match(cache: &Cache, n: u64, what: &str) {
+    use crate::cache::DriftKind;
+    use crate::drift::Drift;
+    let full = cache.get_pr(id(1, n)).await.unwrap().unwrap();
+    let handle = cache.pr_handle(id(1, n)).await.unwrap().unwrap();
+    let head = full
+        .summary
+        .details
+        .as_ref()
+        .and_then(|d| d.head_sha.clone());
+    assert_eq!(
+        (&handle.pr_ref, &handle.node_id, &handle.head_sha),
+        (&full.summary.pr_ref, &full.node_id, &head),
+        "{what}"
+    );
+    assert_eq!(
+        handle.seen_base(),
+        full.detail.as_ref().and_then(|d| d.seen_base()),
+        "{what}"
+    );
+    let (summary, since) = cache.pr_since_review(id(1, n)).await.unwrap().unwrap();
+    assert_eq!(summary, full.summary, "{what}");
+    assert_eq!(since, full.since_review, "{what}");
+    let (summary, list) = cache.pr_file_count(id(1, n)).await.unwrap().unwrap();
+    assert_eq!(summary, full.summary, "{what}");
+    let whole = full.files.as_ref().map(|l| (l.files.len() as u64, l.total));
+    assert_eq!(list, whole, "{what}");
+    assert_eq!(
+        crate::session::files_wanted_of(&summary, list),
+        crate::session::files_wanted(&full),
+        "{what}"
+    );
+    let (summary, drift) = cache.pr_drift_kind(id(1, n)).await.unwrap().unwrap();
+    assert_eq!(summary, full.summary, "{what}");
+    let kind = full.drift.as_ref().map(|d| match d {
+        Drift::NotRead { failed } => DriftKind::NotRead {
+            failed: failed.clone(),
+        },
+        Drift::Read(_) => DriftKind::Read,
+    });
+    assert_eq!(drift, kind, "{what}");
+    let (summary, waits) = cache.pr_waits_for_review(id(1, n)).await.unwrap().unwrap();
+    assert_eq!(summary, full.summary, "{what}");
+    assert_eq!(waits, full.review_wait.is_some(), "{what}");
+}
+
+/// #932: each small read of a PR gives what its whole view gives, and
+/// the session decides the same on it, while the facts change: a list
+/// row, a detail with a head, a base and a resolved and an unresolved
+/// thread, a cut file list, a whole one, a failed drift read, a new
+/// head, stored drift facts. PR 2 is approved, PR 4 has changes
+/// requested, PR 5 is merged and PR 6 closed: none waits for a review.
+/// PR 3 waits for one. PR 7 has stored changes since my review. A PR
+/// that is not stored, or is another host's, is `None`, as in `get_pr`.
+#[tokio::test]
+async fn small_pr_reads_match_the_whole_view() {
+    use crate::review::{ReviewedAt, SinceReview};
+    let dir = Dir::new("small-pr-reads");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let at = crate::time::now_ms();
+    let on_main = |mut p: PrRecord| {
+        p.details.as_mut().unwrap().base_ref = Some("main".into());
+        p
+    };
+    let decided = |n: u64, decision: ReviewDecision| {
+        on_main(with_ci(
+            pr(1, n, "t", 10),
+            Some(CiState::Success),
+            Some(decision),
+        ))
+    };
+    let ended = |n: u64, state: PrState| {
+        let mut p = on_main(with_ci(pr(1, n, "t", 10), Some(CiState::Success), None));
+        p.state = state;
+        p
+    };
+    let mine = ReviewedAt {
+        commit_oid: HEAD_A.into(),
+        submitted_at_ms: 500,
+    };
+    let mut reviewed = on_base(1, 7, HEAD_B, "main", 10);
+    reviewed.details.as_mut().unwrap().my_review = Some(Some(mine.clone()));
+    cache
+        .record_section_fetch(fetch(
+            "s",
+            at,
+            true,
+            vec![
+                pr(1, 1, "a", 10),
+                decided(2, ReviewDecision::Approved),
+                on_main(with_ci(pr(1, 3, "c", 10), Some(CiState::Success), None)),
+                decided(4, ReviewDecision::ChangesRequested),
+                ended(5, PrState::Merged),
+                ended(6, PrState::Closed),
+                reviewed,
+            ],
+        ))
+        .await
+        .unwrap();
+    cache
+        .record_since_review(
+            id(1, 7),
+            at,
+            SinceReview {
+                reviewed: mine,
+                head_oid: HEAD_B.into(),
+                new_commits: Some(vec![]),
+                force_pushes: 0,
+                reviewed_found: true,
+                files: vec![],
+                files_complete: true,
+            },
+        )
+        .await
+        .unwrap();
+    small_reads_match(&cache, 1, "a list row").await;
+    small_reads_match(&cache, 2, "approved").await;
+    small_reads_match(&cache, 3, "waits for a review").await;
+    small_reads_match(&cache, 4, "changes requested").await;
+    small_reads_match(&cache, 5, "merged").await;
+    small_reads_match(&cache, 6, "closed").await;
+    small_reads_match(&cache, 7, "changes since my review").await;
+    let waits = async |n: u64| {
+        cache
+            .pr_waits_for_review(id(1, n))
+            .await
+            .unwrap()
+            .unwrap()
+            .1
+    };
+    let mut waiting = Vec::new();
+    for n in 2..=6 {
+        waiting.push(waits(n).await);
+    }
+    assert_eq!(waiting, [false, true, false, false, false]);
+    let (_, since) = cache.pr_since_review(id(1, 7)).await.unwrap().unwrap();
+    assert!(since.is_some(), "PR 7's changes since my review");
+
+    let mut d = detail(
+        vec![check("run:1", "SUCCESS")],
+        vec![thread("T_1", true, &[1]), thread("T_2", false, &[2, 3])],
+    );
+    d.pr = on_base(1, 1, HEAD_A, "main", 10);
+    d.base_oid = Some(HEAD_B.into());
+    cache.record_pr_detail(at + 1, d).await.unwrap();
+    small_reads_match(&cache, 1, "a detail").await;
+    let wanted = async || {
+        let full = cache.get_pr(id(1, 1)).await.unwrap().unwrap();
+        crate::session::files_wanted(&full)
+    };
+    assert!(wanted().await, "no list: wanted");
+    let cut = file_list(HEAD_A, "main", &["a.rs"], 3, at + 2);
+    cache
+        .record_pr_files(vec![("PR_1_1".into(), cut)])
+        .await
+        .unwrap();
+    small_reads_match(&cache, 1, "a cut list").await;
+    assert!(wanted().await, "a cut list: wanted");
+    let whole = file_list(HEAD_A, "main", &["a.rs", "b.rs", "c.rs"], 3, at + 3);
+    cache
+        .record_pr_files(vec![("PR_1_1".into(), whole)])
+        .await
+        .unwrap();
+    small_reads_match(&cache, 1, "a whole list").await;
+    assert!(!wanted().await, "a whole list: not wanted");
+    cache
+        .record_drift_failed(id(1, 1), "rate_limited", at + 4, HEAD_A, "main")
+        .await
+        .unwrap();
+    small_reads_match(&cache, 1, "a failed drift read").await;
+    cache
+        .record_section_fetch(fetch(
+            "s",
+            at + 5,
+            true,
+            vec![on_base(1, 1, HEAD_B, "main", 20)],
+        ))
+        .await
+        .unwrap();
+    small_reads_match(&cache, 1, "a new head").await;
+    let facts = crate::drift::Facts {
+        head_oid: HEAD_B.into(),
+        base_ref: "main".into(),
+        read: crate::drift::MergeBase {
+            default_branch: "main".into(),
+            tip_oid: "d".repeat(40),
+            tip_at_ms: None,
+            merge_base_oid: HEAD_A.into(),
+            merge_base_at_ms: Some(at - 86_400_000),
+            host_commits: 1,
+        },
+        fetched_at_ms: at + 6,
+    };
+    assert!(cache.record_drift(id(1, 1), facts).await.unwrap());
+    small_reads_match(&cache, 1, "stored drift facts").await;
+    let (_, drift) = cache.pr_drift_kind(id(1, 1)).await.unwrap().unwrap();
+    assert_eq!(drift, Some(crate::cache::DriftKind::Read));
+
+    let mut foreign = id(1, 1);
+    foreign.host = Host::parse("elsewhere.example").unwrap();
+    for gone in [id(1, 9), foreign] {
+        assert_eq!(cache.pr_handle(gone.clone()).await.unwrap(), None);
+        assert_eq!(cache.pr_since_review(gone.clone()).await.unwrap(), None);
+        assert_eq!(cache.pr_file_count(gone.clone()).await.unwrap(), None);
+        assert_eq!(cache.pr_drift_kind(gone.clone()).await.unwrap(), None);
+        assert_eq!(cache.pr_waits_for_review(gone).await.unwrap(), None);
+    }
+}
+
+/// Wall clock (#932): the whole PR read against the small reads that
+/// replace it after each refresh of the open PR, on one PR with a 64 KB
+/// body, 300 checks, 200 threads of 5 comments each and 1,000 files.
+/// Prints each read's median, and a refresh's reads before and after:
+/// seven whole reads, or one whole read and six small ones. The cache
+/// holds no check history: in a busy repo the whole read also scans it
+/// for the medians. Run it alone, with an optimized build:
+/// `cargo test --profile bench -p ngt-core --lib -- --ignored --exact cache::tests::small_pr_reads_are_fast --nocapture`
+#[tokio::test]
+#[ignore = "wall clock: run by hand"]
+async fn small_pr_reads_are_fast() {
+    let dir = Dir::new("small-pr-reads-timing");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let now = crate::time::now_ms();
+    let checks = (0..300)
+        .map(|n| check(&format!("run:{n}"), "SUCCESS"))
+        .collect();
+    let threads = (0..200u64)
+        .map(|n| {
+            let ids: Vec<u64> = (1..=5).map(|c| n * 5 + c).collect();
+            thread(&format!("T{n}"), n % 2 == 0, &ids)
+        })
+        .collect();
+    let mut d = detail(checks, threads);
+    d.pr = on_base(1, 1, HEAD_A, "main", 10);
+    d.pr.body =
+        "## Part\n\nSome **text**, `code` and a [link](https://example.com).\n\n".repeat(900);
+    cache.record_pr_detail(now, d).await.unwrap();
+    let paths: Vec<String> = (0..1_000)
+        .map(|n| format!("src/m{}/f{n}.rs", n % 20))
+        .collect();
+    let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
+    let files = file_list(HEAD_A, "main", &paths, 1_000, now);
+    cache
+        .record_pr_files(vec![("PR_1_1".into(), files)])
+        .await
+        .unwrap();
+    // Read as after a restart, with the planner's statistics (NEX-219).
+    let db = cache.path().to_owned();
+    drop(cache);
+    wait_until_closed(&db);
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let full = cache.get_pr(id(1, 1)).await.unwrap().unwrap();
+    let detail = full.detail.as_ref().unwrap();
+    assert_eq!((detail.checks.len(), detail.threads.len()), (300, 200));
+    assert_eq!(full.files.as_ref().map(|l| l.files.len()), Some(1_000));
+    assert!(full.body.len() > 60_000, "{}", full.body.len());
+    macro_rules! time {
+        ($name:expr, $read:expr) => {{
+            let mut t = Vec::new();
+            for _ in 0..40 {
+                let start = Instant::now();
+                let _ = $read.await.unwrap();
+                t.push(start.elapsed());
+            }
+            t.sort();
+            eprintln!(
+                "  {:<26} median {:>8.2?}  p95 {:>8.2?}",
+                $name, t[20], t[37]
+            );
+            t[20]
+        }};
+    }
+    let whole = time!("whole PR (get_pr)", cache.get_pr(id(1, 1)));
+    let since = time!("since review", cache.pr_since_review(id(1, 1)));
+    let summary = time!("summary (diff ahead)", cache.get_pr_summary(id(1, 1)));
+    let count = time!("file count", cache.pr_file_count(id(1, 1)));
+    let drift = time!("drift kind", cache.pr_drift_kind(id(1, 1)));
+    let waits = time!("waits for review", cache.pr_waits_for_review(id(1, 1)));
+    let handle = time!("handle (x-ray)", cache.pr_handle(id(1, 1)));
+    eprintln!("  a refresh before: 7 whole reads     {:>8.2?}", whole * 7);
+    eprintln!(
+        "  a refresh after: 1 whole, 6 small   {:>8.2?}",
+        whole + since + summary + count + drift + waits + handle
+    );
+}
+
 async fn stored(cache: &Cache) -> PrDetailView {
     cache
         .get_pr(id(1, 1))

@@ -6647,6 +6647,75 @@ async fn an_open_pr_fetches_and_refreshes_its_detail() {
     );
 }
 
+/// #932: a refresh of the open PR's detail reads the whole PR once, to
+/// show it. The reads after the detail (changes since my review, the
+/// diff ahead, the file list, the base drift, the review wait, and the
+/// x-ray's commits) read only the facts they decide on, each once.
+/// Before, each read the whole PR: seven full reads per refresh, every
+/// 15 s.
+#[tokio::test(start_paused = true)]
+async fn a_detail_refresh_reads_the_whole_pr_once() {
+    fresh_clock();
+    let dir = Dir::new("detail-full-reads");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    seed(&cache, vec![pr(1)], 10 * MIN).await;
+    let state = Arc::new(State::default());
+    *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+    state
+        .details
+        .lock()
+        .unwrap()
+        .extend([Ok(detail_of(1, "SUCCESS")), Ok(detail_of(1, "FAILURE"))]);
+    // The count is the session's reader's: hold a clone of its cache.
+    let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+    let mut run = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+    run.sync_done().await;
+    // The x-ray opens the PR too.
+    run.send(Command::Xray {
+        id: pr_id(1),
+        refresh: false,
+    })
+    .await;
+    run.until(|u| conclusion(u).as_deref() == Some("SUCCESS"))
+        .await;
+    // Hold the refresh's host read, and count from there.
+    let (go, gate) = oneshot::channel();
+    *state.detail_gate.lock().unwrap() = Some(gate);
+    run.send(Command::Active).await;
+    detail_calls_reach(&state, 2, 20 * SEC).await;
+    let before = cache.pr_reads().await.unwrap();
+    go.send(()).unwrap();
+    run.until(|u| conclusion(u).as_deref() == Some("FAILURE"))
+        .await;
+    // The detail's arm sends the PR, then decides on the reads that
+    // follow it. The loop takes a command only after the arm returns, so
+    // the find's answer comes after every one of those reads. A sleep
+    // proves nothing: the paused clock does not wait for the reader.
+    run.send(Command::Find(PrTarget::Id(pr_id(1)))).await;
+    run.until(|u| matches!(u, Update::Found { .. })).await;
+    let after = cache.pr_reads().await.unwrap();
+    let ran: std::collections::BTreeMap<&str, i32> = after
+        .iter()
+        .map(|(read, n)| (*read, n - before.get(read).copied().unwrap_or(0)))
+        .filter(|(_, n)| *n != 0)
+        .collect();
+    let want = std::collections::BTreeMap::from([
+        // `detail_done`: the only read that shows the PR.
+        ("get_pr", 1),
+        // `refresh_since_review`, in the detail's fetch.
+        ("pr_since_review", 1),
+        // `diff_ahead`, and the find above.
+        ("get_pr_summary", 2),
+        ("pr_file_count", 1),
+        ("pr_drift_kind", 1),
+        ("pr_waits_for_review", 1),
+        // `xray_followup`.
+        ("pr_handle", 1),
+    ]);
+    assert_eq!(ran, want);
+    run.quit().await;
+}
+
 /// A detail fetched less than 15 s ago is not fetched again at open.
 #[tokio::test(start_paused = true)]
 async fn a_fresh_detail_is_not_fetched_again_at_open() {

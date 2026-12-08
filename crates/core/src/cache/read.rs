@@ -3240,6 +3240,20 @@ pub(super) fn prefetch_plan(
     Ok(plan)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many times each PR read ran on this thread, by name: the
+    /// cache's reader (`Cache::pr_reads`, #932).
+    pub(super) static PR_READS: std::cell::RefCell<std::collections::BTreeMap<&'static str, i32>> =
+        const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
+}
+
+/// Count one run of the PR read `_what` (#932): only test builds count.
+fn counted(_what: &'static str) {
+    #[cfg(test)]
+    PR_READS.with(|m| *m.borrow_mut().entry(_what).or_default() += 1);
+}
+
 pub(super) fn get_pr(
     conn: &Connection,
     host: &Host,
@@ -3249,6 +3263,7 @@ pub(super) fn get_pr(
     if &id.host != host {
         return Ok(None);
     }
+    counted("get_pr");
     // One read transaction: the row, its node ID and its detail describe the
     // same moment, even while another process writes (ADR 0017).
     let tx = conn
@@ -3394,23 +3409,255 @@ pub(super) fn get_pr_summary(
     if &id.host != host {
         return Ok(None);
     }
+    counted("get_pr_summary");
+    let (repo, number) = (
+        to_i64(id.repo_db_id, "repo ID")?,
+        to_i64(id.number, "PR number")?,
+    );
     let sql = format!(
         "SELECT {LIST_COLUMNS} FROM pull_requests p
          JOIN repos r ON r.repo_db_id = p.repo_db_id
          WHERE p.repo_db_id = ?1 AND p.number = ?2"
     );
-    conn.query_row(
-        &sql,
-        params![
-            to_i64(id.repo_db_id, "repo ID")?,
-            to_i64(id.number, "PR number")?
-        ],
-        |row| Ok(raw(row)),
+    // Cached: the open PR's refresh reads it every 15 s (#932).
+    conn.prepare_cached(&sql)
+        .and_then(|mut s| {
+            s.query_row(params![repo, number], |row| Ok(raw(row)))
+                .optional()
+        })
+        .map_err(|e| Error::cache("read PR summary", e))?
+        .map(|row| row?.into_summary(host))
+        .transpose()
+}
+
+/// What the reads of a PR's commits, files and blobs need to name it
+/// (#932): its ref, its node ID, its head and the base its detail saw.
+/// One statement, not the whole view.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrHandle {
+    pub pr_ref: PrRef,
+    pub node_id: String,
+    /// The head, as `PrSummary::details` gives it: `None` before a
+    /// detail read.
+    pub head_sha: Option<String>,
+    /// The base commit the stored detail saw, and the start of that
+    /// read: `PrDetailView::seen_base`.
+    pub base: Option<(String, i64)>,
+}
+
+impl PrHandle {
+    /// The base the stored detail saw, as `PrDetailView::seen_base`.
+    pub fn seen_base(&self) -> Option<crate::xray::SeenBase<'_>> {
+        self.base
+            .as_ref()
+            .map(|(oid, at_ms)| crate::xray::SeenBase {
+                oid: oid.as_str(),
+                at_ms: *at_ms,
+            })
+    }
+}
+
+/// A PR's summary and one more fact of it (#932). `None`: the PR is not
+/// stored, or is of another host.
+pub type WithSummary<T> = Option<(PrSummary, T)>;
+
+/// What a PR's stored base drift is, without its counts (#932): what
+/// `PrView::drift` is, as the open PR's drift read decides on it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DriftKind {
+    /// `Drift::NotRead`.
+    NotRead {
+        failed: Option<crate::drift::Failure>,
+    },
+    /// `Drift::Read`.
+    Read,
+}
+
+/// One PR's handle (#932), in one statement. `None`: not stored, or of
+/// another host, as `get_pr`.
+pub(super) fn pr_handle(conn: &Connection, host: &Host, id: &PrId) -> Result<Option<PrHandle>> {
+    if &id.host != host {
+        return Ok(None);
+    }
+    counted("pr_handle");
+    let repo = to_i64(id.repo_db_id, "repo ID")?;
+    let number = to_i64(id.number, "PR number")?;
+    // The head as `into_summary` gives it: only with a detail time.
+    let row = conn
+        .prepare_cached(
+            "SELECT r.full_name, p.node_id,
+                    CASE WHEN p.detail_fetched_at_ms IS NOT NULL THEN p.head_sha END,
+                    d.base_oid, d.fetched_at_ms
+             FROM pull_requests p
+             JOIN repos r ON r.repo_db_id = p.repo_db_id
+             LEFT JOIN pr_detail_state d ON d.pr_pk = p.pk
+             WHERE p.repo_db_id = ?1 AND p.number = ?2",
+        )
+        .and_then(|mut s| {
+            s.query_row(params![repo, number], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                    r.get::<_, Option<i64>>(4)?,
+                ))
+            })
+            .optional()
+        })
+        .map_err(|e| Error::cache("read a PR's handle", e))?;
+    Ok(row.map(
+        |(full_name, node_id, head_sha, base_oid, fetched)| PrHandle {
+            pr_ref: PrRef {
+                host: host.clone(),
+                full_name,
+                number: id.number,
+            },
+            node_id,
+            head_sha,
+            base: base_oid.zip(fetched),
+        },
+    ))
+}
+
+/// `f` on a PR's summary (no body) and its `pk`, in one read
+/// transaction (#932): the read `what` of one fact beside the summary.
+/// `None`: not stored, or of another host, as `get_pr`.
+fn with_summary<T>(
+    conn: &Connection,
+    host: &Host,
+    id: &PrId,
+    what: &'static str,
+    f: impl FnOnce(&Connection, &PrSummary, i64) -> Result<T>,
+) -> Result<WithSummary<T>> {
+    if &id.host != host {
+        return Ok(None);
+    }
+    counted(what);
+    let (repo, number) = (
+        to_i64(id.repo_db_id, "repo ID")?,
+        to_i64(id.number, "PR number")?,
+    );
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| Error::cache("begin read", e))?;
+    let sql = format!(
+        "SELECT {LIST_COLUMNS}, p.pk FROM pull_requests p
+         JOIN repos r ON r.repo_db_id = p.repo_db_id
+         WHERE p.repo_db_id = ?1 AND p.number = ?2"
+    );
+    // Cached: the open PR's refresh runs four of these every 15 s.
+    let row = tx
+        .prepare_cached(&sql)
+        .and_then(|mut s| {
+            s.query_row(params![repo, number], |row| {
+                Ok((raw(row), row.get::<_, i64>(COLUMN_COUNT)?))
+            })
+            .optional()
+        })
+        .map_err(|e| Error::cache("read PR summary", e))?;
+    let read = match row {
+        None => None,
+        Some((raw, pk)) => {
+            let summary = raw?.into_summary(host)?;
+            // Each fact in the same read as the summary.
+            let conn: &Connection = &tx;
+            let fact = f(conn, &summary, pk)?;
+            Some((summary, fact))
+        }
+    };
+    tx.commit().map_err(|e| Error::cache("end read", e))?;
+    Ok(read)
+}
+
+/// A PR's summary and its stored changes since my review, as
+/// `PrView::since_review` (#932).
+pub(super) fn pr_since_review(
+    conn: &Connection,
+    host: &Host,
+    id: &PrId,
+) -> Result<WithSummary<Option<crate::review::SinceReview>>> {
+    with_summary(conn, host, id, "pr_since_review", |conn, summary, pk| {
+        since_review(conn, pk, summary.details.as_ref())
+    })
+}
+
+/// A PR's summary, and how many files its stored list holds and how
+/// many GitHub counts, when a list is stored for its head and base: as
+/// `PrView::files` (`files.len()`, `total`), without the files (#932).
+pub(super) fn pr_file_count(
+    conn: &Connection,
+    host: &Host,
+    id: &PrId,
+) -> Result<WithSummary<Option<(u64, u64)>>> {
+    with_summary(conn, host, id, "pr_file_count", |conn, _, pk| {
+        file_count(conn, pk)
+    })
+}
+
+/// A PR's summary and what its stored base drift is (#932), as
+/// `PrView::drift` without the counts.
+pub(super) fn pr_drift_kind(
+    conn: &Connection,
+    host: &Host,
+    id: &PrId,
+) -> Result<WithSummary<Option<DriftKind>>> {
+    with_summary(conn, host, id, "pr_drift_kind", |conn, summary, pk| {
+        let Some(target) = crate::drift::Target::of(summary) else {
+            return Ok(None);
+        };
+        Ok(Some(match drift_row(conn, pk, &target)? {
+            DriftRow::NotRead(failed) => DriftKind::NotRead { failed },
+            DriftRow::Read { .. } => DriftKind::Read,
+        }))
+    })
+}
+
+/// A PR's summary and whether it waits for a review (#932): whether
+/// `get_pr` fills `PrView::review_wait`. Its standing comes from the
+/// facts a standing rests on (`Words::Standing`), as Following reads
+/// them, as of `now_ms`.
+pub(super) fn pr_waits_for_review(
+    conn: &Connection,
+    host: &Host,
+    id: &PrId,
+    now_ms: i64,
+) -> Result<WithSummary<bool>> {
+    with_summary(
+        conn,
+        host,
+        id,
+        "pr_waits_for_review",
+        |conn, summary, pk| {
+            // Only an open PR can be in review, and a PR approved or sent
+            // back waits on its author: `review_wait::waits` is false
+            // whatever the standing, so its facts are not read.
+            let decision = summary.details.as_ref().and_then(|d| d.review().flatten());
+            if summary.state != PrState::Open
+                || matches!(
+                    decision,
+                    Some(ReviewDecision::Approved | ReviewDecision::ChangesRequested)
+                )
+            {
+                return Ok(false);
+            }
+            let (detail, landing) = standing_facts(
+                conn,
+                id,
+                summary,
+                pk,
+                Words::Standing,
+                &mut RowFacts::default(),
+            )?;
+            let standing = crate::standing::of(&crate::standing::Facts {
+                summary,
+                detail: detail.as_ref(),
+                landing: landing.as_ref(),
+                now_ms,
+            });
+            Ok(crate::review_wait::waits(standing.stage, decision))
+        },
     )
-    .optional()
-    .map_err(|e| Error::cache("read PR summary", e))?
-    .map(|row| row?.into_summary(host))
-    .transpose()
 }
 
 /// Each stored PR of the census, by repo ID and number.
@@ -13122,6 +13369,31 @@ pub(super) fn files_due(conn: &Connection, section_key: &str, limit: usize) -> R
     .map_err(|e| Error::cache("read PRs whose files are due", e))
 }
 
+/// How many files the stored list of PR `pk` holds, and how many GitHub
+/// counts, when `file_list` finds a list: one statement, without the
+/// files (#932).
+fn file_count(conn: &Connection, pk: i64) -> Result<Option<(u64, u64)>> {
+    let row = conn
+        .prepare_cached(
+            "SELECT (SELECT count(*) FROM pr_file_list_files f WHERE f.pr_pk = l.pr_pk), l.total
+             FROM pr_file_lists l JOIN pull_requests p ON p.pk = l.pr_pk
+             WHERE l.pr_pk = ?1 AND l.head_oid = p.head_sha AND l.base_ref = p.base_ref",
+        )
+        .and_then(|mut s| {
+            s.query_row([pk], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))
+                .optional()
+        })
+        .map_err(|e| Error::cache("read a file list", e))?;
+    let count = |v: i64, what: &str| u64::try_from(v).map_err(|_| corrupt(what, &v.to_string()));
+    match row {
+        None => Ok(None),
+        Some((listed, total)) => Ok(Some((
+            count(listed, "file count")?,
+            count(total, "file total")?,
+        ))),
+    }
+}
+
 /// A PR's stored file list, only for the head and base its row holds
 /// now (NEX-173); paths sorted.
 fn file_list(conn: &Connection, pk: i64) -> Result<Option<crate::files::FileList>> {
@@ -13929,19 +14201,25 @@ rev(path, login, at_ms) AS (
 SELECT min(login), count(DISTINCT path), max(at_ms)
 FROM rev GROUP BY lower(login)";
 
-/// A PR's base drift as stored (NEX-387), for an open PR with a head and
-/// base: `None` for any other PR. Facts read for another head or base
-/// are not shown: the merge base may have moved with them.
-fn base_drift(
-    conn: &Connection,
-    pk: i64,
-    summary: &PrSummary,
-    own: Option<&crate::files::FileList>,
-) -> Result<Option<crate::drift::Drift>> {
-    use crate::drift::{Drift, Facts, Failure, MergeBase, Own};
-    let Some(target) = crate::drift::Target::of(summary) else {
-        return Ok(None);
-    };
+/// A PR's stored base drift row for its head and base (`base_drift`),
+/// before the chain and the PRs are read: the open PR's drift read
+/// decides on it alone (#932).
+enum DriftRow {
+    /// No facts for this head and base, and a failed read of them.
+    NotRead(Option<crate::drift::Failure>),
+    /// The facts, a failed read of this head and base, and a failed
+    /// read of the PRs.
+    Read {
+        facts: Box<crate::drift::Facts>,
+        failure: Option<crate::drift::Failure>,
+        prs_failure: Option<crate::drift::Failure>,
+    },
+}
+
+/// The drift row of PR `pk` for `target`, in one statement. A failure
+/// is for the head and base it asked about (NEX-410).
+fn drift_row(conn: &Connection, pk: i64, target: &crate::drift::Target) -> Result<DriftRow> {
+    use crate::drift::{Facts, Failure, MergeBase};
     type Row = (
         (
             Option<String>,
@@ -13985,7 +14263,7 @@ fn base_drift(
         (prs_error, prs_error_at),
     )) = row
     else {
-        return Ok(Some(Drift::NotRead { failed: None }));
+        return Ok(DriftRow::NotRead(None));
     };
     // A failure is for the head and base it asked about (NEX-410): one
     // for an older head is not this head's, nor is one stored before
@@ -14023,7 +14301,35 @@ fn base_drift(
             },
             fetched_at_ms: at,
         },
-        _ => return Ok(Some(Drift::NotRead { failed: failure })),
+        _ => return Ok(DriftRow::NotRead(failure)),
+    };
+    Ok(DriftRow::Read {
+        facts: Box::new(facts),
+        failure,
+        prs_failure,
+    })
+}
+
+/// A PR's base drift as stored (NEX-387), for an open PR with a head and
+/// base: `None` for any other PR. Facts read for another head or base
+/// are not shown: the merge base may have moved with them.
+fn base_drift(
+    conn: &Connection,
+    pk: i64,
+    summary: &PrSummary,
+    own: Option<&crate::files::FileList>,
+) -> Result<Option<crate::drift::Drift>> {
+    use crate::drift::{Drift, Own};
+    let Some(target) = crate::drift::Target::of(summary) else {
+        return Ok(None);
+    };
+    let (facts, failure, prs_failure) = match drift_row(conn, pk, &target)? {
+        DriftRow::NotRead(failed) => return Ok(Some(Drift::NotRead { failed })),
+        DriftRow::Read {
+            facts,
+            failure,
+            prs_failure,
+        } => (*facts, failure, prs_failure),
     };
     let failed = failure.filter(|f| f.at_ms >= facts.fetched_at_ms);
     let repo = to_i64(target.id.repo_db_id, "repo ID")?;

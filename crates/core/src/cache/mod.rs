@@ -29,9 +29,9 @@ pub use issues::{SaidNow, StateRead};
 pub use read::Window;
 pub use read::bodies_code;
 pub use read::{
-    CheckMedian, MEDIAN_FROM, PrDetailView, PrDetailsView, PrPreview, PrSummary, PrView,
-    PrefetchPlan, PrefetchRead, PrefetchWant, ScheduleState, SectionSize, SectionView, SyncError,
-    SyncStatus,
+    CheckMedian, DriftKind, MEDIAN_FROM, PrDetailView, PrDetailsView, PrHandle, PrPreview,
+    PrSummary, PrView, PrefetchPlan, PrefetchRead, PrefetchWant, ScheduleState, SectionSize,
+    SectionView, SyncError, SyncStatus, WithSummary,
 };
 pub use triage::{Looked, QueueAsk, repo_key as triage_key};
 pub use write::{
@@ -2422,6 +2422,61 @@ impl Cache {
     pub async fn get_pr_summary(&self, id: PrId) -> Result<Option<PrSummary>> {
         let host = self.account.host.clone();
         self.read(move |conn| read::get_pr_summary(conn, &host, &id))
+            .await
+    }
+
+    /// How many times the reader ran each PR read so far, by name
+    /// (`get_pr`, `get_pr_summary`, `pr_handle`, `pr_since_review`,
+    /// `pr_file_count`, `pr_drift_kind`, `pr_waits_for_review`; #932).
+    #[cfg(test)]
+    pub(crate) async fn pr_reads(&self) -> Result<std::collections::BTreeMap<&'static str, i32>> {
+        self.read(|_| Ok(read::PR_READS.with(|m| m.borrow().clone())))
+            .await
+    }
+
+    /// What the reads of a PR's commits, files and blobs need to name it
+    /// (#932), in one statement. `None` as [`Cache::get_pr`].
+    pub async fn pr_handle(&self, id: PrId) -> Result<Option<PrHandle>> {
+        let host = self.account.host.clone();
+        self.read(move |conn| read::pr_handle(conn, &host, &id))
+            .await
+    }
+
+    /// A PR's summary and its stored changes since my review (#932):
+    /// `PrView::since_review`, without the whole view.
+    pub async fn pr_since_review(
+        &self,
+        id: PrId,
+    ) -> Result<WithSummary<Option<crate::review::SinceReview>>> {
+        let host = self.account.host.clone();
+        self.read(move |conn| read::pr_since_review(conn, &host, &id))
+            .await
+    }
+
+    /// A PR's summary, and the length and total of its stored file list
+    /// for its head and base (#932): `PrView::files` without the files.
+    pub async fn pr_file_count(&self, id: PrId) -> Result<WithSummary<Option<(u64, u64)>>> {
+        let host = self.account.host.clone();
+        self.read(move |conn| read::pr_file_count(conn, &host, &id))
+            .await
+    }
+
+    /// A PR's summary and what its stored base drift is (#932):
+    /// `PrView::drift` without the counts.
+    pub async fn pr_drift_kind(&self, id: PrId) -> Result<WithSummary<Option<DriftKind>>> {
+        let host = self.account.host.clone();
+        self.read(move |conn| read::pr_drift_kind(conn, &host, &id))
+            .await
+    }
+
+    /// A PR's summary and whether it waits for a review (#932): whether
+    /// [`Cache::get_pr`] fills `PrView::review_wait`, as of the same
+    /// clock.
+    pub async fn pr_waits_for_review(&self, id: PrId) -> Result<WithSummary<bool>> {
+        let host = self.account.host.clone();
+        // As `get_pr`: its standing is as of the read.
+        let now_ms = crate::time::now_ms();
+        self.read(move |conn| read::pr_waits_for_review(conn, &host, &id, now_ms))
             .await
     }
 
