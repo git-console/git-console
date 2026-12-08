@@ -2993,6 +2993,24 @@ ALTER TABLE pull_requests ADD COLUMN labels_whole INTEGER NOT NULL DEFAULT 1
   CHECK (labels_whole IN (0, 1));
 ALTER TABLE pr_viewed ADD COLUMN read_ms INTEGER;
 "#,
+    // Step 109 (#879): the release rhythm counts the starts of release
+    // lines, back as far as the read went for them, whatever their age.
+    // `release_tags` now also holds releases published before the reach
+    // (from `tags_complete_from_ms`). `branch_point`, only for such a
+    // stable release whose name is not semver: the commits of the default
+    // branch it holds (the tip's count less GitHub's `aheadBy`). Never on
+    // a moving tag or a release GitHub flags as a prerelease (unless it is
+    // Latest). `line_known`, only with a branch point: 1 when it is after
+    // the start of the part of the list read whole, so its line started
+    // there; 0 when not. NULL: not read (every other release, every row
+    // stored before this step, and a read that failed).
+    r#"
+ALTER TABLE release_tags ADD COLUMN branch_point INTEGER
+  CHECK (branch_point IS NULL
+         OR (branch_point >= 0 AND moving = 0 AND (prerelease = 0 OR latest = 1)));
+ALTER TABLE release_tags ADD COLUMN line_known INTEGER
+  CHECK (line_known IS NULL OR (line_known IN (0, 1) AND branch_point IS NOT NULL));
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

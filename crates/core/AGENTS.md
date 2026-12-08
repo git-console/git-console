@@ -6,6 +6,19 @@ this part that the next agent needs. Keep it short, factual and
 actionable.
 
 ## Learned so far
+- When the disk guard refuses a build, a pure module can still be
+  tested alone: `rustc --edition 2024 --test` on a `main.rs` that
+  mounts it with `#[path]`, plus `stats.rs`, `time.rs` and a stub of
+  the `landed` items it uses (re-review of #979: `release_rhythm.rs`
+  in seconds, probes included). `clippy-driver` takes the same file;
+  set `TMPDIR` to a scratch folder, or it fails on `/dev`.
+- Never key a release line on the stored chain (`base_seq`, final
+  review of #979). The releases reach is 31 days and the chain prune
+  keeps 30, so a release in reach can sit on a pruned row; and a walk
+  below the chain keeps rows that a line's first release no longer
+  uses. A repo that goes by branch point reads every release's from
+  GitHub (`landed::branch_points`). `unreleased` and `newest_holding`
+  still need `base_seq` as stored: never set it to 0 at the prune.
 - `PrView::review_wait` (#891) is filled only by `read::get_pr`, only
   while the PR waits for review (`review_wait::waits`). Its host read
   is never in `get_pr`: the session reads it after the open PR's detail
@@ -1532,9 +1545,24 @@ actionable.
   go through it with `time_left::RULE` (#669); the release rhythm
   beside "not released" with `release_rhythm::RULE` (#669); `timing.rs`
   still has its own rule. The stored list of releases is whole only from
-  `tags_complete_from_ms`, about 31 days before its read: older rows
-  are only the rest of GitHub's last page. A number over releases counts
-  only that part, and a weekly repo has at most 4 gaps in it. `CHECK_MEDIANS_SQL` keeps its partial index's condition
+  `tags_complete_from_ms`: since #879 the read goes on past the reach
+  until `release_rhythm::read_enough` (6 line starts, or the page cap),
+  and the list keeps the releases before the reach. A number over
+  releases counts only that part. A release before the reach has
+  `base_seq` 0 (it holds no commit that landed in reach: never placed,
+  never reset by a chain reset or a walk below the chain). The rhythm's
+  line follows one rule per repo (`release_rhythm::by_version`, re-review
+  of #979): the semver `major.minor` of the name when every stable name
+  in the whole part that does not move is semver (no query); else, for
+  every stable release in the whole part, in the reach too,
+  `branch_point` (`landed::branch_points`, one query of at most 25 a
+  read, kept per commit; `known` only while `tags_complete_from_ms`
+  stays). `landed::branch_points` and `release_rhythm::lines` must
+  decide `by_version` over the same releases. A place on a chain row
+  that the prune removed stays stored for `unreleased`. The read
+  stops by `read_enough` with the stored moving names (`moves`), the rule
+  of the rows. A failed branch-point query is logged and never fails the
+  read: `release_rhythm::of` then says `unplaced`. `CHECK_MEDIANS_SQL` keeps its partial index's condition
   word for word: a new column goes in the select only if the index
   holds it.
 - Landed's CI that has not finished has three states (#870): `Running`

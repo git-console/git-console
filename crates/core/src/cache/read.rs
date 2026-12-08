@@ -5565,10 +5565,23 @@ pub(super) fn pr_landings_in(
 fn repo_rhythm(conn: &Connection, repo: i64) -> Result<crate::release_rhythm::Rhythm> {
     let state = tag_state(conn, repo)?;
     let tags = release_tags(conn, repo)?;
+    rhythm_of(repo, &tags, &state)
+}
+
+/// The release rhythm of repo `repo`'s stored releases `tags`. It reads
+/// no chain place (`base_seq`): a repo whose lines go by branch point
+/// takes each release's from GitHub, in the reach too (final review of
+/// #979), as the chain prune removes rows while a release on them is
+/// still in the window.
+pub(super) fn rhythm_of(
+    repo: i64,
+    tags: &[crate::landed::StoredTag],
+    state: &crate::landed::TagState,
+) -> Result<crate::release_rhythm::Rhythm> {
     let id = u64::try_from(repo).map_err(|_| corrupt("repo ID", &repo.to_string()))?;
     Ok(crate::release_rhythm::of(
         tags.iter().map(|t| (id, t)),
-        &state,
+        state,
     ))
 }
 
@@ -8934,11 +8947,11 @@ pub(super) fn landed_work(
         queue_etag,
         push_since_ms,
         queue_since_ms,
-        (tags_attempt_ms, runs_full_ms),
+        (tags_attempt_ms, runs_full_ms, tags_complete_from_ms),
     ) = tx
         .query_row(
             "SELECT branch, push_etag, queue_etag, push_since_ms, queue_since_ms, tags_attempt_ms,
-                    runs_full_ms
+                    runs_full_ms, tags_complete_from_ms
              FROM landed_sync WHERE repo_db_id = ?1",
             [repo],
             |r| {
@@ -8948,7 +8961,7 @@ pub(super) fn landed_work(
                     r.get(2)?,
                     r.get(3)?,
                     r.get(4)?,
-                    (r.get(5)?, r.get(6)?),
+                    (r.get(5)?, r.get(6)?, r.get(7)?),
                 ))
             },
         )
@@ -9373,6 +9386,7 @@ pub(super) fn landed_work(
         chain_unread,
         tags,
         tags_attempt_ms,
+        tags_complete_from_ms,
         rewritten_ms,
         runs_unsettled,
         run_states,
@@ -11634,7 +11648,8 @@ fn run_lists(conn: &Connection, repo: i64) -> Result<RunLists> {
 /// A repo's stored releases, earliest first: by its primary key, as the
 /// PR view reads it for a merged PR too (#669, `a_repos_releases_are_read_by_its_key`).
 pub(super) const RELEASE_TAGS_SQL: &str =
-    "SELECT name, commit_oid, at_ms, prerelease, moving, base_seq, latest
+    "SELECT name, commit_oid, at_ms, prerelease, moving, base_seq, latest, branch_point,
+            line_known
          FROM release_tags WHERE repo_db_id = ?1 ORDER BY at_ms, name";
 
 /// A repo's stored releases, earliest first (NEX-65).
@@ -11653,10 +11668,14 @@ pub(super) fn release_tags(conn: &Connection, repo: i64) -> Result<Vec<crate::la
                 // The column is GitHub's flag; a prerelease is also one
                 // its name says, unless GitHub marks it Latest (#904).
                 tag.prerelease = crate::landed::is_prerelease(&tag);
+                let known: Option<bool> = r.get(8)?;
+                let branch_point = (r.get::<_, Option<i64>>(7)?)
+                    .map(|commits| crate::landed::BranchPoint { commits, known });
                 Ok(StoredTag {
                     tag,
                     moving: r.get(4)?,
                     base_seq: r.get(5)?,
+                    branch_point,
                 })
             })?
             .collect()
@@ -12929,8 +12948,7 @@ fn repo_releases(
         .cloned()
         .collect();
     let fixed = release_fixes(tx, repo, reach, &placed, &tags, &state, since_ms, reverts)?;
-    let id = u64::try_from(repo).map_err(|_| corrupt("repo ID", &repo.to_string()))?;
-    let rhythm = crate::release_rhythm::of(tags.iter().map(|t| (id, t)), &state);
+    let rhythm = rhythm_of(repo, &tags, &state)?;
     Ok(Some(RepoReleases {
         repo: name,
         source: state.source,

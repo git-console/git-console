@@ -2157,6 +2157,8 @@ fn release_rhythm_record(
                 prereleases: u.left_out("prerelease"),
                 moving: u.left_out("moving"),
                 off_main: u.left_out("off_main"),
+                patches: u.left_out("patch"),
+                unknown_lines: u.left_out("unknown_line"),
                 same_hour: u.left_out("same_hour"),
                 last_tag: clean(&u.last_tag),
                 last_at_ms: u.last_at_ms,
@@ -2805,6 +2807,7 @@ mod tests {
             },
             moving: false,
             base_seq: Some(base),
+            branch_point: None,
         };
         let fixes = |issues: &[(&str, u64)], whole: bool| {
             Some(ReleaseFixes {
@@ -7022,7 +7025,13 @@ mod golden {
                     latest: false,
                 },
                 moving: false,
-                base_seq: Some(1),
+                base_seq: Some(1 + i),
+                // Not semver names: each starts a line at its own branch
+                // point, from GitHub (#879).
+                branch_point: Some(crate::landed::BranchPoint {
+                    commits: 1 + i,
+                    known: Some(true),
+                }),
             })
             .collect();
         let state = TagState {
@@ -7068,7 +7077,8 @@ mod golden {
             status["release_rhythm"],
             serde_json::json!({
                 "p50_ms": 7 * DAY, "p25_ms": 7 * DAY, "p75_ms": 7 * DAY, "gaps": 4,
-                "prereleases": 0, "moving": 0, "off_main": 0, "same_hour": 0,
+                "prereleases": 0, "moving": 0, "off_main": 0, "patches": 0,
+                "unknown_lines": 0, "same_hour": 0,
                 "last_tag": "v1.4 [2J", "last_at_ms": read - DAY, "since_last_ms": DAY,
                 "from_ms": read - 31 * DAY, "to_ms": read,
                 "source": "releases", "rule": "release_gap",
@@ -8248,6 +8258,7 @@ mod golden {
             },
             moving: false,
             base_seq: Some(base),
+            branch_point: None,
         };
         let fixes = |issues: &[(&str, u64)], whole: bool| {
             Some(crate::landed::ReleaseFixes {
@@ -8833,7 +8844,13 @@ mod golden {
                         latest: false,
                     },
                     moving: false,
-                    base_seq: Some(1),
+                    base_seq: Some(1 + i),
+                    // Not semver names: each starts a line at its own
+                    // branch point (#879); the prerelease has none.
+                    branch_point: (i < 5).then_some(crate::landed::BranchPoint {
+                        commits: 1 + i,
+                        known: Some(true),
+                    }),
                 })
                 .collect();
             let held = crate::landed::TagState {

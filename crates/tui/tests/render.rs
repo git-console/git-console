@@ -3119,6 +3119,7 @@ mod journey_line {
                 },
                 moving: false,
                 base_seq: Some(20 + i),
+                branch_point: None,
             })
             .collect();
         let state = TagState {
@@ -3225,7 +3226,7 @@ mod journey_line {
         let said = path_words(&v, 120);
         assert!(
             said.contains(
-                "stable releases about every 7d · last one 2d before the read \
+                "new release lines about every 7d · last one 2d before the read \
                  (4 gaps, 31 days, GitHub Releases)"
             ),
             "{said}"
@@ -3258,7 +3259,7 @@ mod journey_line {
         let said = path_words(&at_main_ci(usual(), rhythm()), 120);
         assert!(said.contains("usually done by 12:23"), "{said}");
         let said = path_words(&unreleased(usual(), rhythm()), 120);
-        assert!(said.contains("stable releases about every 7d"), "{said}");
+        assert!(said.contains("new release lines about every 7d"), "{said}");
         let cases = [
             // No data.
             ("main CI, none", at_main_ci(None, None)),
@@ -20886,6 +20887,7 @@ mod landed_view {
             },
             moving: false,
             base_seq: Some(base),
+            branch_point: None,
         };
         let facts = WindowFacts {
             took: [("cli/cli".to_owned(), took_of((1..=12).map(|m| m * MIN)))].into(),
@@ -21031,6 +21033,7 @@ mod landed_view {
                 },
                 moving: false,
                 base_seq: Some(20 + i),
+                branch_point: None,
             })
             .collect();
         let state = TagState {
@@ -21053,17 +21056,17 @@ mod landed_view {
             (line, screen)
         };
         let waits = "Unreleased 4 commits since v2.103.3 (1d ago) · oldest 1d";
-        let words = "stable releases about every 7d · last one 2d before the read";
+        let words = "new release lines about every 7d · last one 2d before the read";
         let (wide, _) = at(200, 50);
         assert_eq!(
             wide,
             format!("{waits} · {words} (4 gaps, 31 days, GitHub Releases)")
         );
-        let (mid, _) = at(140, 40);
+        let (mid, _) = at(145, 40);
         assert_eq!(mid, format!("{waits} · {words} (4 gaps, 31 days)"));
         let (narrow, screen) = at(80, 24);
         assert_eq!(narrow, waits, "{screen}");
-        assert!(!screen.contains("stable releases"), "{screen}");
+        assert!(!screen.contains("new release lines"), "{screen}");
     }
 
     #[test]
@@ -56577,6 +56580,7 @@ mod following_tab {
                 },
                 moving: false,
                 base_seq: Some(20 + i),
+                branch_point: None,
             })
             .collect();
         let state = TagState {
@@ -56651,7 +56655,9 @@ mod following_tab {
         );
         let wide = says(released(), 200, 50);
         assert!(
-            wide.contains("stable releases about every 7d · last one 2d before the read (4 gaps)"),
+            wide.contains(
+                "new release lines about every 7d · last one 2d before the read (4 gaps)"
+            ),
             "{wide}"
         );
         // No row says it at 80: no room for the count.

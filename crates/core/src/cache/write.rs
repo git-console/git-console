@@ -5738,7 +5738,7 @@ pub(super) fn record_landed(
     )
     .map_err(|e| Error::cache("store landed sync", e))?;
     if let Some(c) = &l.chain {
-        record_chain(&tx, repo, c)?;
+        record_chain(&tx, repo, c, crate::landed::tags_from(now_ms))?;
     }
     match &l.releases {
         None => {}
@@ -5763,8 +5763,8 @@ pub(super) fn record_landed(
             let mut insert = tx
                 .prepare_cached(
                     "INSERT INTO release_tags (repo_db_id, name, commit_oid, at_ms, prerelease,
-                       moving, base_seq, latest)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                       moving, base_seq, latest, branch_point, line_known)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                 )
                 .map_err(|e| Error::cache("prepare releases", e))?;
             for t in tags {
@@ -5777,7 +5777,9 @@ pub(super) fn record_landed(
                         t.tag.prerelease,
                         t.moving,
                         t.base_seq,
-                        t.tag.latest
+                        t.tag.latest,
+                        t.branch_point.map(|p| p.commits),
+                        t.branch_point.and_then(|p| p.known)
                     ])
                     .map_err(|e| Error::cache("store a release", e))?;
             }
@@ -5799,7 +5801,7 @@ pub(super) fn record_landed(
         }
     }
     if let Some(b) = &l.chain_below {
-        record_chain_below(&tx, repo, b)?;
+        record_chain_below(&tx, repo, b, crate::landed::tags_from(now_ms))?;
     }
     record_chain_reverts(&tx, repo, &l.reverts)?;
     match &l.frontier {
@@ -5895,18 +5897,21 @@ fn old_copy(
 }
 
 /// Bring the stored first-parent chain up to a read (NEX-65). Tags placed
-/// on rows that go lose their place.
+/// on rows that go lose their place. Not those published before `from`
+/// (the reach, #879): they hold no commit that landed in it, and are
+/// never placed (`base_seq` 0).
 fn record_chain(
     tx: &rusqlite::Transaction<'_>,
     repo: i64,
     c: &crate::landed::ChainUpdate,
+    from: i64,
 ) -> Result<()> {
     if c.reset {
         tx.execute("DELETE FROM main_chain WHERE repo_db_id = ?1", [repo])
             .map_err(|e| Error::cache("reset the branch chain", e))?;
         tx.execute(
-            "UPDATE release_tags SET base_seq = NULL WHERE repo_db_id = ?1",
-            [repo],
+            "UPDATE release_tags SET base_seq = NULL WHERE repo_db_id = ?1 AND at_ms >= ?2",
+            params![repo, from],
         )
         .map_err(|e| Error::cache("reset release places", e))?;
     } else if let Some(cut) = c.cut_above {
@@ -5936,10 +5941,13 @@ fn record_chain(
 /// (NEX-175), if that row is still the lowest. Numbers stay above 0: when
 /// they would not, every row and every placed tag moves up first. Tags
 /// placed below the chain may sit on the new rows: they are placed again.
+/// Not those published before `from` (the reach, #879): they hold no
+/// commit that landed in it, and are never placed.
 fn record_chain_below(
     tx: &rusqlite::Transaction<'_>,
     repo: i64,
     b: &crate::landed::ChainBelow,
+    from: i64,
 ) -> Result<()> {
     let (bottom, low, top): (Option<String>, Option<i64>, Option<i64>) = tx
         .query_row(
@@ -5982,8 +5990,9 @@ fn record_chain_below(
             .map_err(|e| Error::cache(format!("store chain commit {oid}"), e))?;
     }
     tx.execute(
-        "UPDATE release_tags SET base_seq = NULL WHERE repo_db_id = ?1 AND base_seq = 0",
-        [repo],
+        "UPDATE release_tags SET base_seq = NULL
+         WHERE repo_db_id = ?1 AND base_seq = 0 AND at_ms >= ?2",
+        params![repo, from],
     )
     .map_err(|e| Error::cache("reset release places below the chain", e))?;
     Ok(())

@@ -742,9 +742,8 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   commit, also when that commit's landing is not stored), or
   `none_in_reach` (no release in reach holds a commit of the branch).
 - A `branch` record's `release_rhythm` (#669, additive): while
-  `unreleased` counts one commit or more, how often the repo publishes a
-  stable release that holds commits of its default branch, as `pr
-  status` gives it below. Left out when nothing waits, and for a repo
+  `unreleased` counts one commit or more, how often the repo starts a
+  new line of stable releases (#879), as `pr status` gives it below. Left out when nothing waits, and for a repo
   with no release and no tag.
 - A `release` record (#614) per release head among the rows printed,
   by the rule the TUI's Landed draws them with (`landed::Heads`; rules
@@ -1109,28 +1108,42 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   `older_head`, `list_cut`, `waiting_for_approval`, or a running
   check's `time_left_unknown`. Left out when no check runs.
   `release_rhythm` (#669), only while `standing.stage` is `unreleased`:
-  how often the repo publishes a stable release that holds commits of
-  its default branch, as `{p50_ms, p25_ms, p75_ms, gaps, prereleases,
-  moving, off_main, same_hour, last_tag, last_at_ms, since_last_ms,
-  from_ms, to_ms, source, rule}`. The gaps are between the GitHub
-  Releases ngt stored, by publish time, only from `from_ms` (from there
-  on ngt read the list whole, about 31 days before the read) to `to_ms`
-  (the read). Prereleases are left out and counted apart
-  (`prereleases`); ngt never stores a draft. A moving tag (`moving`)
-  and a release that holds no commit of the branch (`off_main`, a patch
-  of an older line) are left out too. Releases published within an
-  hour of the one before are one batch (`same_hour`). Percentiles by
-  nearest rank (`rule` `release_gap`), from 4 gaps (5 releases).
-  `since_last_ms` is from `last_tag` to the read, never to now: a
-  release published since is not in it. `"unknown"` where ngt has no
-  number, and `release_rhythm_unknown` says why: `not_read` (releases
-  never read, or not read with this record), `tags_only` (the repo has
-  only git tags, whose time is a commit's, not a release's), `unplaced`
-  (a release in the window is not placed on the branch yet), `too_few`
-  (under 5 stable releases), `uneven` (the 75th percentile of the gaps
-  is over 3 times the 25th) or `mixed_repos`. Left out at every other
-  stage, and for a repo with no release and no tag: it says nothing,
-  never 0.
+  how often the repo starts a new line of stable releases (#879), as
+  `{p50_ms, p25_ms, p75_ms, gaps, prereleases, moving, off_main,
+  patches, unknown_lines, same_hour, last_tag, last_at_ms,
+  since_last_ms, from_ms, to_ms, source, rule}`. The gaps are between
+  the starts of the lines, by the publish times of the GitHub Releases
+  ngt stored, only from `from_ms` (from there on ngt read the list
+  whole: back to the 6th line start, whatever its age, at most 4 pages)
+  to `to_ms` (the read). One rule holds for the whole repo: when every
+  stable release there that does not move has a name that parses as
+  semver (`v1.35.8`, `1.35.8`), each is in the line of its
+  `major.minor`; else each, semver or not, is in the line of its branch
+  point, where it left the default branch (yt-dlp's `2025.09.26` and
+  `2025.10.14`). A line starts at its first stable release. Prereleases are left out and
+  counted apart (`prereleases`); ngt never stores a draft. So are a
+  moving tag (`moving`), a later release of a line (`patches`), the
+  first release of a line that may have started before `from_ms`
+  (`unknown_lines`: a semver line seen first at a patch, or a branch
+  point dated before `from_ms`). `off_main` is always 0 since the final
+  review of #979 (a branch point comes from GitHub, never from the
+  stored branch); it stays for readers that read it. Line starts published within an hour of
+  the one before are one batch (`same_hour`). Percentiles by nearest
+  rank (`rule` `release_gap`), from 4 gaps (5 line starts).
+  `last_tag` is the newest line start; `since_last_ms` is from it to the
+  read, never to now: a release published since is not in it.
+  `"unknown"` where ngt has no number, and `release_rhythm_unknown` says
+  why: `not_read` (releases never read, or not read with this record),
+  `tags_only` (the repo has only git tags, whose time is a commit's, not
+  a release's), `unplaced` (whether a release in the window starts a
+  line is not known yet: its branch point was not read; one query reads
+  at most 25, and later reads ask for the rest), `unknown_line_inside` (a semver line seen first
+  at a patch, above the lowest line start: it started in the window at
+  a time not known, as its `.0` is only a prerelease or was deleted; a
+  lower line, such as a backport, started before the window),
+  `too_few` (under 5 line starts), `uneven` (the 75th percentile of the
+  gaps is over 3 times the 25th) or `mixed_repos`. Left out at every other stage, and for a repo with no
+  release and no tag: it says nothing, never 0.
   `checked_on_head` (#672, doc 68 bet 3) is what the host says was
   checked on `head`, as the PR view's Checked block says it.
   `reviews`: each reviewer's latest approval or change request, else

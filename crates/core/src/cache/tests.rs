@@ -36,14 +36,15 @@ fn newer_than_any_step() -> i64 {
     i64::try_from(schema::STEPS.len()).unwrap() + 1
 }
 
-/// Undoes steps 108 (#931), 107 (#900), 106 (#928), 105 (#908), 104
+/// Undoes steps 109 (#879), 108 (#931), 107 (#900), 106 (#928), 105 (#908), 104
 /// (#905), 103 (#904: its column; step 103 makes `change_events` again
 /// from its rows, so the table may stay) and 102 (#891): no whole flag of
 /// labels or read time of Viewed marks, no claim of a followed issue's
 /// read, no auto-merge with the row, no tip time, no passed checks of a
-/// rollup, no review wait. Run it first in a test that sets
+/// rollup, no review wait, no branch point of old releases. Run it first in a test that sets
 /// `user_version` to 101. The other `UNDO_` texts undo them too.
 const UNDO_101: &str = "
+ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
 ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
@@ -62,6 +63,7 @@ DROP TABLE review_wait_prs; DROP TABLE review_wait_reads;
 /// change log. Run it first in a test that sets `user_version` to 99. The
 /// other `UNDO_` texts undo them too.
 const UNDO_99: &str = "
+ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
 ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
@@ -83,6 +85,7 @@ DROP TABLE change_events; DROP TABLE changes;
 /// again, `IF NOT EXISTS`). Run it first in a test that sets `user_version` to 97. The
 /// other `UNDO_` texts undo them too.
 const UNDO_97: &str = "
+ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
 ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
@@ -106,6 +109,7 @@ ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs 
 /// of the commits a squash of several reverts reverts. Run it first in a test that sets
 /// `user_version` to 96. The other `UNDO_` texts undo them too.
 const UNDO_96: &str = "
+ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
 ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
@@ -131,6 +135,7 @@ DROP TABLE landed_revert_targets; DROP TABLE chain_revert_targets;
 /// status. Run it first in a test that sets `user_version` to 94. The
 /// other `UNDO_` texts undo them too.
 const UNDO_95: &str = "
+ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
 ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
@@ -157,6 +162,7 @@ ALTER TABLE issues DROP COLUMN status_json;
 /// first in a test that sets `user_version` to 93. The other `UNDO_` texts
 /// undo it too.
 const UNDO_94: &str = "
+ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
 ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
@@ -184,6 +190,7 @@ ALTER TABLE issue_fixes DROP COLUMN head_oid;
 /// a test that sets `user_version` to 92. The other `UNDO_` texts undo
 /// them too.
 const UNDO_93: &str = "
+ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
 ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
@@ -213,6 +220,7 @@ ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 /// other `UNDO_` texts undo step 93 too, as for `UNDO_85`; step 92 needs
 /// no undo: it runs again (`IF NOT EXISTS`).
 const UNDO_91: &str = "
+ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
 ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
@@ -243,6 +251,7 @@ ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP C
 /// that sets `user_version` to 89. The other `UNDO_` texts undo it too, as
 /// for `UNDO_85`.
 const UNDO_90: &str = "
+ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
 ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
@@ -275,6 +284,7 @@ ALTER TABLE main_chain DROP COLUMN reverts_oid; ALTER TABLE main_chain DROP COLU
 /// first in a test that sets `user_version` to 88. The other `UNDO_` texts
 /// undo it too, as for `UNDO_85`.
 const UNDO_89: &str = "
+ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
 ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
@@ -308,6 +318,7 @@ ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
 /// first in a test that sets `user_version` to 87. The other `UNDO_` texts
 /// undo it too, as for `UNDO_85`.
 const UNDO_88: &str = "
+ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
 ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
@@ -345,6 +356,7 @@ ALTER TABLE pull_requests DROP COLUMN state_read_ms;
 /// Run it first in a test that sets `user_version` to 86. The other
 /// `UNDO_` texts undo it too, as for `UNDO_85`.
 const UNDO_87: &str = "
+ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
 ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
@@ -383,6 +395,7 @@ DROP TABLE issue_state_reads; ALTER TABLE issue_triage_facts DROP COLUMN updated
 /// check. Run it first in a test that sets `user_version` to 85. The other
 /// `UNDO_` texts undo it too, as for `UNDO_85`.
 const UNDO_86: &str = "
+ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
 ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
@@ -426,6 +439,7 @@ ALTER TABLE pr_checks DROP COLUMN is_required;
 /// Step 92's index holds `app_id`: each text that drops the column drops
 /// the index first, and the step makes it again.
 const UNDO_85: &str = "
+ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
 ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
@@ -466,6 +480,7 @@ ALTER TABLE pr_checks DROP COLUMN app_id; DROP INDEX IF EXISTS check_history_ok;
 /// digest of a PR's words. Run it first in a test that sets
 /// `user_version` to 82. The other `UNDO_` texts undo it too.
 const UNDO_83: &str = "
+ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
 ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
@@ -508,6 +523,7 @@ ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 /// a PR at a base change. Run it first in a test that sets
 /// `user_version` to 81. The other `UNDO_` texts undo it too.
 const UNDO_82: &str = "
+ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
 ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
@@ -552,6 +568,7 @@ DROP TABLE pr_base_change_left; DROP TABLE pr_base_change_reads;
 /// of landed PRs. Run it first in a test that sets `user_version` to 80.
 /// The other `UNDO_` texts undo it too.
 const UNDO_81: &str = "
+ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
 ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
@@ -597,6 +614,7 @@ DROP TABLE landed_pr_closes; DROP TABLE landed_pr_closes_failed;
 /// and no update time with an issue's detail. Run it first in a test
 /// that sets `user_version` to 79. The other `UNDO_` texts undo it too.
 const UNDO_80: &str = "
+ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
 ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
@@ -642,6 +660,7 @@ ALTER TABLE issues DROP COLUMN fields_json; ALTER TABLE issue_details DROP COLUM
 /// fix titles. Run it first in a test that sets `user_version` to 78.
 /// The other `UNDO_` texts undo it too.
 const UNDO_79: &str = "
+ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
 ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
@@ -689,6 +708,7 @@ DROP TABLE issue_related; ALTER TABLE issue_fixes DROP COLUMN title;
 /// sets `user_version` to 77. The other `UNDO_` texts drop these tables
 /// too.
 const UNDO_78: &str = "
+ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
 ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
@@ -737,6 +757,7 @@ DROP TABLE issue_triage_asked; DROP TABLE issue_triage_facts; DROP TABLE triage_
 /// first in a test that sets `user_version` below 77 and does not run
 /// `UNDO_76`, `UNDO_70` or `UNDO_58` (they hold it).
 const UNDO_77: &str = "
+ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
 ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
@@ -789,6 +810,7 @@ ALTER TABLE pr_checks DROP COLUMN attempt;
 /// and does not run `UNDO_70` or `UNDO_58` (they hold it), before
 /// `UNDO_75`.
 const UNDO_76: &str = "
+ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
 ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
@@ -869,6 +891,7 @@ DROP TABLE issue_bodies; DROP TABLE issue_fixes; DROP TABLE issues;
 /// NEX-384), no base commit with a detail (step 70, NEX-382). Run it
 /// first in a test that sets `user_version` below 70.
 const UNDO_70: &str = "
+ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
 ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
@@ -956,6 +979,7 @@ DELETE FROM meta WHERE key = 'landed_seq';
 /// the body in the PR row (here last), and the search indexes read it
 /// there.
 const UNDO_58: &str = "
+ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
 ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
@@ -16992,6 +17016,7 @@ async fn an_old_busy_cache_reads_fast() {
                                 },
                                 moving: false,
                                 base_seq: Some(8_800 + 110 * k),
+                                branch_point: None,
                             })
                             .collect(),
                         complete_from_ms: 0,
@@ -18378,11 +18403,213 @@ mod flow_rows {
                 },
                 moving: false,
                 base_seq: Some(1),
+                branch_point: None,
             }],
             complete_from_ms: 0,
             only_prereleases: false,
         });
         l
+    }
+
+    /// #879: a chain reset takes the place of each release in the reach,
+    /// never of a release published before it: that one holds no commit
+    /// that landed in the reach and stays at 0, as a walk below the chain
+    /// keeps it (review of #979).
+    #[tokio::test]
+    async fn a_chain_reset_keeps_old_releases_at_zero() {
+        const DAY: i64 = 86_400_000;
+        let events = vec![ev(1, "push", "refs/heads/main", 'a')];
+        let (_dir, cache) = setup("landed-reset-old", events).await;
+        let mut first = whole(1, 'a', "success", "A");
+        let Some(crate::landed::ReleasesRead::Read { tags, .. }) = &mut first.releases else {
+            unreachable!()
+        };
+        let mut old = tags[0].clone();
+        (old.tag.name, old.tag.at_ms, old.base_seq) = ("v0.9".into(), T - 60 * DAY, Some(0));
+        tags.push(old);
+        cache.record_landed(first, T, T).await.unwrap();
+        // A later sync resets the chain, and reads no releases.
+        let mut reset = landed(Vec::new(), &[], Vec::new());
+        reset.chain = Some(crate::landed::ChainUpdate {
+            reset: true,
+            cut_above: None,
+            rows: vec![(oid('b'), 1)],
+        });
+        cache.record_landed(reset, T + 1, T + 1).await.unwrap();
+        let places: Vec<(String, Option<i64>)> = Connection::open(cache.path())
+            .unwrap()
+            .prepare("SELECT name, base_seq FROM release_tags ORDER BY name")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(
+            places,
+            [("v0.9".to_owned(), Some(0)), ("v1".to_owned(), None)]
+        );
+    }
+
+    /// The releases `tags` of repo 1 stored by one landed sync whose chain
+    /// is `c` (1), then `a` (2). `c` landed before the reach: the prune
+    /// removes it. Each release: name, commit, days before `T`, chain
+    /// place, and GitHub's branch point (known in the whole part).
+    async fn pruned_chain_releases(
+        name: &str,
+        tags: &[(&str, char, f64, i64, i64)],
+    ) -> (Dir, Cache) {
+        use crate::landed::{BranchPoint, StoredTag, Tag};
+        const DAY: f64 = 86_400_000.0;
+        let events = vec![ev(1, "push", "refs/heads/main", 'a')];
+        let (dir, cache) = setup(name, events).await;
+        let mut l = whole(1, 'a', "success", "A");
+        l.chain = Some(crate::landed::ChainUpdate {
+            reset: true,
+            cut_above: None,
+            rows: vec![(oid('c'), 1), (oid('a'), 2)],
+        });
+        let Some(crate::landed::ReleasesRead::Read { tags: stored, .. }) = &mut l.releases else {
+            unreachable!()
+        };
+        *stored = (tags.iter())
+            .map(|&(name, c, days, base, commits)| StoredTag {
+                tag: Tag {
+                    name: name.into(),
+                    commit_oid: oid(c),
+                    at_ms: T - (days * DAY) as i64,
+                    prerelease: false,
+                    latest: false,
+                },
+                moving: false,
+                base_seq: Some(base),
+                branch_point: Some(BranchPoint {
+                    commits,
+                    known: Some(true),
+                }),
+            })
+            .collect();
+        cache.record_landed(l, T, T).await.unwrap();
+        let conn = Connection::open(cache.path()).unwrap();
+        let low: i64 = conn
+            .query_row("SELECT min(seq) FROM main_chain", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(low, 2, "the prune removed `c`");
+        (dir, cache)
+    }
+
+    /// The rhythm of repo 1 as the store reads it, and its line starts.
+    fn stored_rhythm(cache: &Cache) -> (crate::release_rhythm::Rhythm, Vec<String>) {
+        let conn = Connection::open(cache.path()).unwrap();
+        let tags = crate::cache::read::release_tags(&conn, 1).unwrap();
+        let state = crate::cache::read::tag_state(&conn, 1).unwrap();
+        let starts = crate::release_rhythm::line_starts(tags.iter().map(|t| (1, t)), &state);
+        let rhythm = crate::cache::read::rhythm_of(1, &tags, &state).unwrap();
+        (rhythm, starts.unwrap())
+    }
+
+    /// Re-review of #979: a patch placed on a chain row that the prune
+    /// removed starts no line. Its line's first release is before the
+    /// reach. Both go by GitHub's branch point (final review): the patch
+    /// shares its line's, whatever its chain place. The stored place
+    /// stays, as `unreleased` counts from it.
+    #[tokio::test]
+    async fn a_patch_on_a_pruned_chain_row_starts_no_line() {
+        use crate::release_rhythm::Rhythm;
+        let (_dir, cache) = pruned_chain_releases(
+            "landed-pruned-patch",
+            &[
+                ("r-2025a", 'e', 160.0, 0, 100),
+                ("r-2025b", 'e', 130.0, 0, 200),
+                ("r-2025c", 'e', 100.0, 0, 300),
+                ("r-2025d", 'e', 70.0, 0, 400),
+                // Tagged at `c`, now before the reach.
+                ("r-2026a", 'c', 40.0, 0, 500),
+                // Its patch, cut from `c`, in the reach.
+                ("r-2026a-fix", 'd', 10.0, 1, 500),
+                // A new line at `a`.
+                ("r-2026b", 'a', 1.0, 2, 600),
+            ],
+        )
+        .await;
+        let conn = Connection::open(cache.path()).unwrap();
+        let tags = crate::cache::read::release_tags(&conn, 1).unwrap();
+        let fix = tags.iter().find(|t| t.tag.name == "r-2026a-fix").unwrap();
+        assert_eq!(fix.base_seq, Some(1), "the stored place stays");
+        // Six line starts 30 days apart (the last 39), and the patch left
+        // out.
+        let (rhythm, starts) = stored_rhythm(&cache);
+        let Rhythm::Usual(u) = rhythm else {
+            panic!("no number: {rhythm:?}");
+        };
+        assert_eq!((u.gaps(), u.left_out("patch")), (5, 1));
+        assert_eq!(u.left_out("off_main"), 0);
+        assert_eq!(u.last_tag, "r-2026b");
+        assert!(!starts.contains(&"r-2026a-fix".to_owned()), "{starts:?}");
+    }
+
+    /// Final review of #979: a line start placed on a chain row that the
+    /// prune removed, still in the reach (30.5 days old: the reach of
+    /// releases is 31 days, the chain keeps 30). It starts its line: no
+    /// gap stretches over it. Read by its chain place, it was left out,
+    /// and one gap of 69.5 days took the place of two.
+    #[tokio::test]
+    async fn a_line_start_on_a_pruned_chain_row_counts() {
+        use crate::release_rhythm::Rhythm;
+        let (_dir, cache) = pruned_chain_releases(
+            "landed-pruned-start",
+            &[
+                ("r-2025a", 'e', 160.0, 0, 100),
+                ("r-2025b", 'e', 130.0, 0, 200),
+                ("r-2025c", 'e', 100.0, 0, 300),
+                ("r-2025d", 'e', 70.0, 0, 400),
+                // Tagged at `c`, in the reach; `c` is pruned.
+                ("r-2026a", 'c', 30.5, 1, 500),
+                ("r-2026b", 'a', 1.0, 2, 600),
+            ],
+        )
+        .await;
+        let conn = Connection::open(cache.path()).unwrap();
+        let tags = crate::cache::read::release_tags(&conn, 1).unwrap();
+        let start = tags.iter().find(|t| t.tag.name == "r-2026a").unwrap();
+        assert_eq!(start.base_seq, Some(1), "the stored place stays");
+        let (rhythm, starts) = stored_rhythm(&cache);
+        assert_eq!(
+            starts,
+            [
+                "r-2025a", "r-2025b", "r-2025c", "r-2025d", "r-2026a", "r-2026b"
+            ]
+        );
+        let Rhythm::Usual(u) = rhythm else {
+            panic!("no number: {rhythm:?}");
+        };
+        // Gaps of 30, 30, 30, 39.5 and 29.5 days.
+        const DAY: i64 = 86_400_000;
+        assert_eq!((u.gaps(), u.p50_ms), (5, 30 * DAY));
+        assert_eq!(u.p75_ms, 30 * DAY);
+        assert_eq!((u.left_out("off_main"), u.left_out("patch")), (0, 0));
+    }
+
+    /// #879: the schema refuses a branch point on a moving tag, on a
+    /// prerelease or below 0, and a known line with no branch point.
+    #[tokio::test]
+    async fn release_branch_points_hold_their_invariants() {
+        let (_dir, cache) = setup("landed-point-checks", Vec::new()).await;
+        let conn = Connection::open(cache.path()).unwrap();
+        let insert = |name: &str, flags: (i64, i64), point: Option<i64>, known: Option<i64>| {
+            conn.execute(
+                "INSERT INTO release_tags (repo_db_id, name, commit_oid, at_ms, prerelease,
+                   moving, base_seq, branch_point, line_known)
+                 VALUES (1, ?1, ?2, 0, ?3, ?4, NULL, ?5, ?6)",
+                rusqlite::params![name, "a".repeat(40), flags.0, flags.1, point, known],
+            )
+        };
+        assert!(insert("ok", (0, 0), Some(5), Some(1)).is_ok());
+        assert!(insert("not-read", (0, 0), Some(5), None).is_ok());
+        assert!(insert("moving", (0, 1), Some(5), None).is_err());
+        assert!(insert("pre", (1, 0), Some(5), None).is_err());
+        assert!(insert("below", (0, 0), Some(-1), None).is_err());
+        assert!(insert("known", (0, 0), None, Some(1)).is_err());
+        assert!(insert("two", (0, 0), Some(5), Some(2)).is_err());
     }
 
     /// NEX-277: two processes share the cache. A holds the claim and
@@ -19150,6 +19377,7 @@ mod flow_rows {
                 },
                 moving: false,
                 base_seq: Some(1),
+                branch_point: None,
             }],
             complete_from_ms: 0,
             only_prereleases: false,
@@ -19263,6 +19491,7 @@ mod flow_rows {
                 },
                 moving: false,
                 base_seq: Some(1),
+                branch_point: None,
             }],
             complete_from_ms: 0,
             only_prereleases: false,
@@ -19321,6 +19550,7 @@ mod flow_rows {
                 },
                 moving: false,
                 base_seq: Some(1),
+                branch_point: None,
             }],
             complete_from_ms: 0,
             only_prereleases: false,
@@ -19372,6 +19602,7 @@ mod flow_rows {
             },
             moving: base.is_none(),
             base_seq: base,
+            branch_point: None,
         };
         let mut first = landed(
             vec![
@@ -19505,6 +19736,7 @@ mod flow_rows {
             },
             moving: false,
             base_seq: Some(base),
+            branch_point: None,
         };
         // a (#5, a stored PR row updated at 10), b (#6) and c (#7); d is a
         // push. v0.9.0 holds a, v1.0.0 holds b: its own commit.
@@ -19719,6 +19951,7 @@ mod flow_rows {
             },
             moving: false,
             base_seq: Some(base),
+            branch_point: None,
         };
         let mut read = landed(
             vec![
@@ -19905,6 +20138,7 @@ mod flow_rows {
                 },
                 moving: false,
                 base_seq: Some(1),
+                branch_point: None,
             }],
             complete_from_ms: 0,
             only_prereleases: false,
@@ -20113,6 +20347,7 @@ mod flow_rows {
             },
             moving: false,
             base_seq: Some(base),
+            branch_point: None,
         };
         read.releases = Some(ReleasesRead::Read {
             source: TagSource::Releases,
@@ -20248,6 +20483,7 @@ mod flow_rows {
             },
             moving: false,
             base_seq: Some(base),
+            branch_point: None,
         };
         read.releases = Some(ReleasesRead::Read {
             source: TagSource::Releases,
@@ -20410,6 +20646,7 @@ mod flow_rows {
                 },
                 moving: false,
                 base_seq: Some(6),
+                branch_point: None,
             }],
             complete_from_ms: 0,
             only_prereleases: false,
@@ -20503,6 +20740,7 @@ mod flow_rows {
                 },
                 moving: false,
                 base_seq: Some(6),
+                branch_point: None,
             }],
             complete_from_ms: 0,
             only_prereleases: false,
@@ -20601,6 +20839,7 @@ mod flow_rows {
                 },
                 moving: false,
                 base_seq: Some(2),
+                branch_point: None,
             }],
             complete_from_ms: 0,
             only_prereleases: false,
@@ -21456,6 +21695,7 @@ mod flow_rows {
             },
             moving: false,
             base_seq: Some(1),
+            branch_point: None,
         };
         let tag = |name: &str, flag: bool, at_ms: i64| marked(name, flag, false, at_ms);
         let pre = |name: &str, at_ms: Option<i64>, only: bool| Prerelease {
@@ -21722,6 +21962,7 @@ mod flow_rows {
                 },
                 moving: false,
                 base_seq: Some(1),
+                branch_point: None,
             }],
             complete_from_ms: 0,
             only_prereleases: false,
@@ -21787,6 +22028,7 @@ mod flow_rows {
             },
             moving: false,
             base_seq: Some(base),
+            branch_point: None,
         };
         let read = |tags: Vec<StoredTag>, only: bool| {
             let commits = vec![commit(21, 'b', 0, PrLink::Pr(70), Some("Fix"))];
@@ -21909,6 +22151,7 @@ mod flow_rows {
                     },
                     moving: false,
                     base_seq: Some(1),
+                    branch_point: None,
                 })
                 .collect();
             read.releases = Some(ReleasesRead::Read {
@@ -22047,6 +22290,7 @@ mod flow_rows {
                         },
                         moving: false,
                         base_seq,
+                        branch_point: None,
                     })
                     .collect();
                 read.releases = Some(ReleasesRead::Read {
@@ -22727,6 +22971,7 @@ mod flow_rows {
                 },
                 moving: false,
                 base_seq: Some(place),
+                branch_point: None,
             }],
             complete_from_ms: 0,
             only_prereleases: false,
@@ -23157,6 +23402,7 @@ mod flow_rows {
                 },
                 moving: false,
                 base_seq: Some(3),
+                branch_point: None,
             }],
             complete_from_ms: 0,
             only_prereleases: false,
@@ -24023,6 +24269,7 @@ mod flow_rows {
                             },
                             moving: *moving,
                             base_seq: (!moving && *base > 0).then_some(*base),
+                            branch_point: None,
                         }
                     })
                     .collect(),
@@ -24150,6 +24397,7 @@ mod flow_rows {
                 },
                 moving: false,
                 base_seq: Some(2),
+                branch_point: None,
             }],
             complete_from_ms: 0,
             only_prereleases: false,
@@ -24512,6 +24760,7 @@ mod flow_rows {
                     },
                     moving: false,
                     base_seq,
+                    branch_point: None,
                 }],
             },
             complete_from_ms: 0,
@@ -25643,6 +25892,7 @@ mod flow_rows {
             },
             moving: false,
             base_seq: Some(seq),
+            branch_point: None,
         };
         l.releases = Some(ReleasesRead::Read {
             source: TagSource::Releases,
@@ -41262,6 +41512,7 @@ fn step_103_keeps_the_change_log_and_its_sequence() {
            VALUES ('pr:a', 'pr:a', 'released', 'v1.0.0-rc.1', 1, 1, 0),
                   ('pr:a', 'pr:a', 'merged', 'merged', 1, 1, 0);
          DELETE FROM change_events WHERE seq = 2;
+         ALTER TABLE release_tags DROP COLUMN line_known; ALTER TABLE release_tags DROP COLUMN branch_point;
          ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
          DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
          DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;

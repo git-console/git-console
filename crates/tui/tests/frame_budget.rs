@@ -3214,6 +3214,7 @@ fn open_full_landed_with(app: &mut ngt_tui::app::App, outside: u64) -> ngt_core:
                             },
                             moving: false,
                             base_seq: Some(full_landed_seq(i)),
+                            branch_point: None,
                         })
                         .collect(),
                     unreleased: ngt_core::landed::Unreleased::Known(ngt_core::landed::Waiting {
@@ -4032,6 +4033,7 @@ fn a_pr_view_with_the_numbers_that_wait_repaints_within_budget() {
             },
             moving: false,
             base_seq: Some(20 + i),
+            branch_point: None,
         })
         .collect();
     let state = ngt_core::landed::TagState {
@@ -4092,7 +4094,7 @@ fn a_pr_view_with_the_numbers_that_wait_repaints_within_budget() {
     for (stage, says) in [
         (Stage::Review, "merged PRs here"),
         (Stage::MainCi, "usually done by"),
-        (Stage::Unreleased, "stable releases about every"),
+        (Stage::Unreleased, "new release lines about every"),
     ] {
         let mut view = queue::every_review_view();
         if stage == Stage::Review {
@@ -5332,6 +5334,7 @@ fn a_following_tab_with_the_numbers_that_wait_repaints_within_budget() {
             },
             moving: false,
             base_seq: Some(20 + i),
+            branch_point: None,
         })
         .collect();
     let state = ngt_core::landed::TagState {
@@ -5436,7 +5439,7 @@ fn a_following_tab_with_the_numbers_that_wait_repaints_within_budget() {
     let screen = shown.backend().to_string();
     assert!(
         screen.contains("usually done by")
-            || screen.contains("stable releases about every")
+            || screen.contains("new release lines about every")
             || screen.contains("merged PRs here"),
         "{screen}"
     );

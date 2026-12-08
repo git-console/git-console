@@ -2866,6 +2866,9 @@ pub struct LandedWork {
     pub tags: Vec<StoredTag>,
     /// The last read of the tag list, successful or not.
     pub tags_attempt_ms: Option<i64>,
+    /// From where the stored list is whole (#879): a stored branch point
+    /// says whether its line is known only as of this start.
+    pub tags_complete_from_ms: Option<i64>,
     /// When the default branch was last rewritten (#902): the newest force
     /// push to it that dropped commits, as the cache's `REWRITES_SQL` finds
     /// it. `None`: none stored.
@@ -3306,8 +3309,43 @@ pub struct StoredTag {
     pub moving: bool,
     /// The chain number of the newest chain commit it holds; 0 when it
     /// holds none. `None`: not known (not tried yet, held back by
-    /// `PLACES_PER_SYNC`, or not proved).
+    /// `PLACES_PER_SYNC`, or not proved). A release published before the
+    /// reach holds no commit that landed in it: 0, never placed (#879).
     pub base_seq: Option<i64>,
+    /// Only for a stable release in the part of the list read whole, of a
+    /// repo whose lines go by branch point (#879,
+    /// `release_rhythm::by_version`: a name there is not semver): where it
+    /// left the default branch, in the reach and before it (final review
+    /// of #979). `None`: not read, and every other release: a repo whose
+    /// names are all semver needs none. `base_seq` is never used for the
+    /// line: the chain prune removes rows while a release on them is still
+    /// in the window.
+    pub branch_point: Option<BranchPoint>,
+}
+
+/// Where a release left the default branch (#879), for the release
+/// rhythm's lines.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BranchPoint {
+    /// The commits of the default branch it holds: the count of the tip's
+    /// history less GitHub's `aheadBy` of a compare with the tip. It stays
+    /// the same when the tip moves, so a stored one is kept for the
+    /// release at the same commit.
+    pub commits: i64,
+    /// More commits than the branch had at the start of the part of the
+    /// list read whole (`history(until:)`): its line started in that part.
+    /// `None`: not known, as of the read that stored it.
+    pub known: Option<bool>,
+}
+
+/// Branch points as a host read them (#879): for each tag asked, in its
+/// order, the commits of the default branch it holds (`None`: the tag is
+/// gone), and how many of the tip's commits are dated up to the time
+/// asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BranchPoints {
+    pub points: Vec<Option<i64>>,
+    pub until_commits: i64,
 }
 
 /// A tag that has no digit in its name moves (founder, 2026-09-26):
@@ -3412,7 +3450,9 @@ fn release_in(
 }
 
 /// The time from which a read of releases at `now_ms` lists every
-/// release: older ones cannot hold a commit that landed in reach.
+/// release: older ones cannot hold a commit that landed in reach. The
+/// read goes on past it for the release rhythm (#879,
+/// `release_rhythm::read_enough`).
 pub fn tags_from(now_ms: i64) -> i64 {
     now_ms - REACH.as_millis() as i64 - 86_400_000
 }
@@ -3552,9 +3592,13 @@ pub fn unreleased(
         return u;
     }
     // A cut list misses releases published before its end: one of them
-    // may hold a commit that landed before that end. The list never holds
-    // a release from before the reach, so a waiting commit whose landing
-    // is not stored (pruned, or never listed by GitHub) may be in one.
+    // may hold a commit that landed before that end. The list also holds
+    // releases from before the reach (#879), but they are never placed
+    // (`base_seq` 0), and none can hold a waiting commit: the stored chain
+    // is pruned to the oldest landing in reach, so `commits` counts only
+    // chain commits that landed in it. A waiting commit whose landing is
+    // not stored (pruned, or never listed by GitHub) may be in a release
+    // the list missed.
     let whole = state
         .complete_from_ms
         .is_some_and(|from| oldest_landed_ms.is_some_and(|l| from <= l));
@@ -4753,12 +4797,21 @@ async fn releases<P: crate::provider::Provider>(
     host: &str,
 ) -> crate::Result<(ChainUpdate, ReleasesRead, Vec<(String, RevertRead)>)> {
     let from = tags_from(now_ms);
-    let mut list = provider.tags(&work.node_id, from).await?;
-    // Of the whole list: the reach below drops the older ones (#904).
+    // The names stored as moving, by `moved_before`'s rule below: the
+    // read counts line starts as the rows do (#879).
+    let moved: HashSet<String> = (work.tags.iter())
+        .filter(|b| b.moving && !work.rewritten_ms.is_some_and(|f| b.tag.at_ms < f))
+        .map(|b| b.tag.name.clone())
+        .collect();
+    let mut list = provider.tags(&work.node_id, from, &moved).await?;
+    // Of the whole list, before the git tags are cut to the reach (#904).
     let only_prereleases = list.only_prereleases();
-    // A release published before the reach cannot hold a commit that
-    // landed in it; placing it would cost a compare for nothing.
-    list.tags.retain(|t| t.at_ms >= from);
+    // A git tag's time is its commit's: the release rhythm has no use for
+    // old ones (#879), and a release published before the reach holds no
+    // commit that landed in it.
+    if list.source != TagSource::Releases {
+        list.tags.retain(|t| t.at_ms >= from);
+    }
     let stored: HashMap<&str, &StoredTag> =
         work.tags.iter().map(|t| (t.tag.name.as_str(), t)).collect();
     // A name without a digit, or a tag seen at another commit before.
@@ -4779,19 +4832,42 @@ async fn releases<P: crate::provider::Provider>(
     let moves =
         |t: &Tag, rewrite: bool| moved_before(t) || (changed(t) && !rewrite && !before_rewrite(t));
     let placed = |t: &Tag| stored.get(t.name.as_str()).and_then(|b| b.base_seq);
+    // #879: the branch point read for the rhythm, never of a moving tag.
+    let point_of = |tag: &Tag, moving: bool, points: &HashMap<String, BranchPoint>| {
+        (points.get(tag.name.as_str()).copied()).filter(|_| !moving)
+    };
+    // #879: the releases published before the reach stay for the release
+    // rhythm. Each holds no commit that landed in reach: it is not placed,
+    // which would cost a compare each.
+    let old_tag = |tag: Tag, moving: bool, points: &HashMap<String, BranchPoint>| StoredTag {
+        base_seq: (!moving).then_some(0),
+        branch_point: point_of(&tag, moving, points),
+        tag,
+        moving,
+    };
     // Nothing to place and nothing new read: keep the chain as it is. A
     // tag at another commit reads the chain: a rewrite can have moved it.
     if reader.is_none()
         && !work.chain.is_empty()
-        && (list.tags.iter()).all(|t| !changed(t) && (moved_before(t) || placed(t).is_some()))
+        && (list.tags.iter())
+            .all(|t| !changed(t) && (t.at_ms < from || moved_before(t) || placed(t).is_some()))
     {
+        // The stored chain's top: a commit of the branch to compare with.
+        let top = (work.chain_top)
+            .and_then(|top| work.chain.iter().find(|(_, s)| **s == top))
+            .map(|(oid, _)| oid.as_str());
+        let points = branch_points(provider, work, top, &list, &moved_before).await;
         let tags = list
             .tags
             .into_iter()
             .map(|tag| {
                 let moving = moved_before(&tag);
+                if tag.at_ms < from {
+                    return old_tag(tag, moving, &points);
+                }
                 StoredTag {
                     base_seq: placed(&tag).filter(|_| !moving),
+                    branch_point: point_of(&tag, moving, &points),
                     tag,
                     moving,
                 }
@@ -4849,8 +4925,17 @@ async fn releases<P: crate::provider::Provider>(
     // The read met the stored chain below its top, or not at all: a force
     // push dropped commits, and its tags may point elsewhere now.
     let rewrite = update.reset || update.cut_above.is_some();
+    // The same moving rule as the rows stored below (#902, #917).
+    let points = branch_points(provider, work, Some(r.tip.as_str()), &list, |t| {
+        moves(t, rewrite)
+    })
+    .await;
     for tag in list.tags {
         let moving = moves(&tag, rewrite);
+        if tag.at_ms < from {
+            tags.push(old_tag(tag, moving, &points));
+            continue;
+        }
         // A tag at another commit is placed again: the rewrite moved it.
         let kept = placed(&tag).filter(|s| {
             !moving && !changed(&tag) && !update.reset && update.cut_above.is_none_or(|c| *s <= c)
@@ -4883,6 +4968,7 @@ async fn releases<P: crate::provider::Provider>(
             .await?
         };
         tags.push(StoredTag {
+            branch_point: point_of(&tag, moving, &points),
             tag,
             moving,
             base_seq,
@@ -4898,6 +4984,113 @@ async fn releases<P: crate::provider::Provider>(
         },
         reverts_in(&chain).collect(),
     ))
+}
+
+/// The branch point of each stable release in the part of the list read
+/// whole, by name, when the repo's lines go by branch point (#879,
+/// re-review of #979: `release_rhythm::by_version` over the stable
+/// releases of that part, as the rhythm decides it). In the reach too
+/// (final review of #979): the rhythm never takes a line from the stored
+/// chain. `moving`: the moving rule of the rows stored. A repo whose
+/// stable releases there are all semver asks nothing.
+///
+/// A branch point stored for the release at the same commit is kept: it
+/// stays the same when the tip moves. Whether its line is known is
+/// decided against the start of the part of the list read whole, so a
+/// stored answer holds only while that start stays. Else one query reads
+/// the others, newest first, at most `COMPARE_MAX`, by a compare with the
+/// branch at `tip` (a commit, never a branch name), and how many of its
+/// commits are dated up to that start. One query per read, 1 point: a
+/// window with more releases to ask gets the rest in the next reads, and
+/// until then the rhythm says `unplaced`.
+///
+/// A query that fails never fails the read of releases: the rows stay,
+/// with what was stored, and a line that cannot be decided is not known
+/// (`release_rhythm::Rhythm::Unplaced`). It is logged.
+async fn branch_points<P: crate::provider::Provider>(
+    provider: &P,
+    work: &LandedWork,
+    tip: Option<&str>,
+    list: &TagList,
+    moving: impl Fn(&Tag) -> bool,
+) -> HashMap<String, BranchPoint> {
+    use crate::release_rhythm::{COMPARE_MAX, by_version};
+    if list.source != TagSource::Releases {
+        return HashMap::new();
+    }
+    let stable = |t: &&Tag| !is_prerelease(t) && !moving(t);
+    let mut window: Vec<&Tag> = (list.tags.iter())
+        .filter(|t| t.at_ms >= list.complete_from_ms)
+        .filter(stable)
+        .collect();
+    if by_version(window.iter().copied()) || window.is_empty() {
+        return HashMap::new();
+    }
+    let kept = |t: &Tag| {
+        (work.tags.iter())
+            .find(|s| s.tag.name == t.name && s.tag.commit_oid == t.commit_oid)
+            .and_then(|s| s.branch_point)
+    };
+    let same_start = work.tags_complete_from_ms == Some(list.complete_from_ms);
+    let stored = |window: &[&Tag]| -> HashMap<String, BranchPoint> {
+        (window.iter())
+            .filter_map(|&t| {
+                let p = kept(t)?;
+                let known = p.known.filter(|_| same_start);
+                Some((t.name.clone(), BranchPoint { known, ..p }))
+            })
+            .collect()
+    };
+    if same_start
+        && window
+            .iter()
+            .all(|&t| kept(t).is_some_and(|p| p.known.is_some()))
+    {
+        return stored(&window);
+    }
+    // Newest first: the newest lines matter most.
+    window.sort_by(|a, b| (b.at_ms, &b.name).cmp(&(a.at_ms, &a.name)));
+    let ask: Vec<String> = (window.iter())
+        .filter(|&&t| kept(t).is_none())
+        .take(COMPARE_MAX)
+        .map(|t| t.name.clone())
+        .collect();
+    let read = match tip {
+        Some(tip) => (provider
+            .branch_points(&work.node_id, tip, list.complete_from_ms, &ask)
+            .await)
+            .and_then(|r| {
+                if r.points.len() == ask.len() {
+                    Ok(r)
+                } else {
+                    Err(crate::Error::Internal(
+                        "branch points of other releases".into(),
+                    ))
+                }
+            }),
+        None => Err(crate::Error::Internal(
+            "no branch tip to compare with".into(),
+        )),
+    };
+    let read = match read {
+        Ok(read) => read,
+        Err(e) => {
+            tracing::warn!("release branch points not read: {}", e.log_text());
+            return stored(&window);
+        }
+    };
+    let new: HashMap<&str, i64> = (ask.iter())
+        .zip(&read.points)
+        .filter_map(|(name, p)| Some((name.as_str(), (*p)?)))
+        .collect();
+    (window.iter())
+        .filter_map(|&t| {
+            let commits =
+                (kept(t).map(|p| p.commits)).or_else(|| new.get(t.name.as_str()).copied())?;
+            let known = Some(commits > read.until_commits);
+            Some((t.name.clone(), BranchPoint { commits, known }))
+        })
+        .collect()
 }
 
 /// The numbered chain both ways, and the first parents read: those below
@@ -6048,6 +6241,7 @@ mod tests {
             },
             moving,
             base_seq: base,
+            branch_point: None,
         }
     }
 
@@ -6315,6 +6509,7 @@ mod tests {
                 .map(|t| StoredTag {
                     moving: moving_name(&t.name),
                     base_seq: base(&t.name).filter(|_| !moving_name(&t.name)),
+                    branch_point: None,
                     tag: t.clone(),
                 })
                 .collect()
@@ -6791,6 +6986,7 @@ mod tests {
             },
             moving: false,
             base_seq: Some(base),
+            branch_point: None,
         };
         let tags = [tag("v0", 1, 1), tag("n1", 2, 4), tag("v1", 3, 2)];
         let chain = |placed: Placement| {

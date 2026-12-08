@@ -1099,8 +1099,12 @@ only when the stored field of its own direction is 0.
     NEX-65). A release is a published GitHub Release (pre-releases
     marked, drafts ignored); a repo without one uses its tags. The list is
     read after each sync that lands commits, and every 15 minutes while
-    commits landed in the last 30 days. Releases published before those
-    30 days are left out. `release_tags` holds the last list as a whole,
+    commits landed in the last 30 days. The read goes on past those 30
+    days until the list holds 6 batches of releases that can start a
+    release line, at most 4 pages (#879, rule 109): the release rhythm
+    needs them. Releases
+    published before the 30 days hold no commit that landed in them:
+    `base_seq` 0, never placed. `release_tags` holds the last list as a whole,
     with the time each was published, from which time the list is
     complete (`landed_sync.tags_complete_from_ms`), and where it came from
     (`releases`, `tags`, or `none`: the repo has neither). A prerelease
@@ -1830,7 +1834,9 @@ only when the stored field of its own direction is 0.
       lowest row, if that row is still the lowest. When the numbers
       would reach 0, every row and every placed tag (`base_seq > 0`)
       moves up first, above the old top. Tags placed below the chain
-      (`base_seq = 0`) are placed again at the next read of releases.
+      (`base_seq = 0`) are placed again at the next read of releases,
+      but not those published before the reach (#879): they hold no
+      commit that landed in it.
     - What the read below finds is checked against the tip in the same
       sync: the read of releases then reads from the tip, even with no
       release to place. A sync whose read resets the chain, or cuts it
@@ -3976,6 +3982,55 @@ No CLI or MCP command starts this optional work.
       that changes files is cut, never "no marks". NULL: stored before the step; the order is then
       `fetched_at_ms`.
 
+109. Releases before the reach, for the release rhythm (schema step
+    109, #879; `design.md`, "Release rhythm").
+    ```sql
+    ALTER TABLE release_tags ADD COLUMN branch_point INTEGER
+      CHECK (branch_point IS NULL
+             OR (branch_point >= 0 AND moving = 0 AND (prerelease = 0 OR latest = 1)));
+    ALTER TABLE release_tags ADD COLUMN line_known INTEGER
+      CHECK (line_known IS NULL OR (line_known IN (0, 1) AND branch_point IS NOT NULL));
+    ```
+    - `release_tags` also holds releases published before the reach: the
+      read goes on until the list holds 6 batches of releases that can
+      start a line (`release_rhythm::read_enough`: a stable semver `.0`
+      while every stable name read is semver; else any stable release,
+      and then 7), at most 4 pages. A release stored as moving counts
+      in neither. The read stops at the
+      release that completes them; the list is whole from the oldest
+      release it looked at (by creation), or from the oldest release
+      ever when the pages ended. Such a release has `base_seq` 0: it
+      holds no commit that landed in the reach, and a chain reset or a
+      walk below the chain never sets it to NULL. A release in the reach
+      keeps its `base_seq` when the prune removes its chain row
+      (`unreleased` counts from it). The rhythm never reads `base_seq`
+      (final review of #979).
+    - When every stable name in the whole part is semver (`v1.35.8`,
+      `1.35.8`), the name says the line: no column, no query
+      (`release_rhythm::by_version`). Else every stable release in the
+      whole part, in the reach and before it, semver or not, gets
+      `branch_point`: the commits of the default branch it
+      holds, as the count of the tip's history less GitHub's `aheadBy`
+      of a compare with the tip (`Ref.compare`, the tip's oid as head).
+      It stays the same when the tip moves, so a stored one is kept for
+      the release at the same commit. `line_known` 1: the branch point
+      has more commits than the tip has up to `tags_complete_from_ms`
+      (`history(until:)`), so its line started in the whole part; 0: not.
+    - One GraphQL query reads the missing branch points, newest first, at
+      most 25, and the count up to the start. It runs only when such a
+      release has no stored branch point, or `tags_complete_from_ms`
+      moved; else the read keeps the stored ones and asks nothing. One
+      query per read: the next reads ask for the rest of a larger
+      window, and until then the rhythm says `unplaced`.
+    - A failed query never fails the read of releases: the new list is
+      stored, each release keeps its stored branch point, and
+      `line_known` stays only while `tags_complete_from_ms` stays; else
+      NULL. A failed read of releases keeps every stored row.
+    - NULL in both: every release of a repo whose names are all semver,
+      every prerelease and moving tag, every release before the whole
+      part, every row stored before the step, and a branch point not
+      read yet. A list
+      of git tags keeps only those in the reach, as before.
 ## Tests the implementation must have
 
 - Upsert of an unchanged title does not rewrite the FTS row; a changed title does.

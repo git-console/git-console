@@ -25,19 +25,19 @@ main CI 200
 not released 80
  Path    ✓ review ─ ✓ merge ─ ✓ main CI ─ ◉ release
          not released · 14m ago · landed as bbbbbbb
-         stable releases about every 7d · last one 2d before the read (4 gaps)
+         new release lines about every 7d · last one 2d before the read (4 gaps)
          first review +1d · approved +3h · merged +10m by lena-s · CI on main ✓
 
 not released 120
  Path    ✓ review ─ ✓ merge ─ ✓ main CI ─ ◉ release
          not released · 14m ago · landed as bbbbbbb
-         stable releases about every 7d · last one 2d before the read (4 gaps, 31 days, GitHub Releases)
+         new release lines about every 7d · last one 2d before the read (4 gaps, 31 days, GitHub Releases)
          first review +1d · approved +3h · merged +10m by lena-s · CI on main ✓
 
 not released 200
  Path    ✓ review ─ ✓ merge ─ ✓ main CI ─ ◉ release
          not released · 14m ago · landed as bbbbbbb
-         stable releases about every 7d · last one 2d before the read
+         new release lines about every 7d · last one 2d before the read
          (4 gaps)
          first review +1d · approved +3h · merged +10m by lena-s
          · CI on main ✓

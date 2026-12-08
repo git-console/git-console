@@ -125,8 +125,21 @@ actionable.
   merged back is its own merge base, off the first-parent chain: it is
   placed from its newest ancestors (`ancestors`, IDs only) and one
   compare with the next chain commit up.
-  A release page of 50 reaches years back: drop what was published
-  before the reach, or each old release costs a compare.
+  A release page of 50 reaches years back: never place what was
+  published before the reach, or each old release costs a compare.
+  The release rhythm (#879) reads their branch points in one query
+  instead, when a stable name is not semver (`points_query`):
+  `ref(qualifiedName: "refs/tags/…") { compare(headRef: $head) {
+  aheadBy } }`, aliased per tag, with the tip's history count and
+  `history(until:)`: 1 point, about 1 s for 7 and 1.6 to 1.8 s for 25
+  (2026-12-08). `aheadBy` is the count of the tip's commits the tag
+  lacks, so `total − aheadBy` stays the same when the tip moves. A gone
+  ref is `null`, with no error. Pass the tip's commit oid as `headRef`:
+  a name GitHub cannot resolve gives `"compare": null` with a
+  `NOT_FOUND` error at `[…, "compare"]`, which fails the whole query
+  (`Client::graphql`), and an oid it does not have gives an error with
+  no type ("Something went wrong"). GraphQL's `Comparison` has no merge
+  base field.
 - `pulls/{n}/files` diffs from the merge base, not from `base.sha` (the
   base tip). The old side of a file is the new text with the hunks undone
   (`diff::sides`, NEX-72). Each file's `sha` is its blob at the head; for

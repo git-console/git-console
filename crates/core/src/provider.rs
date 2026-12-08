@@ -910,13 +910,32 @@ pub trait Provider {
         async { Err(crate::Error::NotImplemented("merge base of a branch")) }
     }
 
-    /// A repo's published releases, newest first, back to `from_ms`; its
-    /// tags if it has no published release (NEX-65).
+    /// A repo's published releases, newest first, back to `from_ms` and
+    /// on until the release rhythm has its line starts
+    /// (`release_rhythm::read_enough`, #879), with a page cap; its tags if
+    /// it has no published release (NEX-65). `moved`: the names the stored
+    /// list holds as moving, which start no line.
     fn tags(
         &self,
         repo_node_id: &str,
         from_ms: i64,
+        moved: &std::collections::HashSet<String>,
     ) -> impl Future<Output = Result<crate::landed::TagList>> + Send;
+
+    /// Where releases left the default branch (#879): for each tag in
+    /// `tags`, the commits of the branch it holds, by a compare with the
+    /// branch at `tip` (a commit oid, never a branch name), and how many
+    /// of the tip's commits are dated up to `until_ms`. A host that cannot
+    /// read them fails: the release rhythm then says it does not know.
+    fn branch_points(
+        &self,
+        _repo_node_id: &str,
+        _tip: &str,
+        _until_ms: i64,
+        _tags: &[String],
+    ) -> impl Future<Output = Result<crate::landed::BranchPoints>> + Send {
+        async { Err(crate::Error::NotImplemented("branch points of releases")) }
+    }
 
     /// Blobs of a repo by oid, for diff syntax colour (NEX-72). An oid the
     /// host does not have, or that is not a blob, is `None`.
@@ -1468,8 +1487,19 @@ impl<P: Provider> Provider for Guarded<P> {
         &self,
         repo_node_id: &str,
         from_ms: i64,
+        moved: &std::collections::HashSet<String>,
     ) -> impl Future<Output = Result<crate::landed::TagList>> + Send {
-        self.inner.tags(repo_node_id, from_ms)
+        self.inner.tags(repo_node_id, from_ms, moved)
+    }
+
+    fn branch_points(
+        &self,
+        repo_node_id: &str,
+        tip: &str,
+        until_ms: i64,
+        tags: &[String],
+    ) -> impl Future<Output = Result<crate::landed::BranchPoints>> + Send {
+        self.inner.branch_points(repo_node_id, tip, until_ms, tags)
     }
 
     fn blobs(

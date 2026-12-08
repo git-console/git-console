@@ -122,7 +122,7 @@ tool copies the matching section into the GitHub release notes.
   (#669 items 1 and 2), in the preview of its row, under the Path, in
   the PR view's words: at main CI, `CI on main usually done by 10:23
   (20 landings, 10 days, Actions first attempts)`, a clock time in the
-  local zone; while not released, `stable releases about every 7d ·
+  local zone; while not released, `new release lines about every 7d ·
   last one 2d before the read (4 gaps, 31 days, GitHub Releases)`. In a
   narrow preview the source goes first, then the window; the count
   stays. Too few, not known, or another stage: no line. The read of
@@ -131,7 +131,7 @@ tool copies the matching section into the GitHub release notes.
   1 and 2), on a muted row under the Path: at main CI, `CI on main
   usually done by 12:23 (20 landings, 10 days, Actions first
   attempts)`, a clock time in the local zone; while not released,
-  `stable releases about every 7d · last one 2d before the read (4
+  `new release lines about every 7d · last one 2d before the read (4
   gaps, 31 days, GitHub Releases)`. At 80 columns the source goes
   first, then the window; the count stays. Too few, not known, or
   another stage: no row. From the PR's read: no new read.
@@ -152,14 +152,26 @@ tool copies the matching section into the GitHub release notes.
   count; a re-run never does. Under 20, a spread over 3 times the
   median, no Actions push run, or a runs list never read: `"unknown"`
   with `main_ci_usual_unknown`. No schema step. The views follow.
-- Release rhythm beside "not released" (#669 item 2): `pr status` gives
-  a merged change that waits for a release its repo's
-  `release_rhythm`, the median gap between stable GitHub Releases that
-  hold commits of the default branch, with its count, window and
-  source; `ngt landed`'s `branch` records give it while commits wait.
-  Prereleases are left out and counted apart. Under 5 releases, uneven
-  gaps, a list never read, or a repo with only git tags: `"unknown"`
-  and why, never a number. A repo with no releases says nothing.
+- Release rhythm beside "not released" (#669 item 2, #879): `pr status`
+  gives a merged change that waits for a release its repo's
+  `release_rhythm`: the median gap between the starts of its release
+  lines, by the publish times of its stable GitHub Releases, with the
+  count, window and source; `ngt landed`'s `branch` records give it
+  while commits wait. When every stable name is semver (`v1.35.8`), a
+  line is a `major.minor`; else every release goes by its branch point
+  on the default branch (yt-dlp's `2025.09.26` and `2025.10.14`). A
+  line starts at its first stable release: kubernetes and fzf count
+  their minors, neovim v0.12.0 and not v0.12.1. The read of releases
+  goes on past the 31 days until it holds 6 line starts, at most 4
+  pages; a repo with a name that is not semver costs one branch-point
+  query (1 point) for its stable releases, in the 31 days too, kept per
+  commit. Prereleases, moving
+  tags, patches (`patches`) and lines that may have started before the
+  part of the list read whole (`unknown_lines`) are left out and
+  counted apart. Under 5 line starts, uneven gaps, a semver line that
+  started inside the window at a time not known, a list never read, or
+  a repo with only git tags: `"unknown"` and why, never a number. A
+  repo with no releases says nothing.
 - Landed takes the `:ci` board's `ci:retried` (#870): the commit passes,
   and a workflow's newest attempt passed after a failed attempt on the
   same commit. A commit whose CI is not known, or whose re-run passed

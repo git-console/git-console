@@ -2392,25 +2392,62 @@ is the form for a column or a cut line; wide is the form for text.
   ended, and a row at another stage have none. The log's pass and the
   sync's list of followed repos do not read it.
 - Release rhythm beside "not released" (#669 item 2, doc 70 part 1, doc
-  72 section 3): how often the repo publishes a stable release that
-  holds commits of its default branch, as the mockup's `last gaps 7 7 6
+  72 section 3): how often the repo starts a new line of stable
+  releases (#879, founder 2026-12-08), as the mockup's `last gaps 7 7 6
   7 d · about every 7 d`:
   ```
-  stable releases about every 7d · last one 4d before the read (4 gaps, 31 days, GitHub Releases)
+  new release lines about every 7d · last one 4d before the read (4 gaps, 31 days, GitHub Releases)
   ```
-  The gaps are between the stored GitHub Releases, by publish time, in
-  the part of the list ngt read whole: about 31 days before the read,
-  or less when GitHub's pages ran out (the window then says so). The
-  median, by nearest rank (`stats::Measure`, rule `release_gap`), from
-  4 gaps (5 releases): with 5 gaps a repo that releases each week would
-  never have a number in 31 days. Prereleases are left out and counted
-  apart, so the words say "stable"; ngt never stores a draft. A moving
-  tag and a release that holds no commit of the branch (a patch of an
-  older line) are left out too. Releases within an hour of the one
-  before are one batch (doc 70: grafana's "16 m" was patch batches).
-  The time since the last release is as of the read, never now. No
-  line: under 5 stable releases, gaps not even (a 75th percentile over
-  3 times the 25th), a release in the window not placed yet, a list
+  The words say "new release lines" (founder, 2026-12-08): the number is
+  the gap between line starts, and a repo can ship patches more often.
+  A line, by one rule for the whole repo: when every stable release in
+  the part read whole that does not move has a name that parses as
+  semver (`v1.35.8`, `1.35.8`, an optional `v`), each is in the line of
+  its `major.minor`. Else each, semver or not, is in the line of its
+  branch point, where it left the default branch (yt-dlp's `2025.09.26`
+  is not semver and its `2025.10.14` is; grafana/loki's
+  `operator/v0.12.0` stands among `v3.x`): GitHub's count of the
+  branch commits it holds (the tip's count less `aheadBy`, one query,
+  kept while the release stays at its commit), in the 31 days of the
+  reach and before them alike (final review of #979). The stored chain
+  is never a line key: the prune removes its rows after 30 days, while a
+  release on them is in the window for one more day, and its places are
+  not GitHub's counts. Rows stay keyed on stable IDs; the name only
+  decides the line. A line starts at its first stable release. The gaps
+  are between line starts, by publish time, in the part of the list ngt
+  read whole. A line whose first release may be before that part is
+  not known and is left out, never guessed: a semver line whose first
+  release there is not its `.0`, and a branch point dated up to the
+  start of that part (`history(until:)`). A semver line seen first at a patch above the lowest line
+  start started inside the window at a time not known (its `.0` is
+  only a prerelease, or was deleted): no number, never a gap stretched
+  over it. A lower line (a backport) started before the window. So
+  kubernetes counts its minors, vscode its `.0`s, fzf its minors, and
+  neovim v0.12.0, never v0.12.1. A repo whose stable names are all
+  semver asks GitHub nothing more. A repo with a name that is not
+  semver asks for the branch point of every stable release in the
+  whole part: one query of at most 25, 1 point, newest first, only for
+  a release with no stored answer (or when the start of the whole part
+  moved). A window with more gets the rest in the next reads; until
+  then the rhythm says `unplaced`, never a guess. The read goes on past the 31 days
+  until the list holds 6 batches of releases that can start a line (a
+  semver `.0` while every name is semver, else any stable release, and
+  then 7: the oldest line is not known), whatever their age, at most 4 pages
+  of 50: the window comes from the releases, not the calendar, and says
+  how far back they go (`5 gaps, 9 months`; days under 60 days, months
+  under a year, then years). A list cut by the page cap counts only its
+  whole part, never "no older release": next.js's canaries fill 4 pages
+  before its 6th line, so it has too few. The median, by nearest rank
+  (`stats::Measure`, rule `release_gap`), from 4 gaps (5 line starts).
+  Prereleases are left out and counted apart: a line starts at its
+  first stable release; ngt never stores a draft. A moving tag is left out too.
+  Line starts within an hour of the one before are one batch (doc 70:
+  grafana's "16 m" was patch batches).
+  The time since the last line start is as of the read, never now. No
+  line: under 5 line starts, gaps not even (a 75th percentile over 3
+  times the 25th), a release in the window whose line is not known yet
+  (its branch point not read), a semver line that
+  started inside the window at a time not known, a list
   never read (never "no releases"), and a repo with only git tags (a
   tag's time is its commit's, not a release's). A repo with no release
   and no tag says nothing. At 80 columns the source goes first, then
@@ -2422,7 +2459,7 @@ is the form for a column or a cut line; wide is the form for text.
   ```
    Path    ✓ review ─ ✓ merge ─ ✓ main CI ─ ◉ release
            not released · 14m ago · landed as bbbbbbb
-           stable releases about every 7d · last one 2d before the read (4 gaps, 31 days, GitHub Releases)
+           new release lines about every 7d · last one 2d before the read (4 gaps, 31 days, GitHub Releases)
   ```
   The Following tab says it in the preview of a row whose stage is
   `unreleased`, on a muted row under the Path, as main CI's usual time;

@@ -327,6 +327,7 @@ impl Events {
             },
             moving: false,
             base_seq: Some(1),
+            branch_point: None,
         }];
         let mut closes = ClosesRead::default();
         if fixes {
@@ -342,6 +343,7 @@ impl Events {
                     },
                     moving: false,
                     base_seq: Some(3),
+                    branch_point: None,
                 },
             );
             let read = |number: u64, issues: &[(&str, u64)]| PrCloses {
@@ -1030,6 +1032,7 @@ impl Events {
                         },
                         moving: false,
                         base_seq: Some(1),
+                        branch_point: None,
                     }],
                     complete_from_ms: 0,
                     only_prereleases: false,

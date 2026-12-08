@@ -941,8 +941,23 @@ impl Provider for GitHub {
         .await
     }
 
-    async fn tags(&self, repo_node_id: &str, from_ms: i64) -> Result<ngt_core::landed::TagList> {
-        landed::tags(&self.client, repo_node_id, from_ms).await
+    async fn tags(
+        &self,
+        repo_node_id: &str,
+        from_ms: i64,
+        moved: &std::collections::HashSet<String>,
+    ) -> Result<ngt_core::landed::TagList> {
+        landed::tags(&self.client, repo_node_id, from_ms, moved).await
+    }
+
+    async fn branch_points(
+        &self,
+        repo_node_id: &str,
+        tip: &str,
+        until_ms: i64,
+        tags: &[String],
+    ) -> Result<ngt_core::landed::BranchPoints> {
+        landed::branch_points(&self.client, repo_node_id, tip, until_ms, tags).await
     }
 
     async fn blobs(

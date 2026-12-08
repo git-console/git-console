@@ -5242,15 +5242,19 @@ mod landed {
         }
     }
 
-    /// Shapes cut from neovim/neovim (2026-09-26). Drafts and releases
-    /// whose tag is gone are skipped; the list stops at the first release
-    /// created before the time asked for, and is complete from there.
+    /// Shapes cut from neovim/neovim (2026-09-26 and 2026-12-08). Drafts
+    /// and releases whose tag is gone are skipped. Page 1 reaches the time
+    /// asked for, but holds no release that can start a line (v0.12.5 is a
+    /// patch): the read goes on (#879). Page 2 is the last, so the list
+    /// holds every release, also those before the time asked for.
     #[tokio::test]
-    async fn releases_skip_drafts_and_stop_at_the_time_asked_for() {
+    async fn releases_skip_drafts_and_read_on_past_the_time_asked_for() {
         let (server, gh) = setup().await;
-        let mock = server
+        let page1 = server
             .mock_async(|when, then| {
-                when.method("POST").body_includes("releases(first");
+                when.method("POST")
+                    .body_includes("releases(first")
+                    .json_body_includes(json!({ "variables": { "after": null } }).to_string());
                 then.status(200).json_body(json!({ "data": { "node": {
                     "__typename": "Repository",
                     "refs": { "totalCount": 63 },
@@ -5272,15 +5276,36 @@ mod landed {
                 } } }));
             })
             .await;
-        // 2026-08-26T00:00:00Z: v0.12.5 is older, so no second page.
+        let page2 = server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .body_includes("releases(first")
+                    .json_body_includes(json!({ "variables": { "after": "Y3Vyc29y" } }).to_string());
+                then.status(200).json_body(json!({ "data": { "node": {
+                    "__typename": "Repository",
+                    "refs": { "totalCount": 63 },
+                    "releases": {
+                        "pageInfo": { "hasNextPage": false, "endCursor": "Y3Vyc29yMg==" },
+                        "nodes": [
+                            { "tagName": "v0.12.4", "isDraft": false, "isPrerelease": false, "isLatest": false,
+                              "createdAt": "2026-07-05T12:07:07Z", "publishedAt": "2026-07-05T13:41:40Z",
+                              "tagCommit": { "oid": "68ea43cd0c28af25cd47731308c94fedfcfd1b0b" } },
+                            { "tagName": "v0.12.3", "isDraft": false, "isPrerelease": false, "isLatest": false,
+                              "createdAt": "2026-06-10T22:12:38Z", "publishedAt": "2026-06-10T22:57:39Z",
+                              "tagCommit": { "oid": "35b57441b0bac035dcfc591830e82abc560720b1" } }
+                        ] }
+                } } }));
+            })
+            .await;
+        // 2026-08-26T00:00:00Z: v0.12.5 is older.
         let from = 1_787_702_400_000;
-        let got = gh.tags("R_1", from).await.unwrap();
+        let got = gh.tags("R_1", from, &Default::default()).await.unwrap();
         assert_eq!(got.source, TagSource::Releases);
-        assert_eq!(got.complete_from_ms, from);
-        // More pages follow: older releases are not read (#904).
-        assert!(!got.whole);
+        // The pages ended: whole from the oldest release on.
+        assert!(got.whole);
+        assert_eq!(got.complete_from_ms, 1_781_129_558_000);
         assert_eq!(
-            got.tags,
+            got.tags[..2],
             [
                 Tag {
                     name: "nightly".into(),
@@ -5298,7 +5323,487 @@ mod landed {
                 },
             ]
         );
+        let names: Vec<&str> = got.tags.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, ["nightly", "v0.12.5", "v0.12.4", "v0.12.3"]);
+        page1.assert_async().await;
+        page2.assert_async().await;
+    }
+
+    /// A release node: tag, prerelease, created, published, commit.
+    type Node = (&'static str, bool, &'static str, &'static str, &'static str);
+
+    /// One page of vercel/next.js's releases (#879, 2026-12-08), cut to
+    /// the nodes named: the canaries are prereleases between the stable
+    /// releases.
+    fn next_page(cursor: &str, more: bool, nodes: &[Node]) -> Value {
+        let nodes: Vec<Value> = (nodes.iter())
+            .map(|(tag, pre, created, published, oid)| {
+                json!({ "tagName": tag, "isDraft": false, "isPrerelease": pre, "isLatest": false,
+                        "createdAt": created, "publishedAt": published, "tagCommit": { "oid": oid } })
+            })
+            .collect();
+        json!({ "data": { "node": {
+            "__typename": "Repository",
+            "refs": { "totalCount": 3482 },
+            "releases": {
+                "pageInfo": { "hasNextPage": more, "endCursor": cursor },
+                "nodes": nodes }
+        } } })
+    }
+
+    /// #879: the read goes on past the reach until the list holds 6
+    /// batches of releases that can start a line: junegunn/fzf's page 1
+    /// (2026-12-08), where page 1 reaches the time asked for at once. The
+    /// read stops at v0.70.0, its 6th `.0`; patches never count. The
+    /// older ones on the page are left out, and the list is whole from
+    /// v0.70.0's creation on. tmux/tmux names its releases `3.8`, `3.7c`:
+    /// not semver, so each can start a line, and the read takes 7.
+    #[tokio::test]
+    async fn releases_read_on_until_six_line_starts() {
+        let fzf: &[Node] = &[
+            (
+                "v0.75.0",
+                false,
+                "2026-11-07T11:59:24Z",
+                "2026-11-07T12:03:59Z",
+                "c7bf2b8eea25952dd257a466c0afa72faae206fb",
+            ),
+            (
+                "v0.74.5",
+                false,
+                "2026-10-11T02:35:56Z",
+                "2026-10-11T02:39:32Z",
+                "c0a193e031f01fb50bf6f7be4381990a3753f7cf",
+            ),
+            (
+                "v0.74.4",
+                false,
+                "2026-09-12T00:21:16Z",
+                "2026-09-12T00:24:35Z",
+                "a140afeb4d733cad3c96a56bf6db7e26853b6757",
+            ),
+            (
+                "v0.74.3",
+                false,
+                "2026-08-17T03:06:47Z",
+                "2026-08-17T03:10:34Z",
+                "15f64c492a08f0840b81540c7d1de35737448086",
+            ),
+            (
+                "v0.74.2",
+                false,
+                "2026-08-01T00:12:57Z",
+                "2026-08-01T00:17:03Z",
+                "3337be9d450cd349e99273a2d3985ceaf5f3753f",
+            ),
+            (
+                "v0.74.1",
+                false,
+                "2026-07-18T12:50:28Z",
+                "2026-07-18T12:54:00Z",
+                "eae8d9d27eaeffc777699c01bf8f8b8c071908c1",
+            ),
+            (
+                "v0.74.0",
+                false,
+                "2026-07-06T13:21:59Z",
+                "2026-07-06T13:33:58Z",
+                "6765f464a60e39afc20775f54f7ba40896bf1b81",
+            ),
+            (
+                "v0.73.1",
+                false,
+                "2026-05-25T05:35:21Z",
+                "2026-05-25T05:37:25Z",
+                "ce4bef75954bebd87e0886435bcf8c6904328ab0",
+            ),
+            (
+                "v0.73.0",
+                false,
+                "2026-05-23T15:15:45Z",
+                "2026-05-23T15:19:24Z",
+                "a24deef77bc1b9f1b5293b951288662dc2f7704a",
+            ),
+            (
+                "v0.72.0",
+                false,
+                "2026-04-26T09:05:07Z",
+                "2026-04-26T09:09:58Z",
+                "6fefe025461b168eac2546ccba3403b70eb5da16",
+            ),
+            (
+                "v0.71.0",
+                false,
+                "2026-04-04T05:04:55Z",
+                "2026-04-04T05:15:38Z",
+                "62899fd74eb4f5a12ca973d30fb356431d68f9c2",
+            ),
+            (
+                "v0.70.0",
+                false,
+                "2026-03-02T07:56:42Z",
+                "2026-03-02T08:02:17Z",
+                "eacef5ea6e39c6be3fff4e231fc6d10ba2ff9491",
+            ),
+            (
+                "v0.68.0",
+                false,
+                "2026-02-20T02:04:01Z",
+                "2026-02-20T02:06:47Z",
+                "b908f7a0ec6f663604f23ad5096b16479670f9b9",
+            ),
+            (
+                "v0.67.0",
+                false,
+                "2025-11-16T11:02:53Z",
+                "2025-11-16T11:04:23Z",
+                "2ab923f3ae04d5e915e5ff4a9cd3bd515bfd1ea5",
+            ),
+        ];
+        let tmux: &[Node] = &[
+            (
+                "3.8",
+                false,
+                "2026-10-08T07:14:56Z",
+                "2026-09-09T12:55:58Z",
+                "7f2a35ad3321f9ba57a1062ca73b1f3ff26aca53",
+            ),
+            (
+                "3.7c",
+                false,
+                "2026-08-17T12:52:12Z",
+                "2026-08-17T12:53:48Z",
+                "e476c1230b958df0cb12977517d24b3dc931375b",
+            ),
+            (
+                "3.7b",
+                false,
+                "2026-07-01T18:57:39Z",
+                "2026-07-01T18:58:22Z",
+                "e802909de06012a4df6209d55e86487c56223163",
+            ),
+            (
+                "3.7a",
+                false,
+                "2026-07-01T06:19:21Z",
+                "2026-07-01T06:23:26Z",
+                "0e418b62d259ce8da8970f75732cc6632ee4c3a0",
+            ),
+            (
+                "3.7",
+                false,
+                "2026-06-26T17:56:14Z",
+                "2026-06-26T18:01:19Z",
+                "81f88f8517c9fc5371b56cf117530c6b477c96ac",
+            ),
+            (
+                "3.6b",
+                false,
+                "2026-05-20T15:39:53Z",
+                "2026-05-20T11:23:30Z",
+                "0623d1e968423ad0c192e0d8debf1258671063d5",
+            ),
+            (
+                "3.6a",
+                false,
+                "2025-12-05T05:47:17Z",
+                "2025-12-05T05:50:50Z",
+                "cc117b5048f77a4842820f8ebbe3a86e5c077224",
+            ),
+            (
+                "3.6",
+                false,
+                "2025-11-26T08:40:18Z",
+                "2025-11-26T08:42:57Z",
+                "0dac7fe434d029a4f0b819cba8eb7963df291990",
+            ),
+            (
+                "3.5a",
+                false,
+                "2024-10-05T06:06:13Z",
+                "2024-10-05T06:30:51Z",
+                "549c35b06165f6ae023115eb76f83f2cbf945395",
+            ),
+        ];
+        // 2026-11-08T00:00:00Z.
+        let from = 1_794_096_000_000;
+        for (nodes, last, whole_from) in [
+            (fzf, "v0.70.0", 1_772_438_202_000),
+            (tmux, "3.6a", 1_764_913_637_000),
+        ] {
+            let (server, gh) = setup().await;
+            let page = server
+                .mock_async(|when, then| {
+                    when.method("POST")
+                        .body_includes("releases(first")
+                        .json_body_includes(json!({ "variables": { "after": null } }).to_string());
+                    then.status(200)
+                        .json_body(next_page("Y3Vyc29y", true, nodes));
+                })
+                .await;
+            let got = gh.tags("R_1", from, &Default::default()).await.unwrap();
+            let names: Vec<&str> = got.tags.iter().map(|t| t.name.as_str()).collect();
+            let read = nodes.iter().position(|n| n.0 == last).unwrap() + 1;
+            let want: Vec<&str> = nodes[..read].iter().map(|n| n.0).collect();
+            assert_eq!(names, want);
+            assert_eq!(got.complete_from_ms, whole_from, "{last}");
+            assert!(!got.whole);
+            page.assert_async().await;
+        }
+    }
+
+    /// #879: the page cap ends the read before 6 line starts: next.js's
+    /// canaries fill the pages. The list is whole only from the oldest
+    /// release read, and never says there is no older one.
+    /// vercel/next.js's pages 1 to 4, cut.
+    #[tokio::test]
+    async fn the_page_cap_ends_the_read_before_six_line_starts() {
+        let (server, gh) = setup().await;
+        let cursors = [
+            None,
+            Some("Y3Vyc29yOnYyOpK0MjAyNi0xMS0wN1QyMzoxNzo0NFrOGhnt5g=="),
+            Some("Y3Vyc29yOnYyOpK0MjAyNi0xMC0wNlQxODoyNTo0NFrOGCQpbA=="),
+            Some("Y3Vyc29yOnYyOpK0MjAyNi0wOS0wOFQxOTo0Mjo1NFrOFvLejg=="),
+        ];
+        let nodes: [&[Node]; 4] = [
+            &[
+                (
+                    "v16.6.0-canary.9",
+                    true,
+                    "2026-12-07T23:17:27Z",
+                    "2026-12-07T23:48:45Z",
+                    "76b00ad1abe24e73b802a559b8f032f9e8c2c490",
+                ),
+                (
+                    "v16.6.0-canary.8",
+                    true,
+                    "2026-12-07T16:53:42Z",
+                    "2026-12-07T17:24:49Z",
+                    "21a9120e65850c564a5b407cfb41bcbf4f3eccba",
+                ),
+                (
+                    "v16.5.0",
+                    false,
+                    "2026-12-02T14:23:49Z",
+                    "2026-12-02T16:19:47Z",
+                    "62f94d4a9a8fc30e79a6295413cfeba462ab75ac",
+                ),
+            ],
+            &[
+                (
+                    "v16.5.0-canary.43",
+                    true,
+                    "2026-11-06T23:17:30Z",
+                    "2026-11-06T23:41:56Z",
+                    "260465919052b620d6e77a773df7d5c7068ce812",
+                ),
+                (
+                    "v16.5.0-canary.0",
+                    true,
+                    "2026-10-06T18:25:44Z",
+                    "2026-10-06T18:52:27Z",
+                    "d43f2e6f0594e832532d5aade11199a67b08a31e",
+                ),
+            ],
+            &[
+                (
+                    "v16.4.0",
+                    false,
+                    "2026-10-06T17:57:47Z",
+                    "2026-10-07T10:03:29Z",
+                    "e273d5b2e869d0be06c0e86f788e1594f9dd40cf",
+                ),
+                (
+                    "v16.4.0-canary.63",
+                    true,
+                    "2026-10-06T17:05:42Z",
+                    "2026-10-06T17:29:39Z",
+                    "c3e76ad9e49ac21d1667e4b8b2b6b3a3348d2975",
+                ),
+                (
+                    "v16.4.0-canary.21",
+                    true,
+                    "2026-09-08T19:42:54Z",
+                    "2026-09-08T20:23:08Z",
+                    "74d9f77566203569869fe2160f193ac35126dd1b",
+                ),
+            ],
+            &[
+                (
+                    "v16.4.0-canary.20",
+                    true,
+                    "2026-09-07T23:21:53Z",
+                    "2026-09-07T23:41:23Z",
+                    "969733cfb7014a782464456f048807faff6caa33",
+                ),
+                (
+                    "v16.3.1-canary.4",
+                    true,
+                    "2026-08-05T23:33:34Z",
+                    "2026-08-05T23:59:55Z",
+                    "866beee00b99ee252433ac3950f42e8d3a004a6f",
+                ),
+            ],
+        ];
+        let mut mocks = Vec::new();
+        for (i, (after, nodes)) in cursors.iter().zip(nodes).enumerate() {
+            let next = cursors
+                .get(i + 1)
+                .copied()
+                .flatten()
+                .unwrap_or("Y3Vyc29yOnYyOpK0MjAyNi0wOC0wNVQyMzozMzozNFrOFc72mg==");
+            let body = next_page(next, true, nodes);
+            mocks.push(
+                server
+                    .mock_async(|when, then| {
+                        when.method("POST")
+                            .body_includes("releases(first")
+                            .json_body_includes(
+                                json!({ "variables": { "after": after } }).to_string(),
+                            );
+                        then.status(200).json_body(body);
+                    })
+                    .await,
+            );
+        }
+        let got = gh
+            .tags("R_1", 1_794_096_000_000, &Default::default())
+            .await
+            .unwrap();
+        assert_eq!(got.tags.len(), 10);
+        let starts = (got.tags.iter())
+            .filter(|t| {
+                !t.prerelease && ngt_core::release_rhythm::semver(&t.name).is_some_and(|v| v.2 == 0)
+            })
+            .count();
+        assert_eq!(starts, 2, "v16.5.0 and v16.4.0");
+        assert!(!got.whole);
+        // 2026-08-05T23:33:34Z: the creation of the oldest release read.
+        assert_eq!(got.complete_from_ms, 1_785_972_814_000);
+        // Four pages, never a fifth (it has no answer here).
+        for m in &mocks {
+            m.assert_async().await;
+        }
+    }
+
+    /// #879: a page that fails fails the read: no part of the list comes
+    /// back, so nothing stored is replaced.
+    #[tokio::test]
+    async fn a_failed_page_fails_the_read_of_releases() {
+        let (server, gh) = setup().await;
+        let c1 = "Y3Vyc29yOnYyOpK0MjAyNi0xMS0wN1QyMzoxNzo0NFrOGhnt5g==";
+        server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .body_includes("releases(first")
+                    .json_body_includes(json!({ "variables": { "after": null } }).to_string());
+                then.status(200).json_body(next_page(
+                    c1,
+                    true,
+                    &[
+                        (
+                            "v16.5.0",
+                            false,
+                            "2026-12-02T14:23:49Z",
+                            "2026-12-02T16:19:47Z",
+                            "62f94d4a9a8fc30e79a6295413cfeba462ab75ac",
+                        ),
+                        (
+                            "v16.5.0-canary.44",
+                            true,
+                            "2026-11-07T23:17:44Z",
+                            "2026-11-07T23:41:25Z",
+                            "a8856bff36eccc9810ab3569e90ec3fb230f61f1",
+                        ),
+                    ],
+                ));
+            })
+            .await;
+        // Page 2: the release list is missing from the answer.
+        server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .body_includes("releases(first")
+                    .json_body_includes(json!({ "variables": { "after": c1 } }).to_string());
+                then.status(200).json_body(json!({ "data": { "node": {
+                    "__typename": "Repository", "refs": { "totalCount": 3482 }, "releases": null
+                } } }));
+            })
+            .await;
+        let err = gh
+            .tags("R_1", 1_794_096_000_000, &Default::default())
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Host);
+    }
+
+    /// #879: where releases left the branch, in one query: the tip's oid
+    /// goes as `$tip` and `$head` (never the branch name), each tag's ref
+    /// and the start of the whole part as variables, never into the
+    /// query. A branch point is the tip's commit count less `aheadBy`; a
+    /// ref that is gone is `None`. jqlang/jq's live counts (2026-12-08).
+    /// When GitHub cannot compare, it sends `"compare": null` with a
+    /// `NOT_FOUND` error: the read fails, and the caller keeps what it
+    /// stored.
+    #[tokio::test]
+    async fn branch_points_count_the_branch_commits_each_release_holds() {
+        let (server, gh) = setup().await;
+        let mock = server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .body_includes("compare(headRef: $head)")
+                    .body_includes("history(first: 0, until: $until)")
+                    .json_body_includes(
+                        json!({ "variables": { "id": "R_1", "tip": TIP, "head": TIP,
+                            "until": "2025-01-01T00:00:00Z",
+                            "t0": "refs/tags/jq-1.8.1", "t1": "refs/tags/gone" } })
+                        .to_string(),
+                    );
+                then.status(200).json_body(json!({ "data": { "node": {
+                    "__typename": "Repository",
+                    "tip": { "__typename": "Commit",
+                             "all": { "totalCount": 2018 }, "before": { "totalCount": 1750 } },
+                    "r0": { "compare": { "aheadBy": 179 } },
+                    "r1": null
+                } } }));
+            })
+            .await;
+        let tags = ["jq-1.8.1", "gone"].map(String::from);
+        let got = gh
+            .branch_points("R_1", TIP, 1_735_689_600_000, &tags)
+            .await
+            .unwrap();
+        assert_eq!(got.points, [Some(1839), None]);
+        assert_eq!(got.until_commits, 1750);
         mock.assert_async().await;
+
+        // GitHub's answer when it cannot resolve the head (2026-12-08).
+        let (server, gh) = setup().await;
+        server
+            .mock_async(|when, then| {
+                when.method("POST").body_includes("compare(headRef: $head)");
+                then.status(200).json_body(json!({
+                    "data": { "node": {
+                        "__typename": "Repository",
+                        "tip": { "__typename": "Commit",
+                                 "all": { "totalCount": 2018 }, "before": { "totalCount": 1750 } },
+                        "r0": { "compare": null }
+                    } },
+                    "errors": [{
+                        "type": "NOT_FOUND",
+                        "path": ["node", "r0", "compare"],
+                        "locations": [{ "line": 1, "column": 103 }],
+                        "message": format!("Could not resolve head ref '{TIP}'.")
+                    }]
+                }));
+            })
+            .await;
+        let tags = ["jq-1.8.1".to_owned()];
+        assert!(
+            gh.branch_points("R_1", TIP, 1_735_689_600_000, &tags)
+                .await
+                .is_err()
+        );
     }
 
     /// A repo without a published release gives its tags: the commit of a
@@ -5334,7 +5839,7 @@ mod landed {
             })
             .await;
         let from = 1_787_702_400_000;
-        let got = gh.tags("R_1", from).await.unwrap();
+        let got = gh.tags("R_1", from, &Default::default()).await.unwrap();
         assert_eq!(got.source, TagSource::Tags);
         assert_eq!(got.complete_from_ms, from);
         let names: Vec<(&str, &str)> = got
@@ -5378,7 +5883,10 @@ mod landed {
                 } } }));
             })
             .await;
-        let got = gh.tags("R_1", 1_787_702_400_000).await.unwrap();
+        let got = gh
+            .tags("R_1", 1_787_702_400_000, &Default::default())
+            .await
+            .unwrap();
         assert_eq!((got.source, got.tags.len()), (TagSource::Releases, 2));
         assert!(got.whole);
         mock.assert_async().await;
@@ -5413,7 +5921,10 @@ mod landed {
                 } } }));
             })
             .await;
-        let got = gh.tags("R_1", 1_782_864_000_000).await.unwrap();
+        let got = gh
+            .tags("R_1", 1_782_864_000_000, &Default::default())
+            .await
+            .unwrap();
         let read: Vec<(&str, bool, bool)> = (got.tags.iter())
             .map(|t| (t.name.as_str(), t.prerelease, t.latest))
             .collect();
@@ -5443,7 +5954,7 @@ mod landed {
                 } } }));
             })
             .await;
-        let got = gh.tags("R_1", 0).await.unwrap();
+        let got = gh.tags("R_1", 0, &Default::default()).await.unwrap();
         assert_eq!((got.source, got.tags.len()), (TagSource::None, 0));
         mock.assert_async().await;
     }

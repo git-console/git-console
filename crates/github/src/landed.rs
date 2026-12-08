@@ -15,8 +15,8 @@
 
 use ngt_core::events::{PrRead, PushPr, PushPrs, PushToRead};
 use ngt_core::landed::{
-    ClosesRead, CommitPr, HistoryPage, MainCommit, MainHistory, MergedPr, MergedPrs, PrCloses,
-    PrFacts, PrLink, PrSize, RunsPage, Tag, TagList, TagSource, WorkflowRun, revert_read,
+    BranchPoints, ClosesRead, CommitPr, HistoryPage, MainCommit, MainHistory, MergedPr, MergedPrs,
+    PrCloses, PrFacts, PrLink, PrSize, RunsPage, Tag, TagList, TagSource, WorkflowRun, revert_read,
 };
 use ngt_core::{Error, Result};
 use serde::Deserialize;
@@ -194,6 +194,40 @@ pub const TAGS: &str = "query ($id: ID!, $after: String) {
 
 /// Release and tag pages read at most.
 const TAG_PAGES: usize = 4;
+
+/// The query that reads the branch points of `tags` releases (#879,
+/// `branch_points`): how many commits the branch tip `$tip` has, and how
+/// many of them are dated up to `$until` (`history(until:)`); and for tag
+/// `i`, as `r{i}`, by its ref (`refs/tags/<name>`, a variable: host text
+/// never goes into the query), GitHub's `aheadBy` of a compare with the
+/// tip: the tip's commits the tag does not hold. `$head` is the tip's oid
+/// again, as the string `compare` takes. 1 point; about 1 s for 7
+/// releases and 1.6 to 1.8 s for 25 (2026-12-08).
+pub(crate) fn points_query(tags: usize) -> String {
+    let mut vars = [
+        "$id: ID!",
+        "$tip: GitObjectID!",
+        "$head: String!",
+        "$until: GitTimestamp!",
+    ]
+    .map(String::from)
+    .to_vec();
+    let mut fields = String::from(
+        "tip: object(oid: $tip) { __typename ... on Commit {\n\
+         all: history(first: 0) { totalCount }\n\
+         before: history(first: 0, until: $until) { totalCount } } }\n",
+    );
+    for i in 0..tags {
+        vars.push(format!("$t{i}: String!"));
+        fields.push_str(&format!(
+            "r{i}: ref(qualifiedName: $t{i}) {{ compare(headRef: $head) {{ aheadBy }} }}\n"
+        ));
+    }
+    format!(
+        "query ({}) {{ node(id: $id) {{ __typename ... on Repository {{\n{fields}}} }} }}",
+        vars.join(", ")
+    )
+}
 
 /// Merged-PR pages read at most.
 const MERGED_PAGES: usize = 10;
@@ -1807,17 +1841,30 @@ impl Target {
 }
 
 /// Published releases, newest created first, until one was created before
-/// `from_ms`. A repo without a published release gives its tags instead,
-/// newest commit first.
-pub async fn tags(client: &Client, repo_node_id: &str, from_ms: i64) -> Result<TagList> {
+/// `from_ms` and the release rhythm has its line starts (#879,
+/// `release_rhythm::read_enough`: 6 batches of releases that can start a
+/// line), whatever their age. The release that completes them is the
+/// last; the older ones on its page are left out. At most `TAG_PAGES`
+/// pages: the list is then whole only from the oldest release read. A
+/// repo without a published release gives its tags instead, newest commit
+/// first. `moved`: the names stored as moving (`release_rhythm::moves`).
+pub async fn tags(
+    client: &Client,
+    repo_node_id: &str,
+    from_ms: i64,
+    moved: &std::collections::HashSet<String>,
+) -> Result<TagList> {
+    use ngt_core::release_rhythm::read_enough;
     let mut out = Vec::new();
     let mut after: Option<String> = None;
     let mut tag_count = 0;
+    // The oldest release looked at, by creation: the list holds every
+    // release created from then on.
     let mut oldest = i64::MAX;
     let mut reached = false;
     // The pages ended: the list holds every release ever published.
     let mut whole = false;
-    for _ in 0..TAG_PAGES {
+    'pages: for _ in 0..TAG_PAGES {
         let answer = client
             .graphql::<NodeData<ReleasesRepo>>(
                 RELEASES,
@@ -1853,10 +1900,17 @@ pub async fn tags(client: &Client, repo_node_id: &str, from_ms: i64) -> Result<T
                 prerelease: r.is_prerelease,
                 latest: r.is_latest,
             });
+            if reached
+                && out
+                    .last()
+                    .is_some_and(|last| read_enough(&out, last, moved))
+            {
+                break 'pages;
+            }
         }
-        if reached || !page.page_info.has_next_page {
+        if !page.page_info.has_next_page {
             reached = true;
-            whole = !page.page_info.has_next_page;
+            whole = true;
             break;
         }
         after = Some(
@@ -1869,7 +1923,9 @@ pub async fn tags(client: &Client, repo_node_id: &str, from_ms: i64) -> Result<T
         return Ok(TagList {
             source: TagSource::Releases,
             tags: out,
-            complete_from_ms: if reached { from_ms } else { oldest },
+            // A whole list holds every release; else only those created
+            // from the oldest one looked at.
+            complete_from_ms: if whole { oldest.min(from_ms) } else { oldest },
             whole,
         });
     }
@@ -1942,6 +1998,70 @@ pub async fn tags(client: &Client, repo_node_id: &str, from_ms: i64) -> Result<T
         tags: out,
         complete_from_ms: oldest,
         whole: false,
+    })
+}
+
+/// Where releases left the default branch (#879), in one query
+/// (`points_query`): for each of `tags`, the commits of the branch it
+/// holds, as the count of the tip's history less GitHub's `aheadBy` of a
+/// compare with the tip (`None`: the tag's ref is gone), and how many of
+/// the tip's commits are dated up to `until_ms`. `tip` is a commit oid:
+/// GitHub cannot compare with a name it does not find, and then sends
+/// `"compare": null` with a `NOT_FOUND` error, which fails the read.
+pub async fn branch_points(
+    client: &Client,
+    repo_node_id: &str,
+    tip: &str,
+    until_ms: i64,
+    tags: &[String],
+) -> Result<BranchPoints> {
+    use serde_json::Value;
+    let mut values = serde_json::Map::new();
+    values.insert("id".into(), repo_node_id.into());
+    values.insert("tip".into(), tip.into());
+    values.insert("head".into(), tip.into());
+    values.insert("until".into(), format_ms(until_ms).into());
+    for (i, t) in tags.iter().enumerate() {
+        values.insert(format!("t{i}"), format!("refs/tags/{t}").into());
+    }
+    let answer = client
+        .graphql::<NodeData<serde_json::Map<String, Value>>>(
+            &points_query(tags.len()),
+            Value::Object(values),
+        )
+        .await?;
+    let repo = answer.data.node.ok_or_else(gone)?;
+    if repo.get("__typename").and_then(Value::as_str) != Some("Repository") {
+        return Err(bad(client, "type"));
+    }
+    let count = |c: &Value, field: &str| {
+        c.get(field)
+            .and_then(|h| h.get("totalCount"))
+            .and_then(Value::as_i64)
+    };
+    let tip = repo
+        .get("tip")
+        .filter(|t| t.get("__typename").and_then(Value::as_str) == Some("Commit"))
+        .ok_or_else(|| bad(client, "branch tip"))?;
+    let (Some(all), Some(before)) = (count(tip, "all"), count(tip, "before")) else {
+        return Err(bad(client, "branch tip history"));
+    };
+    let points = (0..tags.len())
+        .map(|i| match repo.get(&format!("r{i}")) {
+            // Not asked: the answer is not this query's.
+            None => Err(bad(client, "release compare")),
+            Some(Value::Null) => Ok(None),
+            Some(r) => (r.get("compare"))
+                .and_then(|c| c.get("aheadBy"))
+                .and_then(Value::as_i64)
+                .filter(|ahead| (0..=all).contains(ahead))
+                .map(|ahead| Some(all - ahead))
+                .ok_or_else(|| bad(client, "release compare")),
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(BranchPoints {
+        points,
+        until_commits: before,
     })
 }
 

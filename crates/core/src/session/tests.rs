@@ -244,6 +244,12 @@ struct State {
     /// release and no tag. And for `merge_base`, with what each asked.
     tags: Mutex<VecDeque<Result<crate::landed::TagList>>>,
     tags_calls: Mutex<Vec<i64>>,
+    /// The names stored as moving that each `tags` call passed, sorted.
+    moved_calls: Mutex<Vec<Vec<String>>>,
+    /// Answers for `branch_points` (#879), and what each asked: the tip,
+    /// the time and the tags. With none queued, the host cannot read them.
+    points: Mutex<VecDeque<Result<crate::landed::BranchPoints>>>,
+    point_calls: Mutex<Vec<(String, i64, Vec<String>)>>,
     /// Answers for `blame` and `prs_of_commit` (NEX-234 part 2), and what
     /// each asked for.
     blames: Mutex<VecDeque<Result<Vec<crate::xray::line::BlameRange>>>>,
@@ -1122,8 +1128,16 @@ impl Provider for Fake {
         next.unwrap_or_else(|| Err(Error::Internal("no runs answer".into())))
     }
 
-    async fn tags(&self, _repo_node_id: &str, from_ms: i64) -> Result<crate::landed::TagList> {
+    async fn tags(
+        &self,
+        _repo_node_id: &str,
+        from_ms: i64,
+        moved: &std::collections::HashSet<String>,
+    ) -> Result<crate::landed::TagList> {
         self.0.tags_calls.lock().unwrap().push(from_ms);
+        let mut moved: Vec<String> = moved.iter().cloned().collect();
+        moved.sort();
+        self.0.moved_calls.lock().unwrap().push(moved);
         let next = self.0.tags.lock().unwrap().pop_front();
         next.unwrap_or(Ok(crate::landed::TagList {
             source: crate::landed::TagSource::None,
@@ -1131,6 +1145,19 @@ impl Provider for Fake {
             complete_from_ms: from_ms,
             whole: false,
         }))
+    }
+
+    async fn branch_points(
+        &self,
+        _repo_node_id: &str,
+        tip: &str,
+        until_ms: i64,
+        tags: &[String],
+    ) -> Result<crate::landed::BranchPoints> {
+        let asked = (tip.to_owned(), until_ms, tags.to_vec());
+        self.0.point_calls.lock().unwrap().push(asked);
+        let next = self.0.points.lock().unwrap().pop_front();
+        next.unwrap_or(Err(Error::NotImplemented("branch points of releases")))
     }
 
     async fn blame(
@@ -18775,6 +18802,16 @@ mod landed {
         .await
         .unwrap();
         assert_eq!(state.history_calls.lock().unwrap().len(), reads);
+        // Each read passes the names stored as moving (#879): the read of
+        // releases counts line starts by the rows' rule.
+        assert_eq!(
+            *state.moved_calls.lock().unwrap(),
+            [
+                Vec::new(),
+                vec!["nightly".to_owned()],
+                vec!["v1.0.0".to_owned()]
+            ]
+        );
         let f = feed(&cache).await;
         assert_eq!(f.releases_failing, 0);
         assert_eq!(
@@ -18784,6 +18821,199 @@ mod landed {
                 (o('b'), released("v1.1.0-rc.1")),
             ]
         );
+    }
+
+    /// #879: releases published before the reach stay for the release
+    /// rhythm, never placed. A name that is not semver puts every stable
+    /// release on its branch point, semver names too (re-review of #979),
+    /// and in the reach too (final review: the stored chain is no line
+    /// key): they get their branch points in one query, with the branch
+    /// tip's oid, newest first. A later read with the same whole part keeps
+    /// every answer and asks nothing. A query that fails (429, 502, a
+    /// timeout) never fails the read of releases: every stored row and
+    /// `tags_complete_from_ms` stay, and the new release has no branch
+    /// point. A list whose stable names are all semver asks nothing and
+    /// keeps no branch point. A failed read keeps every row.
+    #[tokio::test(start_paused = true)]
+    async fn old_releases_keep_their_branch_points() {
+        use crate::landed::{BranchPoint, BranchPoints};
+        fresh_clock();
+        let (_dir, cache, state) = setup("landed-old-releases").await;
+        first_sync(&state);
+        let day = 24 * 60 * MIN;
+        let list = vec![
+            // On the chain: placed with no compare, and its branch point
+            // read with the others.
+            tag("v1.0.0", 'b', 30 * MIN),
+            // Semver, but `r-2026a` is not: by branch point too.
+            tag("v0.12.0", 'p', 60 * day),
+            tag("r-2026a", 'o', 90 * day),
+            tag("v0.11.1", 'n', 120 * day),
+            // A prerelease and a moving tag: never asked.
+            tag("r-2025-rc1", 'm', 140 * day),
+            tag("nightly", 'k', 145 * day),
+            tag("r-2025b", 'l', 150 * day),
+        ];
+        state.tags.lock().unwrap().push_back(releases(list.clone()));
+        // The tip holds 1000 commits, 700 of them dated up to the start of
+        // the whole part (0 here).
+        state.points.lock().unwrap().push_back(Ok(BranchPoints {
+            points: vec![Some(990), Some(950), Some(900), Some(800), Some(600)],
+            until_commits: 700,
+        }));
+        let sync = || {
+            let (fake, cache) = (Fake(state.clone()), cache.clone());
+            async move {
+                crate::events::sync_world(
+                    &fake,
+                    &cache,
+                    &[],
+                    &crate::follows::Choices::new(),
+                    clock,
+                )
+                .await
+                .unwrap()
+            }
+        };
+        type Row = (String, Option<bool>, Option<BranchPoint>);
+        let stored = || {
+            let cache = cache.clone();
+            async move {
+                let w = cache.landed_work(7, 0, clock()).await.unwrap();
+                let mut rows: Vec<Row> = (w.tags.iter())
+                    .map(|t| {
+                        let held = t.base_seq.map(|s| s > 0);
+                        (t.tag.name.clone(), held, t.branch_point)
+                    })
+                    .collect();
+                rows.sort_by(|a, b| a.0.cmp(&b.0));
+                (rows, w.tags_complete_from_ms)
+            }
+        };
+        let w = sync().await;
+        assert!(w.failed.is_empty(), "{:?}", w.failed);
+        let names = ["v1.0.0", "v0.12.0", "r-2026a", "v0.11.1", "r-2025b"].map(String::from);
+        assert_eq!(
+            *state.point_calls.lock().unwrap(),
+            [(o('c'), 0, names.to_vec())]
+        );
+        let point = |commits, known| {
+            Some(BranchPoint {
+                commits,
+                known: Some(known),
+            })
+        };
+        let row = |name: &str, held, point| (name.to_owned(), held, point);
+        let mut want = vec![
+            row("nightly", None, None),
+            row("r-2025-rc1", Some(false), None),
+            row("r-2025b", Some(false), point(600, false)),
+            row("r-2026a", Some(false), point(900, true)),
+            row("v0.11.1", Some(false), point(800, true)),
+            row("v0.12.0", Some(false), point(950, true)),
+            row("v1.0.0", Some(true), point(990, true)),
+        ];
+        assert_eq!(stored().await, (want.clone(), Some(0)));
+
+        // The list is due again, with the same whole part: every answer is
+        // kept, with no query.
+        tokio::time::sleep(crate::landed::TAGS_EVERY).await;
+        quiet_sync(
+            &state,
+            'c',
+            vec![commit('c', 'b'), commit('b', 'a'), commit('a', '9')],
+        );
+        state.tags.lock().unwrap().push_back(releases(list.clone()));
+        let w = sync().await;
+        assert!(w.failed.is_empty(), "{:?}", w.failed);
+        assert_eq!(state.point_calls.lock().unwrap().len(), 1, "no new query");
+        assert_eq!(stored().await, (want.clone(), Some(0)));
+
+        // A new old release needs a query, and the query fails.
+        let mut more = list.clone();
+        more.push(tag("r-2025a", 'j', 160 * day));
+        want.insert(2, row("r-2025a", Some(false), None));
+        let host = || "github.com".to_owned();
+        for e in [
+            Error::RateLimited {
+                host: host(),
+                retry_after_secs: 60,
+            },
+            Error::Host {
+                host: host(),
+                message: "HTTP 502".into(),
+            },
+            Error::Network {
+                host: host(),
+                message: "operation timed out".into(),
+            },
+        ] {
+            tokio::time::sleep(crate::landed::TAGS_EVERY).await;
+            quiet_sync(
+                &state,
+                'c',
+                vec![commit('c', 'b'), commit('b', 'a'), commit('a', '9')],
+            );
+            state.tags.lock().unwrap().push_back(releases(more.clone()));
+            let asked = state.point_calls.lock().unwrap().len();
+            state.points.lock().unwrap().push_back(Err(e));
+            let w = sync().await;
+            assert!(w.failed.is_empty(), "{:?}", w.failed);
+            assert_eq!(state.point_calls.lock().unwrap().len(), asked + 1);
+            assert_eq!(stored().await, (want.clone(), Some(0)));
+        }
+
+        // Only semver names among the stable releases (a prerelease and a
+        // moving tag do not count, nor a name published before the start
+        // of the whole part): the lines go by version, with no query, and
+        // no branch point stays.
+        tokio::time::sleep(crate::landed::TAGS_EVERY).await;
+        quiet_sync(
+            &state,
+            'c',
+            vec![commit('c', 'b'), commit('b', 'a'), commit('a', '9')],
+        );
+        let mut semver_only: Vec<crate::landed::Tag> = (list.iter())
+            .filter(|t| !t.name.starts_with("r-") || t.prerelease)
+            .cloned()
+            .collect();
+        semver_only.push(tag("r-2024z", 'i', 200 * day));
+        let start = clock() - ms_of(190 * day);
+        state
+            .tags
+            .lock()
+            .unwrap()
+            .push_back(Ok(crate::landed::TagList {
+                complete_from_ms: start,
+                ..releases(semver_only).unwrap()
+            }));
+        let asked = state.point_calls.lock().unwrap().len();
+        let w = sync().await;
+        assert!(w.failed.is_empty(), "{:?}", w.failed);
+        assert_eq!(state.point_calls.lock().unwrap().len(), asked, "no query");
+        let want = vec![
+            row("nightly", None, None),
+            row("r-2024z", Some(false), None),
+            row("r-2025-rc1", Some(false), None),
+            row("v0.11.1", Some(false), None),
+            row("v0.12.0", Some(false), None),
+            row("v1.0.0", Some(true), None),
+        ];
+        assert_eq!(stored().await, (want.clone(), Some(start)));
+
+        // A failed read: every stored row stays.
+        tokio::time::sleep(crate::landed::TAGS_EVERY).await;
+        quiet_sync(
+            &state,
+            'c',
+            vec![commit('c', 'b'), commit('b', 'a'), commit('a', '9')],
+        );
+        state.tags.lock().unwrap().push_back(Err(Error::Host {
+            host: "github.com".into(),
+            message: "HTTP 502".into(),
+        }));
+        sync().await;
+        assert_eq!(stored().await, (want, Some(start)));
     }
 
     /// Founder report 2026-11-06 (a private repo): each release is a merge
