@@ -953,6 +953,34 @@ Limits:
 - The owner check and a cache job's own transaction are two steps. A
   rebuild between them is not handled (`docs/specs/cache-schema.md`).
 - Backup tools can copy the cache; a prune does not reach the copies.
+- **Offline reads and narrow tokens (#933).** A cache belongs to an
+  account (host and numeric user ID) and a scope string. It does not
+  belong to a set of repos.
+  - A command that reads only the cache (`next`, `landed`, `search` and
+    the MCP tools on them) takes the account from the state file
+    `last_account` (`accounts::last`). It checks no token.
+  - A sync compares the account and the scope string
+    (`x-oauth-scopes`). A fine-grained token and an app token send no
+    such header, so their scope string is empty
+    (`crates/github/src/client.rs`).
+  - Two tokens of one account can read different repos and still have
+    the same scope string.
+
+  So a process of the same OS user can read offline every repo that
+  the account's widest token synced. This is true also with a narrow
+  token, or with no token. Read-only `ngt mcp` (no `--allow-writes`)
+  stops writes only. It does not narrow what an agent can read. A sync
+  with another scope string rebuilds the shared cache: the rows of the
+  other token are gone, and the viewer's decisions stay (`schema::rebuild`).
+
+  For an agent that must see less, the supported setup is a cache of
+  its own: its own `NGT_CACHE_DIR` and `NGT_STATE_DIR` (and
+  `NGT_CONFIG_DIR` for its own repos), with its own `GH_TOKEN`. That
+  cache holds only what the agent's token synced. Empty directories
+  give no data, also with no token (test
+  `a_read_with_no_cache_and_no_token_is_an_auth_error`). This does not
+  protect against a process that runs as you. Such a process can open
+  your directories. For that, use another OS user or a sandbox.
 - A crash log holds the panic's place and only a literal message from
   the code (`crates/ngt/src/panic.rs`, NEX-190): a formatted message can
   quote host text, as a string-slice panic quotes up to 256 bytes of the

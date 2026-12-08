@@ -40,3 +40,11 @@ with no token and no identifiers, off with `NGT_NO_UPDATE_NOTIFIER` or
   you and can run `gh auth token`. Use disk encryption (FileVault, BitLocker,
   LUKS) to protect a lost or stolen device.
 - The token is never written to the cache, config or logs.
+- The cache belongs to your account, not to one token. A command that
+  reads only the cache checks no token, and two tokens of one account
+  can share a cache. A read-only agent (`ngt mcp` without
+  `--allow-writes`) can read everything that your own sessions synced.
+  To give an agent less, give it its own `NGT_CACHE_DIR`,
+  `NGT_STATE_DIR` and `GH_TOKEN`. To protect against a process that
+  runs as you, use another OS user. See T5 in
+  `docs/specs/threat-model.md`.

@@ -155,6 +155,11 @@ claude mcp add --transport stdio --scope user -e PATH="$PATH" ngt -- "$(command 
 ngt skill install
 ```
 
+Read-only stops writes. It does not limit what the agent reads: the
+agent reads the same local cache as you, whatever token it has. To give
+an agent less, give it its own `NGT_CACHE_DIR`, `NGT_STATE_DIR` and
+`GH_TOKEN` (see [SECURITY.md](SECURITY.md)).
+
 Agent commands include `next`, `agent-context`, `activity`, `landed`,
 `search`, `pr status`, `pr threads`, `pr overlap`, `xray pr` and
 `ci failures`; `ngt --help` lists them all. `ngt watch pr` prints a
