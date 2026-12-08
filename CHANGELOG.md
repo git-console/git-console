@@ -7,6 +7,12 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- Release archives carry the licences and copyright notices of the work
+  by others in ngt (NEX-225, ADR 0042). `THIRD-PARTY-NOTICES.md`, made
+  by cargo-about from `Cargo.lock`, now lists the about 260 Rust crates
+  used to build ngt, with each licence text, after the theme palettes'
+  notices. The new `THIRD-PARTY-NOTICES-SYNTAXES.md` gives the notices
+  of bat's syntax definitions and themes, which colour code in diffs.
 - The Following tab says how long a review usually takes (#903): the
   preview of a PR that waits for review shows how long the repo's merged
   PRs waited for a first review, in the PR view's words (`merged PRs

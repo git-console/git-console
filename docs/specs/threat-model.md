@@ -1156,6 +1156,16 @@ Controls:
   (`scripts/requirements-graphql.txt`). It never reaches users. It reads
   GitHub's schemas from github/docs as data and runs nothing from them.
   Dependabot updates the pin (`pip` in `.github/dependabot.yml`).
+- The Notices check (ADR 0042, `.github/workflows/notices.yml`, and a
+  step of the daily CI run on `main`) installs cargo-about 0.9.3 with
+  `taiki-e/install-action` (pinned by SHA). It downloads EmbarkStudios'
+  release archive and checks its sha-256 against install-action's
+  manifest, so trust in it is trust in EmbarkStudios' release and in
+  that pinned action. The jobs have `contents: read` and no secrets.
+  In the CI job it runs as cargo-deny and cargo-shear do, installed
+  the same way. They never reach users: the files they check are committed and read
+  in review. The files hold licence texts as text in Markdown fences;
+  nothing runs them.
 - cargo-binstall's QuickInstall fallback is off
   (`disabled-strategies` in `crates/ngt/Cargo.toml`): it can send the
   crate and target to a telemetry endpoint.

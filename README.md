@@ -265,5 +265,9 @@ The demos above are recorded from the real app with demo data:
 
 [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your choice.
 Unless you say otherwise, a contribution you submit is licensed the same
-way, with no other terms. Notices for other work in ngt are in
-[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+way, with no other terms. The licences and copyright notices of the
+work in ngt by others are in two files, and every release archive
+carries both: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for the
+Rust crates used to build ngt and the theme palettes, and
+[THIRD-PARTY-NOTICES-SYNTAXES.md](THIRD-PARTY-NOTICES-SYNTAXES.md) for
+the syntax definitions and themes that colour code in diffs.

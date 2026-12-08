@@ -1,0 +1,46 @@
+name: Notices
+
+# THIRD-PARTY-NOTICES.md is made by cargo-about from Cargo.lock and is
+# committed; dist puts it into every release archive (ADR 0042). This
+# job makes it again and fails when the committed file differs. It runs
+# only on PRs that can change the file: not in ci.yml, which runs on
+# every PR. ci.yml's daily run on main runs the same check as a backstop.
+on:
+  pull_request:
+    paths:
+      - Cargo.lock
+      - "**/Cargo.toml"
+      - about.toml
+      - about.hbs
+      - THIRD-PARTY-NOTICES.md
+      - scripts/notices.sh
+      - .github/workflows/notices.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  notices:
+    name: third-party notices are current
+    runs-on: ubuntu-24.04
+    # About 1.5 minutes, 2 billed (ADR 0042). A stalled step must not
+    # bill 6 h (NEX-267).
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain || rustup toolchain install
+      # EmbarkStudios' release binary; install-action checks its sha-256.
+      # The version in scripts/notices.sh and ci.yml. A new version can
+      # change the file: update all three, and the file, in one PR.
+      - uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e # v2.90.10
+        with:
+          tool: cargo-about@0.9.3
+      - name: Check THIRD-PARTY-NOTICES.md
+        run: scripts/notices.sh --check

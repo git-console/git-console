@@ -25,6 +25,7 @@ Peers: of 18 tools checked, 12 use MIT, 4 Apache-2.0, 1 both, 1 MPL-2.0.
   them in each archive.
 - cargo-deny checks the licence of our own crates too.
 - Release archives must also carry the notices of our dependencies. The
-  tool for that (`cargo-about`) comes with its own decision (NEX-225).
+  tool for that (`cargo-about`) comes with its own decision (NEX-225):
+  ADR 0042.
 - A later change of licence for new versions stays possible; code
   already published keeps its licence.

@@ -1,15 +1,16 @@
 name: CI
 
 # Code checks. A change to docs only skips them; audit.yml still runs.
-# The skill's files are built into the binary, and the records schema is
-# a test's golden file: a change to them runs the checks (NEX-204). A
-# later pattern wins, so the last two include those files again.
+# The skill's files are built into the binary, and tests compare the
+# records schema and the syntaxes' notices with the code: a change to
+# them runs the checks (NEX-204, ADR 0042). A later pattern wins, so the
+# last three include those files again.
 # No run on a push to main (NEX-357): each push there is a squash merge
 # of a PR whose checks passed, and the second run doubled the minutes.
 # A daily run on main finds two PRs that pass apart and fail together.
 on:
   pull_request:
-    paths: ["**", "!docs/**", "!**.md", "skills/**", "docs/specs/schema.json"]
+    paths: ["**", "!docs/**", "!**.md", "skills/**", "docs/specs/schema.json", "THIRD-PARTY-NOTICES-SYNTAXES.md"]
   schedule:
     - cron: "41 4 * * *" # daily, on main
   workflow_dispatch:
@@ -73,3 +74,13 @@ jobs:
       # dependency features and rebuilt the crate (1.3 min, NEX-357).
       - name: Cache open (20 ms) and search over 10,000 PRs (200 ms)
         run: cargo test --locked --workspace --lib -- --ignored --exact --test-threads=1 cache::tests::opening_and_listing_two_thousand_prs_is_fast cache::tests::searching_ten_thousand_prs_is_fast --nocapture
+      # A backstop for THIRD-PARTY-NOTICES.md (ADR 0042), on the daily run
+      # only: two PRs that each pass the Notices check can leave it stale
+      # together. About 1 minute. The version is the one in notices.yml.
+      - if: github.event_name != 'pull_request'
+        uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e # v2.90.10
+        with:
+          tool: cargo-about@0.9.3
+      - name: Third-party notices are current
+        if: github.event_name != 'pull_request'
+        run: scripts/notices.sh --check

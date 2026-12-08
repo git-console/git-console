@@ -26,10 +26,12 @@ pr-run-mode = "skip"
 unix-archive = ".tar.gz"
 # Embed the dependency list so `cargo audit bin` can check shipped binaries
 cargo-auditable = true
-# The notices of the built-in themes' palettes (MIT, NEX-256), and the
-# shell completion scripts (ADR 0040). The release-build-setup steps write
-# them; each archive has them in `completions/`.
-include = ["THIRD-PARTY-NOTICES.md", "target/completions/"]
+# The third-party notices (ADR 0042): the crates' and the theme palettes'
+# notices, and those of bat's syntaxes and themes. Both files are
+# committed. Then the shell completion scripts (ADR 0040): the
+# release-build-setup steps write them; each archive has them in
+# `completions/`.
+include = ["THIRD-PARTY-NOTICES.md", "THIRD-PARTY-NOTICES-SYNTAXES.md", "target/completions/"]
 # Steps each build job runs before `dist build` (path from .github/workflows)
 github-build-setup = "../release-build-setup.yml"
 # Sign build provenance for each archive, so `gh attestation verify`

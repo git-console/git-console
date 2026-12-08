@@ -259,10 +259,11 @@ nearest one.
   (`speed.yml`, founder 2026-11-11). Add it to a PR that changes the
   render path, the cache, sync timing or the bench; run
   `cargo test --profile bench -p ngt-tui --test frame_budget` locally anyway.
-- `ci.yml` skips changes to docs and markdown only, except `skills/**`
-  and `docs/specs/schema.json`: the binary builds the skill in, and a
-  test reads the schema (NEX-204). A new file under `docs/` or a new
-  markdown file that a build or test reads goes into its `paths` too.
+- `ci.yml` skips changes to docs and markdown only, except `skills/**`,
+  `docs/specs/schema.json` and `THIRD-PARTY-NOTICES-SYNTAXES.md`: the
+  binary builds the skill in, and tests read the other two (NEX-204,
+  ADR 0042). A new file under `docs/` or a new markdown file that a
+  build or test reads goes into its `paths` too.
 - A test that feeds a fixture's fixed times to code that reads the real
   clock fails one day by itself (3 days, 30 days or 90 days later), and
   no CI run on an old commit shows it. Move the fixture's times with now
@@ -420,6 +421,18 @@ outside author references the GitHub issue, such as `(#775)`.
   files.
 - CI builds with `--locked`. Update `Cargo.lock` in the same PR as a
   dependency change.
+- `THIRD-PARTY-NOTICES.md` is generated (ADR 0042). A PR that changes
+  `Cargo.lock` runs `scripts/notices.sh` (cargo-about 0.9.3: `cargo
+  install --locked cargo-about@0.9.3 --features cli`) and commits the
+  file; the Notices workflow fails otherwise. Edit the palette notices
+  in `about.hbs`, never in the file. A two-face update also changes
+  `THIRD-PARTY-NOTICES-SYNTAXES.md` (bat's syntaxes and themes):
+  `UPDATE_NOTICES=1 cargo test -p ngt-core --lib syntax::tests`.
+- A Dependabot cargo PR fails the Notices check until someone runs
+  `scripts/notices.sh` on its branch and pushes the file. After that
+  push, Dependabot stops rebasing the PR: merge it soon, or close it
+  and let Dependabot open it again. An automatic fix needs a PAT or an
+  App token, which we do not use.
 - The toolchain is pinned in `rust-toolchain.toml`. Keep `rust-version` in
   `Cargo.toml` equal to it.
 - Every action in `.github/workflows` is pinned by commit SHA. `release.yml`
