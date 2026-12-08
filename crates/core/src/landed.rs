@@ -2215,6 +2215,23 @@ impl LandedRow {
         }
     }
 
+    /// Whether only a prerelease ships its change (#946): `placement` is
+    /// `released`, and its ship (`ship_placement`) is a prerelease. No
+    /// stable release holds it yet, or the repo has only ever published
+    /// prereleases (released, marked (pre), #949). `Some(false)`: a stable
+    /// release ships it. `None`: `placement` is not `released`, or whether
+    /// a stable release holds it is not known. Landed's records and the
+    /// history file read this one rule.
+    pub fn ship_prerelease(&self) -> Option<bool> {
+        if !matches!(self.placement(), Placement::Release(Release::Tag { .. })) {
+            return None;
+        }
+        match self.ship_placement().0 {
+            Placement::Release(Release::Tag { prerelease, .. }) => Some(prerelease),
+            _ => None,
+        }
+    }
+
     /// The first prerelease that holds it, before any stable one (#904):
     /// a stop on the way. Its tag, and its publish time when it is a
     /// GitHub Release. `None`: its first release is stable, or none is

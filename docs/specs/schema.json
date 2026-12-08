@@ -9519,8 +9519,15 @@
               "type": "array"
             },
             "ship": {
-              "description": "Whether its change is in a release (#662), as an issue's `ship`:\n`released`, `unreleased`, `no_releases`, `reverted` or `unknown`.\n`release` says which release ships the change; with another `ship`,\nthe first that holds the commit.",
+              "description": "Whether its change is in a release (#662), as an issue's `ship`:\n`released`, `unreleased`, `no_releases`, `reverted` or `unknown`.\n`release` is the first release of any kind that holds the commit;\nwith `ship` `released`, `ship_prerelease` says whether a stable\nrelease ships the change.",
               "type": "string"
+            },
+            "ship_prerelease": {
+              "description": "With `ship` `released`: `true` when only a prerelease ships the\nchange (#946). No stable release holds it yet, or the repo has only\never published prereleases (released, marked (pre)). `false`: a\nstable release ships it. `null` with another `ship`, or when\nwhether a stable release holds it is not known. The same rule as\nan issue's ship and the PR's journey; `release` stays the first\nrelease of any kind.",
+              "type": [
+                "boolean",
+                "null"
+              ]
             },
             "ship_unknown": {
               "description": "Why `ship` is `unknown`: `not_placed`, `revert_not_known`,\n`revert_reverted`, `revert_undone_not_known` or\n`revert_release_not_known`; else `null`.",
@@ -9566,6 +9573,7 @@
             "reverted_by",
             "ship",
             "ship_unknown",
+            "ship_prerelease",
             "pr_title",
             "pr_author",
             "pr_author_kind",
@@ -19880,8 +19888,15 @@
               "type": "array"
             },
             "ship": {
-              "description": "Whether its change is in a release (#662), as an issue's `ship`:\n`released`, `unreleased`, `no_releases`, `reverted` or `unknown`.\n`release` says which release ships the change; with another `ship`,\nthe first that holds the commit.",
+              "description": "Whether its change is in a release (#662), as an issue's `ship`:\n`released`, `unreleased`, `no_releases`, `reverted` or `unknown`.\n`release` is the first release of any kind that holds the commit;\nwith `ship` `released`, `ship_prerelease` says whether a stable\nrelease ships the change.",
               "type": "string"
+            },
+            "ship_prerelease": {
+              "description": "With `ship` `released`: `true` when only a prerelease ships the\nchange (#946). No stable release holds it yet, or the repo has only\never published prereleases (released, marked (pre)). `false`: a\nstable release ships it. `null` with another `ship`, or when\nwhether a stable release holds it is not known. The same rule as\nan issue's ship and the PR's journey; `release` stays the first\nrelease of any kind.",
+              "type": [
+                "boolean",
+                "null"
+              ]
             },
             "ship_unknown": {
               "description": "Why `ship` is `unknown`: `not_placed`, `revert_not_known`,\n`revert_reverted`, `revert_undone_not_known` or\n`revert_release_not_known`; else `null`.",
@@ -19916,6 +19931,7 @@
             "reverted_by",
             "ship",
             "ship_unknown",
+            "ship_prerelease",
             "trust"
           ],
           "type": "object"

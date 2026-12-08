@@ -19496,6 +19496,7 @@ mod flow_rows {
                     },
                     attempts: Some(1),
                     ship: "unreleased",
+                    prerelease: None,
                     released_at_ms: None,
                     reverted_at_ms: None,
                     gone: false,
@@ -20011,6 +20012,7 @@ mod flow_rows {
             first: crate::history_file::First::NotSeen,
             attempts: None,
             ship: "unknown",
+            prerelease: None,
             released_at_ms: None,
             reverted_at_ms: None,
             gone: false,
@@ -20394,6 +20396,124 @@ mod flow_rows {
                 ("released".to_owned(), "v0.1.0-beta.2".to_owned())
             ]
         );
+    }
+
+    /// #946: Landed's record and the history file say when only a
+    /// prerelease ships a change, by the rule of an issue's ship and the
+    /// PR's journey. `b` landed 21 minutes before T; each read of
+    /// releases below replaces the list. `ship` stays `released` for a
+    /// prerelease (founder, 2026-12-06): the mark tells the cases apart.
+    #[tokio::test]
+    async fn landed_records_and_the_history_mark_a_prerelease() {
+        use crate::landed::{ChainUpdate, ReleasesRead, StoredTag, Tag, TagSource};
+        const DAY: i64 = 86_400_000;
+        const MIN: i64 = 60_000;
+        let main = "refs/heads/main";
+        let (_dir, cache) = setup("landed-prerelease", vec![ev(21, "push", main, 'b')]).await;
+        let state = Dir::new("landed-prerelease-state");
+        cache.keep_history(&state.0).unwrap();
+        // `base` 1 holds `b` (chain number 1); 0 holds none of the chain:
+        // its commit `a` is older.
+        let tag = |name: &str, flag: bool, base: i64, at_ms: i64| StoredTag {
+            tag: Tag {
+                name: name.into(),
+                commit_oid: oid(if base == 0 { 'a' } else { 'b' }),
+                at_ms,
+                prerelease: flag,
+                latest: false,
+            },
+            moving: false,
+            base_seq: Some(base),
+        };
+        let read = |tags: Vec<StoredTag>, only: bool| {
+            let commits = vec![commit(21, 'b', 0, PrLink::Pr(70), Some("Fix"))];
+            let runs = vec![run(1, 1, "CI", 'b', "success", 1)];
+            let mut read = listed(landed(commits, &[21], runs), T - 40 * DAY);
+            read.releases = Some(ReleasesRead::Read {
+                source: TagSource::Releases,
+                tags,
+                complete_from_ms: 0,
+                only_prereleases: only,
+            });
+            read
+        };
+        let mut first = read(Vec::new(), false);
+        first.chain = Some(ChainUpdate {
+            reset: false,
+            cut_above: None,
+            rows: vec![(oid('b'), 1)],
+        });
+        cache.record_landed(first, T, T).await.unwrap();
+        let older = || tag("v1.0.0", false, 0, T - 60 * MIN);
+        let rc = || tag("v2.0.0-rc.1", true, 1, T - 15 * MIN);
+        let cases = [
+            (
+                "only a prerelease holds it, after an older stable release",
+                vec![older(), rc()],
+                false,
+                "released",
+                Some(true),
+            ),
+            (
+                "then a stable release holds it too",
+                vec![older(), rc(), tag("v2.0.0", false, 1, T - 5 * MIN)],
+                false,
+                "released",
+                Some(false),
+            ),
+            (
+                "a stable release alone",
+                vec![older(), tag("v2.0.0", false, 1, T - 5 * MIN)],
+                false,
+                "released",
+                Some(false),
+            ),
+            (
+                "a repo of prereleases only: released, marked (pre)",
+                vec![tag("v0.1.0-beta.2", true, 1, T - 10 * MIN)],
+                true,
+                "released",
+                Some(true),
+            ),
+            (
+                "no release holds it",
+                vec![older()],
+                false,
+                "unreleased",
+                None,
+            ),
+        ];
+        let file = crate::history_file::path(&state.0, cache.account());
+        for (name, tags, only, ship, prerelease) in cases {
+            cache.record_landed(read(tags, only), T, T).await.unwrap();
+            cache.history().unwrap().settled().await.unwrap();
+            let feed = cache
+                .landed_feed(crate::landed::Filter::default(), T - DAY, T, vec![1], false)
+                .await
+                .unwrap();
+            let row = (feed.rows.iter())
+                .find(|r| r.oid == oid('b'))
+                .unwrap_or_else(|| panic!("{name}: {feed:?}"));
+            let v = crate::agent::landed(row, T, &Default::default());
+            assert_eq!(
+                (v["ship"].as_str(), v["ship_prerelease"].as_bool()),
+                (Some(ship), prerelease),
+                "{name}: {v}"
+            );
+            let conn = rusqlite::Connection::open_with_flags(
+                &file,
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+            )
+            .unwrap();
+            let kept: (String, Option<bool>) = conn
+                .query_row(
+                    "SELECT ship, prerelease FROM landings WHERE oid = ?1",
+                    [oid('b')],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .unwrap();
+            assert_eq!(kept, (ship.to_owned(), prerelease), "{name}: history");
+        }
     }
 
     /// Review of #924: a change log from before #904 told a prerelease

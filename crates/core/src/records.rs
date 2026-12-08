@@ -413,13 +413,22 @@ pub struct Landed {
     pub reverted_by: Option<OrUnknown<CommitLink>>,
     /// Whether its change is in a release (#662), as an issue's `ship`:
     /// `released`, `unreleased`, `no_releases`, `reverted` or `unknown`.
-    /// `release` says which release ships the change; with another `ship`,
-    /// the first that holds the commit.
+    /// `release` is the first release of any kind that holds the commit;
+    /// with `ship` `released`, `ship_prerelease` says whether a stable
+    /// release ships the change.
     pub ship: &'static str,
     /// Why `ship` is `unknown`: `not_placed`, `revert_not_known`,
     /// `revert_reverted`, `revert_undone_not_known` or
     /// `revert_release_not_known`; else `null`.
     pub ship_unknown: Option<&'static str>,
+    /// With `ship` `released`: `true` when only a prerelease ships the
+    /// change (#946). No stable release holds it yet, or the repo has only
+    /// ever published prereleases (released, marked (pre)). `false`: a
+    /// stable release ships it. `null` with another `ship`, or when
+    /// whether a stable release holds it is not known. The same rule as
+    /// an issue's ship and the PR's journey; `release` stays the first
+    /// release of any kind.
+    pub ship_prerelease: Option<bool>,
     /// Its PR's title and author as the host gave them (NEX-162). `null`:
     /// no PR, or not read (a row stored before ngt read them).
     pub pr_title: Option<String>,
@@ -4349,13 +4358,22 @@ pub struct XrayPathMergedPr {
     pub reverted_by: Option<OrUnknown<CommitLink>>,
     /// Whether its change is in a release (#662), as an issue's `ship`:
     /// `released`, `unreleased`, `no_releases`, `reverted` or `unknown`.
-    /// `release` says which release ships the change; with another `ship`,
-    /// the first that holds the commit.
+    /// `release` is the first release of any kind that holds the commit;
+    /// with `ship` `released`, `ship_prerelease` says whether a stable
+    /// release ships the change.
     pub ship: &'static str,
     /// Why `ship` is `unknown`: `not_placed`, `revert_not_known`,
     /// `revert_reverted`, `revert_undone_not_known` or
     /// `revert_release_not_known`; else `null`.
     pub ship_unknown: Option<&'static str>,
+    /// With `ship` `released`: `true` when only a prerelease ships the
+    /// change (#946). No stable release holds it yet, or the repo has only
+    /// ever published prereleases (released, marked (pre)). `false`: a
+    /// stable release ships it. `null` with another `ship`, or when
+    /// whether a stable release holds it is not known. The same rule as
+    /// an issue's ship and the PR's journey; `release` stays the first
+    /// release of any kind.
+    pub ship_prerelease: Option<bool>,
     pub trust: Trust,
 }
 

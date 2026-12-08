@@ -8788,6 +8788,7 @@ fn stats_forget_previews_then_removes_every_history_file() {
         first: history_file::First::NotSeen,
         attempts: None,
         ship: "unknown",
+        prerelease: None,
         released_at_ms: None,
         reverted_at_ms: None,
         gone: false,

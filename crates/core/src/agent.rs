@@ -251,6 +251,7 @@ pub fn row_fields(command: &str) -> &'static [&'static str] {
             "reverted_by",
             "ship",
             "ship_unknown",
+            "ship_prerelease",
             "pr_title",
             "pr_author",
             "pr_author_kind",
@@ -563,6 +564,7 @@ pub fn landed(row: &LandedRow, now_ms: i64, vis: &Visibility) -> Value {
         reverted_by: revert(&row.reverted_by),
         ship: row.placement().key(),
         ship_unknown: row.placement().unknown().map(|w| w.key()),
+        ship_prerelease: row.ship_prerelease(),
         pr_title: row.pr_facts.as_ref().map(|f| clean(&f.title)),
         pr_author: row
             .pr_facts
@@ -2613,6 +2615,7 @@ mod tests {
                 "reverts_also": [{ "oid": "d".repeat(40), "pr": "direct" }],
                 "reverted_by": "unknown",
                 "ship": "unknown", "ship_unknown": "revert_not_known",
+                "ship_prerelease": null,
                 "pr_title": "Fix  the race", "pr_author": "sam", "pr_author_kind": "user",
                 "size": { "additions": 10, "deletions": 2, "changed_files": 3 },
                 "no_pr": false, "passed_on_retry": ["Tests"],
@@ -2636,6 +2639,17 @@ mod tests {
                 &json!("unknown"),
                 &json!(true)
             )
+        );
+        // #946: a prerelease holds it and its stable placement was not
+        // read: `released`, and whether only the prerelease ships it is
+        // not known, never `false`.
+        let mut pre = row.clone();
+        pre.revert = crate::landed::RevertState::None;
+        pre.stable = None;
+        let v = landed(&pre, 5, &vis);
+        assert_eq!(
+            (&v["ship"], &v["ship_prerelease"]),
+            (&json!("released"), &json!(null))
         );
         // NEX-162: a force push skipped review even when its commit has a
         // PR.
@@ -3839,6 +3853,7 @@ pub fn xray_path_records(
                 None => Some(crate::issues::ShipUnknown::NotPlaced),
             }
             .map(|w| w.key()),
+            ship_prerelease: l.and_then(LandedRow::ship_prerelease),
             trust,
         }))));
     }

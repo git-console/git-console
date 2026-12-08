@@ -71,6 +71,7 @@ expression: synced
       "reverts": "unknown",
       "reverts_also": [],
       "ship": "unknown",
+      "ship_prerelease": null,
       "ship_unknown": "not_placed",
       "title": "Refreshable tokens: review fixes (round 2)",
       "trust": {
@@ -98,6 +99,7 @@ expression: synced
       "reverts": "unknown",
       "reverts_also": [],
       "ship": "unknown",
+      "ship_prerelease": null,
       "ship_unknown": "not_placed",
       "title": "Refreshable tokens: capture `auth_invocation` telemetry on `login` and `refresh`",
       "trust": {
@@ -125,6 +127,7 @@ expression: synced
       "reverts": "unknown",
       "reverts_also": [],
       "ship": "unknown",
+      "ship_prerelease": null,
       "ship_unknown": "not_placed",
       "title": "Refreshable tokens: add `prefer_expiring_credentials` config option",
       "trust": {
@@ -152,6 +155,7 @@ expression: synced
       "reverts": "unknown",
       "reverts_also": [],
       "ship": "unknown",
+      "ship_prerelease": null,
       "ship_unknown": "not_placed",
       "title": "Refreshable tokens: rename `--short-lived` flag to `--expiring`",
       "trust": {
@@ -179,6 +183,7 @@ expression: synced
       "reverts": "unknown",
       "reverts_also": [],
       "ship": "unknown",
+      "ship_prerelease": null,
       "ship_unknown": "not_placed",
       "title": "Refreshable tokens: review fixes across the stack",
       "trust": {
@@ -206,6 +211,7 @@ expression: synced
       "reverts": "unknown",
       "reverts_also": [],
       "ship": "unknown",
+      "ship_prerelease": null,
       "ship_unknown": "not_placed",
       "title": "Refreshable tokens (3/7): short-lived login, refresh, and git credential path",
       "trust": {
@@ -233,6 +239,7 @@ expression: synced
       "reverts": "unknown",
       "reverts_also": [],
       "ship": "unknown",
+      "ship_prerelease": null,
       "ship_unknown": "not_placed",
       "title": "Refreshable tokens (1/7): foundation credential model, storage migration, and file lock",
       "trust": {

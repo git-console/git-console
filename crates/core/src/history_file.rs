@@ -112,6 +112,13 @@ CREATE TABLE reads (
   PRIMARY KEY (repo_db_id, from_hour)
 ) STRICT, WITHOUT ROWID;
 "#,
+    // Step 2 (#946): only a prerelease ships the change, by
+    // `LandedRow::ship_prerelease`. NULL: not `released`, not known, or a
+    // row written before this step: never stable.
+    r#"
+ALTER TABLE landings ADD COLUMN prerelease INTEGER
+  CHECK (prerelease IS NULL OR (prerelease IN (0, 1) AND ship = 'released'));
+"#,
 ];
 
 /// The schema version this build writes.
@@ -141,6 +148,10 @@ pub struct Landing {
     pub attempts: Option<u32>,
     /// Where the change stands (`landed::Placement::key`).
     pub ship: &'static str,
+    /// With `ship` `released`: only a prerelease ships it
+    /// (`LandedRow::ship_prerelease`, #946). `None`: another `ship`, or
+    /// not known.
+    pub prerelease: Option<bool>,
     /// When its first release was published: a GitHub Release only.
     pub released_at_ms: Option<i64>,
     /// When the commit that reverts it landed.
@@ -300,9 +311,9 @@ fn own(conn: &Connection, account: &AccountId) -> Result<()> {
 /// new value. A sealed row and a row of a newer rule are not written.
 const UPSERT_SQL: &str = "INSERT INTO landings (repo_db_id, oid, landed_at_ms, kind, position, pr,
    pr_number, author_kind, ci, ci_of, first, first_took_ms, first_ended_ms, queued_ms, attempts,
-   ship, released_at_ms, reverted_at_ms, gone, rule, written_ms, sealed)
+   ship, released_at_ms, reverted_at_ms, gone, rule, written_ms, sealed, prerelease)
  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19,
-   ?20, ?21, ?3 < ?22)
+   ?20, ?21, ?3 < ?22, ?23)
  ON CONFLICT (repo_db_id, oid) DO UPDATE SET
    landed_at_ms = excluded.landed_at_ms,
    kind = excluded.kind,
@@ -319,6 +330,7 @@ const UPSERT_SQL: &str = "INSERT INTO landings (repo_db_id, oid, landed_at_ms, k
    attempts = coalesce(max(landings.attempts, excluded.attempts), landings.attempts,
                        excluded.attempts),
    ship = excluded.ship,
+   prerelease = excluded.prerelease,
    released_at_ms = excluded.released_at_ms,
    reverted_at_ms = excluded.reverted_at_ms,
    gone = excluded.gone,
@@ -395,6 +407,7 @@ pub fn write(conn: &mut Connection, rows: &RepoRows, now_ms: i64) -> Result<Writ
                     RULE,
                     now_ms,
                     open_from,
+                    l.prerelease,
                 ])
                 .map_err(|e| Error::cache("store a history row", e))?;
         }
@@ -1149,6 +1162,7 @@ mod tests {
             },
             attempts: Some(1),
             ship: "unreleased",
+            prerelease: None,
             released_at_ms: None,
             reverted_at_ms: None,
             gone: false,
@@ -1306,6 +1320,8 @@ mod tests {
         assert!(bad(&|l| l.kind = "Fix the login page".into()));
         assert!(bad(&|l| l.oid = "main".into()));
         assert!(bad(&|l| l.ship = "shipped"));
+        // #946: the prerelease mark only with `released`.
+        assert!(bad(&|l| l.prerelease = Some(false)));
         assert!(bad(&|l| {
             l.first = First::Ran {
                 actions: Actions::Running,
@@ -1318,6 +1334,69 @@ mod tests {
             .query_row("SELECT count(*) FROM landings", [], |r| r.get(0))
             .unwrap();
         assert_eq!(count, 0);
+    }
+
+    /// #946: a row written before step 2 says nothing of a prerelease.
+    /// Its `prerelease` is NULL (not known), never 0 (stable). A sealed
+    /// row stays so; an open row takes the rule's answer at its next
+    /// write.
+    #[test]
+    fn rows_before_the_prerelease_step_are_not_known() {
+        let dir = Dir::new("step-2");
+        let file = path(&dir.0, &account(1));
+        paths::ensure_private_dir(file.parent().unwrap()).unwrap();
+        crate::cache::create_private_file(&file).unwrap();
+        // A file of step 1, as an ngt before #946 wrote it: two released
+        // rows, one sealed and one open.
+        let conn = Connection::open(&file).unwrap();
+        conn.execute_batch(STEPS[0]).unwrap();
+        conn.execute_batch("PRAGMA user_version = 1;").unwrap();
+        conn.execute(
+            "INSERT INTO meta (key, value) VALUES ('account', ?1)",
+            [owner_text(&account(1))],
+        )
+        .unwrap();
+        for (c, at, sealed) in [('a', T - 40 * DAY, 1), ('b', T - DAY, 0)] {
+            conn.execute(
+                "INSERT INTO landings (repo_db_id, oid, landed_at_ms, kind, position, pr, ci,
+                   ci_of, first, ship, released_at_ms, gone, rule, written_ms, sealed)
+                 VALUES (1, ?1, ?2, 'push', 0, 'none', 'pass', 'own', 'not_seen', 'released',
+                   ?2 + 60000, 0, 1, ?2, ?3)",
+                params![c.to_string().repeat(40), at, sealed],
+            )
+            .unwrap();
+        }
+        drop(conn);
+        let mut conn = opened(&dir);
+        let v: i64 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(v, VERSION);
+        let mark = |conn: &Connection, c: char| -> Option<i64> {
+            conn.query_row(
+                "SELECT prerelease FROM landings WHERE oid = ?1",
+                [c.to_string().repeat(40)],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        assert_eq!((mark(&conn, 'a'), mark(&conn, 'b')), (None, None));
+        let released = |c: char, at: i64, prerelease: Option<bool>| Landing {
+            ship: "released",
+            released_at_ms: Some(at + 60_000),
+            prerelease,
+            ..green(c, at, 1)
+        };
+        let next = vec![
+            released('a', T - 40 * DAY, Some(false)),
+            released('b', T - DAY, Some(true)),
+            released('c', T - DAY, Some(false)),
+        ];
+        write(&mut conn, &rows(next, vec![]), T).unwrap();
+        assert_eq!(
+            (mark(&conn, 'a'), mark(&conn, 'b'), mark(&conn, 'c')),
+            (None, Some(1), Some(0))
+        );
     }
 
     /// A newer ngt's file is not read, written or rebuilt; another

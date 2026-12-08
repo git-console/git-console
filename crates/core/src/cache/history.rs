@@ -156,6 +156,7 @@ pub(super) fn rows_up_to(
                 first,
                 attempts,
                 ship: placement.key(),
+                prerelease: r.ship_prerelease(),
                 released_at_ms: r.released_after_ms.map(|after| r.landed_at_ms + after),
                 reverted_at_ms,
                 gone: r.rewritten,

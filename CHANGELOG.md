@@ -2890,6 +2890,14 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- Landed's records and `history.db` say when only a prerelease ships a
+  change (#946). `ngt landed` and `xray path` rows get
+  `ship_prerelease`: `true` when no stable release holds the change yet,
+  or the repo publishes only prereleases; `false` when a stable release
+  ships it; `null` when not known. `ship` stays `released`. The history
+  file gets the column `prerelease` (schema step 2): rows written before
+  it say `NULL`, not known, never stable. Before, a consumer read
+  `released` with no way to tell a prerelease from a stable release.
 - A followed PR that a section lists with auto-merge on no longer reads
   "not known" an hour after its detail was last read (#948). The list
   keeps it at `queue`, but only a detail of its head under an hour old

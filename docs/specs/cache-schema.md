@@ -1242,8 +1242,9 @@ only when the stored field of its own direction is 0.
       it; and a
       release (or "unreleased") with an unread commit below the claim's
       end. "No releases" and a release not known claim nothing, and stay.
-    `LandedRow::release` is the release that ships the change, else the
-    first that holds the commit by ancestry, also after a revert. A change that is in no release has no
+    `LandedRow::release` is the first release of any kind that holds the
+    commit by ancestry, also after a revert; `LandedRow::ship_prerelease`
+    says whether a stable release ships the change (#946). A change that is in no release has no
     time to its release (`released_after_ms`). A release head is `whole`
     only when no change below its place is "not known" in one of these ways.
     Limits: a tag seen at another commit counts as moved and places

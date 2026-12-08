@@ -1,7 +1,7 @@
 # The history file
 
 Status: built in part (ADR 0037, NEX-440, slice 6 of doc 72 section 7).
-Built: the file, its schema step 1, the writes after each landed sync and
+Built: the file, its schema steps 1 and 2 (the prerelease mark, #946), the writes after each landed sync and
 before the daily prune, `ngt stats forget`, the doctor line, and the first
 number that reads it: main CI's usual time ("usually done by", #669), when
 the cache's 30 days hold too few landings (see "Readers").
@@ -42,7 +42,8 @@ refuse a word ngt does not know.
 | `first_took_ms`, `first_ended_ms` | Attempt 1's time and end, for `green` and `failed` only (`main_ci_time::FirstAttempts`) |
 | `queued_ms` | The longest attempt 1 waited to start |
 | `attempts` | The highest attempt of its own push runs; `NULL`: none stored |
-| `ship` | Where the change stands (`landed::Placement::key`): `released`, `unreleased`, `no_releases`, `reverted`, `unknown` |
+| `ship` | Where the change stands (`landed::Placement::key`): `released`, `unreleased`, `no_releases`, `reverted`, `unknown`. A prerelease that holds the change makes it `released` |
+| `prerelease` | With `ship` `released` (step 2, #946): 1 when only a prerelease ships the change (no stable release holds it yet, or the repo has only ever published prereleases: released, marked (pre)); 0 when a stable release ships it. `NULL`: another `ship`, not known, or a row written before step 2. `NULL` is never stable. By `LandedRow::ship_prerelease`, the rule of Landed's records, an issue's ship and the PR's journey |
 | `released_at_ms` | When its first release was published: a GitHub Release only, and only when `ship` is `released` |
 | `reverted_at_ms` | When the commit that reverts it landed, if the feed holds it |
 | `gone` | 1: the default branch no longer holds it (#902) |
@@ -108,7 +109,9 @@ the other can still get landings.
   read it says "not read". Another ngt that holds the file makes a write
   wait at most 5 s.
 - **Versions** go forward only (`PRAGMA user_version`, one step per
-  version in `history_file::STEPS`). An older ngt that finds a newer file
+  version in `history_file::STEPS`). Step 2 (#946) adds `prerelease`:
+  rows written before it keep `NULL` (not known), and an open row takes
+  the rule's answer at its next write; a sealed row keeps `NULL`. An older ngt that finds a newer file
   reads and writes nothing in it, never rebuilds it, logs it once, and
   `ngt doctor` warns. It checks the version before it sets a pragma, so
   the file stays byte for byte as it was.
@@ -165,6 +168,18 @@ and `agent context` read the file for that repo. Other reads of a PR
 - A PR's running checks ("usually ends by", #875) do not read the file:
   its rows are landings on the default branch, not the checks of PR
   heads.
+
+## Releases
+
+No number reads `ship` or `prerelease` yet. A number that counts
+released changes counts a `released` row, with or without the
+prerelease mark (founder, 2026-12-06). A line that names releases tells
+the marked ones apart, as Landed's `(pre)` does.
+
+`released_at_ms` is the time of the first release of any kind. It can
+be a prerelease's time, also when `prerelease` is 0: a change in
+`v2.0.0-rc.1` and then in `v2.0.0` has rc.1's time. A number of time
+to a stable release cannot use it as it is.
 
 ## Red spans
 

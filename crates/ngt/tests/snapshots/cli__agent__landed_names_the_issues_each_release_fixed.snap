@@ -45,6 +45,7 @@ expression: v
       "reverts": null,
       "reverts_also": [],
       "ship": "released",
+      "ship_prerelease": false,
       "ship_unknown": null,
       "size": null,
       "trust": {
@@ -87,6 +88,7 @@ expression: v
       "reverts": null,
       "reverts_also": [],
       "ship": "released",
+      "ship_prerelease": false,
       "ship_unknown": null,
       "size": null,
       "trust": {
@@ -129,6 +131,7 @@ expression: v
       "reverts": null,
       "reverts_also": [],
       "ship": "released",
+      "ship_prerelease": false,
       "ship_unknown": null,
       "size": null,
       "trust": {

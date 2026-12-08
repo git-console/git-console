@@ -1583,6 +1583,14 @@ actionable.
   `release` and in `prerelease` with `only` (#949): ask
   `Standing::pre_release()` for the (pre) mark. `Stage::Prereleased`
   is always on the way, never an end.
+  Landed's record (`ship_prerelease`) and the history file's
+  `prerelease` column ask `LandedRow::ship_prerelease` (#946): `ship`
+  stays `released` for a prerelease, and the mark tells it apart.
+  `release.prerelease` is only the first release's flag.
+- The history file's step 2 (#946) was its first version step. Its
+  reader (`kept_first_attempts`) does not read a file of an older
+  version: after an update, main CI's usual time from the file is "not
+  read" until the next landed sync writes (and so migrates) the file.
 - A new schema step that adds a column: every `UNDO_` text in
   `cache/tests.rs` that a test runs first must drop it, first. SQLite's
   `DROP COLUMN` has no `IF EXISTS`, so the texts that only run after

@@ -843,11 +843,21 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   `unreleased`, `no_releases`, `reverted` or `unknown`, and why it is
   not known (`not_placed`, `revert_not_known`, `revert_reverted`,
   `revert_undone_not_known`, `revert_release_not_known`; else `null`). `release` is the
-  release that ships the change (`ship` `released`), else the first that
-  holds the commit, also when the change was reverted before it; use
-  `ship` to say that a change shipped. `released` with a `reverted_by` is
+  first release of any kind that holds the commit, also when the change
+  was reverted before it; use `ship` to say that a change shipped, and
+  `ship_prerelease` to say whether a stable release ships it. `released` with a `reverted_by` is
   a change that a later commit reverts: that release holds it, a later
-  one may not. In `pr status` the journey's `release`
+  one may not. `ship_prerelease` (#946), with `ship` `released`, says
+  whether only a prerelease ships the change: `true` when no stable
+  release holds it yet, or when the repo has only ever published
+  prereleases (released, marked (pre), founder 2026-12-06); `false`
+  when a stable release ships it; `null` with another `ship`, or when
+  whether a stable release holds it is not known. It is the rule of an
+  issue's ship and the PR's journey (`LandedRow::ship_prerelease`).
+  `ship` stays `released` for a prerelease, and `release` stays the
+  first release of any kind: `release.prerelease` says only whether that
+  first release is a prerelease, not whether a stable one came after.
+  In `pr status` the journey's `release`
   stage says the same among the stable releases only (#945; a change
   only in a prerelease is `none` there): `state` `reverted`, or `unknown` with one of
   these reasons, and `reverted_by`; an issue's ship has `reverted_by`
