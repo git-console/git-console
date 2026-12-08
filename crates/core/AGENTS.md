@@ -1655,10 +1655,14 @@ actionable.
   `pr_detail` calls on the fake, and they take its queued details.
 - `:next`'s standings (#883, `NextRow::standing`) come only from
   `Cache::next_inputs_with_standings`, the session's read; `next_inputs`
-  (the syncs, `ngt next`) reads none. `next_standing` takes the detail
+  (the syncs, `ngt next`) reads none. `next_standings` takes the detail
   that read already holds (`next_details`) and reads no second one:
   an open PR has a standing only with a detail of its head; an ended
-  one always, through `standing_facts_of`, as Following. A fact that
+  one always, by Following's rule (`ended_detail`, then the landing;
+  `next_standings` copies a detail only when `reopened` changes it).
+  The landings of all merged rows come from one `pr_landings_in` (one
+  statement per kind over `json_each`), never `pr_landing_in` per row:
+  at the limit, a landing read per row cost about 90 ms (#962). A fact that
   `standing::of` starts to read must be in both `Words::Standing` and
   `next_details` (also for `Comments::NotRead`), or a `:next` row and
   Following disagree.
@@ -1666,3 +1670,27 @@ actionable.
   auto-merge on from the list, checks and threads, and on merged rows
   with a detail and with only a landing. It has no merge queue entry,
   draft or closed row.
+- YOUR ISSUES' standings (#962, `IssueRow::standing`) come from the same
+  read: `next_issue_standings` finds each live issue's fix with
+  `fix_pr` (Following's rule) and gives the fix `next_standings`, resting
+  on the read of the closing PRs (`issue_standing`, #900) as Following.
+  Change those rules in the shared functions (`fix_pr`,
+  `issue_standing`, `followed::issue_ended`, `followed::has_path`),
+  never in one caller. A fix that is a queue row (by its ID) takes its
+  row's standing, or none when its row has none: it is never read twice.
+  The stored fixes that are no queue row take their details from
+  `standing_details`: the detail state alone (`next_states`, one
+  statement), with no checks and no threads, where the standing reads
+  neither (`standing::reads_checks`: an open PR whose row CI failed or
+  with auto-merge on reads them). Only those go through `next_details`
+  whole. At the limit, the whole read of 1,000 fixes with 64 checks
+  each cost about 56 ms (#962). A new read of checks or threads in
+  `standing::of` must make `reads_checks` say yes there: the standing
+  tests' `of_view` compares each case with a detail without them. A
+  fix that is not stored takes `landed_only`'s
+  standing from one `pr_landings_in` for all such fixes
+  (`landed_only_of`). `pr_landings_in` equals `pr_landing_in` per PR
+  (`many_landings_read_as_each_alone`); `next_reads_the_landings_together`
+  counts its runs. `a_next_issue_row_stands_as_its_fix` compares an
+  issue with its fix's row and with Following;
+  `next_reads_standings_at_its_limit` times the issue lane too.

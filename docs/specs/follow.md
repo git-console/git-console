@@ -562,9 +562,11 @@ age (review of #887).
 Each is one cell wide, also where a terminal draws East Asian Ambiguous
 glyphs wide (the mockup's `●`, `○`, `★` are). The star and its blank take
 two cells, so no column moves. In lists the star and the cells show for
-followed rows only; in `:next` each row is to have cells (the goal; see
-below). An issue that no PR closes has no path: its star, and blanks for
-its cells, never four `?` (`follow::has_path`, one rule for every view).
+followed rows only; in `:next` every row has cells, and the star shows on
+followed rows only (see below). An issue that no PR closes has no path:
+its star, and blanks for its cells, never four `?`
+(`ngt_core::followed::has_path`, one rule for every view: a followed
+row and a `:next` issue row, `followed::issue_has_path`).
 
 The star shows only what the set says, and only once the set is whole: a
 pass ended (`read_at_ms`), the limit held nothing out (`held_out` is 0)
@@ -585,9 +587,11 @@ before the title (`✶ ✓◉◦◦`, seven cells with the space after them; one
 function, `follow::mark`): the PR list, `:next` (PR and issue rows),
 landed, Activity (after the time, also on By PR), search (PR hits by ID,
 landed commits by repo and number) and the issues view (an issue by its
-ID). For now `:next` draws cells on its followed rows only. Core gives
-every PR row of the queue its standing (#883, `NextRow::standing`), for
-the cells every row is to get: in the session's `:next` read, on the
+ID). In `:next` every row draws the cells of its path, PR rows and
+YOUR ISSUES' rows alike (#962, `follow::queue_mark`); the star shows on
+followed rows only. A followed row's cells are Following's, as in every
+list. Another row's are the queue's standing (#883, `NextRow::standing`,
+`IssueRow::standing`): read in the session's `:next` read, on the
 cache's reader, never in a frame; by `standing::of` on the facts that
 Following reads (`Cache::followed`), from stored facts only, with no
 host read. So a row that is not followed stands as it would if it were.
@@ -597,10 +601,20 @@ stored detail, or only a detail of an older head, it has none: four
 `?`, never a guess. Following reads a standing from the row alone
 there; `:next` does not. A merged or closed row always has one, as in
 Following: a merged one rests on its landing, a closed one on its row.
-YOUR ISSUES' rows have none yet, and `ngt next` reads none. The TUI
-draws them in a later change. A muted row has a standing in `:next`,
-but Following gives a muted change none: the change that draws the
-cells must not draw them on a muted row. The Stack line counts layers;
+An issue stands as its fix, by Following's rule for an issue
+(`issues::fix_of`), and the fix by `:next`'s rule for a PR: a fix that
+is a row of the queue gives its row's standing (none when its row has
+none: it is not read again), and a fix that is not stored stands as
+Landed knows it. As in Following, the standing rests
+on the read of the issue's closing PRs until the row ends (#900).
+`:next` does not read when the fix ended, so it does not tell a fix 30
+days past its end apart there. `ngt next` reads none. A muted row
+has a standing in `:next`, but Following gives a muted change none: a
+muted row draws no cells, only its blank. A row that dropped out of its
+search (`[not seen …]`) draws its mark in the muted tone, as the rest of
+the row. As in every list, the cells show once the set is whole
+(`Ctx::follows`): before that no row has them, since a muted row is not
+known yet. The Stack line counts layers;
 it has no row to mark.
 
 The cells

@@ -699,6 +699,36 @@ fn open(f: &Facts<'_>, j: &journey::Journey) -> (Stage, Track, Ages, Option<i64>
     (stage, Track::On, ages, since_ms, via)
 }
 
+/// Whether `of` reads the detail's checks or threads (#962). Only an
+/// open PR's standing reads them, from a detail of its head: the count
+/// of failing checks while the row's CI failed (`failing`), and GitHub's
+/// merge verdict while auto-merge is on (`merge::of`). Where this is
+/// false, `of` gives the same standing with a detail that holds no check
+/// and no thread, and a read of many standings can leave them out
+/// (`:next`'s issue rows). It reads neither itself, so it says the same
+/// of such a detail. It may say true where `of` reads neither (an old
+/// detail, a draft), never the other way: the tests ask it of each case.
+pub fn reads_checks(f: &Facts<'_>) -> bool {
+    let s = f.summary;
+    let row = s.details.as_ref();
+    let head = row.and_then(|r| r.head_sha.as_deref());
+    let of_head = |d: &&PrDetailView| d.head_sha.is_some() && d.head_sha.as_deref() == head;
+    if s.state != PrState::Open || f.detail.filter(of_head).is_none() {
+        return false;
+    }
+    let failed = row.is_some_and(|r| {
+        matches!(
+            r.ci(f.now_ms),
+            CiNow::Known(Some(CiState::Failure | CiState::Error))
+        )
+    });
+    let auto_on = matches!(
+        merge::auto_merge(s, f.detail),
+        Some((AutoMerge::On { .. }, _))
+    );
+    failed || auto_on
+}
+
 /// A blocker that holds an auto-merge until someone acts: not a check
 /// that runs or has not reported yet, here or in a layer below, which
 /// auto-merge waits for, and not GitHub's "blocked" with no reason ngt can
@@ -973,6 +1003,33 @@ mod tests {
     /// kind, which a case changes one at a time.
     fn view(number: u64) -> PrView {
         world::pr_view(Time::live(NOW - MIN), number)
+    }
+
+    /// `super::of_view`, which also asks `reads_checks` of each case
+    /// (#962): where it says no, a detail with no check and no thread
+    /// gives the same standing, and it says no of that detail too.
+    fn of_view(pr: &PrView, now_ms: i64) -> Standing {
+        let s = super::of_view(pr, now_ms);
+        let read = Facts {
+            summary: &pr.summary,
+            detail: pr.detail.as_ref(),
+            landing: pr.landing.as_ref(),
+            now_ms,
+        };
+        if let Some(d) = pr.detail.as_ref()
+            && !reads_checks(&read)
+        {
+            let mut bare = d.clone();
+            (bare.checks, bare.threads) = (Vec::new(), Vec::new());
+            bare.thread_commits.clear();
+            let bare = Facts {
+                detail: Some(&bare),
+                ..read
+            };
+            assert!(!reads_checks(&bare), "it reads no check itself");
+            assert_eq!(of(&bare), s, "the same with no check or thread");
+        }
+        s
     }
 
     fn says(v: &PrView) -> (Stage, String, MainCi) {

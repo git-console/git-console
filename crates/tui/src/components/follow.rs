@@ -107,13 +107,6 @@ pub fn path(standing: Option<&Standing>, now_ms: i64, t: &Theme) -> [Span<'stati
     })
 }
 
-/// Whether a followed row has a path (review of #887): a standing, or one
-/// that is not known. An issue that no PR closes has none: its cells are
-/// blank, never four `?`. The one rule for every view.
-pub fn has_path(row: &ngt_core::followed::FollowedRow) -> bool {
-    row.standing.is_some() || row.not_known()
-}
-
 /// The tone of a change's words.
 pub fn tone(standing: Option<&Standing>, t: &Theme) -> Style {
     match standing.map(|s| &s.track) {
@@ -377,7 +370,8 @@ pub struct Followed {
     pub follow: Follow,
     /// `None`: not known, or no path (`path`).
     pub standing: Option<Standing>,
-    /// It has a path (`has_path`): false for an issue that no PR closes.
+    /// It has a path (`ngt_core::followed::has_path`): false for an
+    /// issue that no PR closes.
     pub path: bool,
 }
 
@@ -406,7 +400,7 @@ impl Follows {
             let followed = Followed {
                 follow: row.follow,
                 standing: row.standing.clone(),
-                path: has_path(row),
+                path: row.has_path(),
             };
             match &row.what {
                 ngt_core::followed::What::Pr(id, _) => {
@@ -462,7 +456,7 @@ impl Follows {
 
 /// Cells of a row's mark in a list: the star, the four cells of its path
 /// and a space (follow.md section 4: in lists both show for followed rows
-/// only, from one function).
+/// only, from one function; in `:next` the cells show on every row).
 pub const MARK_W: usize = STAR_W + CELLS + 1;
 
 /// A list row's mark: a followed change's star and the cells of its path
@@ -472,17 +466,49 @@ pub fn mark(followed: Option<&Followed>, now_ms: i64, t: &Theme) -> Vec<Span<'st
     match followed {
         Some(f) if f.follow != Follow::Muted => {
             let mut out = vec![star(Some(f), t)];
-            if f.path {
-                out.extend(path(f.standing.as_ref(), now_ms, t));
-                out.push(Span::raw(" "));
-            } else {
-                // No path: the star, and blanks for its cells.
-                out.push(Span::raw(" ".repeat(CELLS + 1)));
-            }
+            out.extend(path_cells(f.path, f.standing.as_ref(), now_ms, t));
             out
         }
         _ => vec![Span::raw(" ".repeat(MARK_W))],
     }
+}
+
+/// A `:next` row's mark (follow.md section 4, #962): every row has the
+/// cells of its path, and a followed row its star too. A row that the set
+/// holds (`held`) has `mark`'s mark, from what is followed: a muted row
+/// has its blank, as in Following. Another row has the star's blank and
+/// the cells of `standing`, the queue's read (`None`: not known, four
+/// `?`); with no path (`path` false: an issue that no PR closes), blanks.
+/// Always `MARK_W` cells.
+pub fn queue_mark(
+    held: Option<&Followed>,
+    standing: Option<&Standing>,
+    path: bool,
+    now_ms: i64,
+    t: &Theme,
+) -> Vec<Span<'static>> {
+    if held.is_some() {
+        return mark(held, now_ms, t);
+    }
+    let mut out = vec![star(None, t)];
+    out.extend(path_cells(path, standing, now_ms, t));
+    out
+}
+
+/// The cells of `standing`'s path and the space after them, `CELLS + 1`
+/// cells; with no path (`ngt_core::followed::has_path` false), blanks.
+fn path_cells(
+    has_path: bool,
+    standing: Option<&Standing>,
+    now_ms: i64,
+    t: &Theme,
+) -> Vec<Span<'static>> {
+    if !has_path {
+        return vec![Span::raw(" ".repeat(CELLS + 1))];
+    }
+    let mut out = Vec::from(path(standing, now_ms, t));
+    out.push(Span::raw(" "));
+    out
 }
 
 /// `mark` of a row named by its repo and number.
@@ -1059,6 +1085,55 @@ mod follows_tests {
         assert!(path(Some(&s), NOW, &t).iter().any(|c| c.style != t.muted));
         s.old_ms = Some(NOW);
         assert!(path(Some(&s), NOW, &t).iter().all(|c| c.style == t.muted));
+    }
+
+    /// #962: `:next` draws the cells on every row. A row the set does not
+    /// hold has the star's blank and its standing's cells (four `?` when
+    /// not known); with no path, blanks. A followed row keeps `mark`'s
+    /// mark, and a muted one its blank, whatever the queue read.
+    #[test]
+    fn the_queue_draws_every_rows_path_and_no_muted_one() {
+        let t = Theme::new(IconSet::Unicode, true);
+        let text = |spans: Vec<Span<'static>>| {
+            spans
+                .iter()
+                .map(|s| s.content.to_string())
+                .collect::<String>()
+        };
+        let s = Standing {
+            stage: Stage::Queue,
+            track: Track::On,
+            ci: MainCi::Passed,
+            ci_unknown: None,
+            since_ms: None,
+            as_of_ms: Some(NOW),
+            old_ms: None,
+            old_after_ms: None,
+            release: None,
+            via: None,
+            prerelease: None,
+        };
+        let drawn = |held: Option<&Followed>, standing: Option<&Standing>, path: bool| {
+            let spans = queue_mark(held, standing, path, NOW, &t);
+            let drawn = text(spans);
+            assert_eq!(width(&drawn), MARK_W, "{drawn:?}");
+            drawn
+        };
+        assert_eq!(drawn(None, Some(&s), true), "  ✓◉◦◦ ");
+        assert_eq!(drawn(None, None, true), "  ???? ");
+        assert_eq!(drawn(None, None, false), " ".repeat(MARK_W));
+        let followed = Followed {
+            follow: Follow::Chosen,
+            standing: None,
+            path: true,
+        };
+        // Following's standing, not the queue's.
+        assert_eq!(drawn(Some(&followed), Some(&s), true), "✶ ???? ");
+        let muted = Followed {
+            follow: Follow::Muted,
+            ..followed
+        };
+        assert_eq!(drawn(Some(&muted), Some(&s), true), " ".repeat(MARK_W));
     }
 
     /// #899: a standing read while its facts were fresh, and no read

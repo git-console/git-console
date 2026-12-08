@@ -2635,7 +2635,8 @@ fn search_commits(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum NextRead {
     /// All that `:next` is derived from. With `Some`, each PR's standing
-    /// as of then too (#883, `next_standing`); a sync does not ask.
+    /// as of then too (#883, `next_standings`), and each issue's, its
+    /// fix's (#962, `next_issue_standings`); a sync does not ask.
     All(Option<i64>),
     /// Only what the sync's detail reads use (`next::replies_to_read`):
     /// the rows of my PRs and of others' PRs I reviewed, and the details
@@ -2728,37 +2729,7 @@ fn next_details(
     if wanted.is_empty() {
         return Ok(Vec::new());
     }
-    let keys = wanted
-        .iter()
-        .map(|(pr, _)| {
-            Ok([
-                to_i64(pr.id.repo_db_id, "repo ID")?,
-                to_i64(pr.id.number, "PR number")?,
-            ])
-        })
-        .collect::<Result<Vec<[i64; 2]>>>()?;
-    let keys = serde_json::to_string(&keys).expect("integers serialize");
-    let rows = conn
-        .prepare_cached(NEXT_DETAILS_SQL)
-        .and_then(|mut s| {
-            s.query_map([keys], |r| {
-                let state = match r.get::<_, bool>(2)? {
-                    true => Some(detail_state(r, 3)?),
-                    false => None,
-                };
-                Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, state))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()
-        })
-        .map_err(|e| Error::cache("read details", e))?;
-    let mut found: Vec<Option<(i64, Option<DetailState>)>> = Vec::with_capacity(wanted.len());
-    found.resize_with(wanted.len(), || None);
-    for (at, pk, state) in rows {
-        let Some(i) = usize::try_from(at).ok().filter(|&i| i < found.len()) else {
-            return Err(Error::Internal(format!("a detail read gave key {at}")));
-        };
-        found[i] = Some((pk, state));
-    }
+    let found = next_states(conn, wanted.iter().map(|(pr, _)| *pr))?;
     let with_detail: Vec<i64> = (found.iter().flatten())
         .filter(|(_, state)| state.is_some())
         .map(|(pk, _)| *pk)
@@ -2876,6 +2847,96 @@ fn next_details(
     Ok(out)
 }
 
+/// A `:next` PR's `pk` and its stored detail's state, `None` when it
+/// has no detail (`next_states`).
+type NextState = (i64, Option<DetailState>);
+
+/// Each PR's `pk` and its stored detail's state (`NEXT_DETAILS_SQL`),
+/// in one statement for all of them, in `prs`' order: `None` for a PR
+/// that is not stored, `Some((pk, None))` for one with no detail.
+fn next_states<'a>(
+    conn: &Connection,
+    prs: impl ExactSizeIterator<Item = &'a PrSummary>,
+) -> Result<Vec<Option<NextState>>> {
+    let mut found: Vec<Option<NextState>> = Vec::with_capacity(prs.len());
+    found.resize_with(prs.len(), || None);
+    let keys = prs
+        .map(|pr| {
+            Ok([
+                to_i64(pr.id.repo_db_id, "repo ID")?,
+                to_i64(pr.id.number, "PR number")?,
+            ])
+        })
+        .collect::<Result<Vec<[i64; 2]>>>()?;
+    let keys = serde_json::to_string(&keys).expect("integers serialize");
+    let rows = conn
+        .prepare_cached(NEXT_DETAILS_SQL)
+        .and_then(|mut s| {
+            s.query_map([keys], |r| {
+                let state = match r.get::<_, bool>(2)? {
+                    true => Some(detail_state(r, 3)?),
+                    false => None,
+                };
+                Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, state))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .map_err(|e| Error::cache("read details", e))?;
+    for (at, pk, state) in rows {
+        let Some(i) = usize::try_from(at).ok().filter(|&i| i < found.len()) else {
+            return Err(Error::Internal(format!("a detail read gave key {at}")));
+        };
+        found[i] = Some((pk, state));
+    }
+    Ok(found)
+}
+
+/// The stored details of PRs as their standings at `now_ms` read them
+/// (#962), for `:next`'s issue rows: without checks and threads where
+/// the standing reads neither (`standing::reads_checks`), so one
+/// statement reads them all (`next_states`); the few it reads go
+/// through `next_details` whole, without comments, as before. Returns,
+/// in `prs`' order, what `next_details` does. At the limit, 1,000 fixes
+/// with 64 checks each, the whole read cost about 56 ms (#962).
+fn standing_details(
+    conn: &Connection,
+    prs: &[&PrSummary],
+    now_ms: i64,
+) -> Result<Vec<Option<NextFound>>> {
+    if prs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut out = Vec::with_capacity(prs.len());
+    for found in next_states(conn, prs.iter().copied())? {
+        out.push(match found {
+            None => None,
+            Some((pk, None)) => Some((pk, None)),
+            Some((pk, Some(state))) => {
+                let bare = detail_view(state, Vec::new(), Vec::new(), Default::default())?;
+                Some((pk, Some(bare)))
+            }
+        });
+    }
+    let mut whole: Vec<usize> = Vec::new();
+    for (i, (&pr, found)) in prs.iter().zip(&out).enumerate() {
+        let detail = found.as_ref().and_then(|(_, d)| d.as_ref());
+        let facts = crate::standing::Facts {
+            summary: pr,
+            detail,
+            landing: None,
+            now_ms,
+        };
+        if detail.is_some() && crate::standing::reads_checks(&facts) {
+            whole.push(i);
+        }
+    }
+    let wanted: Vec<(&PrSummary, bool)> = whole.iter().map(|&i| (prs[i], false)).collect();
+    for (i, found) in whole.into_iter().zip(next_details(conn, &wanted)?) {
+        out[i] = found;
+    }
+    Ok(out)
+}
+
 /// What `:next` needs (NEX-64): each built-in search's rows and sync, and
 /// the stored details of my PRs. One read transaction, so the rows and
 /// the details are one moment's. `read` says how much (`NextRead`).
@@ -2934,16 +2995,21 @@ pub(super) fn next_inputs(
     let found = next_details(&tx, &wanted)?;
     // What the landings of ended PRs share, read once (as Following).
     let mut row_facts = RowFacts::default();
+    if let Some(now_ms) = standings_at {
+        let stored: Vec<NextStored<'_>> = (wanted.iter().zip(&found))
+            .filter_map(|(&(pr, _), f)| f.as_ref().map(|(pk, d)| (pr, *pk, d.as_ref())))
+            .collect();
+        let standings = next_standings(&tx, &stored, now_ms, &mut row_facts)?;
+        for (&(pr, ..), standing) in stored.iter().zip(standings) {
+            if let Some(standing) = standing {
+                inputs.standings.insert(pr.id.clone(), standing);
+            }
+        }
+    }
     for (&(pr, words), found) in wanted.iter().zip(found) {
-        let Some((pk, detail)) = found else {
+        let Some((_, detail)) = found else {
             continue;
         };
-        if let Some(now_ms) = standings_at
-            && let Some(standing) =
-                next_standing(&tx, pr, pk, detail.as_ref(), now_ms, &mut row_facts)?
-        {
-            inputs.standings.insert(pr.id.clone(), standing);
-        }
         if let Some(detail) = detail {
             let comments = match words {
                 true => Comments::Facts,
@@ -2968,8 +3034,107 @@ pub(super) fn next_inputs(
     )?;
     // YOUR ISSUES (NEX-426), in the same moment as the PR rows.
     inputs.issues = next_issues_in(&tx, host, limit)?;
+    if let Some(now_ms) = standings_at {
+        let queue: std::collections::HashSet<&PrId> = (inputs.review_requested.iter())
+            .chain(&inputs.mine)
+            .chain(&inputs.reviewed)
+            .map(|p| &p.id)
+            .collect();
+        inputs.issues.standings = next_issue_standings(
+            &tx,
+            host,
+            &inputs.issues,
+            (&queue, &inputs.standings),
+            now_ms,
+            &mut row_facts,
+        )?;
+    }
     tx.commit().map_err(|e| Error::cache("end read", e))?;
     Ok(inputs)
+}
+
+/// Where YOUR ISSUES' issues stand (#962): each one as its fix
+/// (`fix_pr`, Following's rule for an issue), and the fix by `:next`'s
+/// rule for a PR (`next_standings`), in the read that holds the issues.
+/// A fix that is a row of the queue (`queue`: its rows' IDs and the
+/// standings read for them) has its row's standing, or none when its row
+/// has none: it is never read twice. Only the fixes that are no row of
+/// the queue are read here, together, never one statement per fix: their
+/// rows in one statement, their details in one statement per kind
+/// (`next_details`), the landings of the merged ones as the queue's
+/// (`next_standings`).
+/// A fix that is not stored stands as Landed knows it (`landed_only`), as
+/// in Following; their landings are read together too
+/// (`pr_landings_in`). As in Following, the standing rests on the read
+/// of the issue's closing PRs until the row ends (`issue_standing`). Only an
+/// open issue in place can be a row (`issues::live`), each one once: at
+/// most the rows of the two searches. No standing: not known, or no PR
+/// closes the issue.
+fn next_issue_standings(
+    tx: &Connection,
+    host: &Host,
+    issues: &crate::next::issues::IssueInputs,
+    queue: (
+        &std::collections::HashSet<&PrId>,
+        &std::collections::HashMap<PrId, crate::standing::Standing>,
+    ),
+    now_ms: i64,
+    facts: &mut RowFacts<'_>,
+) -> Result<std::collections::HashMap<ngt_proto::IssueId, crate::standing::Standing>> {
+    use std::collections::{HashMap, HashSet};
+    let (rows, standings) = queue;
+    let mut seen = HashSet::new();
+    let mut fixes: Vec<(&crate::cache::StoredIssue, PrId)> = Vec::new();
+    for issue in issues.assigned.iter().chain(&issues.mentioned) {
+        if crate::next::issues::live(issue)
+            && seen.insert(&issue.id)
+            && let Some(pr) = fix_pr(host, issue)
+        {
+            fixes.push((issue, pr));
+        }
+    }
+    let unread = fixes.iter().map(|(_, pr)| pr);
+    let stored = followed_prs(tx, host, unread.filter(|pr| !rows.contains(pr)))?;
+    let stored: Vec<&StoredPr> = stored.values().collect();
+    let prs: Vec<&PrSummary> = stored.iter().map(|s| &s.pr).collect();
+    let found = standing_details(tx, &prs, now_ms)?;
+    let with_details: Vec<NextStored<'_>> = (stored.iter().zip(&found))
+        .map(|(s, f)| (&s.pr, s.pk, f.as_ref().and_then(|(_, d)| d.as_ref())))
+        .collect();
+    let standings_read = next_standings(tx, &with_details, now_ms, facts)?;
+    let mut read: HashMap<&PrId, Option<crate::standing::Standing>> =
+        (stored.iter().map(|s| &s.pr.id))
+            .zip(standings_read)
+            .collect();
+    // Not stored: what Landed knows of it, each fix once.
+    let mut landed_ids: Vec<&PrId> = Vec::new();
+    let mut asked = HashSet::new();
+    for (_, pr) in &fixes {
+        if !rows.contains(pr) && !read.contains_key(pr) && asked.insert(pr) {
+            landed_ids.push(pr);
+        }
+    }
+    let landed: Vec<(&PrId, Option<&str>)> = landed_ids.iter().map(|id| (*id, None)).collect();
+    let landings = pr_landings_in(tx, &landed, facts)?;
+    for (id, landing) in landed_ids.into_iter().zip(landings) {
+        read.insert(id, landed_only_of(landing, now_ms).map(|l| l.standing));
+    }
+    let mut out = HashMap::new();
+    for (issue, pr) in &fixes {
+        let standing = match rows.contains(pr) {
+            true => standings.get(pr).cloned(),
+            false => read.get(pr).cloned().flatten(),
+        };
+        // As Following's row (`FollowedRow::ended`). `:next` does not
+        // read when the fix ended, so a fix 30 days past its end is not
+        // told apart here (`past_end` false).
+        let at = standing.as_ref().map(|s| (s.stage, s.ended()));
+        let ended = crate::followed::issue_ended(Some(*issue), false, at);
+        if let Some(standing) = issue_standing(standing, issue.fixes_at_ms, ended, now_ms) {
+            out.insert(issue.id.clone(), standing);
+        }
+    }
+    Ok(out)
 }
 
 /// YOUR ISSUES' inputs alone (NEX-426): what the sync's issue reads use
@@ -3011,44 +3176,82 @@ fn next_issues_in(
     Ok(issues)
 }
 
-/// A `:next` row's standing as of `now_ms` (#883): `standing::of` on the
-/// facts that Following reads for the PR (`standing_facts`), so a row
-/// that is not followed stands as it would if it were. `detail` is the
-/// one `next_inputs` read already (`next_details`, which holds all that
-/// `Words::Standing` holds); it is not read again.
+/// A stored PR that `:next` reads a standing of: its row, its `pk`, and
+/// the detail `next_details` read, `None` when it has none.
+type NextStored<'a> = (&'a PrSummary, i64, Option<&'a PrDetailView>);
+
+/// `:next`'s rows' standings as of `now_ms` (#883), in `prs`' order:
+/// `standing::of` on the facts that Following reads for each PR
+/// (`standing_facts`), so a row that is not followed stands as it would
+/// if it were. Each detail is the one `next_details` read already (it
+/// holds all that `Words::Standing` holds); it is not read again.
 /// - Open: only with a stored detail of the row's head. With none, or
 ///   one of an older head (`standing::of` drops it), `None`: not known,
 ///   where Following reads one from the row alone.
 /// - Ended: always, as Following: a merged PR's standing rests on its
-///   landing, and a closed one's on its row.
-fn next_standing(
+///   landing, and a closed one's on its row. The landings of all merged
+///   rows are read together (`pr_landings_in`), never one per PR (#962).
+fn next_standings(
     conn: &Connection,
-    pr: &PrSummary,
-    pk: i64,
-    detail: Option<&PrDetailView>,
+    prs: &[NextStored<'_>],
     now_ms: i64,
     facts: &mut RowFacts<'_>,
-) -> Result<Option<crate::standing::Standing>> {
-    if pr.state == PrState::Open {
-        let head = pr.details.as_ref().and_then(|d| d.head_sha.as_deref());
-        let of_head = |d: &&PrDetailView| d.head_sha.is_some() && d.head_sha.as_deref() == head;
-        let Some(detail) = detail.filter(of_head) else {
-            return Ok(None);
-        };
-        return Ok(Some(crate::standing::of(&crate::standing::Facts {
-            summary: pr,
-            detail: Some(detail),
-            landing: None,
-            now_ms,
-        })));
+) -> Result<Vec<Option<crate::standing::Standing>>> {
+    use std::borrow::Cow;
+    // The ended rows' details, as a standing reads them
+    // (`standing_facts_of`): a copy only where `ended_detail` changes it.
+    // `None`: open.
+    let mut ended: Vec<Option<Option<Cow<'_, PrDetailView>>>> = Vec::with_capacity(prs.len());
+    for &(pr, pk, detail) in prs {
+        ended.push(match (pr.state, detail) {
+            (PrState::Open, _) => None,
+            (_, Some(d)) if reopened(conn, pr, pk, d)? => {
+                let mut d = d.clone();
+                drop_end(&mut d);
+                Some(Some(Cow::Owned(d)))
+            }
+            (_, d) => Some(d.map(Cow::Borrowed)),
+        });
     }
-    let (detail, landing) = standing_facts_of(conn, &pr.id, pr, pk, detail.cloned(), facts)?;
-    Ok(Some(crate::standing::of(&crate::standing::Facts {
-        summary: pr,
-        detail: detail.as_ref(),
-        landing: landing.as_ref(),
-        now_ms,
-    })))
+    let mut merged: Vec<usize> = Vec::new();
+    let mut wanted: Vec<(&PrId, Option<&str>)> = Vec::new();
+    for (i, (&(pr, ..), detail)) in prs.iter().zip(&ended).enumerate() {
+        if pr.state == PrState::Merged {
+            let merge = (detail.as_ref().and_then(|d| d.as_deref()))
+                .and_then(|d| d.merge_oid.as_ref())
+                .and_then(|m| m.as_deref());
+            merged.push(i);
+            wanted.push((&pr.id, merge));
+        }
+    }
+    let mut landings: Vec<Option<crate::landed::PrLanding>> = vec![None; prs.len()];
+    for (i, landing) in merged
+        .into_iter()
+        .zip(pr_landings_in(conn, &wanted, facts)?)
+    {
+        landings[i] = Some(landing);
+    }
+    let mut out = Vec::with_capacity(prs.len());
+    for ((&(pr, _, read), detail), landing) in prs.iter().zip(ended).zip(landings) {
+        let stand = |detail: Option<&PrDetailView>, landing: Option<&crate::landed::PrLanding>| {
+            crate::standing::of(&crate::standing::Facts {
+                summary: pr,
+                detail,
+                landing,
+                now_ms,
+            })
+        };
+        out.push(match detail {
+            None => {
+                let head = pr.details.as_ref().and_then(|d| d.head_sha.as_deref());
+                let of_head =
+                    |d: &&PrDetailView| d.head_sha.is_some() && d.head_sha.as_deref() == head;
+                read.filter(of_head).map(|d| stand(Some(d), None))
+            }
+            Some(detail) => Some(stand(detail.as_deref(), landing.as_ref())),
+        });
+    }
+    Ok(out)
 }
 
 /// The PRs fetched most recently, with their node IDs, at most `limit`:
@@ -3830,24 +4033,17 @@ fn standing_facts(
     standing_facts_of(conn, id, summary, pk, detail, facts)
 }
 
-/// `standing_facts` on a `detail` read already (`:next`, #883): the
-/// detail as a standing reads it, and a merged PR's landing.
+/// `standing_facts` on a `detail` read already: the detail as a
+/// standing reads it (`ended_detail`), and a merged PR's landing.
 fn standing_facts_of(
     conn: &Connection,
     id: &PrId,
     summary: &PrSummary,
     pk: i64,
-    mut detail: Option<PrDetailView>,
+    detail: Option<PrDetailView>,
     facts: &mut RowFacts<'_>,
 ) -> Result<(Option<PrDetailView>, Option<crate::landed::PrLanding>)> {
-    // The fetch said open, and the PR ended since (#661): an end in the
-    // detail is of an earlier close, before a reopen.
-    if summary.state != PrState::Open
-        && let Some(life) = detail.as_mut().and_then(|d| d.life.as_mut())
-        && fetched_open(conn, pk)?
-    {
-        (life.merged_at_ms, life.closed_at_ms) = (None, None);
-    }
+    let detail = ended_detail(conn, summary, pk, detail)?;
     let landing = if summary.state == PrState::Merged {
         let merge = detail.as_ref().and_then(|d| d.merge_oid.clone()).flatten();
         Some(pr_landing_in(conn, id, merge.as_deref(), facts)?)
@@ -3855,6 +4051,41 @@ fn standing_facts_of(
         None
     };
     Ok((detail, landing))
+}
+
+/// A PR's detail as its standing reads it (`standing_facts`, `:next`'s
+/// `next_standings`): the fetch said open, and the PR ended since (#661):
+/// an end in the detail is of an earlier close, before a reopen.
+fn ended_detail(
+    conn: &Connection,
+    summary: &PrSummary,
+    pk: i64,
+    mut detail: Option<PrDetailView>,
+) -> Result<Option<PrDetailView>> {
+    if let Some(d) = detail.as_mut()
+        && reopened(conn, summary, pk, d)?
+    {
+        drop_end(d);
+    }
+    Ok(detail)
+}
+
+/// Whether `ended_detail` drops the end in a PR's `detail`: it ended,
+/// the detail holds its life, and the stored fetch said open (#661).
+fn reopened(
+    conn: &Connection,
+    summary: &PrSummary,
+    pk: i64,
+    detail: &PrDetailView,
+) -> Result<bool> {
+    Ok(summary.state != PrState::Open && detail.life.is_some() && fetched_open(conn, pk)?)
+}
+
+/// `ended_detail`'s change to a `reopened` detail.
+fn drop_end(detail: &mut PrDetailView) {
+    if let Some(life) = detail.life.as_mut() {
+        (life.merged_at_ms, life.closed_at_ms) = (None, None);
+    }
 }
 
 /// How long a change of mine stays followed after its merge or close
@@ -4170,22 +4401,10 @@ fn followed_rows(
             }
             Key::Issue(id) => {
                 let issue = super::issues::issue(tx, host, &id)?;
-                // An issue follows its fix (`issues::fix_of`).
-                let fix = issue.as_ref().and_then(|i| {
-                    let fixes = i.record.fixes.as_ref()?;
-                    match crate::issues::fix_of(Some(fixes)) {
-                        crate::issues::Fix::Pr { at, .. } => fixes.prs.get(at).cloned(),
-                        _ => None,
-                    }
-                });
+                let fix = issue.as_ref().and_then(|i| fix_pr(host, i));
                 let mut logged = false;
                 let (standing, past_end) = match fix {
-                    Some(fix) if !muted => {
-                        let pr = PrId {
-                            host: host.clone(),
-                            repo_db_id: fix.repo.db_id,
-                            number: fix.number,
-                        };
+                    Some(pr) if !muted => {
                         let f = followed_pr(tx, host, &pr, now_ms, true, &mut row_facts)?;
                         if let Some(found) = f.as_ref().and_then(|f| f.found.clone()) {
                             facts.push((Key::Issue(id.clone()), Some(found)));
@@ -4230,13 +4449,8 @@ fn followed_rows(
                     title: None,
                     waits: None,
                 };
-                // Which PR the fix is rests on the read of the closing
-                // PRs (#900): until the row ends, the standing is as old
-                // as that read too. An end stays an end.
-                if let Some(at) = fixes_at_ms.filter(|_| !row.ended()) {
-                    row.standing = (row.standing.take())
-                        .map(|s| s.resting_on(at, crate::standing::FIXES_OLD_MS, now_ms));
-                }
+                let ended = row.ended();
+                row.standing = issue_standing(row.standing.take(), fixes_at_ms, ended, now_ms);
                 row
             }
         };
@@ -4253,6 +4467,38 @@ fn followed_rows(
         read_at_ms: Some(now_ms),
         held_out: Some(held_out),
         problem: None,
+    })
+}
+
+/// An issue's standing: its fix's, `fix`. Which PR the fix is rests on
+/// the read of the closing PRs at `fixes_at_ms` (#900): until the row
+/// ends (`ended`), the standing is as old as that read too. An end stays
+/// an end. The one rule of Following and of `:next`'s issue rows (#962).
+fn issue_standing(
+    fix: Option<crate::standing::Standing>,
+    fixes_at_ms: Option<i64>,
+    ended: bool,
+    now_ms: i64,
+) -> Option<crate::standing::Standing> {
+    match fixes_at_ms.filter(|_| !ended) {
+        Some(at) => fix.map(|s| s.resting_on(at, crate::standing::FIXES_OLD_MS, now_ms)),
+        None => fix,
+    }
+}
+
+/// The PR an issue follows (`docs/specs/follow.md`, section 4): its
+/// fix, the PR that `issues::fix_of` shows. `None`: no PR shows. The one
+/// rule of Following and of `:next`'s issue rows (#962).
+fn fix_pr(host: &Host, issue: &crate::cache::StoredIssue) -> Option<PrId> {
+    let fixes = issue.record.fixes.as_ref()?;
+    let crate::issues::Fix::Pr { at, .. } = crate::issues::fix_of(Some(fixes)) else {
+        return None;
+    };
+    let fix = fixes.prs.get(at)?;
+    Some(PrId {
+        host: host.clone(),
+        repo_db_id: fix.repo.db_id,
+        number: fix.number,
     })
 }
 
@@ -4594,16 +4840,20 @@ fn landed_only(
     facts: &mut RowFacts<'_>,
 ) -> Result<Option<LandedOnly>> {
     let landing = pr_landing_in(conn, id, None, facts)?;
-    let Some(tip) = landing.commits.first() else {
-        return Ok(None);
-    };
+    Ok(landed_only_of(landing, now_ms))
+}
+
+/// `landed_only` on the PR's landing, read by its number alone
+/// (`pr_landing_in` with no merge commit, or `pr_landings_in`).
+fn landed_only_of(landing: crate::landed::PrLanding, now_ms: i64) -> Option<LandedOnly> {
+    let tip = landing.commits.first()?;
     let facts = tip.pr_facts.as_ref();
-    Ok(Some(LandedOnly {
+    Some(LandedOnly {
         ended_ms: tip.landed_at_ms,
         title: facts.map(|f| f.title.clone()),
         author: facts.and_then(|f| f.author_login.clone()),
         standing: crate::standing::of_landing(&landing, now_ms),
-    }))
+    })
 }
 
 /// The rows of Following's stored PRs, without their bodies: `LIST_COLUMNS`,
@@ -5143,6 +5393,171 @@ pub(super) fn pr_landing_in(
         rollup,
         rhythm: None,
     })
+}
+
+/// `PR_LANDING_FILTER` for many PRs at once (#962): `?1` is a JSON list
+/// of `[repo ID, number]`, `?2` one of `[repo ID, merge commit]`. A key
+/// from `json_each` is no bound value: STAT4 samples do not make SQLite
+/// prepare it again on each run (`FOLLOWED_PRS_SQL`), as they do the
+/// one-PR filter's. The PR half holds `pr_state = 'pr'` word for word, as
+/// `PR_LANDING_FILTER` does. Plan: `SCAN j`, then `SEARCH l USING
+/// COVERING INDEX landed_by_pr (repo_db_id=? AND pr_number=?)`; `SCAN
+/// j`, then `SEARCH l USING COVERING INDEX
+/// sqlite_autoindex_landed_commits_1 (repo_db_id=? AND oid=?)`.
+pub(super) const PR_LANDINGS_FILTER: &str = "WHERE c.rowid IN (
+             SELECT l.rowid FROM json_each(?1) j
+             CROSS JOIN landed_commits l
+               ON l.repo_db_id = j.value ->> 0 AND l.pr_state = 'pr'
+                  AND l.pr_number = j.value ->> 1
+             UNION ALL
+             SELECT l.rowid FROM json_each(?2) j
+             CROSS JOIN landed_commits l
+               ON l.repo_db_id = j.value ->> 0 AND l.oid = j.value ->> 1)";
+
+/// The landed sync of each repo of `?1`, a JSON list of repo IDs, as
+/// `pr_landing_in` reads it.
+const LANDED_SYNCS_SQL: &str = "SELECT s.repo_db_id, s.branch, s.last_success_ms, s.tags_success_ms
+     FROM json_each(?1) j CROSS JOIN landed_sync s ON s.repo_db_id = j.value";
+
+/// The rollup of each commit of `?1`, a JSON list of `[repo ID, oid]`,
+/// as `pr_landing_in` reads a tip's.
+const LANDED_ROLLUPS_SQL: &str =
+    "SELECT l.repo_db_id, l.oid, l.rollup_read_ms IS NOT NULL, l.rollup_state
+     FROM json_each(?1) j
+     CROSS JOIN landed_commits l ON l.repo_db_id = j.value ->> 0 AND l.oid = j.value ->> 1";
+
+/// `pr_landing_in` for each PR of `wanted` (its ID and merge commit), in
+/// `wanted`'s order, each equal to its own read (#962). One statement per
+/// kind of fact for all of them, never one per PR: the landed rows
+/// (`PR_LANDINGS_FILTER`, then `landed_rows`' reads for all rows), the
+/// repos' landed syncs and the tips' rollups. A row goes to each PR that
+/// its own read picks: the PR's number, or its merge commit. A PR's rows
+/// keep the order of its own read, as `LANDED_ORDER` is a total order
+/// (it ends with the row ID).
+pub(super) fn pr_landings_in(
+    conn: &Connection,
+    wanted: &[(&PrId, Option<&str>)],
+    facts: &mut RowFacts<'_>,
+) -> Result<Vec<crate::landed::PrLanding>> {
+    use crate::landed::{LandedRow, PrLanding, PrLink, Rollup};
+    use std::collections::HashMap;
+    if wanted.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut by_pr: HashMap<(u64, u64), Vec<usize>> = HashMap::new();
+    let mut by_merge: HashMap<(u64, &str), Vec<usize>> = HashMap::new();
+    let mut prs: Vec<[i64; 2]> = Vec::new();
+    let mut merges: Vec<(i64, &str)> = Vec::new();
+    let mut repos: Vec<i64> = Vec::new();
+    for (i, &(id, merge)) in wanted.iter().enumerate() {
+        let repo = to_i64(id.repo_db_id, "repo ID")?;
+        let number = to_i64(id.number, "PR number")?;
+        let at = by_pr.entry((id.repo_db_id, id.number)).or_default();
+        if at.is_empty() {
+            prs.push([repo, number]);
+        }
+        at.push(i);
+        if let Some(merge) = merge {
+            let at = by_merge.entry((id.repo_db_id, merge)).or_default();
+            if at.is_empty() {
+                merges.push((repo, merge));
+            }
+            at.push(i);
+        }
+        repos.push(repo);
+    }
+    repos.sort_unstable();
+    repos.dedup();
+    let prs = serde_json::to_string(&prs).expect("integers serialize");
+    let merges = serde_json::to_string(&merges).map_err(|e| Error::Internal(e.to_string()))?;
+    let rows = landed_rows(
+        conn,
+        PR_LANDINGS_FILTER,
+        "",
+        params![prs, merges],
+        facts,
+        Streaks::All,
+    )?;
+    let mut commits: Vec<Vec<LandedRow>> = vec![Vec::new(); wanted.len()];
+    for row in rows {
+        let mut to: Vec<usize> = Vec::new();
+        if let PrLink::Pr(n) = row.pr {
+            to.extend(by_pr.get(&(row.repo_db_id, n)).into_iter().flatten());
+        }
+        let on_merge = by_merge.get(&(row.repo_db_id, row.oid.as_str()));
+        to.extend(on_merge.into_iter().flatten());
+        to.sort_unstable();
+        to.dedup();
+        if let Some((last, others)) = to.split_last() {
+            for &i in others {
+                commits[i].push(row.clone());
+            }
+            commits[*last].push(row);
+        }
+    }
+    type SyncRow = (Option<String>, Option<i64>, Option<i64>);
+    let repos = serde_json::to_string(&repos).expect("integers serialize");
+    let syncs: HashMap<i64, SyncRow> = conn
+        .prepare_cached(LANDED_SYNCS_SQL)
+        .and_then(|mut s| {
+            s.query_map([repos], |r| {
+                Ok((r.get(0)?, (r.get(1)?, r.get(2)?, r.get(3)?)))
+            })?
+            .collect()
+        })
+        .map_err(|e| Error::cache("read landed sync", e))?;
+    // The newest commit's rollup: no landed row holds it.
+    let mut tips: Vec<(u64, &str)> = (commits.iter())
+        .filter_map(|c| c.first())
+        .map(|t| (t.repo_db_id, t.oid.as_str()))
+        .collect();
+    tips.sort_unstable();
+    tips.dedup();
+    let mut rollups: HashMap<(u64, String), Rollup> = HashMap::new();
+    if !tips.is_empty() {
+        let keys = (tips.iter())
+            .map(|&(repo, oid)| Ok((to_i64(repo, "repo ID")?, oid)))
+            .collect::<Result<Vec<_>>>()?;
+        let keys = serde_json::to_string(&keys).map_err(|e| Error::Internal(e.to_string()))?;
+        let found = conn
+            .prepare_cached(LANDED_ROLLUPS_SQL)
+            .and_then(|mut s| {
+                s.query_map([keys], |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, bool>(2)?,
+                        r.get::<_, Option<String>>(3)?,
+                    ))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()
+            })
+            .map_err(|e| Error::cache("read a landing's rollup", e))?;
+        for (repo, oid, read, state) in found {
+            let repo = positive(repo, "repo ID")?;
+            rollups.insert((repo, oid), Rollup::of(read, state.as_deref()));
+        }
+    }
+    let mut out = Vec::with_capacity(wanted.len());
+    for (&(id, _), commits) in wanted.iter().zip(commits) {
+        let repo = to_i64(id.repo_db_id, "repo ID")?;
+        let (branch, read_ms, releases_read_ms) = syncs.get(&repo).cloned().unwrap_or_default();
+        let rollup = match commits.first() {
+            Some(tip) => (rollups.get(&(tip.repo_db_id, tip.oid.clone())).copied())
+                .ok_or_else(|| Error::Internal("a landing's tip has no landed row".into()))?,
+            None => Rollup::NotRead,
+        };
+        out.push(PrLanding {
+            commits,
+            branch,
+            synced: read_ms.is_some(),
+            read_ms,
+            releases_read_ms,
+            rollup,
+            rhythm: None,
+        });
+    }
+    Ok(out)
 }
 
 /// How often a repo releases (#669), from its stored releases: the reads

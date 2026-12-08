@@ -6043,6 +6043,7 @@ mod golden {
                     since_ms: None,
                 }],
                 asked: None,
+                standing: None,
             };
             assert_eq!(
                 next_issue(&row, &vis, &snoozes)["trust"],
@@ -8489,6 +8490,7 @@ mod golden {
                     (None, ngt_proto::AuthorKind::Unknown),
                 ],
             }),
+            standing: None,
         };
         let mut with_issues = queue.clone();
         with_issues.issues = vec![issue_row.clone()];

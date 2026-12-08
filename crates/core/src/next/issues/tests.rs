@@ -485,6 +485,7 @@ fn an_issue_snooze_wakes_on_a_new_rule_or_a_newer_ask() {
             newest_ms: at,
             by: vec![(Some("lena".into()), AuthorKind::User)],
         }),
+        standing: None,
     };
     let snoozed = row(vec![(FixNeed::CiFailed, 11)], Some(50));
     let mut snoozes = crate::next::snooze::Snoozes::new();
@@ -578,6 +579,7 @@ fn split_wakes_an_issue_only_by_the_issue_searches() {
             since_ms: None,
         }],
         asked: None,
+        standing: None,
     };
     q.issues = vec![row];
     let (shown, woken) = crate::next::split(q, &snoozes);
@@ -634,6 +636,7 @@ fn a_whole_sync_keeps_the_snooze_of_an_issue_the_lane_cannot_judge() {
             (answered.id.clone(), detail(vec![], false, Some(100))),
         ]
         .into(),
+        standings: Default::default(),
     };
     let (rows, unknown) = derive(&inputs, &[], &BTreeSet::new(), Some(ME));
     assert!(rows.is_empty());

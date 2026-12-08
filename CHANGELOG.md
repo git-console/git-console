@@ -1823,6 +1823,13 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- `:next` draws the four path cells on every row (#962), PR rows and YOUR
+  ISSUES' rows alike, once the follow set is read; the star still shows
+  on followed rows only. A row that is not followed shows where it
+  stands by the stored facts: an open PR needs a stored detail of its
+  head, else four `?`; an issue shows its fix's cells, and blanks when
+  no PR closes it. A muted row shows no cells. A row that dropped out
+  of its search shows its cells dimmed, as the rest of the row.
 - A refresh of the open PR reads the cache less (#932). It runs every
   15 s while the PR is focused, and read the whole PR seven times: now
   once, to show it. The six reads after it (changes since my review,

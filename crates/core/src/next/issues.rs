@@ -88,6 +88,11 @@ pub struct IssueRow {
     pub fixes: Vec<FixReason>,
     /// Someone asked me since my last reply.
     pub asked: Option<Asked>,
+    /// Where the issue stands: its fix's standing (#962, as Following
+    /// reads an issue's), from the stored facts, as of the queue's read.
+    /// `None`: not known, no PR closes it, or not asked
+    /// (`IssueInputs::standings`). Never a guess.
+    pub standing: Option<crate::standing::Standing>,
 }
 
 impl IssueRow {
@@ -168,6 +173,10 @@ pub struct IssueInputs {
     pub mentioned: Vec<StoredIssue>,
     pub syncs: Vec<(IssueSource, Option<SyncStatus>)>,
     pub details: HashMap<IssueId, StoredIssueDetail>,
+    /// By issue ID, the standing of each issue whose fix has one (#962),
+    /// when the read asked for them (`Cache::next_inputs_with_standings`).
+    /// Empty when not asked.
+    pub standings: HashMap<IssueId, crate::standing::Standing>,
 }
 
 impl IssueInputs {
@@ -185,7 +194,7 @@ impl IssueInputs {
 }
 
 /// Open and in place: a moved issue is in no lane.
-fn live(i: &StoredIssue) -> bool {
+pub(crate) fn live(i: &StoredIssue) -> bool {
     i.standing() == crate::issues::Standing::Open && i.moved_to.is_none()
 }
 
@@ -310,6 +319,7 @@ pub fn derive(
                 issue: issue.clone(),
                 fixes: Vec::new(),
                 asked: None,
+                standing: inputs.standings.get(&issue.id).cloned(),
             });
             out.len() - 1
         })

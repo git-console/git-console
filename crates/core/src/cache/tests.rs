@@ -15431,6 +15431,304 @@ mod next {
         assert!(q.rows.iter().all(|r| r.standing.is_none()));
     }
 
+    /// #962: a YOUR ISSUES row stands as its fix (`issues::fix_of`), by
+    /// `:next`'s rule for a PR, in the same read: as the fix's own row,
+    /// resting on the read of its closing PRs (#900), and as Following
+    /// says once the issue is followed. A fix with no
+    /// stored detail has none (not known), and so has its issue. A fix
+    /// that is not a row of the queue is read too: issue 9's fix #10
+    /// asks nothing of me, and has a detail. Issue 11's fix #12 merged
+    /// and is not stored: it stands as Landed knows it (`landed_only`).
+    /// A mute of an issue is no choice: the issue keeps its standing in
+    /// the queue, and Following has no row (only my PRs can be muted). A
+    /// read that does not ask gives no issue one. A fix that ended:
+    /// `a_next_issue_whose_fix_ended_stands_at_its_end`.
+    #[tokio::test]
+    async fn a_next_issue_row_stands_as_its_fix() {
+        use crate::follows::{Choice, Choices, How};
+        use crate::landed::PrLink;
+        use crate::next::IssueSource;
+        let dir = Dir::new("next-issue-standings");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        // My PRs 6 and 8, CI failing; 6 has a detail of its head.
+        let failing = |n| row(n, 10, Some(CiState::Failure), None);
+        store(&cache, Source::Mine, vec![failing(6), failing(8)]).await;
+        let mut d = detail(vec![check("run:61", "FAILURE")], vec![]);
+        d.pr = failing(6);
+        d.merge = Some(facts("BLOCKED", None));
+        cache.record_pr_detail(200, d).await.unwrap();
+        // #10 is another's, stored by another search, with a detail.
+        let other = row(10, 10, Some(CiState::Success), None);
+        cache
+            .record_section_fetch(fetch("other", 100, true, vec![other.clone()]))
+            .await
+            .unwrap();
+        stored_detail(&cache, other, facts("BLOCKED", None)).await;
+        // Assigned to me: 5 (closed by 6) and 7 (closed by 8). Mentioned:
+        // 9 (closed by 10), where someone asked me.
+        let open_issue = |n: u64, fix_author: &str| {
+            let mut i = super::issues::issue(1, n, 5_000);
+            i.state = ngt_proto::IssueState::Open;
+            i.state_reason = None;
+            i.closed_at_ms = None;
+            i.closer = None;
+            let fixes = i.fixes.as_mut().unwrap();
+            fixes.total = 1;
+            let pr = &mut fixes.prs[0];
+            pr.state = PrState::Open;
+            (pr.merged_at_ms, pr.merge_oid) = (None, None);
+            pr.ci_state = Some(CiState::Failure);
+            pr.author_login = Some(fix_author.into());
+            i
+        };
+        // 11: its fix #12 merged, so it asks nothing of me; only Landed
+        // knows #12.
+        let mut landed_fix = open_issue(11, "user1");
+        let fix = &mut landed_fix.fixes.as_mut().unwrap().prs[0];
+        (fix.state, fix.ci_state) = (PrState::Merged, Some(CiState::Success));
+        (fix.merged_at_ms, fix.merge_oid) = (Some(NOW - 2_000), Some("a".repeat(40)));
+        let commit = (90, NOW - 2_000, "Land the fix", PrLink::Pr(12));
+        search_more::landed(&cache, &[commit], NOW - 1_000).await;
+        let tabs = [
+            (
+                IssueSource::Assigned,
+                vec![open_issue(5, "user1"), open_issue(7, "user1"), landed_fix],
+            ),
+            (IssueSource::Mentioned, vec![open_issue(9, "octocat")]),
+        ];
+        for (source, issues) in tabs {
+            let tab = super::issues::tab(&source.tab().key, 100, true, issues);
+            cache.record_issue_tab(tab).await.unwrap();
+        }
+        let mut ask = super::issues::comment("C1", "@user1 can you check?", 5_500);
+        ask.author_login = Some("lena".into());
+        let detail = crate::issues::IssueDetailRecord {
+            issue: open_issue(9, "octocat"),
+            comments: vec![ask],
+            comments_total: 1,
+            older: false,
+            timeline: Default::default(),
+            transferred_from: vec![],
+        };
+        cache.record_issue_detail(200, detail, None).await.unwrap();
+        let inputs = cache.next_inputs_with_standings(100, NOW).await.unwrap();
+        let standings = inputs.issues.standings.clone();
+        let q = derive(inputs, NOW);
+        let pr = |n: u64| {
+            let row = q.rows.iter().find(|r| r.pr.id.number == n);
+            row.unwrap_or_else(|| panic!("#{n}: {:?}", codes(&q)))
+        };
+        // 11 has no row, but a standing all the same.
+        let mut rows: Vec<u64> = q.issues.iter().map(|r| r.issue.record.number).collect();
+        rows.sort_unstable();
+        assert_eq!(rows, [5, 7, 9]);
+        for row in &q.issues {
+            let (n, want) = (row.issue.record.number, standings.get(&row.issue.id));
+            assert_eq!(row.standing.as_ref(), want, "issue {n}");
+        }
+        let issue = |n: u64| standings.get(&super::issues::id(1, n)).cloned();
+        for n in [10, 12] {
+            assert!(q.rows.iter().all(|r| r.pr.id.number != n), "#{n}: no row");
+        }
+        let six = pr(6).standing.clone().expect("a detail of its head");
+        // As its fix's row, resting on the read of its closing PRs (#900).
+        let five = q.issues.iter().find(|r| r.issue.record.number == 5);
+        let at = five.unwrap().issue.fixes_at_ms.expect("closing PRs read");
+        let want = six.resting_on(at, crate::standing::FIXES_OLD_MS, NOW);
+        assert_eq!(issue(5), Some(want), "as its fix's row");
+        assert_eq!(pr(8).standing, None, "no stored detail");
+        assert_eq!(issue(7), None, "its fix is not known");
+        // Following reads the same once the issues are followed.
+        let choices = |how: How| -> Choices {
+            let choice = Choice { how, at_ms: 1 };
+            (([5, 9, 11].iter()).map(|n| (super::issues::id(1, *n).to_string(), choice))).collect()
+        };
+        let followed = cache.followed(choices(How::Follow), NOW).await.unwrap();
+        for n in [5, 9, 11] {
+            let row = followed.rows.iter().find(|r| r.number() == n).unwrap();
+            assert!(row.standing.is_some(), "issue {n}");
+            assert_eq!(issue(n).as_ref(), row.standing.as_ref(), "issue {n}");
+        }
+        // A mute of an issue is no choice (`follows::set`): Following
+        // has no row, and the queue keeps the issue's standing.
+        let muted = cache.followed(choices(How::Mute), NOW).await.unwrap();
+        for n in [5, 9, 11] {
+            assert!(muted.rows.iter().all(|r| r.number() != n), "issue {n}");
+            assert!(issue(n).is_some(), "issue {n}");
+        }
+        // A read that does not ask gives no issue one.
+        let q = derive(cache.next_inputs(100).await.unwrap(), NOW);
+        assert_eq!(q.issues.len(), 3);
+        assert!(q.issues.iter().all(|r| r.standing.is_none()));
+    }
+
+    /// #962: a YOUR ISSUES fix that is no queue row is read without its
+    /// checks and threads only where its standing reads neither
+    /// (`standing::reads_checks`). Issue 21's fix #22 has CI failing and
+    /// two failing checks of three: off by its count of them. Issue 23's
+    /// fix #24 has auto-merge on, and GitHub holds it on an unresolved
+    /// thread that the base's rules ask to resolve. Issue 25's fix #26
+    /// passes: read without them. Each issue stands as Following says,
+    /// which reads each detail whole.
+    #[tokio::test]
+    async fn a_next_issue_fix_reads_its_checks_where_its_standing_does() {
+        use crate::follows::{Choice, Choices, How};
+        use crate::merge::{AutoMerge, BaseRules, Blocker};
+        use crate::next::IssueSource;
+        use crate::standing::{Off, Track};
+        let dir = Dir::new("next-issue-fix-checks");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        // Others' PRs, stored by another search: no row of the queue.
+        let failing = row(22, 10, Some(CiState::Failure), None);
+        let mut auto = row(24, 10, Some(CiState::Success), None);
+        auto.details.as_mut().unwrap().auto_merge = Some(AutoMerge::On {
+            enabled_at_ms: Some(50),
+        });
+        let passing = row(26, 10, Some(CiState::Success), None);
+        let others = vec![failing.clone(), auto.clone(), passing.clone()];
+        cache
+            .record_section_fetch(fetch("other", 100, true, others))
+            .await
+            .unwrap();
+        let checks = vec![
+            check("run:221", "FAILURE"),
+            check("run:222", "FAILURE"),
+            check("run:223", "SUCCESS"),
+        ];
+        let mut d = detail(checks, vec![]);
+        d.pr = failing;
+        d.merge = Some(facts("BLOCKED", None));
+        cache.record_pr_detail(200, d).await.unwrap();
+        let mut d = detail(vec![], vec![thread("T24", false, &[241])]);
+        d.pr = auto;
+        let mut held = facts("BLOCKED", None);
+        held.rules = Some(BaseRules {
+            threads_must_resolve: true,
+            complete: true,
+            ..BaseRules::default()
+        });
+        d.merge = Some(held);
+        cache.record_pr_detail(200, d).await.unwrap();
+        let mut d = detail(vec![check("run:261", "SUCCESS")], vec![]);
+        d.pr = passing;
+        d.merge = Some(facts("CLEAN", None));
+        cache.record_pr_detail(200, d).await.unwrap();
+        let open_issue = |n: u64| {
+            let mut i = super::issues::issue(1, n, 5_000);
+            i.state = ngt_proto::IssueState::Open;
+            (i.state_reason, i.closed_at_ms, i.closer) = (None, None, None);
+            let fixes = i.fixes.as_mut().unwrap();
+            fixes.total = 1;
+            let pr = &mut fixes.prs[0];
+            pr.state = PrState::Open;
+            (pr.merged_at_ms, pr.merge_oid) = (None, None);
+            i
+        };
+        let assigned = vec![open_issue(21), open_issue(23), open_issue(25)];
+        let tab = super::issues::tab(&IssueSource::Assigned.tab().key, 100, true, assigned);
+        cache.record_issue_tab(tab).await.unwrap();
+        let inputs = cache.next_inputs_with_standings(100, NOW).await.unwrap();
+        let issue = |n: u64| inputs.issues.standings.get(&super::issues::id(1, n));
+        let track = |n: u64| issue(n).map(|s| s.track.clone());
+        let failed = Track::Off(Off::ChecksFail(Some(2)));
+        assert_eq!(track(21), Some(failed), "by its count of failing checks");
+        let held = Track::Off(Off::Blocked(Blocker::ThreadsUnresolved(1)));
+        assert_eq!(track(23), Some(held), "held on its thread");
+        assert!(issue(25).is_some(), "read without its checks");
+        let follow = Choice {
+            how: How::Follow,
+            at_ms: 1,
+        };
+        let choices: Choices = ([21, 23, 25].iter())
+            .map(|n| (super::issues::id(1, *n).to_string(), follow))
+            .collect();
+        let followed = cache.followed(choices, NOW).await.unwrap();
+        for n in [21, 23, 25] {
+            let row = followed.rows.iter().find(|r| r.number() == n).unwrap();
+            assert!(row.standing.is_some(), "issue {n}");
+            assert_eq!(issue(n), row.standing.as_ref(), "issue {n}");
+        }
+    }
+
+    /// #962: the `:next` read with standings reads the landings of all
+    /// its ended PRs together: the queue's merged rows (#4, #6) in one
+    /// statement, and the fixes only Landed knows (#12, the fix of issue
+    /// 11) in one more, never one landing read per PR. On a cache with
+    /// statistics, as after a restart. The old read ran the one-PR
+    /// statement three times.
+    #[tokio::test]
+    async fn next_reads_the_landings_together() {
+        use crate::landed::PrLink;
+        use crate::next::IssueSource;
+        use rusqlite::StatementStatus;
+        let dir = Dir::new("next-landings-together");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let merged = |n| {
+            let mut p = row(n, 10, Some(CiState::Success), None);
+            p.state = PrState::Merged;
+            p
+        };
+        store(&cache, Source::Mine, vec![merged(4), merged(6)]).await;
+        let landings = [
+            (9, NOW - 2_000, "Land six", PrLink::Pr(6)),
+            (90, NOW - 2_000, "Land the fix", PrLink::Pr(12)),
+        ];
+        search_more::landed(&cache, &landings, NOW - 1_000).await;
+        let mut issue = super::issues::issue(1, 11, 5_000);
+        issue.state = ngt_proto::IssueState::Open;
+        (issue.state_reason, issue.closed_at_ms, issue.closer) = (None, None, None);
+        let fixes = issue.fixes.as_mut().unwrap();
+        fixes.total = 1;
+        let fix = &mut fixes.prs[0];
+        (fix.number, fix.node_id) = (12, "PR_12".into());
+        (fix.state, fix.merged_at_ms) = (PrState::Merged, Some(NOW - 2_000));
+        fix.merge_oid = Some("a".repeat(40));
+        let tab = super::issues::tab(&IssueSource::Assigned.tab().key, 100, true, vec![issue]);
+        cache.record_issue_tab(tab).await.unwrap();
+        cache
+            .call(|conn| {
+                conn.execute_batch("ANALYZE").unwrap();
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let db = cache.path().to_owned();
+        drop(cache);
+        wait_until_closed(&db);
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let (inputs, counts) = cache
+            .read(move |conn| {
+                // Every statement stays cached, so its count holds.
+                conn.set_prepared_statement_cache_capacity(1_000);
+                let c: &Connection = conn;
+                let sqls = [
+                    read::landed_select(read::PR_LANDING_FILTER),
+                    read::landed_select(read::PR_LANDINGS_FILTER),
+                ];
+                let runs = |c: &Connection| {
+                    (sqls.each_ref()).map(|sql| {
+                        c.prepare_cached(sql)
+                            .unwrap()
+                            .get_status(StatementStatus::Run)
+                    })
+                };
+                let before = runs(c);
+                let host = Host::github_com();
+                let inputs = read::next_inputs(c, &host, 100, read::NextRead::All(Some(NOW)))?;
+                let after = runs(c);
+                Ok((inputs, [after[0] - before[0], after[1] - before[1]]))
+            })
+            .await
+            .unwrap();
+        assert_eq!(inputs.standings.len(), 2, "both merged rows");
+        let eleven = super::issues::id(1, 11);
+        assert!(
+            inputs.issues.standings.contains_key(&eleven),
+            "the landed fix"
+        );
+        assert_eq!(counts, [0, 2], "one-PR landing reads, batched ones");
+    }
+
     /// NEX-126: a merge reason carries the read time of the stored detail
     /// it rests on. Older than `STALE_MS` (a refresh failed, or the PR is
     /// past the `DETAILS` cap), the row says its facts are old; a reason
@@ -16993,9 +17291,14 @@ async fn following_reads_500_of_mine() {
 /// standing, at the list's limit: 1,000 PRs in each of the three
 /// searches, each with a stored detail (64 checks, the mean of a real
 /// cache, #963; 5 threads of 3 comments) and a 30 KB body. Every tenth is merged, with its merge
-/// time: the costly path, a landing read per ended row. Prints the read's
-/// median and p95 with and without the standings. The standings add at
-/// most a tenth (at least 25 ms) to the read's median. The read itself is
+/// time: the costly path, a landing read per ended row. YOUR ISSUES at
+/// their limit too (#962): 1,000 issues assigned to me and 1,000 that
+/// mention me, each closed by a PR that is no row of the queue, the
+/// costly path: half of the fixes are stored, with a detail of their
+/// head (read again), and half only Landed could know (a landing read
+/// each); a tenth of each half merged. Prints the read's
+/// median and p95 with and without the standings, PRs' and issues'. The
+/// standings add at most a tenth (at least 25 ms) to the read's median. The read itself is
 /// over the cache reads' 100 ms at this limit before #883 (CI, release,
 /// 2026-12-07: median 405 ms without, 416 ms with): a separate issue.
 /// Run it alone, before and after a change:
@@ -17012,7 +17315,53 @@ async fn next_reads_standings_at_its_limit() {
         (Source::ReviewRequested, n + 1..=2 * n),
         (Source::Reviewed, 2 * n + 1..=3 * n),
     ];
-    let cache = agent_cache_with(&dir, 3 * n, 30, &sections, 10, 64).await;
+    // The queue's PRs, and the stored fixes after them (no queue row).
+    let cache = agent_cache_with(&dir, 4 * n, 30, &sections, 10, 64).await;
+    for fix in 3 * n + 1..=4 * n {
+        let updated = fix as i64 * 1_000;
+        let mut p = on_base(1 + fix % 10, fix, &format!("{fix:040x}"), "main", updated);
+        p.title = format!("Fix the session token refresh, part {fix}");
+        if fix.is_multiple_of(10) {
+            p.state = PrState::Merged;
+        }
+        let checks = (0..64).map(|c| check(&format!("run:{fix}{c:02}"), "SUCCESS"));
+        let mut d = detail(checks.collect(), vec![]);
+        d.pr = p;
+        cache.record_pr_detail(200, d).await.unwrap();
+    }
+    // YOUR ISSUES (#962): issue `i`'s fix. An even one is stored (the
+    // fixture merges every tenth); an odd one is not.
+    let fix_of = |i: u64| -> (u64, bool) {
+        if i.is_multiple_of(2) {
+            let fix = 3 * n + 1 + i / 2;
+            (fix, fix.is_multiple_of(10))
+        } else {
+            (10 * n + i, (i / 2).is_multiple_of(10))
+        }
+    };
+    let issue = |i: u64| {
+        let (fix, merged) = fix_of(i);
+        let mut r = issues::issue(1 + fix % 10, 100_000 + i, 5_000);
+        r.state = ngt_proto::IssueState::Open;
+        (r.state_reason, r.closed_at_ms, r.closer) = (None, None, None);
+        let fixes = r.fixes.as_mut().unwrap();
+        fixes.total = 1;
+        let pr = &mut fixes.prs[0];
+        (pr.number, pr.node_id) = (fix, format!("PR_{fix}"));
+        if !merged {
+            pr.state = PrState::Open;
+            (pr.merged_at_ms, pr.merge_oid) = (None, None);
+        }
+        r
+    };
+    let tabs = [
+        (crate::next::IssueSource::Assigned, 0..n),
+        (crate::next::IssueSource::Mentioned, n..2 * n),
+    ];
+    for (source, numbers) in tabs {
+        let tab = issues::tab(&source.tab().key, 100, true, numbers.map(&issue).collect());
+        cache.record_issue_tab(tab).await.unwrap();
+    }
     // Read as after a restart, with the planner's statistics (NEX-219).
     let db = cache.path().to_owned();
     drop(cache);
@@ -17031,6 +17380,10 @@ async fn next_reads_standings_at_its_limit() {
         3 * limit,
         "each has a stored detail"
     );
+    let lanes = (inputs.issues.assigned.len(), inputs.issues.mentioned.len());
+    assert_eq!(lanes, (limit, limit), "each issue search is full");
+    // Each stored fix gives its issue a standing; Landed knows no other.
+    assert_eq!(inputs.issues.standings.len(), limit, "the stored fixes");
     let mut medians = [std::time::Duration::ZERO; 2];
     for with in [false, true] {
         let mut t = Vec::new();
@@ -17046,8 +17399,12 @@ async fn next_reads_standings_at_its_limit() {
         }
         t.sort();
         eprintln!(
-            "  next inputs, standings {with:<5}  median {:>8.2?}  p95 {:>8.2?}",
-            t[20], t[37]
+            "  next inputs, standings {with:<5}  median {:>8.2?}  p95 {:>8.2?}  \
+             ({} PRs, {} issues)",
+            t[20],
+            t[37],
+            3 * limit,
+            2 * limit
         );
         medians[usize::from(with)] = t[20];
     }
@@ -21332,6 +21689,76 @@ mod flow_rows {
                 ("released".to_owned(), "v0.1.0-beta.2".to_owned())
             ]
         );
+    }
+
+    /// #962: a `:next` issue whose fix ended stands at its fix's end:
+    /// the end does not rest on the read of its closing PRs (#900), which
+    /// is old here, as in Following. Issue 69 is open; its fix #70
+    /// landed as `b` and is in the stable release `v2.0.0`.
+    #[tokio::test]
+    async fn a_next_issue_whose_fix_ended_stands_at_its_end() {
+        use crate::follows::{Choice, How};
+        use crate::landed::{ChainUpdate, ReleasesRead, StoredTag, Tag, TagSource};
+        use crate::standing::Stage;
+        let main = "refs/heads/main";
+        let (_dir, cache) = setup("next-issue-fix-ended", vec![ev(21, "push", main, 'b')]).await;
+        let commits = vec![commit(21, 'b', 0, PrLink::Pr(70), Some("Fix"))];
+        let runs = vec![run(1, 1, "CI", 'b', "success", 1)];
+        let mut read = listed(landed(commits, &[21], runs), T - 40 * 86_400_000);
+        read.chain = Some(ChainUpdate {
+            reset: false,
+            cut_above: None,
+            rows: vec![(oid('b'), 1)],
+        });
+        read.releases = Some(ReleasesRead::Read {
+            source: TagSource::Releases,
+            tags: vec![StoredTag {
+                tag: Tag {
+                    name: "v2.0.0".into(),
+                    commit_oid: oid('b'),
+                    at_ms: T - 60_000,
+                    prerelease: false,
+                    latest: true,
+                },
+                moving: false,
+                base_seq: Some(1),
+            }],
+            complete_from_ms: 0,
+            only_prereleases: false,
+        });
+        cache.record_landed(read, T, T).await.unwrap();
+        merged_prs(&cache, &[(70, 'b')]).await;
+        // Issue 69, assigned, its closing PRs read long ago.
+        let mut issue = super::open_issue(69);
+        issue.fixes = super::issues::issue(1, 69, 100).fixes;
+        issue.fixes.as_mut().unwrap().total = 1;
+        let old = T - crate::standing::FIXES_OLD_MS - 1;
+        let key = crate::next::IssueSource::Assigned.tab().key;
+        let tab = super::issues::tab(&key, old, true, vec![issue]);
+        cache.record_issue_tab(tab).await.unwrap();
+        let inputs = cache.next_inputs_with_standings(100, T).await.unwrap();
+        let got = inputs.issues.standings.get(&super::issues::id(1, 69));
+        let got = got.cloned().expect("its fix's end");
+        assert_eq!((got.stage, got.ended()), (Stage::Released, true));
+        // As Following's issue row, and as the fix's own row.
+        let mut choices = super::follow_issues(&[69], &[]);
+        let follow = Choice {
+            how: How::Follow,
+            at_ms: 1,
+        };
+        choices.insert(id(1, 70).to_string(), follow);
+        let view = cache.followed(choices, T).await.unwrap();
+        let standing = |n: u64| {
+            let row = view.rows.iter().find(|r| r.number() == n).unwrap();
+            row.standing.clone()
+        };
+        assert_eq!(standing(69).as_ref(), Some(&got));
+        assert_eq!(standing(70).as_ref(), Some(&got));
+        // Resting on the old read would change it: the test can tell.
+        let rested = got
+            .clone()
+            .resting_on(old, crate::standing::FIXES_OLD_MS, T);
+        assert_ne!(rested, got);
     }
 
     /// #946: Landed's record and the history file say when only a
@@ -27461,6 +27888,133 @@ mod flow_rows {
             .await
             .unwrap();
         check(plan(&cache).await.unwrap());
+    }
+
+    /// #962: the landings of many PRs in one read
+    /// (`read::pr_landings_in`), each equal to the PR's own read
+    /// (`read::pr_landing_in`): a rebase merge of two commits (#42), a
+    /// commit that lands #43 by its number and is #47's merge commit, #42
+    /// by its number and its merge commit (each row once), a PR asked
+    /// twice, and PRs with no landing (#48 by a merge commit that is not
+    /// stored, #49). One run of the batched statement, none of the one-PR
+    /// one. Its plan, fresh and with statistics, reads `landed_by_pr` and
+    /// the key, never every landed row.
+    #[tokio::test]
+    async fn many_landings_read_as_each_alone() {
+        use rusqlite::StatementStatus;
+        let main = "refs/heads/main";
+        let events = vec![ev(1, "pr_merge", main, 'd'), ev(3, "pr_merge", main, 'b')];
+        let (_dir, cache) = setup("landings-together", events).await;
+        let commits = vec![
+            commit(1, 'd', 0, PrLink::Pr(42), Some("Forty-two")),
+            commit(1, 'e', 1, PrLink::Pr(42), None),
+            commit(3, 'b', 0, PrLink::Pr(43), None),
+        ];
+        let runs = vec![
+            run(10, 1, "CI", 'd', "success", 1),
+            run(13, 1, "CI", 'b', "failure", 1),
+        ];
+        let l = landed(commits, &[1, 3], runs);
+        cache.record_landed(l, T, T).await.unwrap();
+        let wanted: Vec<(u64, Option<String>)> = vec![
+            (42, None),
+            (43, None),
+            (47, Some(oid('b'))),
+            (42, Some(oid('d'))),
+            (48, Some(oid('f'))),
+            (49, None),
+            (43, None),
+        ];
+        let plan = |conn: &Connection| -> crate::Result<Vec<String>> {
+            let sql = read::landed_select(read::PR_LANDINGS_FILTER);
+            (conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")))
+                .and_then(|mut s| {
+                    s.query_map(["[[1,42]]", "[[1,\"b\"]]"], |r| r.get::<_, String>(3))?
+                        .collect()
+                })
+                .map_err(|e| Error::cache("plan", e))
+        };
+        let (each, together, counts, fresh) = cache
+            .read(move |conn| {
+                conn.set_prepared_statement_cache_capacity(1_000);
+                let c: &Connection = conn;
+                let sqls = [
+                    read::landed_select(read::PR_LANDING_FILTER),
+                    read::landed_select(read::PR_LANDINGS_FILTER),
+                ];
+                let runs = |c: &Connection| {
+                    (sqls.each_ref()).map(|sql| {
+                        c.prepare_cached(sql)
+                            .unwrap()
+                            .get_status(StatementStatus::Run)
+                    })
+                };
+                let id = |n: u64| PrId {
+                    host: Host::github_com(),
+                    repo_db_id: 1,
+                    number: n,
+                };
+                let ids: Vec<PrId> = wanted.iter().map(|(n, _)| id(*n)).collect();
+                let keys: Vec<(&PrId, Option<&str>)> = (ids.iter().zip(&wanted))
+                    .map(|(id, (_, merge))| (id, merge.as_deref()))
+                    .collect();
+                let mut facts = read::RowFacts::default();
+                let before = runs(c);
+                let together = read::pr_landings_in(c, &keys, &mut facts)?;
+                let after = runs(c);
+                let each = (keys.iter())
+                    .map(|&(id, merge)| read::pr_landing_in(c, id, merge, &mut facts))
+                    .collect::<crate::Result<Vec<_>>>()?;
+                let counts = [after[0] - before[0], after[1] - before[1]];
+                Ok((each, together, counts, plan(c)?))
+            })
+            .await
+            .unwrap();
+        assert_eq!(together, each);
+        assert_eq!(counts, [0, 1], "one-PR runs, batched runs");
+        let oids =
+            |i: usize| -> Vec<String> { each[i].commits.iter().map(|c| c.oid.clone()).collect() };
+        assert_eq!(oids(0), [oid('d'), oid('e')], "#42: its rebase merge");
+        assert_eq!(oids(1), [oid('b')], "#43");
+        assert_eq!(oids(2), [oid('b')], "#47: by its merge commit");
+        assert_eq!(oids(3), [oid('d'), oid('e')], "#42: each row once");
+        assert!(oids(4).is_empty() && oids(5).is_empty(), "no landing");
+        assert!(
+            each.iter().all(|l| l.synced),
+            "the repo's sync, also with no row"
+        );
+        let check = |plan: &[String]| {
+            assert!(
+                plan.iter()
+                    .any(|l| l.contains("landed_by_pr (repo_db_id=? AND pr_number=?)"))
+                    && plan.iter().any(|l| {
+                        l.contains("sqlite_autoindex_landed_commits_1 (repo_db_id=? AND oid=?)")
+                    })
+                    && !plan.iter().any(|l| l.starts_with("SCAN c")),
+                "{plan:?}"
+            );
+        };
+        check(&fresh);
+        // The statistics of a busy cache: one repo of many landings.
+        let analyzed = cache
+            .call(move |conn| {
+                conn.execute_batch(
+                    "ANALYZE;
+                     DELETE FROM sqlite_stat1 WHERE tbl IN ('landed_commits', 'repos');
+                     INSERT INTO sqlite_stat1 VALUES
+                       ('repos', NULL, '30'),
+                       ('landed_commits', 'landed_by_event', '9000 1'),
+                       ('landed_commits', 'landed_by_pr', '8000 3000 2'),
+                       ('landed_commits', 'sqlite_autoindex_landed_commits_1', '9000 3000 1');
+                     ANALYZE sqlite_schema;",
+                )
+                .map_err(|e| crate::Error::cache("fake statistics", e))?;
+                let c: &Connection = conn;
+                plan(c)
+            })
+            .await
+            .unwrap();
+        check(&analyzed);
     }
 
     /// NEX-316 live check (oven-sh/bun, 2026-11-12): the stored chain
@@ -35168,7 +35722,7 @@ mod issues {
         assert_eq!(old.record, before.record, "keeps its last data");
     }
 
-    fn comment(node: &str, body: &str, at: i64) -> IssueComment {
+    pub(super) fn comment(node: &str, body: &str, at: i64) -> IssueComment {
         IssueComment {
             node_id: node.into(),
             author_login: Some("maintainer".into()),

@@ -21600,6 +21600,8 @@ fn every_view() -> Vec<(&'static str, Harness)> {
         ("overlap", change_areas::shown(IconSet::Unicode)),
         // NEX-441: the views the size and key tests did not start in.
         ("next", next_view::with_queue(IconSet::Unicode)),
+        // #962: every row's seven-cell mark, at every size.
+        ("next with paths", star::paths(IconSet::Unicode)),
         ("following", following_tab::shown(IconSet::Unicode)),
         ("issues", issues_view::open(IconSet::Unicode)),
         ("triage", triage_view::open(IconSet::Unicode)),
@@ -26943,21 +26945,25 @@ mod next_view {
                         ("github-actions", AuthorKind::Bot),
                     ]),
                 )),
+                standing: None,
             },
             IssueRow {
                 issue: settings,
                 fixes: vec![],
                 asked: Some(asked(HOUR, HOUR, by(&[("lena-ochre", AuthorKind::User)]))),
+                standing: None,
             },
             IssueRow {
                 issue: sessions,
                 fixes: vec![need(FixNeed::CiFailed, "api-gateway", 4812)],
                 asked: None,
+                standing: None,
             },
             IssueRow {
                 issue: deep,
                 fixes: vec![need(FixNeed::ReviewAsked, "web-app", 9950)],
                 asked: None,
+                standing: None,
             },
         ];
         s.queue.issue_unknown = IssueUnknown {
@@ -26974,6 +26980,7 @@ mod next_view {
             issue: snoozed,
             fixes: vec![],
             asked: Some(asked(DAY, DAY, by(&[("max-ochre", AuthorKind::User)]))),
+            standing: None,
         }];
         s
     }
@@ -57920,6 +57927,114 @@ mod star {
         assert!(line(&screen, "#4812").contains("✶ "), "{screen}");
         assert!(!line(&screen, "#9921").contains('✶'), "muted: {screen}");
         assert!(!line(&screen, "#1204").contains('✶'), "{screen}");
+    }
+
+    /// #962: the queue with the whole set and every row's standing, PR
+    /// rows and YOUR ISSUES. Followed: #4812 (off at review, its CI
+    /// failing, as Following says; the queue read, older, says on track
+    /// in review), #4807 (not known) and issue #9944 (in review, as its
+    /// fix #9950 asks review); #9921 is muted (the queue read says in
+    /// review). Not followed: #1204 off at review, #311 in the merge
+    /// queue, #2210 not known; issue #4788 off at review, #1219 and
+    /// #9902 with no PR that closes them.
+    pub(super) fn paths(icons: IconSet) -> Harness {
+        use ngt_core::standing::{MainCi, Off, Stage, Standing, Track, Via};
+        let standing = |stage: Stage, track: Track, via: Option<Via>| Standing {
+            stage,
+            track,
+            ci: MainCi::Passed,
+            ci_unknown: None,
+            since_ms: None,
+            as_of_ms: Some(NOW - MIN),
+            old_ms: None,
+            old_after_ms: None,
+            release: None,
+            prerelease: None,
+            via,
+        };
+        let review = || standing(Stage::Review, Track::On, None);
+        let failing = || standing(Stage::Review, Track::Off(Off::ChecksFail(Some(2))), None);
+        let queued = || standing(Stage::Queue, Track::On, Some(Via::MergeQueue));
+        let mut s = super::next_view::issues_shown();
+        for row in &mut s.queue.rows {
+            row.standing = match row.pr.id.number {
+                311 => Some(queued()),
+                1204 => Some(failing()),
+                4812 | 9921 => Some(review()),
+                _ => None,
+            };
+        }
+        for row in &mut s.queue.issues {
+            if row.issue.record.number == 4788 {
+                row.standing = Some(failing());
+            }
+        }
+        let deep = (s.queue.issues.iter())
+            .find(|r| r.issue.record.number == 9944)
+            .expect("issue #9944")
+            .issue
+            .clone();
+        let mut rows = set();
+        rows[0].standing = Some(failing());
+        rows.push(FollowedRow {
+            what: What::Issue(deep.id.clone(), Some(Box::new(deep.clone()))),
+            repo: deep.record.repo.full_name.clone(),
+            follow: Follow::Chosen,
+            past_end: false,
+            standing: Some(review()),
+            title: None,
+            waits: None,
+        });
+        let mut h = super::next_view::opened(icons);
+        sent(&mut h, rows, Some(NOW - MIN), 0);
+        super::next_view::answered(&mut h, s, false, None);
+        h
+    }
+
+    /// #962: `:next` draws the cells of every row's path, PR rows and
+    /// issue rows alike, from the queue's read; the star only on a
+    /// followed row, whose cells are Following's. A muted row and an
+    /// issue that no PR closes have blanks there.
+    #[test]
+    fn next_draws_every_rows_path() {
+        let h = paths(IconSet::Unicode).no_preview();
+        let screen = h.screen(120, 35);
+        let has = |n: &str, text: &str| {
+            let l = line(&screen, n);
+            assert!(l.contains(text), "{n}: {text:?} in\n{screen}");
+        };
+        has("#4812", "✶ ✗◦◦◦ ");
+        has("#4807", "✶ ???? ");
+        has("#1204", "  ✗◦◦◦ Handle");
+        has("#311", "  ✓◉◦◦ Bump");
+        has("#2210", "  ???? Cache");
+        has("#4788", "  ✗◦◦◦ Sessions");
+        has("#9944", "✶ ◉◦◦◦ Router");
+        // The mark's seven cells, blank: muted, and no path.
+        let star = at(line(&screen, "#4812"), "✶");
+        for n in ["#9921", "#1219", "#9902"] {
+            let mark: String = line(&screen, n).chars().skip(star).take(7).collect();
+            assert_eq!(mark, " ".repeat(7), "{n}: {screen}");
+        }
+        // The mark keeps its seven cells: the title starts where it did.
+        let title = |n: &str, word: &str| at(line(&screen, n), word);
+        assert_eq!(title("#1204", "Handle"), star + 7, "{screen}");
+        assert_eq!(title("#9902", "Settings"), star + 7, "{screen}");
+    }
+
+    #[test]
+    fn next_paths_80x24() {
+        insta::assert_snapshot!(paths(IconSet::Unicode).screen(80, 24));
+    }
+
+    #[test]
+    fn next_paths_ascii_80x24() {
+        insta::assert_snapshot!(paths(IconSet::Ascii).screen(80, 24));
+    }
+
+    #[test]
+    fn next_paths_200x50() {
+        insta::assert_snapshot!(paths(IconSet::Unicode).screen(200, 50));
     }
 
     /// Landed names a PR by its repo and number: the star finds it so.

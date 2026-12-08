@@ -1183,6 +1183,14 @@ pub fn next(now: Time, snoozed: &std::collections::BTreeSet<u64>) -> crate::next
             (pr(now, *n).id, detail)
         })
         .collect();
+    // Where each row stands, as the session's read gives it (#883): the
+    // world holds a detail of every PR's head.
+    let standings = (ASKING.iter().chain(&MINE).chain(&REVIEWED))
+        .filter_map(|n| {
+            let view = pr_view(now, *n);
+            Some((view.summary.id, view.standing?))
+        })
+        .collect();
     let mut queue = derive(
         Inputs {
             review_requested: section(now).prs,
@@ -1195,7 +1203,7 @@ pub fn next(now: Time, snoozed: &std::collections::BTreeSet<u64>) -> crate::next
             details,
             me: Some(ME.into()),
             issues: Default::default(),
-            standings: Default::default(),
+            standings,
         },
         now.ms(),
     );

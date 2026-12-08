@@ -5509,6 +5509,7 @@ fn a_keystroke_in_next_with_a_full_issue_lane_repaints_within_budget() {
                     (Some("max-ochre".into()), ngt_proto::AuthorKind::User),
                 ],
             }),
+            standing: None,
         })
         .collect();
     shown.queue.issue_unknown = IssueUnknown {
@@ -5553,6 +5554,146 @@ fn a_keystroke_in_next_with_a_full_issue_lane_repaints_within_budget() {
     within_budget(
         "next with issues: filter key to frame",
         typed_filter(&mut app, &mut term, "reason:asked|fix-ci-failed org:org"),
+    );
+}
+
+/// #962: `:next` at its limit with the whole follow set: every PR row
+/// and issue row draws the cells of its path, a followed one its star
+/// too (PR rows and some issue rows), a muted one its blank; a quarter
+/// of the standings are old facts (the muted tone). Its arrival, every
+/// key and the filter fit the budget. A frame drawn before the timed
+/// runs shows the cells, so the gate cannot pass without them.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_keystroke_in_next_with_every_rows_path_repaints_within_budget() {
+    use ngt_core::followed::{FollowedRow, FollowedView, LIMIT, What};
+    use ngt_core::next::IssueRow;
+    use ngt_core::standing::{Follow, MainCi, Off, Stage, Standing, Track};
+    let _serial = serial();
+    let (mut app, mut term) = queue::app_with_full_list();
+    let full = open_full_next(&mut app, false);
+    let standing = |i: u64| Standing {
+        stage: [
+            Stage::Review,
+            Stage::Queue,
+            Stage::MainCi,
+            Stage::Unreleased,
+        ][i as usize % 4],
+        track: match i % 3 {
+            0 => Track::Off(Off::ChecksFail(Some(2))),
+            _ => Track::On,
+        },
+        ci: MainCi::Passed,
+        ci_unknown: None,
+        since_ms: Some(queue::NOW - 60_000),
+        as_of_ms: Some(queue::NOW),
+        old_ms: i.is_multiple_of(4).then_some(queue::NOW - 3_600_000),
+        old_after_ms: None,
+        release: None,
+        via: None,
+        prerelease: None,
+    };
+    let mut shown = (*full).clone();
+    for (i, row) in (shown.queue.rows.iter_mut())
+        .chain(shown.snoozed.iter_mut())
+        .enumerate()
+    {
+        row.standing = Some(standing(i as u64));
+    }
+    shown.queue.issues = (0..2 * ngt_core::session::LIST_LIMIT)
+        .map(|i| IssueRow {
+            issue: full_issue(i),
+            fixes: Vec::new(),
+            asked: None,
+            standing: (!i.is_multiple_of(5)).then(|| standing(i as u64)),
+        })
+        .collect();
+    // The set holds the first rows: followed, every tenth muted; and the
+    // first issues, followed.
+    const ISSUES: usize = 20;
+    let mut rows: Vec<FollowedRow> = (shown.queue.rows.iter().take(LIMIT - ISSUES))
+        .enumerate()
+        .map(|(i, row)| FollowedRow {
+            what: What::Pr(row.pr.id.clone(), Some(Box::new(row.pr.clone()))),
+            repo: row.pr.pr_ref.full_name.clone(),
+            follow: match i % 10 {
+                0 => Follow::Muted,
+                _ => Follow::Chosen,
+            },
+            past_end: false,
+            standing: Some(standing(i as u64 + 1)),
+            title: None,
+            waits: None,
+        })
+        .collect();
+    rows.extend(
+        (shown.queue.issues.iter().take(ISSUES))
+            .enumerate()
+            .map(|(i, row)| FollowedRow {
+                what: What::Issue(row.issue.id.clone(), Some(Box::new(row.issue.clone()))),
+                repo: row.issue.record.repo.full_name.clone(),
+                follow: Follow::Chosen,
+                past_end: false,
+                standing: Some(standing(i as u64 + 2)),
+                title: None,
+                waits: None,
+            }),
+    );
+    app.update(&ngt_core::session::Update::Followed(std::sync::Arc::new(
+        FollowedView {
+            rows,
+            read_at_ms: Some(queue::NOW),
+            held_out: Some(0),
+            problem: None,
+        },
+    )));
+    let update = ngt_core::session::Update::Next {
+        shown: std::sync::Arc::new(shown),
+        syncing: false,
+        problem: None,
+    };
+    // Once, outside the timed runs: the frame draws the cells.
+    app.update(&update);
+    let mut check = ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 50)).unwrap();
+    check.draw(|f| app.render(f)).unwrap();
+    let screen = check.backend().to_string();
+    let cells = [
+        "◉◦◦◦",
+        "✗◦◦◦",
+        "✓◉◦◦",
+        "✓✗◦◦",
+        "✓✓◉◦",
+        "✓✓✗◦",
+        "✓✓✓◉",
+        "✓✓✓✗",
+    ];
+    let drawn = (screen.lines())
+        .filter(|l| cells.iter().any(|c| l.contains(c)))
+        .count();
+    assert!(drawn > 10, "{drawn} rows with cells:\n{screen}");
+    assert!(screen.contains('✶'), "a followed row's star:\n{screen}");
+    let arrivals = timed_arrivals(&mut app, &mut term, &update);
+    let keys = [
+        KeyCode::Char('j'),
+        KeyCode::PageDown,
+        KeyCode::Char('G'),
+        KeyCode::Char('k'),
+        KeyCode::PageUp,
+        KeyCode::Char('g'),
+    ];
+    let times: Vec<Duration> = (0..200)
+        .map(|i| {
+            let start = Instant::now();
+            app.handle_key(KeyEvent::from(keys[i % keys.len()]));
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    within_budget("next with every path: arrival", arrivals);
+    within_budget("next with every path: key to frame", times);
+    within_budget(
+        "next with every path: filter key to frame",
+        typed_filter(&mut app, &mut term, "reason:changes|blocked org:example"),
     );
 }
 

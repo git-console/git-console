@@ -197,30 +197,10 @@ impl FollowedRow {
     /// ended given (`None`: not known): the world sync's read (#871) knows
     /// a PR's stage without keeping its whole standing.
     pub(crate) fn ended_at(&self, standing: Option<(crate::standing::Stage, bool)>) -> bool {
-        use crate::standing::Stage;
-        use issues::Standing as Is;
         let What::Issue(_, issue) = &self.what else {
             return self.past_end || standing.is_some_and(|(_, ended)| ended);
         };
-        // A fix that did not land where the issue needs it fixes nothing.
-        let lost = matches!(standing, Some((Stage::Closed | Stage::MergedElsewhere, _)));
-        if let (Some((_, ended)), false) = (standing, lost) {
-            return self.past_end || ended;
-        }
-        let Some(i) = issue else {
-            return false;
-        };
-        // Closed for good, whatever was not read; else a fix that was not
-        // read can still be on its way.
-        let given_up = matches!(i.standing(), Is::NotPlanned | Is::Duplicate);
-        let closed = given_up || matches!(i.standing(), Is::Done | Is::Closed);
-        match self.fix() {
-            _ if lost => closed,
-            None => false,
-            Some(Fix::None) => closed,
-            Some(Fix::NotRead | Fix::Unread { .. }) => given_up,
-            Some(Fix::Pr { state, .. }) => closed && state == FixState::Closed,
-        }
+        issue_ended(issue.as_deref(), self.past_end, standing)
     }
 
     /// It went off track: a fact says so. What is not known is not off.
@@ -235,7 +215,65 @@ impl FollowedRow {
         use crate::standing::Track;
         match &self.standing {
             Some(s) => matches!(s.track, Track::Unknown(_)),
-            None => !self.ended() && self.fix() != Some(Fix::None),
+            // No standing, and a path: not known.
+            None => self.has_path(),
         }
+    }
+
+    /// It has a path, so a view draws its four cells (`has_path`).
+    pub fn has_path(&self) -> bool {
+        has_path(self.standing.as_ref(), self.fix(), self.ended())
+    }
+}
+
+/// Whether a change has a path, so a view draws its four cells
+/// (`docs/specs/follow.md`, section 4; review of #887): a standing, or
+/// one that is not known yet (four `?`). An issue that no PR closes
+/// (`fix` is `Fix::None`) has none, and a row that ended with no
+/// standing has none: its cells are blank, never four `?`. `fix`: `None`
+/// for a PR. The one rule for every view: a followed row
+/// (`FollowedRow::has_path`) and a `:next` issue row (`issue_has_path`).
+pub fn has_path(standing: Option<&Standing>, fix: Option<Fix>, ended: bool) -> bool {
+    standing.is_some() || (!ended && fix != Some(Fix::None))
+}
+
+/// `has_path` of an issue that is no followed row (`:next`'s YOUR ISSUES,
+/// #962), with `standing`, its fix's standing.
+pub fn issue_has_path(standing: Option<&Standing>, issue: &StoredIssue) -> bool {
+    let at = standing.map(|s| (s.stage, s.ended()));
+    let ended = issue_ended(Some(issue), false, at);
+    let fix = issues::fix_of(issue.record.fixes.as_ref());
+    has_path(standing, Some(fix), ended)
+}
+
+/// Whether an issue's row ended (`FollowedRow::ended_at`), with its fix's
+/// stage and whether that standing ended (`None`: not known), and
+/// whether the fix is 30 days past its end (`past_end`). `issue`: `None`
+/// when it is not stored. The one rule of Following and of `:next`'s
+/// issue rows (#962).
+pub(crate) fn issue_ended(
+    issue: Option<&StoredIssue>,
+    past_end: bool,
+    standing: Option<(crate::standing::Stage, bool)>,
+) -> bool {
+    use crate::standing::Stage;
+    use issues::Standing as Is;
+    // A fix that did not land where the issue needs it fixes nothing.
+    let lost = matches!(standing, Some((Stage::Closed | Stage::MergedElsewhere, _)));
+    if let (Some((_, ended)), false) = (standing, lost) {
+        return past_end || ended;
+    }
+    let Some(i) = issue else {
+        return false;
+    };
+    // Closed for good, whatever was not read; else a fix that was not
+    // read can still be on its way.
+    let given_up = matches!(i.standing(), Is::NotPlanned | Is::Duplicate);
+    let closed = given_up || matches!(i.standing(), Is::Done | Is::Closed);
+    match issues::fix_of(i.record.fixes.as_ref()) {
+        _ if lost => closed,
+        Fix::None => closed,
+        Fix::NotRead | Fix::Unread { .. } => given_up,
+        Fix::Pr { state, .. } => closed && state == FixState::Closed,
     }
 }

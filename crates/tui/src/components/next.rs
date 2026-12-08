@@ -533,8 +533,8 @@ impl Widest {
 /// The columns' widths for `cols` cells (NEX-261).
 #[derive(Debug, Clone, Copy)]
 struct Columns {
-    /// The star's cells before the title (NEX-438), once what is
-    /// followed is known.
+    /// The mark's cells before the title, once what is followed is known
+    /// (NEX-438): the star and every row's path (#962).
     star: bool,
     pr: usize,
     title: usize,
@@ -1862,14 +1862,20 @@ impl NextView {
             Span::styled(fit(&pr_text(row, w, c.pr, ell), c.pr, ell), dim(t.muted)),
             Span::raw("  "),
         ];
-        // NEX-438: followed, as the set says: its star and path; else its
-        // blank.
+        // NEX-438, #962: every row's path; the star on a followed row, as
+        // the set says, and a muted row's blank. Dim on a dim row.
         if c.star {
-            spans.extend(super::follow::mark(
-                ctx.follows.and_then(|f| f.pr(&row.pr.id)),
+            let mark = super::follow::queue_mark(
+                ctx.follows.and_then(|f| f.prs.get(&row.pr.id)),
+                row.standing.as_ref(),
+                true,
                 ctx.now_ms,
                 t,
-            ));
+            );
+            spans.extend(
+                mark.into_iter()
+                    .map(|s| Span::styled(s.content, dim(s.style))),
+            );
         }
         spans.extend([
             Span::styled(tag, dim(t.body)),
@@ -1935,8 +1941,11 @@ impl NextView {
             Span::raw("  "),
         ];
         if c.star {
-            spans.extend(super::follow::mark(
-                ctx.follows.and_then(|f| f.issue(&row.issue.id)),
+            let standing = row.standing.as_ref();
+            spans.extend(super::follow::queue_mark(
+                ctx.follows.and_then(|f| f.issues.get(&row.issue.id)),
+                standing,
+                ngt_core::followed::issue_has_path(standing, &row.issue),
                 ctx.now_ms,
                 t,
             ));

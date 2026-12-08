@@ -201,8 +201,9 @@ fn tone(row: &FollowedRow, t: &Theme) -> ratatui::style::Style {
 
 /// The row's cells. An issue that no PR closes has no path: `None`.
 fn cells(row: &FollowedRow, now_ms: i64, t: &Theme) -> Option<Vec<Span<'static>>> {
-    // The rule of every view (`follow::has_path`).
-    follow::has_path(row).then(|| follow::path(row.standing.as_ref(), now_ms, t).to_vec())
+    // The rule of every view (`ngt_core::followed::has_path`).
+    row.has_path()
+        .then(|| follow::path(row.standing.as_ref(), now_ms, t).to_vec())
 }
 
 /// The widths of the columns.
