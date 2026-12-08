@@ -119,7 +119,10 @@ pub struct ViewedFiles {
     /// Every file the host lists was read. A cut list leaves the rest
     /// unknown.
     pub complete: bool,
-    /// When the read started.
+    /// The age of the oldest mark here. From the host: when the read
+    /// started. From the cache: a cut read of the same head keeps the
+    /// marks it did not read, so this can be older than the last read
+    /// (#931).
     pub fetched_at_ms: i64,
 }
 

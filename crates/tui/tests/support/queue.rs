@@ -40,6 +40,7 @@ pub fn pr(i: u64) -> PrSummary {
         state: PrState::Open,
         is_draft: i.is_multiple_of(11),
         labels: vec![],
+        labels_whole: true,
         comments_count: i % 17,
         created_at_ms: NOW - i as i64 * 3_600_000,
         updated_at_ms: NOW - i as i64 * 60_000,

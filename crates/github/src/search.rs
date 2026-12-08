@@ -31,7 +31,7 @@ macro_rules! pr_fields {
         id number title body isDraft state createdAt updatedAt
         author { login __typename }
         repository { databaseId id nameWithOwner isPrivate }
-        labels(first: 100) { nodes { name color } }
+        labels(first: 100) { totalCount nodes { name color } }
         comments { totalCount }
         reviewDecision
         latestOpinionatedReviews(first: 20, writersOnly: true) {
@@ -141,7 +141,7 @@ pub struct Node {
     updated_at: Option<String>,
     author: Option<Author>,
     repository: Option<Repository>,
-    labels: Option<Nodes<GqlLabel>>,
+    labels: Option<Labels>,
     comments: Option<Count>,
     review_decision: Option<String>,
     head_ref_oid: Option<String>,
@@ -289,6 +289,16 @@ struct Nodes<T> {
     nodes: Vec<Option<T>>,
 }
 
+/// `labels(first: 100) { totalCount nodes { .. } }`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Labels {
+    /// Missing: an answer that did not give it; the list is not known
+    /// whole.
+    total_count: Option<u64>,
+    nodes: Vec<Option<GqlLabel>>,
+}
+
 #[derive(Debug, Deserialize)]
 struct GqlLabel {
     name: String,
@@ -423,6 +433,8 @@ pub(crate) fn to_record(host: &Host, n: Node) -> Result<PrRecord> {
         .as_deref()
         .and_then(parse_ms)
         .ok_or_else(|| bad("creation time"))?;
+    let labels_known = n.labels.is_some();
+    let (labels, labels_whole) = labels(n.labels);
 
     Ok(PrRecord {
         repo: RepoRecord {
@@ -437,24 +449,16 @@ pub(crate) fn to_record(host: &Host, n: Node) -> Result<PrRecord> {
         number,
         node_id: n.id.filter(|v| !v.is_empty()).ok_or_else(|| bad("PR ID"))?,
         title: n.title.ok_or_else(|| bad("title"))?,
+        // A body the answer did not give is not "" (#931).
+        body_known: n.body.is_some(),
         body: n.body.unwrap_or_default(),
         author_kind: author_kind(n.author.as_ref().map(|a| a.typename.as_str())),
         author_login: n.author.map(|a| a.login),
         state,
         is_draft: n.is_draft.ok_or_else(|| bad("draft flag"))?,
-        labels: n
-            .labels
-            .map(|l| {
-                l.nodes
-                    .into_iter()
-                    .flatten()
-                    .map(|l| Label {
-                        name: l.name,
-                        color: l.color,
-                    })
-                    .collect()
-            })
-            .unwrap_or_default(),
+        labels,
+        labels_known,
+        labels_whole,
         // Conversation comments only (not review threads). Required: an
         // unknown count is not 0.
         comments_count: n.comments.ok_or_else(|| bad("comment count"))?.total_count,
@@ -478,6 +482,30 @@ pub(crate) fn to_record(host: &Host, n: Node) -> Result<PrRecord> {
             ..details(n.review_decision.as_deref(), n.commits, n.head_ref_oid)
         }),
     })
+}
+
+/// The labels the answer gave, and whether they are all the PR's
+/// (#931): every label GitHub counts (`totalCount`), none of them `null`.
+/// No list, a `null` label, or more labels than the page holds is not
+/// whole: a missing label is then not known.
+fn labels(list: Option<Labels>) -> (Vec<Label>, bool) {
+    let Some(list) = list else {
+        return (Vec::new(), false);
+    };
+    let mut whole = list
+        .total_count
+        .is_some_and(|total| list.nodes.len() as u64 >= total);
+    let mut out = Vec::with_capacity(list.nodes.len());
+    for node in list.nodes {
+        match node {
+            Some(l) => out.push(Label {
+                name: l.name,
+                color: l.color,
+            }),
+            None => whole = false,
+        }
+    }
+    (out, whole)
 }
 
 /// Approvals and change requests (NEX-151), and those by bots (NEX-237).

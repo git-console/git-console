@@ -77,6 +77,9 @@ pub(crate) struct Read {
     /// Files the pages listed, with a mark ngt can read or not.
     listed: u64,
     total: u64,
+    /// A page gave no file list (`files: null`) for a PR that changes
+    /// files: the marks are not known whole (#931).
+    cut: bool,
     /// The files the pages listed (NEX-173); `None` once a page held a
     /// `null` file: the list is cut there.
     changed: Option<Vec<ChangedFile>>,
@@ -91,6 +94,7 @@ impl Read {
             files: Vec::new(),
             listed: 0,
             total: 0,
+            cut: false,
             changed: Some(Vec::new()),
         }
     }
@@ -127,9 +131,14 @@ impl Read {
             Some(_) => {}
             None => self.base = Some(pull.base_ref_name),
         }
-        // No list: every mark stays unknown, and so do the files.
+        // No list: every mark stays unknown, and so do the files. It is
+        // not "no marks" (#931): only a PR that GitHub says changes no
+        // file has none.
         let Some(files) = pull.files else {
-            self.changed = None;
+            if pull.changed_files != Some(0) {
+                self.cut = true;
+                self.changed = None;
+            }
             return Ok(None);
         };
         self.total = crate::file_lists::total(files.total_count, pull.changed_files);
@@ -167,7 +176,9 @@ impl Read {
         });
         let viewed = ViewedFiles {
             head_oid,
-            complete: self.listed >= self.total && self.files.len() as u64 == self.listed,
+            complete: !self.cut
+                && self.listed >= self.total
+                && self.files.len() as u64 == self.listed,
             files: self.files,
             fetched_at_ms: started_ms,
         };
@@ -342,6 +353,24 @@ mod tests {
             "0000000000000000000000000000000000000001",
         );
         assert!(read.add(page(&moved), "pr").is_err());
+
+        // No file list (#931): not "no marks", and the files are not
+        // known. Only a PR that changes no file has no marks.
+        let mut v: serde_json::Value = serde_json::from_str(FIXTURE).unwrap();
+        assert_eq!(v["data"]["repository"]["pullRequest"]["changedFiles"], 8);
+        v["data"]["repository"]["pullRequest"]["files"] = serde_json::Value::Null;
+        let mut read = Read::new("github.com".into());
+        assert_eq!(read.add(page(&v.to_string()), "pr").unwrap(), None);
+        let (marks, list) = read.finish(1).unwrap();
+        assert!(marks.files.is_empty());
+        assert!(!marks.complete, "a null list with 8 changed files");
+        assert!(list.is_none());
+        v["data"]["repository"]["pullRequest"]["changedFiles"] = 0.into();
+        let mut read = Read::new("github.com".into());
+        read.add(page(&v.to_string()), "pr").unwrap();
+        let (marks, list) = read.finish(1).unwrap();
+        assert!(marks.files.is_empty() && marks.complete, "no file changed");
+        assert!(list.is_some_and(|l| l.files.is_empty() && l.complete()));
 
         let gone = page(r#"{"data": {"repository": {"pullRequest": null}}}"#);
         assert!(matches!(

@@ -1677,10 +1677,13 @@ only when the stored field of its own direction is 0.
       start time; `pr_viewed_files`: one row per path, `viewed`,
       `unviewed` or `dismissed` (changed since viewed). The schema refuses
       any other state.
-    - One read replaces the set in one transaction; an older read changes
-      nothing, unless the clock stepped back. A failed read changes
-      nothing. A head that moves between pages fails the read. The marks
-      have their own fetch time: storing a diff keeps them.
+    - A complete read, or a read of another head, replaces the set; a
+      cut read of the same head sets the marks it read and keeps the
+      others (rule 108). The file list of the same read goes into the
+      same transaction (#931). An older read changes nothing, unless the
+      clock stepped back. A failed read changes nothing. A head that
+      moves between pages fails the read. The marks have their own fetch
+      time: storing a diff keeps them.
     - A path with no row is unknown, never "unviewed": not read yet, a
       list cut at 3,000 files, or a state new to ngt (then `complete` is
       0). The diff shows marks only when they are for its own head.
@@ -3942,6 +3945,36 @@ No CLI or MCP command starts this optional work.
       stored by rule 74: it moves `fixes_at_ms` only when its closing PRs
       win there. NULL: never claimed. Not in `KEPT`: a rebuild starts
       with no claims.
+108. Facts an answer did not give whole (schema step 108, #931).
+    ```sql
+    ALTER TABLE pull_requests ADD COLUMN labels_whole INTEGER NOT NULL DEFAULT 1
+      CHECK (labels_whole IN (0, 1));
+    ALTER TABLE pr_viewed ADD COLUMN read_ms INTEGER;
+    ```
+    - A list answer that gives no `body` keeps the stored body; only a
+      body the answer gives, `""` too, replaces it. A PR first seen
+      without its body stores none until a read gives it.
+    - `labels_whole` 1: the list holds every label GitHub counts
+      (`labels { totalCount }`), and none is `null`. A row from before
+      the step has 1.
+    - A label list the answer gives replaces the stored labels, whole or
+      not: a label it gives is on the PR. A list with a `null` label, or
+      fewer labels than `totalCount` (more than the page of 100), stores
+      the labels it gave with 0. An empty whole list clears them.
+    - An answer with no label list keeps the stored labels, with 0: a
+      newer read did not confirm them, and the row's age moves on.
+    - A filter term on a label not in a list that is not whole matches
+      neither the term nor its negation. `ngt verify` compares labels
+      only when both sides are whole.
+    - `read_ms`: the start of the last read that wrote the Viewed marks;
+      it orders the reads. `fetched_at_ms` is the age of the oldest mark:
+      a cut read of the same head keeps the marks it did not read, and
+      moves `fetched_at_ms` only when it read every stored path again.
+      The read after a send of marks drops the stored marks of the sent
+      paths that it does not give, and sets `complete` to 0: a mark from
+      before the send is not current. A `files: null` answer for a PR
+      that changes files is cut, never "no marks". NULL: stored before the step; the order is then
+      `fetched_at_ms`.
 
 ## Tests the implementation must have
 

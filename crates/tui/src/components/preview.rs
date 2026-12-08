@@ -2221,6 +2221,7 @@ mod tests {
             state: PrState::Open,
             is_draft: false,
             labels: vec![],
+            labels_whole: true,
             comments_count: 2,
             // Every age 30 min and 10 s old: a second more changes none.
             created_at_ms: NOW - 30 * MIN - 10_000,

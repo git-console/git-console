@@ -210,6 +210,7 @@ mod tests {
             state: PrState::Open,
             is_draft: false,
             labels: vec![],
+            labels_whole: true,
             comments_count: 0,
             created_at_ms: created,
             updated_at_ms: updated,

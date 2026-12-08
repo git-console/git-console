@@ -1670,17 +1670,37 @@ impl Cache {
             .await
     }
 
-    /// Store the viewer's Viewed marks on a PR's files, replacing the old
-    /// set (NEX-156). `started_ms` orders the writes.
+    /// Store the viewer's Viewed marks on a PR's files (NEX-156).
+    /// `started_ms` orders the writes. A cut read of the stored head
+    /// keeps the marks it did not read (#931).
     pub async fn record_pr_viewed(
         &self,
         id: PrId,
         started_ms: i64,
         viewed: crate::diff::ViewedFiles,
     ) -> Result<()> {
-        let host = self.account.host.clone();
-        self.call(move |conn| write::record_pr_viewed(conn, &host, &id, started_ms, &viewed))
+        self.record_pr_viewed_and_files(id, started_ms, viewed, None, Vec::new())
             .await
+    }
+
+    /// Store the Viewed marks and the file list of one read in one
+    /// transaction (#931): a reader sees both or neither. `sent`: the
+    /// paths whose marks the user just sent. A cut read that does not
+    /// give one of them leaves its mark unknown, not the mark from
+    /// before the send.
+    pub async fn record_pr_viewed_and_files(
+        &self,
+        id: PrId,
+        started_ms: i64,
+        viewed: crate::diff::ViewedFiles,
+        files: Option<crate::files::FileList>,
+        sent: Vec<String>,
+    ) -> Result<()> {
+        let host = self.account.host.clone();
+        self.call(move |conn| {
+            write::record_pr_viewed(conn, &host, &id, started_ms, &viewed, files.as_ref(), &sent)
+        })
+        .await
     }
 
     /// A PR's stored Viewed marks, or `None` if never read (NEX-156).

@@ -2009,14 +2009,17 @@ async fn read_files<P: Provider>(
     Ok(())
 }
 
-/// Read a PR's Viewed marks and its whole file list, and store both
-/// (NEX-156, NEX-173). A list the pages did not give whole is left as
-/// stored.
+/// Read a PR's Viewed marks and its whole file list, and store both in
+/// one transaction (NEX-156, NEX-173, #931). A list the pages did not
+/// give whole is left as stored. `sent`: the paths whose marks the user
+/// just sent; a stored mark of one that the read does not give is no
+/// longer known.
 pub(crate) async fn read_viewed_and_files<P: Provider>(
     provider: &P,
     cache: &Cache,
     id: &PrId,
     clock: Clock,
+    sent: Vec<String>,
 ) -> Result<()> {
     let pr = cache
         .pr_handle(id.clone())
@@ -2026,11 +2029,9 @@ pub(crate) async fn read_viewed_and_files<P: Provider>(
     let (viewed, files) = provider
         .viewed_files(&pr.pr_ref.full_name, id.number, started)
         .await?;
-    cache.record_pr_viewed(id.clone(), started, viewed).await?;
-    if let Some(files) = files {
-        cache.record_pr_files(vec![(pr.node_id, files)]).await?;
-    }
-    Ok(())
+    cache
+        .record_pr_viewed_and_files(id.clone(), started, viewed, files, sent)
+        .await
 }
 
 /// The open PR wants its whole file list (NEX-173): it is open, its head
@@ -4704,8 +4705,21 @@ impl<P: Provider + Send + Sync> Session<P> {
             let marks = if sent.none_sent() {
                 None
             } else {
+                // A mark the host may have set: its stored mark is no
+                // longer known. A mark refused or not sent stays.
+                let sent_paths: Vec<String> = sent
+                    .files
+                    .iter()
+                    .filter(|(_, o)| {
+                        matches!(
+                            o,
+                            crate::viewed::Outcome::Done | crate::viewed::Outcome::Unknown(_)
+                        )
+                    })
+                    .map(|(m, _)| m.path.clone())
+                    .collect();
                 let read = async {
-                    read_viewed_and_files(&*provider, &cache, &plan.pr, clock).await?;
+                    read_viewed_and_files(&*provider, &cache, &plan.pr, clock, sent_paths).await?;
                     cache
                         .get_pr_viewed(plan.pr.clone())
                         .await?
@@ -7372,7 +7386,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             async move {
                 let result = async {
                     crate::events::not_held(&cache, clock).await?;
-                    read_viewed_and_files(&*provider, &cache, &id, clock).await?;
+                    read_viewed_and_files(&*provider, &cache, &id, clock, Vec::new()).await?;
                     cache
                         .get_pr_viewed(id.clone())
                         .await?
@@ -7408,7 +7422,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         }
         let clock = self.clock;
         Some(Box::pin(async move {
-            let result = read_viewed_and_files(&*provider, &cache, &id, clock).await;
+            let result = read_viewed_and_files(&*provider, &cache, &id, clock, Vec::new()).await;
             Done::FilesRead(id, cache.path().to_owned(), result)
         }))
     }

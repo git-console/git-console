@@ -40,7 +40,7 @@ fragment Detail on PullRequest {
   mergedBy { login __typename }
   author { login __typename }
   repository { databaseId id nameWithOwner isPrivate }
-  labels(first: 100) { nodes { name color } }
+  labels(first: 100) { totalCount nodes { name color } }
   # The conversation (NEX-161): its last 50 comments. A minimized comment
   # keeps its text; the view folds it with GitHub's reason.
   comments(last: 50) {

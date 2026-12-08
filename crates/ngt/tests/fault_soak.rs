@@ -382,7 +382,7 @@ fn node(who: &Account, number: u64, p: &Pr) -> Value {
         "author": { "login": who.login, "__typename": "User" },
         "repository": { "databaseId": REPO, "id": "R_soak", "nameWithOwner": "octo/app",
                         "isPrivate": false },
-        "labels": { "nodes": [] }, "comments": { "totalCount": 0 },
+        "labels": { "totalCount": 0, "nodes": [] }, "comments": { "totalCount": 0 },
         "reviewDecision": "REVIEW_REQUIRED",
         "latestOpinionatedReviews": { "totalCount": 0, "nodes": [] },
         "headRefOid": p.head, "headRefName": format!("topic-{number}"),

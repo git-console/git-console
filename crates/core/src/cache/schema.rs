@@ -2980,6 +2980,19 @@ ALTER TABLE issues ADD COLUMN follow_read_ms INTEGER
 CREATE INDEX issue_follow_read ON issues (follow_read_ms)
   WHERE follow_read_ms IS NOT NULL;
 "#,
+    // Step 108 (#931): facts an answer did not give whole. `labels_whole`
+    // 0: the stored labels are not every label (no list, a `null` label,
+    // or fewer than `totalCount`), so a missing label is not known; a
+    // stored list from before the step was taken whole. `read_ms`: the start of the last read that wrote
+    // the Viewed marks, which orders the reads; `fetched_at_ms` is then
+    // the age of the oldest mark, as a cut read of the same head keeps
+    // the marks it did not read. NULL: stored before the step, when
+    // `fetched_at_ms` was both.
+    r#"
+ALTER TABLE pull_requests ADD COLUMN labels_whole INTEGER NOT NULL DEFAULT 1
+  CHECK (labels_whole IN (0, 1));
+ALTER TABLE pr_viewed ADD COLUMN read_ms INTEGER;
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

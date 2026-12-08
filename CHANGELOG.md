@@ -2902,6 +2902,15 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- A list read that does not give a PR's body or its label list no
+  longer clears the stored body and labels (#931). Only a body or a list
+  that GitHub gives as empty clears them. A label list that is cut (a
+  `null` label, or more than 100 labels) stores the labels it gave, and
+  a label filter then says "not known" for a label it does not hold. A
+  Viewed read with no file list, or a cut one, no longer removes known
+  marks of the same head, and the marks and the file list of one read
+  are stored in one transaction. After a send of marks, a cut read that
+  does not give a sent file leaves its mark unknown.
 - A followed issue is read again (#900). Before, an issue followed
   before its fix PR existed said "no PR that GitHub links as closing it
   was read" for good. The world sync now reads the closing PRs of

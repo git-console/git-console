@@ -330,7 +330,7 @@ author or a label. `-` before a term excludes. `|` inside a term is OR:
 | `author:x`, `@x` | the author's login holds `x` |
 | `repo:x` | `owner/repo` holds `x`; a full `owner/name` is that repo only: `repo:org/api` is not `org/api-gateway`, while `repo:org/` holds all of `org` (NEX-269) |
 | `org:x` | the owner is `x`, whole (NEX-269) |
-| `label:x` | a label holds `x` |
+| `label:x` | a label holds `x`; a PR whose list read did not give every label (#931) matches neither `label:x` nor `-label:x` when no label it holds has `x` |
 | `is:open`, `is:draft`, `is:merged`, `is:closed`, `is:bot` | the state; `is:bot` as `author-kind:bot` |
 | `author-kind:bot`, `author-kind:user` | the author's account type as GitHub gives it (NEX-237; also in `:next`): `bot` is an app (Copilot, Dependabot), `user` a person's account, a user from an import, or a deleted account (GitHub's `ghost`). Never read from the login |
 | `is:conflict` | GitHub says the head conflicts with the base (an open PR only) |

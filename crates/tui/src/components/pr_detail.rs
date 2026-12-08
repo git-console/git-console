@@ -4405,6 +4405,7 @@ mod tests {
             state: PrState::Open,
             is_draft: false,
             labels: vec![],
+            labels_whole: true,
             comments_count: 2,
             created_at_ms: NOW - 3_600_000,
             updated_at_ms: NOW - 3_600_000,

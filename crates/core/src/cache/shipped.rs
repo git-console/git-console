@@ -382,6 +382,7 @@ fn summary_of(host: &Host, pr: &CensusPr, read_at_ms: i64) -> PrSummary {
         state: pr.state,
         is_draft: pr.is_draft,
         labels: Vec::new(),
+        labels_whole: false,
         comments_count: 0,
         created_at_ms: pr.created_at_ms,
         updated_at_ms: pr.created_at_ms,

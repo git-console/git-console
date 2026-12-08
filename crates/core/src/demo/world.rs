@@ -616,6 +616,7 @@ fn summary(now: Time, p: &Pr) -> PrSummary {
         state: p.state,
         is_draft: false,
         labels: vec![],
+        labels_whole: true,
         comments_count: conversation(now, p).len() as u64,
         created_at_ms: now - p.opened,
         updated_at_ms: now - p.upd,

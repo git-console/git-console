@@ -682,7 +682,12 @@ impl Fields for PrSummary {
             "author" => self.author_login.as_deref().is_some_and(|a| n.has(a)),
             "repo" => repo_is(&self.pr_ref.full_name, n),
             "org" => org_is(&self.pr_ref.full_name, n),
-            "label" => self.labels.iter().any(|l| n.has(&l.name)),
+            // Labels not read whole cannot say a label is missing (#931).
+            "label" => match self.labels.iter().any(|l| n.has(&l.name)) {
+                true => true,
+                false if !self.labels_whole => return None,
+                false => false,
+            },
             _ => return None,
         })
     }
@@ -2584,6 +2589,7 @@ mod tests {
                     color: "000000".into(),
                 })
                 .collect(),
+            labels_whole: true,
             comments_count: 0,
             created_at_ms: 0,
             updated_at_ms: 0,
@@ -2718,6 +2724,22 @@ mod tests {
         assert_eq!(hits("fix"), [12]);
         assert_eq!(hits("Fix"), [12]);
         assert_eq!(hits("FIX"), Vec::<u64>::new(), "upper case matches case");
+    }
+
+    /// #931: labels not read whole cannot say that a label is missing:
+    /// neither `label:` nor `-label:` holds such a row without it, as for
+    /// an issue. A label the row holds still matches.
+    #[test]
+    fn labels_not_read_whole_do_not_say_a_label_is_missing() {
+        let mut rows = rows();
+        for r in &mut rows {
+            r.labels_whole = false;
+        }
+        assert_eq!(hits_in(&rows, "label:bug"), [12]);
+        assert_eq!(hits_in(&rows, "-label:wip"), Vec::<u64>::new());
+        assert_eq!(hits_in(&rows, "wip"), [34], "plain text");
+        rows[0].labels_whole = true;
+        assert_eq!(hits_in(&rows, "-label:wip"), [12]);
     }
 
     #[test]

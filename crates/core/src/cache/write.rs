@@ -53,6 +53,9 @@ pub struct PrRecord {
     pub node_id: String,
     pub title: String,
     pub body: String,
+    /// The answer gave the body (#931). `false`: `body` is empty and
+    /// means nothing; the stored body stays.
+    pub body_known: bool,
     /// `None`: GitHub gave no account. A deleted account reads as
     /// GitHub's `ghost` user (NEX-237).
     pub author_login: Option<String>,
@@ -61,6 +64,15 @@ pub struct PrRecord {
     pub state: PrState,
     pub is_draft: bool,
     pub labels: Vec<Label>,
+    /// The answer gave a label list (#931). `false`: `labels` is empty
+    /// and means nothing; a stored PR keeps its labels, but they are no
+    /// longer known whole.
+    pub labels_known: bool,
+    /// `labels` holds every label of the PR (#931). `false`: the list
+    /// holds only the labels the answer gave (a `null` label, or more
+    /// labels than one page); a missing label is not known. It is
+    /// stored as given.
+    pub labels_whole: bool,
     pub comments_count: u64,
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
@@ -1742,10 +1754,11 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
                host_updated_at, fetched_at_ms, review_decision, ci_state, head_sha,
                detail_fetched_at_ms, my_review_known, my_review_oid, my_review_at_ms,
                base_ref, ci_known, ci_at_ms, head_at_ms, review_known, approvals,
-               changes_requested, head_ref, bot_approvals, bot_changes_requested)
+               changes_requested, head_ref, bot_approvals, bot_changes_requested,
+               labels_whole)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
                      ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?18, ?24, ?25, ?26, ?27,
-                     ?28, ?29, ?30)",
+                     ?28, ?29, ?30, ?31)",
             params![
                 repo_id,
                 number,
@@ -1777,12 +1790,17 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
                 pr.details.as_ref().and_then(|d| d.head_ref.as_deref()),
                 opinions.3,
                 opinions.4,
+                pr.labels_known && pr.labels_whole,
             ],
         )
         .map_err(|e| Error::cache(format!("insert {}", what()), e))?;
         let pk = tx.last_insert_rowid();
-        record_body(tx, pk, &pr.body)
-            .map_err(|e| Error::cache(format!("store body of {}", what()), e))?;
+        // A body the answer did not give is not stored (#931): no row
+        // reads as empty until a read gives it.
+        if pr.body_known {
+            record_body(tx, pk, &pr.body)
+                .map_err(|e| Error::cache(format!("store body of {}", what()), e))?;
+        }
         record_stack(tx, pk, pr.details.as_ref())?;
         record_size(tx, pk, pr.details.as_ref(), started)?;
         record_auto_merge(tx, pk, pr.details.as_ref(), started)?;
@@ -1799,8 +1817,9 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
     if fields_newer {
         // A new title writes the body's search terms again (`pr_au`). A
         // body that changes too goes first, so its old terms are not
-        // written one more time (NEX-309).
-        if retitled {
+        // written one more time (NEX-309). A body the answer did not
+        // give stays (#931).
+        if retitled && pr.body_known {
             execute_cached(
                 tx,
                 "DELETE FROM pr_bodies WHERE pr_pk = ?1 AND body IS NOT ?2",
@@ -1823,20 +1842,23 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
                                        WHEN state_read_ms > ?13
                                          AND state_read_ms <= ?13 + ?14 THEN state
                                        ELSE ?6 END),
-               is_draft = ?7, labels_json = ?8, comments_count = ?9,
+               is_draft = ?7, labels_json = coalesce(?8, labels_json),
+               labels_whole = ?15,
+               comments_count = ?9,
                created_at_ms = ?10, updated_at_ms = ?11, host_updated_at = ?12,
                fetched_at_ms = ?13
              WHERE pk = ?1
                AND (fetched_at_ms IS NOT ?13
                     OR (node_id, title, author_login, author_kind, state,
-                        is_draft, labels_json, comments_count, created_at_ms,
+                        is_draft, labels_json, labels_whole, comments_count, created_at_ms,
                         updated_at_ms, host_updated_at, state_fetched)
                        IS NOT (?2, ?3, ?4, ?5,
                           CASE WHEN ?6 = 'merged' OR state = 'merged' THEN 'merged'
                                WHEN state_read_ms > ?13
                                  AND state_read_ms <= ?13 + ?14 THEN state
                                ELSE ?6 END,
-                          ?7, ?8, ?9, ?10, ?11, ?12,
+                          ?7, coalesce(?8, labels_json), ?15,
+                          ?9, ?10, ?11, ?12,
                           nullif(?6, CASE WHEN ?6 = 'merged' OR state = 'merged' THEN 'merged'
                                        WHEN state_read_ms > ?13
                                          AND state_read_ms <= ?13 + ?14 THEN state
@@ -1849,18 +1871,26 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
                 kind_param(pr.author_login.as_deref(), pr.author_kind),
                 pr.state.as_str(),
                 pr.is_draft,
-                labels,
+                // No label list keeps the stored labels (#931). A list
+                // that is not whole replaces them: it is newer, and a
+                // label it gives is on the PR.
+                pr.labels_known.then_some(labels.as_str()),
                 comments,
                 pr.created_at_ms,
                 pr.updated_at_ms,
                 pr.host_updated_at,
                 started,
                 CLOCK_STEP_MS,
+                // Stored labels that a newer read did not give again are
+                // not known whole any more: the row's age moves on.
+                pr.labels_known && pr.labels_whole,
             ],
         )
         .map_err(|e| Error::cache(format!("update {}", what()), e))?;
-        record_body(tx, pk, &pr.body)
-            .map_err(|e| Error::cache(format!("store body of {}", what()), e))?;
+        if pr.body_known {
+            record_body(tx, pk, &pr.body)
+                .map_err(|e| Error::cache(format!("store body of {}", what()), e))?;
+        }
     }
 
     // Details: ordered by fetch start only; `updatedAt` does not move for CI.
@@ -2681,15 +2711,25 @@ pub(super) fn record_pr_diff(
     tx.commit().map_err(|e| Error::cache("commit diff", e))
 }
 
-/// Store the viewer's Viewed marks on a PR's files (NEX-156): the whole
-/// set replaces the old one in one transaction. A read that started
-/// before the stored one changes nothing, unless the clock stepped back.
+/// Store the viewer's Viewed marks on a PR's files (NEX-156), and the
+/// file list the same read gave (NEX-173), in one transaction (#931): a
+/// reader never sees the marks of one read with the files of another.
+/// A read that started before the stored one (`read_ms`) changes
+/// nothing, unless the clock stepped back. A read of another head, or a
+/// complete one, replaces the whole set: marks of another head are never
+/// current. A cut read of the same head sets the marks it read and keeps
+/// the others (#931), except the marks of `sent` paths: the user just
+/// sent those, so a stored mark the read did not give again is not
+/// known. The set keeps the time of its oldest mark: a cut read moves it
+/// only when it read every stored path again.
 pub(super) fn record_pr_viewed(
     conn: &mut Connection,
     host: &Host,
     id: &PrId,
     started_ms: i64,
     v: &crate::diff::ViewedFiles,
+    files: Option<&crate::files::FileList>,
+    sent: &[String],
 ) -> Result<()> {
     if &id.host != host {
         return Err(Error::Internal("viewed marks for another host".into()));
@@ -2711,32 +2751,105 @@ pub(super) fn record_pr_viewed(
     let Some(pk) = pk else {
         return Err(Error::Internal(format!("no cached PR {id} for its marks")));
     };
-    let changed = tx
-        .execute(
-            "INSERT INTO pr_viewed (pr_pk, head_oid, complete, fetched_at_ms)
-             VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT (pr_pk) DO UPDATE SET
-               head_oid = excluded.head_oid, complete = excluded.complete,
-               fetched_at_ms = excluded.fetched_at_ms
-             WHERE excluded.fetched_at_ms >= pr_viewed.fetched_at_ms
-                OR pr_viewed.fetched_at_ms > excluded.fetched_at_ms + ?5",
-            params![pk, v.head_oid, v.complete, started_ms, CLOCK_STEP_MS],
+    let stored: Option<(String, i64, i64)> = tx
+        .query_row(
+            "SELECT head_oid, fetched_at_ms, coalesce(read_ms, fetched_at_ms)
+             FROM pr_viewed WHERE pr_pk = ?1",
+            [pk],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
-        .map_err(|e| Error::cache("store viewed marks", e))?;
-    if changed == 1 {
-        tx.execute("DELETE FROM pr_viewed_files WHERE pr_pk = ?1", [pk])
-            .map_err(|e| Error::cache("replace viewed marks", e))?;
-        let mut insert = tx
-            .prepare_cached("INSERT INTO pr_viewed_files (pr_pk, path, state) VALUES (?1, ?2, ?3)")
-            .map_err(|e| Error::cache("prepare viewed marks", e))?;
-        for (path, state) in &v.files {
-            insert
-                .execute(params![pk, path, state.as_str()])
-                .map_err(|e| Error::cache("store a viewed mark", e))?;
+        .optional()
+        .map_err(|e| Error::cache("read stored viewed marks", e))?;
+    match stored {
+        Some((_, _, read)) if older(started_ms, read) => {}
+        Some((head, at, _)) if head == v.head_oid && !v.complete => {
+            merge_viewed(&tx, pk, started_ms, at, v, sent)?;
         }
+        _ => {
+            tx.execute(
+                "INSERT INTO pr_viewed (pr_pk, head_oid, complete, fetched_at_ms, read_ms)
+                 VALUES (?1, ?2, ?3, ?4, ?4)
+                 ON CONFLICT (pr_pk) DO UPDATE SET
+                   head_oid = excluded.head_oid, complete = excluded.complete,
+                   fetched_at_ms = excluded.fetched_at_ms, read_ms = excluded.read_ms",
+                params![pk, v.head_oid, v.complete, started_ms],
+            )
+            .map_err(|e| Error::cache("store viewed marks", e))?;
+            tx.execute("DELETE FROM pr_viewed_files WHERE pr_pk = ?1", [pk])
+                .map_err(|e| Error::cache("replace viewed marks", e))?;
+            store_viewed_marks(&tx, pk, &v.files)?;
+        }
+    }
+    if let Some(list) = files {
+        store_file_list(&tx, pk, list)?;
     }
     tx.commit()
         .map_err(|e| Error::cache("commit viewed marks", e))
+}
+
+/// A cut read of the stored head (#931): its marks replace the stored
+/// marks of the same paths, and the other stored marks stay, except
+/// those of `sent` paths, which become unknown. The set stays as
+/// complete as it was, unless a mark became unknown.
+fn merge_viewed(
+    tx: &Connection,
+    pk: i64,
+    started_ms: i64,
+    stored_at_ms: i64,
+    v: &crate::diff::ViewedFiles,
+    sent: &[String],
+) -> Result<()> {
+    let read: std::collections::HashSet<&str> = v.files.iter().map(|(p, _)| p.as_str()).collect();
+    let mut forgot = false;
+    for path in sent.iter().filter(|p| !read.contains(p.as_str())) {
+        let gone = execute_cached(
+            tx,
+            "DELETE FROM pr_viewed_files WHERE pr_pk = ?1 AND path = ?2",
+            params![pk, path],
+        )
+        .map_err(|e| Error::cache("forget a sent viewed mark", e))?;
+        forgot |= gone > 0;
+    }
+    let mut stmt = tx
+        .prepare_cached("SELECT path FROM pr_viewed_files WHERE pr_pk = ?1")
+        .map_err(|e| Error::cache("prepare viewed marks", e))?;
+    let paths = stmt
+        .query_map([pk], |r| r.get::<_, String>(0))
+        .map_err(|e| Error::cache("read viewed marks", e))?;
+    let mut kept = false;
+    for path in paths {
+        let path = path.map_err(|e| Error::cache("read a viewed mark", e))?;
+        kept |= !read.contains(path.as_str());
+    }
+    drop(stmt);
+    let at = if kept { stored_at_ms } else { started_ms };
+    tx.execute(
+        "UPDATE pr_viewed SET fetched_at_ms = ?2, read_ms = ?3,
+           complete = complete AND NOT ?4
+         WHERE pr_pk = ?1",
+        params![pk, at, started_ms, forgot],
+    )
+    .map_err(|e| Error::cache("store viewed marks", e))?;
+    store_viewed_marks(tx, pk, &v.files)
+}
+
+fn store_viewed_marks(
+    tx: &Connection,
+    pk: i64,
+    files: &[(String, crate::diff::Viewed)],
+) -> Result<()> {
+    let mut insert = tx
+        .prepare_cached(
+            "INSERT INTO pr_viewed_files (pr_pk, path, state) VALUES (?1, ?2, ?3)
+             ON CONFLICT (pr_pk, path) DO UPDATE SET state = excluded.state",
+        )
+        .map_err(|e| Error::cache("prepare viewed marks", e))?;
+    for (path, state) in files {
+        insert
+            .execute(params![pk, path, state.as_str()])
+            .map_err(|e| Error::cache("store a viewed mark", e))?;
+    }
+    Ok(())
 }
 
 /// Store PRs' changed files (NEX-173), by node ID, in one transaction.
@@ -2764,59 +2877,67 @@ pub(super) fn record_pr_files(
         let Some(pk) = pk else {
             continue;
         };
-        let changed = tx
-            .execute(
-                "INSERT INTO pr_file_lists
-                   (pr_pk, head_oid, base_ref, listed, total, areas_json, fetched_at_ms)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-                 ON CONFLICT (pr_pk) DO UPDATE SET
-                   head_oid = excluded.head_oid, base_ref = excluded.base_ref,
-                   listed = excluded.listed, total = excluded.total,
-                   areas_json = excluded.areas_json, fetched_at_ms = excluded.fetched_at_ms
-                 WHERE (excluded.fetched_at_ms >= pr_file_lists.fetched_at_ms
-                        OR pr_file_lists.fetched_at_ms > excluded.fetched_at_ms + ?8)
-                   AND NOT (excluded.head_oid = pr_file_lists.head_oid
-                            AND excluded.base_ref = pr_file_lists.base_ref
-                            AND excluded.listed < pr_file_lists.listed)",
-                params![
-                    pk,
-                    list.head_oid,
-                    list.base_ref,
-                    to_i64(list.files.len() as u64, "file count")?,
-                    to_i64(list.total, "file total")?,
-                    crate::files::Areas::to_json(&crate::files::areas(&list.files)),
-                    list.fetched_at_ms,
-                    CLOCK_STEP_MS
-                ],
-            )
-            .map_err(|e| Error::cache("store a file list", e))?;
-        if changed == 0 {
-            continue;
+        if store_file_list(&tx, pk, list)? {
+            stored += 1;
         }
-        tx.execute("DELETE FROM pr_file_list_files WHERE pr_pk = ?1", [pk])
-            .map_err(|e| Error::cache("replace a file list", e))?;
-        let mut insert = tx
-            .prepare_cached(
-                "INSERT INTO pr_file_list_files (pr_pk, path, additions, deletions, change_type)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
-            )
-            .map_err(|e| Error::cache("prepare a file list", e))?;
-        for f in &list.files {
-            insert
-                .execute(params![
-                    pk,
-                    f.path,
-                    to_i64(f.additions, "additions")?,
-                    to_i64(f.deletions, "deletions")?,
-                    f.change.map(crate::files::ChangeType::as_str)
-                ])
-                .map_err(|e| Error::cache("store a changed file", e))?;
-        }
-        stored += 1;
     }
     tx.commit()
         .map_err(|e| Error::cache("commit file lists", e))?;
     Ok(stored)
+}
+
+/// Store one PR's file list, as `record_pr_files` says. Returns whether
+/// it was stored.
+fn store_file_list(tx: &Connection, pk: i64, list: &crate::files::FileList) -> Result<bool> {
+    let changed = tx
+        .execute(
+            "INSERT INTO pr_file_lists
+               (pr_pk, head_oid, base_ref, listed, total, areas_json, fetched_at_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT (pr_pk) DO UPDATE SET
+               head_oid = excluded.head_oid, base_ref = excluded.base_ref,
+               listed = excluded.listed, total = excluded.total,
+               areas_json = excluded.areas_json, fetched_at_ms = excluded.fetched_at_ms
+             WHERE (excluded.fetched_at_ms >= pr_file_lists.fetched_at_ms
+                    OR pr_file_lists.fetched_at_ms > excluded.fetched_at_ms + ?8)
+               AND NOT (excluded.head_oid = pr_file_lists.head_oid
+                        AND excluded.base_ref = pr_file_lists.base_ref
+                        AND excluded.listed < pr_file_lists.listed)",
+            params![
+                pk,
+                list.head_oid,
+                list.base_ref,
+                to_i64(list.files.len() as u64, "file count")?,
+                to_i64(list.total, "file total")?,
+                crate::files::Areas::to_json(&crate::files::areas(&list.files)),
+                list.fetched_at_ms,
+                CLOCK_STEP_MS
+            ],
+        )
+        .map_err(|e| Error::cache("store a file list", e))?;
+    if changed == 0 {
+        return Ok(false);
+    }
+    tx.execute("DELETE FROM pr_file_list_files WHERE pr_pk = ?1", [pk])
+        .map_err(|e| Error::cache("replace a file list", e))?;
+    let mut insert = tx
+        .prepare_cached(
+            "INSERT INTO pr_file_list_files (pr_pk, path, additions, deletions, change_type)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+        )
+        .map_err(|e| Error::cache("prepare a file list", e))?;
+    for f in &list.files {
+        insert
+            .execute(params![
+                pk,
+                f.path,
+                to_i64(f.additions, "additions")?,
+                to_i64(f.deletions, "deletions")?,
+                f.change.map(crate::files::ChangeType::as_str)
+            ])
+            .map_err(|e| Error::cache("store a changed file", e))?;
+    }
+    Ok(true)
 }
 
 /// The outcome of a section's file-list read (NEX-173): why it failed,

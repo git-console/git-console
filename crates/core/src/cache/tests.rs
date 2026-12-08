@@ -36,14 +36,15 @@ fn newer_than_any_step() -> i64 {
     i64::try_from(schema::STEPS.len()).unwrap() + 1
 }
 
-/// Undoes steps 107 (#900), 106 (#928), 105 (#908), 104 (#905), 103
-/// (#904: its column; step 103 makes `change_events` again from its rows,
-/// so the table may stay) and 102 (#891): no claim of a followed issue's
+/// Undoes steps 108 (#931), 107 (#900), 106 (#928), 105 (#908), 104
+/// (#905), 103 (#904: its column; step 103 makes `change_events` again
+/// from its rows, so the table may stay) and 102 (#891): no whole flag of
+/// labels or read time of Viewed marks, no claim of a followed issue's
 /// read, no auto-merge with the row, no tip time, no passed checks of a
-/// rollup, no review wait. Run it first in a
-/// test that sets `user_version` to 101. The other `UNDO_` texts undo
-/// them too.
+/// rollup, no review wait. Run it first in a test that sets
+/// `user_version` to 101. The other `UNDO_` texts undo them too.
 const UNDO_101: &str = "
+ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
@@ -61,6 +62,7 @@ DROP TABLE review_wait_prs; DROP TABLE review_wait_reads;
 /// change log. Run it first in a test that sets `user_version` to 99. The
 /// other `UNDO_` texts undo them too.
 const UNDO_99: &str = "
+ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
@@ -81,6 +83,7 @@ DROP TABLE change_events; DROP TABLE changes;
 /// again, `IF NOT EXISTS`). Run it first in a test that sets `user_version` to 97. The
 /// other `UNDO_` texts undo them too.
 const UNDO_97: &str = "
+ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
@@ -103,6 +106,7 @@ ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs 
 /// of the commits a squash of several reverts reverts. Run it first in a test that sets
 /// `user_version` to 96. The other `UNDO_` texts undo them too.
 const UNDO_96: &str = "
+ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
@@ -127,6 +131,7 @@ DROP TABLE landed_revert_targets; DROP TABLE chain_revert_targets;
 /// status. Run it first in a test that sets `user_version` to 94. The
 /// other `UNDO_` texts undo them too.
 const UNDO_95: &str = "
+ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
@@ -152,6 +157,7 @@ ALTER TABLE issues DROP COLUMN status_json;
 /// first in a test that sets `user_version` to 93. The other `UNDO_` texts
 /// undo it too.
 const UNDO_94: &str = "
+ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
@@ -178,6 +184,7 @@ ALTER TABLE issue_fixes DROP COLUMN head_oid;
 /// a test that sets `user_version` to 92. The other `UNDO_` texts undo
 /// them too.
 const UNDO_93: &str = "
+ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
@@ -206,6 +213,7 @@ ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 /// other `UNDO_` texts undo step 93 too, as for `UNDO_85`; step 92 needs
 /// no undo: it runs again (`IF NOT EXISTS`).
 const UNDO_91: &str = "
+ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
@@ -235,6 +243,7 @@ ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP C
 /// that sets `user_version` to 89. The other `UNDO_` texts undo it too, as
 /// for `UNDO_85`.
 const UNDO_90: &str = "
+ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
@@ -266,6 +275,7 @@ ALTER TABLE main_chain DROP COLUMN reverts_oid; ALTER TABLE main_chain DROP COLU
 /// first in a test that sets `user_version` to 88. The other `UNDO_` texts
 /// undo it too, as for `UNDO_85`.
 const UNDO_89: &str = "
+ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
@@ -298,6 +308,7 @@ ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
 /// first in a test that sets `user_version` to 87. The other `UNDO_` texts
 /// undo it too, as for `UNDO_85`.
 const UNDO_88: &str = "
+ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
@@ -334,6 +345,7 @@ ALTER TABLE pull_requests DROP COLUMN state_read_ms;
 /// Run it first in a test that sets `user_version` to 86. The other
 /// `UNDO_` texts undo it too, as for `UNDO_85`.
 const UNDO_87: &str = "
+ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
@@ -371,6 +383,7 @@ DROP TABLE issue_state_reads; ALTER TABLE issue_triage_facts DROP COLUMN updated
 /// check. Run it first in a test that sets `user_version` to 85. The other
 /// `UNDO_` texts undo it too, as for `UNDO_85`.
 const UNDO_86: &str = "
+ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
@@ -413,6 +426,7 @@ ALTER TABLE pr_checks DROP COLUMN is_required;
 /// Step 92's index holds `app_id`: each text that drops the column drops
 /// the index first, and the step makes it again.
 const UNDO_85: &str = "
+ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
@@ -452,6 +466,7 @@ ALTER TABLE pr_checks DROP COLUMN app_id; DROP INDEX IF EXISTS check_history_ok;
 /// digest of a PR's words. Run it first in a test that sets
 /// `user_version` to 82. The other `UNDO_` texts undo it too.
 const UNDO_83: &str = "
+ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
@@ -493,6 +508,7 @@ ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 /// a PR at a base change. Run it first in a test that sets
 /// `user_version` to 81. The other `UNDO_` texts undo it too.
 const UNDO_82: &str = "
+ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
@@ -536,6 +552,7 @@ DROP TABLE pr_base_change_left; DROP TABLE pr_base_change_reads;
 /// of landed PRs. Run it first in a test that sets `user_version` to 80.
 /// The other `UNDO_` texts undo it too.
 const UNDO_81: &str = "
+ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
@@ -580,6 +597,7 @@ DROP TABLE landed_pr_closes; DROP TABLE landed_pr_closes_failed;
 /// and no update time with an issue's detail. Run it first in a test
 /// that sets `user_version` to 79. The other `UNDO_` texts undo it too.
 const UNDO_80: &str = "
+ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
@@ -624,6 +642,7 @@ ALTER TABLE issues DROP COLUMN fields_json; ALTER TABLE issue_details DROP COLUM
 /// fix titles. Run it first in a test that sets `user_version` to 78.
 /// The other `UNDO_` texts undo it too.
 const UNDO_79: &str = "
+ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
@@ -670,6 +689,7 @@ DROP TABLE issue_related; ALTER TABLE issue_fixes DROP COLUMN title;
 /// sets `user_version` to 77. The other `UNDO_` texts drop these tables
 /// too.
 const UNDO_78: &str = "
+ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
@@ -717,6 +737,7 @@ DROP TABLE issue_triage_asked; DROP TABLE issue_triage_facts; DROP TABLE triage_
 /// first in a test that sets `user_version` below 77 and does not run
 /// `UNDO_76`, `UNDO_70` or `UNDO_58` (they hold it).
 const UNDO_77: &str = "
+ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
@@ -768,6 +789,7 @@ ALTER TABLE pr_checks DROP COLUMN attempt;
 /// and does not run `UNDO_70` or `UNDO_58` (they hold it), before
 /// `UNDO_75`.
 const UNDO_76: &str = "
+ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
@@ -847,6 +869,7 @@ DROP TABLE issue_bodies; DROP TABLE issue_fixes; DROP TABLE issues;
 /// NEX-384), no base commit with a detail (step 70, NEX-382). Run it
 /// first in a test that sets `user_version` below 70.
 const UNDO_70: &str = "
+ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
@@ -933,6 +956,7 @@ DELETE FROM meta WHERE key = 'landed_seq';
 /// the body in the PR row (here last), and the search indexes read it
 /// there.
 const UNDO_58: &str = "
+ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
 DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
@@ -1213,6 +1237,8 @@ fn pr(repo: u64, number: u64, title: &str, updated: i64) -> PrRecord {
         node_id: format!("PR_{repo}_{number}"),
         title: title.into(),
         body: format!("body of {title}"),
+        body_known: true,
+        labels_known: true,
         author_login: Some("octocat".into()),
         author_kind: ngt_proto::AuthorKind::User,
         state: PrState::Open,
@@ -1221,6 +1247,7 @@ fn pr(repo: u64, number: u64, title: &str, updated: i64) -> PrRecord {
             name: "bug".into(),
             color: "d73a4a".into(),
         }],
+        labels_whole: true,
         comments_count: 2,
         created_at_ms: 1_000,
         updated_at_ms: updated,
@@ -7999,9 +8026,10 @@ mod diffs {
     }
 
     /// NEX-156: Viewed marks are their own read: never read is `None`,
-    /// not "unviewed"; a newer read replaces the whole set (a path it does
-    /// not list is unknown again); an older read changes nothing; storing
-    /// a diff keeps them; the database refuses a state it does not know.
+    /// not "unviewed"; a newer cut read of the same head sets the marks
+    /// it read and keeps the others with their age (#931); an older read
+    /// changes nothing, also after a merge kept the older age; storing a
+    /// diff keeps them; the database refuses a state it does not know.
     #[tokio::test]
     async fn viewed_marks_are_stored_whole_and_only_by_a_newer_read() {
         use crate::diff::{Viewed, ViewedFiles};
@@ -8033,16 +8061,20 @@ mod diffs {
             .record_pr_viewed(id(1, 1), 300, newer.clone())
             .await
             .unwrap();
+        // The merged set: b.rs is still known, and the set is as old as
+        // its oldest mark. Read 300 still orders the reads.
+        let merged = marks(
+            200,
+            &[("a.rs", Viewed::Unviewed), ("b.rs", Viewed::Changed)],
+            true,
+        );
         let older = marks(250, &[("c.rs", Viewed::Viewed)], true);
         cache.record_pr_viewed(id(1, 1), 250, older).await.unwrap();
         cache
             .record_pr_diff(id(1, 1), 400, diff("d", 400, &["a.rs"]))
             .await
             .unwrap();
-        assert_eq!(
-            cache.get_pr_viewed(id(1, 1)).await.unwrap(),
-            Some(newer.clone())
-        );
+        assert_eq!(cache.get_pr_viewed(id(1, 1)).await.unwrap(), Some(merged));
         assert!(
             cache.record_pr_viewed(id(9, 9), 500, newer).await.is_err(),
             "marks for a PR the cache does not hold"
@@ -8061,6 +8093,241 @@ mod diffs {
             "a state the schema does not know: {bad}"
         );
         assert_eq!(insert("viewed").unwrap(), 1);
+    }
+
+    /// #931: what a read did not give never removes a known mark. The
+    /// cache holds the marks of the public Viewed fixture (cli/cli#14578,
+    /// its head and paths). A cut read of that head keeps the other
+    /// marks with their age; one that reads every stored path again is
+    /// as new as the read; a complete read, also an empty one, replaces
+    /// the set; a read of another head never carries a mark across.
+    #[tokio::test]
+    async fn a_cut_viewed_read_keeps_the_marks_it_did_not_read() {
+        use crate::diff::{Viewed, ViewedFiles};
+        const HEAD: &str = "e15e40d099bb09c62c4bc549a0d58397917efb45";
+        const MOVED: &str = "0000000000000000000000000000000000000001";
+        let dir = Dir::new("viewed-cut");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        cache
+            .record_section_fetch(fetch("s", 100, true, vec![pr(1, 1, "a", 10)]))
+            .await
+            .unwrap();
+        let marks = |head: &str, at: i64, files: &[(&str, Viewed)], complete| ViewedFiles {
+            head_oid: head.into(),
+            files: files.iter().map(|(p, v)| ((*p).to_owned(), *v)).collect(),
+            complete,
+            fetched_at_ms: at,
+        };
+        let whole = marks(
+            HEAD,
+            200,
+            &[
+                ("go.mod", Viewed::Viewed),
+                ("go.sum", Viewed::Unviewed),
+                ("internal/build/build.go", Viewed::Changed),
+            ],
+            true,
+        );
+        cache
+            .record_pr_viewed(id(1, 1), 200, whole.clone())
+            .await
+            .unwrap();
+        async fn stored_of(cache: &Cache) -> ViewedFiles {
+            cache.get_pr_viewed(id(1, 1)).await.unwrap().unwrap()
+        }
+
+        // A cut read (a mark ngt cannot read, or a cut page): the marks
+        // it read change, the others stay, with the old age.
+        let cut = marks(HEAD, 300, &[("go.sum", Viewed::Viewed)], false);
+        cache.record_pr_viewed(id(1, 1), 300, cut).await.unwrap();
+        assert_eq!(
+            stored_of(&cache).await,
+            marks(
+                HEAD,
+                200,
+                &[
+                    ("go.mod", Viewed::Viewed),
+                    ("go.sum", Viewed::Viewed),
+                    ("internal/build/build.go", Viewed::Changed),
+                ],
+                true,
+            )
+        );
+
+        // A read with no list at all (`files: null`, #931): nothing it
+        // could say goes.
+        let none = marks(HEAD, 350, &[], false);
+        cache.record_pr_viewed(id(1, 1), 350, none).await.unwrap();
+        assert_eq!(stored_of(&cache).await.files.len(), 3);
+        assert_eq!(stored_of(&cache).await.fetched_at_ms, 200);
+
+        // A cut read that gives every stored path again is as new as it.
+        let again = marks(
+            HEAD,
+            400,
+            &[
+                ("go.mod", Viewed::Unviewed),
+                ("go.sum", Viewed::Viewed),
+                ("internal/build/build.go", Viewed::Viewed),
+            ],
+            false,
+        );
+        cache
+            .record_pr_viewed(id(1, 1), 400, again.clone())
+            .await
+            .unwrap();
+        assert_eq!(
+            stored_of(&cache).await,
+            ViewedFiles {
+                complete: true,
+                ..again
+            }
+        );
+
+        // Another head: its marks only, and never complete from the old
+        // head's set.
+        let moved = marks(MOVED, 500, &[("go.mod", Viewed::Viewed)], false);
+        cache
+            .record_pr_viewed(id(1, 1), 500, moved.clone())
+            .await
+            .unwrap();
+        assert_eq!(stored_of(&cache).await, moved);
+
+        // A complete read that lists no file clears the set.
+        let empty = marks(MOVED, 600, &[], true);
+        cache
+            .record_pr_viewed(id(1, 1), 600, empty.clone())
+            .await
+            .unwrap();
+        assert_eq!(stored_of(&cache).await, empty);
+    }
+
+    /// #931 (review of #972): after the user sends marks, a cut read that
+    /// does not give a sent path leaves its mark unknown. The mark from
+    /// before the send would show the old state as current. A sent path
+    /// the read gives takes the new mark; a path not sent keeps its mark.
+    #[tokio::test]
+    async fn a_cut_read_after_a_send_forgets_the_sent_marks_it_did_not_read() {
+        use crate::diff::{Viewed, ViewedFiles};
+        const HEAD: &str = "e15e40d099bb09c62c4bc549a0d58397917efb45";
+        let dir = Dir::new("viewed-cut-after-send");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        cache
+            .record_section_fetch(fetch("s", 100, true, vec![pr(1, 1, "a", 10)]))
+            .await
+            .unwrap();
+        let marks = |at: i64, files: &[(&str, Viewed)], complete| ViewedFiles {
+            head_oid: HEAD.into(),
+            files: files.iter().map(|(p, v)| ((*p).to_owned(), *v)).collect(),
+            complete,
+            fetched_at_ms: at,
+        };
+        let before = marks(
+            200,
+            &[
+                ("go.mod", Viewed::Viewed),
+                ("go.sum", Viewed::Unviewed),
+                ("internal/build/build.go", Viewed::Changed),
+            ],
+            true,
+        );
+        cache.record_pr_viewed(id(1, 1), 200, before).await.unwrap();
+
+        // The user sent go.mod and go.sum; the read after it is cut and
+        // gives go.mod only.
+        let cut = marks(300, &[("go.mod", Viewed::Unviewed)], false);
+        let sent = vec!["go.mod".to_owned(), "go.sum".to_owned()];
+        cache
+            .record_pr_viewed_and_files(id(1, 1), 300, cut, None, sent)
+            .await
+            .unwrap();
+        assert_eq!(
+            cache.get_pr_viewed(id(1, 1)).await.unwrap(),
+            Some(marks(
+                200,
+                &[
+                    ("go.mod", Viewed::Unviewed),
+                    ("internal/build/build.go", Viewed::Changed),
+                ],
+                false,
+            ))
+        );
+    }
+
+    /// #931: the marks and the file list of one read are one write. When
+    /// the second part fails, the first is not stored either, and the
+    /// old marks stay.
+    #[tokio::test]
+    async fn viewed_marks_and_their_file_list_are_stored_together() {
+        use crate::diff::{Viewed, ViewedFiles};
+        const HEAD: &str = "e15e40d099bb09c62c4bc549a0d58397917efb45";
+        let dir = Dir::new("viewed-with-files");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        cache
+            .record_section_fetch(fetch(
+                "s",
+                100,
+                true,
+                vec![on_base(1, 1, HEAD, "trunk", 10)],
+            ))
+            .await
+            .unwrap();
+        let marks = |at: i64, state: Viewed| ViewedFiles {
+            head_oid: HEAD.into(),
+            files: vec![("go.mod".into(), state), ("go.sum".into(), state)],
+            complete: true,
+            fetched_at_ms: at,
+        };
+        let old = marks(200, Viewed::Unviewed);
+        cache
+            .record_pr_viewed(id(1, 1), 200, old.clone())
+            .await
+            .unwrap();
+        let list = file_list(HEAD, "trunk", &["go.mod", "go.sum"], 2, 300);
+
+        let conn = Connection::open(cache.path()).unwrap();
+        conn.execute_batch(
+            "CREATE TRIGGER fail_lists BEFORE INSERT ON pr_file_lists
+             BEGIN SELECT RAISE(ABORT, 'the file list write failed'); END;",
+        )
+        .unwrap();
+        assert!(
+            cache
+                .record_pr_viewed_and_files(
+                    id(1, 1),
+                    300,
+                    marks(300, Viewed::Viewed),
+                    Some(list.clone()),
+                    Vec::new(),
+                )
+                .await
+                .is_err()
+        );
+        assert_eq!(cache.get_pr_viewed(id(1, 1)).await.unwrap(), Some(old));
+        assert_eq!(
+            paths_of(&cache.get_pr(id(1, 1)).await.unwrap().unwrap()),
+            None
+        );
+
+        conn.execute_batch("DROP TRIGGER fail_lists;").unwrap();
+        cache
+            .record_pr_viewed_and_files(
+                id(1, 1),
+                300,
+                marks(300, Viewed::Viewed),
+                Some(list),
+                Vec::new(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            cache.get_pr_viewed(id(1, 1)).await.unwrap(),
+            Some(marks(300, Viewed::Viewed))
+        );
+        assert_eq!(
+            paths_of(&cache.get_pr(id(1, 1)).await.unwrap().unwrap()),
+            Some(vec!["go.mod".to_owned(), "go.sum".to_owned()])
+        );
     }
 
     /// NEX-107: pruning a PR removes the text of its diff's blobs too;
@@ -13179,6 +13446,98 @@ async fn the_ci_board_reads_my_prs_and_my_worlds_branches() {
     assert_eq!((scoped.red, scoped.branches), (board.red, 1));
 }
 
+/// #931: a newer row whose answer did not give the body or the label
+/// list keeps the stored ones, but the kept labels are no longer known
+/// whole. A list that is not whole replaces the stored one and says so:
+/// a label it gives is on the PR. Only a body and a list the answer gave
+/// as empty clear them. A PR first seen without its whole list stores
+/// what is known, and says that it is not whole.
+#[tokio::test]
+async fn a_row_without_its_body_or_labels_keeps_the_stored_ones() {
+    let dir = Dir::new("keep-body-labels");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    async fn store(cache: &Cache, started: i64, p: PrRecord) {
+        cache
+            .record_section_fetch(fetch("s", started, true, vec![p]))
+            .await
+            .unwrap();
+    }
+    async fn view(cache: &Cache) -> PrView {
+        cache.get_pr(id(1, 1)).await.unwrap().unwrap()
+    }
+    fn names(v: &PrView) -> Vec<String> {
+        v.summary.labels.iter().map(|l| l.name.clone()).collect()
+    }
+    store(&cache, 100, pr(1, 1, "a", 10)).await;
+    let v = view(&cache).await;
+    assert_eq!(
+        (v.body.as_str(), names(&v)),
+        ("body of a", vec!["bug".to_owned()])
+    );
+    assert!(v.summary.labels_whole);
+
+    // Newer, retitled, with no body and no label list.
+    let mut missing = pr(1, 1, "a renamed", 20);
+    missing.body = String::new();
+    missing.body_known = false;
+    missing.labels = Vec::new();
+    missing.labels_known = false;
+    missing.labels_whole = false;
+    store(&cache, 200, missing).await;
+    let v = view(&cache).await;
+    assert_eq!(v.summary.title, "a renamed", "the facts it gave are stored");
+    assert_eq!(
+        (v.body.as_str(), names(&v)),
+        ("body of a", vec!["bug".to_owned()])
+    );
+    assert!(
+        !v.summary.labels_whole,
+        "a newer read did not confirm the stored list"
+    );
+    let found = cache.search("body".into(), 50).await.unwrap().hits;
+    assert_eq!(found.len(), 1, "the body's words are still found");
+
+    // Newer, with a label GitHub gave and one it could not give: the
+    // labels it gave replace the stored ones, not whole.
+    let mut cut = pr(1, 1, "a renamed", 30);
+    cut.labels = vec![Label {
+        name: "docs".into(),
+        color: "0075ca".into(),
+    }];
+    cut.labels_whole = false;
+    store(&cache, 300, cut).await;
+    let v = view(&cache).await;
+    assert_eq!(names(&v), ["docs"]);
+    assert!(!v.summary.labels_whole);
+    let hits = |q: &str| {
+        let f = crate::filter::Filter::parse(q).unwrap();
+        f.matches(&v.summary, 0)
+    };
+    assert!(hits("label:docs"), "GitHub said the PR has docs");
+    assert!(!hits("-label:docs"));
+    assert!(!hits("-label:bug"), "bug is not known gone");
+
+    // Newer, and GitHub says: no body, no labels.
+    let mut empty = pr(1, 1, "a renamed", 40);
+    empty.body = String::new();
+    empty.labels = Vec::new();
+    store(&cache, 400, empty).await;
+    let v = view(&cache).await;
+    assert_eq!((v.body.as_str(), names(&v)), ("", Vec::<String>::new()));
+    assert!(v.summary.labels_whole);
+
+    // A new PR seen first with a cut list: what is known, not whole.
+    let mut first = pr(1, 2, "b", 10);
+    first.labels_whole = false;
+    store(&cache, 500, first).await;
+    let s = summary(&cache, 1, 2).await;
+    assert_eq!(s.labels.len(), 1);
+    assert!(!s.labels_whole);
+    // A whole list later makes it whole.
+    store(&cache, 600, pr(1, 2, "b", 20)).await;
+    assert!(summary(&cache, 1, 2).await.labels_whole);
+}
+
 /// NEX-32: local search over titles and bodies.
 mod search {
     use super::*;
@@ -14646,7 +15005,12 @@ mod next {
     /// line order, comments written out of ID order. Mine: 1, and 2
     /// merged. Reviewed: 3, and 4 merged. Review requested: 3 too (a PR
     /// in two searches), and 5. On 3 I wrote first and the author's
-    /// reviewer answered: it waits on me.
+    /// reviewer answered: it waits on me. On 1 (#968), one thread also
+    /// holds a person's comment and then a bot's, written later but with
+    /// a lower ID, and sent after it was written; then my pending
+    /// comment. Its last sent comment is the bot's. The cache returns a
+    /// thread's comments in ID order, so a read that sorts by ID only
+    /// finds the person's comment last.
     async fn three_searches(cache: &Cache) {
         let open = |n| row(n, 10, Some(CiState::Failure), None);
         let merged = |n| {
@@ -14664,6 +15028,22 @@ mod next {
             if n == 3 {
                 // Comment 31, written first.
                 late.comments[1].author_login = Some("user1".into());
+            }
+            if n == 1 {
+                let more = thread("", false, &[1006, 1005, 1007]);
+                late.comments.extend(more.comments);
+                let [person, bot, pending] = &mut late.comments[2..] else {
+                    unreachable!()
+                };
+                bot.created_at_ms = 21;
+                bot.published_at_ms = Some(25);
+                bot.author_login = Some("copilot-pull-request-reviewer".into());
+                bot.author_kind = ngt_proto::AuthorKind::Bot;
+                person.created_at_ms = 20;
+                pending.created_at_ms = 30;
+                pending.author_login = Some("user1".into());
+                pending.state = Some("PENDING".into());
+                late.comments_total = late.comments.len() as u64;
             }
             let mut early = thread(&format!("T_{n}_b"), false, &[n * 10 + 5]);
             early.path = "src/a.rs".into();
@@ -14746,7 +15126,11 @@ mod next {
                 .all(|c| c.body.is_empty() && c.diff_hunk.is_empty()),
             "never the text"
         );
-        assert_eq!(texts.count(), 4 * 4, "4 comments of each PR with them");
+        assert_eq!(
+            texts.count(),
+            4 * 4 + 3,
+            "4 comments of each PR with them, 3 more on 1"
+        );
         let numbers = |prs: Vec<&PrSummary>| prs.iter().map(|p| p.id.number).collect::<Vec<_>>();
         assert_eq!(
             numbers(replies_to_read(&inputs, "user1")),
@@ -14754,6 +15138,13 @@ mod next {
         );
         let q = derive(inputs.clone(), NOW);
         assert_eq!(q, derive(whole, NOW));
+        // #968: on 1 the last sent comment of a waiting thread is the bot's
+        // (ID 1005, time 21), not the pending one after it, nor the
+        // person's (ID 1006, time 20) that a sort by ID only puts last.
+        let replies = (q.rows.iter())
+            .find(|r| r.pr.id.number == 1)
+            .and_then(|r| r.replies());
+        assert_eq!(replies.map(|r| r.bots), Some(1), "{replies:?}");
         let waits = |n: u64| {
             codes(&q)
                 .iter()
@@ -40317,6 +40708,7 @@ fn step_103_keeps_the_change_log_and_its_sequence() {
            VALUES ('pr:a', 'pr:a', 'released', 'v1.0.0-rc.1', 1, 1, 0),
                   ('pr:a', 'pr:a', 'merged', 'merged', 1, 1, 0);
          DELETE FROM change_events WHERE seq = 2;
+         ALTER TABLE pull_requests DROP COLUMN labels_whole; ALTER TABLE pr_viewed DROP COLUMN read_ms;
          DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
          DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
          ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;

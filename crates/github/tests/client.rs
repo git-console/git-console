@@ -106,7 +106,7 @@ fn pr_node(number: u64, overrides: Value) -> Value {
         "updatedAt": "2026-09-24T10:11:12Z",
         "author": { "login": "octocat", "__typename": "User" },
         "repository": { "databaseId": 4242, "id": "R_kgDO", "nameWithOwner": "org/app", "isPrivate": true },
-        "labels": { "nodes": [ { "name": "bug", "color": "d73a4a" } ] },
+        "labels": { "totalCount": 1, "nodes": [ { "name": "bug", "color": "d73a4a" } ] },
         "comments": { "totalCount": 3 },
         "reviewDecision": "REVIEW_REQUIRED",
         "headRefOid": "abc123",
@@ -193,6 +193,79 @@ async fn maps_a_search_answer_exactly() {
 
     assert_eq!(r.prs[2].author_kind, ngt_proto::AuthorKind::Bot);
     mock.assert_async().await;
+}
+
+/// #931: a body or a label list the answer did not give is not known,
+/// never "" or "no labels". A `null` label, fewer labels than GitHub
+/// counts, or no count makes the list not whole. A full page of 100 is
+/// whole when GitHub counts 100. Only a real empty body and an empty
+/// list are known empty.
+#[tokio::test]
+async fn a_missing_body_or_label_list_is_not_known_empty() {
+    let (server, gh) = setup().await;
+    let hundred: Vec<Value> = (0..100)
+        .map(|i| json!({ "name": format!("l{i}"), "color": "ededed" }))
+        .collect();
+    let nodes = vec![
+        pr_node(1, json!({})),
+        pr_node(2, json!({ "body": null, "labels": null })),
+        pr_node(
+            3,
+            json!({ "labels": { "totalCount": 2,
+                "nodes": [ { "name": "bug", "color": "d73a4a" }, null ] } }),
+        ),
+        pr_node(
+            4,
+            json!({ "body": "", "labels": { "totalCount": 0, "nodes": [] } }),
+        ),
+        pr_node(
+            5,
+            json!({ "labels": { "totalCount": 120, "nodes": hundred } }),
+        ),
+        pr_node(
+            6,
+            json!({ "labels": { "totalCount": 100, "nodes": hundred } }),
+        ),
+        pr_node(
+            7,
+            json!({ "labels": { "nodes": [ { "name": "bug", "color": "d73a4a" } ] } }),
+        ),
+    ];
+    server
+        .mock_async(|when, then| {
+            when.method("POST")
+                .path("/graphql")
+                .body_includes("labels(first: 100) { totalCount nodes");
+            then.status(200).json_body(page(7, nodes, None));
+        })
+        .await;
+    let r = gh.search_prs("is:pr author:@me").await.unwrap();
+    let facts: Vec<_> = r
+        .prs
+        .iter()
+        .map(|p| {
+            (
+                p.body.as_str(),
+                p.body_known,
+                p.labels.len(),
+                p.labels.first().map(|l| l.name.as_str()),
+                p.labels_known,
+                p.labels_whole,
+            )
+        })
+        .collect();
+    assert_eq!(
+        facts,
+        [
+            ("Body text", true, 1, Some("bug"), true, true),
+            ("", false, 0, None, false, false),
+            ("Body text", true, 1, Some("bug"), true, false),
+            ("", true, 0, None, true, true),
+            ("Body text", true, 100, Some("l0"), true, false),
+            ("Body text", true, 100, Some("l0"), true, true),
+            ("Body text", true, 1, Some("bug"), true, false),
+        ]
+    );
 }
 
 /// A value new to us leaves only that field unknown. NEX-52: the rest of

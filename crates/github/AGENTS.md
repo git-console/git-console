@@ -33,6 +33,11 @@ actionable.
 - GraphQL cost counts connection requests / 100, not nodes: nested lists are
   cheap. Measure a query with `rateLimit(dryRun: true) { cost }` before
   worrying about it.
+- A PR's label list is whole only when its node count equals
+  `labels { totalCount }` and no node is `null` (#931, review of #972).
+  `totalCount` counts every label, past `first: 100`; it kept the list
+  search at 1 point (dry run, 2026-12-08). A full page of 100 can be
+  whole.
 - GraphQL reports a missing node as HTTP 200 with `errors[].type ==
   "NOT_FOUND"` and `data.node: null`. The client maps it to `not_found`;
   fixtures must use GitHub's real shape, not only `node: null`.

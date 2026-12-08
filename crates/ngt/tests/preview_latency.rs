@@ -124,7 +124,7 @@ fn node(n: u64, version: u64, head: &str) -> Value {
         "updatedAt": updated,
         "author": { "login": "octocat", "__typename": "User" },
         "repository": { "databaseId": 4242, "id": "R_latency", "nameWithOwner": "org/app", "isPrivate": false },
-        "labels": { "nodes": [ { "name": "perf", "color": "d73a4a" } ] },
+        "labels": { "totalCount": 1, "nodes": [ { "name": "perf", "color": "d73a4a" } ] },
         "comments": { "totalCount": 3 },
         "reviewDecision": "REVIEW_REQUIRED",
         "headRefOid": head,

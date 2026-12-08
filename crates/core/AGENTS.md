@@ -1432,6 +1432,19 @@ actionable.
   show it proves nothing. A new write goes into `provider::Guarded`, the session's
   `write_pending` slot, and the two places that clear prepared writes on
   an account change.
+- A cut Viewed read of the stored head keeps the marks it did not
+  read (#931): `pr_viewed.read_ms` orders the reads, and
+  `fetched_at_ms` is the age of the oldest mark. Marks and the file
+  list of one read go through `record_pr_viewed_and_files`, one
+  transaction. Its `sent` paths (the marks the user just sent) lose a
+  stored mark that the read does not give.
+- A list answer that lacks a PR's `body` or label list keeps the
+  stored ones (#931): `PrRecord::body_known` and `labels_known`. A list
+  that is not whole (`labels_whole`, from `labels { totalCount }`)
+  replaces the stored labels and stores 0; no list keeps them and
+  stores 0 too. A new `PrRecord` or `PrSummary` literal sets these;
+  `labels_whole: false` makes `label:` and `-label:` "not known" for a
+  label it does not hold.
 - `ngt demo` (#673, ADR 0038): `demo::Demo::answer` is the demo's
   whole session, and its `match` has no catch-all: a new
   `session::Command` does not compile until you say what the demo does

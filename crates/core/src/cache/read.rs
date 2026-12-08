@@ -167,6 +167,9 @@ pub struct PrSummary {
     pub state: PrState,
     pub is_draft: bool,
     pub labels: Vec<Label>,
+    /// `labels` holds every label of the PR. `false`: the list read did
+    /// not give them all (#931), so a missing label is not known.
+    pub labels_whole: bool,
     pub comments_count: u64,
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
@@ -1250,7 +1253,8 @@ macro_rules! pr_columns {
             ",
     CASE WHEN p.auto_merge_head = p.head_sha THEN p.auto_merge END,
     CASE WHEN p.auto_merge_head = p.head_sha THEN p.auto_merge_enabled_ms END,
-    CASE WHEN p.auto_merge_head = p.head_sha THEN p.auto_merge_at_ms END"
+    CASE WHEN p.auto_merge_head = p.head_sha THEN p.auto_merge_at_ms END,
+    p.labels_whole"
         )
     };
 }
@@ -1260,7 +1264,7 @@ const COLUMNS: &str =
 const LIST_COLUMNS: &str = pr_columns!("NULL");
 /// How many columns `COLUMNS` and `LIST_COLUMNS` hold: a read's extra
 /// column comes next.
-const COLUMN_COUNT: usize = 53;
+const COLUMN_COUNT: usize = 54;
 
 pub(super) fn section(
     conn: &Connection,
@@ -7631,8 +7635,10 @@ fn pr_detail_with(conn: &Connection, pk: i64, words: Words) -> Result<Option<PrD
         .query_map([pk], |r| thread_row(r, 0))
         .and_then(Iterator::collect::<rusqlite::Result<Vec<_>>>)
         .map_err(err("read threads"))?;
-    let mut comments = conn
-        .prepare_cached(DETAIL_COMMENTS_SQL)
+    // The standing reads no comment (#968): no statement for them.
+    let mut comments = (words == Words::Read)
+        .then(|| conn.prepare_cached(DETAIL_COMMENTS_SQL))
+        .transpose()
         .map_err(err("read comments"))?;
     let mut threads = Vec::with_capacity(rows.len());
     let mut thread_commits = std::collections::BTreeMap::new();
@@ -7641,9 +7647,9 @@ fn pr_detail_with(conn: &Connection, pk: i64, words: Words) -> Result<Option<PrD
         if t.commit_known {
             thread_commits.insert(t.node_id.clone(), t.commit_oid.clone());
         }
-        let list = match words {
-            Words::Standing => Vec::new(),
-            Words::Read => comments
+        let list = match comments.as_mut() {
+            None => Vec::new(),
+            Some(comments) => comments
                 .query_map([&t.node_id], |r| {
                     Ok((
                         r.get::<_, Option<String>>(2)?,
@@ -8082,6 +8088,8 @@ struct Raw {
     auto_merge: Option<String>,
     auto_merge_enabled_ms: Option<i64>,
     auto_merge_at_ms: Option<i64>,
+    /// #931.
+    labels_whole: bool,
 }
 
 fn raw(row: &Row<'_>) -> Result<Raw> {
@@ -8140,6 +8148,7 @@ fn raw(row: &Row<'_>) -> Result<Raw> {
         auto_merge: row.get(50).map_err(e)?,
         auto_merge_enabled_ms: row.get(51).map_err(e)?,
         auto_merge_at_ms: row.get(52).map_err(e)?,
+        labels_whole: row.get(53).map_err(e)?,
     })
 }
 
@@ -8453,6 +8462,7 @@ impl Raw {
             state,
             is_draft: self.is_draft,
             labels: parse_labels(&self.labels_json)?,
+            labels_whole: self.labels_whole,
             comments_count: u64::try_from(self.comments_count)
                 .map_err(|_| corrupt("comment count", &self.comments_count.to_string()))?,
             created_at_ms: self.created_at_ms,

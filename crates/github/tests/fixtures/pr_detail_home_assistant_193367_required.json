@@ -51,7 +51,7 @@
           "isPrivate": false
         },
         "labels": {
-          "nodes": [
+          "totalCount": 6, "nodes": [
             {
               "name": "cla-needed",
               "color": "ffff00"

@@ -1023,8 +1023,14 @@ pub async fn read_drift<P: crate::provider::Provider>(
         return held_back(cache, &target, clock).await;
     }
     if files
-        && let Err(e) =
-            crate::session::read_viewed_and_files(provider, cache, &pr.summary.id, clock).await
+        && let Err(e) = crate::session::read_viewed_and_files(
+            provider,
+            cache,
+            &pr.summary.id,
+            clock,
+            Vec::new(),
+        )
+        .await
     {
         if e.code() == crate::ErrorCode::Cache {
             return Err(e);
@@ -6424,6 +6430,7 @@ mod golden {
             state: PrState::Open,
             is_draft: true,
             labels: vec![],
+            labels_whole: true,
             comments_count: 0,
             created_at_ms: 1,
             updated_at_ms: 2,

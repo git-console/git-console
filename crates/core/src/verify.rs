@@ -144,7 +144,10 @@ fn pr_fields_that_differ(s: &PrSummary, l: &PrRecord) -> Vec<&'static str> {
     check("title", s.title == l.title);
     check("state", s.state == l.state);
     check("is_draft", s.is_draft == l.is_draft);
-    check("labels", s.labels == l.labels);
+    // Labels not read whole say nothing about a difference (#931).
+    if s.labels_whole && l.labels_whole {
+        check("labels", s.labels == l.labels);
+    }
     check("comments", s.comments_count == l.comments_count);
     check("author", s.author_login == l.author_login);
     if let (Some(sd), Some(ld)) = (&s.details, &l.details) {
@@ -325,6 +328,7 @@ mod tests {
                 name: "bug".into(),
                 color: "d73a4a".into(),
             }],
+            labels_whole: true,
             comments_count: 2,
             created_at_ms: 1,
             updated_at_ms: updated,
@@ -348,11 +352,14 @@ mod tests {
             node_id: format!("PR_{n}"),
             title: s.title,
             body: String::new(),
+            body_known: true,
+            labels_known: true,
             author_login: s.author_login,
             author_kind: ngt_proto::AuthorKind::User,
             state: s.state,
             is_draft: s.is_draft,
             labels: s.labels,
+            labels_whole: s.labels_whole,
             comments_count: s.comments_count,
             created_at_ms: 1,
             updated_at_ms: updated,
@@ -381,6 +388,25 @@ mod tests {
                 fields: [("labels".to_owned(), 1)].into(),
             }
         );
+    }
+
+    /// #931: labels not known whole on either side say nothing about a
+    /// difference. Labels whole on both sides still do.
+    #[test]
+    fn labels_not_whole_are_not_drift() {
+        let (id, s) = stored(1, 10);
+        let mut l = live(1, 10);
+        l.labels.clear();
+        let differs = |s: &PrSummary, l: &PrRecord| {
+            compare_prs(&[(id.clone(), s.clone())], std::slice::from_ref(l)).drifted
+        };
+        assert_eq!(differs(&s, &l), 1, "both whole: a real difference");
+        l.labels_whole = false;
+        assert_eq!(differs(&s, &l), 0, "the live list is cut");
+        let mut cut = s.clone();
+        cut.labels_whole = false;
+        l.labels_whole = true;
+        assert_eq!(differs(&cut, &l), 0, "the stored list is cut");
     }
 
     /// Compare known details only when updatedAt can establish their version.

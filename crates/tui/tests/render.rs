@@ -66,6 +66,7 @@ fn pr(
         state: PrState::Open,
         is_draft: false,
         labels: vec![],
+        labels_whole: true,
         comments_count: 3,
         created_at_ms: NOW - 5 * DAY,
         updated_at_ms: NOW - updated_ago,
