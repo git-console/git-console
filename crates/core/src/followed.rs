@@ -145,6 +145,35 @@ impl FollowedRow {
         i.record.fixes.as_ref()?.prs.get(at)
     }
 
+    /// When an issue's closing PRs were read, once that read is past its
+    /// limit (`standing::FIXES_OLD_MS`, #900): what the row says of its
+    /// fix is then old, also with no fix, and the words say its age. A
+    /// fix's standing holds it already (`Standing::resting_on`). `None`:
+    /// a PR, not read, or not old. Decided when a view draws, as
+    /// `Standing::old_at`.
+    pub fn fixes_old_at(&self, now_ms: i64) -> Option<i64> {
+        let What::Issue(_, Some(i)) = &self.what else {
+            return None;
+        };
+        let at = i.fixes_at_ms?;
+        (now_ms.saturating_sub(at) > crate::standing::FIXES_OLD_MS).then_some(at)
+    }
+
+    /// When the read that an issue's row rests on was made, when no
+    /// standing holds it (#900): the read of its closing PRs, for a row
+    /// that has not ended. With a standing, `as_of_ms` holds that read
+    /// already (`Standing::resting_on`). `None`: a PR, a standing, an
+    /// end, or not read.
+    pub fn fixes_as_of(&self) -> Option<i64> {
+        let What::Issue(_, Some(i)) = &self.what else {
+            return None;
+        };
+        if self.standing.is_some() || self.ended() {
+            return None;
+        }
+        i.fixes_at_ms
+    }
+
     /// The PR to open: itself, or an issue's fix. `None`: none is known.
     pub fn pr(&self) -> Option<(&str, u64)> {
         match &self.what {

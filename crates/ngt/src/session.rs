@@ -305,6 +305,7 @@ pub async fn source(
                     ngt_core::time::now_ms,
                 )
                 .await?;
+                tracing::info!("one issue read for a command");
             }
             ngt_cli::Fetch::Failures { target, max_bytes } => {
                 failures = Some(

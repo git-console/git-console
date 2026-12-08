@@ -785,7 +785,6 @@ pub async fn read_issue<P: Provider>(
         }
     };
     cache.record_issue_detail(started, detail, known).await?;
-    tracing::info!("one issue read for a command");
     Ok(())
 }
 

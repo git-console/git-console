@@ -3969,7 +3969,8 @@ fn followed_rows(
                     Some(i) => i.record.repo.full_name.clone(),
                     None => repo_name(tx, id.repo_db_id)?.unwrap_or_default(),
                 };
-                FollowedRow {
+                let fixes_at_ms = issue.as_ref().and_then(|i| i.fixes_at_ms);
+                let mut row = FollowedRow {
                     what: What::Issue(id, issue.map(Box::new)),
                     repo,
                     follow,
@@ -3977,7 +3978,15 @@ fn followed_rows(
                     standing,
                     title: None,
                     waits: None,
+                };
+                // Which PR the fix is rests on the read of the closing
+                // PRs (#900): until the row ends, the standing is as old
+                // as that read too. An end stays an end.
+                if let Some(at) = fixes_at_ms.filter(|_| !row.ended()) {
+                    row.standing = (row.standing.take())
+                        .map(|s| s.resting_on(at, crate::standing::FIXES_OLD_MS, now_ms));
                 }
+                row
             }
         };
         rows.push(row);
@@ -4049,6 +4058,123 @@ pub(super) fn followed_pr_ids(
             Key::Issue(_) => None,
         })
         .collect())
+}
+
+/// The issues that are followed, not muted and not ended (#900), as
+/// `followed` reads them (twice the limit, in the set's order), with how
+/// each is followed: the world sync reads their closing PRs again. A row
+/// ends by `FollowedRow::ended`, with its fix's stage read as
+/// `followed_repos` reads it. A read only: the reader thread runs it, and
+/// the claim asks `issue_ended` again for the issues it takes.
+pub(super) fn followed_issue_ids(
+    conn: &Connection,
+    host: &Host,
+    login: &str,
+    choices: &crate::follows::Choices,
+    now_ms: i64,
+) -> Result<Vec<(ngt_proto::IssueId, crate::standing::Follow)>> {
+    use crate::follows::Key;
+    use crate::standing::Follow;
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| Error::cache("begin read", e))?;
+    let set = followed_set(&tx, host, login, choices, now_ms)?;
+    let mut row_facts = RowFacts::default();
+    let mut ids = Vec::new();
+    let read = (set.into_iter())
+        .filter(|(_, follow, _)| *follow != Follow::Muted)
+        .take(2 * crate::followed::LIMIT);
+    for (key, follow, _) in read {
+        let Key::Issue(id) = key else {
+            continue;
+        };
+        if !issue_ended(&tx, host, id.clone(), follow, now_ms, &mut row_facts)? {
+            ids.push((id, follow));
+        }
+    }
+    tx.commit().map_err(|e| Error::cache("end read", e))?;
+    Ok(ids)
+}
+
+/// Whether the row of followed issue `id` has ended (`FollowedRow::ended`),
+/// as `followed_repos` reads it (`issue_probe`), in the caller's
+/// transaction.
+pub(super) fn issue_ended(
+    tx: &Connection,
+    host: &Host,
+    id: ngt_proto::IssueId,
+    follow: crate::standing::Follow,
+    now_ms: i64,
+    row_facts: &mut RowFacts<'_>,
+) -> Result<bool> {
+    let (row, stage) = issue_probe(tx, host, id, follow, now_ms, row_facts)?;
+    Ok(row.ended_at(stage))
+}
+
+/// A followed issue as the world sync reads it (#871): its row, with no
+/// standing, and its fix's stage and whether that ended, as `followed`
+/// reads them. `None`: no fix, or its standing is not known. An open fix
+/// has not ended, at any of its stages (#900): its standing is not
+/// computed, and `Review` stands for its stage; `ended_at` asks only
+/// whether the stage ended or lost the fix, and no open stage does.
+fn issue_probe(
+    tx: &Connection,
+    host: &Host,
+    id: ngt_proto::IssueId,
+    follow: crate::standing::Follow,
+    now_ms: i64,
+    row_facts: &mut RowFacts<'_>,
+) -> Result<(
+    crate::followed::FollowedRow,
+    Option<(crate::standing::Stage, bool)>,
+)> {
+    use crate::followed::{FollowedRow, What};
+    let issue = super::issues::issue(tx, host, &id)?;
+    let probe = FollowedRow {
+        what: What::Issue(id, issue.map(Box::new)),
+        repo: String::new(),
+        follow,
+        past_end: false,
+        standing: None,
+        title: None,
+        waits: None,
+    };
+    let (stage, past_end) = match probe.fix_pr() {
+        Some(fix) => {
+            let pr = PrId {
+                host: host.clone(),
+                repo_db_id: fix.repo.db_id,
+                number: fix.number,
+            };
+            // As `followed_repos` does for a PR: an open one has not
+            // ended, so no standing is computed.
+            if pr_state(tx, &pr)? == Some(PrState::Open) {
+                let open = (crate::standing::Stage::Review, false);
+                return Ok((
+                    FollowedRow {
+                        past_end: false,
+                        ..probe
+                    },
+                    Some(open),
+                ));
+            }
+            match followed_pr(tx, host, &pr, now_ms, true, row_facts)? {
+                Some(f) => (
+                    f.standing.as_ref().map(|s| (s.stage, s.ended())),
+                    f.past_end(now_ms),
+                ),
+                None => match landed_only(tx, &pr, now_ms, row_facts)? {
+                    Some(l) => (
+                        Some((l.standing.stage, l.standing.ended())),
+                        l.past_end(now_ms),
+                    ),
+                    None => (None, false),
+                },
+            }
+        }
+        None => (None, false),
+    };
+    Ok((FollowedRow { past_end, ..probe }, stage))
 }
 
 /// My PRs, at most `room`: open, or whose last change is after `since`,
@@ -4466,35 +4592,7 @@ pub(super) fn followed_repos(
                     }
                 }
             },
-            Key::Issue(id) => {
-                let issue = super::issues::issue(&tx, host, &id)?;
-                let what = What::Issue(id, issue.map(Box::new));
-                let probe = row(what, false);
-                let (stage, past_end) = match probe.fix_pr() {
-                    Some(fix) => {
-                        let pr = PrId {
-                            host: host.clone(),
-                            repo_db_id: fix.repo.db_id,
-                            number: fix.number,
-                        };
-                        match followed_pr(&tx, host, &pr, now_ms, true, &mut row_facts)? {
-                            Some(f) => (
-                                f.standing.as_ref().map(|s| (s.stage, s.ended())),
-                                f.past_end(now_ms),
-                            ),
-                            None => match landed_only(&tx, &pr, now_ms, &mut row_facts)? {
-                                Some(l) => (
-                                    Some((l.standing.stage, l.standing.ended())),
-                                    l.past_end(now_ms),
-                                ),
-                                None => (None, false),
-                            },
-                        }
-                    }
-                    None => (None, false),
-                };
-                (FollowedRow { past_end, ..probe }, stage)
-            }
+            Key::Issue(id) => issue_probe(&tx, host, id, follow, now_ms, &mut row_facts)?,
         };
         if !row.ended_at(stage) {
             rows.push(row);

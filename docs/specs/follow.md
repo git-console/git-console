@@ -351,7 +351,42 @@ every process (`events::FOLLOW_DETAILS_PER_SYNC`, `_PER_HOUR`; a
 batch of three cost 4 points on cli/cli, 2026-12-06, so at most about
 80 points an hour). In the background lane, never on the UI
 loop; a rate limit or a refused token stops the sync as other reads
-do. An issue's fix is not read this way. A followed change keeps its rows too (#867): the daily
+do. An issue's fix is not read this way: the world sync reads a followed
+issue as below, and the fix PR itself as any PR.
+
+Followed issues (#900): no section reads an issue, and a tab, `:next` or
+the issue view reads one only when the user looks. So after its other
+reads the world sync (also `ngt sync`) reads again the closing PRs of
+followed issues, not muted and not ended (`FollowedRow::ended`), that no
+read stored within the hour: an issue tab, `:next`'s YOUR ISSUES, the
+issue view and this read all store them, and move `fixes_at_ms`. It is
+the issue view's own read (`issue_records::read_issue`, one request per
+issue, 1 point on cli/cli and astral-sh/uv, 2026-12-08): the issue and
+its closing PRs in one transaction, newer by GitHub's `updatedAt` (cache
+rule 74). A failed read changes no row. The least recently read or
+tried first. A claim on the row (`issues.follow_read_ms`, cache rule
+107) holds for the hour, also when the read fails; at most 3 a sync and
+20 an hour over every process (`events::FOLLOW_ISSUES_PER_SYNC`,
+`_PER_HOUR`: at most 20 points an hour). A stored row that moved to
+another repo (`moved_to`) is not read again. In the background lane, never on the UI loop; a
+rate limit or a refused token stops the sync as other reads do, and an
+organization's denial of one issue skips that issue; a failed store
+stops it too. A sync with no followed issue reads nothing. Which issues
+have not ended is read on the reader thread, and the claim's IMMEDIATE
+transaction asks again for each issue it takes. An open fix PR has not
+ended, so its standing is not computed for this.
+
+The caps bound how fresh these reads can be. While the user is here, a
+world sync runs every 15 seconds, so at most 20 issues are read an hour.
+While the user is away, a sync runs every 15 minutes: at most 12 an hour
+(3 a sync); while gone, none. So with N open followed issues that
+nothing else reads, each is read about every N/20 hours (N/12 while
+away), and at most once an hour. While the user is here and 20 or fewer
+are due, each is read about once an hour, and its facts stay within
+their 2-hour limit (below). With more, the rows go past the limit in
+turn, and each says its age until its next read.
+
+A followed change keeps its rows too (#867): the daily
 prune keeps each PR and issue that the change log holds as followed (the
 last pass found it, `gone_ms IS NULL`; an issue with no fix read has a
 row too), and every PR a still-followed issue's events ever named (its
@@ -359,9 +394,10 @@ fix, also one it had before). That is at most twice the limit of 500
 changes (rows past the limit that the read cap still reads count as
 found), plus those PRs. A kept PR's state is still read after it leaves
 its sections, however old its fetch (cache rule 88; review of #890). A
-kept issue is not read again: its own state and fix list stay as last
-read until a tab or opening the issue reads them again (review of #890;
-#900 adds a bounded re-read of followed issues). An issue that comes
+kept issue that has ended is not read again: its own state and fix
+list stay as last read until a tab or opening the issue reads them
+again (review of #890); one that has not ended is read as above (#900).
+An issue that comes
 back as a row with no fix read (after a pass that did not find it)
 keeps no standing of before; the first fix read after such a row is not
 a baseline: its facts dated after `began_ms` are news. The log is all
@@ -397,6 +433,20 @@ read, only a close as not planned or as a duplicate ends it.
 The age that the tab says is that of the facts: the oldest `as_of_ms` of
 the rows shown that are not old, else "age not known". An old row says its
 own age.
+
+An issue's row rests also on the read of its closing PRs (`fixes_at_ms`,
+#900): they say which PR its fix is. Until the row ends, its standing is
+as old as that read too (`Standing::resting_on`): `as_of_ms` is the older
+of the two, and the standing is old once that read is older than
+`standing::FIXES_OLD_MS` (2 hours: twice the hour after which the world
+sync reads it again, as a list's facts are old after twice its period;
+that holds only while 20 or fewer issues are due, see the caps above).
+With no fix there is no standing: `FollowedRow::fixes_old_at` says when
+that read is old, and the words say its age as old facts do (`no PR
+that GitHub links as closing it was read · as of 3h ago`, short `no
+linked PR read (3h ago)`). An end stays an end: an ended row says no
+age of it. `:next` draws its followed rows from the same rows, so its
+cells of an issue are muted then too.
 
 Muted rows are in it, so that a view can wake one. The tab leaves them out.
 
@@ -634,7 +684,9 @@ The log's pass and `ngt status --line` read none.
 An issue names its fix (`fix #4812+1 · in the merge queue`; with its repo
 when that is another one, `?` before it when another PR can come first);
 with none it says what the issues view says (`no PR that GitHub links as
-closing it was read`), which is no unknown, or how it was closed.
+closing it was read`), which is no unknown, or how it was closed. From
+a read of its closing PRs older than its limit, the words say that
+read's age (section 2, #900).
 
 `d`, `C` and `T` act on the PR, or on the issue's fix; Enter opens the PR
 or the issue. `/` and `f`

@@ -36,13 +36,15 @@ fn newer_than_any_step() -> i64 {
     i64::try_from(schema::STEPS.len()).unwrap() + 1
 }
 
-/// Undoes steps 106 (#928), 105 (#908), 104 (#905), 103 (#904: its
-/// column; step 103 makes `change_events` again from its rows, so the
-/// table may stay) and 102 (#891): no auto-merge with the row, no tip
-/// time, no passed checks of a rollup, no review wait. Run it first in a
+/// Undoes steps 107 (#900), 106 (#928), 105 (#908), 104 (#905), 103
+/// (#904: its column; step 103 makes `change_events` again from its rows,
+/// so the table may stay) and 102 (#891): no claim of a followed issue's
+/// read, no auto-merge with the row, no tip time, no passed checks of a
+/// rollup, no review wait. Run it first in a
 /// test that sets `user_version` to 101. The other `UNDO_` texts undo
 /// them too.
 const UNDO_101: &str = "
+DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_head;
@@ -59,6 +61,7 @@ DROP TABLE review_wait_prs; DROP TABLE review_wait_reads;
 /// change log. Run it first in a test that sets `user_version` to 99. The
 /// other `UNDO_` texts undo them too.
 const UNDO_99: &str = "
+DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_head;
@@ -78,6 +81,7 @@ DROP TABLE change_events; DROP TABLE changes;
 /// again, `IF NOT EXISTS`). Run it first in a test that sets `user_version` to 97. The
 /// other `UNDO_` texts undo them too.
 const UNDO_97: &str = "
+DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_head;
@@ -99,6 +103,7 @@ ALTER TABLE workflow_runs DROP COLUMN first_ended_ms; ALTER TABLE workflow_runs 
 /// of the commits a squash of several reverts reverts. Run it first in a test that sets
 /// `user_version` to 96. The other `UNDO_` texts undo them too.
 const UNDO_96: &str = "
+DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_head;
@@ -122,6 +127,7 @@ DROP TABLE landed_revert_targets; DROP TABLE chain_revert_targets;
 /// status. Run it first in a test that sets `user_version` to 94. The
 /// other `UNDO_` texts undo them too.
 const UNDO_95: &str = "
+DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_head;
@@ -146,6 +152,7 @@ ALTER TABLE issues DROP COLUMN status_json;
 /// first in a test that sets `user_version` to 93. The other `UNDO_` texts
 /// undo it too.
 const UNDO_94: &str = "
+DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_head;
@@ -171,6 +178,7 @@ ALTER TABLE issue_fixes DROP COLUMN head_oid;
 /// a test that sets `user_version` to 92. The other `UNDO_` texts undo
 /// them too.
 const UNDO_93: &str = "
+DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_head;
@@ -198,6 +206,7 @@ ALTER TABLE pr_detail_state DROP COLUMN pending_review_json;
 /// other `UNDO_` texts undo step 93 too, as for `UNDO_85`; step 92 needs
 /// no undo: it runs again (`IF NOT EXISTS`).
 const UNDO_91: &str = "
+DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_head;
@@ -226,6 +235,7 @@ ALTER TABLE landed_sync DROP COLUMN push_read_ms; ALTER TABLE landed_sync DROP C
 /// that sets `user_version` to 89. The other `UNDO_` texts undo it too, as
 /// for `UNDO_85`.
 const UNDO_90: &str = "
+DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_head;
@@ -256,6 +266,7 @@ ALTER TABLE main_chain DROP COLUMN reverts_oid; ALTER TABLE main_chain DROP COLU
 /// first in a test that sets `user_version` to 88. The other `UNDO_` texts
 /// undo it too, as for `UNDO_85`.
 const UNDO_89: &str = "
+DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_head;
@@ -287,6 +298,7 @@ ALTER TABLE workflow_runs DROP COLUMN failed_jobs;
 /// first in a test that sets `user_version` to 87. The other `UNDO_` texts
 /// undo it too, as for `UNDO_85`.
 const UNDO_88: &str = "
+DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_head;
@@ -322,6 +334,7 @@ ALTER TABLE pull_requests DROP COLUMN state_read_ms;
 /// Run it first in a test that sets `user_version` to 86. The other
 /// `UNDO_` texts undo it too, as for `UNDO_85`.
 const UNDO_87: &str = "
+DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_head;
@@ -358,6 +371,7 @@ DROP TABLE issue_state_reads; ALTER TABLE issue_triage_facts DROP COLUMN updated
 /// check. Run it first in a test that sets `user_version` to 85. The other
 /// `UNDO_` texts undo it too, as for `UNDO_85`.
 const UNDO_86: &str = "
+DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_head;
@@ -399,6 +413,7 @@ ALTER TABLE pr_checks DROP COLUMN is_required;
 /// Step 92's index holds `app_id`: each text that drops the column drops
 /// the index first, and the step makes it again.
 const UNDO_85: &str = "
+DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_head;
@@ -437,6 +452,7 @@ ALTER TABLE pr_checks DROP COLUMN app_id; DROP INDEX IF EXISTS check_history_ok;
 /// digest of a PR's words. Run it first in a test that sets
 /// `user_version` to 82. The other `UNDO_` texts undo it too.
 const UNDO_83: &str = "
+DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_head;
@@ -477,6 +493,7 @@ ALTER TABLE pr_detail_state DROP COLUMN asks_json;
 /// a PR at a base change. Run it first in a test that sets
 /// `user_version` to 81. The other `UNDO_` texts undo it too.
 const UNDO_82: &str = "
+DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_head;
@@ -519,6 +536,7 @@ DROP TABLE pr_base_change_left; DROP TABLE pr_base_change_reads;
 /// of landed PRs. Run it first in a test that sets `user_version` to 80.
 /// The other `UNDO_` texts undo it too.
 const UNDO_81: &str = "
+DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_head;
@@ -562,6 +580,7 @@ DROP TABLE landed_pr_closes; DROP TABLE landed_pr_closes_failed;
 /// and no update time with an issue's detail. Run it first in a test
 /// that sets `user_version` to 79. The other `UNDO_` texts undo it too.
 const UNDO_80: &str = "
+DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_head;
@@ -605,6 +624,7 @@ ALTER TABLE issues DROP COLUMN fields_json; ALTER TABLE issue_details DROP COLUM
 /// fix titles. Run it first in a test that sets `user_version` to 78.
 /// The other `UNDO_` texts undo it too.
 const UNDO_79: &str = "
+DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_head;
@@ -650,6 +670,7 @@ DROP TABLE issue_related; ALTER TABLE issue_fixes DROP COLUMN title;
 /// sets `user_version` to 77. The other `UNDO_` texts drop these tables
 /// too.
 const UNDO_78: &str = "
+DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_head;
@@ -696,6 +717,7 @@ DROP TABLE issue_triage_asked; DROP TABLE issue_triage_facts; DROP TABLE triage_
 /// first in a test that sets `user_version` below 77 and does not run
 /// `UNDO_76`, `UNDO_70` or `UNDO_58` (they hold it).
 const UNDO_77: &str = "
+DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_head;
@@ -746,6 +768,7 @@ ALTER TABLE pr_checks DROP COLUMN attempt;
 /// and does not run `UNDO_70` or `UNDO_58` (they hold it), before
 /// `UNDO_75`.
 const UNDO_76: &str = "
+DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_head;
@@ -824,6 +847,7 @@ DROP TABLE issue_bodies; DROP TABLE issue_fixes; DROP TABLE issues;
 /// NEX-384), no base commit with a detail (step 70, NEX-382). Run it
 /// first in a test that sets `user_version` below 70.
 const UNDO_70: &str = "
+DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_head;
@@ -909,6 +933,7 @@ DELETE FROM meta WHERE key = 'landed_seq';
 /// the body in the PR row (here last), and the search indexes read it
 /// there.
 const UNDO_58: &str = "
+DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
 DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge_head;
@@ -5877,6 +5902,238 @@ async fn the_claims_of_followed_details_are_counted_through_their_index() {
         plan.iter().any(|l| l.contains("INDEX pr_follow_read")),
         "{plan:?}"
     );
+}
+
+/// An open issue of repo 1 that no PR closes, as a tab reads it.
+fn open_issue(number: u64) -> crate::issues::IssueRecord {
+    let mut i = issues::issue(1, number, 100);
+    i.state = ngt_proto::IssueState::Open;
+    (i.state_reason, i.closed_at_ms, i.closer) = (None, None, None);
+    i.fixes = Some(crate::issues::Fixes {
+        total: 0,
+        prs: Vec::new(),
+    });
+    i
+}
+
+/// Follow these issues of repo 1, and mute `muted`.
+fn follow_issues(numbers: &[u64], muted: &[u64]) -> crate::follows::Choices {
+    use crate::follows::{Choice, How};
+    let choice = |how| Choice { how, at_ms: 1 };
+    let follow = numbers.iter().map(|&n| (n, How::Follow));
+    (follow.chain(muted.iter().map(|&n| (n, How::Mute))))
+        .map(|(n, how)| (issues::id(1, n).to_string(), choice(how)))
+        .collect()
+}
+
+/// #900: the world sync's claim of followed issues whose closing PRs no
+/// read stored within the hour: followed, not muted, not ended, with no
+/// claim in the hour. At most `per_sync` a time and `per_hour` an hour;
+/// a claimed issue waits an hour, also when its read failed; the least
+/// recently read or tried goes first. Another read of the closing PRs (a
+/// tab) leaves the issue.
+#[tokio::test]
+async fn followed_issues_are_claimed_within_their_caps() {
+    use crate::issues::StateReason;
+    let dir = Dir::new("follow-issues-claim");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let hour = crate::events::FOLLOW_ISSUE_EVERY_MS;
+    let now = 10 * hour;
+    // Issue 7 was closed as not planned: it ended.
+    let mut ended = open_issue(7);
+    ended.state = ngt_proto::IssueState::Closed;
+    (ended.state_reason, ended.closed_at_ms) = (Some(StateReason::NotPlanned), Some(100));
+    let read = |key: &str, at: i64, rows: Vec<crate::issues::IssueRecord>| {
+        let cache = cache.clone();
+        let tab = issues::tab(key, at, true, rows);
+        async move {
+            cache.record_issue_tab(tab).await.unwrap();
+        }
+    };
+    let old = now - hour - 1;
+    read(
+        "t",
+        old,
+        [1, 2, 3, 4, 5]
+            .map(open_issue)
+            .into_iter()
+            .chain([ended])
+            .collect(),
+    )
+    .await;
+    // Issue 6's closing PRs were read longest ago; issue 5's a moment ago.
+    read("u", now - 2 * hour, vec![open_issue(6)]).await;
+    read("v", now - 10, vec![open_issue(5)]).await;
+    // Issue 3 is not followed, issue 4 is muted.
+    let follows = follow_issues(&[1, 2, 5, 6, 7], &[4]);
+    let claim = |at: i64| {
+        let (cache, follows) = (cache.clone(), follows.clone());
+        async move {
+            let got = cache.claim_follow_issues(follows, at, 2, 3).await.unwrap();
+            got.into_iter().map(|id| id.number).collect::<Vec<u64>>()
+        }
+    };
+    assert_eq!(claim(now).await, [6, 1], "two a sync, the oldest first");
+    assert_eq!(claim(now).await, [2], "three an hour");
+    assert!(claim(now + hour / 2).await.is_empty(), "the hour holds");
+    // The claims passed. A tab read issue 1's closing PRs a moment ago;
+    // issue 5's read is over an hour old now, and older than the claims
+    // of 2 and 6, so it goes first.
+    let later = now + hour + 1;
+    read("w", later - 5, vec![open_issue(1)]).await;
+    assert_eq!(claim(later).await, [5, 2]);
+}
+
+/// Review of #971: the reader thread picks the followed issues that have
+/// not ended, and the claim asks again in its own transaction. An issue
+/// whose row ended after the pick is not claimed; one whose fix PR is
+/// open has not ended (no standing is computed for it) and is claimed.
+#[tokio::test]
+async fn the_claim_of_followed_issues_asks_again_whether_they_ended() {
+    use crate::issues::StateReason;
+    let dir = Dir::new("follow-issues-claim-ended");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let hour = crate::events::FOLLOW_ISSUE_EVERY_MS;
+    let now = 10 * hour;
+    // #71, issue 70's fix, is open.
+    let fix = pr(1, 71, "the fix", now - 10);
+    cache
+        .record_section_fetch(fetch("s", now - 1, true, vec![fix]))
+        .await
+        .unwrap();
+    let mut fixed = open_issue(70);
+    let mut link = issues::issue(1, 70, 100).fixes.unwrap().prs.remove(0);
+    link.state = PrState::Open;
+    (link.merged_at_ms, link.merge_oid) = (None, None);
+    fixed.fixes = Some(crate::issues::Fixes {
+        total: 1,
+        prs: vec![link],
+    });
+    let tab = |key: &str, at: i64, rows| issues::tab(key, at, true, rows);
+    let old = now - 2 * hour;
+    (cache.record_issue_tab(tab("t", old, vec![fixed, open_issue(80)])))
+        .await
+        .unwrap();
+    let follows = follow_issues(&[70, 80], &[]);
+    let picked = {
+        let follows = follows.clone();
+        cache
+            .read(move |conn| {
+                write::follow_issues_to_claim(
+                    conn,
+                    &Host::github_com(),
+                    "user1",
+                    &follows,
+                    now,
+                    3,
+                    20,
+                )
+            })
+            .await
+            .unwrap()
+    };
+    let mut numbers: Vec<u64> = picked.iter().map(|(id, _)| id.number).collect();
+    numbers.sort_unstable();
+    assert_eq!(numbers, [70, 80]);
+    // Issue 80 is closed as not planned after the pick, by a read that
+    // is itself old enough to leave it due.
+    let mut ended = open_issue(80);
+    ended.state = ngt_proto::IssueState::Closed;
+    (ended.state_reason, ended.closed_at_ms) = (Some(StateReason::NotPlanned), Some(100));
+    ended.updated_at_ms += 1;
+    (cache.record_issue_tab(tab("u", old + 1, vec![ended])))
+        .await
+        .unwrap();
+    let claimed = cache
+        .call(move |conn| {
+            write::claim_follow_issues(conn, &Host::github_com(), &picked, now, 3, 20)
+        })
+        .await
+        .unwrap();
+    let claimed: Vec<u64> = claimed.into_iter().map(|id| id.number).collect();
+    assert_eq!(claimed, [70], "an issue that ended since the pick waits");
+}
+
+/// Review of #942, for #900: the claims of followed issues are counted
+/// through their index, never by reading every issue.
+#[tokio::test]
+async fn the_claims_of_followed_issues_are_counted_through_their_index() {
+    let dir = Dir::new("follow-issues-index");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let plan = cache
+        .read(|conn| {
+            let mut stmt = conn
+                .prepare(&format!(
+                    "EXPLAIN QUERY PLAN {}",
+                    write::FOLLOW_ISSUE_CLAIMS_SQL
+                ))
+                .unwrap();
+            Ok(stmt
+                .query_map([0, 1], |r| r.get::<_, String>(3))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect::<Vec<_>>())
+        })
+        .await
+        .unwrap();
+    assert!(plan.iter().all(|l| !l.starts_with("SCAN")), "{plan:?}");
+    assert!(
+        plan.iter().any(|l| l.contains("INDEX issue_follow_read")),
+        "{plan:?}"
+    );
+}
+
+/// #900: a followed issue's row is as old as the read of its closing
+/// PRs. With a fix, its standing rests on that read too: old after
+/// `FIXES_OLD_MS`, though the fix's own facts are fresh. With no fix,
+/// `fixes_old_at` says it. A new read makes both fresh.
+#[tokio::test]
+async fn a_followed_issue_is_as_old_as_its_closing_prs_read() {
+    const DAY: i64 = 24 * 60 * 60 * 1000;
+    let now = 100 * DAY;
+    let limit = crate::standing::FIXES_OLD_MS;
+    let dir = Dir::new("follow-issue-fixes-age");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    // #71, the fix of issue 70, read by a list a moment ago.
+    let fix = with_ci(pr(1, 71, "the fix", now - 10), Some(CiState::Success), None);
+    cache
+        .record_section_fetch(fetch("s", now - 1, true, vec![fix]))
+        .await
+        .unwrap();
+    let mut fixed = open_issue(70);
+    let mut link = issues::issue(1, 70, 100).fixes.unwrap().prs.remove(0);
+    link.state = PrState::Open;
+    (link.merged_at_ms, link.merge_oid) = (None, None);
+    fixed.fixes = Some(crate::issues::Fixes {
+        total: 1,
+        prs: vec![link],
+    });
+    let old = now - limit - 1;
+    let tab = |at: i64| issues::tab("t", at, true, vec![fixed.clone(), open_issue(80)]);
+    cache.record_issue_tab(tab(old)).await.unwrap();
+    let rows = |at: i64| {
+        let cache = cache.clone();
+        async move {
+            let view = cache
+                .followed(follow_issues(&[70, 80], &[]), at)
+                .await
+                .unwrap();
+            let row = |n: u64| view.rows.iter().find(|r| r.number() == n).cloned().unwrap();
+            (row(70), row(80))
+        }
+    };
+    let (with_fix, no_fix) = rows(now).await;
+    assert_eq!(with_fix.fix_pr().map(|f| f.number), Some(71));
+    let s = with_fix.standing.expect("the fix's standing");
+    assert_eq!((s.as_of_ms, s.old_ms), (Some(old), Some(old)));
+    assert_eq!(no_fix.standing, None);
+    assert_eq!(no_fix.fixes_old_at(now), Some(old));
+    // Read again: fresh.
+    cache.record_issue_tab(tab(now - 5)).await.unwrap();
+    let (with_fix, no_fix) = rows(now).await;
+    let s = with_fix.standing.expect("the fix's standing");
+    assert_eq!((s.as_of_ms, s.old_ms), (Some(now - 5), None));
+    assert_eq!(no_fix.fixes_old_at(now), None);
 }
 
 /// NEX-160: the schema refuses part of a size, a negative count, a state
@@ -39772,6 +40029,7 @@ fn step_103_keeps_the_change_log_and_its_sequence() {
            VALUES ('pr:a', 'pr:a', 'released', 'v1.0.0-rc.1', 1, 1, 0),
                   ('pr:a', 'pr:a', 'merged', 'merged', 1, 1, 0);
          DELETE FROM change_events WHERE seq = 2;
+         DROP INDEX issue_follow_read; ALTER TABLE issues DROP COLUMN follow_read_ms;
          DROP INDEX pr_follow_read; ALTER TABLE pull_requests DROP COLUMN follow_read_ms;
          ALTER TABLE pull_requests DROP COLUMN auto_merge_at_ms;
          ALTER TABLE pull_requests DROP COLUMN auto_merge_head;

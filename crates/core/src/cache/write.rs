@@ -4183,6 +4183,153 @@ fn follow_details_due(
     .map_err(|e| Error::cache("read the followed PRs to read again", e))
 }
 
+/// The followed issues that the world sync may claim for a read of their
+/// closing PRs again (#900): followed, not muted and not ended
+/// (`read::followed_issue_ids`), with how each is followed. Empty when
+/// none is due or the caps leave no room, so most syncs take no write
+/// lock. A read only: the reader thread runs it, and
+/// `claim_follow_issues` asks again in its own transaction.
+pub(super) fn follow_issues_to_claim(
+    conn: &Connection,
+    host: &Host,
+    login: &str,
+    choices: &crate::follows::Choices,
+    now_ms: i64,
+    per_sync: usize,
+    per_hour: usize,
+) -> Result<Vec<(ngt_proto::IssueId, crate::standing::Follow)>> {
+    // With the hour's claims used, no row is probed.
+    if follow_issue_room(conn, now_ms, per_sync, per_hour)? == 0 {
+        return Ok(Vec::new());
+    }
+    let ids = super::read::followed_issue_ids(conn, host, login, choices, now_ms)?;
+    if follow_issues_due(conn, &ids, now_ms, 1)?.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(ids)
+}
+
+/// Of `ids` (`follow_issues_to_claim`), the followed issues whose closing
+/// PRs the world sync reads again (#900, `follow.md`, section 2), claimed
+/// for that read in one IMMEDIATE transaction: stored where they live now
+/// (not `moved_to`), whose closing PRs no read stored within
+/// `events::FOLLOW_ISSUE_EVERY_MS` (an issue tab, `:next`, the issue
+/// view, or this read), and not claimed within it, so a read that failed
+/// waits too. The least recently read or tried first. At most `per_sync`,
+/// and at most `per_hour` claims in the last hour, counted over every
+/// process: each claim stores its time on the row (`follow_read_ms`).
+/// The transaction asks again all that the claim rests on, so two
+/// processes never claim one issue, the caps hold, and an issue whose row
+/// ended since `ids` were read is left out.
+pub(super) fn claim_follow_issues(
+    conn: &mut Connection,
+    host: &Host,
+    ids: &[(ngt_proto::IssueId, crate::standing::Follow)],
+    now_ms: i64,
+    per_sync: usize,
+    per_hour: usize,
+) -> Result<Vec<ngt_proto::IssueId>> {
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| Error::cache("begin the claim of followed issues", e))?;
+    let room = follow_issue_room(&tx, now_ms, per_sync, per_hour)?;
+    let rows = match room {
+        0 => Vec::new(),
+        _ => follow_issues_due(&tx, ids, now_ms, ids.len())?,
+    };
+    let mut row_facts = super::read::RowFacts::default();
+    let mut claimed = Vec::with_capacity(room.min(rows.len()));
+    for (pk, at) in rows {
+        if claimed.len() == room {
+            break;
+        }
+        let Some((id, follow)) = ids.get(at).cloned() else {
+            continue;
+        };
+        if super::read::issue_ended(&tx, host, id.clone(), follow, now_ms, &mut row_facts)? {
+            continue;
+        }
+        execute_cached(
+            &tx,
+            "UPDATE issues SET follow_read_ms = ?2 WHERE pk = ?1",
+            params![pk, now_ms],
+        )
+        .map_err(|e| Error::cache("claim a followed issue's read", e))?;
+        claimed.push(id);
+    }
+    tx.commit()
+        .map_err(|e| Error::cache("end the claim of followed issues", e))?;
+    Ok(claimed)
+}
+
+/// The claims of followed issues between two times: each world sync
+/// counts them. The partial index `issue_follow_read` (step 107) holds
+/// only the claimed rows, so the count reads no other.
+pub(super) const FOLLOW_ISSUE_CLAIMS_SQL: &str = "SELECT count(*) FROM issues
+     WHERE follow_read_ms > ?1 AND follow_read_ms <= ?2";
+
+/// How many followed issues one world sync may claim now: at most
+/// `per_sync`, and `per_hour` less the claims of the last hour.
+fn follow_issue_room(
+    conn: &Connection,
+    now_ms: i64,
+    per_sync: usize,
+    per_hour: usize,
+) -> Result<usize> {
+    let limit = now_ms - crate::events::FOLLOW_ISSUE_EVERY_MS;
+    // A time far ahead is from before a clock step (NEX-91).
+    let ahead = now_ms + CLOCK_STEP_MS;
+    let used: i64 = conn
+        .prepare_cached(FOLLOW_ISSUE_CLAIMS_SQL)
+        .and_then(|mut s| s.query_row(params![limit, ahead], |r| r.get(0)))
+        .map_err(|e| Error::cache("count the claims of followed issues", e))?;
+    let used = usize::try_from(used).unwrap_or(usize::MAX);
+    Ok(per_hour.saturating_sub(used).min(per_sync))
+}
+
+/// Of `ids`, the issues due for a read, as `claim_follow_issues` says,
+/// the least recently read or tried first, at most `limit`: pk, and the
+/// issue's index in `ids`.
+fn follow_issues_due(
+    conn: &Connection,
+    ids: &[(ngt_proto::IssueId, crate::standing::Follow)],
+    now_ms: i64,
+    limit: usize,
+) -> Result<Vec<(i64, usize)>> {
+    if ids.is_empty() || limit == 0 {
+        return Ok(Vec::new());
+    }
+    let since = now_ms - crate::events::FOLLOW_ISSUE_EVERY_MS;
+    // A time far ahead is from before a clock step (NEX-91).
+    let ahead = now_ms + CLOCK_STEP_MS;
+    let keys: Vec<(u64, u64)> = (ids.iter())
+        .map(|(id, _)| (id.repo_db_id, id.number))
+        .collect();
+    let keys = serde_json::to_string(&keys).expect("integers serialize");
+    conn.prepare_cached(
+        "SELECT i.pk, j.key
+         FROM json_each(?1) j
+         CROSS JOIN issues i
+           ON i.repo_db_id = j.value ->> 0 AND i.number = j.value ->> 1
+         WHERE i.moved_to IS NULL
+           AND (i.follow_read_ms IS NULL OR i.follow_read_ms <= ?2 OR i.follow_read_ms > ?3)
+           AND (i.fixes_at_ms IS NULL OR i.fixes_at_ms <= ?2 OR i.fixes_at_ms > ?3)
+         ORDER BY max(coalesce(i.fixes_at_ms, 0), coalesce(i.follow_read_ms, 0)), i.pk
+         LIMIT ?4",
+    )
+    .and_then(|mut s| {
+        s.query_map(
+            params![keys, since, ahead, i64::try_from(limit).unwrap_or(i64::MAX)],
+            |r| {
+                let at: i64 = r.get(1)?;
+                Ok((r.get(0)?, usize::try_from(at).unwrap_or(usize::MAX)))
+            },
+        )?
+        .collect()
+    })
+    .map_err(|e| Error::cache("read the followed issues to read again", e))
+}
+
 /// How long a change's unchanged standing goes unwritten: a pass rewrites
 /// it only when it changed, or after this (its `passed_ms`, which the
 /// prune reads).

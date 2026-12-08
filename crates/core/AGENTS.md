@@ -13,6 +13,18 @@ actionable.
   `review_wait_reads.read_ms`, failed reads too. A failed or partial
   read keeps the PRs but sets `whole` to 0: `Wait::NotWhole`, no number.
   Shipped's `standing_record_of` leaves the review wait out.
+- Followed issues (#900): the world sync's last step reads them again
+  through `issue_records::read_issue`, claimed by
+  `write::claim_follow_issues` (`issues.follow_read_ms`, step 107) from
+  `read::followed_issue_ids`, which picks "not ended" by the same
+  `issue_probe` as `followed_repos`. The pick runs on the reader thread
+  (review of #971: it read up to 1000 standings on the writer every 15
+  s); the claim's IMMEDIATE transaction asks `issue_ended` again for
+  each issue it takes. `issue_probe` computes no standing for an open
+  fix PR: it cannot have ended. Every read that stores closing PRs
+  moves `fixes_at_ms`, so the claim needs no tab check. The Following
+  read ages a fix's standing by it (`Standing::resting_on`); a row with
+  no fix says it through `FollowedRow::fixes_old_at`.
 - `PrView::main_ci_time` (#669) is filled only by `read::get_pr`, and
   only when the standing is `main_ci`. Every other reader leaves it
   `None`, and `pr status` then says `not_read`. The Following read

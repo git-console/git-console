@@ -12058,6 +12058,288 @@ mod events {
         );
     }
 
+    /// #900: a followed issue that nothing else reads gets its closing PRs
+    /// read again with the world sync, so a fix PR that came after the
+    /// last read shows. A failed read keeps the stored facts, which stay
+    /// old, and waits for its hour; the next read stores the new fix, and
+    /// a fresh read is not read again.
+    #[tokio::test(start_paused = true)]
+    async fn the_world_sync_reads_followed_issues_again() {
+        use crate::follows::{Choice, Choices, How};
+        fresh_clock();
+        let dir = Dir::new("events-followed-issues");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        seed(&cache, vec![pr(1)], MIN).await;
+        let hour = crate::events::FOLLOW_ISSUE_EVERY_MS;
+        // Issue 5, read 3 hours ago: no PR closed it then.
+        let row = super::issue(5);
+        let old = clock() - 3 * hour;
+        cache
+            .record_issue_tab(crate::issues::TabFetch {
+                tab_key: "t".into(),
+                started_ms: old,
+                finished_ms: old,
+                search: super::issues_found(vec![row.clone()]),
+            })
+            .await
+            .unwrap();
+        let id = row.id(&ngt_proto::Host::github_com());
+        let mut follows = Choices::new();
+        let choice = Choice {
+            how: How::Follow,
+            at_ms: 1,
+        };
+        follows.insert(id.to_string(), choice);
+        let state = Arc::new(State::default());
+        let world = || {
+            let fake = Fake(state.clone());
+            let follows = follows.clone();
+            let cache = cache.clone();
+            async move {
+                crate::events::sync_world_with(&fake, &cache, &[], &follows, clock, &|| {}, &|| {
+                    None
+                })
+                .await
+                .unwrap()
+            }
+        };
+        let reads = || {
+            let lanes = state.lanes.lock().unwrap();
+            lanes.iter().filter(|(m, _)| *m == "issue_detail").count()
+        };
+        let followed = || {
+            let (cache, follows) = (cache.clone(), follows.clone());
+            async move {
+                let view = cache.followed(follows, clock()).await.unwrap();
+                view.rows.into_iter().find(|r| r.number() == 5).unwrap()
+            }
+        };
+        // The read fails (no answer): the stored facts stay, and old.
+        world().await;
+        assert_eq!(reads(), 1);
+        let stored = cache.issue(id.clone()).await.unwrap().unwrap();
+        assert_eq!(stored.fixes_at_ms, Some(old));
+        assert_eq!(stored.record.fixes, row.fixes);
+        assert_eq!(followed().await.fixes_old_at(clock()), Some(old));
+        world().await;
+        assert_eq!(reads(), 1, "a failed read waits for its hour");
+        // An hour on, a PR closes it now.
+        tokio::time::advance(std::time::Duration::from_millis(hour as u64 + 1_000)).await;
+        (state.issue_details.lock().unwrap()).push_back(Ok(closed_by_pr_6(&row)));
+        let read_at = clock();
+        world().await;
+        assert_eq!(reads(), 2);
+        let stored = cache.issue(id.clone()).await.unwrap().unwrap();
+        assert!(stored.fixes_at_ms >= Some(read_at), "{stored:?}");
+        let shown = followed().await;
+        assert_eq!(shown.fix_pr().map(|f| f.number), Some(6));
+        assert_eq!(shown.fixes_old_at(clock()), None);
+        world().await;
+        assert_eq!(reads(), 2, "a fresh read is not read again");
+    }
+
+    /// The detail of issue `row` (#900), now closed by PR #6 of `org/app`.
+    fn closed_by_pr_6(row: &crate::issues::IssueRecord) -> crate::issues::IssueDetailRecord {
+        use crate::issues::{FixPr, Fixes, IssueDetailRecord, IssueLinkRepo, Timeline};
+        let mut now = row.clone();
+        now.updated_at_ms += 1_000;
+        now.fixes = Some(Fixes {
+            total: 1,
+            prs: vec![FixPr {
+                title: Some("the fix".into()),
+                node_id: "PR_6".into(),
+                repo: IssueLinkRepo {
+                    db_id: 7,
+                    full_name: "org/app".into(),
+                },
+                number: 6,
+                state: PrState::Open,
+                is_draft: false,
+                created_at_ms: 2_500,
+                merged_at_ms: None,
+                merge_oid: None,
+                review_decision: None,
+                review_known: true,
+                ci_state: None,
+                ci_known: true,
+                row: None,
+                head_oid: None,
+                author_login: Some("lena".into()),
+                author_kind: ngt_proto::AuthorKind::User,
+            }],
+        });
+        IssueDetailRecord {
+            issue: now,
+            comments: Vec::new(),
+            comments_total: 0,
+            older: false,
+            timeline: Timeline::default(),
+            transferred_from: Vec::new(),
+        }
+    }
+
+    /// Review of #971: issues 5 and 6 of `org/app`, followed, that no PR
+    /// closes; their closing PRs were read 3 and 2 hours ago, so the
+    /// world sync reads issue 5 first. The fake answers `answers` to its
+    /// issue reads, in order. The world sync's result, the reads of
+    /// issues, and issues 5 and 6 as stored before and after it.
+    async fn followed_issues_read_with(
+        name: &str,
+        answers: Vec<Result<crate::issues::IssueDetailRecord>>,
+        before_sync: impl AsyncFnOnce(&Cache),
+    ) -> FollowedIssuesRead {
+        use crate::follows::{Choice, Choices, How};
+        fresh_clock();
+        let dir = Dir::new(name);
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        seed(&cache, vec![pr(1)], MIN).await;
+        let hour = crate::events::FOLLOW_ISSUE_EVERY_MS;
+        let mut follows = Choices::new();
+        let mut ids = Vec::new();
+        for (number, ago) in [(5, 3 * hour), (6, 2 * hour)] {
+            let at = clock() - ago;
+            let tab = crate::issues::TabFetch {
+                tab_key: format!("t{number}"),
+                started_ms: at,
+                finished_ms: at,
+                search: super::issues_found(vec![super::issue(number)]),
+            };
+            cache.record_issue_tab(tab).await.unwrap();
+            let id = super::issue(number).id(&ngt_proto::Host::github_com());
+            let choice = Choice {
+                how: How::Follow,
+                at_ms: 1,
+            };
+            follows.insert(id.to_string(), choice);
+            ids.push(id);
+        }
+        let stored = async || {
+            let mut rows = Vec::new();
+            for id in &ids {
+                rows.push(cache.issue(id.clone()).await.unwrap().unwrap());
+            }
+            rows
+        };
+        let before = stored().await;
+        let state = Arc::new(State::default());
+        state.issue_details.lock().unwrap().extend(answers);
+        before_sync(&cache).await;
+        let result = crate::events::sync_world_with(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &follows,
+            clock,
+            &|| {},
+            &|| None,
+        )
+        .await
+        .map(|_| ());
+        FollowedIssuesRead {
+            result,
+            lanes: state.lanes_of("issue_detail"),
+            before,
+            after: stored().await,
+            _dir: dir,
+        }
+    }
+
+    struct FollowedIssuesRead {
+        result: Result<()>,
+        lanes: Vec<crate::provider::Lane>,
+        before: Vec<crate::cache::StoredIssue>,
+        after: Vec<crate::cache::StoredIssue>,
+        _dir: Dir,
+    }
+
+    /// Review of #971: a rate limit, or a token GitHub refuses (403),
+    /// stops the world sync at the first followed issue: the error comes
+    /// back, no other claimed issue is read, and no issue row changes.
+    #[tokio::test(start_paused = true)]
+    async fn a_rate_limit_or_a_refused_token_stops_the_read_of_followed_issues() {
+        let limited = Error::RateLimited {
+            host: "github.com".into(),
+            retry_after_secs: 60,
+        };
+        let refused = Error::Auth {
+            message: "HTTP 403: Resource not accessible by integration".into(),
+            remediation: "Run `gh auth login`.".into(),
+        };
+        for (name, error) in [
+            ("events-followed-issues-limited", limited),
+            ("events-followed-issues-refused", refused),
+        ] {
+            let read =
+                followed_issues_read_with(name, vec![Err(error)], async |_: &Cache| {}).await;
+            assert!(read.result.as_ref().is_err_and(Error::stops_all), "{name}");
+            assert_eq!(read.lanes.len(), 1, "{name}: no other issue is read");
+            for (before, after) in read.before.iter().zip(&read.after) {
+                assert_eq!(after.record, before.record, "{name}");
+                assert_eq!(after.fixes_at_ms, before.fixes_at_ms, "{name}");
+            }
+        }
+    }
+
+    /// Review of #971: an organization that denies one issue skips that
+    /// issue only: the next claimed issue is still read and stored, and
+    /// every read of a followed issue is in the background lane.
+    #[tokio::test(start_paused = true)]
+    async fn an_organizations_denial_skips_one_followed_issue() {
+        let denied = Error::org_denial(
+            "enforces single sign-on (SAML)",
+            "Authorize the token.".into(),
+        );
+        let six = closed_by_pr_6(&super::issue(6));
+        let read = followed_issues_read_with(
+            "events-followed-issues-denied",
+            vec![Err(denied), Ok(six)],
+            async |_: &Cache| {},
+        )
+        .await;
+        read.result.unwrap();
+        assert_eq!(read.lanes, [crate::provider::Lane::Background; 2]);
+        let [five, six] = [&read.after[0], &read.after[1]];
+        assert_eq!(five.record, read.before[0].record, "the denied issue stays");
+        assert_eq!(five.fixes_at_ms, read.before[0].fixes_at_ms);
+        let fix = six.record.fixes.as_ref().and_then(|f| f.prs.first());
+        assert_eq!(fix.map(|f| f.number), Some(6), "the next issue is read");
+    }
+
+    /// Review of #971: a store that fails is a data path error. It stops
+    /// the world sync, as in `follow_details`, and is not only logged;
+    /// no other claimed issue is read.
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_store_of_a_followed_issue_stops_the_sync() {
+        let five = closed_by_pr_6(&super::issue(5));
+        let six = closed_by_pr_6(&super::issue(6));
+        // Every write to an issue row fails, except the claim's.
+        let refuse = async |cache: &Cache| {
+            (cache.call(|conn| {
+                conn.execute_batch(
+                    "CREATE TEMP TRIGGER refuse_issues BEFORE UPDATE ON main.issues
+                     WHEN NEW.follow_read_ms IS OLD.follow_read_ms
+                     BEGIN SELECT RAISE(ABORT, 'refused by the test'); END;",
+                )
+                .map_err(|e| Error::cache("refuse issue writes", e))
+            }))
+            .await
+            .unwrap();
+        };
+        let read = followed_issues_read_with(
+            "events-followed-issues-store",
+            vec![Ok(five), Ok(six)],
+            refuse,
+        )
+        .await;
+        assert!(
+            matches!(read.result, Err(Error::Cache { .. })),
+            "{:?}",
+            read.result
+        );
+        assert_eq!(read.lanes.len(), 1, "no other issue is read");
+        assert_eq!(read.after[0].record, read.before[0].record);
+    }
+
     /// NEX-337: the newest page of every repo goes first, then the rest
     /// of each repo's new pages and its landings. A repo never read goes
     /// before the repos read before; repo 8's second page waits for the

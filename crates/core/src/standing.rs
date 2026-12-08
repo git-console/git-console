@@ -64,6 +64,19 @@ impl Standing {
         self.old_ms.or(self.as_of_ms.filter(|_| passed))
     }
 
+    /// This standing, resting also on a read at `at_ms` that is old after
+    /// `limit_ms` (#900: an issue's closing PRs, which say which PR is
+    /// its fix): its `as_of_ms` is the older of the two, and it is old
+    /// from the first limit that passes.
+    pub fn resting_on(mut self, at_ms: i64, limit_ms: i64, now_ms: i64) -> Self {
+        self.as_of_ms = self.as_of_ms.map(|as_of| as_of.min(at_ms));
+        let after = at_ms.saturating_add(limit_ms);
+        self.old_after_ms = Some(self.old_after_ms.map_or(after, |a| a.min(after)));
+        self.old_ms = None;
+        self.old_ms = self.old_at(now_ms);
+        self
+    }
+
     /// The change's path ends here: an end stage. The prerelease of a
     /// repo that has only ever published prereleases is one: `released`
     /// (#904, #949).
@@ -353,6 +366,11 @@ pub const DETAIL_OLD_MS: i64 = 60 * 60 * 1000;
 /// most every `TAGS_EVERY`, so a read that ended well can be that much
 /// older than the landed read.
 pub const RELEASES_OLD_MS: i64 = LANDED_OLD_MS + crate::landed::TAGS_EVERY.as_millis() as i64;
+/// The limit of a followed issue's closing PRs (#900): the world sync
+/// reads them again `events::FOLLOW_ISSUE_EVERY_MS` after their last
+/// read, so a read is old after twice that, as a list's is after twice
+/// its period.
+pub const FIXES_OLD_MS: i64 = 2 * crate::events::FOLLOW_ISSUE_EVERY_MS;
 
 /// When the facts that an answer rests on were read, and how old each may be.
 #[derive(Default)]

@@ -2890,6 +2890,15 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- A followed issue is read again (#900). Before, an issue followed
+  before its fix PR existed said "no PR that GitHub links as closing it
+  was read" for good. The world sync now reads the closing PRs of
+  followed issues that have not ended and that nothing else read within
+  the hour: at most 3 a sync and 20 an hour (1 point each). A failed read
+  keeps the stored facts. An issue's row is as old as that read: past 2
+  hours its fix's path cells are muted, and its words say the age (`· as
+  of 3h ago`), also with no fix. The Following tab's age, its preview's
+  "as of" and `ngt status`'s off-track age count that read too.
 - Landed's records and `history.db` say when only a prerelease ships a
   change (#946). `ngt landed` and `xray path` rows get
   `ship_prerelease`: `true` when no stable release holds the change yet,

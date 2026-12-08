@@ -2969,6 +2969,17 @@ ALTER TABLE pull_requests ADD COLUMN follow_read_ms INTEGER;
 CREATE INDEX pr_follow_read ON pull_requests (follow_read_ms)
   WHERE follow_read_ms IS NOT NULL;
 "#,
+    // Step 107 (#900): the claim of a followed issue's read. When the
+    // world sync last claimed the read of the issue's closing PRs, as a
+    // followed issue that no read stored within the hour; its caps count
+    // these claims, each world sync, through `issue_follow_read`, which
+    // holds only the claimed rows. NULL: never claimed.
+    r#"
+ALTER TABLE issues ADD COLUMN follow_read_ms INTEGER
+  CHECK (follow_read_ms IS NULL OR follow_read_ms >= 0);
+CREATE INDEX issue_follow_read ON issues (follow_read_ms)
+  WHERE follow_read_ms IS NOT NULL;
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

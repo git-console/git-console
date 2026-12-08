@@ -184,7 +184,11 @@ fn words(row: &FollowedRow, cols: usize, now_ms: i64, t: &Theme) -> String {
         Some(Fix::None) => "no linked PR read",
         _ => "fixes not read",
     };
-    own(subject::no_fix(issue), short)
+    // An old read of the closing PRs says its age (#900).
+    match row.fixes_old_at(now_ms) {
+        Some(at) => follow::aged(subject::no_fix(issue), short, at, cols, now_ms, t),
+        None => own(subject::no_fix(issue), short),
+    }
 }
 
 /// The tone of a row's words.
@@ -318,15 +322,21 @@ impl Counts {
 }
 
 /// The age of the rows at `of`, as of `now_ms`: the oldest read from the
-/// host that one of them rests on. A row with old facts says its own age.
-/// Old is decided at draw time (`old_at`, review of #937), as the cells
-/// do: no allocation, one comparison per row.
+/// host that one of them rests on, also an issue's read of its closing
+/// PRs when no standing holds it (#900). A row with old facts says its
+/// own age. Old is decided at draw time (`old_at`, review of #937), as
+/// the cells do: no allocation, one comparison per row.
 fn age(view: &FollowedView, of: &[usize], now_ms: i64) -> Option<i64> {
-    let standing = |i: &usize| view.rows[*i].standing.as_ref();
-    (of.iter().filter_map(standing))
-        .filter(|s| s.old_at(now_ms).is_none())
-        .filter_map(|s| s.as_of_ms)
-        .min()
+    let as_of = |i: &usize| {
+        let row = &view.rows[*i];
+        match &row.standing {
+            Some(s) => s.as_of_ms.filter(|_| s.old_at(now_ms).is_none()),
+            None => row
+                .fixes_as_of()
+                .filter(|_| row.fixes_old_at(now_ms).is_none()),
+        }
+    };
+    of.iter().filter_map(as_of).min()
 }
 
 /// The words for an age that is not known.
@@ -724,9 +734,12 @@ impl Following {
             lines.extend(preview::fact("", waits, w.fact, t));
         }
         let standing = row.standing.as_ref();
+        // With no standing, an issue's row rests on its read of the
+        // closing PRs (#900).
+        let as_of = standing.map_or_else(|| row.fixes_as_of(), |s| s.as_of_ms);
         let when = [
             (standing.and_then(|s| s.since_ms), "since"),
-            (standing.and_then(|s| s.as_of_ms), "as of"),
+            (as_of, "as of"),
         ];
         let when: Vec<String> = (when.into_iter())
             .filter_map(|(at, what)| Some(format!("{what} {}", ago(ctx.now_ms, at?))))
@@ -1396,6 +1409,36 @@ mod tests {
         assert!(noted(all[2..].to_vec()).ends_with(", age not known"));
     }
 
+    /// Review of #971: an issue's row with no standing rests on the read
+    /// of its closing PRs. The tab's age counts that read until it is
+    /// old, as a standing's; an old one says its own age, and an ended
+    /// row's does not count.
+    #[test]
+    fn an_issues_read_of_its_fixes_counts_in_the_age() {
+        let read_at = |reason: Option<StateReason>, ago: i64| {
+            let mut row = issue(1, fixes(vec![], 0), reason, None);
+            if let What::Issue(_, Some(i)) = &mut row.what {
+                i.fixes_at_ms = Some(NOW - ago);
+            }
+            row
+        };
+        let age = |rows: Vec<FollowedRow>| tab(rows).age(NOW);
+        // Its facts were read 3 minutes ago.
+        let on = || pr(2, "web-app", "Two", at(Stage::Review, Track::On, MIN));
+        assert_eq!(read_at(None, 50 * MIN).fixes_as_of(), Some(NOW - 50 * MIN));
+        assert_eq!(
+            age(vec![on(), read_at(None, 50 * MIN)]),
+            Some(NOW - 50 * MIN)
+        );
+        assert_eq!(
+            age(vec![on(), read_at(None, 3 * HOUR)]),
+            Some(NOW - 3 * MIN)
+        );
+        let ended = read_at(Some(StateReason::NotPlanned), 50 * MIN);
+        assert_eq!(ended.fixes_as_of(), None);
+        assert_eq!(age(vec![on(), ended]), Some(NOW - 3 * MIN));
+    }
+
     /// The limit's words: a count only when it is known.
     #[test]
     fn what_the_limit_holds_out_is_said() {
@@ -1577,6 +1620,37 @@ mod tests {
                 assert!(!said(&row, cols).contains("no fix"), "{cols}");
             }
         }
+    }
+
+    /// #900: an issue whose closing PRs were read longer ago than their
+    /// limit says the age of that read, also with no fix, in the words of
+    /// other old facts: the age is cut last. A fresh read says none.
+    #[test]
+    fn an_old_read_of_an_issues_fixes_says_its_age() {
+        let t = Theme::new(IconSet::Unicode, false);
+        let said = |row: &FollowedRow, cols| words(row, cols, NOW, &t);
+        let read_at = |at: i64| {
+            let mut row = issue(1, fixes(vec![], 0), None, None);
+            if let What::Issue(_, Some(i)) = &mut row.what {
+                i.fixes_at_ms = Some(at);
+            }
+            row
+        };
+        let none = "no PR that GitHub links as closing it was read";
+        let old = read_at(NOW - 3 * HOUR);
+        assert_eq!(old.fixes_old_at(NOW), Some(NOW - 3 * HOUR));
+        assert_eq!(said(&old, 80), format!("{none} · as of 3h ago"));
+        assert_eq!(said(&old, 26), "no linked PR read (3h ago)");
+        assert_eq!(said(&old, 8), "(3h ago)");
+        let fresh = read_at(NOW - MIN);
+        assert_eq!(fresh.fixes_old_at(NOW), None);
+        assert_eq!(said(&fresh, 80), none);
+        // An issue that ended says how it was closed, with no age.
+        let mut ended = issue(1, fixes(vec![], 0), Some(StateReason::NotPlanned), None);
+        if let What::Issue(_, Some(i)) = &mut ended.what {
+            i.fixes_at_ms = Some(NOW - 3 * HOUR);
+        }
+        assert!(!said(&ended, 80).contains("ago"), "{}", said(&ended, 80));
     }
 
     fn row_of_issue() -> FollowedRow {

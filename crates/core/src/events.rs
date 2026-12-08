@@ -1005,16 +1005,88 @@ async fn world<P: crate::provider::Provider>(
     // passed its limit, so auto-merge and the other detail facts do not
     // stay old. A few per sync and per hour.
     let details = follow_details(provider, cache, follows, clock).await?;
+    let details_ms = began.elapsed().as_millis() as u64;
+    let began = std::time::Instant::now();
+    // Followed issues (#900): their closing PRs again, so a fix PR that
+    // came after the last read shows. A few per sync and per hour.
+    let issues = follow_issues(provider, cache, follows, clock).await?;
     tracing::debug!(
         new_ms,
         push_ms,
         older_ms,
         retention_ms,
         details,
-        details_ms = began.elapsed().as_millis() as u64,
+        details_ms,
+        issues,
+        issues_ms = began.elapsed().as_millis() as u64,
         "world sync steps"
     );
     Ok(out)
+}
+
+/// How long after the last read of a followed issue's closing PRs, or
+/// after its last claim, the world sync reads them again (#900).
+pub const FOLLOW_ISSUE_EVERY_MS: i64 = 60 * 60 * 1000;
+/// Followed issues that one world sync reads at most (#900): one request
+/// each.
+pub const FOLLOW_ISSUES_PER_SYNC: usize = 3;
+/// Followed issues that the world syncs read in an hour at most, over
+/// every process (#900): one issue's read cost 1 point (cli/cli and
+/// astral-sh/uv, 2026-12-08), so at most 20 points an hour.
+pub const FOLLOW_ISSUES_PER_HOUR: usize = 20;
+
+/// Read again followed issues that nothing else read within the hour
+/// (#900; `follow.md`, section 2), as `Cache::claim_follow_issues` picks
+/// them, through the issue read of the issue view and `:next`
+/// (`issue_records::read_issue`), which stores the issue and its closing
+/// PRs in one transaction. In the background lane, never on the UI loop.
+/// A rate limit, a refused token or a cache failure stops the sync;
+/// another failure (also an organization's denial of one issue) is
+/// logged, keeps the stored facts, and its issue waits for its claim to
+/// pass (one hour). How many were stored.
+async fn follow_issues<P: crate::provider::Provider>(
+    provider: &P,
+    cache: &crate::cache::Cache,
+    follows: &crate::follows::Choices,
+    clock: crate::session::Clock,
+) -> crate::Result<usize> {
+    // Only a choice follows an issue: with none, no claim on the writer.
+    let any = (follows.keys()).any(|k| {
+        matches!(
+            crate::follows::Key::parse(k),
+            Some(crate::follows::Key::Issue(_))
+        )
+    });
+    if !any {
+        return Ok(0);
+    }
+    let picked = cache
+        .claim_follow_issues(
+            follows.clone(),
+            clock(),
+            FOLLOW_ISSUES_PER_SYNC,
+            FOLLOW_ISSUES_PER_HOUR,
+        )
+        .await?;
+    let mut stored = 0;
+    for id in picked {
+        let target = crate::grammar::IssueTarget::Id(id);
+        match crate::issue_records::read_issue(provider, cache, &target, clock).await {
+            Ok(()) => {
+                stored += 1;
+                tracing::debug!("a followed issue read again");
+            }
+            Err(e) if e.stops_all() && !e.is_org_denial() => return Err(e),
+            // The store failed: a data path error, as in `follow_details`.
+            Err(e @ crate::Error::Cache { .. }) => return Err(e),
+            Err(e) => tracing::warn!(
+                code = e.code().as_str(),
+                "a followed issue's read: {}",
+                e.log_text()
+            ),
+        }
+    }
+    Ok(stored)
 }
 
 /// Followed PRs whose detail one world sync reads at most (#928): one

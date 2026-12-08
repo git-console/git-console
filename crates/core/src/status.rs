@@ -175,9 +175,14 @@ impl Status {
             floor,
             // The oldest read it rests on: every row's, old ones too (they
             // count as much), and the search that says which PRs are mine.
-            // Never the cache read's time: that is no read from the host.
+            // An issue with no standing rests on the read of its closing
+            // PRs (#900). Never the cache read's time: that is no read
+            // from the host.
             as_of_ms: (rows.iter())
-                .filter_map(|r| r.standing.as_ref()?.as_of_ms)
+                .filter_map(|r| match &r.standing {
+                    Some(s) => s.as_of_ms,
+                    None => r.fixes_as_of(),
+                })
                 .chain(mine_read_ms)
                 .min(),
         };

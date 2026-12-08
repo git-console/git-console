@@ -55771,6 +55771,7 @@ mod following_tab {
     }
 
     /// The age is the facts', never the pass's; not known, it says so.
+    /// An issue with no fix rests on its read of the closing PRs (#900).
     #[test]
     fn the_header_says_the_age_of_the_facts() {
         let top = |read: Option<i64>, as_of: Option<i64>, w: u16| {
@@ -55778,6 +55779,9 @@ mod following_tab {
             for r in &mut all {
                 if let Some(s) = &mut r.standing {
                     s.as_of_ms = as_of;
+                }
+                if let What::Issue(_, Some(i)) = &mut r.what {
+                    i.fixes_at_ms = as_of;
                 }
             }
             let mut h = shown(IconSet::Unicode);

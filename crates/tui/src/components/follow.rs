@@ -131,6 +131,13 @@ pub fn words(standing: Option<&Standing>, cols: usize, now_ms: i64, t: &Theme) -
         return plain(standing, cols, t);
     };
     let (long, short) = both(standing);
+    aged(&long, &short, at, cols, now_ms, t)
+}
+
+/// Old words with their age (`at`): `<long> · as of <age>` when `cols`
+/// holds it, else `<short> (<age>)`, the words cut first and the age
+/// last. Also an issue's words of its fix (#900).
+pub fn aged(long: &str, short: &str, at: i64, cols: usize, now_ms: i64, t: &Theme) -> String {
     let cut = |s: &str, cols| fit(s, cols, t.icons.ellipsis).trim_end().to_owned();
     let age = ago(now_ms, at);
     let long = format!("{long} · as of {age}");
@@ -139,7 +146,7 @@ pub fn words(standing: Option<&Standing>, cols: usize, now_ms: i64, t: &Theme) -
     }
     let age = format!("({age})");
     match cols.checked_sub(width(&age) + 1) {
-        Some(room) if room > 1 => format!("{} {age}", cut(&short, room)),
+        Some(room) if room > 1 => format!("{} {age}", cut(short, room)),
         _ => cut(&age, cols),
     }
 }

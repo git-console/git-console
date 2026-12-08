@@ -1235,6 +1235,14 @@ line; ngt does no more.
   PR view's detail read (the same fields, parser and tables, the same
   cleaning on output): no new kind of host text reaches the cache,
   only newer copies of what it holds for that PR.
+- **A read it causes (#900):** a followed issue that has not ended, and
+  whose closing PRs no read stored within the hour, gets read again with
+  the world sync, in the background lane, at most 3 a sync and 20 an
+  hour over every process. It is the issue view's read (the same parser,
+  tables and cleaning on output). It stores the issue's body, comments
+  and timeline, also when the user never opened the issue: host text
+  that the user did not ask to see reaches the cache, of issues the user
+  follows only.
 
 ### The history file (ADR 0037, NEX-440)
 

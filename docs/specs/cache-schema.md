@@ -3917,6 +3917,31 @@ No CLI or MCP command starts this optional work.
       only with `on`; `auto_merge_at_ms` with every value. A cache from
       before the step has NULL: auto-merge comes from the detail until
       the next list read.
+107. The claim of a followed issue's read (schema step 107, #900;
+    `follow.md` section 2).
+    ```sql
+    ALTER TABLE issues ADD COLUMN follow_read_ms INTEGER
+      CHECK (follow_read_ms IS NULL OR follow_read_ms >= 0);
+    CREATE INDEX issue_follow_read ON issues (follow_read_ms)
+      WHERE follow_read_ms IS NOT NULL;
+    ```
+    - `follow_read_ms`: when the world sync last claimed the read of the
+      issue's closing PRs, as a followed issue (not muted, not ended)
+      whose `fixes_at_ms` is over an hour old
+      (`write::claim_follow_issues`). A claim holds for that hour
+      (`events::FOLLOW_ISSUE_EVERY_MS`), also when its read fails; the
+      claims of the last hour, over every process, count against the
+      hourly cap. Each world sync with a followed issue counts them;
+      `issue_follow_read` holds only the claimed rows, so the count reads
+      no other. A read on the reader thread first
+      (`write::follow_issues_to_claim`) picks the issues that have not
+      ended and finds most syncs with nothing due, so they take no write
+      lock. The IMMEDIATE transaction then asks again whether each is due
+      and has not ended. A row with `moved_to` is never claimed.
+    - The read itself is the issue view's (`issue_records::read_issue`),
+      stored by rule 74: it moves `fixes_at_ms` only when its closing PRs
+      win there. NULL: never claimed. Not in `KEPT`: a rebuild starts
+      with no claims.
 
 ## Tests the implementation must have
 

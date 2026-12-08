@@ -2265,6 +2265,38 @@ impl Cache {
         .await
     }
 
+    /// The followed issues whose closing PRs the world sync reads again
+    /// (#900), claimed for that read: at most `per_sync`, and `per_hour`
+    /// in an hour over every process. Which issues have not ended is read
+    /// on the reader thread (it computes their fixes' standings); the
+    /// cache thread only claims, and asks again in its transaction. See
+    /// [`write::claim_follow_issues`].
+    pub async fn claim_follow_issues(
+        &self,
+        choices: crate::follows::Choices,
+        now_ms: i64,
+        per_sync: usize,
+        per_hour: usize,
+    ) -> Result<Vec<ngt_proto::IssueId>> {
+        let host = self.account.host.clone();
+        let login = self.login.clone();
+        let ids = self
+            .read(move |conn| {
+                write::follow_issues_to_claim(
+                    conn, &host, &login, &choices, now_ms, per_sync, per_hour,
+                )
+            })
+            .await?;
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let host = self.account.host.clone();
+        self.call(move |conn| {
+            write::claim_follow_issues(conn, &host, &ids, now_ms, per_sync, per_hour)
+        })
+        .await
+    }
+
     /// A page of the change log for a reader (`ngt next --following`):
     /// news only, after `after` or seen since `since_ms`, at most `limit`.
     /// See [`read::change_log`].
