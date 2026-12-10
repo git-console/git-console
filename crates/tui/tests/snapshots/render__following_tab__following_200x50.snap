@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "shown(IconSet::Unicode).screen(200, 50)"
 ---
-" ngt · next                                                                                                                                                                               synced 3m ago "
+" ngt · next                                                                                                                                                                2+ off track · synced 3m ago "
 "                                                                                                                                                                                                        "
 "  CONTEXT                               NAVIGATE                        ACT                             VIEW                            GO TO                           MORE                            "
 "  account  torben@github.com            j/k   move                      o open in browser               r       sync    p      preview  : command       C checks        I issues                        "

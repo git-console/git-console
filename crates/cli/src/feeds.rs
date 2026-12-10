@@ -247,6 +247,23 @@ pub async fn landed(
     let branches = agent::branches(&feed, src.now_ms, &vis);
     let read = feed.rows.len();
     if let Some(q) = query {
+        // `is:followed` (NEX-438): read only when the filter can ask it.
+        if args
+            .filter
+            .as_deref()
+            .is_some_and(|f| f.contains("followed"))
+        {
+            let (view, _) = followed(src).await?;
+            let Some(refs) = ngt_core::followed::Refs::of(&view) else {
+                let why = (view.problem)
+                    .unwrap_or_else(|| "you follow more than the limit holds".to_owned());
+                return Err(Error::Usage(format!(
+                    "--filter: is:followed does not apply: {}",
+                    ngt_core::text::clean(&why)
+                )));
+            };
+            feed.mark_followed(Some(&refs));
+        }
         feed.rows.retain(|r| q.matches(r, src.now_ms));
     }
     let mut rows: Vec<Value> = feed
@@ -384,7 +401,9 @@ pub async fn next(limit: Option<usize>, out: OutputMode, src: &Source) -> Result
             agent::MAX_LIMIT
         )));
     }
-    let inputs = src.cache.next_inputs(ngt_core::session::LIST_LIMIT).await?;
+    let mut inputs = src.cache.next_inputs(ngt_core::session::LIST_LIMIT).await?;
+    // What I follow that is off track (NEX-438), as the TUI's queue.
+    inputs.followed = Some(std::sync::Arc::new(followed(src).await?.0));
     let mut q = ngt_core::next::derive(inputs, src.now_ms);
     // The heads of the diffs the user opened in the TUI (NEX-261): read,
     // never changed here.
@@ -557,7 +576,7 @@ pub async fn next(limit: Option<usize>, out: OutputMode, src: &Source) -> Result
                 count(n as u64, "issue", "issues")
             ),
         };
-        if let Some(e) = &snoozes_error {
+        for e in snoozes_error.iter().chain(&q.followed_problem) {
             lines.push(clean(e));
         }
         let searches = q.sources.iter().map(|(_, s)| s.as_ref());
@@ -799,6 +818,24 @@ pub async fn shipped(
     Ok(lines.join("\n"))
 }
 
+/// What is followed, from the cache and the follow file as the TUI reads
+/// them, and when `:next`'s search for my PRs last read. A follow file
+/// that cannot be read leaves my PRs alone followed: `problem` says why,
+/// in words that name no path.
+async fn followed(src: &Source) -> Result<(ngt_core::followed::FollowedView, Option<i64>)> {
+    let file = ngt_core::follows::file(&src.state_dir, src.cache.account());
+    let (choices, problem) = match ngt_core::follows::read(file).await {
+        Ok(c) => (c, None),
+        Err(e) => {
+            tracing::warn!("{}", e.log_text());
+            (Default::default(), Some(e.to_string()))
+        }
+    };
+    let (mut view, mine_read_ms) = src.cache.followed_for_status(choices, src.now_ms).await?;
+    view.problem = problem;
+    Ok((view, mine_read_ms))
+}
+
 /// `ngt status` (NEX-440): what I follow that is off track, my PRs that
 /// wait on me and my merged PRs not released, from the cache only. The
 /// follow file as the TUI reads it: one that cannot be read leaves my PRs
@@ -810,17 +847,7 @@ pub async fn status(
 ) -> Result<String> {
     use ngt_core::records::{Confidentiality, Integrity, Trust};
     use ngt_core::status::{self, Status};
-    let file = ngt_core::follows::file(&src.state_dir, src.cache.account());
-    let (choices, follows_error) = match ngt_core::follows::read(file).await {
-        Ok(c) => (c, None),
-        Err(e) => {
-            tracing::warn!("{}", e.log_text());
-            // Its words name no path.
-            (Default::default(), Some(e.to_string()))
-        }
-    };
-    let (mut followed, mine_read_ms) = src.cache.followed_for_status(choices, src.now_ms).await?;
-    followed.problem.clone_from(&follows_error);
+    let (followed, mine_read_ms) = followed(src).await?;
     let census = src.cache.census(src.now_ms).await?;
     let st = Status::of(&followed, mine_read_ms, census.as_ref());
     if args.line {
@@ -849,7 +876,7 @@ pub async fn status(
         &st,
         &src.account,
         src.now_ms,
-        follows_error.as_deref(),
+        followed.problem.as_deref(),
         trust,
     );
     let end = records.pop().expect("an end record");

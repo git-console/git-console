@@ -52,6 +52,7 @@ expression: v
       "size": "unknown",
       "snoozed": false,
       "stale": false,
+      "state": "open",
       "title": "Refactor the session token refresh path so retries back off (1)",
       "trust": {
         "confidentiality": "public",
@@ -104,6 +105,7 @@ expression: v
       "size": "unknown",
       "snoozed": false,
       "stale": false,
+      "state": "open",
       "title": "Refactor the session token refresh path so retries back off (0)",
       "trust": {
         "confidentiality": "private",
@@ -118,6 +120,7 @@ expression: v
   "meta": {
     "account": "speed@github.com",
     "command": "next",
+    "follows_error": null,
     "issue_sources": [
       {
         "complete": null,

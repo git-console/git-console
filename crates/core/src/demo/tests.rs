@@ -768,6 +768,40 @@ fn every_row_that_waits_on_me_says_since_when() {
     assert_eq!(rows[0].pr.id.number, 4812);
 }
 
+/// NEX-438: what the demo follows and left its path is in YOUR MOVE, by
+/// the real rule: #4790 turned main red, and #4809 (mine) failed on a red
+/// main. Muted with `*`, #4809 leaves the queue at once. The film's shell
+/// (`docs/demo/films.js`) prints these rows.
+#[test]
+fn the_queue_holds_what_is_followed_off_track() {
+    use crate::next::{Lane, Reason};
+    let mut demo = Demo::film(THEN);
+    let moves = |updates: Vec<Update>| {
+        let shown = (updates.into_iter())
+            .find_map(|u| match u {
+                Update::Next { shown, .. } => Some(shown),
+                _ => None,
+            })
+            .expect("the queue");
+        (shown.queue.rows.iter())
+            .filter(|r| r.lane() == Lane::YourMove)
+            .map(|r| (r.pr.id.number, r.reasons.iter().map(Reason::code).collect()))
+            .collect::<Vec<(u64, Vec<&str>)>>()
+    };
+    let next = updates(&mut demo, Command::Next { sync: false }, THEN);
+    assert_eq!(
+        moves(next),
+        [
+            (9935, vec!["changes_requested_on_mine"]),
+            (4790, vec!["main_red_since"]),
+            (4809, vec!["main_failing"]),
+        ]
+    );
+    let key = crate::follows::Key::Pr(world::pr(Time::live(THEN), 4809).id);
+    let muted = moves(updates(&mut demo, Command::Follow { key }, THEN));
+    assert!(muted.iter().all(|(n, _)| *n != 4809), "{muted:?}");
+}
+
 /// NEX-440: Shipped's census comes with the queue, so its tab shows a
 /// count from the first frame, in each window. Its story, by Shipped's
 /// own rules: of my four merged PRs two are released and two are not,

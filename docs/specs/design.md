@@ -439,6 +439,16 @@ is the form for a column or a cut line; wide is the form for text.
   51 cells or more at 120 columns, `updating · data from 1m ago` leaves
   9 cells, and it needs 10. The badge has no key: `:ci` lists the
   branches.
+  7. What is off track (#670): `3 off track`, before the badge. It takes
+     what the badge leaves beside the freshness's room, whole or not at
+     all, so it goes first, and it never moves or shortens the badge, or
+     stands where the badge found no room. Old, it says its age, `3 off
+     track (2h ago)`, in `warn` with `alert`'s bold, as a stale badge.
+  ```
+  ngt · next   3 off track · ✗ main red · org/api-gateway 2h · synced 3m ago
+  ```
+  It is in `alert`, bold without colour, and has no glyph: the words say
+  it. `F` opens the changes. Which ones count: `follow.md`, section 4.
 - The scope (NEX-321, founder 2026-11-08) is on the top line, right
   after `ngt`, so a long breadcrumb never hides it. It names the scope
   in `accent`; while the views on screen show what the user asked for
@@ -1026,7 +1036,9 @@ is the form for a column or a cut line; wide is the form for text.
   19m)`). Under it, only while a default branch
   is red now (the `:ci` board's rule): `✗ main red in <repo> for 2h`,
   what broke it (`Tests first failed at #14437 · 3 changes since green
-  at 9a8b7c6`, from the workflow red the longest; the other failing
+  at 9a8b7c6`, from the workflow red the longest; `(yours)` or `(you
+  follow it)` after the number of a change that you follow, #670; the
+  other failing
   workflows after `also`), newer landings not settled, and how many
   more are red. Wrapped header lines and the detail keep their margin
   (a hanging indent).
@@ -1686,7 +1698,9 @@ is the form for a column or a cut line; wide is the form for text.
   or your unsent review on any PR that does not ask your review, #676:
   WHY says `your unsent review · 3 comments`, from the stored detail,
   as the PR view says it; with no stored detail, or one read before
-  ngt asked, ngt does not know and says nothing),
+  ngt asked, ngt does not know and says nothing;
+  or a PR you follow that is off track after its merge or left the merge
+  queue, #670: WHY is its standing, `main is red since it landed`),
   RETURNED TO YOU (review threads wait on your reply, NEX-343, or a
   comment asks you since your last word, NEX-372),
   WORKING (a draft that nothing else blocks: founder, 2026-11-01),
@@ -1719,7 +1733,7 @@ is the form for a column or a cut line; wide is the form for text.
   | --- | --- | --- |
   | WAITING ON ME | when my review was asked | a re-review, or the time of the request is not known (cache rule 51) |
   | YOUR ISSUES | the oldest of: the first word that asked me, and what the row of each closing PR that needs me counts from | one of them is not known, or the PR has no row |
-  | YOUR MOVE | the oldest of its causes: the oldest change request whose reviewer is not asked again, the end of the first check that failed, when I started my unsent review (#676), the oldest reply or word that waits on me | one cause has no known time; a blocker (conflicts, behind the base, unresolved threads, ...) never has one |
+  | YOUR MOVE | the oldest of its causes: the oldest change request whose reviewer is not asked again, the end of the first check that failed, when I started my unsent review (#676), when a PR I follow landed and turned main red, left the merge queue or was reverted (#670), the oldest reply or word that waits on me | one cause has no known time; a blocker (conflicts, behind the base, unresolved threads, ...) and a failure on a main not known as green never have one |
   | RETURNED TO YOU | the oldest reply, or the first word that asks me, the older of the two (NEX-343, NEX-372) | never |
   | READY TO MERGE | the newest of: the newest approval by a person, the end of its last check, when it left draft, when a review was dismissed | one of them is not read, or its list is cut |
   | WORKING, MERGING | blank: nobody waits on me | never |

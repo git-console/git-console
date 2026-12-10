@@ -1259,7 +1259,7 @@ pub fn next_meta(
             .and_then(|s| s.waiting_error.as_deref())
             .map(clean),
     };
-    value(NextRecord::Meta(r::NextMeta {
+    value(NextRecord::Meta(Box::new(r::NextMeta {
         schema: SCHEMA,
         command: "next",
         account: account.to_owned(),
@@ -1316,9 +1316,10 @@ pub fn next_meta(
                 .filter(|r| crate::next::issues::holds(snoozes, r))
                 .count(),
         snoozes_error: snoozes_error.map(clean),
+        follows_error: q.followed_problem.as_deref().map(clean),
         untrusted_fields: UNTRUSTED_NEXT,
         trust,
-    }))
+    })))
 }
 
 /// One PR that waits on me: its reasons in order, the first decides its
@@ -1340,6 +1341,7 @@ pub fn next_row(
         title: clean(&pr.title),
         author: pr.author_login.as_deref().map(clean),
         author_kind: pr.author_kind.as_str(),
+        state: pr.state.as_str(),
         draft: pr.is_draft,
         group: row.group(),
         lane: row.lane().code(),
@@ -2533,6 +2535,8 @@ mod tests {
         use crate::landed::Change;
         let row = LandedRow {
             closes: Vec::new(),
+            followed: None,
+            reverted_at_ms: None,
             repo_db_id: 1,
             mapped_seq: 1,
             new: false,
@@ -2559,6 +2563,7 @@ mod tests {
                 name: "Lint".into(),
                 red_since: None,
                 last_green: Some("b".repeat(40)),
+                green_before: false,
                 runs_from_ms: Some(1),
                 changes: vec![Change {
                     oid: "c".repeat(40),
@@ -6190,6 +6195,7 @@ mod golden {
                 reply_mark: None,
                 ask_mark: None,
                 unsent_mark: None,
+                off_mark: None,
                 move_since_ms: None,
                 standing: None,
                 approvals: Default::default(),
@@ -6578,6 +6584,8 @@ mod golden {
     ) -> LandedRow {
         LandedRow {
             closes: Vec::new(),
+            followed: None,
+            reverted_at_ms: None,
             repo_db_id: 1,
             mapped_seq: 1,
             new: false,
@@ -8164,6 +8172,7 @@ mod golden {
                 reply_mark: None,
                 ask_mark: None,
                 unsent_mark: None,
+                off_mark: None,
                 move_since_ms: None,
                 standing: None,
                 approvals: Default::default(),
@@ -8593,6 +8602,7 @@ mod golden {
                 reply_mark: None,
                 ask_mark: None,
                 unsent_mark: None,
+                off_mark: None,
                 move_since_ms: None,
                 standing: None,
                 approvals: Default::default(),
@@ -9647,6 +9657,7 @@ mod golden {
                 name: "CI".into(),
                 red_since: Some("d".repeat(40)),
                 last_green: Some("e".repeat(40)),
+                green_before: false,
                 runs_from_ms: Some(1),
                 changes: vec![],
                 changes_total: 1,

@@ -2,8 +2,8 @@
 source: crates/tui/tests/render.rs
 expression: "super::diff_view::painted(&h, 120, 24)"
 ---
- ngt · torben@github.com · next                                                                           synced 3m ago
-ccccc
+ ngt · torben@github.com · next                                                            2+ off track · synced 3m ago
+ccccc......................................................................................rrrrrrrrrrrr
  1 Waiting on me 6   2 Snoozed 1   3 Following 7   4 Shipped ?   ──────────────────────────────────────────────────────
 ..............................................cc
 

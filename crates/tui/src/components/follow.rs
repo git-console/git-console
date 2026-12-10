@@ -144,6 +144,12 @@ pub fn aged(long: &str, short: &str, at: i64, cols: usize, now_ms: i64, t: &Them
     }
 }
 
+/// Where a change stands, in the long words, without the age of old
+/// facts: WHY of a `:next` row, whose WAIT says that age.
+pub fn long(standing: &Standing) -> String {
+    both(Some(standing)).0
+}
+
 /// The words without the age of old facts.
 fn plain(standing: Option<&Standing>, cols: usize, t: &Theme) -> String {
     let (long, short) = both(standing);
@@ -384,9 +390,9 @@ pub struct Followed {
 pub struct Follows {
     pub prs: HashMap<PrId, Followed>,
     pub issues: HashMap<IssueId, Followed>,
-    /// Each PR by its number, with its repo (matched in any case), for
-    /// rows that name it so (landed, activity, a commit in search).
-    refs: HashMap<u64, Vec<(String, PrId)>>,
+    /// Each PR by its repo and number, for rows that name it so (landed,
+    /// activity, a commit in search).
+    refs: ngt_core::followed::Refs,
 }
 
 impl Follows {
@@ -396,10 +402,10 @@ impl Follows {
     /// change it does not list may be followed, so no view may say that it
     /// is not (`None`).
     pub fn of(view: &ngt_core::followed::FollowedView) -> Option<Self> {
-        if view.problem.is_some() || view.read_at_ms.is_none() || view.held_out != Some(0) {
-            return None;
-        }
-        let mut out = Self::default();
+        let mut out = Self {
+            refs: ngt_core::followed::Refs::of(view)?,
+            ..Self::default()
+        };
         for row in &view.rows {
             let followed = Followed {
                 follow: row.follow,
@@ -408,10 +414,6 @@ impl Follows {
             };
             match &row.what {
                 ngt_core::followed::What::Pr(id, _) => {
-                    // By number, then the repo in any case: a lookup
-                    // allocates nothing (review of #887).
-                    let refs = out.refs.entry(id.number).or_default();
-                    refs.push((row.repo.clone(), id.clone()));
                     out.prs.insert(id.clone(), followed);
                 }
                 ngt_core::followed::What::Issue(id, _) => {
@@ -438,14 +440,10 @@ impl Follows {
     }
 
     /// The ID of the PR `repo#number` that the set holds, muted too
-    /// (#889): what `*` acts on for a row that names its PR so. `None`:
-    /// not in the set, or two PRs of that name and number (two hosts), as
-    /// the name says nothing of the host: no guess.
+    /// (#889): what `*` acts on for a row that names its PR so
+    /// (`Refs::id_of`).
     pub fn id_of(&self, repo: &str, number: u64) -> Option<&PrId> {
-        let refs = self.refs.get(&number)?;
-        let mut named = refs.iter().filter(|(r, _)| r.eq_ignore_ascii_case(repo));
-        let (_, id) = named.next()?;
-        named.next().is_none().then_some(id)
+        self.refs.id_of(repo, number)
     }
 
     /// The followed PR; `None`: not followed, or muted.

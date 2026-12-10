@@ -20971,6 +20971,16 @@ mod flow_rows {
             only_prereleases: false,
         });
         cache.record_landed(read, T, T).await.unwrap();
+        // #670: a reverted landing says when its revert landed.
+        let filter = crate::landed::Filter::default();
+        let feed = cache
+            .landed_feed(filter, T - DAY, T, vec![1], false)
+            .await
+            .unwrap();
+        let at: Vec<_> = (feed.rows.iter())
+            .filter_map(|r| r.reverted_at_ms.map(|at| (r.oid.clone(), at)))
+            .collect();
+        assert_eq!(at, [(oid('c'), T - 7 * 60_000)]);
         // Issue 20's fix (PR #5) merged as `a`; 21's as `b`; 22's as a
         // commit Landed never placed; 23's as `c`, which `d` reverts. 24
         // is open, and its fix merged as `a`.
@@ -29794,6 +29804,248 @@ mod flow_rows {
             (said.ci, said.row, said.health_now, said.main),
             (Ci::Fail, (false, true, None), Now::NotKnown, (0, 0, 1))
         );
+    }
+
+    /// All the news no process took yet.
+    async fn take_news(cache: &Cache) -> Vec<crate::follow_log::News> {
+        match cache.log_news_to().await.unwrap() {
+            Some(upto) => cache.take_log_news(upto).await.unwrap(),
+            None => vec![],
+        }
+    }
+
+    /// Review of #1004: PR #7, which I follow, lands as `c` and its CI
+    /// fails. Only where the stored runs prove that main was green when it
+    /// came is main red "since it landed", and only then does it alert.
+    /// Before it landed `a`, green, then `b`.
+    #[tokio::test]
+    async fn main_is_red_since_a_change_only_where_main_was_green_before_it() {
+        use crate::follows::{Choice, How, Key};
+        use crate::landed::RollupChecks;
+        use crate::standing::Track;
+        let ci = |id, c, conclusion| run(id, 1, "CI", c, conclusion, 1);
+        let lint = |id, c, conclusion| run(id, 2, "Lint", c, conclusion, 1);
+        let runs = |b: Option<WorkflowRun>| -> Vec<WorkflowRun> {
+            let all = [
+                Some(ci(10, 'a', "success")),
+                b,
+                Some(ci(12, 'c', "failure")),
+            ];
+            all.into_iter().flatten().collect()
+        };
+        let running = WorkflowRun {
+            status: "in_progress".into(),
+            conclusion: None,
+            ..ci(11, 'b', "success")
+        };
+        let green = || Some(ci(11, 'b', "success"));
+        let with = |lints: Vec<WorkflowRun>| [runs(green()), lints].concat();
+        // CodSpeed fails `c`'s rollup, whose push run passed.
+        let app = || {
+            let mut runs = with(vec![]);
+            runs[2].conclusion = Some("success".into());
+            runs
+        };
+        let codspeed = |conclusion| [app_check(20, "bench", conclusion, "CodSpeed")];
+        let app_red = |next: &mut RepoLanded, named: bool| {
+            let mut checks = vec![RollupChecks::of(oid('c'), &codspeed("FAILURE"))];
+            if named {
+                checks.push(RollupChecks::of(oid('b'), &codspeed("SUCCESS")));
+            }
+            next.rollups = crate::landed::RollupsRead {
+                states: vec![
+                    rollup('a', Some("SUCCESS")),
+                    rollup('b', Some("SUCCESS")),
+                    rollup('c', Some("FAILURE")),
+                ],
+                checks,
+            };
+        };
+        // The last: another app's check fails, and whether the rollup before
+        // names it as passed.
+        let cases = [
+            ("green-before", runs(green()), false, None, "main_red_since"),
+            // Point 1: the landing before it has no finished run.
+            (
+                "cancelled-before",
+                runs(Some(ci(11, 'b', "cancelled"))),
+                false,
+                None,
+                "main_failing",
+            ),
+            (
+                "running-before",
+                runs(Some(running)),
+                false,
+                None,
+                "main_failing",
+            ),
+            ("no-run-before", runs(None), false, None, "main_failing"),
+            // Such a commit of its own push is no other landing.
+            ("own-push", runs(None), true, None, "main_red_since"),
+            // Point 2: `Lint` is red since `b`, and fails on `c` too, or
+            // does not run there.
+            (
+                "other-red",
+                with(vec![
+                    lint(21, 'a', "success"),
+                    lint(22, 'b', "failure"),
+                    lint(23, 'c', "failure"),
+                ]),
+                false,
+                None,
+                "main_failing",
+            ),
+            (
+                "other-red-not-run",
+                with(vec![lint(21, 'a', "success"), lint(22, 'b', "failure")]),
+                false,
+                None,
+                "main_failing",
+            ),
+            // Point 3: the rollup before it passed, and names no CodSpeed;
+            // or names it as passed.
+            ("app-not-named", app(), false, Some(false), "main_failing"),
+            ("app-named", app(), false, Some(true), "main_red_since"),
+        ];
+        for (name, runs, own_push, named, why) in cases {
+            let main = "refs/heads/main";
+            let events = vec![
+                ev(3, "pr_merge", main, 'a'),
+                ev(2, "pr_merge", main, 'b'),
+                ev(1, "pr_merge", main, 'c'),
+            ];
+            let (_dir, cache) = setup(name, events).await;
+            // `b`: of the landing before, or the first commit of mine.
+            let b = match own_push {
+                true => commit(1, 'b', 1, PrLink::Pr(7), None),
+                false => commit(2, 'b', 0, PrLink::Pr(6), None),
+            };
+            let read = |runs: Vec<WorkflowRun>| {
+                let commits = vec![
+                    commit(3, 'a', 0, PrLink::Pr(5), None),
+                    b.clone(),
+                    commit(1, 'c', 0, PrLink::Pr(7), Some("Land")),
+                ];
+                listed(landed(commits, &[1, 2, 3], runs), T - DAY)
+            };
+            let mine = |r: &WorkflowRun| r.head_sha == oid('c');
+            let mut first = read(runs.iter().filter(|r| !mine(r)).cloned().collect());
+            first.chain = Some(crate::landed::ChainUpdate {
+                reset: false,
+                cut_above: None,
+                rows: vec![(oid('a'), 1), (oid('b'), 2), (oid('c'), 3)],
+            });
+            cache.record_landed(first, T, T).await.unwrap();
+            merged_prs(&cache, &[(7, 'c')]).await;
+            let seven = Key::Pr(id(1, 7));
+            let follow = Choice {
+                how: How::Follow,
+                at_ms: 1,
+            };
+            let choices: crate::follows::Choices = [(seven.to_string(), follow)].into();
+            cache.follow_pass(choices.clone(), T).await.unwrap();
+            take_news(&cache).await;
+            let mut next = read(runs);
+            (next.commits, next.events) = (vec![], vec![]);
+            if let Some(named) = named {
+                app_red(&mut next, named);
+            }
+            cache.record_landed(next, T + 1, T + 1).await.unwrap();
+            cache.follow_pass(choices.clone(), T + 2).await.unwrap();
+            let view = cache.followed(choices, T + 2).await.unwrap();
+            let row = view.rows.iter().find(|r| r.key() == seven).unwrap();
+            let track = &row.standing.as_ref().unwrap().track;
+            let Track::Off(off) = track else {
+                panic!("{name}: {track:?}")
+            };
+            assert_eq!(off.as_str(), why, "{name}");
+            let news = take_news(&cache).await;
+            let event = news
+                .iter()
+                .filter(|n| n.kind == crate::follow_log::Kind::MainFailed);
+            assert_eq!(event.count(), 1, "{name}: the log has it");
+            let on = crate::alert::Kind::ALL;
+            let told = crate::alert::of_log(&news, &view, &Default::default(), None, &on, T + 2);
+            assert_eq!(told.len(), usize::from(why == "main_red_since"), "{name}");
+            // The branch rings in each case where no change does.
+            let red = vec![(crate::alert::Kind::MainRed, "org/repo1".to_owned())];
+            assert_eq!(crate::alert::join(red, told).len(), 1, "{name}");
+        }
+    }
+
+    /// NEX-438: PR #7, which I follow, lands as `b` on a green main, and
+    /// its push run, the newest of the workflow, fails: main is red since
+    /// it landed. The log's news is taken once, whatever process asks and
+    /// when; the first take of a log takes nothing; a silent event is no
+    /// news.
+    #[tokio::test]
+    async fn the_logs_news_is_taken_once_by_one_process() {
+        use crate::follow_log::{Kind, News};
+        use crate::follows::{Choice, How, Key};
+        use crate::standing::{Off, Track};
+        let main = "refs/heads/main";
+        let events = vec![ev(2, "pr_merge", main, 'a'), ev(1, "pr_merge", main, 'b')];
+        let (dir, cache) = setup("log-news", events).await;
+        let read = |runs: Vec<WorkflowRun>| {
+            let commits = vec![
+                commit(2, 'a', 0, PrLink::Pr(6), None),
+                commit(1, 'b', 0, PrLink::Pr(7), Some("Land")),
+            ];
+            let mut l = listed(landed(commits, &[1, 2], runs), T - DAY);
+            l.chain = Some(crate::landed::ChainUpdate {
+                reset: false,
+                cut_above: None,
+                rows: vec![(oid('a'), 1), (oid('b'), 2)],
+            });
+            l.reverts.read = ['a', 'b']
+                .map(|c| (oid(c), crate::landed::RevertRead::None))
+                .into();
+            l
+        };
+        let green = || run(10, 1, "CI", 'a', "success", 1);
+        cache
+            .record_landed(read(vec![green()]), T, T)
+            .await
+            .unwrap();
+        merged_prs(&cache, &[(7, 'b')]).await;
+        let seven = Key::Pr(id(1, 7));
+        let follow = Choice {
+            how: How::Follow,
+            at_ms: 1,
+        };
+        let choices: crate::follows::Choices = [(seven.to_string(), follow)].into();
+        let first = cache.follow_pass(choices.clone(), T).await.unwrap();
+        assert_eq!(first.events, 0, "the silent baseline");
+        assert_eq!(take_news(&cache).await, []);
+        // The next sync maps no commit again: new runs and their rollup.
+        let mut next = read(vec![green(), run(11, 1, "CI", 'b', "failure", 1)]);
+        (next.commits, next.events, next.chain) = (vec![], vec![], None);
+        next.reverts = Default::default();
+        cache.record_landed(next, T + 1, T + 1).await.unwrap();
+        let pass = cache.follow_pass(choices.clone(), T + 2).await.unwrap();
+        assert_eq!(pass.events, 1);
+        let view = cache.followed(choices.clone(), T + 2).await.unwrap();
+        let stands = (view.rows.iter())
+            .find(|r| r.key() == seven)
+            .and_then(|r| r.standing.as_ref())
+            .unwrap();
+        assert_eq!(stands.track, Track::Off(Off::MainRedSince));
+        // Two processes at once.
+        let other = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let (a, b) = tokio::join!(take_news(&cache), take_news(&other));
+        let took: Vec<News> = [a, b].concat();
+        let expected = News {
+            change: seven,
+            pr: id(1, 7),
+            kind: Kind::MainFailed,
+        };
+        assert_eq!(took, [expected]);
+        // A restart: the same facts, nothing new.
+        drop((cache, other));
+        let again = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        again.follow_pass(choices, T + 3).await.unwrap();
+        assert_eq!(take_news(&again).await, []);
     }
 
     /// #905: PR #7 lands as `b`; its push run passed and CodSpeed failed

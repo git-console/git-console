@@ -10164,6 +10164,9 @@ fn landed_rows<P: rusqlite::Params>(
             })
         });
         let (release, revert, reverted_by) = (placed.release, placed.revert, placed.by);
+        let reverted_at_ms = (of_repo.of.get(&oid))
+            .filter(|r| !r.undone)
+            .and_then(|r| r.landed_ms);
         rows.push(LandedRow {
             revert,
             retention: crate::ci::Retention {
@@ -10230,6 +10233,8 @@ fn landed_rows<P: rusqlite::Params>(
             // Set by the feed, which knows my marks (NEX-380).
             new: false,
             closes: Vec::new(),
+            followed: None,
+            reverted_at_ms,
         });
     }
     // The red streaks (NEX-68): of every red row, or of the two rows of
@@ -10322,6 +10327,7 @@ fn red_streaks(
     }
     let repo = ask.key.0;
     let mut red = Vec::new();
+    let before = facts.main_before(conn, repo, ask.at_seq)?;
     let results = facts.results(conn, repo)?;
     for (workflow, name) in &ask.workflows {
         let Some(runs) = results.get(workflow) else {
@@ -10335,6 +10341,7 @@ fn red_streaks(
             ask.at_seq,
             ask.complete_ms,
             After::Runs(*workflow),
+            &before,
         )?);
     }
     // NEX-356: a check the runs do not name (Buildkite, CodSpeed) is red
@@ -10352,7 +10359,11 @@ fn red_streaks(
             &r.results,
             ask.at_seq,
             r.from_ms,
-            After::Rollups(&r.not_named),
+            After::Rollups {
+                not_named: &r.not_named,
+                named: &r.named,
+            },
+            &before,
         )?);
     }
     facts.red.insert(ask.key, red.clone());
@@ -10902,6 +10913,90 @@ impl<'a> RowFacts<'a> {
         })
     }
 
+    /// The branch before the landing of the chain commit `at` (#670).
+    fn main_before(&mut self, conn: &Connection, repo: i64, at: i64) -> Result<MainBefore> {
+        let e = |e| Error::cache("read main before a landing", e);
+        let here: Option<(String, i64)> = conn
+            .prepare_cached(
+                "SELECT c.event_key, e.occurred_at_ms FROM main_chain m
+                 JOIN landed_commits c ON c.repo_db_id = m.repo_db_id AND c.oid = m.oid
+                 JOIN events e ON e.event_key = c.event_key
+                 WHERE m.repo_db_id = ?1 AND m.seq = ?2",
+            )
+            .and_then(|mut s| {
+                s.query_row(params![repo, at], |r| Ok((r.get(0)?, r.get(1)?)))
+                    .optional()
+            })
+            .map_err(e)?;
+        let Some((event, landed_ms)) = here else {
+            // Its landing is not stored: what came before it is not known.
+            return Ok(MainBefore {
+                last: None,
+                red: true,
+            });
+        };
+        let last: Option<i64> = conn
+            .prepare_cached(
+                "SELECT m.seq FROM main_chain m
+                 LEFT JOIN landed_commits c ON c.repo_db_id = m.repo_db_id AND c.oid = m.oid
+                 WHERE m.repo_db_id = ?1 AND m.seq < ?2 AND c.event_key IS NOT ?3
+                 ORDER BY m.seq DESC LIMIT 1",
+            )
+            .and_then(|mut s| {
+                s.query_row(params![repo, at, event], |r| r.get(0))
+                    .optional()
+            })
+            .map_err(e)?;
+        let Some(last) = last else {
+            return Ok(MainBefore {
+                last: None,
+                red: false,
+            });
+        };
+        // A workflow whose newest result then was red, also one that this
+        // landing did not run. One with no run for a week is stale (#907).
+        let since = landed_ms - crate::landed::STALE_AFTER_MS;
+        let workflow = (self.results(conn, repo)?.values()).any(|runs| {
+            let newest = runs.range(..=last).next_back();
+            newest.is_some_and(|(_, r)| !r.green && r.created_at_ms >= since)
+        });
+        if workflow {
+            return Ok(MainBefore {
+                last: Some(last),
+                red: true,
+            });
+        }
+        // The newest settled rollup then. One that failed counts as red,
+        // also when its checks were not read, but for one whose checks
+        // were only cancelled (#900).
+        let rollup: Option<(i64, String)> = conn
+            .prepare_cached(
+                "SELECT m.seq, c.rollup_state FROM main_chain m
+                 JOIN landed_commits c ON c.repo_db_id = m.repo_db_id AND c.oid = m.oid
+                 WHERE m.repo_db_id = ?1 AND m.seq <= ?2 AND c.rollup_read_ms IS NOT NULL
+                   AND c.rollup_state IN ('SUCCESS', 'FAILURE', 'ERROR')
+                 ORDER BY m.seq DESC LIMIT 1",
+            )
+            .and_then(|mut s| {
+                s.query_row(params![repo, last], |r| Ok((r.get(0)?, r.get(1)?)))
+                    .optional()
+            })
+            .map_err(e)?;
+        let red = match rollup {
+            Some((seq, state)) if state != "SUCCESS" => {
+                let known = self.rollups(conn, repo)?.on_chain.get(&seq);
+                known
+                    .and_then(|s| s.names.as_ref())
+                    .is_none_or(|n| !n.failed.is_empty())
+            }
+            _ => false,
+        };
+        Ok(MainBefore {
+            last: Some(last),
+            red,
+        })
+    }
+
     /// One repo's settled rollups on its chain.
     fn rollups(&mut self, conn: &Connection, repo: i64) -> Result<&RollupResults> {
         Ok(match self.rollups.entry(repo) {
@@ -11421,6 +11516,9 @@ struct CheckResults {
     /// The landings whose read rollup does not name it, as failed or as
     /// cancelled, after `at`: it passed there or did not run.
     not_named: std::collections::BTreeSet<i64>,
+    /// The landings before `at` whose rollup names it as passed, with each
+    /// of its checks that failed at `at` (`FailedGroup::passed_in`).
+    named: std::collections::BTreeSet<i64>,
 }
 
 impl RollupResults {
@@ -11535,10 +11633,20 @@ impl RollupResults {
                 },
             );
         }
+        let here = (self.on_chain.get(&at))
+            .and_then(|s| s.names.as_ref())
+            .and_then(|n| n.failed.iter().find(|f| f.name == name));
+        let named = (self.on_chain.range(..at))
+            .filter(|(_, s)| {
+                (here.zip(s.passed.as_deref())).is_some_and(|(red, p)| red.passed_in(p))
+            })
+            .map(|(seq, _)| *seq)
+            .collect();
         CheckResults {
             results,
             from_ms: self.on_chain.values().map(|s| s.landed_ms).min(),
             not_named,
+            named,
         }
     }
 }
@@ -11593,12 +11701,28 @@ enum After<'a> {
     /// An Actions workflow, by its ID: the runs lists.
     Runs(u64),
     /// Another check: the stored rollups, with the landings whose read
-    /// rollup does not name it (`CheckResults::not_named`).
-    Rollups(&'a std::collections::BTreeSet<i64>),
+    /// rollup does not name it (`CheckResults::not_named`), and those
+    /// before it whose rollup names it as passed (`CheckResults::named`).
+    Rollups {
+        not_named: &'a std::collections::BTreeSet<i64>,
+        named: &'a std::collections::BTreeSet<i64>,
+    },
+}
+
+/// What the stored facts say of the branch before one landing (#670).
+struct MainBefore {
+    /// The chain number of the newest commit that is not of this landing:
+    /// not of its event, its push or its group of the merge queue. `None`:
+    /// none is stored.
+    last: Option<i64>,
+    /// A workflow or check of the branch was red then, or whether one was
+    /// is not known: what is red here did not turn a green main red.
+    red: bool,
 }
 
 /// A red workflow at chain number `at`: its streak, and the commits
 /// between the last green run and the first red one (NEX-68).
+#[allow(clippy::too_many_arguments)]
 fn red_workflow(
     conn: &Connection,
     repo: i64,
@@ -11607,11 +11731,24 @@ fn red_workflow(
     at: i64,
     complete_ms: Option<i64>,
     after: After<'_>,
+    before: &MainBefore,
 ) -> Result<crate::landed::RedWorkflow> {
     use crate::landed::{CHANGES_SHOWN, Change, PrLink, RedWorkflow, streak};
     // Without complete lists, nothing before this run is known.
     let s = streak(runs, at, complete_ms.unwrap_or(i64::MAX));
     let red_at_newest = s.green_again.is_none() && s.green_on_retry.is_none();
+    // Main was green when this landing came (#670): no commit of another
+    // landing after the last green one, and for another app's check, that
+    // one's rollup names it as passed: a rollup that passed alone does not
+    // say that the check ran (#905).
+    let green_before = !before.red
+        && s.last_green.is_some_and(|green| {
+            before.last.is_none_or(|last| green >= last)
+                && match after {
+                    After::Runs(_) => true,
+                    After::Rollups { named, .. } => named.contains(&green),
+                }
+        });
     // When a chain commit landed; `None`: its landing is not stored.
     let landed_at = |seq: i64| -> Result<Option<i64>> {
         conn.prepare_cached(
@@ -11664,7 +11801,7 @@ fn red_workflow(
             };
             (last_run, next, None)
         }
-        After::Rollups(not_named) => {
+        After::Rollups { not_named, .. } => {
             let next = not_named.range(s.newest + 1..).next().copied();
             (
                 s.newest,
@@ -11739,6 +11876,7 @@ fn red_workflow(
             None
         },
         last_green: s.last_green.map(&oid_at).transpose()?,
+        green_before,
         runs_from_ms: complete_ms,
         changes,
         changes_total,

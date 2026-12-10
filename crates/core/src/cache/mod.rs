@@ -2354,6 +2354,19 @@ impl Cache {
             .await
     }
 
+    /// Up to which event of the log no process took the news for an alert.
+    /// See [`write::log_news_to`].
+    pub async fn log_news_to(&self) -> Result<Option<i64>> {
+        self.call(|conn| write::log_news_to(conn)).await
+    }
+
+    /// The log's news for an alert up to event `upto`, each once over
+    /// every process and restart. See [`write::take_log_news`].
+    pub async fn take_log_news(&self, upto: i64) -> Result<Vec<crate::follow_log::News>> {
+        self.call(move |conn| write::take_log_news(conn, upto))
+            .await
+    }
+
     /// The followed PRs whose detail the world sync reads again: those
     /// that no list reads (#928), then listed ones with auto-merge on and
     /// an old detail (#948), claimed for that read: at most `per_sync`, and

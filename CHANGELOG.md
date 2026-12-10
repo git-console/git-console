@@ -7,6 +7,21 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- A change you follow tells you when it leaves its path (#670). While you
+  are away, ngt alerts: main is red since it landed, it left the merge
+  queue, it was reverted, it was released. `[alerts] on` has the names
+  `main_failed`, `left_queue`, `reverted` and `released`, on by default; a
+  list of your own stays as it is. A restart neither repeats nor loses
+  one. Two ngt share them: with different scopes, an alert can be lost.
+- A followed PR that is off track after its merge, or that left the merge
+  queue, is a row of `:next` in YOUR MOVE and of `ngt next` (reasons
+  `main_red_since`, `main_failing`, `reverted`, `left_queue`; new fields
+  `state` and `meta.follows_error`). `/` takes `reason:off-track`. A
+  reverted one stays 7 days, and now says when it was reverted (#670).
+- The top line says `2 off track` beside the red badge, with `+` where
+  some are not known, and its age once the facts are old (#670).
+- Landed takes `is:followed`, also `ngt landed --filter`, and its red line
+  says when the first red landing is one you follow (#670).
 - `ngt watch mine` prints what happens to every change you follow, as it
   comes (#670): your PRs, and the PRs and issues you chose with `*`. Each
   event is one JSON line with the command that shows it now, once, as
@@ -2997,6 +3012,11 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- `main is red since it landed` needs proof that main was green when the
+  change came, and then says so from the first failure (#670). Before, it
+  waited for a second red landing, and it took any older green run as
+  proof: also when a landing in between had no finished run, or when main
+  was red by another check. Without proof it reads `its CI on main fails`.
 - A time no longer stands alone on a wrapped row of a preview, the PR
   view, the issue view or triage (NEX-251): the Merge line breaks before
   `threads · just now`.

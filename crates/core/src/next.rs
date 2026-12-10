@@ -8,7 +8,8 @@
 //! CI, or my unsent review on any PR (#676); mine blocked by something I
 //! can act on; review threads that wait on my reply (NEX-343), or a
 //! comment that asks me since my last word (NEX-372); mine ready to
-//! merge or in the merge queue. A PR
+//! merge or in the merge queue. A PR I follow that is off track after its
+//! merge, or left the merge queue, is a row too (NEX-438). A PR
 //! of mine that waits only on others (reviews to come, checks that run)
 //! is not in the queue. The rows show in lanes (`Lane`); within a lane,
 //! the order of `derive` (NEX-341).
@@ -20,6 +21,7 @@ pub mod issues;
 use crate::merge::{Blocker, QueueEntry, Verdict};
 use crate::review::{Opinions, ReviewNow};
 use crate::session::Section;
+use crate::standing::{Off, Standing, Track};
 pub use issues::{IssueRow, IssueSource, IssueUnknown};
 use ngt_proto::{CiState, ReviewDecision};
 
@@ -333,6 +335,54 @@ pub enum Reason {
     /// My own review on the PR is not sent yet (#676): GitHub shows a
     /// pending review to its writer alone. As the stored detail saw it.
     Unsent(crate::cache::PendingReviewRecord),
+    /// I follow it, and it left its path after its merge or in the merge
+    /// queue (NEX-438, `off_track`): its standing's reason.
+    OffTrack(Off),
+}
+
+/// How long a reverted change stays in YOUR MOVE, from its revert (#670):
+/// nothing is left to resolve there. Following keeps it. A choice of the
+/// agents (review of #1004), not yet the founder's.
+pub const REVERTED_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+
+/// The followed PRs that are a row of the queue by where they stand, with
+/// that standing (NEX-438, doc 69, decision 3): main is red since they
+/// landed, their CI on main fails, they were reverted in the last
+/// `REVERTED_MS` (or at a time not known), or they left the merge queue.
+/// What else is off track on an open PR (its checks, its review, a
+/// conflict) has its own reasons. Not a muted one, not one 30 days past its
+/// end, and not one that ngt stores no row of: Following shows that one,
+/// and an issue, whose fix it may be.
+pub fn off_track(
+    view: &crate::followed::FollowedView,
+    now_ms: i64,
+) -> impl Iterator<Item = (&PrSummary, &Standing)> {
+    (view.followed().filter(|r| !r.past_end)).filter_map(move |r| {
+        let (crate::followed::What::Pr(_, Some(pr)), Some(standing)) = (&r.what, &r.standing)
+        else {
+            return None;
+        };
+        let over = |since: i64| now_ms.saturating_sub(since) > REVERTED_MS;
+        let done = matches!(off_reason(standing)?, Off::Reverted(_))
+            && standing.since_ms.is_some_and(over);
+        (!done).then_some((&**pr, standing))
+    })
+}
+
+/// The off reason of a standing that puts its PR in the queue.
+fn off_reason(standing: &Standing) -> Option<&Off> {
+    match &standing.track {
+        Track::Off(
+            why @ (Off::Reverted(_) | Off::MainRedSince | Off::MainFailing | Off::LeftQueue(_)),
+        ) => Some(why),
+        _ => None,
+    }
+}
+
+/// `Reason::OffTrack`'s code for a change with this standing; `None`: it
+/// is no row of the queue by where it stands.
+pub fn off_code(standing: &Standing) -> Option<&'static str> {
+    off_reason(standing).map(Off::as_str)
 }
 
 /// Review threads that wait on my reply (NEX-343), by
@@ -417,6 +467,8 @@ impl Reason {
             Reason::Replies(_) => "threads_wait_on_me",
             Reason::Asked(_) => "asked",
             Reason::Unsent(_) => "unsent_review",
+            // As the standing names it.
+            Reason::OffTrack(why) => why.as_str(),
         }
     }
 
@@ -426,7 +478,10 @@ impl Reason {
             Reason::ReviewRequested => 1,
             Reason::ReReview => 2,
             // My unsent review (#676): the next step is mine.
-            Reason::ChangesRequestedOnMine | Reason::CiFailedOnMine | Reason::Unsent(_) => 3,
+            Reason::ChangesRequestedOnMine
+            | Reason::CiFailedOnMine
+            | Reason::Unsent(_)
+            | Reason::OffTrack(_) => 3,
             Reason::Blocked(_) => 4,
             Reason::InMergeQueue(_) | Reason::ReadyToMerge => 5,
             Reason::Replies(_) | Reason::Asked(_) => 6,
@@ -447,7 +502,9 @@ pub enum Lane {
     /// PR row is in it; it orders the issue rows among the PR lanes.
     YourIssues,
     /// My PR: changes requested, CI failed, or a blocker I can fix. Or
-    /// any PR with my unsent review (#676), when no review is asked of me.
+    /// any PR with my unsent review (#676), when no review is asked of me,
+    /// and a followed PR off track after its merge or out of the merge
+    /// queue (NEX-438).
     YourMove,
     /// Review threads wait on my reply, or a comment asks me, and no
     /// reason above holds (NEX-343, NEX-372, Graphite's "Returned to
@@ -657,9 +714,14 @@ pub struct NextRow {
     /// when the stored detail says I have none. `None`: not known (no
     /// detail, or a detail read before ngt asked).
     pub unsent_mark: Option<Option<String>>,
+    /// Why it is off track (`Reason::OffTrack`'s code), for the snooze
+    /// (NEX-438): `Some(None)` when it is not. `None`: not known, as what
+    /// is followed was not read.
+    pub off_mark: Option<Option<&'static str>>,
     /// My PR in YOUR MOVE or READY TO MERGE: when the fact that gave me
-    /// the move came to be (NEX-441, `my_move_ms`). `None`: not such a
-    /// row, or its time is not stored.
+    /// the move came to be (NEX-441, `my_move_ms`); a followed PR off
+    /// track: since when (NEX-438), the older of the two. `None`: not such
+    /// a row, or its time is not stored.
     pub move_since_ms: Option<i64>,
     /// What the head's approvals say (#672): `approval:old`,
     /// `approval:bot`, and the row's mark. From the stored detail the
@@ -784,9 +846,11 @@ impl NextRow {
     /// (`|replies=<id>`, NEX-343); and when its words are known, when the
     /// newest word that asks me was written (`|asked=<ms>`, 0 for none,
     /// NEX-372); and when my unsent review is known, its node ID
-    /// (`|pending=<ID>`, `-` for none, #676). A snooze wakes when a newer
-    /// comment waits, a newer word asks, or I start a new review
-    /// (`snooze::holds_row`).
+    /// (`|pending=<ID>`, `-` for none, #676); and when what is followed
+    /// is known, why it is off track (`|off=<code>`, `-` for not,
+    /// NEX-438). A snooze wakes when a newer comment waits, a newer word
+    /// asks, I start a new review, or the PR goes off track for another
+    /// reason (`snooze::holds_row`).
     pub fn fingerprint(&self) -> String {
         let mut out = fingerprint(&self.pr);
         if let Some(n) = self.reply_mark {
@@ -797,6 +861,9 @@ impl NextRow {
         }
         if let Some(id) = &self.unsent_mark {
             out.push_str(&format!("|{PENDING}{}", id.as_deref().unwrap_or("-")));
+        }
+        if let Some(off) = self.off_mark {
+            out.push_str(&format!("|{OFF}{}", off.unwrap_or("-")));
         }
         out
     }
@@ -862,6 +929,11 @@ pub struct NextQueue {
     pub issue_unknown: IssueUnknown,
     /// Each built-in issue search's freshness: `None` when never synced.
     pub issue_sources: Vec<(IssueSource, Option<SyncStatus>)>,
+    /// What is followed was read whole (NEX-438). `false`: a followed PR
+    /// off track may be missing, so no snooze of one is dropped.
+    pub followed_known: bool,
+    /// Why the follow file was not read: my PRs alone are then followed.
+    pub followed_problem: Option<String>,
 }
 
 impl NextQueue {
@@ -904,6 +976,9 @@ pub struct Inputs {
     /// when the read asked for them (`Cache::next_inputs_with_standings`,
     /// the session's read). Empty when not asked.
     pub standings: std::collections::HashMap<ngt_proto::PrId, crate::standing::Standing>,
+    /// What is followed (NEX-438), as `Cache::followed` read it. `None`:
+    /// not read.
+    pub followed: Option<std::sync::Arc<crate::followed::FollowedView>>,
 }
 
 /// A stored detail as `:next` reads it (#963): each search reads only
@@ -1012,6 +1087,7 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
                 reply_mark: None,
                 ask_mark: None,
                 unsent_mark: None,
+                off_mark: None,
                 move_since_ms: None,
                 standing: None,
                 approvals: Default::default(),
@@ -1265,13 +1341,48 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
             mark_unseen(&mut rows[i], &inputs.syncs, Source::Mine, pr);
         }
     }
+    // What I follow that left its path (NEX-438): a row of its own, or one
+    // more reason of the row it has.
+    let followed_known = (inputs.followed.as_ref())
+        .is_some_and(|v| v.problem.is_none() && v.read_at_ms.is_some() && v.held_out == Some(0));
+    // The PRs with a reason that has a time of its own, or none known.
+    let moves: std::collections::HashSet<ngt_proto::PrId> = (rows.iter())
+        .filter(|r| {
+            let replies = |x: &Reason| matches!(x, Reason::Replies(_) | Reason::Asked(_));
+            !r.reasons.iter().all(replies)
+        })
+        .map(|r| r.pr.id.clone())
+        .collect();
+    let mut off_of: HashMap<ngt_proto::PrId, Standing> = HashMap::new();
+    for (pr, standing) in inputs.followed.iter().flat_map(|v| off_track(v, now_ms)) {
+        let Some(why) = off_reason(standing) else {
+            continue;
+        };
+        let i = add(pr, Reason::OffTrack(why.clone()), &mut rows);
+        let since = standing.since_ms;
+        rows[i].move_since_ms = match moves.contains(&pr.id) {
+            // Of several, the oldest; one not known can be the oldest.
+            true => (rows[i].move_since_ms.zip(since)).map(|(a, b)| a.min(b)),
+            false => since,
+        };
+        // A standing as of its last read says its age where WAIT stands.
+        rows[i].facts_at_ms = (rows[i].facts_at_ms).or(standing.old_at(now_ms));
+        off_of.insert(pr.id.clone(), standing.clone());
+    }
     for row in &mut rows {
+        let off = off_of.get(&row.pr.id);
+        let why = off.and_then(off_code);
+        row.off_mark = (followed_known || why.is_some()).then_some(why);
         row.reply_mark = marks.get(&row.pr.id).copied().flatten();
         row.ask_mark = ask_marks.get(&row.pr.id).copied();
         row.unsent_mark = unsent_marks.get(&row.pr.id).cloned();
         let detail = inputs.details.get(&row.pr.id).map(|n| &n.detail);
         row.approvals = crate::checked::head_approvals(&row.pr, detail);
-        row.standing = inputs.standings.get(&row.pr.id).cloned();
+        // Off track by the followed read: one standing says both.
+        row.standing = match off {
+            Some(s) => Some(s.clone()),
+            None => inputs.standings.get(&row.pr.id).cloned(),
+        };
         row.reasons.sort_by_key(Reason::group);
         if row.group() <= 2 {
             row.gates = Gate::of(&row.pr);
@@ -1295,6 +1406,8 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
         issues,
         issue_unknown,
         issue_sources: inputs.issues.syncs,
+        followed_known,
+        followed_problem: inputs.followed.and_then(|v| v.problem.clone()),
     }
 }
 
@@ -1497,6 +1610,8 @@ const REPLIES: &str = "replies=";
 const ASKED: &str = "asked=";
 /// The prefix of a fingerprint's unsent review part (#676).
 const PENDING: &str = "pending=";
+/// The prefix of a fingerprint's off track part (NEX-438).
+const OFF: &str = "off=";
 
 /// Snoozed PRs, one file per account in the state directory: the cache
 /// can be rebuilt, the snoozes cannot. PR ID to the fingerprint it was
@@ -1606,7 +1721,8 @@ pub mod snooze {
     /// nothing. A part the snooze was taken without (before NEX-343,
     /// NEX-372 or #676, or with that fact not known), or that the row
     /// does not know now, is not compared: such a snooze compares the
-    /// rest, as `holds`.
+    /// rest, as `holds`. It wakes too when the PR is off track for
+    /// another reason than then (NEX-438, `off_holds`).
     pub fn holds_row(snoozes: &Snoozes, row: &super::NextRow) -> bool {
         let Some(at) = snoozes.get(&row.pr.id.to_string()) else {
             return false;
@@ -1625,6 +1741,39 @@ pub mod snooze {
                 (Some(then), Some(Some(now))) => then.as_deref() == Some(now.as_str()),
                 _ => true,
             }
+            && off_holds(&then, row.off_mark.flatten(), &row.pr)
+    }
+
+    /// Whether the snooze part of a PR that is off track now for `off`
+    /// still holds (NEX-438): it was snoozed at that reason. Back on its
+    /// path wakes nothing. A snooze with no such part was taken before
+    /// NEX-438, when only open PRs were in the queue: a PR that merged
+    /// since is not the PR that was snoozed.
+    fn off_holds(then: &Marks, off: Option<&str>, pr: &crate::cache::PrSummary) -> bool {
+        match (&then.off, off) {
+            (_, None) => true,
+            (Some(then), Some(off)) => then.as_deref() == Some(off),
+            (None, Some(_)) => pr.state == ngt_proto::PrState::Open,
+        }
+    }
+
+    /// `holds` for a followed PR that is off track for `off` (`None`: it
+    /// is not), with no row at hand: what an alert asks (NEX-438).
+    pub fn holds_change(
+        snoozes: &Snoozes,
+        pr: &crate::cache::PrSummary,
+        off: Option<&str>,
+    ) -> bool {
+        let Some(at) = snoozes.get(&pr.id.to_string()) else {
+            return false;
+        };
+        let (base, then) = split_marks(at);
+        holds_at(base, pr) && off_holds(&then, off, pr)
+    }
+
+    /// The snooze `at` was taken of a PR off track (NEX-438).
+    pub(super) fn was_off(at: &str) -> bool {
+        matches!(split_marks(at).1.off, Some(Some(_)))
     }
 
     /// The parts a `:next` row adds to the PR's fingerprint.
@@ -1634,14 +1783,16 @@ pub mod snooze {
         asked: Option<i64>,
         /// `Some(None)`: none then (`-`).
         pending: Option<Option<String>>,
+        /// `Some(None)`: not off track then (`-`).
+        off: Option<Option<String>>,
     }
 
     /// A stored fingerprint without its row parts (`|replies=`,
-    /// `|asked=`, `|pending=`), and those parts. No part of the PR's own fingerprint
+    /// `|asked=`, `|pending=`, `|off=`), and those parts. No part of the PR's own fingerprint
     /// holds `=`, so the row parts start at the first part with one.
     fn split_marks(at: &str) -> (&str, Marks) {
         let mut marks = Marks::default();
-        let found = [super::REPLIES, super::ASKED, super::PENDING]
+        let found = [super::REPLIES, super::ASKED, super::PENDING, super::OFF]
             .into_iter()
             .filter_map(|p| at.find(&format!("|{p}")))
             .min();
@@ -1655,6 +1806,8 @@ pub mod snooze {
                 marks.asked = n.parse().ok();
             } else if let Some(id) = part.strip_prefix(super::PENDING) {
                 marks.pending = Some((id != "-").then(|| id.to_owned()));
+            } else if let Some(off) = part.strip_prefix(super::OFF) {
+                marks.off = Some((off != "-").then(|| off.to_owned()));
             } else {
                 // Not a fingerprint of this form: compare it whole.
                 return (at, Marks::default());
@@ -1756,6 +1909,9 @@ pub fn split(mut queue: NextQueue, snoozes: &snooze::Snoozes) -> (Shown, Vec<Str
             snoozes
                 .keys()
                 .filter(|id| !issue_key(id) && !seen.contains(*id))
+                // The searches do not say whether a followed PR is still
+                // off track: what is followed does (NEX-438).
+                .filter(|id| queue.followed_known || !snooze::was_off(&snoozes[*id]))
                 .cloned(),
         );
     }
@@ -1992,6 +2148,7 @@ mod tests {
                     reply_mark: None,
                     ask_mark: None,
                     unsent_mark: None,
+                    off_mark: None,
                     move_since_ms: None,
                     standing: None,
                     approvals: Default::default(),
@@ -2193,6 +2350,7 @@ mod tests {
                 reply_mark: None,
                 ask_mark: None,
                 unsent_mark: None,
+                off_mark: None,
                 move_since_ms: None,
                 standing: None,
                 approvals: Default::default(),
@@ -2256,6 +2414,7 @@ mod tests {
                 reply_mark: None,
                 ask_mark: None,
                 unsent_mark: None,
+                off_mark: None,
                 move_since_ms: None,
                 standing: None,
                 approvals: Default::default(),
@@ -2683,6 +2842,147 @@ mod tests {
         assert!(holds(at.clone(), &row));
         // A new head still wakes it.
         assert!(!holds(format!("other{at}"), &row));
+    }
+
+    /// NEX-438 (founder, 2026-11-24): what I follow that left its path
+    /// after its merge, or the merge queue, is one row in YOUR MOVE, with
+    /// its standing's reason and since when. A PR with a row keeps one,
+    /// with one reason more. Another off reason is the PR's own row's; a
+    /// muted change, one past its end, one on its path and one that is
+    /// not known have none.
+    #[test]
+    fn a_followed_change_off_track_is_one_row_in_your_move() {
+        use crate::followed::tests::{MIN, NOW, off, view};
+        use crate::standing::{Follow, Unknown as NotKnown};
+        let left = || Off::LeftQueue(Some("CI_FAILED".into()));
+        let mut reverted = off(3, Off::Reverted(Some(9)));
+        reverted.standing.as_mut().unwrap().since_ms = None;
+        let mut muted = off(6, Off::MainRedSince);
+        muted.follow = Follow::Muted;
+        let mut past = off(7, Off::MainRedSince);
+        past.past_end = true;
+        let mut on = off(8, Off::MainRedSince);
+        on.standing.as_mut().unwrap().track = Track::On;
+        let mut unknown = off(9, Off::MainRedSince);
+        unknown.standing.as_mut().unwrap().track = Track::Unknown(NotKnown::CiNotKnown);
+        let mut old = off(10, Off::MainFailing);
+        let at = NOW - 120 * MIN;
+        let s = old.standing.as_mut().unwrap();
+        (s.as_of_ms, s.old_after_ms) = (Some(at), Some(at + MIN));
+        // My open PR: its CI fails, and it left the queue.
+        let left_row = off(2, left());
+        let crate::followed::What::Pr(_, Some(open)) = &left_row.what else {
+            unreachable!()
+        };
+        let mut mine = (**open).clone();
+        mine.details = pr(2, "abc", Some(CiState::Failure)).details;
+        let rows = vec![
+            off(1, Off::MainRedSince),
+            left_row,
+            reverted,
+            off(5, Off::Conflict),
+            muted,
+            past,
+            on,
+            unknown,
+            old,
+        ];
+        let inputs = |rows| Inputs {
+            mine: vec![mine.clone()],
+            followed: Some(std::sync::Arc::new(view(rows))),
+            ..Inputs::default()
+        };
+        let q = derive(inputs(rows), NOW);
+        let row = |n: u64| q.rows.iter().find(|r| r.pr.id.number == n).unwrap();
+        let codes = |n| row(n).reasons.iter().map(Reason::code).collect::<Vec<_>>();
+        let mut numbers: Vec<u64> = q.rows.iter().map(|r| r.pr.id.number).collect();
+        numbers.sort_unstable();
+        assert_eq!(numbers, [1, 2, 3, 10], "one row each");
+        assert!(q.rows.iter().all(|r| r.lane() == Lane::YourMove));
+        assert_eq!(codes(1), ["main_red_since"]);
+        assert_eq!(codes(2), ["ci_failed_on_mine", "left_queue"]);
+        assert_eq!(codes(3), ["reverted"]);
+        assert_eq!(codes(10), ["main_failing"]);
+        // WAIT: since it left its path; `?` with no stored time. My PR's
+        // failed check has no time here, and it can be the older one.
+        assert_eq!(row(1).waits_since_ms(), Some(NOW - 20 * MIN));
+        assert_eq!(row(2).waits_since_ms(), None);
+        assert_eq!(row(3).waits_since_ms(), None);
+        // Old facts say their age there.
+        assert_eq!(
+            (row(1).old_facts(NOW), row(10).old_facts(NOW)),
+            (None, Some(at))
+        );
+        assert!(row(1).standing.is_some(), "its cells and its words");
+        // Alone, out of the queue: since it left.
+        let mut alone = inputs(vec![off(2, left())]);
+        alone.mine.clear();
+        let q = derive(alone, NOW);
+        assert_eq!(q.rows[0].waits_since_ms(), Some(NOW - 20 * MIN));
+        // Not read: no row, never a guess.
+        assert!(derive(Inputs::default(), NOW).rows.is_empty());
+    }
+
+    /// Review of #1004: a reverted change leaves YOUR MOVE 7 days after
+    /// its revert: nothing is left to resolve. What has no known time, and
+    /// what is off track for another reason, stays.
+    #[test]
+    fn a_reverted_change_leaves_your_move_after_a_week() {
+        use crate::followed::tests::{NOW, off, view};
+        let at = |number, why, ago: Option<i64>| {
+            let mut row = off(number, why);
+            row.standing.as_mut().unwrap().since_ms = ago.map(|a| NOW - a);
+            row
+        };
+        let reverted = || Off::Reverted(None);
+        let inputs = Inputs {
+            followed: Some(std::sync::Arc::new(view(vec![
+                at(1, reverted(), Some(REVERTED_MS)),
+                at(2, reverted(), Some(REVERTED_MS + 1)),
+                at(3, reverted(), None),
+                at(4, Off::MainRedSince, Some(REVERTED_MS + 1)),
+            ]))),
+            ..Inputs::default()
+        };
+        let q = derive(inputs, NOW);
+        let mut numbers: Vec<u64> = q.rows.iter().map(|r| r.pr.id.number).collect();
+        numbers.sort_unstable();
+        assert_eq!(numbers, [1, 3, 4]);
+    }
+
+    /// NEX-438: a row off track snoozes as the others: until it is off
+    /// track for another reason. A snooze of an open PR from before does
+    /// not hold it once it merged. While what is followed is not known,
+    /// no read drops the snooze of such a row.
+    #[test]
+    fn a_snooze_of_a_change_off_track_holds_until_its_reason_changes() {
+        use crate::followed::tests::{NOW, off, view};
+        let queue_of = |rows: Option<Vec<crate::followed::FollowedRow>>| {
+            let inputs = Inputs {
+                syncs: Source::ALL.iter().map(|s| (*s, sync(true))).collect(),
+                followed: rows.map(|r| std::sync::Arc::new(view(r))),
+                ..Inputs::default()
+            };
+            derive(inputs, NOW)
+        };
+        let red = queue_of(Some(vec![off(1, Off::MainRedSince)]));
+        let id = red.rows[0].pr.id.to_string();
+        let at = red.rows[0].fingerprint();
+        assert!(at.ends_with("|off=main_red_since"), "{at}");
+        let snoozes = snooze::Snoozes::from([(id.clone(), at.clone())]);
+        let (shown, woken) = split(red, &snoozes);
+        assert_eq!((shown.queue.rows.len(), shown.snoozed.len()), (0, 1));
+        assert!(woken.is_empty());
+        let (shown, woken) = split(queue_of(Some(vec![off(1, Off::Reverted(None))])), &snoozes);
+        assert_eq!((shown.queue.rows.len(), woken), (1, vec![id.clone()]));
+        // Snoozed while it was open, with no such part.
+        let before = at.strip_suffix("|off=main_red_since").unwrap().to_owned();
+        let before = snooze::Snoozes::from([(id.clone(), before)]);
+        let (shown, _) = split(queue_of(Some(vec![off(1, Off::MainRedSince)])), &before);
+        assert_eq!(shown.queue.rows.len(), 1, "the merge is a change");
+        // Not known: kept. Known, and back on its path: dropped.
+        assert!(split(queue_of(None), &snoozes).1.is_empty());
+        assert_eq!(split(queue_of(Some(vec![])), &snoozes).1, [id]);
     }
 
     /// NEX-372: the built-in search for others' PRs finds those I

@@ -430,7 +430,7 @@ filter = "cli/cli rust-lang/rust"
   | Issues and their tab counts | applies |
   | `:ci`, MY PRS and MERGE QUEUE | applies |
   | `:search`, PRs | applies |
-  | PR alerts; `outside scope` on a PR you open | applies |
+  | PR alerts, and those of a change you follow; `outside scope` on a PR you open | applies |
   | `:search`, landed commits | does not apply: `label:bug does not apply to commits` |
   | Activity | does not apply: an event has no labels |
   | Landed, its releases and Health | does not apply: ngt stores no labels with a landing, and few of their PRs |
@@ -644,12 +644,13 @@ follow the skill and accidents, not an agent that ignores it.
 
 ```toml
 [alerts]
-on = ["review_requested", "ci_failed_on_mine", "main_red"]
+on = ["review_requested", "ci_failed_on_mine", "main_red",
+      "main_failed", "left_queue", "reverted", "released"]
 ```
 
 | Key | Values | Default |
 |---|---|---|
-| `on` | a list of `review_requested`, `ci_failed_on_mine`, `main_red` | all three |
+| `on` | a list of `review_requested`, `ci_failed_on_mine`, `main_red`, `main_failed`, `left_queue`, `reverted`, `released` | all. A list you wrote stays as it is: add the new names to it |
 
 Alerts (NEX-132) tell you that something needs you while you are away:
 the terminal is unfocused. `on = []`
@@ -662,8 +663,31 @@ error.
 - `main_red`: the newest landed commit of a repo in your world turned
   from green to red (settled CI only; running or unknown CI says
   nothing).
+- Of a change you follow (#670, `follow.md`):
+  - `main_failed`: main was green, and is red since the change landed.
+    Only where the stored runs prove both: when the landing before it has
+    no finished run, or main was red by another check, `main_red` alone
+    rings for the branch.
+  - `left_queue`: it left the merge queue.
+  - `reverted`: a commit on main reverted it.
+  - `released`: the first stable release holds it, or a prerelease in a
+    repo that has only ever published prereleases.
 
-The first read after ngt starts, or after an account switch, is the
+The four of a change you follow come from the log of what you follow
+(`follow.md`, section 3), not from what one ngt remembers: a restart
+neither repeats nor loses one. Two ngt on one account share that log: each
+event goes to one of them, which judges it by its own scope, its own `on`
+and whether you are at its terminal. So with two ngt that have different
+scopes, an alert can be lost: the one that takes the event stays quiet,
+and the other never sees it. What
+came while ngt was closed is one alert at most, which names the first
+change and counts the rest: `ngt: org/api#4809: CI on main fails since it
+landed, and 2 more`. A muted or snoozed change, one outside the scope,
+and one that is on its path again never alert, and nor does what ngt does
+not know. When a change you follow turns a branch red, the alert names
+the change, and `main_red` says nothing of that branch.
+
+For the other three, the first read after ngt starts, or after an account switch, is the
 baseline: nothing alerts until a later read shows something new. A
 snoozed PR never alerts, and one that wakes is not new. A PR is known by
 its stable ID, so a renamed repo alerts nothing. One alert per read: the first item and how
@@ -686,7 +710,8 @@ after it, and an open `:next` refreshes its searches and details at the focused
 `:ci` read, by their rule (#662): the newest landed commit with settled CI
 among each repo's newest 20 of the last 30 days (200 when all 20 still
 run), so a quiet repo's first red alerts too. A commit that is red again
-after its CI ran again does not alert again. With `main_red` on, my world keeps syncing at the away pace
+after its CI ran again does not alert again. With `main_red` or one of
+the four of a change you follow on, my world keeps syncing at the away pace
 (every 15 minutes). Both go on until no key came for 8 hours; then ngt
 waits for you, as it does without alerts after 30 minutes.
 

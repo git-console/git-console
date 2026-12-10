@@ -3525,6 +3525,25 @@ struct Session<P> {
     alerts: Vec<crate::alert::Kind>,
     next_auto_ms: Option<i64>,
     alert_seen: crate::alert::Seen,
+    /// A world sync ended, here or in another ngt, and no pass of the log
+    /// since took its news (NEX-438): the next one does, and lets
+    /// `red_waits` go. Another pass, such as one after a section sync that
+    /// ends in the middle of a world sync, takes nothing: it would alert a
+    /// change apart from the branch it turned red. What came while ngt was
+    /// closed is in the log by the first one, and alerts as one line.
+    log_due: Arc<std::sync::atomic::AtomicBool>,
+    /// The branches that turned red at the last world sync: they wait for
+    /// the log's pass after it, which can name the change (`alert::join`).
+    red_waits: Vec<(crate::alert::Kind, String)>,
+    /// Where a pass says that it ended, with the log's news.
+    log_told: mpsc::UnboundedSender<LogTold>,
+    /// What is followed, as last sent: what is off track is in `:next`
+    /// (NEX-438).
+    followed: Option<Arc<crate::followed::FollowedView>>,
+    /// `:next` was asked for, so it is sent again when what is off track
+    /// changed, and it did change.
+    next_asked: bool,
+    next_moved: bool,
     /// The red default branches the front-end last got (NEX-292).
     red_mains: Vec<crate::ci::RedMain>,
     /// The last read of them (NEX-268).
@@ -4068,6 +4087,11 @@ impl<P: Provider + Send + Sync> Session<P> {
             self.next_problem = None;
             *lock(&self.snooze_problem) = None;
             self.alert_seen = crate::alert::Seen::default();
+            // A pass of the old account's cache keeps the old flag.
+            self.log_due = Arc::default();
+            self.next_asked = false;
+            self.red_waits.clear();
+            self.followed = None;
             // The front-end drops the old account's red branches too.
             self.red_mains.clear();
             self.mains = crate::ci::Mains::default();
@@ -4402,7 +4426,13 @@ impl<P: Provider + Send + Sync> Session<P> {
                 }
                 if alert {
                     let new = self.alert_seen.new_red(states);
-                    self.alert(new, None).await;
+                    // The log's pass after this sync can name the change
+                    // that turned a branch red: one alert of both.
+                    if self.alerts.contains(&crate::alert::Kind::MainFailed) {
+                        self.red_waits.extend(new);
+                    } else {
+                        self.alert(new, None).await;
+                    }
                 }
                 true
             }
@@ -5539,7 +5569,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         // Alerts keep the world syncing while the user is gone, up to
         // `alert::STOP` (NEX-132).
         let every = crate::events::interval(self.presence()).or_else(|| {
-            (self.alerts.contains(&crate::alert::Kind::MainRed) && self.alerting())
+            (self.alerts.iter().any(|k| k.reads_world()) && self.alerting())
                 .then(|| crate::events::interval(Presence::Away))
                 .flatten()
         });
@@ -6009,10 +6039,20 @@ impl<P: Provider + Send + Sync> Session<P> {
         match answer {
             Answer::Updates(updates) => {
                 for u in updates {
+                    if let Update::Followed(view) = &u {
+                        self.keep_followed(view);
+                    }
                     if !self.send(u).await {
                         return false;
                     }
                 }
+                true
+            }
+            Answer::Log((news, view), snoozes) => {
+                let (scope, now) = (self.scope.scope(), (self.clock)());
+                let told = crate::alert::of_log(&news, &view, &snoozes, scope, &self.alerts, now);
+                let red = std::mem::take(&mut self.red_waits);
+                self.alert(crate::alert::join(red, told), None).await;
                 true
             }
             Answer::Next {
@@ -6041,6 +6081,56 @@ impl<P: Provider + Send + Sync> Session<P> {
                 .await
             }
         }
+    }
+
+    /// A world sync ended: the next pass of the log takes its news.
+    fn world_ended(&self) {
+        if self.alerts.iter().any(|k| k.of_log()) {
+            let due = &self.log_due;
+            due.store(true, std::sync::atomic::Ordering::Release);
+        }
+    }
+
+    /// What is followed, for `:next` (NEX-438): when another change is off
+    /// track, or for another reason, the queue is sent again.
+    fn keep_followed(&mut self, view: &Arc<crate::followed::FollowedView>) {
+        let before = self.followed.replace(view.clone());
+        if !self.next_asked {
+            return;
+        }
+        let now = (self.clock)();
+        let off = |v| crate::next::off_track(v, now).map(|(pr, s)| (&pr.id, &s.track));
+        self.next_moved |= match &before {
+            Some(before) => !off(before.as_ref()).eq(off(view.as_ref())),
+            None => off(view.as_ref()).next().is_some(),
+        };
+    }
+
+    /// A pass of the log ended (NEX-438): judge its news once the snoozes
+    /// are read, after the saves before them. With none, the branches that
+    /// waited for it alert alone.
+    async fn log_pass_ended(&mut self, told: LogTold) -> bool {
+        if (self.shown.as_ref()).is_none_or(|(c, _)| c.path() != told.cache) {
+            return true;
+        }
+        let Some(news) = told.news else {
+            let red = std::mem::take(&mut self.red_waits);
+            self.alert(red, None).await;
+            return true;
+        };
+        // A file that cannot be read is no snooze, as for `:next` (#816).
+        let snoozes = self.snooze_file().map(|p| {
+            self.snoozes
+                .read(move || crate::next::snooze::load(&p).unwrap_or_default())
+        });
+        self.answer_later_as(async move {
+            let snoozes = match snoozes {
+                Some(read) => read.await,
+                None => Default::default(),
+            };
+            Answer::Log(news, snoozes)
+        });
+        true
     }
 
     /// A diff's seen hunks into the local state (NEX-258), off the loop.
@@ -6135,6 +6225,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         let now = (self.clock)();
         let busy = self.log_pass.clone();
         let ticket = self.followed_latest.take();
+        let (tell, due) = (self.log_told.clone(), self.log_due.clone());
         // After the saves before it (`StateFiles::read`). `None`: the read
         // did not end (its job was lost): no "none chosen" either.
         let read = self.follow_file().map(|p| {
@@ -6164,14 +6255,27 @@ impl<P: Provider + Send + Sync> Session<P> {
             if !ticket.is_latest() {
                 return None;
             }
+            use std::sync::atomic::Ordering;
+            // The newest read: it was asked at or after the world sync's
+            // end, so its pass sees all that sync stored (NEX-438).
+            let take = due.swap(false, Ordering::AcqRel);
+            let path = cache.path().to_owned();
+            // No pass: a branch that waits for one alerts alone, and the
+            // log keeps its news for the next world sync.
+            if problem.is_some() && take {
+                let _ = tell.send(LogTold {
+                    cache: path.clone(),
+                    news: None,
+                });
+            }
             // The log's pass (ADR 0036): a job of the cache's writer, after
             // the sync's writes, and never in the answers' queue: the view
             // below is the reader's. With no choices read, no pass: it
             // would find every chosen change gone. One pass at a time
             // (review of #866): while one is queued or runs, a burst of
             // sends adds none; a fact it did not see waits for the next.
-            use std::sync::atomic::Ordering;
-            if problem.is_none() && !busy.swap(true, Ordering::AcqRel) {
+            // But for the one after a world sync, which takes the news.
+            if problem.is_none() && (!busy.swap(true, Ordering::AcqRel) || take) {
                 let (writer, choices) = (cache.clone(), choices.clone());
                 tokio::spawn(async move {
                     /// Frees the flag however the pass ends.
@@ -6182,7 +6286,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                         }
                     }
                     let _done = Done(busy);
-                    match writer.follow_pass(choices, now).await {
+                    match writer.follow_pass(choices.clone(), now).await {
                         Ok(pass) if pass.events > 0 => {
                             tracing::debug!(events = pass.events, "the log's pass stored events");
                         }
@@ -6193,6 +6297,11 @@ impl<P: Provider + Send + Sync> Session<P> {
                             e.log_text()
                         ),
                     }
+                    if !take {
+                        return;
+                    }
+                    let news = log_news(&writer, choices, now).await;
+                    let _ = tell.send(LogTold { cache: path, news });
                 });
             }
             match cache.followed(choices, now).await {
@@ -6296,7 +6405,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         };
         let now = (self.clock)();
         // Each row's standing (#883), in the same read.
-        let inputs = match cache.next_inputs_with_standings(LIST_LIMIT, now).await {
+        let mut inputs = match cache.next_inputs_with_standings(LIST_LIMIT, now).await {
             Ok(i) => i,
             Err(e) => {
                 tracing::warn!(
@@ -6343,6 +6452,8 @@ impl<P: Provider + Send + Sync> Session<P> {
                 .and_then(|s| s.last_synced_at_ms)
                 .is_none_or(|at| now - at >= refresh_after)
         }) || self.next_full_ms.is_none_or(|at| now - at >= refresh_after);
+        // What I follow that is off track, as last sent (NEX-438).
+        inputs.followed.clone_from(&self.followed);
         let queue = crate::next::derive(inputs, now);
         // The snoozes, after the saves before them, and "since you looked"
         // (NEX-261): the heads of the diffs opened. Both reads are queued
@@ -9040,9 +9151,26 @@ type SnoozeProblem = Option<(Option<PathBuf>, String)>;
 /// the cache it is of.
 type Later = Pin<Box<dyn Future<Output = (Option<PathBuf>, Answer)> + Send + Sync>>;
 
+/// A pass of the log ended, or none could run (NEX-438).
+struct LogTold {
+    /// The cache it is of.
+    cache: PathBuf,
+    /// The log's news this process took, with what is followed read after
+    /// the pass. `None`: none.
+    news: Option<LogNews>,
+}
+
+type LogNews = (
+    Vec<crate::follow_log::News>,
+    Box<crate::followed::FollowedView>,
+);
+
 /// What a `Later` answer sends, once its reads are done.
 enum Answer {
     Updates(Vec<Update>),
+    /// The log's news, with the snoozes (NEX-438): judged in the loop, as
+    /// `Next`'s alerts are.
+    Log(LogNews, crate::next::snooze::Snoozes),
     /// `:next`'s queue (#815). Its alerts are judged when it is sent:
     /// they keep the session's own state (`alert_seen`).
     Next {
@@ -9051,6 +9179,28 @@ enum Answer {
         problem: Option<String>,
         alert: bool,
     },
+}
+
+/// The log's news no process took yet (NEX-438), with what is followed as
+/// the pass before this left it. `None`: none, or a read failed (logged).
+/// The news are taken last: a read that fails leaves them to the next.
+async fn log_news(cache: &Cache, choices: crate::follows::Choices, now_ms: i64) -> Option<LogNews> {
+    let read = async {
+        let Some(upto) = cache.log_news_to().await? else {
+            return Ok(None);
+        };
+        let (view, _) = cache.followed_for_status(choices, now_ms).await?;
+        let news = cache.take_log_news(upto).await?;
+        Ok::<_, Error>((!news.is_empty()).then(|| (news, Box::new(view))))
+    };
+    read.await.unwrap_or_else(|e| {
+        tracing::warn!(
+            code = e.code().as_str(),
+            "cannot read the log's news: {}",
+            e.log_text()
+        );
+        None
+    })
 }
 
 /// Run a session until the front-end closes its command channel.
@@ -9127,6 +9277,8 @@ async fn run_loop<P, C, F>(
         !sections.is_empty(),
         "at least one section (config checks this)"
     );
+    // The log's passes say here that they ended (NEX-438).
+    let (log_told, mut log_told_came) = mpsc::unbounded_channel::<LogTold>();
     let mut s: Session<P> = Session {
         sections,
         issue_tabs: issue_tabs::IssueTabs::new(issue_tabs),
@@ -9141,6 +9293,12 @@ async fn run_loop<P, C, F>(
         alerts,
         next_auto_ms: None,
         alert_seen: crate::alert::Seen::default(),
+        log_due: Arc::default(),
+        red_waits: Vec::new(),
+        log_told,
+        followed: None,
+        next_asked: false,
+        next_moved: false,
         red_mains: Vec::new(),
         mains: crate::ci::Mains::default(),
         next_full_ms: None,
@@ -10003,6 +10161,7 @@ async fn run_loop<P, C, F>(
                         s.want_events_sync();
                     }
                     let sync = matches!(cmd, Command::Next { sync: true } | Command::SyncBoard);
+                    s.next_asked = true;
                     let stale = s.send_next(next_pending.is_some(), false).await;
                     // A rate limit holds it: it runs when the limit ends,
                     // and the view says why (NEX-350).
@@ -10634,6 +10793,7 @@ async fn run_loop<P, C, F>(
                         // one's own claim after `r`): what is stored reaches
                         // the feed only if the feed reads again (NEX-144).
                         if std::mem::take(&mut s.events_elsewhere) {
+                            s.world_ended();
                             s.send(Update::EventsChanged).await
                                 && s.send_red_mains(false).await
                                 && s.send_followed()
@@ -10647,6 +10807,9 @@ async fn run_loop<P, C, F>(
                         let ok = result.is_ok();
                         let (alive, history_left) = if ours {
                             let left = s.events_done(result);
+                            if ok {
+                                s.world_ended();
+                            }
                             // The user came back while it ran or waited.
                             if s.presence() == Presence::Here {
                                 s.feeds_catch_up().await;
@@ -10732,8 +10895,17 @@ async fn run_loop<P, C, F>(
                 s.later.pop_front();
                 refresh_due = false;
                 // Of an account no longer on screen: nothing.
-                path.as_deref() != s.shown.as_ref().map(|(c, _)| c.path())
-                    || s.answered(answer).await
+                let alive = path.as_deref() != s.shown.as_ref().map(|(c, _)| c.path())
+                    || s.answered(answer).await;
+                // Another change is off track: the queue has its row.
+                if alive && std::mem::take(&mut s.next_moved) {
+                    s.send_next(next_pending.is_some(), false).await;
+                }
+                alive
+            },
+            Some(told) = log_told_came.recv() => {
+                refresh_due = false;
+                s.log_pass_ended(told).await
             },
             next = async { due_pending.as_mut().expect("guarded").await }, if due_pending.is_some() => {
                 due_pending = None;

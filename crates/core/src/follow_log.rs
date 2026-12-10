@@ -308,6 +308,17 @@ pub struct Found {
 /// review of the plan): the news of the last 24 hours.
 pub const NEWS_WINDOW_MS: i64 = 24 * 60 * 60 * 1000;
 
+/// One event of the log that can alert (`cache::write::take_log_news`):
+/// never a silent one. Whether it does is `alert::of_log`'s.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct News {
+    /// The followed change.
+    pub change: crate::follows::Key,
+    /// The PR it is about: the change, or an issue's fix.
+    pub pr: ngt_proto::PrId,
+    pub kind: Kind,
+}
+
 /// One event of the log, as a reader gets it: news only, never a silent
 /// one.
 #[derive(Debug, Clone, PartialEq)]

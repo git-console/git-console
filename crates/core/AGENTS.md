@@ -1714,6 +1714,17 @@ actionable.
 - The log's pass (`follow_pass`) finds only stored PRs: a followed PR
   that only Landed knows (#897) has a standing and no events. Test the
   log with a stored PR (`merged_prs`) and chosen follows.
+- An alert of the log is judged once (#670, `alert::of_log`). So a
+  standing must say the whole truth at the first read of a fact: a red
+  commit at main's tip has `RedWorkflow::still_red` false (no newer run
+  says it again). Ask `LandedRow::turned_main_red` whether main is red
+  since a commit. `last_green` is some older green run, not "the landing
+  before was green": a run between them can run, be cancelled or not
+  exist. `green_before` is that proof (`RowFacts::main_before`).
+- `send_red_mains(true)` must be followed by `send_followed`: the red
+  branches wait in `red_waits` for the pass that one starts. `log_due`
+  marks that pass: it alone takes the log's news, and however it ends, or
+  cannot run, it sends `LogTold`, which lets the branches go.
 - A quiet repo's landed sync (no landing to map, nothing active in
   reach) reads `Provider::default_tip` when `landed_sync.tip_read_ms`
   is NULL or a day old (`landed::TIP_REFRESH`; #908, rule 105). The session tests' `Fake` answers `Ok(None)`

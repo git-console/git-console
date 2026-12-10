@@ -1096,6 +1096,8 @@ mod tests {
     fn opened_example() -> String {
         let key = |rest: &str| {
             rest.starts_with("[[")
+                // The rest of a list that began on the line before.
+                || rest.starts_with("  \"")
                 || rest.starts_with("[issues.triage.repo.")
                 || rest.split_once(" = ").is_some_and(|(k, _)| {
                     !k.is_empty() && k.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')

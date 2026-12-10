@@ -1586,7 +1586,7 @@ pub struct FollowingStanding {
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum NextRecord {
-    Meta(NextMeta),
+    Meta(Box<NextMeta>),
     Pr(Box<NextPr>),
     /// A row of YOUR ISSUES (NEX-426).
     Issue(Box<NextIssue>),
@@ -1682,6 +1682,10 @@ pub struct NextMeta {
     /// row is then `snoozed: false`. `null`: the file was read, or there
     /// is none (no snoozes).
     pub snoozes_error: Option<String>,
+    /// Why the follow file could not be read (NEX-438), with no path:
+    /// then only my own PRs are known to be followed, so a row of a PR
+    /// you chose can be missing. `null`: it was read, or there is none.
+    pub follows_error: Option<String>,
     pub untrusted_fields: Untrusted,
     pub trust: Trust,
 }
@@ -1779,9 +1783,10 @@ pub enum Reason {
         /// When I started it (GitHub's `createdAt`).
         started_at_ms: i64,
     },
-    Code {
-        code: &'static str,
-    },
+    /// A reason with no more to say. Also why a PR you follow is off
+    /// track (NEX-438), by its standing's `why`: `main_red_since`,
+    /// `main_failing`, `reverted` or `left_queue`.
+    Code { code: &'static str },
 }
 
 /// What else the host says about a PR that waits on my review
@@ -1814,13 +1819,19 @@ pub struct NextPr {
     pub author: Option<String>,
     /// As in `pr show` (NEX-237).
     pub author_kind: &'static str,
+    /// `open`, or `merged` for a PR you follow that is off track after
+    /// its merge (NEX-438).
+    pub state: &'static str,
     pub draft: bool,
     /// 1 review requested … 5 ready to merge, 6 threads that wait on me
     /// (NEX-343) or a word that asks me (`asked`, NEX-372); the first
-    /// reason decides. My unsent review (`unsent_review`, #676) is 3.
+    /// reason decides. My unsent review (`unsent_review`, #676) and a
+    /// followed PR off track (NEX-438) are 3.
     pub group: u8,
     /// The TUI's lane (NEX-341): `waiting_on_me`, `your_move` (also my
-    /// unsent review, when no review is asked of me; #676),
+    /// unsent review, when no review is asked of me; #676; and a PR you
+    /// follow that is off track after its merge or left the merge queue,
+    /// NEX-438),
     /// `returned_to_you` (review threads wait on my reply, or a comment or
     /// a review's text asks me since my last word, and no reason of the
     /// lanes before holds; NEX-343, NEX-372), `working` (a draft only being
@@ -1884,8 +1895,9 @@ pub struct NextPr {
     /// the oldest change request whose reviewer is not asked again, the
     /// end of the first check that failed, when I started my unsent
     /// review (#676), the last of approval, checks,
-    /// leaving draft and a dismissed review, or that reply or word, the
-    /// oldest (NEX-441). `null`: one of them is not known (a re-review, a
+    /// leaving draft and a dismissed review, when a followed PR left the
+    /// merge queue, landed and turned main red, or was reverted (NEX-438), or that reply
+    /// or word, the oldest (NEX-441). `null`: one of them is not known (a re-review, a
     /// blocker, a time not read), and always in `working` and `merging`.
     pub waits_since_ms: Option<i64>,
     pub updated_at_ms: i64,
@@ -1893,7 +1905,9 @@ pub struct NextPr {
     /// When the PR's detail behind a merge reason (`blocked`,
     /// `in_merge_queue`, `ready_to_merge`), `threads_wait_on_me`
     /// (NEX-343), `asked` (NEX-372) or `unsent_review` (#676) was read;
-    /// `null` without such a reason (NEX-126).
+    /// `null` without such a reason (NEX-126). For a followed PR off track
+    /// (NEX-438): when the oldest fact of its standing was read, once that
+    /// is old.
     pub facts_read_at_ms: Option<i64>,
     /// Those facts are more than 5 minutes old: a refresh failed, or the
     /// PR is past the 30 details a sync reads. Merge state, queue, checks

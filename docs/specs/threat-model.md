@@ -314,7 +314,8 @@ Controls:
   cleaned to one line, or a head branch that passes `checked_branch` and
   is not from a fork (`web.rs:65`, `web.rs:160`).
 - OSC 9 alerts: ngt's words and a cleaned name, then printable ASCII only
-  (`crates/core/src/alert.rs:217`).
+  (`alert::text` in `crates/core/src/alert.rs`). An alert of a followed
+  change names its PR alone: no title, and no tag name.
 - `/` value completion (NEX-179) puts host text (labels, logins, repo
   names) into the filter's input. `filter::complete` offers only a value
   that `text::clean` leaves as it is, so no control, bidi or invisible

@@ -1,33 +1,60 @@
 //! Terminal alerts (NEX-132): tell a user who is away that something
 //! needs them. On by default (founder, 2026-10-01): a new review request,
-//! CI failing on one of my PRs, a default branch of my world turning red.
+//! CI failing on one of my PRs, a default branch of my world turning red;
+//! and of what I follow (NEX-438, founder 2026-11-24): main is red since
+//! it landed, it left the merge queue, it was reverted, it was released.
 //!
-//! An alert is a change between two complete reads of the same cache by
-//! this process: the first read after start, or after an account switch,
-//! is only the baseline. A snoozed PR never alerts. Unknown CI is not
+//! An alert of the first three is a change between two complete reads of
+//! the same cache by this process: the first read after start, or after an
+//! account switch, is only the baseline. One of what I follow is an event
+//! of the log (`of_log`), which a restart neither repeats nor loses. A
+//! snoozed PR never alerts. Unknown CI is not
 //! failing. The text holds only ngt's words and refs, never titles: lock
 //! screens and notification centres show it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-/// What can alert.
+use ngt_proto::PrRef;
+
+use crate::followed::{FollowedRow, FollowedView, What};
+use crate::standing::{Off, Stage, Standing, Track};
+
+/// What can alert. An alert names its first item in this order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Kind {
+    /// A change I follow: main is red since it landed.
+    MainFailed,
+    Reverted,
+    LeftQueue,
     ReviewRequested,
     CiFailedOnMine,
     MainRed,
+    Released,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 3] = [Kind::ReviewRequested, Kind::CiFailedOnMine, Kind::MainRed];
+    pub const ALL: [Kind; 7] = [
+        Kind::ReviewRequested,
+        Kind::CiFailedOnMine,
+        Kind::MainRed,
+        Kind::MainFailed,
+        Kind::LeftQueue,
+        Kind::Reverted,
+        Kind::Released,
+    ];
 
-    /// Its name in `[alerts] on`, as `ngt next` names the reason.
+    /// Its name in `[alerts] on`, as `ngt next` names the reason, or the
+    /// log its event.
     pub fn name(self) -> &'static str {
         match self {
             Kind::ReviewRequested => "review_requested",
             Kind::CiFailedOnMine => "ci_failed_on_mine",
             Kind::MainRed => "main_red",
+            Kind::MainFailed => "main_failed",
+            Kind::LeftQueue => "left_queue",
+            Kind::Reverted => "reverted",
+            Kind::Released => "released",
         }
     }
 
@@ -35,17 +62,36 @@ impl Kind {
         Kind::ALL.into_iter().find(|k| k.name() == name)
     }
 
-    fn words(self) -> &'static str {
+    /// What it says of `name`: a ref, or the repo of a default branch.
+    fn say(self, name: &str) -> String {
         match self {
-            Kind::ReviewRequested => "review requested on",
-            Kind::CiFailedOnMine => "CI failed on",
-            Kind::MainRed => "default branch turned red in",
+            Kind::ReviewRequested => format!("review requested on {name}"),
+            Kind::CiFailedOnMine => format!("CI failed on {name}"),
+            Kind::MainRed => format!("default branch turned red in {name}"),
+            Kind::MainFailed => format!("{name}: CI on main fails since it landed"),
+            Kind::LeftQueue => format!("{name}: left the merge queue"),
+            Kind::Reverted => format!("{name}: reverted"),
+            Kind::Released => format!("{name}: released"),
         }
     }
 
     /// Whether this kind needs `:next`'s searches.
     pub fn reads_next(self) -> bool {
         matches!(self, Kind::ReviewRequested | Kind::CiFailedOnMine)
+    }
+
+    /// Whether this kind needs my world's sync: the default branches, and
+    /// where each change I follow stands.
+    pub fn reads_world(self) -> bool {
+        self == Kind::MainRed || self.of_log()
+    }
+
+    /// Whether the log of what I follow tells it (NEX-438).
+    pub fn of_log(self) -> bool {
+        matches!(
+            self,
+            Kind::MainFailed | Kind::LeftQueue | Kind::Reverted | Kind::Released
+        )
     }
 }
 
@@ -103,7 +149,8 @@ pub fn complete_kinds(shown: &crate::next::Shown, on: &[Kind]) -> Vec<Kind> {
         .filter(|k| match k {
             Kind::ReviewRequested => whole(Source::ReviewRequested),
             Kind::CiFailedOnMine => whole(Source::Mine),
-            Kind::MainRed => false,
+            // No search gives them.
+            _ => false,
         })
         .collect()
 }
@@ -137,8 +184,124 @@ pub fn held(
     items.retain(|(kind, name)| match kind {
         Kind::MainRed => scope.holds(name),
         Kind::ReviewRequested | Kind::CiFailedOnMine => !hidden.contains(name),
+        // `of_log` asked the scope.
+        Kind::MainFailed | Kind::LeftQueue | Kind::Reverted | Kind::Released => true,
     });
     items
+}
+
+/// One alert of a change I follow: the PR it is about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Told {
+    pub kind: Kind,
+    pub pr: PrRef,
+}
+
+/// What the log's news alerts (NEX-438, `docs/specs/config.md`): each
+/// event whose kind is `on`, of a change that `view` says is followed, in
+/// `scope`, not muted and not snoozed, and whose standing in `view` says
+/// now what the event said, from facts that are not old. So a change that
+/// is on its path again, or whose standing is not known, never alerts. An
+/// issue's event is its fix's, while that PR is its fix. One PR once, also
+/// when I follow it and its issue.
+pub fn of_log(
+    news: &[crate::follow_log::News],
+    view: &FollowedView,
+    snoozes: &crate::next::snooze::Snoozes,
+    scope: Option<&crate::scope::Scope>,
+    on: &[Kind],
+    now_ms: i64,
+) -> Vec<Told> {
+    let mut out: Vec<Told> = Vec::new();
+    for n in news {
+        let Some(kind) = kind_of(n.kind).filter(|k| on.contains(k)) else {
+            continue;
+        };
+        let told = (view.followed())
+            .find(|r| r.key() == n.change)
+            .filter(|r| scope.is_none_or(|s| r.in_scope(s)))
+            .filter(|r| (r.standing.as_ref()).is_some_and(|s| holds_now(kind, s, now_ms)))
+            .filter(|r| !snoozed(r, snoozes))
+            .and_then(|r| {
+                let (repo, number) = match &r.what {
+                    What::Pr(id, _) => (&r.repo, id.number),
+                    What::Issue(..) => {
+                        let fix = r.fix_pr()?;
+                        (n.pr.repo_db_id == fix.repo.db_id).then_some(())?;
+                        (&fix.repo.full_name, fix.number)
+                    }
+                };
+                (n.pr.number == number && !repo.is_empty()).then(|| Told {
+                    kind,
+                    pr: PrRef {
+                        host: n.pr.host.clone(),
+                        full_name: repo.clone(),
+                        number,
+                    },
+                })
+            });
+        if let Some(told) = told.filter(|t| !out.contains(t)) {
+            out.push(told);
+        }
+    }
+    out
+}
+
+/// The alert of an event of the log; `None`: one that never alerts.
+fn kind_of(event: crate::follow_log::Kind) -> Option<Kind> {
+    use crate::follow_log::Kind as Event;
+    match event {
+        Event::MainFailed => Some(Kind::MainFailed),
+        Event::LeftQueue => Some(Kind::LeftQueue),
+        Event::Reverted => Some(Kind::Reverted),
+        Event::Released => Some(Kind::Released),
+        _ => None,
+    }
+}
+
+/// The standing says now what an event of `kind` said. `MainFailed`: only
+/// where it proves that main was green before and is red since. Old facts
+/// never alert.
+fn holds_now(kind: Kind, s: &Standing, now_ms: i64) -> bool {
+    let off = match &s.track {
+        Track::Off(why) => Some(why),
+        Track::On | Track::Unknown(_) => None,
+    };
+    s.old_at(now_ms).is_none()
+        && match kind {
+            Kind::MainFailed => matches!(off, Some(Off::MainRedSince)),
+            Kind::LeftQueue => matches!(off, Some(Off::LeftQueue(_))),
+            Kind::Reverted => matches!(off, Some(Off::Reverted(_))),
+            // A known release; whether a commit reverted it later may not
+            // be known. Reverted since: that is what it says.
+            Kind::Released => s.stage == Stage::Released && off.is_none(),
+            _ => false,
+        }
+}
+
+/// The user snoozed the change, and it has not changed since: a PR by
+/// `:next`'s rule, an issue while the file has its snooze (`:next` drops
+/// one that woke).
+fn snoozed(r: &FollowedRow, snoozes: &crate::next::snooze::Snoozes) -> bool {
+    match &r.what {
+        What::Pr(_, Some(pr)) => {
+            let off = (r.standing.as_ref()).and_then(crate::next::off_code);
+            crate::next::snooze::holds_change(snoozes, pr, off)
+        }
+        What::Pr(id, None) => snoozes.contains_key(&id.to_string()),
+        What::Issue(id, _) => snoozes.contains_key(&id.to_string()),
+    }
+}
+
+/// One read's alerts: the branches that turned red, and what the log told.
+/// Of a branch that a change turned red, only the change (NEX-438).
+pub fn join(red: Vec<(Kind, String)>, told: Vec<Told>) -> Vec<(Kind, String)> {
+    let named = |repo: &str| {
+        (told.iter()).any(|t| t.kind == Kind::MainFailed && t.pr.full_name.as_str() == repo)
+    };
+    (red.into_iter().filter(|(_, repo)| !named(repo)))
+        .chain(told.iter().map(|t| (t.kind, t.pr.to_string())))
+        .collect()
 }
 
 /// What the last complete reads showed, per account: PRs by reason and
@@ -283,7 +446,7 @@ pub fn text(items: &[(Kind, String)]) -> Option<String> {
         0 => String::new(),
         n => format!(", and {n} more"),
     };
-    let text = format!("ngt: {} {}{more}", kind.words(), crate::text::clean(name));
+    let text = format!("ngt: {}{more}", kind.say(&crate::text::clean(name)));
     // Plain ASCII only: the terminal gets it inside an escape sequence.
     Some(
         text.chars()
@@ -324,6 +487,7 @@ mod tests {
             reply_mark: None,
             ask_mark: None,
             unsent_mark: None,
+            off_mark: None,
             move_since_ms: None,
             standing: None,
             approvals: Default::default(),
@@ -457,6 +621,174 @@ mod tests {
             let items = vec![(Kind::ReviewRequested, name.clone())];
             assert_eq!(super::held(items, &scope, Some(&ghe)).len(), n, "{line}");
         }
+    }
+
+    use crate::follow_log::{Kind as Event, News};
+    use crate::followed::tests::{MIN, NOW, off, view};
+    use crate::next::snooze::Snoozes;
+
+    /// The news that the PR of `row` is about, of `kind`.
+    fn news(row: &FollowedRow, kind: Event) -> News {
+        let What::Pr(id, _) = &row.what else {
+            unreachable!()
+        };
+        News {
+            change: row.key(),
+            pr: id.clone(),
+            kind,
+        }
+    }
+
+    fn told(row: &FollowedRow, kind: Event, snoozes: &Snoozes, scope: &str) -> Vec<String> {
+        let scope = (!scope.is_empty()).then(|| crate::scope::Scope::parse(None, scope).unwrap());
+        let items = of_log(
+            &[news(row, kind)],
+            &view(vec![row.clone()]),
+            snoozes,
+            scope.as_ref(),
+            &Kind::ALL,
+            NOW,
+        );
+        items
+            .iter()
+            .map(|t| t.kind.say(&t.pr.to_string()))
+            .collect()
+    }
+
+    /// NEX-438: each event of the log that alerts, in ngt's words with
+    /// the ref alone, while the standing says the same now.
+    #[test]
+    fn what_i_follow_alerts_by_where_it_stands_now() {
+        let none = Snoozes::new();
+        let released = |track| {
+            let mut r = off(7, Off::MainFailing);
+            let s = r.standing.as_mut().unwrap();
+            (s.stage, s.track, s.release) = (Stage::Released, track, Some("v1".into()));
+            r
+        };
+        let not_known = || Track::Unknown(crate::standing::Unknown::RevertNotKnown);
+        let reverted = || Track::Off(Off::Reverted(None));
+        for (row, event, says) in [
+            (
+                off(7, Off::MainRedSince),
+                Event::MainFailed,
+                "o/r1#7: CI on main fails since it landed",
+            ),
+            (
+                off(7, Off::LeftQueue(None)),
+                Event::LeftQueue,
+                "o/r1#7: left the merge queue",
+            ),
+            (
+                off(7, Off::Reverted(Some(9))),
+                Event::Reverted,
+                "o/r1#7: reverted",
+            ),
+            (released(Track::On), Event::Released, "o/r1#7: released"),
+            // The release is known; a later revert is not.
+            (released(not_known()), Event::Released, "o/r1#7: released"),
+            (released(reverted()), Event::Reverted, "o/r1#7: reverted"),
+        ] {
+            assert_eq!(told(&row, event, &none, ""), [says]);
+        }
+        let mut unknown = off(7, Off::MainRedSince);
+        unknown.standing.as_mut().unwrap().track = not_known();
+        let mut nothing = off(7, Off::MainRedSince);
+        nothing.standing = None;
+        for (row, event, why) in [
+            (
+                off(7, Off::MainFailing),
+                Event::MainFailed,
+                "main before it is not known, or was red",
+            ),
+            (
+                off(7, Off::Reverted(None)),
+                Event::MainFailed,
+                "since reverted",
+            ),
+            (
+                off(7, Off::Conflict),
+                Event::LeftQueue,
+                "queued again, since",
+            ),
+            (released(reverted()), Event::Released, "since reverted"),
+            (
+                off(7, Off::MainRedSince),
+                Event::Merged,
+                "no alert of its own",
+            ),
+            (unknown, Event::MainFailed, "not known"),
+            (nothing, Event::MainFailed, "not read"),
+        ] {
+            assert!(told(&row, event, &none, "").is_empty(), "{why}");
+        }
+    }
+
+    /// NEX-438: a muted or snoozed change, one no longer followed, one
+    /// outside the scope (its repo, its author) and old facts never
+    /// alert; a snooze that its new state broke does not hold it. Nor
+    /// does a kind that the config leaves out.
+    #[test]
+    fn a_change_the_user_does_not_want_never_alerts() {
+        let red = || off(7, Off::MainRedSince);
+        let none = Snoozes::new();
+        let says = |row: &FollowedRow, snoozes: &Snoozes, scope: &str| {
+            told(row, Event::MainFailed, snoozes, scope).len()
+        };
+        assert_eq!(says(&red(), &none, "@kim"), 1, "in the scope");
+        assert_eq!(says(&red(), &none, "-@kim"), 0);
+        assert_eq!(says(&red(), &none, "acme"), 0);
+        let mut muted = red();
+        muted.follow = crate::standing::Follow::Muted;
+        assert_eq!(says(&muted, &none, ""), 0);
+        let mut old = red();
+        old.standing.as_mut().unwrap().old_after_ms = Some(NOW - MIN);
+        assert_eq!(says(&old, &none, ""), 0, "old facts");
+        // Snoozed as it is off track now, and for another reason.
+        let row = red();
+        let What::Pr(id, Some(pr)) = &row.what else {
+            unreachable!()
+        };
+        let at = |off: &str| {
+            let at = format!("{}|off={off}", crate::next::fingerprint(pr));
+            Snoozes::from([(id.to_string(), at)])
+        };
+        assert_eq!(says(&row, &at("main_red_since"), ""), 0);
+        assert_eq!(says(&row, &at("-"), ""), 1, "it changed since");
+        let event = [news(&row, Event::MainFailed)];
+        let of = |v: &FollowedView, on: &[Kind]| of_log(&event, v, &none, None, on, NOW).len();
+        assert_eq!(of(&view(vec![red()]), &[Kind::MainFailed]), 1);
+        assert_eq!(of(&view(vec![red()]), &[Kind::MainRed, Kind::Released]), 0);
+        assert_eq!(of(&view(vec![]), &Kind::ALL), 0, "unfollowed");
+    }
+
+    /// NEX-438: a branch that a followed change turned red alerts once,
+    /// as the change. Another branch keeps its own.
+    #[test]
+    fn a_red_branch_and_its_change_are_one_alert() {
+        let row = off(7, Off::MainRedSince);
+        let told = of_log(
+            // The same PR by two changes (itself, and an issue it fixes).
+            &[news(&row, Event::MainFailed), news(&row, Event::MainFailed)],
+            &view(vec![row]),
+            &Snoozes::new(),
+            None,
+            &Kind::ALL,
+            NOW,
+        );
+        assert_eq!(told.len(), 1);
+        let red = |repo: &str| (Kind::MainRed, repo.to_owned());
+        let items = join(vec![red("o/r1")], told.clone());
+        assert_eq!(
+            text(&items).unwrap(),
+            "ngt: o/r1#7: CI on main fails since it landed"
+        );
+        let items = join(vec![red("o/r1"), red("o/r2")], told);
+        assert_eq!(
+            text(&items).unwrap(),
+            "ngt: o/r1#7: CI on main fails since it landed, and 1 more"
+        );
+        assert_eq!(join(vec![red("o/r1")], vec![]), [red("o/r1")]);
     }
 
     /// A read whose stable IDs are the refs.

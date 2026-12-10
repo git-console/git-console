@@ -231,7 +231,7 @@ impl Demo {
 
     fn next(&self) -> Update {
         Update::Next {
-            shown: Arc::new(world::next(self.now, &self.snoozed)),
+            shown: Arc::new(world::next(self.now, &self.snoozed, &self.follows)),
             syncing: false,
             problem: None,
         }
@@ -379,10 +379,10 @@ impl Demo {
                         .insert(name, crate::follows::Choice { how, at_ms: now_ms }),
                     None => self.follows.remove(&name),
                 };
-                Answer::of(vec![
-                    Update::FollowChanged { key, how, mine },
-                    self.followed(),
-                ])
+                let mut updates = vec![Update::FollowChanged { key, how, mine }, self.followed()];
+                // A change off track is a row of the queue on screen.
+                updates.extend(self.next.then(|| self.next()));
+                Answer::of(updates)
             }
             Command::Activity { filter, .. } => {
                 let default = crate::events::Filter {

@@ -1512,7 +1512,7 @@ impl NextView {
         let looked = (row.changed_since_looked() == Some(true))
             .then(|| ("changed since you looked".to_owned(), Tone::New));
         if row.gates.is_empty() {
-            let mut out = vec![(Self::reason_words(&row.reasons), Tone::Lane)];
+            let mut out = vec![(Self::reason_words(row, &row.reasons), Tone::Lane)];
             out.extend(looked);
             return out;
         }
@@ -1583,7 +1583,7 @@ impl NextView {
             match r {
                 Reason::ReviewRequested => {}
                 Reason::ReReview if says_change => {}
-                _ => out.push((Self::reason_words(std::slice::from_ref(r)), Tone::Lane)),
+                _ => out.push((Self::reason_words(row, std::slice::from_ref(r)), Tone::Lane)),
             }
         }
         out
@@ -1648,15 +1648,15 @@ impl NextView {
             lines.extend(fact(label, vec![text], cols, t));
         }
         if self.snoozed() {
-            lines.extend(fact(
-                "Snoozed",
-                vec![Span::styled(
-                    "until head, CI or review change, a new reply, ask or unsent review · z wakes it",
-                    t.muted,
-                )],
-                cols,
-                t,
-            ));
+            let until = match row.off_mark.flatten() {
+                Some(_) => {
+                    "until it is off track for another reason, or head, CI or review change · z wakes it"
+                }
+                None => {
+                    "until head, CI or review change, a new reply, ask or unsent review · z wakes it"
+                }
+            };
+            lines.extend(fact("Snoozed", vec![Span::styled(until, t.muted)], cols, t));
         }
         // The last sync of its search did not see it (NEX-140).
         if let Some(at) = row.not_seen_since_ms {
@@ -1687,13 +1687,17 @@ impl NextView {
                             Reason::Blocked(_) | Reason::InMergeQueue(_) | Reason::ReadyToMerge
                         )
                     });
+            // A followed PR off track has its standing's age (NEX-438).
+            let off = (row.reasons.iter()).all(|r| matches!(r, Reason::OffTrack(_)));
             lines.extend(fact(
                 "Facts",
                 vec![Span::styled(
                     format!(
                         "read {}: {} may have changed",
                         crate::format::ago(now, at),
-                        if merge {
+                        if off {
+                            "where it stands"
+                        } else if merge {
                             "the merge state"
                         } else if row.replies().is_some() {
                             "its threads"
@@ -1745,8 +1749,9 @@ impl NextView {
         parts.iter().map(|(p, _)| width(p)).sum::<usize>() + 3 * parts.len().saturating_sub(1)
     }
 
-    /// The reasons in words: `review requested`, `blocked: conflicts`.
-    fn reason_words(reasons: &[Reason]) -> String {
+    /// These reasons of `row` in words: `review requested`, `blocked:
+    /// conflicts`; a followed PR off track in the words of its standing.
+    fn reason_words(row: &NextRow, reasons: &[Reason]) -> String {
         let blocker = |b: &Blocker| match b {
             Blocker::Draft => "draft",
             Blocker::Conflicts => "conflicts",
@@ -1780,6 +1785,9 @@ impl NextView {
                         n => crate::components::status::count(n, "comment", "comments"),
                     }
                 ),
+                // As Following says it (NEX-438).
+                Reason::OffTrack(_) => (row.standing.as_ref())
+                    .map_or_else(|| "off track".to_owned(), super::follow::long),
             })
             .collect::<Vec<_>>()
             .join(" · ")

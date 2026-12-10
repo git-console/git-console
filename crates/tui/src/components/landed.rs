@@ -16,6 +16,7 @@ use ngt_core::grammar::PrTarget;
 use ngt_core::landed::{Ci, Feed, Filter, LandedRow, Placement, PrLink, Release, RevertLink};
 use ngt_core::scope::People;
 use ngt_core::session::{Command, Update};
+use ngt_core::standing::Follow;
 use ngt_core::web::Page;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -490,6 +491,9 @@ pub struct LandedView {
     scope: ngt_core::scope::Active,
     /// The viewer's login, once the account is known (NEX-441).
     me: Option<String>,
+    /// What is followed, by repo and number, for `is:followed` (NEX-438).
+    /// `None`: not known whole.
+    follows: Option<ngt_core::followed::Refs>,
     /// The scope the feed on screen was read under.
     read_under: ngt_core::scope::Active,
     passing: usize,
@@ -835,6 +839,7 @@ impl LandedView {
             values: std::sync::Arc::default(),
             scope: ngt_core::scope::Active::Off,
             me: None,
+            follows: None,
             read_under: ngt_core::scope::Active::Off,
             passing: 0,
             any_pr: false,
@@ -1506,8 +1511,17 @@ impl LandedView {
         // What broke it (the landed mockup): the workflow red the
         // longest, where it first failed, and what changed since it was
         // green; then the other failing workflows.
+        // Where the first red commit is a change I follow, it says so
+        // (NEX-438): that I follow it, never that it broke main.
         let ref_of = |oid: &str, pr: Option<&PrLink>| match pr {
-            Some(PrLink::Pr(n)) => format!("#{n}"),
+            Some(PrLink::Pr(n)) => {
+                let follow = ctx.follows.and_then(|f| f.by_ref(&b.tip.repo, *n));
+                match follow.map(|f| f.follow) {
+                    Some(Follow::Auto) => format!("#{n} (yours)"),
+                    Some(_) => format!("#{n} (you follow it)"),
+                    None => format!("#{n}"),
+                }
+            }
             _ => short(oid),
         };
         // The workflow behind "for 2h": the one whose first red commit
@@ -3372,7 +3386,9 @@ impl Component for LandedView {
                     self.pinned = Some(feed.last_looked.clone());
                 }
                 self.note_changes(feed);
-                self.feed = Some((**feed).clone());
+                let mut read = (**feed).clone();
+                read.mark_followed(self.follows.as_ref());
+                self.feed = Some(read);
                 self.read_under = self.scope.clone();
                 self.widest = Widest::of(feed, self.me.as_deref());
                 let checks = self.checks();
@@ -3403,6 +3419,16 @@ impl Component for LandedView {
                 self.error = Some(message.clone());
             }
             Update::Reading(r) => self.reading = r.feeds,
+            // `is:followed` (NEX-438) of the rows on screen.
+            Update::Followed(view) => {
+                self.follows = ngt_core::followed::Refs::of(view);
+                let changed = (self.feed.as_mut())
+                    .is_some_and(|feed| feed.mark_followed(self.follows.as_ref()));
+                if !changed {
+                    return;
+                }
+                self.build(Gone::Place);
+            }
             Update::Scope(scope) => self.scope = scope.clone(),
             Update::PreviewRefresh { .. }
             | Update::PreviewNumber { .. }
@@ -3412,7 +3438,8 @@ impl Component for LandedView {
             _ => {}
         }
         if self.facets.is_open()
-            && matches!(event, Update::Landed(feed) if feed.filter == self.filter)
+            && (matches!(event, Update::Landed(feed) if feed.filter == self.filter)
+                || matches!(event, Update::Followed(_)))
         {
             self.facets.refresh(
                 self.facet_data(),

@@ -1643,6 +1643,9 @@ pub struct LandedRow {
     /// their PRs as stored (#831). Empty unless `reverts` names a commit.
     pub reverts_also: Vec<(String, PrLink)>,
     pub reverted_by: RevertLink,
+    /// When the first commit that reverts it landed, the host's time.
+    /// `None`: none does, its time is not stored, or one was reverted too.
+    pub reverted_at_ms: Option<i64>,
     /// How long its repo keeps CI history (NEX-75).
     pub retention: crate::ci::Retention,
     /// Its PR's title and author: from the landed sync, or from the PR
@@ -1691,6 +1694,10 @@ pub struct LandedRow {
     /// and the PR's stored closing links. Empty also when none is
     /// stored: not "it closes none".
     pub closes: Vec<(String, u64)>,
+    /// I follow its PR (NEX-438), by `followed::Refs`: `is:followed`.
+    /// `None`: not known. The cache leaves it `None`; who has both the
+    /// feed and what is followed marks it (`Feed::mark_followed`).
+    pub followed: Option<bool>,
 }
 
 /// What the Actions runs of a landed commit say of their time (#663).
@@ -2159,6 +2166,20 @@ impl LandingRuns {
 }
 
 impl LandedRow {
+    /// Main is red since this commit landed, and the stored runs prove
+    /// both sides (#670): a workflow turned red here on a main that was
+    /// green (`RedWorkflow::green_before`), no newer run of it passed, also
+    /// not on a re-run, and no other red of this commit is older or has no
+    /// green run before it. Also while its run is the newest: then
+    /// `still_red` is false, as no newer run says it again.
+    pub fn turned_main_red(&self, now_ms: i64) -> bool {
+        let here =
+            |w: &RedWorkflow| w.red_since.is_none() && w.green_before && w.green_on_retry.is_none();
+        let older = |w: &RedWorkflow| w.red_since.is_some() || w.last_green.is_none();
+        let mut still = self.red.iter().filter(|w| w.red_still(now_ms));
+        still.clone().any(here) && !still.any(older)
+    }
+
     /// Where its change stands: the answer every view and record gives
     /// (#662).
     pub fn placement(&self) -> Placement {
@@ -2440,6 +2461,14 @@ pub struct RedWorkflow {
     /// The last green commit before the streak; `None` when the stored
     /// runs reach no green one.
     pub last_green: Option<String>,
+    /// The stored runs prove that main was green when this landing came
+    /// (#670): each commit between the last green one and this one is of
+    /// this landing (its push, or its group of the merge queue), and no
+    /// other workflow or check of the branch was red then. `false`: not
+    /// so, or not known: a landing between them has no finished run (it
+    /// runs, was cancelled, or a path filter left it out), or the rollup
+    /// of another app's check does not name it as passed.
+    pub green_before: bool,
     /// From when the stored runs are complete, for "no green run since".
     pub runs_from_ms: Option<i64>,
     /// The commits after the last green run up to the first red one,
@@ -2494,6 +2523,12 @@ impl RedWorkflow {
     /// Red at its newest result, and that red is current.
     pub fn red_now(&self, now_ms: i64) -> bool {
         self.still_red && !self.lapsed(now_ms)
+    }
+
+    /// Its newest result is red, as far as ngt knows, and that red is
+    /// current.
+    fn red_still(&self, now_ms: i64) -> bool {
+        self.green_again.is_none() && !self.lapsed(now_ms)
     }
 }
 
@@ -2795,6 +2830,22 @@ pub struct Feed {
 }
 
 impl Feed {
+    /// Each row says whether I follow its PR (NEX-438). `refs`: `None`
+    /// while the whole set is not known, so no row says it. Returns
+    /// whether a row changed.
+    pub fn mark_followed(&mut self, refs: Option<&crate::followed::Refs>) -> bool {
+        let mut changed = false;
+        for row in &mut self.rows {
+            let now = match row.pr {
+                PrLink::Pr(n) => refs.and_then(|r| r.follows(&row.repo, n)),
+                PrLink::None => refs.map(|_| false),
+                PrLink::Unknown => None,
+            };
+            changed |= std::mem::replace(&mut row.followed, now) != now;
+        }
+        changed
+    }
+
     /// How long Actions took, when the window is of one repo (#663): one
     /// repo's time says nothing of another's.
     pub fn took(&self) -> Option<&Took> {

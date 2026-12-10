@@ -738,6 +738,46 @@ impl Events {
             .unwrap();
     }
 
+    /// My PR `number` of the fixture's repo, merged: stored by a section of
+    /// before its merge, so no search of now lists it (#670).
+    #[allow(dead_code)]
+    pub fn store_merged(&self, number: u64, title: &str) {
+        let now = ngt_core::time::now_ms();
+        let pr = PrRecord {
+            repo: repo(),
+            number,
+            node_id: format!("PR_merged_{number}"),
+            title: title.into(),
+            body: String::new(),
+            body_known: true,
+            labels_known: true,
+            author_login: Some(LOGIN.into()),
+            author_kind: ngt_proto::AuthorKind::User,
+            state: PrState::Merged,
+            is_draft: false,
+            labels: vec![],
+            labels_whole: true,
+            comments_count: 0,
+            created_at_ms: now - 48 * 3_600_000,
+            updated_at_ms: now - 3_600_000,
+            host_updated_at: "2026-11-14T10:00:00Z".into(),
+            details: None,
+        };
+        let fetch = SectionFetch {
+            section_key: "is:pr is:merged author:@me".into(),
+            started_ms: now,
+            finished_ms: now,
+            complete: true,
+            total: 1,
+            prs: vec![pr],
+            hidden: None,
+            read_all: true,
+        };
+        self.rt
+            .block_on(self.cache.record_section_fetch(fetch))
+            .unwrap();
+    }
+
     /// Store a PR detail from a real answer (a `pullRequest` by owner,
     /// name and number, or a `node` by ID), read now (NEX-101).
     pub fn store_detail(&self, answer: &str) {

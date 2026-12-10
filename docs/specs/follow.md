@@ -13,12 +13,15 @@ and at each try to connect again (offline, a standing still moves
 with the clock), after each section, world and `:next` sync, when it
 shows another process's sync or a hold stops its own (#899), and
 after `*` (`Command::Follow`, saved in the follow file first);
+what is off track in YOUR MOVE, in the top line and in Landed, and the
+alerts from the log (#670; sections 3 and 4);
 a followed repo stays in my world (the world sync, also `ngt sync`);
 section 3's log and its pass (`follow_log`, `Cache::follow_pass`), a job
-of the cache's writer after each sync; its readers: `ngt next
+of the cache's writer after each sync. Its readers: the alerts, `ngt next
 --following` and the headless loop `ngt watch mine` (#670). There is no
-`ngt changes`: `next --following --after` is the form to poll. The alerts
-come later.
+`ngt changes`: `next --following --after` is the form to poll. Not built:
+a tab "Yours" in Landed, and the names of my changes beside a red branch
+on the CI board (doc 69, section 7).
 Section 5's census read and `ngt shipped --json` (NEX-440, slice 3 of
 doc 72; no tab yet): the four searches by date window, split over 1,000
 rows, stored whole (cache rule 101); counts and rows as
@@ -69,7 +72,7 @@ the first that holds, in this order.
 | --- | --- | --- |
 | `reverted` | the landing's `reverted_by`, by rule 23's placement (`cache-schema.md`, #662), when it names a commit | reverted by #N |
 | `main_red_since` | CI of its commit failed, and the branch was green before | main is red since it landed |
-| `main_failing` | CI of its commit failed, the state before is not known | its CI on main fails |
+| `main_failing` | CI of its commit failed, and the branch was red before, or nothing proves that it was green | its CI on main fails |
 | `left_queue` | `Journey::left_queue` | left the queue: <GitHub's reason> |
 | `checks_fail` | a failing check on the head | N checks fail |
 | `changes_requested` | GitHub's decision | changes requested |
@@ -162,12 +165,30 @@ Rules
   `changes_requested` (GitHub's decision), `conflict` (the newest
   `mergeable`), `blocked` (auto-merge on, and a blocker that needs
   someone to act); merged `reverted` (a stored commit, placed `Reverted` or
-  after the release), `main_red_since` (failed, not released, a red
-  workflow turned red here with a green one before and is still red),
+  after the release), `main_red_since` (failed, not released, and a red
+  workflow turned red here on a main that the stored runs prove green:
+  `LandedRow::turned_main_red`, below; no newer run of it passed, also
+  not on a re-run),
   `main_failing` (failed, and not green again on each red workflow or
   check: a check outside the push runs is green again where a later
   rollup names it as passed, #905).
   A failure on main of a released change is no `off`: `ci` says it.
+- "Main is red since it landed" needs proof of both sides (#670, review of
+  #1004). Red since: from the first failure on, also while this commit's
+  run is the newest one. Green before, `RedWorkflow::green_before`: all of
+  - each commit on the chain between the last green run of that workflow
+    and this one is of this landing (its push, or its group of the merge
+    queue). A landing in between whose run runs, was cancelled or was left
+    out by a path filter is no proof: `main_failing`;
+  - no other workflow of the branch was red then, also one that this
+    commit did not run (a red with no run for 7 days is stale, #907), and
+    the newest settled rollup then did not fail. No other red of this
+    commit is older, or has no green run before it;
+  - for another app's check: the rollup of the last green landing names it
+    as passed, with each check that failed here. A rollup that passed
+    alone does not say that the check ran (#905).
+  Without that proof the words are `main_failing`'s, and no alert names
+  the change. `main_red` still rings for the branch.
 - A red counts only while it is current (#905, #907; review of the
   #905/#907 plan, not a founder decision). A commit's own runs and
   rollup are a fact about it; a red that it only inherits from a streak
@@ -245,7 +266,8 @@ Rules
   draft, the queue entry, the merge, a release's publish time. Off: since
   when the off fact holds, where a stored fact says so: the queue removal
   (`left_queue`), the end of the first failing check of the head
-  (`checks_fail`), the landing (`main_red_since`); else none. A view
+  (`checks_fail`), the landing (`main_red_since`), the landing of the
+  commit that reverts it (`reverted`, #670); else none. A view
   never shows the stage's start after the off words.
 - An unknown track keeps the stage that its known facts give, and that
   stage is no answer of its own: `unreleased` with `why:
@@ -459,10 +481,11 @@ Tables and the pass: ADR 0036. `kind`: `opened`, `ready`, `approved`,
 `left_queue`, `merged`, `closed`, `main_passed`, `main_failed`,
 `reverted`, `prereleased`, `released`. `subject`: the head oid, revert
 oid, tip oid, tag, the host's event time, the pass's time (a review
-decision), or the kind itself (a merge, a close: once). Alerts on by
-default: `main_failed` with `main_red_since`, `left_queue`, `reverted`,
+decision), or the kind itself (a merge, a close: once). Alerts:
+`main_failed` with `main_red_since`, `left_queue`, `reverted`,
 `released` (a stable release only, or the prerelease of a repo of
-prereleases only, #949; `prereleased` is not alerted by default, #904).
+prereleases only, #949; `prereleased` does not alert, #904), as "Alerts"
+below says.
 
 As built (schema step 100, `follow_log`):
 - **The facts** of a change (`follow_log::facts`), from stored reads
@@ -555,6 +578,50 @@ As built (schema step 100, `follow_log`):
   late; its landing, CI on main, revert and release do not. It runs the
   pass after each of its reads, and after a read of another ngt that ran
   none (`ngt sync`). With a follow file it cannot read, it runs none.
+
+**Alerts** (#670, founder 2026-11-24; the kinds and the config:
+`config.md`, `[alerts]`). The TUI alerts from the log, never from what a
+process remembers, so a restart neither repeats an alert nor loses one.
+- **Taken once.** The pass after a world sync's end takes the events after
+  the last taken one that are not silent and of the four kinds
+  (`write::take_log_news`): one IMMEDIATE transaction reads them and
+  moves the mark (`meta` `change_log_alerted_seq`). The mark lives in the
+  cache with the log: a rebuild drops both, and the first take of a log
+  takes nothing. What is followed is read before the take, so a read that
+  fails loses nothing. No schema step, and no request to the host. A
+  process with none of the four kinds on takes nothing. One that dies
+  after it took an event and before it rings loses that alert: never
+  twice.
+- **Two ngt on one account share the mark, and not what they want.** One
+  takes each event and judges it by its own scope, its own `on` and
+  whether its own user is there. So an alert can be lost: ngt A, with
+  `scope work`, takes the event of a change outside it and stays quiet,
+  and ngt B, with no scope, never sees it. Following, YOUR MOVE and the
+  top line of B show the change all the same.
+- **Judged by where it stands now** (`alert::of_log`), on a read of what
+  is followed made after the pass: the standing must still say what the
+  event said, from facts that are not old: `main_failed` with
+  `main_red_since`, `left_queue`, `reverted` off track for that reason;
+  `released` at that stage and not reverted since. So a failure on a
+  main that was red before, or whose state before is not known, does not
+  alert, and unknown and old never do. An event is judged once: one that
+  does not alert then does not alert later. The same rules as for the
+  other alerts keep it quiet: a muted or snoozed change, one outside the
+  scope (its repo, its author, its labels), and a user who is there.
+- **Only after a world sync's end**, its own or another process's. A pass
+  after a section or `:next` sync stores events and takes none, also one
+  that ends in the middle of a world sync.
+- **While ngt was closed.** Until that first end the events collect in the
+  log. The take after it gives one alert, which names the first change
+  and counts the rest, of what still holds. Never a burst. A user who is
+  at the terminal gets none, as ever: Following and YOUR MOVE show it.
+- **One alert of a red main.** `main_red` waits for the log's pass after
+  the same world sync. When a change that I follow turned that branch
+  red, the alert names the change, and the branch gets none of its own.
+- **What it cannot see.** ngt learns that a PR left the merge queue only
+  when it reads the PR's details, and while you are away it reads few
+  (section 2), so that alert can be late. The log has no events of a PR
+  that only Landed knows (#897), so such a change does not alert.
 
 ## 4. Where it shows
 
@@ -674,6 +741,43 @@ short `in rc.1 (pre) ?`; `in v4.2.0-rc.1 (pre) · reverted by #4830`. Where the 
 failing`, `in <tag>`), then cut; the age of old facts (`(2h ago)`) is cut
 last. A named release stays when the rest is not known: `released in
 v6.14.0 · release not known`, short `in v6.14.0 ?`.
+
+**YOUR MOVE** (#670, founder 2026-11-24). A followed PR that is off track
+after its merge (`main_red_since`, `main_failing`, `reverted`) or that
+left the merge queue (`left_queue`) is a row of `:next`, tab 1, in YOUR
+MOVE (`next::off_track`, the one rule; the TUI and `ngt next`). Also a PR
+of another author that I chose. A PR that has a row keeps one row, with
+one reason more. WHY is the standing's long words. WAIT counts from when
+it left its path: the landing (`main_red_since`), the removal from the
+queue, the revert's landing; `?` where no time is stored, and for
+`main_failing`. A reverted change leaves YOUR MOVE 7 days after its
+revert, as nothing is left to resolve (`next::REVERTED_MS`): a choice of
+the coordinating agent (review of #1004), to be confirmed by the founder.
+Following keeps it; one whose revert has no known time stays. Old facts say their age in WAIT. The other off reasons of an open
+PR (checks, changes requested, a conflict) have their own reasons there,
+for my PRs. Not a row: a muted change, one 30 days past its end, an
+issue, and a PR that ngt has not stored (only Landed knows it, #897):
+Following shows those. `z` snoozes it until it is off track for another
+reason, or its head, CI or review change. A snooze taken before it merged
+does not hold it. The session derives the queue from what it last sent as
+followed, and sends the queue again when a change went off track or back.
+
+**The top line** says `2 off track` beside the red badge
+(`FollowedView::off_track`; its room: `design.md`): what is off track, in
+the scope, as the Following tab counts it. `2+`, the floor of `ngt
+status`: the follow file was not read, the limit held some out, or where
+some stand is not known. No count while no pass has ended, and none at 0
+(`ngt status` says `0+`). Once all that it counts is old by Following's
+rule (`old_at`), it says how old the newest of it is, `2 off track (2h
+ago)`, in the warning tone; where the age has no room, the count goes
+with it.
+
+**Landed:** `is:followed` keeps the landings whose PR I follow
+(`followed::Refs`), in the view and in `ngt landed --filter`. Until the
+set is whole, no row is on either side of it, and the CLI says why. The red
+line says when the first red landing is one that I follow: `Tests first
+failed at #4809 (yours)`, or `(you follow it)`. It says that I follow it,
+never that it broke main.
 
 The tabs of `:next`: 1 waiting, 2 snoozed, 3 Following, 4 Shipped. Digits
 are additive: 1 and 2 keep their tabs (the mockup has Following at 2).

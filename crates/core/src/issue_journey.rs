@@ -591,6 +591,8 @@ mod tests {
         PrLanding {
             commits: vec![crate::landed::LandedRow {
                 closes: Vec::new(),
+                followed: None,
+                reverted_at_ms: None,
                 repo_db_id: 7,
                 mapped_seq: 1,
                 new: false,

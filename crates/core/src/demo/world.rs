@@ -1191,8 +1191,13 @@ pub fn pr_view(now: Time, number: u64) -> PrView {
 pub const SNOOZED: [u64; 1] = [2214];
 
 /// The queue as the session derives it from the cache, with the PRs
-/// of `snoozed` apart (`next::split` keeps them so).
-pub fn next(now: Time, snoozed: &std::collections::BTreeSet<u64>) -> crate::next::Shown {
+/// of `snoozed` apart (`next::split` keeps them so). With `follows`, what
+/// is followed and left its path is in it too (NEX-438).
+pub fn next(
+    now: Time,
+    snoozed: &std::collections::BTreeSet<u64>,
+    follows: &crate::follows::Choices,
+) -> crate::next::Shown {
     use crate::next::{Inputs, Shown, Source, derive};
     let of = |ns: &[u64]| ns.iter().map(|n| pr(now, *n)).collect::<Vec<_>>();
     let details = MINE
@@ -1224,6 +1229,7 @@ pub fn next(now: Time, snoozed: &std::collections::BTreeSet<u64>) -> crate::next
             me: Some(ME.into()),
             issues: Default::default(),
             standings,
+            followed: Some(std::sync::Arc::new(followed(now, follows))),
         },
         now.ms(),
     );
@@ -2029,6 +2035,7 @@ fn red_tests(now: Time, number: u64) -> Vec<RedWorkflow> {
         name: "Tests".into(),
         red_since: (number != first).then(|| landing_oid(first)),
         last_green: Some(landing_oid(4801)),
+        green_before: number == first,
         runs_from_ms: Some(now - 90 * DAY),
         changes: vec![crate::landed::Change {
             oid: landing_oid(first),
@@ -2056,6 +2063,8 @@ fn landed_row(now: Time, landing: usize) -> LandedRow {
     checks.sort();
     LandedRow {
         closes: Vec::new(),
+        followed: None,
+        reverted_at_ms: None,
         repo: full(p.repo),
         oid: landing_oid(number),
         headline: format!("{} (#{number})", p.title),

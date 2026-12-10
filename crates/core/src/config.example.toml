@@ -86,7 +86,9 @@
 # agent_writes = false     # true: let an agent send a write with --confirm
 
 [alerts]
-# on = ["review_requested", "ci_failed_on_mine", "main_red"]   # [] for none
+# [] for none. The last four are of changes you follow.
+# on = ["review_requested", "ci_failed_on_mine", "main_red",
+#   "main_failed", "left_queue", "reverted", "released"]
 
 # Short names for lines of the TUI's : bar.
 [aliases]

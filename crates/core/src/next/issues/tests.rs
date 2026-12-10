@@ -136,6 +136,7 @@ fn pr_row(number: u64, reasons: Vec<Reason>) -> NextRow {
         reply_mark: None,
         ask_mark: None,
         unsent_mark: None,
+        off_mark: None,
         move_since_ms: None,
         standing: None,
         approvals: Default::default(),
@@ -562,6 +563,7 @@ fn split_wakes_an_issue_only_by_the_issue_searches() {
             .iter()
             .map(|s| (*s, sync(issues_complete)))
             .collect(),
+        ..NextQueue::default()
     };
     let (_, woken) = crate::next::split(queue(false), &snoozes);
     assert!(woken.is_empty(), "the issue searches did not finish");

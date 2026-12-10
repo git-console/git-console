@@ -820,6 +820,8 @@ pub struct App {
     alerts: std::collections::VecDeque<String>,
     /// The default branches red now, for the top line (NEX-292).
     red_badge: Option<RedBadge>,
+    /// What is off track, beside it (NEX-438, `count_off_track`).
+    off_track: Option<ngt_core::followed::OffTrack>,
     /// The badge's pulse (NEX-268): it waits for its first frame, so a
     /// late frame still shows all of it.
     pulse_waits: std::cell::Cell<bool>,
@@ -1050,6 +1052,7 @@ impl App {
             cursor: ngt_core::config::Cursor::default(),
             alerts: std::collections::VecDeque::new(),
             red_badge: None,
+            off_track: None,
             pulse_waits: Default::default(),
             pulse_ms: Default::default(),
             drafts: HashMap::new(),
@@ -1228,6 +1231,15 @@ impl App {
             .get()
             .and_then(|at| crate::fx::pulse(at, self.now_ms, &self.theme).next_ms);
         flash.into_iter().chain(view).chain(pulse).min()
+    }
+
+    /// What is off track of what is followed in the scope (#670), for the
+    /// top line: counted here, when it is read or the scope changes,
+    /// never in a frame. Nothing off track, or not known: nothing.
+    fn count_off_track(&mut self) {
+        let scope = self.scope.scope();
+        let off = (self.followed.as_ref()).and_then(|v| v.off_track(scope));
+        self.off_track = off.filter(|o| o.count > 0);
     }
 
     /// The red badge, or none: then nothing pulses.
@@ -4430,6 +4442,7 @@ impl App {
                 // Its stars too: the new account's set comes on its own
                 // (review of #863).
                 self.follows = None;
+                self.off_track = None;
                 self.set_badge(None);
                 self.help = None;
                 self.copy = None;
@@ -4719,6 +4732,7 @@ impl App {
             Update::Followed(view) => {
                 self.follows = crate::components::follow::Follows::of(view);
                 self.followed = Some(view.clone());
+                self.count_off_track();
             }
             // Only the answer for the repo asked last (NEX-352).
             Update::RepoPaths(paths) => {
@@ -4749,6 +4763,7 @@ impl App {
                     )));
                 }
                 self.scope = scope.clone();
+                self.count_off_track();
             }
             // What `o` did (NEX-70): the view on top asked.
             // Never over a failure: why a read failed matters more. The
@@ -6088,6 +6103,8 @@ impl App {
         let badge = self.red_badge.as_ref();
         // A badge with no room now does not pulse later.
         let starts = self.pulse_waits.take();
+        // The cells the badge takes, at the right end.
+        let mut badged = 0;
         if let Some(mut badge) = badge.and_then(|b| b.span(ctx, whole, short)) {
             if starts {
                 self.pulse_ms.set(Some(self.now_ms));
@@ -6100,7 +6117,7 @@ impl App {
                 let body = ratatui::style::Color::Reset;
                 badge = badge.patch_style(ratatui::style::Style::new().fg(body).bg(colour));
             }
-            let line = Line::from(vec![badge, joint]);
+            let line = Line::from(vec![badge, joint.clone()]);
             let n = line_width(&line);
             let at = Rect {
                 x: area.x + area.width - (w + n + 1) as u16,
@@ -6109,6 +6126,40 @@ impl App {
             };
             frame.render_widget(Clear, at);
             frame.render_widget(crate::components::text::Row(line), at);
+            badged = n;
+        }
+        // What is off track (#670) stands before the badge, in what it
+        // leaves: whole, with the age of old facts, or not at all. As the
+        // badge's, its room does not depend on the freshness's words. A
+        // badge that found no room has the first claim on it: then none.
+        let hidden = badge.is_some() && badged == 0;
+        if let Some(off) = self.off_track.filter(|_| !hidden) {
+            let floor = if off.floor { "+" } else { "" };
+            let count = format!("{}{floor} off track", off.count);
+            // Old as the badge's: `warn`, with `alert`'s bold.
+            let (text, style) = match off.old_at(self.now_ms) {
+                Some(at) => (
+                    format!("{count} ({})", crate::format::ago(self.now_ms, at)),
+                    self.theme.warn.add_modifier(self.theme.alert.add_modifier),
+                ),
+                None => (count, self.theme.alert),
+            };
+            let joint = match badged {
+                0 => joint,
+                _ => Span::styled(" ·", self.theme.muted),
+            };
+            let gap = usize::from(badged > 0);
+            let line = Line::from(vec![Span::styled(text, style), joint]);
+            let n = line_width(&line) + gap;
+            if taken + 1 + n + badged + reserve.max(w + 1) <= width {
+                let at = Rect {
+                    x: area.x + area.width - (w + badged + n + 1) as u16,
+                    width: n as u16,
+                    ..area
+                };
+                frame.render_widget(Clear, at);
+                frame.render_widget(crate::components::text::Row(line), at);
+            }
         }
     }
 
@@ -6826,6 +6877,7 @@ mod tests {
                                     reply_mark: None,
                                     ask_mark: None,
                                     unsent_mark: None,
+                                    off_mark: None,
                                     move_since_ms: None,
                                     standing: None,
                                     approvals: Default::default(),
@@ -7114,6 +7166,8 @@ mod tests {
         );
         let row = |oid: char, pr: PrLink| LandedRow {
             closes: Vec::new(),
+            followed: None,
+            reverted_at_ms: None,
             repo_db_id: 1,
             mapped_seq: 1,
             new: false,

@@ -879,6 +879,8 @@ mod board_tests {
     fn landed(repo: &str, oid: char, at: i64, ci: Ci) -> LandedRow {
         LandedRow {
             closes: Vec::new(),
+            followed: None,
+            reverted_at_ms: None,
             repo_db_id: 1,
             mapped_seq: 1,
             new: false,
@@ -922,6 +924,7 @@ mod board_tests {
             name: name.into(),
             red_since: since.map(|c| c.to_string().repeat(40)),
             last_green: green.then(|| "0".repeat(40)),
+            green_before: false,
             runs_from_ms: Some(NOW - 30 * DAY_MS),
             changes: vec![],
             changes_total: 0,

@@ -2097,6 +2097,93 @@ mod agent {
         );
     }
 
+    /// #670: `ngt next` has a row for my PR whose CI on main failed after
+    /// its merge: merged, in YOUR MOVE, with its standing's reason. One I
+    /// muted has none.
+    #[test]
+    fn next_has_a_followed_change_that_is_off_track() {
+        use ngt_core::follows::{Choice, How, Key};
+        let sb = Sandbox::new("agent-next-off-track");
+        let store = events(&sb);
+        // PR #11 landed red an hour ago, on no landing known as green.
+        store.store_board();
+        store.store_merged(11, "Split the token cache");
+        let rows = records(&sb.run(&["next", "--ndjson"], &[]));
+        assert_eq!(rows[0]["follows_error"], serde_json::Value::Null);
+        let row = |rows: &[serde_json::Value]| {
+            let mut found = rows.iter().filter(|r| r["number"] == 11);
+            let one = found.next().cloned();
+            assert!(found.next().is_none(), "one row per PR");
+            one
+        };
+        let off = row(&rows).expect("a row of #11");
+        assert_eq!(
+            (&off["state"], &off["lane"], &off["reasons"]),
+            (
+                &"merged".into(),
+                &"your_move".into(),
+                &serde_json::json!([{"code": "main_failing"}])
+            )
+        );
+        let file = ngt_core::follows::file(&sb.root.join("state"), &fixture::owner().account);
+        let eleven = ngt_proto::PrId {
+            host: ngt_proto::Host::github_com(),
+            repo_db_id: 7,
+            number: 11,
+        };
+        let mute = Choice {
+            how: How::Mute,
+            at_ms: 1,
+        };
+        ngt_core::follows::choose(&file, &Key::Pr(eleven), Some(mute)).unwrap();
+        let rows = records(&sb.run(&["next", "--ndjson"], &[]));
+        assert_eq!(row(&rows), None, "muted");
+    }
+
+    /// NEX-438: `landed --filter is:followed` keeps the landings whose PR
+    /// the user follows: their own, but for one they muted in the TUI. With
+    /// a follow file that cannot be read the filter does not apply, and
+    /// the command says so with no path: never "none".
+    #[test]
+    fn landed_filters_by_what_the_user_follows() {
+        use ngt_core::follows::{Choice, How, Key};
+        let sb = Sandbox::new("agent-filter-followed");
+        let store = events(&sb);
+        // Landings 1 and 2 are of my PRs #1 and #2; 3 has no PR.
+        store_filterable(&store, ngt_core::time::now_ms());
+        let run = |line: &str| sb.run(&["landed", "--ndjson", "--filter", line], &[]);
+        let kept = |line: &str| {
+            let mut rows: Vec<String> = (records(&run(line)).iter())
+                .filter(|r| r["type"] == "landed")
+                .map(|r| r["headline"].as_str().unwrap().to_owned())
+                .collect();
+            rows.sort_unstable();
+            rows
+        };
+        assert_eq!(kept("is:followed"), ["Change 1", "Change 2"]);
+        assert_eq!(kept("-is:followed"), ["Change 3"]);
+        let file = ngt_core::follows::file(&sb.root.join("state"), &fixture::owner().account);
+        let two = ngt_proto::PrId {
+            host: ngt_proto::Host::github_com(),
+            repo_db_id: 7,
+            number: 2,
+        };
+        let mute = Choice {
+            how: How::Mute,
+            at_ms: 1,
+        };
+        ngt_core::follows::choose(&file, &Key::Pr(two), Some(mute)).unwrap();
+        assert_eq!(kept("is:followed"), ["Change 1"]);
+        std::fs::write(&file, "not json").unwrap();
+        let out = run("is:followed");
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        let said = String::from_utf8_lossy(&out.stderr).into_owned()
+            + &String::from_utf8_lossy(&out.stdout);
+        assert!(said.contains("is:followed does not apply"), "{said}");
+        assert!(!said.contains(&*sb.root.to_string_lossy()), "{said}");
+        assert_eq!(kept("pr:1"), ["Change 1"], "another filter still runs");
+    }
+
     /// An event of `org/old`, a repo that left my world, stored now.
     pub(super) fn store_left(store: &fixture::Events, id: u64, now: i64) {
         use ngt_core::events::{EventRecord, RepoEvents};

@@ -1834,6 +1834,8 @@ mod merged_pr {
     pub(super) fn landed(oid: char, ci: Ci, release: Release) -> LandedRow {
         LandedRow {
             closes: Vec::new(),
+            followed: None,
+            reverted_at_ms: None,
             repo_db_id: 1,
             mapped_seq: 1,
             new: false,
@@ -18510,6 +18512,8 @@ mod landed_view {
     ) -> LandedRow {
         LandedRow {
             closes: Vec::new(),
+            followed: None,
+            reverted_at_ms: None,
             repo_db_id: 1,
             mapped_seq: 1,
             new: false,
@@ -18562,6 +18566,7 @@ mod landed_view {
                 name: "Lint".into(),
                 red_since: None,
                 last_green: Some(sha('9')),
+                green_before: false,
                 runs_from_ms: Some(NOW - 30 * DAY),
                 changes: vec![
                     Change {
@@ -18586,6 +18591,7 @@ mod landed_view {
                 name: "Tests".into(),
                 red_since: Some(sha('7')),
                 last_green: Some(sha('6')),
+                green_before: false,
                 runs_from_ms: Some(NOW - 30 * DAY),
                 changes: (0..5)
                     .map(|k| Change {
@@ -18606,6 +18612,7 @@ mod landed_view {
                 name: "Deploy".into(),
                 red_since: None,
                 last_green: None,
+                green_before: false,
                 runs_from_ms: Some(NOW - 30 * DAY),
                 changes: vec![],
                 changes_total: 0,
@@ -20954,6 +20961,7 @@ mod landed_view {
             name: "buildkite/bun".into(),
             red_since: None,
             last_green: Some("9".repeat(40)),
+            green_before: false,
             runs_from_ms: Some(NOW - 30 * DAY),
             changes: vec![Change {
                 oid: "b".repeat(40),
@@ -25025,6 +25033,8 @@ mod ci_board {
     fn tip(repo: &str, oid: char, title: &str, ci: Ci, ago: i64) -> LandedRow {
         LandedRow {
             closes: Vec::new(),
+            followed: None,
+            reverted_at_ms: None,
             repo_db_id: 1,
             mapped_seq: 1,
             new: false,
@@ -27051,6 +27061,8 @@ mod search_view {
         );
         let row = |oid: &str, pr: PrLink, ago: i64| LandedRow {
             closes: Vec::new(),
+            followed: None,
+            reverted_at_ms: None,
             repo_db_id: 1,
             mapped_seq: 1,
             new: false,
@@ -27164,6 +27176,7 @@ mod next_view {
             reply_mark: None,
             ask_mark: None,
             unsent_mark: None,
+            off_mark: None,
             move_since_ms: None,
             standing: None,
             approvals: Default::default(),
@@ -38394,6 +38407,8 @@ mod xray_path_view {
     fn landed(oid: String, ci: Ci, release: Release, reverted: bool) -> LandedRow {
         LandedRow {
             closes: Vec::new(),
+            followed: None,
+            reverted_at_ms: None,
             repo_db_id: 1,
             mapped_seq: 1,
             new: false,
@@ -54333,6 +54348,8 @@ with 50 workers.\n2. Wait for the token to expire.\n3. Count the 401s.\n\n</deta
     fn landed(oid: &str, at: i64, ci: Ci, release: Release, after: Option<i64>) -> LandedRow {
         LandedRow {
             closes: Vec::new(),
+            followed: None,
+            reverted_at_ms: None,
             repo_db_id: repo("billing").db_id,
             mapped_seq: 1,
             new: false,
@@ -56788,6 +56805,283 @@ mod fitted_columns {
     }
 }
 
+/// NEX-438: what I follow that is off track, outside its own tab: a row in
+/// YOUR MOVE, the top line's count, and Landed.
+mod off_track {
+    use super::following_tab::{at, row, sent, view};
+    use super::*;
+    use ngt_core::followed::{FollowedRow, What};
+    use ngt_core::next::{Inputs, Shown, derive};
+    use ngt_core::standing::{Follow, Off, Stage, Track};
+
+    /// Main is red since #9950 landed 14 minutes ago; #350, with no time
+    /// stored, was reverted; #1250 left the merge queue 22 minutes ago.
+    fn rows() -> Vec<FollowedRow> {
+        let off = |why, ago| at(Stage::Unreleased, Track::Off(why), ago);
+        let mut reverted = off(Off::Reverted(Some(312)), 0);
+        reverted.as_mut().unwrap().since_ms = None;
+        let left = Off::LeftQueue(Some("failed checks".into()));
+        let mut rows = vec![
+            row(
+                "web-app",
+                9950,
+                "Move settings to new router",
+                off(Off::MainRedSince, 14 * MIN),
+            ),
+            row("infra", 350, "Bump aws provider to 6.14", reverted),
+            row(
+                "billing",
+                1250,
+                "Retry Stripe webhooks once",
+                at(Stage::Review, Track::Off(left), 22 * MIN),
+            ),
+        ];
+        for r in &mut rows[..2] {
+            let What::Pr(_, Some(pr)) = &mut r.what else {
+                unreachable!()
+            };
+            pr.state = PrState::Merged;
+        }
+        rows
+    }
+
+    /// The queue of every view test, with these rows as core gives them.
+    fn shown() -> Shown {
+        let inputs = Inputs {
+            followed: Some(std::sync::Arc::new(view(rows(), Some(NOW)))),
+            ..Inputs::default()
+        };
+        let mut s = super::next_view::shown();
+        // After the PR with changes asked 7 hours ago, before the blocked.
+        s.queue.rows.splice(3..3, derive(inputs, NOW).rows);
+        s
+    }
+
+    fn opened(icons: IconSet) -> Harness {
+        let mut h = super::next_view::opened(icons);
+        sent(&mut h, rows(), Some(NOW));
+        super::next_view::answered(&mut h, shown(), false, None);
+        let _ = commands_of(&mut h);
+        h
+    }
+
+    #[test]
+    fn next_off_track_80x24() {
+        insta::assert_snapshot!(opened(IconSet::Unicode).screen(80, 24));
+    }
+
+    #[test]
+    fn next_off_track_120x35() {
+        insta::assert_snapshot!(opened(IconSet::Unicode).screen(120, 35));
+    }
+
+    #[test]
+    fn next_off_track_ascii_80x24() {
+        insta::assert_snapshot!(opened(IconSet::Ascii).screen(80, 24));
+    }
+
+    /// WHY is the standing's words, WAIT since it left its path (`?` with
+    /// no stored time), the tab counts the rows, and `z` snoozes one at
+    /// its reason.
+    #[test]
+    fn the_queue_says_why_and_since_when() {
+        let h = opened(IconSet::Unicode).no_preview();
+        let screen = h.screen(200, 50);
+        let line = |n: &str| screen.lines().find(|l| l.contains(n)).unwrap().to_owned();
+        for (n, why, wait) in [
+            ("web-app#9950", "main is red since it landed", "14m"),
+            ("billing#1250", "left the queue: failed checks", "22m"),
+            ("infra#350 ", "reverted by #312", "?"),
+        ] {
+            let line = line(n);
+            assert!(line.contains(why), "{line}");
+            assert!(
+                line.trim_end_matches('"').trim_end().ends_with(wait),
+                "{line}"
+            );
+        }
+        assert!(screen.contains("Waiting on me 9"), "{screen}");
+        let mut h = opened(IconSet::Unicode);
+        while !(h.screen(200, 50).lines()).any(|l| l.contains("› ") && l.contains("web-app#9950"))
+        {
+            h.press(KeyCode::Char('j'));
+        }
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('z'));
+        let sent = commands_of(&mut h);
+        let [
+            Command::Snooze {
+                id,
+                fingerprint: Some(at),
+            },
+        ] = &sent[..]
+        else {
+            panic!("{sent:?}")
+        };
+        assert_eq!(id.number, 9950);
+        assert!(at.ends_with("|off=main_red_since"), "{at}");
+    }
+
+    fn top(h: &Harness, w: u16) -> String {
+        let screen = h.screen(w, 24);
+        screen.lines().next().unwrap().trim_matches('"').to_owned()
+    }
+
+    fn list() -> Harness {
+        Harness::new(IconSet::Unicode).with(normal())
+    }
+
+    fn counting(mut h: Harness, rows: Vec<FollowedRow>) -> Harness {
+        sent(&mut h, rows, Some(NOW));
+        h
+    }
+
+    /// The rows, each read `ago` before now, past Following's limit.
+    fn old_rows(ago: i64) -> Vec<FollowedRow> {
+        let mut rows = rows();
+        for r in &mut rows {
+            let s = r.standing.as_mut().unwrap();
+            (s.as_of_ms, s.old_after_ms) = (Some(NOW - ago), Some(NOW - ago + 20 * MIN));
+        }
+        rows
+    }
+
+    /// The top line counts it beside the red badge, current or stale,
+    /// which it never moves, shortens, hides or takes the place of: at
+    /// every width, and at 80 columns beside a scope of any length. It
+    /// shows whole, or not at all.
+    #[test]
+    fn the_top_line_counts_it_after_the_red_badge() {
+        let words = |s: &str| s.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+        let scoped = |mut h: Harness, n: usize| {
+            let scope = ngt_core::scope::Scope::parse(Some("s".repeat(n)), "org").unwrap();
+            let scope = ngt_core::scope::Active::On(scope.into());
+            h.app.update(&Update::Scope(scope));
+            h
+        };
+        let mut places: Vec<(u16, usize)> = (30..=200).map(|w| (w, 0)).collect();
+        places.extend((1..=50).map(|n| (80, n)));
+        let mut hidden = 0;
+        for badge in [super::red_badge::one, super::red_badge::stale_one] {
+            for (rows, said) in [
+                (rows(), "3 off track ·"),
+                (old_rows(120 * MIN), "3 off track (2h ago) ·"),
+            ] {
+                for &(w, n) in &places {
+                    let of = |h: Harness| match n {
+                        0 => top(&h, w),
+                        n => top(&scoped(h, n), w),
+                    };
+                    let plain = of(badge(list()));
+                    let both = of(counting(badge(list()), rows.clone()));
+                    let left = both.replace(said, "");
+                    assert_eq!(words(&left), words(&plain), "{w} {n}: {both}");
+                    assert!(both.contains(said) || !both.contains("track"), "{both}");
+                    if !plain.contains("red") {
+                        assert!(!both.contains("track"), "in its place, {w} {n}: {both}");
+                        hidden += 1;
+                    }
+                }
+            }
+        }
+        assert!(hidden > 0, "the badge has no room somewhere");
+        let both = counting(super::red_badge::one(list()), rows());
+        assert!(top(&both, 120).contains("3 off track · ✗ main red · org/api-gateway 2h · "));
+    }
+
+    /// With no pass ended, outside the scope and with nothing off track
+    /// there is no count. A change whose track is not known makes it a
+    /// floor, as in `ngt status`. Once all that it counts is old by
+    /// Following's rule it says its age, in the warning tone.
+    #[test]
+    fn the_top_lines_count_says_how_sure_and_how_old_it_is() {
+        let mut h = counting(list(), rows());
+        let line = top(&h, 80);
+        assert!(line.contains("3 off track · synced"), "{line}");
+        let scope = ngt_core::scope::Scope::parse(None, "-org/infra").unwrap();
+        let scope = ngt_core::scope::Active::On(scope.into());
+        h.app.update(&Update::Scope(scope));
+        assert!(top(&h, 120).contains("2 off track · "), "{}", top(&h, 120));
+        let mut h = counting(list(), rows());
+        sent(&mut h, rows(), None);
+        assert!(!top(&h, 120).contains("track"), "no pass ended");
+        sent(&mut h, vec![], Some(NOW));
+        assert!(!top(&h, 120).contains("track"), "nothing is off track");
+        let mut unsure = rows();
+        let hidden = Track::Unknown(ngt_core::standing::Unknown::Hidden);
+        unsure.push(row("docs", 78, "Say why", at(Stage::Review, hidden, 0)));
+        sent(&mut h, unsure, Some(NOW));
+        assert!(top(&h, 120).contains("3+ off track · "), "{}", top(&h, 120));
+        // One of three is fresh: the count is of now.
+        let mut mixed = old_rows(120 * MIN);
+        let s = mixed[1].standing.as_mut().unwrap();
+        (s.as_of_ms, s.old_after_ms) = (Some(NOW), Some(NOW + MIN));
+        sent(&mut h, mixed, Some(NOW));
+        assert!(top(&h, 120).contains("3 off track · "), "{}", top(&h, 120));
+        for (rows, old) in [(rows(), false), (old_rows(120 * MIN), true)] {
+            let h = counting(
+                Harness::themed(Theme::new(IconSet::Unicode, true)).with(normal()),
+                rows,
+            );
+            let backend = h.drawn(120, 24);
+            let buf = backend.buffer();
+            let cells: Vec<&str> = (0..120).map(|x| buf[(x, 0)].symbol()).collect();
+            let x = (0..120)
+                .find(|&x| cells[x..].concat().starts_with("3 off"))
+                .unwrap();
+            let warn = Theme::new(IconSet::Unicode, true).warn.fg;
+            assert_eq!(buf[(x as u16, 0)].fg == warn.unwrap(), old);
+        }
+    }
+
+    /// Landed: `is:followed` keeps the landings of what I follow, also
+    /// when that changes while it is open; the red line says when the
+    /// first red landing is one, and that I follow it, not that it broke
+    /// main.
+    #[test]
+    fn landed_says_what_i_follow() {
+        let followed = |follow| {
+            let on = at(Stage::Unreleased, Track::On, HOUR);
+            let mut r = row("api-gateway", 4812, "Cache the session", on);
+            r.follow = follow;
+            vec![r]
+        };
+        let mut h = super::landed_view::opened(IconSet::Unicode);
+        h.app
+            .update(&Update::Landed(Box::new(super::landed_view::feed())));
+        let count = |h: &Harness| {
+            let screen = h.screen(200, 50);
+            // Not the empty view's own words for it.
+            let line = (screen.lines())
+                .find(|l| l.contains(" of ") && l.contains("esc clears"))
+                .unwrap();
+            let from = line.rfind('(').unwrap();
+            line[from..].split(')').next().unwrap().to_owned()
+        };
+        h.press(KeyCode::Char('/'));
+        h.app.handle_paste("is:followed");
+        h.press(KeyCode::Enter);
+        assert!(count(&h).starts_with("(0 of"), "not known: {}", count(&h));
+        sent(&mut h, followed(Follow::Auto), Some(NOW));
+        assert!(count(&h).starts_with("(1 of"), "{}", count(&h));
+        let line = |h: &Harness| {
+            let screen = h.screen(200, 50);
+            let line = screen.lines().find(|l| l.contains("main red in"));
+            line.unwrap_or_default().to_owned()
+        };
+        let says = |h: &Harness, words: &str| {
+            let line = line(h);
+            assert!(line.contains(words), "{line}");
+        };
+        says(&h, "Lint first failed at #4812 (yours) · ");
+        sent(&mut h, followed(Follow::Chosen), Some(NOW));
+        says(&h, "Lint first failed at #4812 (you follow it) · ");
+        sent(&mut h, followed(Follow::Muted), Some(NOW));
+        says(&h, "Lint first failed at #4812 · ");
+        assert!(count(&h).starts_with("(0 of"), "muted: {}", count(&h));
+    }
+}
+
 /// NEX-438: the Following tab of `:next` (`docs/specs/follow.md`).
 mod following_tab {
     use super::*;
@@ -56803,7 +57097,7 @@ mod following_tab {
         }
     }
 
-    fn at(stage: Stage, track: Track, ago: i64) -> Option<Standing> {
+    pub(super) fn at(stage: Stage, track: Track, ago: i64) -> Option<Standing> {
         Some(Standing {
             stage,
             track,
@@ -56819,7 +57113,12 @@ mod following_tab {
         })
     }
 
-    fn row(repo: &str, number: u64, title: &str, standing: Option<Standing>) -> FollowedRow {
+    pub(super) fn row(
+        repo: &str,
+        number: u64,
+        title: &str,
+        standing: Option<Standing>,
+    ) -> FollowedRow {
         let repo = format!("org/{repo}");
         let mut pr = pr(&repo, number, title, Some("lena"), MIN, None);
         pr.id = id(number);

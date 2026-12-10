@@ -1181,6 +1181,8 @@ const LANDED_FIELDS: &[Field] = &[
             "unreleased",
             // NEX-380: mapped since I last looked, as activity's.
             "new",
+            // NEX-438: I follow its PR.
+            "followed",
             // #676: no person reviewed it. A filter, not a mark: in some
             // repos every row has it.
             "unreviewed",
@@ -1328,6 +1330,8 @@ impl Fields for crate::landed::LandedRow {
             },
             // #676: a direct push matches; reviews not known: no side.
             ("is", "unreviewed") => self.unreviewed(),
+            // NEX-438: what is followed not known: no side.
+            ("is", "followed") => self.followed,
             _ => None,
         }
     }
@@ -1356,6 +1360,8 @@ const NEXT_FIELDS: &[Field] = &[
             "replies",
             // My unsent review (#676).
             "unsent",
+            // I follow it, and it left its path (NEX-438).
+            "off-track",
             // YOUR ISSUES (NEX-426).
             "fix-ci-failed",
             "fix-changes",
@@ -1457,6 +1463,7 @@ impl Fields for crate::next::NextRow {
                     Reason::Replies(_) => "replies",
                     Reason::Asked(_) => "asked",
                     Reason::Unsent(_) => "unsent",
+                    Reason::OffTrack(_) => "off-track",
                 }
             })),
             // Not known fails the term and its negation (NEX-159).
@@ -3531,6 +3538,8 @@ mod tests {
     fn landed(n: u64, repo: &str, pr: PrLink, ci: LandedCi) -> LandedRow {
         LandedRow {
             closes: Vec::new(),
+            followed: None,
+            reverted_at_ms: None,
             repo_db_id: 1,
             mapped_seq: 1,
             new: false,
@@ -3662,6 +3671,15 @@ mod tests {
         };
         assert_eq!(ids("is:new"), [3]);
         assert_eq!(ids("-is:new"), [1, 2, 4]);
+        // NEX-438: I follow its PR; not known on no side.
+        (rows[0].followed, rows[1].followed) = (Some(true), Some(false));
+        let ids = |line: &str| {
+            query(&rows, line, |r: &LandedRow| {
+                r.oid.trim_start_matches('0').parse().unwrap()
+            })
+        };
+        assert_eq!(ids("is:followed"), [1]);
+        assert_eq!(ids("-is:followed"), [2]);
         assert_eq!(ids("#40"), [4]);
         // NEX-262: the PR author's kind; a row without it is neither.
         let mut bot = rows[0].pr_facts.clone().unwrap();
@@ -3852,6 +3870,7 @@ mod tests {
                 reply_mark: None,
                 ask_mark: None,
                 unsent_mark: None,
+                off_mark: None,
                 move_since_ms: None,
                 standing: None,
                 approvals: Default::default(),
@@ -3904,6 +3923,7 @@ mod tests {
             reply_mark: None,
             ask_mark: None,
             unsent_mark: None,
+            off_mark: None,
             move_since_ms: None,
             standing: None,
             approvals: HeadApprovals {
@@ -4200,6 +4220,7 @@ mod tests {
             reply_mark: None,
             ask_mark: None,
             unsent_mark: None,
+            off_mark: None,
             move_since_ms: None,
             standing: None,
             approvals: Default::default(),

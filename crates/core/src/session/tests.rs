@@ -16316,7 +16316,10 @@ mod landed {
     #[tokio::test(start_paused = true)]
     async fn a_quiet_repos_red_main_alerts() {
         fresh_clock();
-        ALERTS.with(|a| *a.borrow_mut() = vec![crate::alert::Kind::MainRed]);
+        // As the default config: the branch waits for the log's pass, which
+        // can name a change (NEX-438). None is followed: it alerts alone.
+        use crate::alert::Kind;
+        ALERTS.with(|a| *a.borrow_mut() = vec![Kind::MainRed, Kind::MainFailed]);
         let (_dir, cache, state) = setup("red-main-quiet").await;
         *state.fallback.lock().unwrap() = Some(vec![pr(1), in_repo(8)]);
         first_sync(&state);
@@ -16408,6 +16411,223 @@ mod landed {
         assert_eq!(text, "ngt: default branch turned red in org/app");
         let red = red_said(&s);
         assert_eq!(red.last().unwrap()[0].repo, "org/app", "the badge too");
+    }
+
+    /// PR #42, which I follow, landed as `c` on a green main: workflow 2
+    /// passed on `b` and on `c`. The default config's alerts of a red
+    /// main are on. Give back with `unfollow`.
+    async fn following_42(name: &str) -> (Dir, Dir, Cache, Arc<State>, crate::follows::Choices) {
+        use crate::alert::Kind;
+        use crate::follows::{Choice, How, Key};
+        fresh_clock();
+        let state_dir = Dir::new(&format!("{name}-state"));
+        STATE_DIR.with(|s| *s.borrow_mut() = Some(state_dir.0.clone()));
+        let file = crate::follows::file(&state_dir.0, &owner().account);
+        let follow = Choice {
+            how: How::Follow,
+            at_ms: 1,
+        };
+        crate::follows::choose(&file, &Key::Pr(pr_id(42)), Some(follow)).unwrap();
+        let choices = [(Key::Pr(pr_id(42)).to_string(), follow)].into();
+        ALERTS.with(|a| *a.borrow_mut() = vec![Kind::MainRed, Kind::MainFailed]);
+        let (dir, cache, state) = setup(name).await;
+        // Stored by a section of before, merged since.
+        let mut merged = pr(42);
+        merged.state = PrState::Merged;
+        let section = Section::new("Old", "is:pr author:lena").unwrap();
+        seed_in(&cache, &section, vec![merged], MIN).await;
+        *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+        first_sync(&state);
+        if let Some(Ok(RunsPage::Page { runs, .. })) = state.runs.lock().unwrap().front_mut() {
+            runs[1].conclusion = Some("success".into());
+            runs.push(run(15, 2, 'b', "success", 110 * MIN));
+        }
+        (state_dir, dir, cache, state, choices)
+    }
+
+    fn unfollow() {
+        ALERTS.with(|a| a.borrow_mut().clear());
+        STATE_DIR.with(|s| *s.borrow_mut() = None);
+    }
+
+    fn started(state: &Arc<State>, cache: &Cache) -> Run {
+        let (connect, _) = connects(vec![ok(state, cache, "me@github.com")]);
+        Run::start(Some((cache.clone(), "me@github.com".into())), connect)
+    }
+
+    /// A newer run of workflow 2 on `c`, which failed.
+    fn failed_on_c() -> WorkflowRun {
+        run(16, 2, 'c', "failure", 40 * MIN)
+    }
+
+    /// The next world sync: no event but `events`, and these runs of the
+    /// default branch (`None`: nothing new).
+    fn next_world(state: &State, events: Vec<EventRecord>, runs: Option<WorkflowRun>) {
+        let page = match events.is_empty() {
+            true => ActivityPage::NotModified,
+            false => ActivityPage::Page {
+                events,
+                next: None,
+                etag: Some("E2".into()),
+            },
+        };
+        state.activity.lock().unwrap().push_back(Ok(page));
+        for _ in 0..2 {
+            let page = match &runs {
+                Some(run) => RunsPage::Page {
+                    runs: vec![run.clone()],
+                    last: true,
+                    etag: None,
+                },
+                None => RunsPage::NotModified,
+            };
+            state.runs.lock().unwrap().push_back(Ok(page));
+        }
+    }
+
+    fn alerts(s: &Run) -> Vec<String> {
+        let of = |u: &Update| match u {
+            Update::Alert { text } => Some(text.clone()),
+            _ => None,
+        };
+        s.seen.iter().filter_map(of).collect()
+    }
+
+    const SAYS_42: &str = "ngt: org/app#42: CI on main fails since it landed";
+
+    /// How many rows `sql` counts in the cache, read beside the session.
+    fn counted(cache: &Cache, sql: &str) -> i64 {
+        let conn = rusqlite::Connection::open(cache.path()).unwrap();
+        conn.query_row(sql, [], |r| r.get(0)).unwrap()
+    }
+
+    /// The log's first take, its baseline, is done.
+    async fn log_taken(cache: &Cache) {
+        let mark = "SELECT count(*) FROM meta WHERE key = 'change_log_alerted_seq'";
+        saved(|| counted(cache, mark) == 1).await;
+    }
+
+    const FAILED_EVENTS: &str = "SELECT count(*) FROM change_events WHERE kind = 'main_failed'";
+
+    /// NEX-438: #42's CI fails while I am away: one alert, which names the
+    /// change and not the branch too. `:next`, asked for before, gets its
+    /// row. After a restart nothing alerts again.
+    #[tokio::test(start_paused = true)]
+    async fn a_followed_change_that_turns_main_red_alerts_once() {
+        let (_state_dir, _dir, cache, state, _) = following_42("follow-alert").await;
+        let mut s = started(&state, &cache);
+        s.sync_done().await;
+        landed_after_sync(&mut s).await;
+        s.send(Command::Next { sync: false }).await;
+        log_taken(&cache).await;
+        next_world(&state, vec![], Some(failed_on_c()));
+        s.send(Command::Focus(false)).await;
+        s.until(|u| matches!(u, Update::Alert { .. })).await;
+        let has = |u: &Update| match u {
+            Update::Next { shown, .. } => (shown.queue.rows.iter()).any(|r| r.pr.id.number == 42),
+            _ => false,
+        };
+        if !s.seen.iter().any(has) {
+            s.until(has).await;
+        }
+        assert_eq!(alerts(&s), [SAYS_42]);
+        s.quit().await;
+        // The same facts after a restart.
+        next_world(&state, vec![], None);
+        let mut s = started(&state, &cache);
+        s.send(Command::Focus(false)).await;
+        s.sync_done().await;
+        // Past the next world sync of a user who is away.
+        tokio::time::sleep(20 * MIN).await;
+        s.drain();
+        assert!(alerts(&s).is_empty(), "{:?}", alerts(&s));
+        unfollow();
+    }
+
+    /// Review of #1004: a section sync that ends in the middle of a world
+    /// sync runs a pass of the log, which stores the event and takes
+    /// nothing: the alert waits for the world sync's end, where the branch
+    /// turns red too, and is one.
+    #[tokio::test(start_paused = true)]
+    async fn a_sync_in_the_middle_of_a_world_sync_does_not_alert_apart() {
+        let (_state_dir, _dir, cache, state, _) = following_42("follow-alert-order").await;
+        let mut s = started(&state, &cache);
+        s.sync_done().await;
+        landed_after_sync(&mut s).await;
+        log_taken(&cache).await;
+        // The world sync stores the failed run, then waits to read the PR
+        // of a new push.
+        let push = ev(4, "push", "refs/heads/feature", 'w', 'z', MIN);
+        next_world(&state, vec![push], Some(failed_on_c()));
+        let (open, held) = oneshot::channel();
+        *state.push_prs_gate.lock().unwrap() = Some(held);
+        s.send(Command::Focus(false)).await;
+        let red = "SELECT count(*) FROM workflow_runs WHERE run_id = 16";
+        while counted(&cache, red) == 0 {
+            tokio::time::sleep(SEC).await;
+        }
+        s.seen.clear();
+        s.send(Command::Refresh).await;
+        s.sync_done().await;
+        saved(|| counted(&cache, FAILED_EVENTS) == 1).await;
+        tokio::time::sleep(SEC).await;
+        s.drain();
+        assert!(
+            !(s.seen.iter()).any(|u| matches!(u, Update::Reading(r) if !r.feeds)),
+            "the world sync has not ended"
+        );
+        assert!(alerts(&s).is_empty(), "{:?}", alerts(&s));
+        open.send(()).unwrap();
+        s.until(|u| matches!(u, Update::Alert { .. })).await;
+        tokio::time::sleep(SEC).await;
+        s.drain();
+        assert_eq!(alerts(&s), [SAYS_42]);
+        unfollow();
+    }
+
+    /// Review of #1004: an event that another process stored while ngt was
+    /// closed (`ngt next --following --sync`) is not lost: the first world
+    /// sync after the start takes it, and it alerts once.
+    #[tokio::test(start_paused = true)]
+    async fn an_event_from_while_ngt_was_closed_alerts_after_the_start() {
+        let (_state_dir, _dir, cache, state, choices) = following_42("follow-alert-closed").await;
+        let mut s = started(&state, &cache);
+        s.sync_done().await;
+        landed_after_sync(&mut s).await;
+        log_taken(&cache).await;
+        s.quit().await;
+        // Closed: `c`'s run fails, and a pass stores the event.
+        let runs = crate::landed::RepoLanded {
+            repo_db_id: 7,
+            branch: Some("main".into()),
+            commits: vec![],
+            events: vec![],
+            runs: vec![failed_on_c()],
+            push: None,
+            queue: None,
+            runs_full: false,
+            chain: None,
+            releases: None,
+            frontier: crate::landed::Frontier::Keep,
+            chain_below: None,
+            reverts: Default::default(),
+            sizes: Vec::new(),
+            closes: Default::default(),
+            run_facts: Default::default(),
+            rollups: Default::default(),
+            tip: Default::default(),
+        };
+        cache.record_landed(runs, clock(), clock()).await.unwrap();
+        cache.follow_pass(choices, clock()).await.unwrap();
+        assert_eq!(counted(&cache, FAILED_EVENTS), 1);
+        next_world(&state, vec![], None);
+        let mut s = started(&state, &cache);
+        s.send(Command::Focus(false)).await;
+        s.until(|u| matches!(u, Update::Alert { .. })).await;
+        tokio::time::sleep(20 * MIN).await;
+        s.drain();
+        assert_eq!(alerts(&s), [SAYS_42]);
+        unfollow();
     }
 
     /// NEX-321: the red badge and landed count only what the scope
@@ -20208,6 +20428,8 @@ mod landed {
                 name: "w2".into(),
                 red_since: None,
                 last_green: Some(o('b')),
+                // `b` to `e` came in one push.
+                green_before: true,
                 runs_from_ms: d.red[0].runs_from_ms,
                 changes: vec![
                     crate::landed::Change {

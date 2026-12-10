@@ -4861,6 +4861,78 @@ pub(super) fn follow_pass(
     Ok(pass)
 }
 
+/// The log's alert mark (`meta` `change_log_alerted_seq`: the last event
+/// taken, over every process), and its newest event.
+fn alert_marks(conn: &Connection) -> Result<(Option<i64>, i64)> {
+    conn.query_row(
+        "SELECT (SELECT CAST(value AS INTEGER) FROM meta
+                  WHERE key = 'change_log_alerted_seq'),
+                (SELECT coalesce(max(seq), 0) FROM change_events)",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+    .map_err(|e| Error::cache("read the log's alert mark", e))
+}
+
+/// Up to which event `take_log_news` has something to take; `None`:
+/// every event is taken. Most passes store none: then no write.
+pub(super) fn log_news_to(conn: &Connection) -> Result<Option<i64>> {
+    let (taken, newest) = alert_marks(conn)?;
+    Ok(Some(newest).filter(|n| taken.is_none_or(|t| *n > t)))
+}
+
+/// The news of the log for an alert (NEX-438, `config.md` `[alerts]`),
+/// taken: the events after the mark, up to `upto`, that are not silent
+/// and of a kind that can alert, in the log's order. One IMMEDIATE
+/// transaction reads them and moves the mark to `upto`, so each event is
+/// taken once, whatever process takes it and whenever it starts. The mark
+/// lives in the cache with the log: a rebuild drops both. The first take
+/// of a log finds no mark: it sets it, and takes nothing.
+pub(super) fn take_log_news(
+    conn: &mut Connection,
+    upto: i64,
+) -> Result<Vec<crate::follow_log::News>> {
+    use crate::follow_log::{Kind, News};
+    let e = |what: &'static str| move |e| Error::cache(what, e);
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(e("begin taking the log's news"))?;
+    let (taken, _) = alert_marks(&tx)?;
+    let mut news = Vec::new();
+    if let Some(taken) = taken {
+        let raw: Vec<(String, String, String)> = tx
+            .prepare_cached(
+                "SELECT key, pr, kind FROM change_events
+                 WHERE seq > ?1 AND seq <= ?2 AND silent = 0
+                   AND kind IN ('main_failed', 'left_queue', 'reverted', 'released')
+                 ORDER BY seq",
+            )
+            .and_then(|mut s| {
+                s.query_map([taken, upto], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                    .collect()
+            })
+            .map_err(e("read the log's news"))?;
+        for (key, pr, kind) in raw {
+            let corrupt = |what: &str, v: &str| Error::Internal(format!("stored {what}: {v:?}"));
+            news.push(News {
+                change: crate::follows::Key::parse(&key)
+                    .ok_or_else(|| corrupt("change key", &key))?,
+                pr: pr.parse().map_err(|_| corrupt("PR key", &pr))?,
+                kind: Kind::parse(&kind).ok_or_else(|| corrupt("event kind", &kind))?,
+            });
+        }
+    }
+    tx.execute(
+        "INSERT INTO meta (key, value) VALUES ('change_log_alerted_seq', CAST(?1 AS TEXT))
+         ON CONFLICT (key) DO UPDATE SET value =
+           CAST(max(CAST(meta.value AS INTEGER), CAST(excluded.value AS INTEGER)) AS TEXT)",
+        [upto],
+    )
+    .map_err(e("store the log's alert mark"))?;
+    tx.commit().map_err(e("end taking the log's news"))?;
+    Ok(news)
+}
+
 pub(super) fn prune(
     conn: &mut Connection,
     now_ms: i64,

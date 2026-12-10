@@ -33,6 +33,106 @@ impl FollowedView {
     pub fn followed(&self) -> impl Iterator<Item = &FollowedRow> {
         (self.rows.iter()).filter(|r| r.follow != Follow::Muted)
     }
+
+    /// What is off track of the followed changes that `scope` holds: the
+    /// top line's count, by the marks of `ngt status` (#911). `None`: no
+    /// pass has ended, so it is not known.
+    pub fn off_track(&self, scope: Option<&Scope>) -> Option<OffTrack> {
+        self.read_at_ms?;
+        let held = || (self.followed()).filter(|r| scope.is_none_or(|s| r.in_scope(s)));
+        let standings = || (held().filter(|r| r.off())).filter_map(|r| r.standing.as_ref());
+        Some(OffTrack {
+            count: held().filter(|r| r.off()).count(),
+            floor: self.problem.is_some()
+                || self.held_out != Some(0)
+                || held().any(FollowedRow::not_known),
+            as_of_ms: standings().filter_map(|s| s.as_of_ms).max(),
+            old_after_ms: standings().filter_map(|s| s.old_after_ms).max(),
+        })
+    }
+}
+
+/// A count of what is off track (`FollowedView::off_track`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OffTrack {
+    pub count: usize,
+    /// At least that many: the follow file was not read, the limit held
+    /// some out, or where some stand is not known.
+    pub floor: bool,
+    /// When the newest of the changes it counts was read.
+    pub as_of_ms: Option<i64>,
+    /// When the last of them is old (`Standing::old_after_ms`).
+    pub old_after_ms: Option<i64>,
+}
+
+impl OffTrack {
+    /// When the newest of it was read, once all of it is old by the rule
+    /// of Following's `as of` (`Standing::old_at`).
+    pub fn old_at(&self, now_ms: i64) -> Option<i64> {
+        self.as_of_ms
+            .filter(|_| self.old_after_ms.is_some_and(|at| now_ms > at))
+    }
+}
+
+/// The PRs of a whole set by repo name and number, for a row that names
+/// its PR so (landed, activity, a commit in search).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Refs(std::collections::HashMap<u64, Vec<Ref>>);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Ref {
+    /// Matched in any case.
+    repo: String,
+    id: PrId,
+    muted: bool,
+}
+
+impl Refs {
+    /// `None` while the set is not whole: no pass ended, the limit held
+    /// some out, or the follow file was not read. A change it does not
+    /// list may then be followed, so nothing says that it is not.
+    pub fn of(view: &FollowedView) -> Option<Self> {
+        if view.problem.is_some() || view.read_at_ms.is_none() || view.held_out != Some(0) {
+            return None;
+        }
+        let mut out = Self::default();
+        for row in &view.rows {
+            if let What::Pr(id, _) = &row.what {
+                // By number first: a lookup allocates nothing.
+                out.0.entry(id.number).or_default().push(Ref {
+                    repo: row.repo.clone(),
+                    id: id.clone(),
+                    muted: row.follow == Follow::Muted,
+                });
+            }
+        }
+        Some(out)
+    }
+
+    fn named(&self, repo: &str, number: u64) -> impl Iterator<Item = &Ref> {
+        (self.0.get(&number).into_iter().flatten())
+            .filter(move |r| r.repo.eq_ignore_ascii_case(repo))
+    }
+
+    /// The ID of the PR `repo#number` that the set holds, muted too.
+    /// `None`: not in the set, or two PRs of that name and number (two
+    /// hosts), as the name says nothing of the host: no guess.
+    pub fn id_of(&self, repo: &str, number: u64) -> Option<&PrId> {
+        let mut named = self.named(repo, number);
+        let first = named.next()?;
+        named.next().is_none().then_some(&first.id)
+    }
+
+    /// Whether I follow the PR `repo#number`: a muted one, I do not.
+    /// `None`: two PRs of that name and number.
+    pub fn follows(&self, repo: &str, number: u64) -> Option<bool> {
+        let mut named = self.named(repo, number);
+        match (named.next(), named.next()) {
+            (None, _) => Some(false),
+            (Some(r), None) => Some(!r.muted),
+            (Some(_), Some(_)) => None,
+        }
+    }
 }
 
 /// A followed open PR whose list row is newer than its stored detail
@@ -104,6 +204,14 @@ pub enum What {
 }
 
 impl FollowedRow {
+    /// Its key in the follow file and in the log.
+    pub fn key(&self) -> crate::follows::Key {
+        match &self.what {
+            What::Pr(id, _) => crate::follows::Key::Pr(id.clone()),
+            What::Issue(id, _) => crate::follows::Key::Issue(id.clone()),
+        }
+    }
+
     /// Its own number: the PR's, or the issue's.
     pub fn number(&self) -> u64 {
         match &self.what {
@@ -285,5 +393,118 @@ pub(crate) fn issue_ended(
         Fix::None => closed,
         Fix::NotRead | Fix::Unread { .. } => given_up,
         Fix::Pr { state, .. } => closed && state == FixState::Closed,
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::demo::world::{self, Time};
+    use crate::standing::{Off, Stage, Track};
+
+    pub(crate) const NOW: i64 = 1_800_000_000_000;
+    pub(crate) const MIN: i64 = 60_000;
+
+    /// A merged PR `o/r1#number` that I chose, off its path for `why`
+    /// since 20 minutes, from facts read a minute ago.
+    pub(crate) fn off(number: u64, why: Off) -> FollowedRow {
+        let mut pr = crate::overlap::tests::summary(1, number, 1);
+        pr.author_login = Some("kim".into());
+        if !matches!(why, Off::LeftQueue(_)) {
+            pr.state = ngt_proto::PrState::Merged;
+        }
+        let known = world::pr_view(Time::live(NOW - MIN), 4790).standing;
+        FollowedRow {
+            what: What::Pr(pr.id.clone(), Some(Box::new(pr))),
+            repo: "o/r1".into(),
+            follow: Follow::Chosen,
+            past_end: false,
+            standing: Some(Standing {
+                stage: Stage::Unreleased,
+                track: Track::Off(why),
+                since_ms: Some(NOW - 20 * MIN),
+                ..known.expect("the demo's merged PR stands")
+            }),
+            title: None,
+            waits: None,
+        }
+    }
+
+    /// The whole set, as a pass found it.
+    pub(crate) fn view(rows: Vec<FollowedRow>) -> FollowedView {
+        FollowedView {
+            rows,
+            read_at_ms: Some(NOW),
+            held_out: Some(0),
+            problem: None,
+        }
+    }
+
+    /// #670: the top line's count: off track, not muted, in the scope. One
+    /// whose track is not known does not count, and makes the count a
+    /// floor, as in `ngt status`; so does a set that is not whole. With no
+    /// pass it is not known. It is old once all that it counts is old.
+    #[test]
+    fn the_count_of_what_is_off_track_is_of_known_facts() {
+        let mut muted = off(3, Off::MainFailing);
+        muted.follow = Follow::Muted;
+        let mut v = view(vec![
+            off(1, Off::MainRedSince),
+            off(2, Off::Conflict),
+            muted,
+        ]);
+        let scope = |line: &str| Scope::parse(None, line).unwrap();
+        let said = |v: &FollowedView, scope: Option<&Scope>| {
+            v.off_track(scope).map(|o| (o.count, o.floor))
+        };
+        assert_eq!(said(&v, None), Some((2, false)));
+        assert_eq!(said(&v, Some(&scope("@kim"))), Some((2, false)));
+        assert_eq!(said(&v, Some(&scope("-@kim"))), Some((0, false)));
+        let mut unknown = off(4, Off::MainFailing);
+        unknown.standing.as_mut().unwrap().track = Track::Unknown(crate::standing::Unknown::Cut);
+        v.rows.push(unknown);
+        assert_eq!(said(&v, None), Some((2, true)), "#4 can be off");
+        assert_eq!(said(&v, Some(&scope("-@kim"))), Some((0, false)));
+        v.rows.pop();
+        v.held_out = None;
+        assert_eq!(said(&v, None), Some((2, true)), "at least");
+        // One of the two is old: the count is of now. Both: it is old.
+        let age = |v: &mut FollowedView, i: usize, at: i64| {
+            let s = v.rows[i].standing.as_mut().unwrap();
+            (s.as_of_ms, s.old_after_ms) = (Some(at), Some(at + 20 * MIN));
+        };
+        age(&mut v, 0, NOW - 180 * MIN);
+        assert_eq!(v.off_track(None).unwrap().old_at(NOW), None);
+        age(&mut v, 1, NOW - 120 * MIN);
+        let old = v.off_track(None).unwrap().old_at(NOW);
+        assert_eq!(old, Some(NOW - 120 * MIN), "its newest read");
+        v.read_at_ms = None;
+        assert_eq!(said(&v, None), None, "no pass ended");
+    }
+
+    /// NEX-438: whether I follow the PR that a row names by its repo and
+    /// number: known only of a whole set; a muted one I do not follow.
+    #[test]
+    fn a_whole_set_says_which_named_prs_i_follow() {
+        let mut muted = off(2, Off::MainFailing);
+        muted.follow = Follow::Muted;
+        let mut v = view(vec![off(1, Off::MainFailing), muted]);
+        let refs = Refs::of(&v).unwrap();
+        let said = |n| refs.follows("O/R1", n);
+        assert_eq!(
+            [said(1), said(2), said(3)],
+            [Some(true), Some(false), Some(false)]
+        );
+        assert!(refs.id_of("o/r1", 2).is_some(), "`*` still names it");
+        // The same name and number on another host: no guess.
+        let mut twin = off(1, Off::MainFailing);
+        let What::Pr(id, _) = &mut twin.what else {
+            unreachable!()
+        };
+        id.host = ngt_proto::Host::parse("ghe.example.com").unwrap();
+        v.rows.push(twin);
+        assert_eq!(Refs::of(&v).unwrap().follows("o/r1", 1), None);
+        v.problem = Some("cannot read the follow file".into());
+        assert_eq!(Refs::of(&v), None);
     }
 }

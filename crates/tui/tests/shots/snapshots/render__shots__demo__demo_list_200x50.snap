@@ -2,7 +2,7 @@
 source: crates/tui/tests/shots/demo.rs
 expression: "Live::new(IconSet::Unicode, 200, 50).h.screen(200, 50)"
 ---
-" ngt demo data                                                                                                                                                                          synced just now "
+" ngt demo data                                                                                                                                                            4 off track · synced just now "
 "                                                                                                                                                                                                        "
 "  CONTEXT                               NAVIGATE                        ACT                             VIEW                            GO TO                           MORE                            "
 "  account  ana-oc@github.com            enter   open                    o open in browser               /      filter   f      values   : command       d diff          J/K scroll preview              "

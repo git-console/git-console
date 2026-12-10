@@ -271,7 +271,7 @@ code wins and this file must be fixed in the same change.
 
 ```sql
 CREATE TABLE meta (
-  key   TEXT PRIMARY KEY,           -- host, user_db_id, login, scopes, cache_version, event_seq, events_gone_seq, cache_id, change_log_id, change_log_passed_ms, change_events_gone_seq, last_prune_ms, optimized_at_ms, optimized_pages, optimized_rowid_<table>
+  key   TEXT PRIMARY KEY,           -- host, user_db_id, login, scopes, cache_version, event_seq, events_gone_seq, cache_id, change_log_id, change_log_passed_ms, change_log_alerted_seq, change_events_gone_seq, last_prune_ms, optimized_at_ms, optimized_pages, optimized_rowid_<table>
   value TEXT NOT NULL
 ) STRICT, WITHOUT ROWID;
 
@@ -3745,6 +3745,11 @@ No CLI or MCP command starts this optional work.
       90 days after its last pass, with its events (ON DELETE CASCADE);
       the events of a change still followed stay, or a pruned fact would
       come back as news.
+    - `meta` `change_log_alerted_seq`: the last event taken for an alert,
+      over every process (`write::take_log_news`, one IMMEDIATE
+      transaction; #670). It only grows, and goes with the log at a
+      rebuild. Missing: no process took one yet; the first take sets it
+      to the log's newest event and takes nothing.
 101. Shipped's census (schema step 101, NEX-440, `docs/specs/follow.md`
     section 5). One census at a time, stored whole by `record_census`:
     a new read deletes the old rows and writes its own in one

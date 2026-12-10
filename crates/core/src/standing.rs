@@ -8,7 +8,7 @@ use crate::cache::{PrDetailView, PrSummary, PrView};
 use crate::checks::{self, Outcome};
 use crate::ci::CiNow;
 use crate::journey;
-use crate::landed::{Ci, LandedRow, Placement, PrLanding, PrLink, Release, Rollup};
+use crate::landed::{Ci, LandedRow, Placement, PrLanding, PrLink, Release, RevertLink, Rollup};
 use crate::merge::{self, AutoMerge, Blocker, Verdict};
 use crate::review::ReviewNow;
 
@@ -920,9 +920,7 @@ fn merged(
             Track::Unknown(Unknown::CiNotKnown)
         }
         _ if now == Ci::Fail && !shipped && !green_again(tip) => {
-            let here = (tip.red.iter())
-                .any(|w| w.red_since.is_none() && w.last_green.is_some() && w.red_now(now_ms));
-            Track::Off(match here {
+            Track::Off(match tip.turned_main_red(now_ms) {
                 true => Off::MainRedSince,
                 false => Off::MainFailing,
             })
@@ -963,7 +961,11 @@ fn merged(
     let since_ms = match &track {
         // Red here: since it landed, as the words say.
         Track::Off(Off::MainRedSince) => Some(tip.landed_at_ms),
-        // No stored fact says when the revert or the failure came.
+        // The landing of the commit that reverts it, of the one it names.
+        Track::Off(Off::Reverted(_)) => (landing.commits.iter())
+            .find(|c| matches!(c.reverted_by, RevertLink::Commit { .. }))
+            .and_then(|c| c.reverted_at_ms),
+        // No stored fact says when the failure came.
         Track::Off(_) => None,
         _ => end.since_ms,
     };
@@ -992,7 +994,6 @@ mod tests {
     use super::*;
 
     use crate::demo::world::{self, Time};
-    use crate::landed::RevertLink;
     use crate::life::{Item, ItemKind};
 
     const NOW: i64 = 1_800_000_000_000;
@@ -1496,9 +1497,56 @@ mod tests {
                 Failed,
             ),
             (
-                "red here, green since",
+                "red here, passed later only on a re-run",
+                4790,
+                |v| {
+                    let w = &mut tip(v).red[0];
+                    (w.green_on_retry, w.still_red) = (Some("e".repeat(40)), false);
+                },
+                Stage::Unreleased,
+                "off main_failing",
+                Failed,
+            ),
+            // NEX-438: no newer run says it again yet.
+            (
+                "red here, its run is the newest",
                 4790,
                 |v| tip(v).red[0].still_red = false,
+                Stage::Unreleased,
+                "off main_red_since",
+                Failed,
+            ),
+            // Review of #1004: a green run before it, and a landing in
+            // between whose run was cancelled, runs or did not run; or the
+            // branch was red by another workflow.
+            (
+                "red here, main before it not proven green",
+                4790,
+                |v| tip(v).red[0].green_before = false,
+                Stage::Unreleased,
+                "off main_failing",
+                Failed,
+            ),
+            (
+                "red here, and an older red beside it",
+                4790,
+                |v| {
+                    let mut lint = tip(v).red[0].clone();
+                    (lint.name, lint.red_since) = ("Lint".into(), Some("e".repeat(40)));
+                    tip(v).red.push(lint);
+                },
+                Stage::Unreleased,
+                "off main_failing",
+                Failed,
+            ),
+            (
+                "red here, and a red with no green run beside it",
+                4790,
+                |v| {
+                    let mut lint = tip(v).red[0].clone();
+                    (lint.name, lint.last_green) = ("Lint".into(), None);
+                    tip(v).red.push(lint);
+                },
                 Stage::Unreleased,
                 "off main_failing",
                 Failed,
@@ -2277,6 +2325,21 @@ mod tests {
                 },
                 "reverted",
                 |_| None,
+            ),
+            (
+                "reverted: the landing of the commit that reverts it",
+                9914,
+                |v| {
+                    tip(v).revert = crate::landed::RevertState::AfterRelease;
+                    tip(v).reverted_by = RevertLink::Commit {
+                        oid: "e".repeat(40),
+                        pr: PrLink::Pr(9930),
+                    };
+                    tip(v).reverted_at_ms = Some(NOW - 9 * MIN);
+                    tip(v).released_after_ms = Some(HOUR);
+                },
+                "reverted",
+                |_| Some(NOW - 9 * MIN),
             ),
         ];
         for (name, number, change, why, since) in cases {

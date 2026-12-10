@@ -3082,6 +3082,8 @@ fn open_full_landed_with(app: &mut ngt_tui::app::App, outside: u64) -> ngt_core:
     let rows = (0..MAX_FEED_LIMIT)
         .map(|i| LandedRow {
             closes: Vec::new(),
+            followed: None,
+            reverted_at_ms: None,
             repo_db_id: 1,
             mapped_seq: 1,
             new: false,
@@ -3113,6 +3115,7 @@ fn open_full_landed_with(app: &mut ngt_tui::app::App, outside: u64) -> ngt_core:
                         name: (*name).into(),
                         red_since: Some(format!("{:040x}", i + 2)),
                         last_green: Some(format!("{:040x}", i + 5)),
+                        green_before: false,
                         runs_from_ms: Some(queue::NOW - 30 * 24 * 3_600_000),
                         changes: (0..5)
                             .map(|k| ngt_core::landed::Change {
@@ -3706,6 +3709,8 @@ fn a_keystroke_in_a_full_runs_view_repaints_within_budget() {
         filter: ngt_core::landed::Filter::default(),
         rows: vec![LandedRow {
             closes: Vec::new(),
+            followed: None,
+            reverted_at_ms: None,
             repo_db_id: 1,
             mapped_seq: 1,
             new: false,
@@ -4782,6 +4787,8 @@ fn a_keystroke_in_a_full_ci_board_repaints_within_budget() {
     };
     let tip = |i: usize| ngt_core::landed::LandedRow {
         closes: Vec::new(),
+        followed: None,
+        reverted_at_ms: None,
         repo_db_id: 1,
         mapped_seq: 1,
         new: false,
@@ -5275,6 +5282,110 @@ fn a_keystroke_in_a_full_following_tab_repaints_within_budget() {
         })
         .collect();
     within_budget("following: key to frame", times);
+}
+
+/// #670: the queue with as many followed changes off track as the limit
+/// holds, each a row with the words of its standing, and the top line's
+/// count of them. Core's queue, the arrival of both and every key fit the
+/// budget.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_keystroke_in_next_full_of_changes_off_track_repaints_within_budget() {
+    use ngt_core::followed::{FollowedRow, FollowedView, LIMIT, What};
+    use ngt_core::next::{Inputs, Shown, derive};
+    use ngt_core::standing::{Follow, MainCi, Off, Stage, Standing, Track};
+    let _serial = serial();
+    let (mut app, mut term) = queue::app_with_full_list();
+    let mut shown = (*open_full_next(&mut app, false)).clone();
+    // After the queue's PRs: each is a row of its own.
+    let from = 3 * ngt_core::session::LIST_LIMIT as u64;
+    let rows: Vec<FollowedRow> = (from..from + LIMIT as u64)
+        .map(|i| {
+            let mut pr = queue::pr(i);
+            pr.state = ngt_proto::PrState::Merged;
+            let why = match i % 3 {
+                0 => Off::MainRedSince,
+                1 => Off::MainFailing,
+                _ => Off::Reverted(Some(i)),
+            };
+            FollowedRow {
+                repo: pr.pr_ref.full_name.clone(),
+                what: What::Pr(pr.id.clone(), Some(Box::new(pr))),
+                follow: Follow::Chosen,
+                past_end: false,
+                title: None,
+                standing: Some(Standing {
+                    stage: Stage::Unreleased,
+                    track: Track::Off(why),
+                    ci: MainCi::Failed,
+                    ci_unknown: None,
+                    since_ms: Some(queue::NOW - i as i64 * 1_000),
+                    as_of_ms: Some(queue::NOW),
+                    old_ms: None,
+                    old_after_ms: None,
+                    release: None,
+                    via: None,
+                    prerelease: None,
+                }),
+                waits: None,
+            }
+        })
+        .collect();
+    let view = std::sync::Arc::new(FollowedView {
+        rows,
+        read_at_ms: Some(queue::NOW),
+        held_out: Some(0),
+        problem: None,
+    });
+    let inputs = Inputs {
+        followed: Some(std::sync::Arc::clone(&view)),
+        ..Inputs::default()
+    };
+    // Core derives the rows off the UI loop; they must not hold it either.
+    let mut derived = Vec::new();
+    let mut off = Vec::new();
+    for _ in 0..20 {
+        let inputs = inputs.clone();
+        let start = Instant::now();
+        off = derive(inputs, queue::NOW).rows;
+        derived.push(start.elapsed());
+    }
+    within_budget("next, off track: core's rows", derived);
+    assert_eq!(off.len(), LIMIT);
+    shown.queue.rows.extend(off);
+    let shown: std::sync::Arc<Shown> = std::sync::Arc::new(shown);
+    let followed = ngt_core::session::Update::Followed(view);
+    let arrivals: Vec<Duration> = (0..20)
+        .map(|_| {
+            let next = ngt_core::session::Update::Next {
+                shown: std::sync::Arc::clone(&shown),
+                syncing: false,
+                problem: None,
+            };
+            let start = Instant::now();
+            app.update(&followed);
+            app.update(&next);
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    within_budget("next, off track: arrival", arrivals);
+    let keys = [
+        KeyCode::Char('G'),
+        KeyCode::Char('k'),
+        KeyCode::PageUp,
+        KeyCode::Char('j'),
+        KeyCode::Char('g'),
+    ];
+    let times: Vec<Duration> = (0..200)
+        .map(|i| {
+            let start = Instant::now();
+            app.handle_key(KeyEvent::from(keys[i % keys.len()]));
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    within_budget("next, off track: key to frame", times);
 }
 
 /// NEX-440: the Shipped tab with a census of 5,000 PRs (a busy account's
@@ -5910,6 +6021,7 @@ fn open_full_next(
             reply_mark: None,
             ask_mark: None,
             unsent_mark: None,
+            off_mark: None,
             move_since_ms: None,
             standing: None,
             // Both approval tags (#672): the longest title tags.

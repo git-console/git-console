@@ -193,6 +193,8 @@ var HANDS = {
       [["fg", "ochre-labs/mobile-ios#2210  "], ["warn", "waiting_on_me  "], ["muted", "review_requested"]],
       [["fg", "ochre-labs/web-app#9921  "], ["warn", "waiting_on_me  "], ["muted", "review_requested"]],
       [["fg", "ochre-labs/web-app#9935  "], ["alert", "your_move  "], ["muted", "changes_requested_on_mine"]],
+      [["fg", "ochre-labs/api-gateway#4790  "], ["alert", "your_move  "], ["muted", "main_red_since"]],
+      [["fg", "ochre-labs/api-gateway#4809  "], ["alert", "your_move  "], ["muted", "main_failing"]],
       [["fg", "ochre-labs/infra#318  "], ["accent", "merging  "], ["muted", "in_merge_queue"]],
       [["fg", "ochre-labs/billing#1212  "], ["good", "ready_to_merge  "], ["muted", "ready_to_merge"]],
       [],
