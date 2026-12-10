@@ -1472,6 +1472,12 @@ actionable.
   minute old). `every_time_of_the_world_moves_with_now` finds a fixed
   time. New world text: no real account, repo or person, and no link to
   GitHub (`demo::DENIED`; the test dumps every answer).
+  The world's user has four of the landings (#4798, #1201, #1207,
+  #4809): Shipped's census (`world::census`) and Following both read
+  them from `pr_view`. `Command::Next` answers with the census too, so
+  the demo's Shipped tab has its count before it is opened; the real
+  session sends the census only when the tab opens, and says `?` until
+  then.
 
 - A scope's people terms (NEX-320) are decided by `Scope::holds_who`.
   Activity and Landed (#757) read each (author, actor, kind) their

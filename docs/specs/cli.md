@@ -1942,8 +1942,10 @@ before they give it a token.
   exist. The browser key and the copy menu answer `demo data: the demo
   does not hold this`.
 - The demo holds one day of one organization: the four default
-  sections, `:next`, `:landed`, `:ci`, `:activity`, and one pull request
-  with its diff, history and threads (`ochre-labs/api-gateway#4812`).
+  sections, `:next` with Following and Shipped, `:landed`, `:ci`,
+  `:activity`, and one pull request with its diff, history and threads
+  (`ochre-labs/api-gateway#4812`). Of your own 8 pull requests, 4 merged:
+  2 are released, 1 is not yet, and the CI of 1 failed on main.
   What it does not hold answers `demo data: the demo does not hold
   this`, never an empty list: the issues view, a diff or history of
   another PR, `:search` for another word than `lock`, a feed with

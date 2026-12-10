@@ -233,6 +233,16 @@ impl Demo {
         }
     }
 
+    /// The census of my PRs of the last `days` (NEX-440).
+    fn shipped(&self, days: u32) -> Update {
+        Update::Shipped {
+            census: Some(Arc::new(world::census(self.now, days))),
+            days,
+            syncing: false,
+            problem: None,
+        }
+    }
+
     /// Answer one request at `now_ms`. A sync key reads the world again
     /// as it is then; every other answer keeps the world's time, so two
     /// answers never disagree about when something happened.
@@ -244,6 +254,7 @@ impl Demo {
             | Command::SyncEvents
             | Command::Resync(_)
             | Command::Next { sync: true }
+            | Command::Shipped { sync: true, .. }
             | Command::Xray { refresh: true, .. } => {
                 self.now = self.now.at(second(now_ms));
                 self.now
@@ -330,14 +341,15 @@ impl Demo {
                     }),
                 }
             }
-            Command::Next { .. } => Answer::one(self.next()),
-            // NEX-440: the world holds no census of my PRs.
-            Command::Shipped { days, .. } => Answer::one(Update::Shipped {
-                census: None,
-                days,
-                syncing: false,
-                problem: Some(not_held()),
-            }),
+            // With the census of each window: the Shipped tab counts its
+            // rows from the first frame, as the other tabs do. The tab
+            // takes the one of its own window.
+            Command::Next { .. } => {
+                let mut updates = vec![self.next()];
+                updates.extend(crate::shipped::SINCE_DAYS.map(|days| self.shipped(days)));
+                Answer::of(updates)
+            }
+            Command::Shipped { days, .. } => Answer::one(self.shipped(days)),
             // Kept for this run only: the queue shows it, no file does.
             Command::Snooze { id, fingerprint } => {
                 match fingerprint {

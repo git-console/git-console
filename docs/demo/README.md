@@ -29,7 +29,8 @@ with demo data (NEX-390). No frame shows a real account, repo or person.
 |---|---|---|
 | `hero` | the README, at the top | GIF, 1800×1140 (shown at 900), about 25 s, loops |
 | `next`, `landed`, `review` | the README, one per job | GIF, 1800×1140, 13 to 17 s |
-| `film` | the release post, YouTube, X | 1920×1080 MP4, about 67 s |
+| `film` | the release post, YouTube, X | 1920×1080 MP4, about 72 s |
+| `follow` | a post on its own: one change from its merge to Shipped | 1920×1080 MP4, about 29 s |
 | `social` | X, Bluesky, Mastodon | 1080×1080 MP4 (`--extra format=vertical`: 1080×1920) |
 
 ## Record
@@ -43,7 +44,7 @@ cd docs/demo
 npm install                        # playwright-core, pinned
 node record.mjs --takes            # the takes, then the label and privacy checks
 node record.mjs hero next landed review --gif --publish
-node record.mjs film --mp4 --mode dark
+node record.mjs film follow --mp4 --mode dark
 node record.mjs social --mp4 --mode dark
 node record.mjs social --mp4 --mode dark --extra format=vertical
 ```

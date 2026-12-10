@@ -118,9 +118,13 @@ impl Take {
         self
     }
 
-    /// Let `ms` pass with no key: a message in the header goes.
+    /// Let `ms` pass with no key: a message in the header goes, and the
+    /// session reads its world again, so no fact turns old on the way.
     fn wait(&mut self, ms: i64) -> &mut Self {
         self.now += ms;
+        for update in self.demo.poll(self.now) {
+            self.h.app.update(&update);
+        }
         self.settle();
         self
     }
@@ -315,11 +319,14 @@ fn takes(p: &'static Palette, dir: Option<&str>) {
 /// The takes of 35 rows, `w` columns wide; `end` ends each name.
 fn takes_at(p: &'static Palette, w: u16, end: &str, dir: Option<&str>) {
     // The hero loop: queue, why, one PR, its diff, what landed,
-    // what is red, search, and back to the queue.
+    // what is red, search, and back to the queue. Every tab of the
+    // queue knows its count.
     let mut t = Take::new(p, w, 35);
-    t.step(Char(':'))
-        .typed("next")
-        .key(Enter, "next", &["ngt · next ", "WAITING ON ME"]);
+    t.step(Char(':')).typed("next").key(
+        Enter,
+        "next",
+        &["ngt · next ", "WAITING ON ME", "Following 11", "Shipped 8"],
+    );
     t.key(Enter, "pr", &["ngt · next › #4812 "]);
     t.key(
         Char('d'),
@@ -372,6 +379,56 @@ fn takes_at(p: &'static Palette, w: u16, end: &str, dir: Option<&str>) {
         .wait(ngt_tui::components::status::MESSAGE_MS)
         .shot("log", &["› log test (linux)", "error 1 of 3"]);
     t.write(dir, &format!("landed{end}"));
+
+    // One change's way after its merge: what I follow, mine whose CI on
+    // main failed, its path, that run, its log, and what came of my PRs.
+    let mut t = Take::new(p, w, 35);
+    t.key(
+        Char('F'),
+        "following",
+        &["Following 11", "OFF TRACK", "ON THE WAY", "ARRIVED"],
+    );
+    t.step(Char('j')).key(
+        Char('j'),
+        "chosen",
+        &["OFF TRACK", "› api-gateway#4809", "its CI on main fails"],
+    );
+    t.key(
+        Enter,
+        "pr",
+        &[
+            "› #4809 ",
+            "✓ review ─ ✓ merge ─ ✗ main CI ─ ◦ release",
+            "its CI on main fails",
+            "failing: Tests",
+        ],
+    );
+    t.key(Char('.'), "goto", &["go to ", "CI runs"]);
+    t.step(Char('c'))
+        .key(Enter, "runs", &["› #4809 › ", "runs ", "✗ Tests"]);
+    t.press(Enter)
+        .wait(ngt_tui::components::status::MESSAGE_MS)
+        .shot("log", &["› log test (linux)", "error 1 of 3"]);
+    t.step(Esc)
+        .step(Esc)
+        .key(Esc, "back", &["OFF TRACK", "#4809"]);
+    t.key(
+        Char('4'),
+        "shipped",
+        &[
+            "Shipped 8",
+            "8 opened → 4 merged → 2 released",
+            "released in v2.14.0",
+            "not seen in a release  2",
+            "its CI on main fails",
+        ],
+    );
+    t.step(Char('j')).key(
+        Char('j'),
+        "mine",
+        &["not seen in a release  2", "› api-gateway#4809"],
+    );
+    t.write(dir, &format!("follow{end}"));
 
     // A review: the diff, the next open thread, approve, cancel.
     let mut t = Take::new(p, w, 35);
@@ -600,6 +657,22 @@ fn every_screen_of_the_demo_says_demo_data() {
         ],
         // Issues and triage.
         &[Char('I'), Tab, Char('4'), Char('w'), Char('r')],
+        // Following, a change off track, where it leads; Shipped.
+        &[
+            Char('F'),
+            Char('j'),
+            Char('j'),
+            Enter,
+            Char('.'),
+            Esc,
+            Esc,
+            Char('4'),
+            Char('y'),
+            Esc,
+            Char('r'),
+            Char('o'),
+            Enter,
+        ],
     ];
     let lines = [
         "next",
@@ -614,6 +687,7 @@ fn every_screen_of_the_demo_says_demo_data() {
         "landed --repo ochre-labs/infra",
         "xray path ochre-labs/api-gateway src",
         "pr approve ochre-labs/api-gateway#4812",
+        "shipped --since 7d",
         "demo",
     ];
     for (w, rows) in [(80, 24), (120, 35), (200, 50)] {
@@ -701,6 +775,20 @@ fn a_write_key_in_the_demo_sends_and_asks_nothing() {
         .collect();
     assert!(writes.is_empty(), "{writes:?}");
     assert!(live.asked.iter().any(|c| matches!(c, Command::Open(_))));
+}
+
+/// NEX-440: in the demo no tab of `:next` says `?`: Shipped's census is
+/// there from the first frame, and each window has its own.
+#[test]
+fn every_tab_of_the_demo_s_queue_knows_its_count() {
+    let mut live = Live::new(IconSet::Unicode, 120, 35);
+    let next = live.run("next");
+    assert!(next.contains("3 Following 11   4 Shipped 8 "), "{next}");
+    let week = live.run("shipped --since 7d");
+    assert!(
+        week.contains("[4 Shipped 8] · last 7 days ") && week.contains("8 of 8 PRs read"),
+        "{week}"
+    );
 }
 
 /// Outside the demo nothing changed: read-only mode keeps its own

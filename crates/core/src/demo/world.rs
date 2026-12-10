@@ -332,7 +332,9 @@ const PRS: &[Pr] = &[
         Approved,
         Some((22, 14, 4)),
     ),
-    // Merged: what landed, newest first.
+    // Merged: what landed, newest first. Four are mine, for Following
+    // and Shipped: #4798 and #1201 are released, #1207 is not yet, and
+    // #4809's CI on main failed.
     merged(
         "web-app",
         9918,
@@ -345,7 +347,7 @@ const PRS: &[Pr] = &[
         "api-gateway",
         4809,
         "Tighten CORS for the admin routes",
-        JO,
+        ME,
         31 * MIN,
         (27, 9, 2),
     ),
@@ -353,7 +355,7 @@ const PRS: &[Pr] = &[
         "billing",
         1207,
         "Store Stripe event IDs for dedupe",
-        AKIRA,
+        ME,
         49 * MIN,
         (61, 4, 3),
     ),
@@ -409,7 +411,7 @@ const PRS: &[Pr] = &[
         "billing",
         1201,
         "Show tax IDs on invoices",
-        AKIRA,
+        ME,
         18 * HOUR,
         (102, 23, 7),
     ),
@@ -418,7 +420,7 @@ const PRS: &[Pr] = &[
         "api-gateway",
         4798,
         "Add the /healthz/ready probe",
-        JO,
+        ME,
         21 * HOUR,
         (40, 2, 3),
     ),
@@ -1758,8 +1760,8 @@ pub fn xray(now: Time) -> crate::xray::Stored {
 
 // ---- followed ----
 
-/// What the demo follows (NEX-438): my open PRs, by themselves, and a
-/// merged PR that I chose, with where each stands.
+/// What the demo follows (NEX-438): my PRs, open and merged, by
+/// themselves, and others' that I chose, with where each stands.
 pub fn followed(now: Time, choices: &crate::follows::Choices) -> crate::followed::FollowedView {
     use crate::followed::{FollowedRow, What};
     use crate::follows::Key;
@@ -1812,6 +1814,101 @@ pub fn follows() -> crate::follows::Choices {
             (pr(now, *n).id.to_string(), choice)
         })
         .collect()
+}
+
+// ---- shipped ----
+
+/// The census of my PRs (NEX-440), as the cache gives it: each PR of mine
+/// that one of the four searches lists by its dates, newest opened first,
+/// with where it stands (`pr_view`). What came of each, the counts and
+/// the groups are `crate::shipped`'s rules.
+pub fn census(now: Time, days: u32) -> crate::shipped::Stored {
+    use crate::shipped::{CensusPr, Kind, Listed, Row, Search, Stored, release_unknown, window};
+    let (from_ms, to_ms) = window(days, now.ms());
+    let within = |at: i64| (from_ms..=to_ms).contains(&at);
+    let mut rows: Vec<Row> = (PRS.iter())
+        .filter(|p| p.author == ME)
+        .map(|p| {
+            let view = pr_view(now, p.number);
+            let s = view.summary;
+            let life = view.detail.and_then(|d| d.life);
+            let merged_at_ms = life.as_ref().and_then(|l| l.merged_at_ms);
+            let details = s.details.as_ref();
+            Row {
+                listed: Listed {
+                    merged: merged_at_ms.is_some_and(within),
+                    // No PR of the world closed without a merge.
+                    closed: false,
+                    created: within(s.created_at_ms),
+                    open_before: s.state == PrState::Open && s.created_at_ms < from_ms,
+                },
+                pr: CensusPr {
+                    repo: crate::cache::RepoRecord {
+                        db_id: s.id.repo_db_id,
+                        node_id: format!("R_{}", s.id.repo_db_id),
+                        full_name: s.pr_ref.full_name.clone(),
+                        is_private: false,
+                    },
+                    number: p.number,
+                    node_id: view.node_id,
+                    // The demo holds no link to GitHub (`demo::DENIED`).
+                    // Every view builds a PR's link from its repo.
+                    url: String::new(),
+                    state: s.state,
+                    is_draft: s.is_draft,
+                    created_at_ms: s.created_at_ms,
+                    merged_at_ms,
+                    closed_at_ms: life.as_ref().and_then(|l| l.closed_at_ms),
+                    head_ref: details.and_then(|d| d.head_ref.clone()),
+                    base_ref: details.and_then(|d| d.base_ref.clone()),
+                    merge_oid: (view.landing.as_ref())
+                        .and_then(|l| l.commits.first())
+                        .map(|tip| tip.oid.clone()),
+                    labels: s.labels.iter().map(|l| l.name.clone()).collect(),
+                    labels_whole: s.labels_whole,
+                },
+                standing: view.standing,
+                release_unknown: view.landing.as_ref().is_some_and(release_unknown),
+                title: Some(s.title),
+                id: s.id,
+            }
+        })
+        .filter(|r| r.listed != Listed::default())
+        .collect();
+    rows.sort_by_key(|r| {
+        (
+            std::cmp::Reverse(r.pr.created_at_ms),
+            r.id.repo_db_id,
+            r.id.number,
+        )
+    });
+    // Each search read every row that it lists.
+    let searches = (Kind::ALL.into_iter())
+        .map(|kind| {
+            let lists = |r: &&Row| match kind {
+                Kind::Merged => r.listed.merged,
+                Kind::Closed => r.listed.closed,
+                Kind::Created => r.listed.created,
+                Kind::OpenBefore => r.listed.open_before,
+            };
+            let n = rows.iter().filter(lists).count() as u64;
+            Search {
+                kind,
+                total: n,
+                read: n,
+                hidden: 0,
+            }
+        })
+        .collect();
+    Stored {
+        days,
+        from_ms,
+        to_ms,
+        read_at_ms: now.read(MIN),
+        scopes: "read:org,repo".into(),
+        searches,
+        rows,
+    }
 }
 
 // ---- landed ----

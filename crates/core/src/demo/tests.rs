@@ -66,6 +66,9 @@ fn tour(mut demo: Demo, now: i64) -> Vec<Update> {
         all.push(held(&mut demo, Command::Find(target), now));
     }
     all.push(held(&mut demo, Command::Next { sync: false }, now));
+    for days in crate::shipped::SINCE_DAYS {
+        all.push(held(&mut demo, Command::Shipped { days, sync: false }, now));
+    }
     all.push(held(&mut demo, Command::CiBoard, now));
     let activity = Command::Activity {
         filter: Default::default(),
@@ -578,6 +581,71 @@ fn every_row_that_waits_on_me_says_since_when() {
         );
     }
     assert_eq!(rows[0].pr.id.number, 4812);
+}
+
+/// NEX-440: Shipped's census comes with the queue, so its tab shows a
+/// count from the first frame, in each window. Its story, by Shipped's
+/// own rules: of my four merged PRs two are released and two are not,
+/// and one of those is off track.
+#[test]
+fn the_census_tells_what_came_of_my_prs() {
+    use crate::shipped::{Outcome, SINCE_DAYS, Word, counts, groups};
+    use crate::standing::{Off, Track};
+    let mut demo = Demo::film(THEN);
+    let came = updates(&mut demo, Command::Next { sync: false }, THEN);
+    for window in SINCE_DAYS {
+        let census = (came.iter())
+            .find_map(|u| match u {
+                Update::Shipped { census, days, .. } if *days == window => census.as_ref(),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no census of {window} days with the queue"));
+        assert_eq!(census.days, window);
+        assert!(census.searches.iter().all(crate::shipped::Search::complete));
+        let rows: Vec<_> = census.rows.iter().collect();
+        let n: std::collections::HashMap<Word, usize> = (counts(&rows).into_iter())
+            .map(|(word, rows)| (word, rows.len()))
+            .collect();
+        assert_eq!((n[&Word::Opened], n[&Word::Merged]), (8, 4));
+        assert_eq!((n[&Word::Released], n[&Word::NotSeenInRelease]), (2, 2));
+        assert_eq!((n[&Word::Open], n[&Word::WaitingOnYou]), (4, 1));
+        // Nothing of it is not known.
+        assert_eq!(
+            (n[&Word::ReleaseNotKnown], n[&Word::WaitingNotKnown]),
+            (0, 0)
+        );
+        let by: Vec<_> = rows.iter().map(|r| (r.id.number, *r)).collect();
+        let not_released = (groups(&by).into_iter())
+            .find_map(|(o, rows)| (o == Outcome::NotSeenInRelease).then_some(rows));
+        assert_eq!(not_released, Some(vec![4809, 1207]));
+        let track = |n: u64| {
+            let row = rows.iter().find(|r| r.id.number == n).unwrap();
+            row.standing.as_ref().map(|s| s.track.clone())
+        };
+        assert_eq!(track(4809), Some(Track::Off(Off::MainFailing)));
+        assert_eq!(track(1207), Some(Track::On));
+    }
+}
+
+/// Following and Shipped say the same of each of my PRs: both read it
+/// from its view.
+#[test]
+fn following_and_shipped_agree_on_my_prs() {
+    let demo = Demo::film(THEN);
+    let followed = (demo.start().into_iter())
+        .find_map(|u| match u {
+            Update::Followed(view) => Some(view),
+            _ => None,
+        })
+        .expect("what is followed");
+    let census = world::census(Time::film(THEN), crate::shipped::DEFAULT_DAYS);
+    for row in &census.rows {
+        let same = (followed.rows.iter())
+            .find(|f| f.number() == row.id.number)
+            .unwrap_or_else(|| panic!("#{} is not followed", row.id.number));
+        assert_eq!(same.standing, row.standing, "#{}", row.id.number);
+        assert_eq!(same.title(), row.title.as_deref());
+    }
 }
 
 /// The session answers through the channel, in order, and ends when

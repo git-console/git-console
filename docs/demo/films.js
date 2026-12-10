@@ -89,6 +89,8 @@ var FILMS = {
       { take: "review_wide", at: "approve", hold: 3.0, focus: [10, 28, 30, 130], cap: "<em>v</em>  ngt shows what it sends, and asks first" },
       { take: "tour_wide", at: "activity", hold: 3.0, cap: "<em>A</em>  what happened in your repos since you looked" },
       { take: "landed_wide", at: "landed", hold: 3.4, focus: [8, 28, 0, 94], cap: "<em>L</em>  merged: its CI, and the release that holds it" },
+      { take: "follow_wide", from: "start", at: "chosen", hold: 3.2, focus: [9, 26, 0, 94], cap: "<em>F</em>  what you follow, off track first" },
+      { take: "follow_wide", at: "pr", hold: 3.2, focus: [8, 31, 0, 106], cap: "Reviewed and merged. Its CI on main failed." },
       { take: "landed_wide", at: "red", hold: 2.4, focus: [11, 26, 0, 94], cap: "<em>n</em>  the first landing that failed after the last green run" },
       { take: "landed_wide", at: "log", hold: 3.2, focus: [8, 26, 0, 92], cap: "The failed job, opened at its first error" },
       { take: "hero_wide", at: "ci", hold: 3.0, focus: [8, 26, 0, 94], cap: "<em>:ci</em>  what is red in your work, and since when" },
@@ -124,6 +126,26 @@ var FILMS = {
       { at: "xray", hold: 2.4, cap: "<em>T</em>  every version of the PR" },
       { at: "xray2", hold: 4.6, focus: [8, 24, 0, 120], cap: "Your thread, on the version you read" },
       { end: true, sub: "A force push does not lose your review.", hold: 2.6 },
+    ],
+  },
+  // One change after its merge: Following, its path, the failed run on
+  // main, its log, and Shipped.
+  follow: {
+    format: "film",
+    take: "follow_wide",
+    beats: [
+      { card: ["It merged.", "<em>Did it ship?</em>"], hold: 1.7 },
+      { at: "start", hold: 2.6, cap: "Your review queue holds only open PRs" },
+      { at: "chosen", hold: 4.0, focus: [9, 26, 0, 94], cap: "<em>F</em>  what you follow, off track first" },
+      { at: "pr", hold: 4.0, focus: [8, 31, 0, 106], cap: "Reviewed and merged. Its CI on main failed." },
+      { at: "runs", hold: 2.6, focus: [8, 20, 0, 80], cap: "<em>.</em>  go to its CI runs on main" },
+      { at: "log", hold: 3.6, focus: [8, 26, 0, 92], cap: "<em>⏎</em>  the failed job, at its first error" },
+      // Past the steps back: the PR view marks its review new there,
+      // since the world's times moved with the take's clock.
+      { from: "back", at: "shipped", hold: 3.4, cap: "<em>4</em>  Shipped: what is released, what is not" },
+      // No close-up: the outcome, at the right, is what the words say.
+      { at: "mine", hold: 3.2, cap: "This change is not in a release yet" },
+      { end: true, sub: "Follow a change, from review to release.", hold: 2.6 },
     ],
   },
   // How it feels. Plays the keys at a steady pace; it measures nothing.

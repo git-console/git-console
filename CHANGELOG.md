@@ -1838,6 +1838,10 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- `ngt demo` shows what came of your own pull requests (NEX-440): the
+  Shipped tab of `:next` counts 8, where it said `?`. Four of them
+  merged: two are released, one is not yet, and the CI of one failed on
+  main, so Following shows a merged change off track.
 - `:next` draws the four path cells on every row (#962), PR rows and YOUR
   ISSUES' rows alike, once the follow set is read; the star still shows
   on followed rows only. A row that is not followed shows where it
