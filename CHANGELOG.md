@@ -7,6 +7,15 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `ngt watch mine` prints what happens to every change you follow, as it
+  comes (#670): your PRs, and the PRs and issues you chose with `*`. Each
+  event is one JSON line with the command that shows it now, once, as
+  `ngt next --following` prints it. It starts now, or goes on after
+  `--after CURSOR`. It never reads again what an open TUI just read; else
+  it reads GitHub once a minute, and every 5 minutes after a quiet hour;
+  with many open PRs less often, under 1,000 API points an hour. A rate
+  limit and a lost network are said once and do not end it. It ends after
+  8 hours (`--timeout`), at Ctrl-C, and when nobody reads its output.
 - `?` explains the four path cells of a list: `PATH`, review, merge, CI on
   main, release (NEX-418).
 - The CI board counts each PR's checks beside its state, worst first:

@@ -629,6 +629,194 @@ pub async fn watch_pr(
     ngt_core::watch::run(c, connect, &target, plan, ngt_core::time::now_ms, emit).await
 }
 
+/// `ngt watch mine` (#670): connect as the token's account, then run the
+/// loop (`session::mine::run`) until `--timeout`, a signal, or until
+/// nobody reads the output. With no network or a failing host the connect
+/// is tried again, as a later read is, and a `state` record says so once.
+/// `--timeout` and a signal end the connect too (gh can wait a minute on a
+/// locked keyring): then only `end` follows.
+pub async fn watch_mine(
+    dirs: Dirs,
+    (selector, gh_host): (Option<Selector>, Option<Host>),
+    read_only: bool,
+    issue_tabs: Vec<String>,
+    setup: session::mine::Setup,
+    plan: session::mine::Plan,
+    mut emit: impl FnMut(serde_json::Value) -> bool,
+) -> Result<session::mine::Ended> {
+    use session::mine::{Ended, Summary};
+    let start = std::time::Instant::now();
+    let last = {
+        let state = dirs.state.clone();
+        tokio::task::spawn_blocking(move || accounts::last(&state))
+            .await
+            .map_err(|e| Error::stopped("account lookup", &e))?
+    };
+    let host = gh_host.or(last.map(|o| o.account.host));
+    // The first connect, and the one after a refused token (#665).
+    let connect = || {
+        let connected = connect(
+            dirs.clone(),
+            selector.clone(),
+            host.clone(),
+            read_only,
+            Rebuild::Allowed,
+        );
+        let kept = issue_tabs.clone();
+        async move {
+            let c = connected.await?;
+            // The daily prune forgets the others, as in `source`.
+            c.cache.keep_issue_tabs(kept);
+            Ok::<_, Error>(c)
+        }
+    };
+    let mut stop = std::pin::pin!(stopped()?);
+    let limit = std::time::Duration::from_millis(plan.timeout_ms);
+    let (mut failures, mut said) = (0, None);
+    let connected = loop {
+        let left = limit.saturating_sub(start.elapsed());
+        let tried = tokio::select! {
+            biased;
+            why = &mut stop => break Err(why),
+            () = tokio::time::sleep(left) => break Err(Ended::Timeout),
+            connected = connect() => connected,
+        };
+        let e = match tried {
+            Ok(c) => break Ok(c),
+            Err(e) => e,
+        };
+        failures += 1;
+        let now = ngt_core::time::now_ms();
+        let Some((state, wait)) = session::mine::connect_again(&e, failures, now) else {
+            return Err(e);
+        };
+        tracing::warn!(
+            code = e.code().as_str(),
+            "watch mine: cannot connect, trying again: {}",
+            e.log_text()
+        );
+        if said.replace(state.as_str()) != Some(state.as_str()) {
+            let ages = session::mine::Ages::default();
+            if !emit(ngt_core::agent::watch_mine_state(state, ages, None, now)) {
+                return Ok(Ended::Closed);
+            }
+        }
+        let left = limit.saturating_sub(start.elapsed());
+        tokio::select! {
+            biased;
+            why = &mut stop => break Err(why),
+            () = tokio::time::sleep(left.min(wait)) => {}
+        }
+    };
+    let c = match connected {
+        Ok(c) => c,
+        Err(why) => {
+            tracing::warn!("watch mine: it ended before it could connect");
+            emit(ngt_core::agent::watch_mine_end(&Summary {
+                outcome: why.as_str(),
+                events: 0,
+                syncs: 0,
+                elapsed_ms: i64::try_from(start.elapsed().as_millis()).unwrap_or(i64::MAX),
+                next: plan.after.as_ref().map(ngt_core::agent::Cursor::encode),
+            }));
+            return Ok(why);
+        }
+    };
+    // The loop has what the connect left of the timeout.
+    let plan = session::mine::Plan {
+        spent_ms: u64::try_from(start.elapsed().as_millis()).unwrap_or(0),
+        ..plan
+    };
+    session::mine::run(c, connect, setup, plan, ngt_core::time::now_ms, stop, emit).await
+}
+
+/// Resolves when `watch mine` must end: at a signal, or when nobody reads
+/// stdout any more. A stream with no news writes nothing for hours, so a
+/// write alone would not tell.
+fn stopped() -> Result<impl Future<Output = session::mine::Ended>> {
+    use session::mine::Ended;
+    let fail = |e| Error::io("cannot wait for a signal", e);
+    let mut signals = Signals::new().map_err(fail)?;
+    Ok(async move {
+        let closed = async {
+            while !stdout_closed() {
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            }
+        };
+        tokio::select! {
+            n = signals.recv() => Ended::Signal(n),
+            () = closed => Ended::Closed,
+        }
+    })
+}
+
+/// The reader of the pipe or socket on stdout is gone. A terminal or a
+/// file never says so; macOS answers `NVAL` for `/dev/null`, which is no
+/// closed reader.
+#[cfg(unix)]
+fn stdout_closed() -> bool {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    let stdout = std::io::stdout();
+    // macOS tells of a closed reader only when asked for `OUT`.
+    let mut fds = [PollFd::new(&stdout, PollFlags::OUT)];
+    let now = Timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    matches!(poll(&mut fds, Some(&now)), Ok(n) if n > 0)
+        && (fds[0].revents()).intersects(PollFlags::HUP | PollFlags::ERR)
+}
+
+/// Windows: the next write tells.
+#[cfg(not(unix))]
+fn stdout_closed() -> bool {
+    false
+}
+
+/// SIGINT (Ctrl-C), SIGTERM and SIGHUP, by number.
+#[cfg(unix)]
+struct Signals {
+    int: tokio::signal::unix::Signal,
+    term: tokio::signal::unix::Signal,
+    hup: tokio::signal::unix::Signal,
+}
+
+#[cfg(unix)]
+impl Signals {
+    fn new() -> std::io::Result<Self> {
+        use tokio::signal::unix::{SignalKind, signal};
+        Ok(Self {
+            int: signal(SignalKind::interrupt())?,
+            term: signal(SignalKind::terminate())?,
+            hup: signal(SignalKind::hangup())?,
+        })
+    }
+
+    async fn recv(&mut self) -> u8 {
+        tokio::select! {
+            _ = self.int.recv() => 2,
+            _ = self.term.recv() => 15,
+            _ = self.hup.recv() => 1,
+        }
+    }
+}
+
+/// Windows: Ctrl-C.
+#[cfg(not(unix))]
+struct Signals(tokio::signal::windows::CtrlC);
+
+#[cfg(not(unix))]
+impl Signals {
+    fn new() -> std::io::Result<Self> {
+        Ok(Self(tokio::signal::windows::ctrl_c()?))
+    }
+
+    async fn recv(&mut self) -> u8 {
+        let _ = self.0.recv().await;
+        2
+    }
+}
+
 /// `ngt next --sync` (NEX-64): see [`ngt_core::next::sync`].
 async fn next_sync<P: ngt_core::provider::Provider>(
     provider: &P,

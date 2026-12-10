@@ -51,6 +51,11 @@ impl Sandbox {
 
     /// Run in `dir` as the current directory.
     fn run_in(&self, dir: &Path, args: &[&str], extra_env: &[(&str, &str)]) -> Output {
+        self.command(dir, args, extra_env).output().unwrap()
+    }
+
+    /// The command that `run_in` runs, not started.
+    fn command(&self, dir: &Path, args: &[&str], extra_env: &[(&str, &str)]) -> Command {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_ngt"));
         cmd.current_dir(dir)
             .args(args)
@@ -67,7 +72,7 @@ impl Sandbox {
         for (k, v) in extra_env {
             cmd.env(k, v);
         }
-        cmd.output().unwrap()
+        cmd
     }
 
     fn log_text(&self) -> String {
@@ -4720,14 +4725,26 @@ fn watch_checks_its_input_and_needs_a_token() {
         ],
         &["watch", "pr", "o/r#1", "--until", "checks", "--sync"],
         &["watch", "pr", "not a pr", "--until", "checks"],
+        // #670: never faster than a minute, and it always ends.
+        &["watch", "mine", "--interval", "30"],
+        &["watch", "mine", "--timeout", "0"],
+        &["watch", "mine", "--after", "x"],
+        &["watch", "mine", "--limit", "5"],
+        &["watch", "mine", "--sync"],
     ] {
         let out = sb.run(args, &[]);
         assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
         assert_eq!(json_error(&out)["error"]["code"], "usage", "{args:?}");
     }
-    let no_token = sb.run(&["watch", "pr", "o/r#1", "--until", "merged"], &[]);
-    assert_eq!(no_token.status.code(), Some(3), "{no_token:?}");
-    assert_eq!(json_error(&no_token)["error"]["code"], "auth");
+    for args in [
+        &["watch", "pr", "o/r#1", "--until", "merged"][..],
+        &["watch", "mine"],
+    ] {
+        let no_token = sb.run(args, &[]);
+        assert_eq!(no_token.status.code(), Some(3), "{no_token:?}");
+        assert_eq!(json_error(&no_token)["error"]["code"], "auth");
+        assert!(no_token.stdout.is_empty(), "{args:?}");
+    }
 }
 
 /// NEX-81: the agent skill keeps the Agent Skills rules
@@ -5471,6 +5488,10 @@ mod mcp {
         expiring: std::collections::HashMap<String, usize>,
         /// A token of another account: its viewer is not `fixture::LOGIN`.
         other_account: Option<String>,
+        /// The user's open PRs, as the search for them answers (#670).
+        /// With one, the activity of each repo is an empty page, and its
+        /// default branch is `main`.
+        mine: Vec<serde_json::Value>,
     }
 
     impl FakeState {
@@ -5526,6 +5547,7 @@ mod mcp {
                 bearers: Vec::new(),
                 expiring: std::collections::HashMap::new(),
                 other_account: None,
+                mine: Vec::new(),
             }));
             let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             let url = format!(
@@ -5675,6 +5697,8 @@ mod mcp {
         let path = line.split(' ').next().unwrap_or_default();
         let kind = if path.contains("/compare/") {
             "compare"
+        } else if path.contains("/activity?") && !s.mine.is_empty() {
+            "activity"
         } else if path.starts_with("/repositories/") {
             "repo"
         } else {
@@ -5698,6 +5722,7 @@ mod mcp {
                 "merge_base_commit": commit('0', "2026-01-01T10:00:00Z"),
                 "behind_by": 2, "ahead_by": 1, "total_commits": 1, "commits": [] }),
             "repo" => serde_json::json!({ "default_branch": s.node["baseRefName"] }),
+            "activity" => serde_json::json!([]),
             _ => {
                 return (
                     404,
@@ -5742,6 +5767,8 @@ mod mcp {
             "pr"
         } else if vars.get("ids").is_some() && query.contains("files(") {
             "files"
+        } else if query.contains("defaultBranchRef") && !s.mine.is_empty() {
+            "tip"
         } else if vars.get("id").is_some() {
             "context"
         } else if query.contains("viewer") {
@@ -5799,6 +5826,17 @@ mod mcp {
                 }
                 data
             }
+            // #670: the user's open PRs.
+            "search"
+                if (vars["q"].as_str()).is_some_and(|q| q.contains("author:@me"))
+                    && !s.mine.is_empty() =>
+            {
+                serde_json::json!({ "search": { "issueCount": s.mine.len(), "nodes": s.mine,
+                    "pageInfo": { "hasNextPage": false, "endCursor": null } } })
+            }
+            "tip" => serde_json::json!({ "node": { "__typename": "Repository",
+                "defaultBranchRef": { "name": "main", "target": { "__typename": "Commit",
+                    "oid": "b".repeat(40), "committedDate": "2026-12-01T10:00:00Z" } } } }),
             // An empty search, as GitHub answers it when nothing matches:
             // `:next`'s searches of `shipped --sync` (review of #854).
             "search" => serde_json::json!({ "search": { "issueCount": 0, "nodes": [],
@@ -6413,6 +6451,306 @@ if [ -e "{called}" ]; then echo "{later}"; else : > "{called}"; echo "{first}"; 
             );
             assert!(!said.contains(OLD) && !said.contains(NEW), "{case}");
         }
+    }
+
+    /// The waits of `watch mine` in these tests: 0.2 s, not a minute.
+    const FAST: (&str, &str) = ("NGT_DEBUG_READ_AGAIN_MS", "200");
+
+    /// One open PR of the user, as the search answers it, with GitHub's
+    /// review decision `review`.
+    fn my_open_pr(review: &str) -> serde_json::Value {
+        let hour_ago = jiff::Timestamp::now() - jiff::SignedDuration::from_hours(1);
+        let at = hour_ago.strftime("%Y-%m-%dT%H:%M:%SZ").to_string();
+        let head = "a".repeat(40);
+        // Two objects: one this long runs past `json!`'s recursion limit.
+        let pr = serde_json::json!({
+            "__typename": "PullRequest", "id": "PR_777_5", "number": 5,
+            "title": "a change of mine", "body": "", "isDraft": false, "state": "OPEN",
+            "createdAt": at, "updatedAt": at,
+            "author": { "login": fixture::LOGIN, "__typename": "User" },
+            "repository": { "databaseId": 777, "id": "R_777",
+                "nameWithOwner": "example-org/mine", "isPrivate": true },
+            "labels": { "totalCount": 0, "nodes": [] }, "comments": { "totalCount": 0 },
+            "reviewDecision": review
+        });
+        let rest = serde_json::json!({
+            "latestOpinionatedReviews": { "totalCount": 0, "nodes": [] },
+            "headRefOid": head, "headRefName": "fix", "isCrossRepository": false,
+            "commits": { "nodes": [ { "commit": { "oid": head, "committedDate": at,
+                "statusCheckRollup": { "state": "SUCCESS" } } } ] },
+            "viewerLatestReview": null, "baseRefName": "main", "stack": null,
+            "stackEntry": null, "isReadByViewer": true, "additions": 4, "deletions": 2,
+            "changedFiles": 1, "mergeable": "MERGEABLE", "autoMergeRequest": null
+        });
+        with(&pr, rest)
+    }
+
+    impl FakeGitHub {
+        /// The user's open PR, with this review decision from now on.
+        fn set_review(&self, review: &str) {
+            self.state.lock().unwrap().mine = vec![my_open_pr(review)];
+        }
+
+        fn searches(&self) -> usize {
+            self.requests().iter().filter(|k| **k == "search").count()
+        }
+    }
+
+    /// A running `ngt watch mine`: its records come as it prints them.
+    struct Watching {
+        child: std::process::Child,
+        records: std::sync::mpsc::Receiver<serde_json::Value>,
+        seen: Vec<serde_json::Value>,
+    }
+
+    impl Watching {
+        fn start(sb: &Sandbox, gh: &FakeGitHub, args: &[&str]) -> Self {
+            let env = gh.env();
+            let mut env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+            env.push(FAST);
+            let mut all = vec!["watch", "mine"];
+            all.extend(args);
+            let mut child = (sb.command(&sb.root, &all, &env))
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap();
+            let stdout = child.stdout.take().unwrap();
+            let (tell, records) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                for line in std::io::BufReader::new(stdout).lines() {
+                    let Ok(line) = line else { break };
+                    let _ = tell.send(serde_json::from_str(&line).unwrap());
+                }
+            });
+            Self {
+                child,
+                records,
+                seen: Vec::new(),
+            }
+        }
+
+        /// The next record of this type.
+        fn until(&mut self, kind: &str) -> serde_json::Value {
+            let long = std::time::Duration::from_secs(30);
+            loop {
+                let Ok(r) = self.records.recv_timeout(long) else {
+                    let _ = self.child.kill();
+                    panic!("no `{kind}` record; seen: {:#?}", self.seen);
+                };
+                self.seen.push(r.clone());
+                if r["type"] == kind {
+                    return r;
+                }
+            }
+        }
+
+        /// Its exit status, after the rest of its records.
+        fn ended(&mut self) -> Option<i32> {
+            let long = std::time::Duration::from_secs(30);
+            while let Ok(r) = self.records.recv_timeout(long) {
+                self.seen.push(r);
+            }
+            self.child.wait().unwrap().code()
+        }
+
+        /// A field of each record of one type, in order.
+        fn all(&self, kind: &str, field: &str) -> Vec<String> {
+            (self.seen.iter())
+                .filter(|r| r["type"] == kind)
+                .map(|r| r[field].as_str().unwrap_or_default().to_owned())
+                .collect()
+        }
+    }
+
+    impl Drop for Watching {
+        fn drop(&mut self) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+
+    /// #670: `watch mine` prints each event once, as `next --following`
+    /// does, flushed as it comes. Ctrl-C ends it with the `end` record (130);
+    /// a second run goes on after its cursor, with no event lost and none
+    /// twice, and ends at `--timeout` (10).
+    #[cfg(unix)]
+    #[test]
+    fn watch_mine_prints_each_event_once_and_goes_on() {
+        let sb = Sandbox::new("watch-mine");
+        let gh = FakeGitHub::start();
+        gh.set_review("REVIEW_REQUIRED");
+        let mut w = Watching::start(&sb, &gh, &[]);
+        let meta = w.until("meta");
+        assert_eq!(meta["command"], "watch mine", "{meta}");
+        assert_eq!(meta["timeout_secs"], 8 * 3600, "it never runs for ever");
+        assert_eq!(meta["budget"]["points_per_hour_cap"], 1000);
+        assert_eq!(w.until("state")["state"], "github");
+        gh.set_review("CHANGES_REQUESTED");
+        let change = w.until("change");
+        assert_eq!(change["kind"], "changes_requested", "{change}");
+        assert_eq!(change["repo"], "example-org/mine");
+        assert_eq!(change["next"], "ngt pr status pr:gh:777:5");
+        assert_eq!(change["trust"]["confidentiality"], "private");
+        let pid = rustix::process::Pid::from_child(&w.child);
+        rustix::process::kill_process(pid, rustix::process::Signal::INT).unwrap();
+        let end = w.until("end");
+        assert_eq!(w.ended(), Some(130), "{:?}", w.seen);
+        assert_eq!(end["outcome"], "interrupted");
+        assert_eq!(w.all("change", "kind"), ["changes_requested"]);
+
+        // Another ngt stores an event while this reader is away, so it is
+        // in the log before the next run starts.
+        gh.set_review("APPROVED");
+        let mut other = Watching::start(&sb, &gh, &["--timeout", "4"]);
+        assert_eq!(other.ended(), Some(10), "{:?}", other.seen);
+        assert_eq!(other.all("change", "kind"), ["approved"]);
+        // From now on the start is after it; the cursor goes on before it.
+        let mut late = Watching::start(&sb, &gh, &["--timeout", "2"]);
+        assert_eq!(late.ended(), Some(10), "{:?}", late.seen);
+        assert!(late.all("change", "kind").is_empty(), "{:?}", late.seen);
+        let next = end["next"].as_str().unwrap();
+        let mut w = Watching::start(&sb, &gh, &["--after", next, "--timeout", "2"]);
+        assert_eq!(w.ended(), Some(10), "{:?}", w.seen);
+        assert_eq!(w.all("change", "kind"), ["approved"]);
+        assert_eq!(w.all("end", "outcome"), ["timeout"]);
+
+        // The same log, the same reader: both events are in it, and none
+        // is left after the cursor. The cursors can differ: a pass moves the
+        // log's mark also when it finds nothing.
+        let kinds = |after: &[&str]| {
+            let mut args = vec!["next", "--following", "--json"];
+            args.extend(after);
+            let out = sb.run(&args, &[]);
+            let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            let kinds = (v["items"].as_array().unwrap().iter())
+                .map(|i| i["kind"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>();
+            (kinds, v["end"]["next"].as_str().unwrap().to_owned())
+        };
+        let (all, log_next) = kinds(&[]);
+        assert_eq!(all, ["changes_requested", "approved"]);
+        let next = w.all("end", "next").remove(0);
+        assert_eq!(kinds(&["--after", next.as_str()]).0, [""; 0]);
+        let seq = |cursor: &str| -> i64 { cursor.rsplit('.').next().unwrap().parse().unwrap() };
+        assert!(seq(&next) <= seq(&log_next), "{next} is past {log_next}");
+    }
+
+    /// A 429 and a 502 in the middle: one `state` record each, no search
+    /// while the wait holds, the stored PR stays, and the loop goes on to
+    /// its end time.
+    #[test]
+    fn watch_mine_rides_out_a_429_and_a_502() {
+        for (status, header, state) in [
+            (429, Some(("retry-after", "600")), "rate_limited"),
+            (502, None, "host_error"),
+        ] {
+            let sb = Sandbox::new(&format!("watch-mine-{status}"));
+            let gh = FakeGitHub::start();
+            gh.set_review("REVIEW_REQUIRED");
+            let mut w = Watching::start(&sb, &gh, &["--timeout", "8"]);
+            assert_eq!(w.until("state")["state"], "github");
+            let body = serde_json::json!({ "message": "no" });
+            gh.fail_next("search", status, header, body);
+            let said = w.until("state");
+            assert_eq!(said["state"], state, "{said}");
+            assert!(said["mine_read_ms"].is_i64(), "the last good read: {said}");
+            let asked = gh.searches();
+            assert_eq!(w.ended(), Some(10), "{status}: {:?}", w.seen);
+            assert_eq!(w.all("state", "state"), ["github", state], "{status}");
+            assert_eq!(gh.searches(), asked, "{status}: a search in the wait");
+            let out = sb.run(&["pr", "list", "--mine", "--json"], &[]);
+            let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(v["items"].as_array().unwrap().len(), 1, "{status}: {v}");
+        }
+    }
+
+    /// Another ngt holds both claims, as an open TUI does: the loop sends
+    /// no search and no activity read, and says that it reads the cache.
+    #[test]
+    fn watch_mine_never_reads_without_its_claim() {
+        let sb = Sandbox::new("watch-mine-held");
+        let gh = FakeGitHub::start();
+        gh.set_review("REVIEW_REQUIRED");
+        let cache =
+            ngt_core::cache::Cache::open(&sb.root.join("cache"), &fixture::owner()).unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let now = ngt_core::time::now_ms();
+        let key = ngt_core::next::Source::Mine.section().key;
+        rt.block_on(async {
+            let until = now + 120_000;
+            assert!(cache.claim_sync(key, now, until, false).await.unwrap());
+            assert!(cache.claim_events(now, until, false).await.unwrap());
+        });
+        let mut w = Watching::start(&sb, &gh, &["--timeout", "3"]);
+        assert_eq!(w.ended(), Some(10), "{:?}", w.seen);
+        assert_eq!(w.all("state", "state"), ["cache"]);
+        assert_eq!(gh.requests(), ["viewer"], "only the connect");
+    }
+
+    /// No network at the start: the loop says so once, before `meta`, and
+    /// connects later. With its output thrown away it runs to its end time:
+    /// `/dev/null` is no reader that went.
+    #[test]
+    fn watch_mine_waits_for_the_network_at_the_start() {
+        let sb = Sandbox::new("watch-mine-offline");
+        let gh = FakeGitHub::start();
+        gh.set_review("REVIEW_REQUIRED");
+        // Status 0: the connection drops with no answer.
+        gh.fail_next("viewer", 0, None, serde_json::json!({}));
+        let mut w = Watching::start(&sb, &gh, &["--timeout", "5"]);
+        assert_eq!(w.ended(), Some(10), "{:?}", w.seen);
+        assert_eq!(w.seen[0]["type"], "state", "{:?}", w.seen);
+        assert_eq!(w.seen[1]["type"], "meta", "{:?}", w.seen);
+        assert_eq!(w.all("state", "state"), ["offline", "github"]);
+
+        let env = gh.env();
+        let mut env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        env.push(FAST);
+        let mut cmd = sb.command(&sb.root, &["watch", "mine", "--timeout", "3"], &env);
+        let status = cmd.stdout(Stdio::null()).stderr(Stdio::null()).status();
+        assert_eq!(status.unwrap().code(), Some(10));
+    }
+
+    /// Nobody reads the output any more: the loop ends by itself, also
+    /// when it has nothing to print, and that is no error.
+    #[cfg(unix)]
+    #[test]
+    fn watch_mine_ends_when_its_reader_goes() {
+        let sb = Sandbox::new("watch-mine-pipe");
+        let gh = FakeGitHub::start();
+        gh.set_review("REVIEW_REQUIRED");
+        let env = gh.env();
+        let mut env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        env.push(FAST);
+        let mut child = (sb.command(&sb.root, &["watch", "mine"], &env))
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut stdout = std::io::BufReader::new(child.stdout.take().unwrap());
+        // `meta` and the first `state`: after them nothing is printed.
+        for _ in 0..2 {
+            let mut line = String::new();
+            assert!(stdout.read_line(&mut line).unwrap() > 0);
+        }
+        drop(stdout);
+        let start = std::time::Instant::now();
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            if start.elapsed().as_secs() > 20 {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("it still runs with no reader");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        };
+        assert_eq!(status.code(), Some(0));
     }
 
     /// NEX-33: `xray pr --sync` reads the PR and its commits; a read that

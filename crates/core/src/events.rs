@@ -1117,8 +1117,32 @@ async fn follow_details<P: crate::provider::Provider>(
             FOLLOW_DETAILS_PER_HOUR,
         )
         .await?;
+    let read = read_details(provider, cache, picked, clock).await?;
+    Ok(read.stored)
+}
+
+/// What one batch of followed PRs' details gave.
+#[derive(Debug, Default)]
+pub(crate) struct DetailsRead {
+    pub stored: usize,
+    /// The PRs GitHub answered for: their detail is stored, or GitHub has
+    /// none for this token (gone, or an organization keeps it). Every other
+    /// PR asked for has no answer yet (#670).
+    pub answered: Vec<ngt_proto::PrId>,
+}
+
+/// Read and store the details of followed PRs in one batch request (at
+/// most `DETAIL_BATCH`), in the caller's lane. A rate limit or a refused
+/// token is returned; another failure is logged, and its PRs are not
+/// among `answered`.
+pub(crate) async fn read_details<P: crate::provider::Provider>(
+    provider: &P,
+    cache: &crate::cache::Cache,
+    picked: Vec<(ngt_proto::PrId, String)>,
+    clock: crate::session::Clock,
+) -> crate::Result<DetailsRead> {
     if picked.is_empty() {
-        return Ok(0);
+        return Ok(DetailsRead::default());
     }
     let (ids, nodes): (Vec<ngt_proto::PrId>, Vec<String>) = picked.into_iter().unzip();
     let started = clock();
@@ -1131,7 +1155,7 @@ async fn follow_details<P: crate::provider::Provider>(
                 "followed PRs' details: {}",
                 e.log_text()
             );
-            return Ok(0);
+            return Ok(DetailsRead::default());
         }
     };
     // A batch answers each PR asked, in order: another count is no answer,
@@ -1142,25 +1166,32 @@ async fn follow_details<P: crate::provider::Provider>(
             got = details.len(),
             "followed PRs' details: the batch returned another row count"
         );
-        return Ok(0);
+        return Ok(DetailsRead::default());
     }
-    let mut stored = 0;
+    let mut out = DetailsRead::default();
     for (id, detail) in ids.iter().zip(details) {
         match detail {
             Ok(d) if d.pr.repo.db_id == id.repo_db_id && d.pr.number == id.number => {
                 cache.record_pr_detail(started, d).await?;
-                stored += 1;
+                out.stored += 1;
+                out.answered.push(id.clone());
             }
             Ok(_) => tracing::warn!("a followed PR's detail read gave another PR"),
-            Err(e) if e.stops_all() => return Err(e),
-            Err(e) => tracing::warn!(
-                code = e.code().as_str(),
-                "a followed PR's detail: {}",
-                e.log_text()
-            ),
+            // An organization's denial is of this PR alone (NEX-400).
+            Err(e) if e.stops_all() && !e.is_org_denial() => return Err(e),
+            Err(e) => {
+                tracing::warn!(
+                    code = e.code().as_str(),
+                    "a followed PR's detail: {}",
+                    e.log_text()
+                );
+                if e.is_org_denial() || e.code() == crate::ErrorCode::NotFound {
+                    out.answered.push(id.clone());
+                }
+            }
         }
     }
-    Ok(stored)
+    Ok(out)
 }
 
 /// One step of the world sync (NEX-337).

@@ -15,8 +15,10 @@ shows another process's sync or a hold stops its own (#899), and
 after `*` (`Command::Follow`, saved in the follow file first);
 a followed repo stays in my world (the world sync, also `ngt sync`);
 section 3's log and its pass (`follow_log`, `Cache::follow_pass`), a job
-of the cache's writer after each sync. The readers of the log (`ngt
-changes`) and the alerts come later.
+of the cache's writer after each sync; its readers: `ngt next
+--following` and the headless loop `ngt watch mine` (#670). There is no
+`ngt changes`: `next --following --after` is the form to poll. The alerts
+come later.
 Section 5's census read and `ngt shipped --json` (NEX-440, slice 3 of
 doc 72; no tab yet): the four searches by date window, split over 1,000
 rows, stored whole (cache rule 101); counts and rows as
@@ -539,6 +541,20 @@ As built (schema step 100, `follow_log`):
   none. The cursor without `--after` is the log's high-water mark (the
   highest seq ever given, never below the prune's removed mark), so a
   cursor ngt hands out is never `cursor_gone` at once (review of #909).
+- **The headless loop** (`ngt watch mine`, #670, `session::mine`;
+  `docs/specs/cli.md`, amendment of ADR 0015 of 2026-12-10) is the same
+  reader as a stream, with the syncs that feed it. It starts at the log's
+  high-water mark, or at `--after`. It reads the search for my PRs and the
+  world sync, each under its claim of the shared schedule. After the
+  search it reads the detail of followed PRs whose row is newer than their
+  detail (`Cache::follow_details_behind`), one batch of 3 a read, each
+  update until GitHub answered for it (a failed read again after 1, 5 and
+  30 minutes): `ready`, `queued` and `left_queue` stand only in a detail.
+  A PR of someone else that no list reads keeps the hourly detail read of
+  the world sync (#928), so its review and CI events can come an hour
+  late; its landing, CI on main, revert and release do not. It runs the
+  pass after each of its reads, and after a read of another ngt that ran
+  none (`ngt sync`). With a follow file it cannot read, it runs none.
 
 ## 4. Where it shows
 

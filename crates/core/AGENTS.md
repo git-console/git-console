@@ -1781,3 +1781,12 @@ actionable.
 - SQL can be tried without a build (#987): python's `sqlite3` runs every
   step of `schema.rs` (`re.findall(r'r#"\n(.*?)"#,', …)`), then the
   statement under test on rows made by hand.
+
+- The change log's high-water mark (#670) moves also when a pass stores
+  no event: SQLite raises an AUTOINCREMENT sequence for an insert that
+  `ON CONFLICT` drops. So two cursors with no news between them can
+  differ. Compare what a read after each cursor gives, never the cursors.
+- `watch mine` (`session::mine`) reads no slot without `Claim::take`, and
+  waits one pace after the last attempt of any process. A new read of the
+  loop goes under one of its two claims, and into the count of
+  `an_hour_of_twenty_changes_stays_in_its_budget` and ADR 0015.

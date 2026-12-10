@@ -43,6 +43,7 @@ prints bounded records. Only step 5 writes, and only when the user agrees.
    - exit 9: the PR closed or merged first. Stop and tell the user.
    - exit 10: `--timeout` (25 minutes). Start the watch again, or ask the
      user if nothing has moved for a long time.
+   With many PRs, `ngt watch mine` is one stream for all of them.
    - another exit and no `end` record: an error (rate limit, token); read
      the JSON error on stderr.
 

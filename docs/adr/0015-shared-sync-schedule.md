@@ -54,6 +54,9 @@ limit began or the account changed is given back, with no request. A rate
 limit holds its process from the moment it is met, also while its store
 waits. Quitting gives back a claim whose write still waits.
 
+Amended 2026-12-10 (#670, NEX-438): a headless loop on this schedule, `ngt
+watch mine`. See "The headless loop" at the end.
+
 ## Context
 ADR 0007 planned four pollers (review queue, pending CI, PR on screen,
 review and merge state), a cap of 10 search requests per minute across
@@ -122,3 +125,80 @@ Research: `docs/research/engineering/07-polling.md` and the NEX-15 comments
   stale and syncs at once on return.
 - True push delivery would need webhook access and a receiving service.
   A local TUI uses conditional polling and posts stored results at once.
+
+## The headless loop (amendment, 2026-12-10, #670)
+Founder decision (doc 69, sections 6 and 9): yes to a loop without a TUI,
+as a command that the user starts, with a stated API budget. No daemon, no
+MCP tool, no new dependency.
+
+**Why now.** The event log (ADR 0036) says what happened to each followed
+change, but only a pass after a sync fills it, and only an open TUI syncs
+by itself. An agent that waits for news polled `ngt next --following
+--sync`: each call reads every list of `:next` and up to 30 details, also
+when a TUI had just read them. One `watch pr` per PR costs about 120 points
+an hour each. The loop needs one search a minute for all of them.
+
+**What it may ask.** Two slots, the TUI's own, each under a won claim:
+- The search for my PRs (`next::Source::Mine`, the key of the default
+  section "My PRs"), then the details of followed PRs whose row is newer
+  than their detail: 3 at most a read, each update until GitHub answered
+  for it (again after 1, 5 and 30 minutes when it did not), and none while
+  less than a tenth of the token's GraphQL budget is left (#459).
+- My world (`events::sync_world`), with its own caps on the details of
+  followed PRs (60 an hour) and issues (20 an hour).
+
+**How often.** 60 s after the last read of a slot by any process, while
+something moved in the last hour; the start counts as a move. Then 5
+minutes. `--interval` only makes it slower. The stored backoff and the
+account's rate limit hold it as they hold the TUI. The loop waits for a
+time of the wall clock and catches nothing up: after a laptop's sleep each
+slot is read once.
+
+**How it shares.** The process that read a slot last goes on. Another one
+takes the slot when that read is 15 s overdue, so two loops do not take
+turns. An open TUI reads my world every 15 s and the section on screen
+every 30 s, so the loop's 60 s never come for them: it reads the log every
+15 s. With "My PRs" on screen the loop asks GitHub nothing; with another
+section on screen it reads my PRs itself, once a minute. A TUI that is away
+reads every 10 to 15 minutes; then the loop reads, and the TUI finds its
+slot fresh.
+
+**The budget for 20 changes.** Counted with a fake host and 20 open PRs
+of mine in 5 repos (`an_hour_of_twenty_changes_stays_in_its_budget`):
+
+| Request | First hour, no news | A quiet hour |
+|---|---|---|
+| Search for my PRs (GraphQL) | 60 | 12 |
+| Details, 3 PRs a batch (GraphQL) | 7 | 0 |
+| Default branch tips (GraphQL) | 5 | 0 |
+| Issue links, waiting workflows (GraphQL) | 4 | 2 |
+| Activity of 5 repos (REST, 304) | 300 | 60 |
+
+So 76 GraphQL requests in the first hour and 14 in a quiet one. A 304
+costs no primary rate limit. **Estimate, not measured live:** about 100
+points for that first hour, at 1 point a request and 4 a batch of details
+(cli/cli, 2026-12-06). Doc 69 estimated 160 to 250 points and asked for a
+live measurement; that is still open.
+
+**The cap.** 1,000 points an hour of 5,000 (`mine::POINTS_CAP`) for my PRs,
+their details, and the details of what else is followed. A search reads 25
+PRs a page, 1 point each, and the section's own reads after it grow with the
+PRs too (approval checks, file lists, issue links). `mine::Budget` counts the
+most that one read can ask and searches less often when that is needed:
+every 60 s up to 20 open PRs, 140 s with 100, 292 s with 500. My world keeps
+its 60 s. `meta.budget` prints the cap and these numbers. A fake host counted
+the requests of an hour (`many_open_prs_stay_under_the_cap`): 26 searches
+and 296 points with 100 open PRs, 13 searches and 416 points with 520. The
+most that they can ask is 975 and 988. Not under the cap: the reads of what
+landed, its CI and its releases, which come only when something landed, and
+the smaller pages that GitHub asks for when a page takes too long.
+
+**When it stops.** At `--timeout` (8 hours by default, `alert::STOP`), at a
+signal, when nobody reads its output, at a token that GitHub refuses twice,
+and at an error of the cache. It gives back the claim of a read that was
+cut. The end of a pipe shows only in a poll of stdout: a stream with no
+news writes nothing for hours. `ngt` takes `rustix` (approved, ADR 0014 and
+0016) with its `event` feature for that; on Windows the next record tells.
+
+**Not changed.** The trust boundaries: the same requests, the same cache,
+the same token rules, and the host text that `next --following` prints.

@@ -36,6 +36,7 @@ mod claims;
 mod files;
 mod issue_tabs;
 mod issue_view;
+pub mod mine;
 pub mod schedule;
 mod triage;
 
@@ -2683,22 +2684,31 @@ fn allowed(
 /// `NGT_DEBUG_READ_AGAIN_MS` while the user is here, so a test of a
 /// recovery need not wait 15 s for each look (#939).
 fn read_again(presence: Presence) -> Option<Duration> {
+    if let Some(every) = debug_read_again()
+        && presence == Presence::Here
+    {
+        return Some(every);
+    }
+    crate::events::interval(presence)
+}
+
+/// `NGT_DEBUG_READ_AGAIN_MS`, in a debug build only. `watch mine` takes
+/// it for each of its waits too (#670).
+fn debug_read_again() -> Option<Duration> {
     #[cfg(debug_assertions)]
     {
         static SET: std::sync::OnceLock<Option<Duration>> = std::sync::OnceLock::new();
-        let set = SET.get_or_init(|| {
+        *SET.get_or_init(|| {
             std::env::var("NGT_DEBUG_READ_AGAIN_MS")
                 .ok()
                 .and_then(|v| v.trim().parse().ok())
                 .map(Duration::from_millis)
-        });
-        if let Some(every) = *set
-            && presence == Presence::Here
-        {
-            return Some(every);
-        }
+        })
     }
-    crate::events::interval(presence)
+    #[cfg(not(debug_assertions))]
+    {
+        None
+    }
 }
 
 /// The shared schedule without times from before a backward clock step

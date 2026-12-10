@@ -322,6 +322,37 @@ fn run(
             ))??;
             Ok(outcome.exit_status())
         }
+        // `watch mine` streams too, for hours: it ends also when nobody
+        // reads its output any more.
+        (Mode::Cli, Some(grammar::Command::Watch(grammar::WatchCommand::Mine(args)))) => {
+            ngt_cli::watch_mine_flags(cli)?;
+            let plan = args.plan(cli.feed.after.as_deref())?;
+            let emit = |record: serde_json::Value| {
+                let now = ngt_core::time::now_ms();
+                let Some(line) = ngt_cli::watch_mine_line(&record, out, now) else {
+                    return true;
+                };
+                let mut stdout = std::io::stdout().lock();
+                writeln!(stdout, "{line}")
+                    .and_then(|()| stdout.flush())
+                    .is_ok()
+            };
+            let setup = ngt_core::session::mine::Setup {
+                state_dir: dirs.state.clone(),
+                sections: loaded.sections.iter().map(|s| s.key.clone()).collect(),
+                repos: loaded.config.changes.repos.clone(),
+            };
+            let ended = block_on(session::watch_mine(
+                dirs.clone(),
+                (account.clone(), gh_host.clone()),
+                read_only,
+                ngt_core::issues::Tab::kept(&loaded.issue_tabs),
+                setup,
+                plan,
+                emit,
+            ))??;
+            Ok(ended.exit_status())
+        }
         (Mode::Cli, Some(_)) => {
             // NEX-230 (founder, 2026-10-24): in agent mode a confirmed
             // write needs a person's opt-in. Checked before anything is

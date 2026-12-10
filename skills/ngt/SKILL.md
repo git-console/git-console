@@ -38,6 +38,7 @@ ngt xray compare OWNER/NAME#N vA vB --ndjson [--sync] [--all] [--limit N] [--aft
 ngt pr reply  OWNER/NAME#N THREAD --ndjson --body TEXT [--confirm PLAN_ID]
 ngt pr resolve OWNER/NAME#N THREAD --ndjson [--confirm PLAN_ID]
 ngt watch pr  OWNER/NAME#N --until checks|failure|ready|merged|review
+ngt watch mine [--after CURSOR] [--timeout SECS]
 ngt search    TERM... --ndjson [--limit N] [--fields a,b]
 ngt next      --ndjson [--sync] [--limit N]
 ngt shipped   --ndjson [--since 7d|30d|90d] [--repo OWNER/NAME] [--head-prefix P] [--label L] [--sync]
@@ -116,7 +117,17 @@ ngt issue comment|label|assign|close|reopen|transfer OWNER/NAME#N ... --ndjson [
   reverted…) on the user's own PRs and what they chose to follow, oldest
   first, with the next command. Keep `end.next` and pass it with
   `--after` next time; `cursor_gone` (7) means read again without it. A
-  `standing` is as of `standing_read_ms`, not now: run its `next`.
+  `standing` is as of `standing_read_ms`, not now: run its `next`. Add
+  `--sync` when no TUI is open: else nobody reads GitHub.
+- **Tell me when something happens to any of my changes?** `ngt watch
+  mine --timeout 1500` in a background monitor: the same `change` records,
+  each once, as they come. Use it to wait for many changes at once; use
+  `next --following` for one look, and `watch pr` for one PR and one
+  state. It asks GitHub at most once a minute, and never what an open
+  TUI just read. At exit 10 start it again with `--after <end.next>`: no event
+  is lost, also after an `error` end. A `state` record says why news can be
+  missing (`rate_limited`, `offline`, `follow_file`, `details_failing`); it
+  goes on by itself, so do not restart it.
 - **What did I ship?** `ngt shipped --ndjson --sync`: my PRs of the
   window, counted (opened, merged, released, reverted, closed, open and
   what waits on me), each count with its PRs' URLs; a count with
@@ -368,7 +379,8 @@ ngt issue comment|label|assign|close|reopen|transfer OWNER/NAME#N ... --ndjson [
   `end.next` (it follows a rebuilt cache or `ngt sync --full`); 8
   `read_only`: writes are off (read-only mode, or a send from an agent
   the user did not allow), nothing was sent; do not try another way;
-  9 and 10: a `watch` ended without its state (see its `end` record);
+  9 and 10: a `watch` ended without its state, or `watch mine` at its end
+  time (see the `end` record);
   11 `plan_stale`: the write changed since its dry run, nothing was
   sent; 12 `host_refused`: GitHub refused the write as it is, nothing
   was applied, and the same write gets the same answer until the PR

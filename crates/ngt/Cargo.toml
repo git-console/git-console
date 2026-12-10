@@ -27,6 +27,10 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 serde_json.workspace = true
 
+# `watch mine` ends when nobody reads its output (ADR 0015).
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = ["event"] }
+
 [dev-dependencies]
 crossterm.workspace = true
 futures-core.workspace = true

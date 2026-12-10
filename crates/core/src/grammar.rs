@@ -388,6 +388,9 @@ pub enum WatchCommand {
     /// Wait until a pull request reaches a state; one line per change.
     #[command(long_about = WATCH_HELP, after_long_help = EXAMPLES_WATCH)]
     Pr(WatchPrArgs),
+    /// Print what happens to every change I follow, as it comes.
+    #[command(long_about = WATCH_MINE_HELP, after_long_help = EXAMPLES_WATCH_MINE)]
+    Mine(WatchMineArgs),
 }
 
 const WATCH_HELP: &str = "Wait until a pull request reaches a state; one line per change.
@@ -431,6 +434,46 @@ impl WatchPrArgs {
             until: self.until,
             interval_ms: self.interval * 1000,
             timeout_ms: self.timeout * 1000,
+        })
+    }
+}
+
+const WATCH_MINE_HELP: &str = "Print what happens to every change I follow, as it comes: my PRs, and the PRs and issues I chose with `*` in the TUI.
+
+One JSON record per line: `meta` (the cursor it starts at, what is followed, what it may ask GitHub in an hour), a `change` record for each new event, as `ngt next --following` prints it, a `state` record when the source changes (GitHub, the cache, a rate limit, no network, reads that keep failing), and `end` with the cursor to go on from. No heartbeat. Without --after it starts now; with --after CURSOR, after that event. A cursor of another log is cursor_gone (exit 7).
+
+It shares the schedule with the TUI: while another ngt reads GitHub, it reads only the cache. Else it reads every 60 seconds while something moved in the last hour, then every 5 minutes; --interval and many open PRs only make it slower, so it stays under 1,000 GraphQL points an hour (meta.budget). A rate limit and a lost network do not end it, also not at the start. It ends at --timeout (exit 10; 8 hours by default), at Ctrl-C (exit 130), when nobody reads its output (exit 0), or with an error, such as a refused token (exit 3). For one look, run `ngt next --following --sync`.";
+
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
+pub struct WatchMineArgs {
+    /// Seconds between reads of GitHub, at least 60.
+    #[arg(long, value_name = "SECS", default_value_t = crate::session::mine::ACTIVE_SECS)]
+    pub interval: u64,
+    /// Seconds before it ends (exit 10).
+    #[arg(long, value_name = "SECS", default_value_t = crate::session::mine::DEFAULT_TIMEOUT_SECS)]
+    pub timeout: u64,
+}
+
+impl WatchMineArgs {
+    /// The loop's settings; a too short interval or no time at all is a
+    /// usage error. `after`: the text of `--after`.
+    pub fn plan(&self, after: Option<&str>) -> crate::Result<crate::session::mine::Plan> {
+        use crate::session::mine::ACTIVE_SECS;
+        if self.interval < ACTIVE_SECS {
+            return Err(crate::Error::Usage(format!(
+                "--interval must be at least {ACTIVE_SECS} seconds"
+            )));
+        }
+        if self.timeout == 0 {
+            return Err(crate::Error::Usage(
+                "--timeout must be at least 1 second".into(),
+            ));
+        }
+        Ok(crate::session::mine::Plan {
+            after: after.map(crate::agent::Cursor::parse).transpose()?,
+            interval_secs: self.interval,
+            timeout_ms: self.timeout.saturating_mul(1000),
+            spent_ms: 0,
         })
     }
 }
@@ -970,6 +1013,13 @@ const EXAMPLES_WATCH: &str = "Examples:
   # Wait at most an hour for a review
   ngt watch pr cli/cli#123 --until review --timeout 3600";
 
+const EXAMPLES_WATCH_MINE: &str = "Examples:
+  # What happens from now on, for 8 hours
+  ngt watch mine
+
+  # Go on after the last event, for one hour
+  ngt watch mine --after v1.0123456789abcdef0123456789abcdef.42 --timeout 3600";
+
 const EXAMPLES_PR_LIST: &str = "Examples:
   # My open PRs
   ngt pr list --mine
@@ -1224,6 +1274,7 @@ impl Command {
             },
             Self::Watch(WatchCommand::Pr(a)) => &mut a.pr,
             Self::Xray(XrayCommand::Path(_))
+            | Self::Watch(WatchCommand::Mine(_))
             | Self::Doctor(_)
             | Self::Demo
             | Self::Sync(_)

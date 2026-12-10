@@ -21846,6 +21846,9 @@ mod model;
 /// Claims on the shared schedule that wait for the writer (NEX-188).
 mod claims;
 
+/// `ngt watch mine` on the shared schedule (#670).
+mod mine;
+
 /// NEX-290: a landing's runs come from the cache; a run's jobs from the
 /// host, named by their request, in the user's lane or in the background,
 /// and stored when they are final (NEX-304).

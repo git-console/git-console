@@ -139,8 +139,8 @@ tools, read-only unless you allow writes. Text from GitHub (titles,
 comments, logs) is tagged untrusted.
 
 Most commands read the local cache and spend no API calls: open `ngt`
-once, or run `ngt sync`, first. `ci failures`, `watch pr` and the writes
-read GitHub.
+once, or run `ngt sync`, first. `ci failures`, `watch pr`, `watch mine`
+and the writes read GitHub.
 
 ```sh
 # What waits on me, and why (needs jq)
@@ -164,7 +164,8 @@ Agent commands include `next`, `agent-context`, `activity`, `landed`,
 `search`, `pr status`, `pr threads`, `pr overlap`, `xray pr` and
 `ci failures`; `ngt --help` lists them all. `ngt watch pr` prints a
 line each time a PR's checks or reviews change, and stops at the state
-you ask for, so an agent waits on one command. See
+you ask for, so an agent waits on one command. `ngt watch mine` prints
+what happens to every change you follow, for 8 hours at most. See
 [docs/specs/cli.md](docs/specs/cli.md).
 
 ## Good to know

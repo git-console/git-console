@@ -4635,6 +4635,56 @@ pub(super) fn followed_pr_ids(
         .collect())
 }
 
+/// Followed open PRs with no detail of what their list row shows (#670):
+/// no detail, one of another head, or one from before the PR's last
+/// update. A merge queue and a draft's end stand only in the detail.
+/// Newest update first.
+pub(super) fn follow_details_behind(
+    conn: &Connection,
+    host: &Host,
+    login: &str,
+    choices: &crate::follows::Choices,
+    now_ms: i64,
+) -> Result<Vec<crate::followed::Behind>> {
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| Error::cache("begin read", e))?;
+    let ids = followed_pr_ids(&tx, host, login, choices, now_ms)?;
+    let mut out = Vec::new();
+    {
+        let mut stmt = tx
+            .prepare_cached(
+                "SELECT p.node_id, p.updated_at_ms FROM pull_requests p
+                 LEFT JOIN pr_detail_state d ON d.pr_pk = p.pk
+                 WHERE p.repo_db_id = ?1 AND p.number = ?2 AND p.state = 'open'
+                   AND (d.pr_updated_at_ms IS NULL
+                        OR d.pr_updated_at_ms < p.updated_at_ms
+                        OR (p.head_sha IS NOT NULL AND d.head_oid IS NOT p.head_sha))",
+            )
+            .map_err(|e| Error::cache("prepare the followed details", e))?;
+        for id in ids {
+            let key = params![
+                to_i64(id.repo_db_id, "repo ID")?,
+                to_i64(id.number, "PR number")?
+            ];
+            let row: Option<(String, i64)> = stmt
+                .query_row(key, |r| Ok((r.get(0)?, r.get(1)?)))
+                .optional()
+                .map_err(|e| Error::cache("read a followed PR's detail time", e))?;
+            if let Some((node_id, updated_at_ms)) = row {
+                out.push(crate::followed::Behind {
+                    id,
+                    node_id,
+                    updated_at_ms,
+                });
+            }
+        }
+    }
+    tx.commit().map_err(|e| Error::cache("end read", e))?;
+    out.sort_by_key(|b| std::cmp::Reverse(b.updated_at_ms));
+    Ok(out)
+}
+
 /// The issues that are followed, not muted and not ended (#900), as
 /// `followed` reads them (twice the limit, in the set's order), with how
 /// each is followed: the world sync reads their closing PRs again. A row
@@ -6301,6 +6351,28 @@ pub(super) fn last_event_success(conn: &Connection) -> Result<Option<i64>> {
         r.get(0)
     })
     .map_err(|e| Error::cache("read the last event sync", e))
+}
+
+pub(super) fn failing_repos(conn: &Connection, world: &[u64]) -> Result<usize> {
+    let world = serde_json::to_string(world).expect("integers serialize");
+    let n: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM json_each(?1) w
+             LEFT JOIN event_sync e ON e.repo_db_id = w.value
+             LEFT JOIN landed_sync l ON l.repo_db_id = w.value
+             WHERE e.last_error IS NOT NULL OR l.last_error IS NOT NULL",
+            [world],
+            |r| r.get(0),
+        )
+        .map_err(|e| Error::cache("count the failing repos", e))?;
+    usize::try_from(n).map_err(|_| corrupt("failing repos", &n.to_string()))
+}
+
+pub(super) fn last_event_attempt(conn: &Connection) -> Result<Option<i64>> {
+    conn.query_row("SELECT max(last_attempt_ms) FROM event_sync", [], |r| {
+        r.get(0)
+    })
+    .map_err(|e| Error::cache("read the last event attempt", e))
 }
 
 /// A cached repo's ID by `owner/repo` (any case), fetched last if two

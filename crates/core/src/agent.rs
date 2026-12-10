@@ -3576,6 +3576,91 @@ pub fn watch_end(
     }))
 }
 
+/// What the `meta` record of `watch mine` is made of.
+pub struct WatchMineStart<'a> {
+    pub account: &'a str,
+    pub now_ms: i64,
+    pub plan: &'a crate::session::mine::Plan,
+    pub cursor: Option<String>,
+    pub followed: Option<crate::session::mine::Followed>,
+    pub budget: crate::session::mine::Budget,
+    pub follows_error: Option<&'a str>,
+    pub trust: Trust,
+}
+
+/// The `meta` record of `watch mine` (#670).
+pub fn watch_mine_meta(s: &WatchMineStart<'_>) -> Value {
+    use crate::session::mine::QUIET_SECS;
+    value(r::WatchMineRecord::Meta(Box::new(r::WatchMineMeta {
+        schema: SCHEMA,
+        command: "watch mine",
+        account: s.account.to_owned(),
+        read_at_ms: s.now_ms,
+        cursor: s.cursor.clone(),
+        following: s.followed.map(|f| r::WatchMineFollowing {
+            mine: f.mine,
+            chosen_prs: f.chosen_prs,
+            issues: f.issues,
+            held_out: f.held_out,
+        }),
+        follows_error: s.follows_error.map(clean),
+        interval_secs: s.plan.interval_secs,
+        quiet_interval_secs: s.plan.interval_secs.max(QUIET_SECS),
+        timeout_secs: s.plan.timeout_ms / 1000,
+        budget: r::WatchMineBudget {
+            points_per_hour_cap: crate::session::mine::POINTS_CAP,
+            points_per_hour_estimate: s.budget.points,
+            open_prs: s.budget.open_prs,
+            mine_interval_secs: s.budget.mine_interval_secs,
+            syncs_per_hour: s.budget.syncs,
+            quiet_syncs_per_hour: s.budget.quiet_syncs,
+            details_per_hour: s.budget.details,
+        },
+        untrusted_fields: UNTRUSTED_FOLLOWING,
+        trust: s.trust,
+    })))
+}
+
+/// A `state` record of `watch mine`: ngt's own words only.
+pub fn watch_mine_state(
+    state: crate::session::mine::State,
+    ages: crate::session::mine::Ages,
+    follows_error: Option<&str>,
+    now_ms: i64,
+) -> Value {
+    use crate::session::mine::State;
+    value(r::WatchMineRecord::State(r::WatchMineState {
+        at_ms: now_ms,
+        state: state.as_str(),
+        until_ms: match state {
+            State::RateLimited(until) => Some(until),
+            _ => None,
+        },
+        repos_failing: match state {
+            State::ReposFailing(n) => Some(n),
+            _ => None,
+        },
+        details_failing: match state {
+            State::DetailsFailing(n) => Some(n),
+            _ => None,
+        },
+        follows_error: follows_error.map(clean),
+        mine_read_ms: ages.mine_read_ms,
+        world_read_ms: ages.world_read_ms,
+    }))
+}
+
+/// The `end` record of `watch mine`.
+pub fn watch_mine_end(s: &crate::session::mine::Summary) -> Value {
+    value(r::WatchMineRecord::End(r::WatchMineEnd {
+        outcome: s.outcome,
+        count: s.events,
+        syncs: s.syncs,
+        elapsed_ms: s.elapsed_ms,
+        next: s.next.clone(),
+    }))
+}
+
 /// Host text in `pr threads` records (NEX-81).
 pub const UNTRUSTED_THREADS: &[&str] = &["path", "author", "body", "hunk"];
 
@@ -9423,6 +9508,55 @@ mod golden {
                 Outcome::Timeout,
             ] {
                 out.push(watch_end(Until::Review, outcome, 3, 60_000));
+            }
+            // `watch mine` (#670); its `change` records are the reader's.
+            {
+                use crate::session::mine::{Ages, Budget, Followed, Plan, State, Summary};
+                let plan = Plan {
+                    after: None,
+                    interval_secs: 60,
+                    timeout_ms: 28_800_000,
+                    spent_ms: 0,
+                };
+                let start = |followed, error| WatchMineStart {
+                    account: "me@github.com",
+                    now_ms: 10,
+                    plan: &plan,
+                    cursor: Some(format!("v1.{}.42", "0".repeat(32))),
+                    followed,
+                    budget: Budget::of(plan.interval_secs, followed.map(|_| 100)),
+                    follows_error: error,
+                    trust: Trust::host_text(Confidentiality::Unknown),
+                };
+                let followed = Followed {
+                    mine: 12,
+                    chosen_prs: 3,
+                    issues: 2,
+                    held_out: Some(4),
+                };
+                out.push(watch_mine_meta(&start(Some(followed), None)));
+                let broken = Some("cannot read the follow file");
+                out.push(watch_mine_meta(&start(None, broken)));
+                let ages = Ages {
+                    mine_read_ms: Some(9),
+                    world_read_ms: None,
+                };
+                for state in [
+                    State::GitHub,
+                    State::RateLimited(70),
+                    State::ReposFailing(2),
+                    State::DetailsFailing(3),
+                ] {
+                    out.push(watch_mine_state(state, ages, None, 11));
+                }
+                out.push(watch_mine_state(State::FollowFile, ages, broken, 11));
+                out.push(watch_mine_end(&Summary {
+                    outcome: "timeout",
+                    events: 1,
+                    syncs: 4,
+                    elapsed_ms: 60_000,
+                    next: Some(format!("v1.{}.43", "0".repeat(32))),
+                }));
             }
         }
         // `ci` and `ci <PR>` (NEX-403): a failing PR whose checks are for

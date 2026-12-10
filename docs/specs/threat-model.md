@@ -59,8 +59,9 @@ Controls:
   never kept or stored: gh can renew a token that expires (#665,
   NEX-76). A sync, a detail read, a log read, a prefetch or a write
   that meets the refusal asks for one reconnect
-  (`Session::reread_token`), and `watch pr` connects again once per
-  row of refusals (`watch::run`). Each reconnect runs
+  (`Session::reread_token`), and `watch pr` and `watch mine` connect
+  again once per row of refusals (`watch::run`, `session::mine`). Each
+  reconnect runs
   `gh auth token` once and reads the account again. A token of another
   account gets its own cache: the old account's open PR, log and
   prepared write are never read or sent with it

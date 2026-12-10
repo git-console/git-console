@@ -187,6 +187,7 @@ fn feed_flags_of(words: &[&str]) -> &'static [&'static str] {
         // The issue writes.
         ["issue", _] => &["ndjson"],
         ["xray", "pr" | "compare"] => &["after", "limit", "ndjson", "sync"],
+        ["watch", "mine"] => &["after", "ndjson"],
         // `pr overlap` and the review writes.
         ["pr", _] | ["ci", _] | ["watch", _] | ["sync"] => &["ndjson"],
         _ => &[],
@@ -208,6 +209,9 @@ fn own_help(id: &str, words: &[&str]) -> Option<&'static str> {
         ("limit", ["xray", "compare"]) => "At most N files per page, 1 to 300",
         ("after", ["next"]) => {
             "With --following: only the changes after this cursor, the `next` of an `end` record"
+        }
+        ("after", ["watch", "mine"]) => {
+            "Go on after this cursor: the `next` of an `end` record, also of `next --following`"
         }
         ("after", ["activity"]) => {
             "Only the events after this cursor: the `next` of an `end` record"
@@ -400,6 +404,107 @@ pub fn watch_flags(cli: &Cli) -> Result<()> {
         ));
     }
     Ok(())
+}
+
+/// `watch mine` takes `--after`, and `--json` or `--ndjson` as `watch pr`
+/// does; no other output flag.
+pub fn watch_mine_flags(cli: &Cli) -> Result<()> {
+    if cli.feed.fields.is_some() || cli.feed.limit.is_some() || cli.feed.sync {
+        return Err(Error::Usage(
+            "`watch mine` takes none of --fields, --limit or --sync: it reads GitHub itself and \
+             prints every event; for one page, use `next --following`"
+                .into(),
+        ));
+    }
+    Ok(())
+}
+
+/// One `watch mine` record as printed: the JSON line, or a line for
+/// people. `now_ms`: for the age of an event.
+pub fn watch_mine_line(record: &serde_json::Value, out: OutputMode, now_ms: i64) -> Option<String> {
+    use ngt_core::text::clean;
+    if out != OutputMode::Human {
+        return Some(record.to_string());
+    }
+    let text = |v: &serde_json::Value| clean(v.as_str().unwrap_or_default());
+    match record["type"].as_str()? {
+        "meta" => {
+            let what = match &record["following"] {
+                serde_json::Value::Null => "what I follow (how many is not known yet)".to_owned(),
+                f => format!(
+                    "{} of my PRs, {} PRs and {} issues I chose",
+                    f["mine"], f["chosen_prs"], f["issues"]
+                ),
+            };
+            Some(format!(
+                "watching {what} (every {} s, at most {} s; about {} points an hour at most)",
+                record["budget"]["mine_interval_secs"],
+                record["timeout_secs"],
+                record["budget"]["points_per_hour_estimate"]
+            ))
+        }
+        "change" => {
+            let at = record["at_ms"]
+                .as_i64()
+                .or_else(|| record["seen_ms"].as_i64())
+                .map_or(String::new(), |at| ngt_core::time::ago(now_ms, at));
+            let place = match record["repo"].as_str() {
+                Some(repo) => format!("{}#{}", clean(repo), record["number"]),
+                None => format!("{} (repo not stored)", text(&record["pr"])),
+            };
+            let subject = text(&record["subject"]);
+            let subject = match subject.get(..7) {
+                Some(short)
+                    if subject.len() == 40 && subject.bytes().all(|b| b.is_ascii_hexdigit()) =>
+                {
+                    short
+                }
+                _ => subject.as_str(),
+            };
+            let stands = match &record["standing"] {
+                serde_json::Value::Null => String::new(),
+                s => format!("  ({} · {})", text(&s["stage"]), text(&s["track"])),
+            };
+            Some(format!(
+                "{at}  {}  {place}  {subject}{stands}",
+                text(&record["kind"])
+            ))
+        }
+        "state" => Some(match record["state"].as_str()? {
+            "github" => "reading GitHub".to_owned(),
+            "cache" => "another ngt reads GitHub; reading the cache".to_owned(),
+            "details_failing" => format!(
+                "the details of {} PRs cannot be read now: news of the merge queue can be missing",
+                record["details_failing"]
+            ),
+            "rate_limited" => {
+                let left = record["until_ms"].as_i64().map_or(0, |t| t - now_ms);
+                format!(
+                    "GitHub's rate limit: no read for {} s",
+                    (left.max(0) + 999) / 1000
+                )
+            }
+            "offline" => "no network; trying again".to_owned(),
+            "host_error" => "GitHub answered with an error; trying again".to_owned(),
+            "follow_file" => format!("{}: no news until it can", text(&record["follows_error"])),
+            "repos_failing" => format!("{} repos cannot be read now", record["repos_failing"]),
+            _ => return None,
+        }),
+        "end" => Some(format!(
+            "{}: {} events, {} reads of GitHub{}",
+            match record["outcome"].as_str().unwrap_or_default() {
+                "timeout" => "timed out",
+                "interrupted" => "stopped",
+                _ => "ended with an error",
+            },
+            record["count"],
+            record["syncs"],
+            record["next"]
+                .as_str()
+                .map_or(String::new(), |c| format!(" · go on: --after {c}"))
+        )),
+        _ => None,
+    }
 }
 
 /// One `watch` record as printed: the JSON line, or a line for people.
@@ -1388,6 +1493,7 @@ mod tests {
         (&["ci"], &["ndjson", "sync"]),
         (&["sync"], &["ndjson"]),
         (&["watch", "pr", "o/r#1", "--until", "checks"], &["ndjson"]),
+        (&["watch", "mine"], &["after", "ndjson"]),
         (&["doctor"], &[]),
         (&["schema"], &[]),
         (&["skill", "install"], &[]),

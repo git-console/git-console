@@ -35,6 +35,16 @@ impl FollowedView {
     }
 }
 
+/// A followed open PR whose list row is newer than its stored detail
+/// (#670).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Behind {
+    pub id: PrId,
+    pub node_id: String,
+    /// The update the detail does not hold.
+    pub updated_at_ms: i64,
+}
+
 /// One followed, or muted, change.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FollowedRow {

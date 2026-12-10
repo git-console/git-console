@@ -1247,6 +1247,26 @@ impl Cache {
         self.read(|conn| read::last_event_success(conn)).await
     }
 
+    /// The repos of `world` whose last event or landing read failed, by
+    /// any process (#670).
+    pub async fn failing_repos(&self, world: Vec<u64>) -> Result<usize> {
+        self.read(move |conn| read::failing_repos(conn, &world))
+            .await
+    }
+
+    /// How a section's last sync ended, by any process, without its rows
+    /// (#670). `None`: never tried.
+    pub async fn section_status(&self, section_key: String) -> Result<Option<SyncStatus>> {
+        self.read(move |conn| read::sync_status(conn, &section_key))
+            .await
+    }
+
+    /// The start of the newest event read, good or failed (#670): when a
+    /// process last asked the host for my world.
+    pub async fn last_event_attempt(&self) -> Result<Option<i64>> {
+        self.read(|conn| read::last_event_attempt(conn)).await
+    }
+
     /// The repos with a PR in a section (NEX-106).
     pub async fn section_repos(&self) -> Result<Vec<u64>> {
         self.read(|conn| read::section_repos(conn)).await
@@ -2352,6 +2372,19 @@ impl Cache {
             write::claim_follow_details(conn, &host, &login, &choices, now_ms, per_sync, per_hour)
         })
         .await
+    }
+
+    /// The followed open PRs whose list row is newer than their stored
+    /// detail (#670). See [`read::follow_details_behind`].
+    pub async fn follow_details_behind(
+        &self,
+        choices: crate::follows::Choices,
+        now_ms: i64,
+    ) -> Result<Vec<crate::followed::Behind>> {
+        let host = self.account.host.clone();
+        let login = self.login.clone();
+        self.read(move |conn| read::follow_details_behind(conn, &host, &login, &choices, now_ms))
+            .await
     }
 
     /// The followed issues whose closing PRs the world sync reads again

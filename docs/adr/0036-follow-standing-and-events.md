@@ -42,8 +42,8 @@ watch per PR that ends at the merge.
   agents in `--after`.
 - **The headless loop** (`ngt watch mine`) is a command the user starts.
   It takes the same claims and holds as the TUI, so an open TUI does the
-  work. 60 s, 5 minutes after a quiet hour, an end time. It amends ADR
-  0015 when it is built, with a measured API budget.
+  work. 60 s, 5 minutes after a quiet hour, an end time. Built
+  2026-12-10 (#670): the amendment of ADR 0015 of that day.
 
 ## As built (NEX-438, slice 6)
 - The tables are `changes` (`key`, `began_ms`, `passed_ms`,

@@ -3754,6 +3754,130 @@ pub struct WatchEnd {
     pub elapsed_ms: u64,
 }
 
+// `ngt watch mine` (#670)
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum WatchMineRecord {
+    Meta(Box<WatchMineMeta>),
+    /// One new event of the change log, as `next --following` prints it.
+    Change(Box<FollowingChange>),
+    /// Where the news comes from now, or why none can come. Printed first
+    /// after the first look, then only when `state` changes, or a later
+    /// rate limit holds. Also before `meta`, while ngt cannot connect.
+    State(WatchMineState),
+    End(WatchMineEnd),
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct WatchMineMeta {
+    pub schema: u32,
+    /// `watch mine`.
+    pub command: &'static str,
+    pub account: String,
+    pub read_at_ms: i64,
+    /// Where the stream starts, for `--after`. `null`: the cache has no
+    /// change log yet (see `follows_error`).
+    pub cursor: Option<String>,
+    /// What is followed and has not ended, as stored. `null`: not known,
+    /// since my PRs were never read, or the follow file cannot be read.
+    pub following: Option<WatchMineFollowing>,
+    /// Why the follow file could not be read, with no path: no news comes
+    /// until it can be. `null`: it was read.
+    pub follows_error: Option<String>,
+    /// The least time between two reads of GitHub while something moved in
+    /// the last hour.
+    pub interval_secs: u64,
+    /// The same after an hour with no news.
+    pub quiet_interval_secs: u64,
+    pub timeout_secs: u64,
+    pub budget: WatchMineBudget,
+    /// The fields of a `change` record that hold host text.
+    pub untrusted_fields: Untrusted,
+    pub trust: Trust,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct WatchMineFollowing {
+    /// My PRs, followed by themselves.
+    pub mine: usize,
+    /// PRs the user chose.
+    pub chosen_prs: usize,
+    /// Issues the user chose.
+    pub issues: usize,
+    /// Changes past the limit of 500, the oldest ended first: no news of
+    /// them comes. `null`: not known.
+    pub held_out: Option<u64>,
+}
+
+/// What the loop asks GitHub in an hour at most. It asks nothing that
+/// another ngt just read. Reads of what landed, its CI and its releases
+/// come on top, only when something landed.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct WatchMineBudget {
+    /// The cap on GraphQL points an hour, of GitHub's 5,000: with more open
+    /// PRs the loop searches for them less often.
+    pub points_per_hour_cap: u64,
+    /// The most points an hour with `open_prs`, under the cap. An estimate,
+    /// not a measurement: 1 point a query, 4 a batch of details.
+    pub points_per_hour_estimate: u64,
+    /// My open PRs that the last good search counted, 25 a page. `null`:
+    /// none yet; the numbers then count one page, until the first read.
+    pub open_prs: Option<u64>,
+    /// The least time between two searches for my PRs with `open_prs`.
+    pub mine_interval_secs: u64,
+    /// Searches for my PRs, while something moves.
+    pub syncs_per_hour: u64,
+    /// The same after an hour with no news.
+    pub quiet_syncs_per_hour: u64,
+    /// PR and issue details, only of those that changed or are old.
+    pub details_per_hour: u64,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct WatchMineState {
+    pub at_ms: i64,
+    /// `github` (this loop reads GitHub), `cache` (another ngt read it last,
+    /// and well; this loop reads only the cache), `details_failing` (the
+    /// details of some followed PRs failed more than once: `ready`,
+    /// `queued` and `left_queue` can be missing), `repos_failing` (the last
+    /// read of some repos of my world failed), `follow_file` (it cannot be
+    /// read: no news comes), `host_error`, `offline` or `rate_limited` (the
+    /// last search for my PRs failed so, in whichever ngt). The loop goes
+    /// on in each.
+    pub state: &'static str,
+    /// With `rate_limited`: no read before this time. `null` otherwise.
+    pub until_ms: Option<i64>,
+    /// With `repos_failing`: how many. `null` otherwise.
+    pub repos_failing: Option<usize>,
+    /// With `details_failing`: how many PRs. `null` otherwise.
+    pub details_failing: Option<usize>,
+    /// Why the follow file could not be read, with no path. `null`: it was
+    /// read.
+    pub follows_error: Option<String>,
+    /// When the last good read of my PRs started, by any ngt. `null`:
+    /// none yet.
+    pub mine_read_ms: Option<i64>,
+    /// When the newest good read of a repo of my world started. `null`:
+    /// none yet.
+    pub world_read_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct WatchMineEnd {
+    /// `timeout` (exit 10), `interrupted` (a signal: exit 130 for Ctrl-C)
+    /// or `error` (its error line is on stderr, with its exit status).
+    pub outcome: &'static str,
+    /// The `change` records printed.
+    pub count: u64,
+    /// The reads of GitHub this loop started, of my PRs and of my world.
+    pub syncs: u64,
+    pub elapsed_ms: i64,
+    /// The cursor for `--after`, also after an error of the cache. `null`:
+    /// no change log, or the cursor is gone.
+    pub next: Option<String>,
+}
+
 // `ngt pr show` (NEX-236)
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]
@@ -5272,6 +5396,7 @@ pub const COMMANDS: &[&str] = &[
     "ci checks",
     "sync",
     "watch pr",
+    "watch mine",
     "pr write",
     "issue list",
     "issue show",
@@ -5367,6 +5492,7 @@ pub fn schema_of(command: &str) -> Option<schemars::Schema> {
         "ci" => generator().into_root_schema_for::<CiRecord>(),
         "ci checks" => generator().into_root_schema_for::<CiChecksRecord>(),
         "watch pr" => generator().into_root_schema_for::<WatchRecord>(),
+        "watch mine" => generator().into_root_schema_for::<WatchMineRecord>(),
         "sync" => generator().into_root_schema_for::<SyncRecord>(),
         "pr write" => generator().into_root_schema_for::<WriteRecord>(),
         c if WRITE_COMMANDS.contains(&c) => generator().into_root_schema_for::<WriteRecord>(),
