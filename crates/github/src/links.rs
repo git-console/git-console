@@ -60,6 +60,14 @@ struct Connection<T> {
     nodes: Vec<Option<T>>,
 }
 
+impl<T> Connection<T> {
+    /// GitHub counts more than it gave: past the page, or a `null` node,
+    /// which it hides from the token (#987).
+    fn cut(&self) -> bool {
+        self.total_count > self.nodes.iter().flatten().count() as u64
+    }
+}
+
 #[derive(Debug, Deserialize)]
 struct Repo {
     #[serde(rename = "nameWithOwner")]
@@ -249,14 +257,14 @@ pub fn links_from(host: &ngt_proto::Host, data: NodesData) -> Result<Vec<IssueLi
             issues.push(Issue {
                 repo: issue.repository.name_with_owner.clone(),
                 number: issue.number,
-                more: closers.total_count > closers.nodes.len() as u64,
+                more: closers.cut(),
                 prs,
             });
         }
         out.push(IssueLinks {
             node_id: pr.id,
             links: Links {
-                more_issues: read.total_count > read.nodes.len() as u64,
+                more_issues: read.cut(),
                 issues,
             },
         });
@@ -384,6 +392,29 @@ mod tests {
         v["data"]["nodes"][1]["closingIssuesReferences"]["nodes"][0]["closedByPullRequestsReferences"]
             ["nodes"][0]["createdAt"] = "yesterday".into();
         assert!(read(&v).is_err());
+    }
+
+    /// #987: a PR or an issue that GitHub hides from the token is a `null`
+    /// node, and `totalCount` counts it: the list is not whole.
+    #[test]
+    fn a_hidden_node_makes_the_list_a_floor() {
+        let mut v = fixture("issue_links_cli_five_prs.json");
+        let issue = |v: &mut serde_json::Value, pr: usize| {
+            v["data"]["nodes"][pr]["closingIssuesReferences"]["nodes"][0].take()
+        };
+        // A closing PR in a private repo: one of two is left.
+        v["data"]["nodes"][0]["closingIssuesReferences"]["nodes"][0]["closedByPullRequestsReferences"]
+            ["nodes"][1]
+            .take();
+        // The whole issue, in a private repo.
+        issue(&mut v, 1);
+        let got = read(&v).unwrap();
+        let first = &got[0].links;
+        assert_eq!((first.issues[0].prs.len(), first.issues[0].more), (1, true));
+        assert_eq!(first.issues[0].bots(), None, "not known");
+        assert!(!first.more_issues);
+        assert!(got[1].links.issues.is_empty());
+        assert!(got[1].links.more_issues, "not known to close none");
     }
 
     /// A word new to ngt is not known; a bot's kind comes from GitHub's

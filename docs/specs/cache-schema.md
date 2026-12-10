@@ -952,7 +952,9 @@ only when the stored field of its own direction is 0.
     comments are kept by their keys (#418): a row is written only when a
     stored column differs (`THREAD_COLUMNS`, `COMMENT_COLUMNS`, each
     checked against the table), so the comment search indexes change only
-    for a changed body; rows the fetch did not return are removed. No row means
+    for a changed body; rows the fetch did not return are removed. So are
+    checks, by `check_key` (#987, `CHECK_COLUMNS`): a refresh of an open
+    PR with 100 unchanged checks writes none of them. No row means
     "never fetched", shown as unknown. A list fetch that did not ask for the
     viewer's review or the base branch keeps the stored values: not asked is
     not "none" (NEX-53).
@@ -1288,7 +1290,10 @@ only when the stored field of its own direction is 0.
     - `repos.ci_retention_days` is read once a day per world repo
       (`/repos/{o}/{r}/actions/permissions/artifact-and-log-retention`).
       NULL after a check means the token may not read it (a public repo
-      you do not belong to answers 403): then 1 day, the minimum any repo
+      you do not belong to answers 403, and so does an organization that
+      asks for single sign-on). A refused token (401) is no such answer
+      (#987): it keeps what is stored and stops the world sync, as it
+      stops each later request. With NULL: 1 day, the minimum any repo
       can set (NEX-104). 90 days is the maximum, not a floor: a public
       repo may keep CI history for only 1 day.
 
@@ -1634,9 +1639,19 @@ only when the stored field of its own direction is 0.
     (deepmodeling/abacus-develop#8074).
     - `pull_requests.approvals` and `changes_requested` count them. They
       are written with the details, by fetch start, also by the insert.
-      An answer without the field keeps them; a list cut by `first`, or a
-      state new to ngt, makes both NULL. NULL: not read yet, or the answer
-      could not say. The schema refuses one without the other and a
+      An answer without the field keeps them. One that cannot say (a list
+      cut by `first`, a state new to ngt) keeps them while the PR's
+      `updatedAt`, its head and GitHub's decision stay (#987): the list
+      asks for 20 opinions, the detail for 100, and each list read erased
+      what the detail said. When one of them moves, both are NULL until a
+      read says them. So they are where GitHub gives no decision: the
+      counts alone then say "approved" (NEX-168). A submitted review moves
+      `updatedAt` (cli/cli, astral-sh/ruff, kubernetes/kubernetes,
+      2026-12-10: 13 of 116 PRs had the time of their last review, none
+      an earlier one). Of 299 dismissed reviews none was later than
+      `updatedAt`, but none was the last event of its PR, so that a
+      dismissal moves it is not shown. NULL: not read yet, or
+      no answer could say. The schema refuses one without the other and a
       negative count.
     - `pr_detail_state.opinions_json`: `{ "total": n, "reviews": [...] }`
       as the last detail read got them; each review as in `reviews_json`
@@ -2193,8 +2208,10 @@ only when the stored field of its own direction is 0.
     - Each PR detail write stores its finished check runs: a run with a
       conclusion, a start and an end no earlier than its start, for a
       known head. A status has no run to time. A run read again replaces
-      its row (keyed on `run:<database ID>`). An older fetch adds too: a
-      finished run does not change. In the detail's transaction.
+      its row (keyed on `run:<database ID>`) when a column differs; one
+      that ended more than 30 days before is not stored (#987). An older
+      fetch adds too: a finished run does not change. In the detail's
+      transaction.
     - The same write removes the rows of every repo that ended more
       than 30 days before it.
     - A check's median (`PrDetailView::check_medians`) is over its repo's
@@ -2292,7 +2309,8 @@ only when the stored field of its own direction is 0.
       issue's first 10 `closedByPullRequestsReferences(includeClosedPrs:
       false)`. Live on cli/cli (2026-11-02), that list still holds merged
       PRs and its `totalCount` counts them: only `OPEN` PRs are kept, and
-      `more` says that GitHub holds more than were read.
+      `more` says that GitHub holds more than were read: past the page, or
+      a `null` node, which GitHub hides from the token (#987).
     - The checks of the PRs in a group (two open PRs or more on one issue)
       come from a second query by node ID, 50 per query: with every
       linking PR's checks the first query cost 9 points, not 1. The other

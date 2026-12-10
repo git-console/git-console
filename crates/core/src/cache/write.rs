@@ -633,13 +633,49 @@ static THREAD_UPSERT: LazyLock<String> =
     LazyLock::new(|| upsert("review_threads", "thread_node_id", &THREAD_COLUMNS));
 static COMMENT_UPSERT: LazyLock<String> =
     LazyLock::new(|| upsert("review_comments", "comment_db_id", &COMMENT_COLUMNS));
+/// The same for the checks of a detail, and for the finished runs that
+/// stay in `check_history` (#987).
+pub(super) const CHECK_COLUMNS: [&str; 13] = [
+    "kind",
+    "name",
+    "workflow",
+    "status",
+    "conclusion",
+    "started_at_ms",
+    "completed_at_ms",
+    "url",
+    "event",
+    "attempt",
+    "description",
+    "app_id",
+    "is_required",
+];
+pub(super) const CHECK_HISTORY_COLUMNS: [&str; 7] = [
+    "name",
+    "workflow",
+    "head_oid",
+    "conclusion",
+    "started_at_ms",
+    "completed_at_ms",
+    "app_id",
+];
+static CHECK_UPSERT: LazyLock<String> =
+    LazyLock::new(|| upsert("pr_checks", "pr_pk, check_key", &CHECK_COLUMNS));
+static CHECK_HISTORY_UPSERT: LazyLock<String> = LazyLock::new(|| {
+    upsert(
+        "check_history",
+        "repo_db_id, check_key",
+        &CHECK_HISTORY_COLUMNS,
+    )
+});
 
 /// Insert a row, or update the stored one when a column differs: an
-/// unchanged row is not written, and fires no trigger.
+/// unchanged row is not written, and fires no trigger. `key`: the primary
+/// key's columns, whose values come first.
 fn upsert(table: &str, key: &str, columns: &[&str]) -> String {
     let list =
         |f: &dyn Fn(&str) -> String| columns.iter().map(|c| f(c)).collect::<Vec<_>>().join(", ");
-    let values = (1..=columns.len() + 1)
+    let values = (1..=key.split(", ").count() + columns.len())
         .map(|n| format!("?{n}"))
         .collect::<Vec<_>>()
         .join(", ");
@@ -1279,6 +1315,7 @@ fn record_check_history(
     now_ms: i64,
 ) -> Result<()> {
     let repo = to_i64(d.pr.repo.db_id, "repo ID")?;
+    let oldest = now_ms - CHECK_HISTORY_DAYS * 86_400_000;
     if let Some(head) = head.filter(|h| !h.is_empty()) {
         for c in &d.checks {
             let (CheckKind::Run, Some(conclusion), Some(start), Some(end)) = (
@@ -1289,20 +1326,13 @@ fn record_check_history(
             ) else {
                 continue;
             };
-            if end < start || conclusion.is_empty() {
+            // One past the limit would go again below, at each refresh.
+            if end < start || end < oldest || conclusion.is_empty() {
                 continue;
             }
             execute_cached(
                 tx,
-                "INSERT INTO check_history (repo_db_id, check_key, name, workflow, head_oid,
-                                            conclusion, started_at_ms, completed_at_ms, app_id)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
-                 ON CONFLICT (repo_db_id, check_key) DO UPDATE SET
-                   name = excluded.name, workflow = excluded.workflow,
-                   head_oid = excluded.head_oid, conclusion = excluded.conclusion,
-                   started_at_ms = excluded.started_at_ms,
-                   completed_at_ms = excluded.completed_at_ms,
-                   app_id = excluded.app_id",
+                &CHECK_HISTORY_UPSERT,
                 params![
                     repo,
                     c.key,
@@ -1321,7 +1351,7 @@ fn record_check_history(
     execute_cached(
         tx,
         "DELETE FROM check_history WHERE completed_at_ms < ?1",
-        params![now_ms - CHECK_HISTORY_DAYS * 86_400_000],
+        params![oldest],
     )
     .map_err(|e| Error::cache("remove old check history", e))?;
     Ok(())
@@ -1482,16 +1512,25 @@ pub(super) fn record_pr_detail(
                 .and_then(Iterator::collect)
                 .map_err(|e| Error::cache("read checks' required state", e))?;
         }
-        tx.execute("DELETE FROM pr_checks WHERE pr_pk = ?1", [pk])
-            .map_err(|e| Error::cache("replace checks", e))?;
+        // The stored set is exactly what the read returned. A check that
+        // did not change is not written (#987), as threads below (#418).
+        let mut keys = std::collections::HashSet::new();
+        if !d.checks.iter().all(|c| keys.insert(c.key.as_str())) {
+            return Err(Error::Internal("a PR detail names a check twice".into()));
+        }
+        let keys = serde_json::to_string(&keys).expect("strings serialize");
+        execute_cached(
+            &tx,
+            "DELETE FROM pr_checks
+             WHERE pr_pk = ?1 AND check_key NOT IN (SELECT value FROM json_each(?2))",
+            params![pk, keys],
+        )
+        .map_err(|e| Error::cache("drop gone checks", e))?;
     }
     for c in &d.checks {
         execute_cached(
             &tx,
-            "INSERT INTO pr_checks (pr_pk, check_key, kind, name, workflow, status, conclusion,
-                                    started_at_ms, completed_at_ms, url, event, attempt,
-                                    description, app_id, is_required)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+            &CHECK_UPSERT,
             params![
                 pk,
                 c.key,
@@ -1790,15 +1829,29 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
     .map_err(|e| Error::cache(format!("store repo name of {}", what()), e))?;
 
     // The stable key is (repo, number); the node ID is data (NEX-25).
-    let existing: Option<(i64, i64, i64, Option<i64>, bool)> = tx
+    // The last column: the same head with the same review decision.
+    let (review, _, sha, _) = details_params(pr.details.as_ref(), started);
+    let review_known = pr.details.as_ref().is_none_or(|d| d.review_known);
+    let existing: Option<(i64, i64, i64, Option<i64>, bool, bool)> = tx
         .prepare_cached(
-            "SELECT pk, updated_at_ms, fetched_at_ms, detail_fetched_at_ms, title IS NOT ?3
+            "SELECT pk, updated_at_ms, fetched_at_ms, detail_fetched_at_ms, title IS NOT ?3,
+                    head_sha IS ?4 AND review_decision IS ?5 AND review_known IS ?6
              FROM pull_requests WHERE repo_db_id = ?1 AND number = ?2",
         )
         .and_then(|mut s| {
-            s.query_row(params![repo_id, number, pr.title], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
-            })
+            s.query_row(
+                params![repo_id, number, pr.title, sha, review, review_known],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                    ))
+                },
+            )
         })
         .optional()
         .map_err(|e| Error::cache(format!("look up {}", what()), e))?;
@@ -1806,8 +1859,9 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
     let labels = labels_json(&pr.labels);
     let comments = to_i64(pr.comments_count, "comment count")?;
 
-    let opinions = opinion_params(pr.details.as_ref())?;
-    let Some((pk, stored_updated, stored_fetched, stored_detail, retitled)) = existing else {
+    let mut opinions = opinion_params(pr.details.as_ref())?;
+    let Some((pk, stored_updated, stored_fetched, stored_detail, retitled, same_review)) = existing
+    else {
         let (review, ci, sha, detail_at) = details_params(pr.details.as_ref(), started);
         let (known, mine, mine_at) = my_review_params(pr.details.as_ref());
         execute_cached(
@@ -1957,6 +2011,15 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
         }
     }
 
+    // An answer that cannot say the counts keeps the stored ones while the
+    // PR did not move since they were read (#987): the list asks for 20
+    // opinions, the detail for 100. Only with a decision from GitHub: with
+    // none, the counts alone say "approved" (NEX-168), and that a
+    // dismissed review moves `updatedAt` is not known.
+    let same_review = same_review && review.is_some() && pr.updated_at_ms == stored_updated;
+    if opinions.1.is_none() && same_review {
+        opinions.0 = false;
+    }
     // Details: ordered by fetch start only; `updatedAt` does not move for CI.
     let details_newer = stored_detail.is_none_or(|at| !older(started, at));
     if pr.details.is_some() && details_newer {

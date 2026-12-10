@@ -351,7 +351,8 @@ async fn ci_of_the_head_is_dated_and_unknown_when_not_the_head() {
 }
 
 /// NEX-75: a repo's CI retention; a token that may not read it gets
-/// `None` (the caller falls back), other failures are errors.
+/// `None` (the caller falls back), other failures are errors, a refused
+/// token too.
 #[tokio::test]
 async fn ci_retention_is_read_or_left_to_the_fallback() {
     let (server, gh) = setup().await;
@@ -378,6 +379,30 @@ async fn ci_retention_is_read_or_left_to_the_fallback() {
             then.status(200).json_body(json!({ "days": 0 }));
         })
         .await;
+    // GitHub's words for an organization with SAML single sign-on.
+    server
+        .mock_async(|when, then| {
+            when.method("GET").path(url("org/sso"));
+            then.status(403)
+                .header("x-github-sso", "required; url=https://example.test/sso")
+                .json_body(json!({
+                    "message": "Resource protected by organization SAML enforcement. You must grant your Personal Access token access to this organization.",
+                    "status": "403"
+                }));
+        })
+        .await;
+    // #987: a refused token is no answer about the repo.
+    server
+        .mock_async(|when, then| {
+            when.method("GET").path(url("me/revoked"));
+            then.status(401)
+                .json_body(json!({ "message": "Bad credentials", "status": "401" }));
+        })
+        .await;
+    let refused = gh.ci_retention("me/revoked").await.unwrap_err();
+    assert_eq!(refused.code(), ErrorCode::Auth);
+    assert!(!refused.is_org_denial());
+    assert_eq!(gh.ci_retention("org/sso").await.unwrap(), None);
     assert_eq!(gh.ci_retention("me/mine").await.unwrap(), Some(30));
     assert_eq!(gh.ci_retention("cli/cli").await.unwrap(), None);
     assert_eq!(gh.ci_retention("gone/repo").await.unwrap(), None);

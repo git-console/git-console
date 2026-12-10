@@ -2945,6 +2945,20 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- A read that cannot say something no longer erases it or calls it whole
+  (#987):
+  - `:next` says `+` after a count of open PRs on an issue, and "not
+    known" for its bots, when GitHub hides one of them (a private repo).
+    Before, the list read as whole.
+  - A refused token no longer stores "CI history time not readable" for
+    each repo. The stored number stays, and the sync says that GitHub
+    refused the token.
+  - Approval counts of a PR with over 20 reviewers stay after a list
+    read while the PR does not change, where GitHub gives a review
+    decision. After a change they are not known until the next read of
+    the PR's detail.
+  - A refresh of a PR writes only the checks that changed: none for an
+    open PR whose checks stand as they were.
 - Landed keeps what it knows when a read is cut, partial or fails
   (#987):
   - `ngt sync --full` keeps which commits a squash of several reverts

@@ -16838,6 +16838,52 @@ mod landed {
         assert_eq!(oids(&feed(&cache).await), before, "the same history");
     }
 
+    /// #987: the host refuses the token in the middle of a world sync, at
+    /// the read of a repo's CI retention. The sync stops with that error,
+    /// once; the stored retention stays, and what the sync stored before
+    /// it stays too.
+    #[tokio::test(start_paused = true)]
+    async fn a_token_refused_mid_sync_keeps_what_is_stored() {
+        fresh_clock();
+        let (_dir, cache, state) = setup("retention-refused").await;
+        let two_days = 2 * crate::ci::DAY_MS;
+        cache
+            .record_retention(7, Some(30), clock() - two_days)
+            .await
+            .unwrap();
+        first_sync(&state);
+        state.retention.lock().unwrap().push_back(Err(Error::Auth {
+            message: "github.com rejected the token".into(),
+            remediation: "Run `gh auth login` again.".into(),
+        }));
+        let refused = crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(refused.code(), crate::ErrorCode::Auth);
+        assert_eq!(rows(&feed(&cache).await), ['c', 'b']);
+        let path = cache.path().to_owned();
+        let stored: (i64, i64) = tokio::task::spawn_blocking(move || {
+            rusqlite::Connection::open(path)
+                .unwrap()
+                .query_row(
+                    "SELECT ci_retention_days, (SELECT count(*) FROM events) FROM repos
+                     WHERE repo_db_id = 7",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .unwrap()
+        })
+        .await
+        .unwrap();
+        assert_eq!(stored, (30, 3));
+    }
+
     /// #662, review of #707: the walk reads the message of every first
     /// parent, also of one no event landed (below a force push's tip, or an
     /// event GitHub never sent): no gap. A chain stored before step 90

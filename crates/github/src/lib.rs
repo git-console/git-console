@@ -1061,9 +1061,13 @@ impl Provider for GitHub {
                 host: self.client.host().to_string(),
                 message: "the retention answer is out of range".into(),
             }),
-            // Not readable with this token: the caller falls back.
+            // Not readable with this token: the caller falls back. An
+            // organization's denial is a 403 for its repos only.
             Err(Error::Host { message, .. }) if message.starts_with("HTTP 403") => Ok(None),
-            Err(Error::NotFound { .. } | Error::Auth { .. }) => Ok(None),
+            Err(Error::NotFound { .. }) => Ok(None),
+            Err(e) if e.is_org_denial() => Ok(None),
+            // A refused token says nothing of the repo (#987): what is
+            // stored stays, and the caller says why.
             Err(e) => Err(e),
         }
     }

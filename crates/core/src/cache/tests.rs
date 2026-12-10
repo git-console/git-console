@@ -5843,39 +5843,164 @@ async fn opinionated_reviews_round_trip_with_their_text() {
     assert_eq!(stored(&cache).await.opinions, d.opinions);
 }
 
-/// NEX-151: what reviewers said is stored with the details from the
-/// first insert, kept by a fetch that did not ask, and unknown when the
-/// answer could not say. With a `null` decision it is what shows.
+/// #987: a refresh of a PR whose checks did not change writes none of
+/// them, in `pr_checks` or in `check_history`. Each refresh of an open
+/// PR with 100 checks wrote 200 rows before.
 #[tokio::test]
-async fn opinions_are_kept_when_not_asked_and_unknown_when_not_said() {
+async fn an_unchanged_check_is_not_written_again() {
+    const DAY: i64 = 86_400_000;
+    let now = 100 * DAY;
+    let dir = Dir::new("checks-unchanged");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let conn = connect(cache.path()).unwrap();
+    // The upsert writes a row when a column in its list differs: every
+    // stored column must be in it.
+    for (table, columns) in [
+        ("pr_checks", &write::CHECK_COLUMNS[..]),
+        ("check_history", &write::CHECK_HISTORY_COLUMNS[..]),
+    ] {
+        let mut stored: Vec<String> = conn
+            .prepare("SELECT name FROM pragma_table_info(?1) WHERE pk = 0")
+            .unwrap()
+            .query_map([table], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        let mut listed = columns.to_vec();
+        listed.sort_unstable();
+        stored.sort_unstable();
+        assert_eq!(stored, listed, "{table}");
+    }
+    let conn = std::cell::RefCell::new(conn);
+    // Stores `d`, and says how many rows that wrote.
+    let store = |d: &PrDetailRecord, at: i64| -> i64 {
+        let mut conn = conn.borrow_mut();
+        let total = |c: &Connection| -> i64 {
+            c.query_row("SELECT total_changes()", [], |r| r.get(0))
+                .unwrap()
+        };
+        let before = total(&conn);
+        write::record_pr_detail(&mut conn, &Host::github_com(), at, d, "me").unwrap();
+        total(&conn) - before
+    };
+    let of = |number: u64, checks: Vec<CheckRecord>| PrDetailRecord {
+        pr: with_ci(pr(1, number, "a", 10), Some(CiState::Success), None),
+        ..detail(checks, vec![])
+    };
+    // Every second check ended 40 days ago: past what the history keeps.
+    let mut checks: Vec<CheckRecord> = (0..100)
+        .map(|i| {
+            let mut c = check(&format!("run:{i}"), "SUCCESS");
+            let ended = now - if i % 2 == 0 { DAY } else { 40 * DAY };
+            c.started_at_ms = Some(ended - 60_000);
+            c.completed_at_ms = Some(ended);
+            c
+        })
+        .collect();
+    let count = |table: &str| -> i64 {
+        conn.borrow()
+            .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+            .unwrap()
+    };
+    // What a refresh writes besides checks. Each store starts later than
+    // the last, so each also moves the repo's row.
+    store(&of(2, vec![]), now);
+    let rest = store(&of(2, vec![]), now + 1);
+
+    store(&of(1, checks.clone()), now + 2);
+    assert_eq!((count("pr_checks"), count("check_history")), (100, 50));
+    assert_eq!(store(&of(1, checks.clone()), now + 3), rest, "no check");
+
+    // One run again: its two rows. One gone: its row in the PR's list.
+    checks[0].conclusion = Some("FAILURE".into());
+    assert_eq!(store(&of(1, checks.clone()), now + 4), rest + 2);
+    checks.remove(2);
+    assert_eq!(store(&of(1, checks.clone()), now + 5), rest + 1);
+    assert_eq!((count("pr_checks"), count("check_history")), (99, 50));
+    let failed: String = conn
+        .borrow()
+        .query_row(
+            "SELECT p.conclusion || ' ' || h.conclusion FROM pr_checks p
+             JOIN check_history h USING (check_key) WHERE check_key = 'run:0'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(failed, "FAILURE FAILURE");
+
+    // A read that names one check twice is not stored.
+    checks.push(checks[0].clone());
+    let twice = write::record_pr_detail(
+        &mut conn.borrow_mut(),
+        &Host::github_com(),
+        now + 6,
+        &of(1, checks),
+        "me",
+    );
+    assert!(twice.is_err());
+    assert_eq!(count("pr_checks"), 99);
+}
+
+/// NEX-151: what reviewers said is stored with the details from the
+/// first insert, and kept by a fetch that did not ask. An answer that
+/// could not say (the list asks for 20 opinions, the detail for 100)
+/// keeps them too while the PR's update, head and decision stay (#987).
+/// When one moves they are unknown, and always where GitHub gives no
+/// decision: there they alone would say "approved".
+#[tokio::test]
+async fn opinions_are_kept_until_the_pr_moves() {
     use crate::review::{Opinions, ReviewNow};
     let dir = Dir::new("opinions");
     let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
-    let store = |o: Option<Option<Opinions>>, at: i64| {
-        let mut p = with_ci(pr(1, 1, "a", 10), Some(CiState::Success), None);
-        p.details.as_mut().unwrap().opinions = o;
-        fetch("s", at, true, vec![p])
-    };
     let approved = Opinions {
-        approved: 1,
+        approved: 21,
         changes_requested: 0,
         bots: None,
     };
-    let shown = || async { summary(&cache, 1, 1).await.details.unwrap() };
-    cache
-        .record_section_fetch(store(Some(Some(approved)), 100))
-        .await
-        .unwrap();
-    assert_eq!(shown().await.opinions, Some(approved), "the insert sets it");
-    assert_eq!(shown().await.review_now(), ReviewNow::NoDecision(approved));
-    cache.record_section_fetch(store(None, 200)).await.unwrap();
-    assert_eq!(shown().await.opinions, Some(approved), "not asked keeps it");
-    cache
-        .record_section_fetch(store(Some(None), 300))
-        .await
-        .unwrap();
-    assert_eq!(shown().await.opinions, None);
-    assert_eq!(shown().await.review_now(), ReviewNow::Unknown);
+    let read = Some(Some(approved));
+    let at = std::cell::Cell::new(0);
+    // A later fetch, and the counts it leaves.
+    let after = async |decision: Option<ReviewDecision>,
+                       opinions: Option<Option<Opinions>>,
+                       updated: i64,
+                       head: &str| {
+        at.set(at.get() + 100);
+        let mut p = with_ci(pr(1, 1, "a", updated), Some(CiState::Success), decision);
+        let d = p.details.as_mut().unwrap();
+        d.opinions = opinions;
+        d.head_sha = Some(head.repeat(40));
+        cache
+            .record_section_fetch(fetch("s", at.get(), true, vec![p]))
+            .await
+            .unwrap();
+        let d = summary(&cache, 1, 1).await.details.unwrap();
+        (d.opinions, d.review_now())
+    };
+    let cut = Some(None);
+    let yes = Some(ReviewDecision::Approved);
+    let no = Some(ReviewDecision::ChangesRequested);
+
+    // With no decision. The insert sets them, not asked keeps them.
+    let no_decision = (Some(approved), ReviewNow::NoDecision(approved));
+    let unknown = (None, ReviewNow::Unknown);
+    assert_eq!(after(None, read, 10, "a").await, no_decision);
+    assert_eq!(after(None, None, 10, "a").await, no_decision);
+    // Then a reviewer asks for changes, and the list is cut.
+    assert_eq!(after(None, cut, 11, "a").await, unknown);
+    // Also with no newer update: it may have missed a dismissed review.
+    assert_eq!(after(None, read, 11, "a").await, no_decision);
+    assert_eq!(after(None, cut, 11, "a").await, unknown);
+
+    // With a decision, each thing that moved makes them unknown.
+    let counts =
+        async |decision, opinions, updated, head| after(decision, opinions, updated, head).await.0;
+    assert_eq!(counts(yes, read, 11, "a").await, Some(approved));
+    assert_eq!(counts(yes, cut, 11, "a").await, Some(approved), "kept");
+    assert_eq!(counts(yes, cut, 12, "a").await, None, "an update");
+    assert_eq!(counts(yes, read, 12, "a").await, Some(approved));
+    assert_eq!(counts(no, cut, 12, "a").await, None, "a decision");
+    assert_eq!(counts(yes, read, 12, "a").await, Some(approved));
+    assert_eq!(counts(yes, cut, 12, "b").await, None, "a head");
 }
 
 const SIZE: crate::cache::Size = crate::cache::Size {
