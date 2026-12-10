@@ -27,6 +27,7 @@ expression: v
       "labels": [
         "Status: Design Needed"
       ],
+      "labels_whole": true,
       "number": 1997,
       "repo": "ratatui/ratatui",
       "state": "open",

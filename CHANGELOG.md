@@ -7,6 +7,9 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `ngt pr show` says when a PR's label list is not whole (#976):
+  `labels_whole` beside `labels`, also in the MCP tool `pr_show`.
+  `false`: a label that is not in the list is not known, never missing.
 - Release archives carry the licences and copyright notices of the work
   by others in ngt (NEX-225, ADR 0042). `THIRD-PARTY-NOTICES.md`, made
   by cargo-about from `Cargo.lock`, now lists the about 260 Rust crates
@@ -2921,6 +2924,9 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- After an update that adds a step to `history.db`, main CI's usual time
+  reads the older file at once (#973). Before, it said "not read" until
+  the next landed sync wrote the file.
 - A list read that does not give a PR's body or its label list no
   longer clears the stored body and labels (#931). Only a body or a list
   that GitHub gives as empty clears them. A label list that is cut (a

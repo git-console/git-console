@@ -157,8 +157,10 @@ and `agent context` read the file for that repo. Other reads of a PR
   frame. It never waits for a lock. A view reads all its repos on one
   thread, one after another, and waits for them at most 200 ms in all
   (`HISTORY_READ_WAIT`). A repo not read by then is not read. A file
-  that is missing holds nothing. A file that is locked, broken, of
-  another version or of another account is not read: the view keeps the cache's answer, `pr status` says
+  that is missing holds nothing. A file of an older version is read as
+  it is, before the next write migrates it (#973): the read uses columns
+  of step 1 only. A file that is locked, broken, of
+  a newer version or of another account is not read: the view keeps the cache's answer, `pr status` says
   `main_ci_usual_unknown: "history_not_read"`, and the log says why.
 - A repo with no Actions push run in the cache's 30 days says
   `no_actions` (another app's checks, or no push in 30 days) and does not

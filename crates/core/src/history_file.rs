@@ -471,7 +471,9 @@ fn to_i64(n: u64) -> Result<i64> {
 /// (`main_ci_time::Expected::of_history`): in a span of time, with push
 /// runs of their own, newest first, with the rule that wrote each. It
 /// walks the repo's rows by `landings_by_time`
-/// (`the_usual_main_ci_read_walks_one_repos_rows`).
+/// (`the_usual_main_ci_read_walks_one_repos_rows`). Its columns are all
+/// of step 1: `kept_first_attempts` runs it on a file of any step (#973),
+/// so a column of a later step needs a check of the file's version there.
 pub(crate) const KEPT_SQL: &str = "SELECT landed_at_ms, first, first_took_ms, rule
      FROM landings INDEXED BY landings_by_time
      WHERE repo_db_id = ?1 AND landed_at_ms >= ?2 AND landed_at_ms <= ?3
@@ -507,9 +509,11 @@ const FIRST_KEYS: &[&str] = &[
 /// newest.
 ///
 /// It never creates, migrates or changes the file, and it never waits for
-/// a lock: a view does not wait for the file (ADR 0037). `Ok(None)`: no
-/// file, or nothing written in it yet. An error: not read (a lock, a
-/// broken file, a newer ngt's file, or another account's).
+/// a lock: a view does not wait for the file (ADR 0037). A file of an
+/// older step, which the next write migrates, is read as it is (#973): its
+/// queries use columns of step 1 only. `Ok(None)`: no file, or nothing
+/// written in it yet. An error: not read (a lock, a broken file, a newer
+/// ngt's file, or another account's).
 pub fn kept_first_attempts(
     path: &Path,
     account: &AccountId,
@@ -531,15 +535,10 @@ pub fn kept_first_attempts(
     let tx = conn.transaction().map_err(fail)?;
     match user_version(&tx)? {
         0 => return Ok(None),
-        VERSION => {}
-        v if v > VERSION => {
-            return Err(Error::Internal(
-                "the history file is from a newer ngt: this ngt does not read it".into(),
-            ));
-        }
+        1..=VERSION => {}
         _ => {
             return Err(Error::Internal(
-                "the history file is of an older version: the next write migrates it".into(),
+                "the history file is from a newer ngt: this ngt does not read it".into(),
             ));
         }
     }
@@ -1762,6 +1761,32 @@ mod tests {
         )
         .unwrap();
         assert!(kept_first_attempts(&file, &account(1), 1, T).is_err());
+    }
+
+    /// #973: after an update that adds a step, the usual time reads the
+    /// older file at once, before a write migrates it, and changes nothing
+    /// in it. A newer file is refused
+    /// (`a_file_the_read_cannot_use_is_not_read_at_once`).
+    #[test]
+    fn a_file_of_an_older_step_is_read_at_once() {
+        let dir = Dir::new("older-step");
+        let file = path(&dir.0, &account(1));
+        let mut conn = opened(&dir);
+        let start = T.div_euclid(HOUR_MS) - 40 * 24;
+        let landings: Vec<Landing> = (0..20)
+            .map(|i| landing(i, start + i as i64, 600_000))
+            .collect();
+        write(&mut conn, &rows(landings, (start..start + 20).collect()), T).unwrap();
+        let read = || kept_first_attempts(&file, &account(1), 1, T).unwrap();
+        let current = read().unwrap();
+        assert_eq!(current.landings.len(), 20);
+        // A file of step 1: what step 2 (#946) adds is gone.
+        conn.execute_batch("ALTER TABLE landings DROP COLUMN prerelease; PRAGMA user_version = 1;")
+            .unwrap();
+        drop(conn);
+        let before = std::fs::read(&file).unwrap();
+        assert_eq!(read(), Some(current));
+        assert_eq!(std::fs::read(&file).unwrap(), before, "not migrated");
     }
 
     /// The usual time's read walks one repo's rows in its window by

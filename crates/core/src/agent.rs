@@ -4933,6 +4933,7 @@ pub fn pr_show_records(
         head_ref: row.and_then(|d| d.head_ref.as_deref()).map(clean),
         head: row.and_then(|d| d.head_sha.clone()),
         labels: s.labels.iter().map(|l| clean(&l.name)).collect(),
+        labels_whole: s.labels_whole,
         created_at_ms: s.created_at_ms,
         updated_at_ms: s.updated_at_ms,
         trust,
@@ -6748,6 +6749,22 @@ mod golden {
         }));
         let one = serde_json::json!({"comments": 3, "started_at_ms": 4, "updated_at_ms": 6});
         assert_eq!(both(&view), (one.clone(), one));
+
+        // #976: a label list that GitHub did not give whole says so beside
+        // the labels it holds.
+        view.summary.labels = vec![crate::cache::Label {
+            name: "bug".into(),
+            color: "d73a4a".into(),
+        }];
+        for whole in [true, false] {
+            view.summary.labels_whole = whole;
+            let show = pr_show_records("me@github.com", &view, (10_000, false), 10, &vis);
+            assert_eq!(show[1]["type"], "pr");
+            assert_eq!(
+                (&show[1]["labels"], &show[1]["labels_whole"]),
+                (&serde_json::json!(["bug"]), &whole.into())
+            );
+        }
     }
 
     /// #758: `pr status` says whether auto-merge is on, by the detail of

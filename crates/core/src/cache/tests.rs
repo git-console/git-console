@@ -15651,7 +15651,12 @@ mod next {
         let assigned = vec![open_issue(21), open_issue(23), open_issue(25)];
         let tab = super::issues::tab(&IssueSource::Assigned.tab().key, 100, true, assigned);
         cache.record_issue_tab(tab).await.unwrap();
+        let whole = cache.next_detail_reads().await.unwrap();
         let inputs = cache.next_inputs_with_standings(100, NOW).await.unwrap();
+        // #982: #22 and #24 alone, with their checks and threads; #26 took
+        // the read without them. No PR is a row of the queue.
+        let whole = cache.next_detail_reads().await.unwrap() - whole;
+        assert_eq!(whole, 2, "fixes read whole");
         let issue = |n: u64| inputs.issues.standings.get(&super::issues::id(1, n));
         let track = |n: u64| issue(n).map(|s| s.track.clone());
         let failed = Track::Off(Off::ChecksFail(Some(2)));
@@ -28146,8 +28151,10 @@ mod flow_rows {
     /// commit that lands #43 by its number and is #47's merge commit, #42
     /// by its number and its merge commit (each row once), a PR asked
     /// twice, and PRs with no landing (#48 by a merge commit that is not
-    /// stored, #49). One run of the batched statement, none of the one-PR
-    /// one. Its plan, fresh and with statistics, reads `landed_by_pr` and
+    /// stored, #49). Repo 2 has the same numbers and the same commit (#982):
+    /// its own #42, `b` as the merge commit of its #50, its own landed
+    /// sync, and #60, whose commit a force push dropped (`rewritten`). One
+    /// run of the batched statement, none of the one-PR one. Its plan, fresh and with statistics, reads `landed_by_pr` and
     /// the key, never every landed row.
     #[tokio::test]
     async fn many_landings_read_as_each_alone() {
@@ -28166,14 +28173,51 @@ mod flow_rows {
         ];
         let l = landed(commits, &[1, 3], runs);
         cache.record_landed(l, T, T).await.unwrap();
-        let wanted: Vec<(u64, Option<String>)> = vec![
-            (42, None),
-            (43, None),
-            (47, Some(oid('b'))),
-            (42, Some(oid('d'))),
-            (48, Some(oid('f'))),
-            (49, None),
-            (43, None),
+        cache
+            .record_section_fetch(fetch("two", T, true, vec![pr(2, 42, "Two", 10)]))
+            .await
+            .unwrap();
+        // `b` lands, then `c`; a force push takes `c` off the branch and
+        // puts `a` on it.
+        let mut forced = ev(20, "force_push", main, 'a');
+        forced.before_oid = Some(oid('c'));
+        let mut events = vec![ev(24, "push", main, 'b'), ev(23, "push", main, 'c'), forced];
+        for e in &mut events {
+            e.repo_db_id = 2;
+        }
+        let events = RepoEvents {
+            repo_db_id: 2,
+            events,
+            etag: None,
+            complete_since_ms: Some(T - 30 * 86_400_000),
+            not_modified: false,
+            older_cursor: None,
+        };
+        cache.record_repo_events(events, T, T).await.unwrap();
+        let commits = vec![
+            commit(20, 'a', 0, PrLink::Pr(42), None),
+            commit(23, 'c', 0, PrLink::Pr(60), None),
+            commit(24, 'b', 0, PrLink::Pr(51), None),
+        ];
+        let mut two = landed(commits, &[20, 23, 24], vec![]);
+        two.repo_db_id = 2;
+        two.chain = Some(crate::landed::ChainUpdate {
+            reset: true,
+            cut_above: None,
+            rows: vec![(oid('a'), 2), (oid('b'), 1)],
+        });
+        cache.record_landed(two, T + 5, T + 5).await.unwrap();
+        let wanted: Vec<(u64, u64, Option<String>)> = vec![
+            (1, 42, None),
+            (1, 43, None),
+            (1, 47, Some(oid('b'))),
+            (1, 42, Some(oid('d'))),
+            (1, 48, Some(oid('f'))),
+            (1, 49, None),
+            (1, 43, None),
+            (2, 42, None),
+            (2, 50, Some(oid('b'))),
+            (2, 60, None),
         ];
         let plan = |conn: &Connection| -> crate::Result<Vec<String>> {
             let sql = read::landed_select(read::PR_LANDINGS_FILTER);
@@ -28199,14 +28243,9 @@ mod flow_rows {
                             .get_status(StatementStatus::Run)
                     })
                 };
-                let id = |n: u64| PrId {
-                    host: Host::github_com(),
-                    repo_db_id: 1,
-                    number: n,
-                };
-                let ids: Vec<PrId> = wanted.iter().map(|(n, _)| id(*n)).collect();
+                let ids: Vec<PrId> = wanted.iter().map(|(r, n, _)| id(*r, *n)).collect();
                 let keys: Vec<(&PrId, Option<&str>)> = (ids.iter().zip(&wanted))
-                    .map(|(id, (_, merge))| (id, merge.as_deref()))
+                    .map(|(id, (.., merge))| (id, merge.as_deref()))
                     .collect();
                 let mut facts = read::RowFacts::default();
                 let before = runs(c);
@@ -28229,6 +28268,15 @@ mod flow_rows {
         assert_eq!(oids(2), [oid('b')], "#47: by its merge commit");
         assert_eq!(oids(3), [oid('d'), oid('e')], "#42: each row once");
         assert!(oids(4).is_empty() && oids(5).is_empty(), "no landing");
+        assert_eq!(oids(7), [oid('a')], "#42 of repo 2");
+        assert_eq!(oids(8), [oid('b')], "#50 of repo 2: by its merge commit");
+        assert_eq!(oids(9), [oid('c')], "#60 of repo 2");
+        assert!(each[9].commits[0].rewritten, "{:?}", each[9].commits[0]);
+        for (i, l) in each.iter().enumerate() {
+            let (repo, read_ms) = if i < 7 { (1, T) } else { (2, T + 5) };
+            assert!(l.commits.iter().all(|c| c.repo_db_id == repo), "{i}");
+            assert_eq!(l.read_ms, Some(read_ms), "{i}: its repo's sync");
+        }
         assert!(
             each.iter().all(|l| l.synced),
             "the repo's sync, also with no row"

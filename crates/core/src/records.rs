@@ -3791,6 +3791,10 @@ pub struct PrShowPr {
     pub head_ref: Option<String>,
     pub head: Option<String>,
     pub labels: Vec<String>,
+    /// `labels` holds every label of the PR (#976). `false`: GitHub's
+    /// answer gave only some of them, or none of the list, so a label that
+    /// is not in `labels` is not known, never missing.
+    pub labels_whole: bool,
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
     pub trust: Trust,

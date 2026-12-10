@@ -13622,6 +13622,10 @@
               },
               "type": "array"
             },
+            "labels_whole": {
+              "description": "`labels` holds every label of the PR (#976). `false`: GitHub's\nanswer gave only some of them, or none of the list, so a label that\nis not in `labels` is not known, never missing.",
+              "type": "boolean"
+            },
             "number": {
               "format": "uint64",
               "minimum": 0,
@@ -13658,6 +13662,7 @@
             "head_ref",
             "head",
             "labels",
+            "labels_whole",
             "created_at_ms",
             "updated_at_ms",
             "trust"
