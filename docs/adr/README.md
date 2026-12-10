@@ -55,4 +55,5 @@ holds the amendments.
 | [0038](0038-ngt-demo.md) | `ngt demo`: the app on demo data, with a scripted session | Accepted 2026-11-25 |
 | [0039](0039-serde-saphyr-yaml.md) | serde-saphyr to read gh-dash configs | Accepted 2026-11-27 |
 | [0040](0040-clap-complete-shell-completions.md) | clap_complete for shell completions | Accepted 2026-12-05 |
+| [0041](0041-cargo-nextest.md) | cargo-nextest for the CI tests: keep cargo test | Accepted 2026-12-10 |
 | [0042](0042-cargo-about-third-party-notices.md) | cargo-about for the third-party notices | Accepted 2026-11-24 |
