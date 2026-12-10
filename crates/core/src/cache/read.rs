@@ -267,8 +267,8 @@ pub struct SectionView {
 pub struct SectionSize {
     pub key: String,
     pub sync: Option<SyncStatus>,
-    /// Its rows among the first `limit` the list reads, per repo and
-    /// author: a front-end counts those its scope holds.
+    /// Its rows among the first `limit` the list reads, per repo, author
+    /// and labels: a front-end counts those its scope holds.
     pub rows_of: Vec<crate::scope::RowsOf>,
 }
 
@@ -1288,8 +1288,9 @@ pub(super) fn section(
 }
 
 /// Each section's size (NEX-405), in the order of `keys`: its status and
-/// its first `limit` rows per repo and author, in the list's order, so a
-/// tab counts what the list shows when it opens. One read transaction.
+/// its first `limit` rows per repo, author and labels, in the list's
+/// order, so a tab counts what the list shows when it opens. One read
+/// transaction.
 pub(super) fn section_sizes(
     conn: &Connection,
     keys: &[String],
@@ -1303,9 +1304,9 @@ pub(super) fn section_sizes(
     {
         let mut stmt = tx
             .prepare_cached(
-                "SELECT r.full_name, s.author, s.kind, count(*) FROM (
+                "SELECT r.full_name, s.author, s.kind, s.labels, count(*) FROM (
                    SELECT p.repo_db_id AS repo, p.author_login AS author,
-                          p.author_kind AS kind
+                          p.author_kind AS kind, p.labels_json AS labels
                    FROM section_members m
                    JOIN pull_requests p ON p.pk = m.pr_pk
                    WHERE m.section_key = ?1
@@ -1313,8 +1314,8 @@ pub(super) fn section_sizes(
                    LIMIT ?2
                  ) s
                  JOIN repos r ON r.repo_db_id = s.repo
-                 GROUP BY s.repo, s.author, s.kind
-                 ORDER BY r.full_name, s.author, s.kind",
+                 GROUP BY s.repo, s.author, s.kind, s.labels
+                 ORDER BY r.full_name, s.author, s.kind, s.labels",
             )
             .map_err(|e| Error::cache("prepare section sizes", e))?;
         for key in keys {
@@ -1331,7 +1332,8 @@ pub(super) fn section_sizes(
     Ok(out)
 }
 
-/// A size's rows from a statement of repo, author, kind and count.
+/// A size's rows from a statement of repo, author, kind, labels (as
+/// stored) and count.
 pub(super) fn rows_of<P: rusqlite::Params>(
     stmt: &mut rusqlite::Statement<'_>,
     values: P,
@@ -1341,16 +1343,20 @@ pub(super) fn rows_of<P: rusqlite::Params>(
             r.get::<_, String>(0)?,
             r.get::<_, Option<String>>(1)?,
             r.get::<_, Option<String>>(2)?,
-            r.get::<_, i64>(3)?,
+            r.get::<_, String>(3)?,
+            r.get::<_, i64>(4)?,
         ))
     })
     .map_err(|e| Error::cache("read sizes", e))?
     .map(|row| {
-        let (repo, author, kind, n) = row.map_err(|e| Error::cache("read a size", e))?;
+        let (repo, author, kind, labels, n) = row.map_err(|e| Error::cache("read a size", e))?;
         Ok(crate::scope::RowsOf {
             repo,
             author,
             kind: stored_kind(kind.as_deref())?,
+            labels: (parse_labels(&labels)?.into_iter())
+                .map(|l| l.name)
+                .collect(),
             n: usize::try_from(n).map_err(|_| corrupt("a size", &n.to_string()))?,
         })
     })
@@ -1521,6 +1527,8 @@ fn people_in(
             author: author.as_deref(),
             actor: actor.as_deref(),
             kind: stored_kind(kind.as_deref())?,
+            // No view that reads here has labels (`People::label`).
+            labels: crate::scope::Labels::NONE,
         };
         if scope.holds_who(people, who) {
             pass.push(key);
@@ -2127,6 +2135,60 @@ fn inside_sql(
     }
 }
 
+/// Whether a matched PR `p` passes the scope's label terms (NEX-320), as a
+/// condition that is never NULL; its value goes into `args`. "1": no label
+/// term, or every match passes.
+///
+/// Decided in Rust, by `Scope::holds_labels` as in the lists, and once per
+/// label list, as `people_in` decides people (#757). In SQL each label of
+/// the scope cost about 30 ms for 10,000 matches (review of #990), and
+/// `lower()` folds ASCII only. `matched` reads the key and the label list
+/// of every match, with the values in `args` so far. The condition names
+/// the keys that fail, not their lists: a list is behind the body in its
+/// row, and the statement then need not read it again.
+fn labels_in(
+    tx: &Connection,
+    scope: Option<&crate::scope::Scope>,
+    matched: &str,
+    args: &mut Vec<String>,
+) -> Result<String> {
+    use crate::scope::Labels;
+    let Some(scope) = scope.filter(|s| s.has_labels()) else {
+        return Ok("1".to_owned());
+    };
+    let fail = |e| Error::cache("read the labels of the matches", e);
+    let mut fails: Vec<i64> = Vec::new();
+    let mut decided: std::collections::HashMap<String, bool> = Default::default();
+    {
+        let mut stmt = tx.prepare(matched).map_err(fail)?;
+        let mut rows = stmt
+            .query(rusqlite::params_from_iter(args.iter()))
+            .map_err(fail)?;
+        while let Some(row) = rows.next().map_err(fail)? {
+            let list: String = row.get(1).map_err(fail)?;
+            let holds = match decided.get(&list) {
+                Some(holds) => *holds,
+                None => {
+                    let holds = scope.holds_labels(Labels::Stored(&parse_labels(&list)?));
+                    decided.insert(list, holds);
+                    holds
+                }
+            };
+            if !holds {
+                fails.push(row.get(0).map_err(fail)?);
+            }
+        }
+    }
+    if fails.is_empty() {
+        return Ok("1".to_owned());
+    }
+    args.push(serde_json::to_string(&fails).map_err(|e| Error::Internal(e.to_string()))?);
+    Ok(format!(
+        "(p.pk NOT IN (SELECT value FROM json_each(?{})))",
+        args.len()
+    ))
+}
+
 /// For each term, the keys of the rows that hold it in one of `sources`;
 /// the keys that hold every term. A source is an index and the query
 /// that names a key for its matches, with `{i}` for the index and `{p}`
@@ -2307,7 +2369,14 @@ fn search_prs(
         hits
     };
     let quals = qualifiers_sql(query, false, &mut args);
-    let inside = inside_sql(held, &PR_PEOPLE, &mut args);
+    let matched = format!(
+        "WITH hits(pk) AS MATERIALIZED ({hits})
+         SELECT p.pk, p.labels_json FROM hits JOIN pull_requests p ON p.pk = hits.pk
+         JOIN repos r ON r.repo_db_id = p.repo_db_id
+         WHERE {quals}"
+    );
+    let labels = labels_in(tx, held.map(|(_, s)| s), &matched, &mut args)?;
+    let inside = format!("({labels} AND {})", inside_sql(held, &PR_PEOPLE, &mut args));
     // Every term as a word or prefix in the title or body: these rank by
     // bm25, title first.
     let all_words = terms
@@ -2528,6 +2597,7 @@ fn search_commits(
         hits
     };
     let quals = qualifiers_sql(query, true, &mut args);
+    // A landed commit has no stored labels: no label term asks here.
     let inside = inside_sql(held, &LANDED_PEOPLE, &mut args);
     let no_terms = u8::from(terms.is_empty());
     let all_words = terms

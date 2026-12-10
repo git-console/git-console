@@ -10,7 +10,7 @@ use jiff::tz::TimeZone;
 use ngt_core::events::by_pr::{self, Group as PrGroup};
 use ngt_core::events::{EventRecord, Feed, FeedRow, Filter, Since};
 use ngt_core::grammar::PrTarget;
-use ngt_core::scope::{People, Who};
+use ngt_core::scope::{Labels, People, Who};
 use ngt_core::session::{Command, Update};
 use ngt_core::web::Page;
 use ngt_proto::AuthorKind;
@@ -480,6 +480,7 @@ fn who(r: &FeedRow) -> Who<'_> {
         author: None,
         actor: r.event.actor_login.as_deref(),
         kind: r.event.actor_kind,
+        labels: Labels::NONE,
     }
 }
 

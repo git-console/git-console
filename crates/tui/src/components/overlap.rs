@@ -675,8 +675,9 @@ impl OverlapView {
             head.push(Span::styled(format!(" · {hidden}"), t.muted));
         }
         let mut out = vec![Line::from(head)];
-        // The map is of files that meet, whoever wrote the PRs: a people
-        // term would hide one half of an overlap (NEX-320).
+        // The map is of files that meet, whoever wrote the PRs and
+        // whatever their labels: a people or a label term would hide one
+        // half of an overlap (NEX-320).
         let scope = self.scope.scope().filter(|s| !self.outside_scope(s));
         out.extend(super::scope_line(
             " ",

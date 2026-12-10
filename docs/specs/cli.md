@@ -526,11 +526,12 @@ alias. A view whose rows do not have a fact does not take its word:
 | `:ci` | `author:` (`@`), `author-kind:bot\|user` (as GitHub types the PR's author, or the red branch tip's PR author; not known on neither side, NEX-376), `repo:`, `org:`, `kind:pr\|branch\|queue`, `ci:fail\|pending\|running\|waiting\|pass\|retried\|none\|unknown` (`pending`: running or waiting; `none` and `unknown`: a queued PR's CI, as the list says it; #671), `is:bot` (as `author-kind:bot`, #671) |
 
 A scope (`S`, `[[scopes]]` in [config.md](config.md)) takes `repo:`,
-`org:`, `@`, `author:`, `actor:` and `author-kind:` of this grammar
-(NEX-320), with the fields of the view it applies in. It differs in one
-point: a hide in a scope keeps a row whose value ngt does not know, so
-`-author-kind:bot` never hides an author whose type GitHub did not give;
-in `/` such a row is in neither the term nor its negation.
+`org:`, `@`, `author:`, `actor:`, `author-kind:` and `label:` of this
+grammar (NEX-320), with the fields of the view it applies in. It differs
+in one point: a hide in a scope keeps a row whose value ngt does not
+know, so `-author-kind:bot` never hides an author whose type GitHub did
+not give, nor `-label:wip` a PR whose labels were not read whole; in `/`
+such a row is in neither the term nor its negation.
 
 On the `:ci` board a part whose items the filter hides all says how
 many (`3 items hidden by the filter`).

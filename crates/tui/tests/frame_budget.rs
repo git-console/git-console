@@ -3458,8 +3458,8 @@ fn the_feeds_under_a_scope_repaint_within_budget() {
     );
 }
 
-/// NEX-320: a full list, every tab counted by author at the section
-/// limit, and full activity and landed feeds, under a scope of people:
+/// NEX-320: a full list, every tab counted by author and labels at the
+/// section limit, and full activity and landed feeds, under a scope of people:
 /// each key, arrival and change of scope fits the frame budget. With
 /// `--actor` the top line asks each row whether it is outside.
 #[test]
@@ -3475,7 +3475,11 @@ fn the_views_under_a_people_scope_repaint_within_budget() {
         ))
     };
     let team = scope("org/* -author-kind:bot -@renovate|dependabot -actor:ci -@User16");
-    let other = scope("@user|author author-kind:user|bot -actor:user16 -@user15");
+    // As many hidden labels as a scope takes: each is asked of every row.
+    let other = scope(&format!(
+        "@user|author author-kind:user|bot -actor:user16 -@user15 {}",
+        most_labels("wip")
+    ));
     let screen = |app: &ngt_tui::app::App| {
         let mut check =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 50)).unwrap();
@@ -3521,13 +3525,20 @@ fn the_views_under_a_people_scope_repaint_within_budget() {
     let sizes = Update::SectionSizes(
         sections
             .iter()
-            .map(|s| SectionSize {
+            .enumerate()
+            .map(|(at, s)| SectionSize {
                 key: s.key.clone(),
                 sync: view.sync.clone(),
                 rows_of: (0..LIST_LIMIT)
                     .map(|r| RowsOf {
                         author: Some(format!("Author-{r}")),
                         kind: ngt_proto::AuthorKind::User,
+                        // No two rows share a label list.
+                        labels: vec![
+                            "bug".into(),
+                            "Needs triage".into(),
+                            format!("area: {at}-{r}"),
+                        ],
                         ..RowsOf::of_repo(format!("example-org/service-{r:04}"), 1)
                     })
                     .collect(),
@@ -3587,6 +3598,82 @@ fn the_views_under_a_people_scope_repaint_within_budget() {
         "landed people scope change to frame",
         rescoped(&mut app, &mut term),
     );
+}
+
+/// `-label:` terms of the most labels a scope takes, every other one with
+/// an upper-case letter, and none on any row: each row is asked them all.
+fn most_labels(name: &str) -> String {
+    let names: Vec<String> = (0..ngt_core::scope::LABELS)
+        .map(|i| match i % 2 {
+            0 => format!("{name} {i}"),
+            _ => format!("Not {name} {i}"),
+        })
+        .collect();
+    format!("-label:\"{}\"", names.join("|"))
+}
+
+/// NEX-320 (review of #990): the `S` picker over a full list whose PRs have
+/// three labels each, with twelve named scopes of the most labels a scope
+/// takes: opening it, each key of a label word and each move fit the frame
+/// budget, with the counts of every row on screen.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn the_scope_picker_with_the_most_labels_repaints_within_budget() {
+    use ngt_core::scope::Scope;
+    use ngt_core::session::{LIST_LIMIT, Update};
+    let _serial = serial();
+    let (mut app, mut term) = queue::app_with_full_list();
+    let prs = (0..LIST_LIMIT).map(|i| {
+        let mut pr = queue::pr(i as u64);
+        pr.labels = [
+            "bug".to_owned(),
+            "Needs triage".to_owned(),
+            format!("area: {i}"),
+        ]
+        .map(|name| ngt_core::cache::Label {
+            name,
+            color: "ededed".into(),
+        })
+        .to_vec();
+        pr
+    });
+    app.update(&queue::review_queue(prs.collect()));
+    app.update(&Update::Values(std::sync::Arc::new(
+        ngt_core::complete::Values {
+            labels: (0..500).map(|n| format!("area: {n}")).collect(),
+            ..Default::default()
+        },
+    )));
+    let named = (0..12).map(|i| {
+        let line = most_labels(&format!("wip{i}"));
+        Scope::parse(Some(format!("scope{i}")), &line).unwrap()
+    });
+    app.set_scopes(named.collect());
+    let (mut opened, mut typed) = (Vec::new(), Vec::new());
+    for _ in 0..RUNS {
+        let mut timed = |app: &mut ngt_tui::app::App, key: KeyCode, times: &mut Vec<Duration>| {
+            let start = Instant::now();
+            app.handle_key(KeyEvent::from(key));
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            times.push(start.elapsed());
+        };
+        timed(&mut app, KeyCode::Char('S'), &mut opened);
+        for c in "-label:area".chars() {
+            timed(&mut app, KeyCode::Char(c), &mut typed);
+        }
+        for _ in 0..4 {
+            timed(&mut app, KeyCode::Down, &mut typed);
+        }
+        let mut check =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 50)).unwrap();
+        check.draw(|f| app.render(f)).unwrap();
+        let shown = check.backend().to_string();
+        assert!(shown.contains("hide label  "), "{shown}");
+        assert!(shown.contains(" in, "), "{shown}");
+        app.handle_key(KeyEvent::from(KeyCode::Esc));
+    }
+    within_budget("scope picker with the most labels: open", opened);
+    within_budget("scope picker with the most labels: key to frame", typed);
 }
 
 /// NEX-290: a landing's runs. A commit holds few runs; 2,000 is the

@@ -753,7 +753,16 @@ impl SearchView {
             .map(|(what, label)| format!("{what} outside scope {label}"));
         let asked = || self.asked.iter().map(String::as_str);
         let scope = self.scope.scope().filter(|s| !s.asks_outside(asked()));
-        super::scope_line(" ", hidden, scope, People::SEARCH, cols, ctx.theme)
+        // A landed commit has no stored labels (NEX-320, part 4): said
+        // while some match. `LANDED` lacks only labels; a term no row here
+        // has a field for is said once, of the view.
+        let commits = (self.found.as_deref()).is_some_and(|f| f.commits_total > 0);
+        let places = [
+            (People::SEARCH, super::HERE),
+            (People::LANDED, ("to commits", "on commits")),
+        ];
+        let places = &places[..1 + usize::from(commits)];
+        super::scope_line_of(" ", hidden, scope, places, cols, ctx.theme)
     }
 
     fn pr_state(hit: &Hit) -> &'static str {

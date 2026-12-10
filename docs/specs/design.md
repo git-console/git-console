@@ -477,9 +477,14 @@ is the form for a column or a cut line; wide is the form for text.
   do not apply here`): on the line under the rows (`actor:lena does not
   apply here · S changes the scope`, after the count of what is outside,
   if any; shorter, `actor:lena not here`, where the key would not fit),
-  last in Activity's notes, under Health's rows, under the overlap
+  last in Activity's and Landed's notes, under Health's rows, under the overlap
   map's title, and on the head of the part of `:ci` (`DEFAULT BRANCHES ·
   -author-kind:bot does not apply here`).
+  Label terms (NEX-320) follow the people terms: they hide rows in the
+  lists, `:next`, issues, search's PRs and `:ci`'s MY PRS, and are said as
+  above in the other views (the table is in `config.md`). Search has both kinds of
+  rows: while landed commits match, its line says `label:bug does not
+  apply to commits` (shorter, `label:bug not on commits`).
   Search reads the cache under the scope in the session too (NEX-325).
   The matches it hides go on a muted line under the hits, as the
   list's (`1 PR, 2 landed commits outside scope work · S changes the
@@ -491,12 +496,13 @@ is the form for a column or a cut line; wide is the form for text.
   not in filter syntax: `only acme/*, cli/cli · hide acme/dotfiles`,
   `all · hide noisy/*` (`acme/*` is the whole org, `*api*` a part of a
   name). Words that add up share one `only`, and each part must hold:
-  `only acme/* · only @lena · hide author-kind:bot`. Each row counts what it would show and hide in the view under
+  `only acme/* · only @lena · hide author-kind:bot`; each `label:`
+  word is a part of its own (`only label:bug|ui · only label:p1`). Each row counts what it would show and hide in the view under
   it, and the counts never give way: the words are cut first. While the
   user types, the line itself is a row with its own counts, and the
-  word being typed lists up to six repos, orgs and people ngt knows
-  (`org · 12 repos`, `repo`, `hide repo`, `person`, or `hide 2 people`
-  when the login is a part of another); when no name holds the word, the names
+  word being typed lists up to six repos, orgs, people and labels ngt
+  knows (`org · 12 repos`, `repo`, `hide repo`, `person`, `label`, or
+  `hide 2 people` when the login is a part of another); when no name holds the word, the names
   an edit or two from it (`org · did you mean it?`). With nothing typed,
   `none` is the first row, then the named scopes, the last typed ones
   and the hide and only rows of the PR under the cursor; the picker

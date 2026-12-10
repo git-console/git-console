@@ -2079,7 +2079,7 @@ pub fn writable(v: &str) -> bool {
 
 /// `v` in lower case; borrowed when it is ASCII with no upper-case
 /// letter, as most logins and branches are.
-fn lower(v: &str) -> Cow<'_, str> {
+pub(crate) fn lower(v: &str) -> Cow<'_, str> {
     if v.is_ascii() && !v.bytes().any(|b| b.is_ascii_uppercase()) {
         Cow::Borrowed(v)
     } else {
@@ -2262,6 +2262,24 @@ pub fn toggle_word(line: &str, word: &str) -> String {
     ws.join(" ")
 }
 
+/// Where the word being typed starts: after the last space outside
+/// quotes; an open quote runs to the end. `None`: no word is being typed.
+pub fn last_word(line: &str) -> Option<usize> {
+    let mut start = None;
+    let mut quoted = false;
+    for (i, c) in line.char_indices() {
+        if c == '"' {
+            quoted = !quoted;
+        }
+        if c.is_whitespace() && !quoted {
+            start = None;
+        } else if start.is_none() {
+            start = Some(i);
+        }
+    }
+    start
+}
+
 /// Values for the word at the end of a `/` line (NEX-179), as the `:`
 /// bar completes them: only after a field's `name:` or `@`, from the
 /// values the session sent, never from the cache. `repo:` takes repos,
@@ -2277,21 +2295,7 @@ pub fn complete<R: Fields + ?Sized>(line: &str, values: &crate::complete::Values
     if R::LITERAL {
         return none;
     }
-    // The last word starts after the last space outside quotes; an open
-    // quote runs to the end.
-    let mut start = None;
-    let mut quoted = false;
-    for (i, c) in line.char_indices() {
-        if c == '"' {
-            quoted = !quoted;
-        }
-        if c.is_whitespace() && !quoted {
-            start = None;
-        } else if start.is_none() {
-            start = Some(i);
-        }
-    }
-    let Some(start) = start else {
+    let Some(start) = last_word(line) else {
         return none;
     };
     let word = &line[start..];

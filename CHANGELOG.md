@@ -7,6 +7,17 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- A scope takes labels (NEX-320): `label:bug`, `-label:wip`,
+  `label:bug|ui` and `label:"good first issue"`, as in the `/` filter; two
+  `label:` words must both hold. They hide rows in the PR lists, `:next`,
+  issues, Following, `:search`'s PRs, my PRs on `:ci` and PR alerts; tab
+  counts and the `S` picker count them, and each view says how many rows
+  are outside. A PR whose labels ngt did not read whole is not hidden by
+  a hide. In Activity, Landed, `:overlap`, the default branches of `:ci`
+  and search's landed commits a label hides nothing, and the view says
+  that it does not apply; a label never hides a red main. A PR that only
+  a label keeps out alerts when that label goes. `S` and `:scope`
+  complete the labels ngt knows. A scope names 20 labels at most.
 - The PR view says how many commits wait for a release (NEX-407): a
   merged PR that no release holds reads `not released (3 commits since
   v2.101.4)`, by the count of Landed's "Unreleased" line. After a failed

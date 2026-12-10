@@ -1,7 +1,10 @@
 //! The scope picker (`S`, NEX-321): the config's named scopes, no
-//! scope, and a scope the user types, with the repos, orgs and people of
-//! the cache completed as they type. Counts are for the view under it, and
-//! follow the typed line at once.
+//! scope, and a scope the user types, with the repos, orgs, people and
+//! labels of the cache completed as they type. Counts are for the view
+//! under it, and follow the typed line at once.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
 
 use crossterm::event::{KeyCode, KeyEvent};
 use ngt_core::scope::{self, Active, Scope, Tally};
@@ -87,10 +90,15 @@ pub struct ScopePicker {
     active: Active,
     /// The view's rows per repo: every count comes from it.
     tally: Option<Tally>,
+    /// The counts of each scope drawn so far, by its filter: `tally` does
+    /// not change while the picker is open, and each scope asks every row.
+    counted: RefCell<HashMap<String, (usize, usize)>>,
     /// The repos the cache and the view know, by name: completion.
     known: Vec<String>,
     /// The people the cache knows, the newest first: completion.
     logins: Vec<String>,
+    /// The labels the cache knows, the newest first: completion.
+    labels: Vec<String>,
     /// The repo of the PR under the cursor.
     here: Option<String>,
     /// Why the typed line is no scope, after Enter.
@@ -100,14 +108,15 @@ pub struct ScopePicker {
 impl ScopePicker {
     /// Open on the scope in use. `recent` are the scopes typed before,
     /// newest first; `known` the repos the cache and the view know, by
-    /// name; `logins` the people; `here` the repo of the PR under the cursor.
+    /// name; `values` the people and the labels; `here` the repo of the PR
+    /// under the cursor.
     pub fn open(
         named: &[Scope],
         recent: &[String],
         active: &Active,
         tally: Option<Tally>,
         known: &[String],
-        logins: &[String],
+        values: &ngt_core::complete::Values,
         here: Option<&str>,
     ) -> Self {
         let recent = recent
@@ -126,8 +135,10 @@ impl ScopePicker {
             recent,
             active: active.clone(),
             tally,
+            counted: RefCell::default(),
             known: known.to_vec(),
-            logins: logins.to_vec(),
+            logins: values.logins.clone(),
+            labels: values.labels.clone(),
             here: here.map(str::to_owned),
             error: None,
         };
@@ -215,16 +226,12 @@ impl ScopePicker {
                 .any(|r| matches!(r, Row::Named(y) if y.name() == x.name()))
         };
         worded.retain(|r| !matches!(r, Row::Named(x) if listed(x)));
-        // The word being typed: none after a space.
-        let word = query
-            .rsplit(char::is_whitespace)
-            .next()
-            .filter(|w| !w.is_empty());
-        let suggested: Vec<Row<'_>> = word
-            .map(|word| {
-                let head = &query[..query.len() - word.len()];
+        // The word being typed: none after a space outside quotes.
+        let suggested: Vec<Row<'_>> = ngt_core::filter::last_word(query)
+            .map(|at| {
+                let (head, word) = query.split_at(at);
                 let before = Scope::parse(None, head).ok();
-                scope::suggest(word, &self.known, &self.logins)
+                scope::suggest(word, &self.known, &self.logins, &self.labels)
                     .into_iter()
                     .filter_map(|s| {
                         let line = format!("{}{}", head.trim_start(), s.word);
@@ -298,7 +305,15 @@ impl ScopePicker {
         let tally = self.tally.as_ref()?;
         match row {
             Row::Off => Some(tally.counts(None)),
-            row => row.scope().map(|s| tally.counts(Some(s))),
+            row => row.scope().map(|s| {
+                let mut counted = self.counted.borrow_mut();
+                if let Some(counts) = counted.get(s.filter()) {
+                    return *counts;
+                }
+                let counts = tally.counts(Some(s));
+                counted.insert(s.filter().to_owned(), counts);
+                counts
+            }),
         }
     }
 
@@ -508,6 +523,15 @@ mod tests {
         .to_vec()
     }
 
+    fn values() -> ngt_core::complete::Values {
+        ngt_core::complete::Values {
+            labels: ["bug", "good first issue", "bug-report"]
+                .map(String::from)
+                .to_vec(),
+            ..Default::default()
+        }
+    }
+
     fn open(active: &Active, here: Option<&str>) -> ScopePicker {
         let mut tally = Tally::new([]);
         for repo in [
@@ -522,7 +546,15 @@ mod tests {
                 scope::Who::author(None, ngt_proto::AuthorKind::Unknown),
             );
         }
-        ScopePicker::open(&named(), &[], active, Some(tally), &known(), &[], here)
+        ScopePicker::open(
+            &named(),
+            &[],
+            active,
+            Some(tally),
+            &known(),
+            &values(),
+            here,
+        )
     }
 
     fn typed(p: &mut ScopePicker, text: &str) {
@@ -695,7 +727,15 @@ mod tests {
             "awlab-io/app -awlab-io/web".to_owned(),
             "org:org".to_owned(),
         ];
-        let mut p = ScopePicker::open(&named(), &recent, &Active::Off, None, &known(), &[], None);
+        let mut p = ScopePicker::open(
+            &named(),
+            &recent,
+            &Active::Off,
+            None,
+            &known(),
+            &values(),
+            None,
+        );
         let rows = p.rows("");
         // `org:org` is the scope `work`: listed once, by its name.
         let listed: Vec<&str> = rows
@@ -713,6 +753,47 @@ mod tests {
         p.filter.select(at);
         let s = chosen(&mut p);
         assert!(s.holds("awlab-io/app") && !s.holds("awlab-io/web"));
+    }
+
+    /// NEX-320, part 4: a label completes, quoted when its name has a
+    /// space, also inside an open quote; the counts follow it.
+    #[test]
+    fn a_label_completes_and_counts() {
+        let mut p = open(&Active::Off, None);
+        let names = ["bug".to_owned(), "api".to_owned()];
+        let mut tally = Tally::new([]);
+        for (labels, n) in [(&names[..], 2), (&names[..1], 1), (&names[..0], 3)] {
+            for _ in 0..n {
+                let who = scope::Who {
+                    labels: scope::Labels::Names(labels),
+                    ..scope::Who::author(None, ngt_proto::AuthorKind::Unknown)
+                };
+                tally.add("org/api", who);
+            }
+        }
+        p.tally = Some(tally);
+        typed(&mut p, "label:bug");
+        let rows = p.rows(p.filter.query());
+        assert!(matches!(rows[0], Row::Typed(_)), "{rows:?}");
+        assert_eq!(p.counts(&rows[0]), Some((3, 3)));
+        assert!(p.hint(&rows).is_none(), "a label is no unknown repo");
+        typed(&mut p, " label:api");
+        let rows = p.rows(p.filter.query());
+        assert_eq!(p.counts(&rows[0]), Some((2, 4)), "each word holds");
+        let mut p = open(&Active::Off, None);
+        typed(&mut p, "-label:first");
+        // The line itself is the first row, then its completion.
+        press(&mut p, KeyCode::Down);
+        press(&mut p, KeyCode::Tab);
+        assert_eq!(p.filter.query(), "-label:\"good first issue\" ");
+        let mut p = open(&Active::Off, None);
+        typed(&mut p, "org label:\"good fi");
+        press(&mut p, KeyCode::Tab);
+        assert_eq!(p.filter.query(), "org label:\"good first issue\" ");
+        assert_eq!(
+            chosen(&mut p).describe(),
+            "only org/* · only label:\"good first issue\""
+        );
     }
 
     #[test]

@@ -3351,7 +3351,7 @@ impl App {
             &self.scope,
             top.scope_tally(),
             &self.known_repos(),
-            &self.values.logins,
+            &self.values,
             here.as_deref(),
         ));
     }

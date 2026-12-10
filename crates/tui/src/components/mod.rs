@@ -217,15 +217,33 @@ pub(crate) fn empty_in_scope(
     })
 }
 
-/// The scope's people terms that do not apply in a view (NEX-320):
-/// `actor:lena does not apply here`. `None` when each applies.
+/// The scope's people and label terms that do not apply in a view
+/// (NEX-320): `actor:lena does not apply here`. `None` when each applies.
 pub(crate) fn not_here(
     scope: Option<&ngt_core::scope::Scope>,
     people: ngt_core::scope::People,
 ) -> Option<String> {
-    let terms = not_here_terms(scope, people)?;
-    let does = if terms.1 == 1 { "does" } else { "do" };
-    Some(format!("{} {does} not apply here", terms.0))
+    not_in(scope, (people, HERE), false)
+}
+
+/// The rows a view's note is about: what they have, and where its terms
+/// do not apply, in words and shorter.
+type Place = (ngt_core::scope::People, (&'static str, &'static str));
+const HERE: (&str, &str) = ("here", "here");
+
+/// `actor:lena does not apply here`; `short`: `actor:lena not here`.
+fn not_in(
+    scope: Option<&ngt_core::scope::Scope>,
+    (people, (place, at)): Place,
+    short: bool,
+) -> Option<String> {
+    let (terms, n) = not_here_terms(scope, people)?;
+    let does = if n == 1 { "does" } else { "do" };
+    Some(if short {
+        format!("{terms} not {at}")
+    } else {
+        format!("{terms} {does} not apply {place}")
+    })
 }
 
 /// The terms that do not apply, at most two by name, and how many.
@@ -275,18 +293,31 @@ pub(crate) fn scope_line(
     cols: usize,
     t: &crate::theme::Theme,
 ) -> Option<ratatui::text::Line<'static>> {
+    scope_line_of(pad, hidden, scope, &[(people, HERE)], cols, t)
+}
+
+/// `scope_line` of a view with rows of more than one kind: a note for
+/// each kind that lacks a term's field.
+pub(crate) fn scope_line_of(
+    pad: &str,
+    hidden: Option<String>,
+    scope: Option<&ngt_core::scope::Scope>,
+    places: &[Place],
+    cols: usize,
+    t: &crate::theme::Theme,
+) -> Option<ratatui::text::Line<'static>> {
     use ratatui::text::Span;
     let (key, does) = form::SCOPE;
     let keys = text::width(" · ") + text::width(key) + 1 + text::width(does);
     let room = cols.saturating_sub(keys);
-    let says = |note: Option<String>| -> Option<String> {
-        let parts: Vec<String> = hidden.iter().cloned().chain(note).collect();
+    let says = |short: bool| -> Option<String> {
+        let notes = (places.iter()).filter_map(|place| not_in(scope, *place, short));
+        let parts: Vec<String> = hidden.iter().cloned().chain(notes).collect();
         (!parts.is_empty()).then(|| format!("{pad}{}", parts.join(" · ")))
     };
-    let mut said = says(not_here(scope, people))?;
+    let mut said = says(false)?;
     if text::width(&said) > room {
-        let short = not_here_terms(scope, people).map(|(terms, _)| format!("{terms} not here"));
-        said = text::fit(&says(short)?, room, t.icons.ellipsis)
+        said = text::fit(&says(true)?, room, t.icons.ellipsis)
             .trim_end()
             .to_owned();
     }

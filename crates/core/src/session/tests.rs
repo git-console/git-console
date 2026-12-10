@@ -25715,6 +25715,68 @@ async fn a_newly_failing_pr_of_mine_alerts_when_away() {
     );
 }
 
+/// NEX-320, part 4 (review of #990): the session holds a PR that only a
+/// label keeps out of the scope until the label goes, then it alerts. When
+/// the scope goes off, what it held out does not alert.
+#[tokio::test(start_paused = true)]
+async fn a_pr_alerts_when_its_label_lets_it_into_the_scope() {
+    use crate::scope::Saved;
+    let failing = |number: u64, labels: &[&str], at: i64| {
+        let mut p = waiting_pr(number);
+        p.details.as_mut().unwrap().ci_state = Some(CiState::Failure);
+        p.labels = (labels.iter())
+            .map(|name| crate::cache::Label {
+                name: (*name).into(),
+                color: "ededed".into(),
+            })
+            .collect();
+        p.updated_at_ms = at;
+        p
+    };
+    let holds = |u: &Update, number: u64| match u {
+        Update::Next { shown, .. } => {
+            let mut rows = shown.queue.rows.iter();
+            rows.any(|r| r.pr.id.number == number)
+        }
+        _ => false,
+    };
+    for label_goes in [true, false] {
+        fresh_clock();
+        ALERTS.with(|a| *a.borrow_mut() = vec![crate::alert::Kind::CiFailedOnMine]);
+        let (mut run, state, _dir) = open_session("alert-label").await;
+        ALERTS.with(|a| a.borrow_mut().clear());
+        run.send(Command::Focus(false)).await;
+        run.send(Command::Scope(Some(Saved::Typed("-label:wip".into()))))
+            .await;
+        run.until(|u| matches!(u, Update::Next { .. })).await;
+        *state.fallback.lock().unwrap() = Some(vec![failing(2, &["wip"], 10)]);
+        run.until(|u| holds(u, 2)).await;
+        let alerts = |run: &Run| {
+            let of = |u: &Update| match u {
+                Update::Alert { text } => Some(text.clone()),
+                _ => None,
+            };
+            run.seen.iter().filter_map(of).collect::<Vec<_>>()
+        };
+        assert!(alerts(&run).is_empty(), "held out: {:?}", alerts(&run));
+        let two = match label_goes {
+            true => failing(2, &[], 20),
+            false => {
+                run.send(Command::Scope(None)).await;
+                failing(2, &["wip"], 10)
+            }
+        };
+        // #3 is new: it says which read the answer is of.
+        *state.fallback.lock().unwrap() = Some(vec![two, failing(3, &[], 30)]);
+        run.until(|u| holds(u, 3)).await;
+        let said = alerts(&run);
+        assert_eq!(said.len(), 1, "{said:?}");
+        // #2 is in it only when its label let it in.
+        assert_eq!(said[0].ends_with(", and 1 more"), label_goes, "{said:?}");
+        assert_eq!(said[0].contains("#2"), label_goes, "{said:?}");
+    }
+}
+
 /// NEX-134: `r` in `:next` while the alert sync runs is not lost: a sync
 /// with details follows it.
 #[tokio::test(start_paused = true)]

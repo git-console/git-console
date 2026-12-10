@@ -46885,6 +46885,7 @@ mod scope {
                     author: None,
                     actor: r.event.actor_login.as_deref(),
                     kind: r.event.actor_kind,
+                    labels: ngt_core::scope::Labels::NONE,
                 },
             )
         });
@@ -47368,7 +47369,8 @@ mod scope {
                 "unknown `author-kind:app`; use author-kind:bot|user",
             ),
             ("@me", "`@me` is you: type your login, as `@login`"),
-            ("label:bug", "a scope takes no `label:`"),
+            ("is:open", "a scope takes no `is:`"),
+            ("label:|", "`label:|` needs a label after it"),
             ("@a/b|@c", "`@c` is a person"),
         ] {
             let mut h = Harness::new(IconSet::Unicode).with(normal());
@@ -47393,6 +47395,224 @@ mod scope {
         assert!(
             top(&screen).starts_with(" ngt · scope -@someone-new "),
             "{screen}"
+        );
+    }
+
+    /// The queue with labels: #4812 and #4807 hold `bug`; the labels of
+    /// #57 were not read whole.
+    fn labelled() -> SectionView {
+        let mut view = normal();
+        let of = |names: &[&str]| -> Vec<Label> {
+            let label = |n: &&str| Label {
+                name: (*n).into(),
+                color: "ededed".into(),
+            };
+            names.iter().map(label).collect()
+        };
+        view.prs[0].labels = of(&["area: auth", "bug"]);
+        view.prs[1].labels = of(&["ui"]);
+        view.prs[2].labels = of(&["Bug-report"]);
+        view.prs[5].labels_whole = false;
+        view
+    }
+
+    /// The scope `team`, on every view.
+    fn team(h: &mut Harness, line: &str) {
+        let scope = Scope::parse(Some("team".into()), line).unwrap();
+        h.app.update(&Update::Scope(Active::On(Arc::new(scope))));
+    }
+
+    /// NEX-320, part 4: the list shows the rows that `/` with the same
+    /// label shows, counts what it hides, and its tabs count by label. A
+    /// hide keeps the PR whose labels are not known whole.
+    #[test]
+    fn the_list_follows_the_scopes_labels() {
+        let filtered = |line: &str| {
+            let mut h = Harness::new(IconSet::Unicode).with(labelled());
+            h.press(KeyCode::Char('/'));
+            type_text(&mut h, line);
+            h.press(KeyCode::Enter);
+            numbers_on(&h.screen(200, 24))
+        };
+        let mut h = Harness::new(IconSet::Unicode).with(labelled());
+        team(&mut h, "label:bug");
+        let screen = h.screen(200, 24);
+        assert_eq!(numbers_on(&screen), [4812, 4807], "{screen}");
+        assert_eq!(numbers_on(&screen), filtered("label:bug"));
+        assert!(
+            screen.contains(" 5 PRs outside scope team · S changes the scope"),
+            "{screen}"
+        );
+        assert!(!screen.contains("not apply"), "{screen}");
+        team(&mut h, "label:bug label:\"area: auth\"");
+        assert_eq!(numbers_on(&h.screen(200, 24)), [4812]);
+        team(&mut h, "-label:bug");
+        let screen = h.screen(200, 24);
+        assert_eq!(numbers_on(&screen), [9921, 311, 1204, 57, 2210], "{screen}");
+        assert_eq!(filtered("-label:bug"), [9921, 311, 1204, 2210]);
+        // Each size counts its labels: one of these three PRs has `bug`.
+        let of = |labels: &[&str], n| ngt_core::scope::RowsOf {
+            labels: labels.iter().map(|l| (*l).to_owned()).collect(),
+            ..ngt_core::scope::RowsOf::of_repo("org/api-gateway", n)
+        };
+        h.app
+            .update(&Update::SectionSizes(vec![ngt_core::cache::SectionSize {
+                key: ngt_core::session::Section::defaults()[1].key.clone(),
+                sync: Some(synced(MIN, None)),
+                rows_of: vec![of(&["bug", "ui"], 1), of(&["ui"], 2)],
+            }]));
+        let screen = h.screen(200, 24);
+        assert!(screen.contains("2 My PRs 2 "), "{screen}");
+        // A PR opened from outside the scope says so on top.
+        let mut h = Harness::new(IconSet::Unicode).with(labelled());
+        h.press(KeyCode::Enter);
+        for (line, outside) in [("label:bug", false), ("-label:bug", true)] {
+            team(&mut h, line);
+            let screen = h.screen(200, 24);
+            let says = top(&screen).starts_with(" ngt · outside scope team ");
+            assert_eq!(says, outside, "{line}: {screen}");
+        }
+    }
+
+    /// NEX-320, part 4: the picker completes a label and counts it in the
+    /// view under it.
+    #[test]
+    fn the_picker_counts_a_label_scope() {
+        let mut h = Harness::new(IconSet::Unicode).with(labelled());
+        h.app
+            .update(&Update::Values(Arc::new(ngt_core::complete::Values {
+                repos: vec!["org/api-gateway".into()],
+                labels: vec!["area: auth".into(), "bug".into()],
+                ..Default::default()
+            })));
+        h.press(KeyCode::Char('S'));
+        type_text(&mut h, "-label:bug");
+        let screen = h.screen(120, 30);
+        assert!(
+            row_has(
+                &screen,
+                &["-label:bug", "hide label:bug", "5 in, 2 outside"]
+            ),
+            "{screen}"
+        );
+        for _ in 0..10 {
+            h.press(KeyCode::Backspace);
+        }
+        type_text(&mut h, "label:auth");
+        let screen = h.screen(120, 30);
+        assert!(
+            row_has(
+                &screen,
+                &["label:\"area: auth\"", "label", "1 in, 6 outside"]
+            ),
+            "{screen}"
+        );
+    }
+
+    /// NEX-320, part 4: `:next` and the issues hide and count by label.
+    #[test]
+    fn next_and_issues_follow_the_scopes_labels() {
+        let mut h = scoped(people("label:nothing"));
+        bar(&mut h, "next");
+        next_view::answered(&mut h, next_view::shown(), false, None);
+        let screen = h.screen(200, 50);
+        assert!(!screen.contains("#4812"), "{screen}");
+        assert!(screen.contains("on you outside scope people"), "{screen}");
+        let mut h = issues_view::open(IconSet::Unicode);
+        team(&mut h, "label:area/auth");
+        let screen = h.screen(200, 50);
+        assert!(
+            screen.contains("Sessions drop after token refresh"),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("issues outside scope team · S changes the scope"),
+            "{screen}"
+        );
+        team(&mut h, "-label:area/auth");
+        let screen = h.screen(200, 50);
+        assert!(
+            screen.contains("1 issue outside scope team · S changes the scope"),
+            "{screen}"
+        );
+    }
+
+    fn landed_of_labels(icons: IconSet) -> Harness {
+        let mut h = landed_view::opened(icons);
+        team(&mut h, "label:bug");
+        h.app.update(&Update::Landed(Box::new(landed_view::feed())));
+        h
+    }
+
+    /// NEX-320, part 4: a view whose rows have no stored labels says so
+    /// once and hides nothing: Activity, Landed and its Health, the red
+    /// branches of `:ci` and the overlap map. My PRs on `:ci` have labels.
+    #[test]
+    fn a_label_that_does_not_apply_says_so() {
+        let says = "label:bug does not apply here";
+        let once = |screen: &str| {
+            assert_eq!(screen.matches(says).count(), 1, "{screen}");
+            assert!(!screen.contains("outside scope"), "{screen}");
+        };
+        let mut h = activity_view::opened(IconSet::Unicode);
+        team(&mut h, "label:bug");
+        h.app
+            .update(&Update::Activity(Box::new(activity_view::feed())));
+        once(&h.screen(200, 50));
+        once(&landed_of_labels(IconSet::Unicode).screen(200, 50));
+        let mut h = landed_view::on_health(IconSet::Unicode);
+        team(&mut h, "label:bug");
+        once(&h.screen(200, 50));
+        let mut h = change_areas::shown(IconSet::Unicode);
+        team(&mut h, "label:bug");
+        once(&h.screen(200, 50));
+        let mut h = ci_board::shown(IconSet::Unicode);
+        team(&mut h, "label:bug");
+        let screen = h.screen(200, 50);
+        once(&screen);
+        assert!(row_has(&screen, &["DEFAULT BRANCHES", says]), "{screen}");
+        let red = ci_board::board().red[0].tip.repo.clone();
+        assert!(screen.contains(&red), "{screen}");
+    }
+
+    /// NEX-320, part 4: in search a label applies to the PRs, and the
+    /// landed commits say that it does not apply to them, while some match.
+    #[test]
+    fn search_says_a_label_does_not_apply_to_commits() {
+        let mut h = search_view::shown(IconSet::Unicode);
+        let _ = commands_of(&mut h);
+        team(&mut h, "label:bug actor:kim");
+        let seq = search_view::searches(&mut h)[0].0;
+        let mut f = search_view::found();
+        (f.total, f.outside) = (40, 1);
+        search_view::answered(&mut h, seq, f.clone());
+        let screen = h.screen(200, 30);
+        assert!(
+            screen.contains(
+                "1 PR outside scope team · actor:kim does not apply here · label:bug does not \
+                 apply to commits · S changes the scope"
+            ),
+            "{screen}"
+        );
+        h.press(KeyCode::Char('x'));
+        let seq = search_view::searches(&mut h)[0].0;
+        f.commits.clear();
+        f.commits_total = 0;
+        search_view::answered(&mut h, seq, f);
+        let screen = h.screen(200, 30);
+        assert!(!screen.contains("label:bug does"), "{screen}");
+    }
+
+    /// NEX-320, part 4: a view a label scope narrows, and one where it
+    /// does not apply.
+    #[test]
+    fn label_scope_screens() {
+        let mut h = Harness::new(IconSet::Unicode).with(labelled());
+        team(&mut h, "label:bug -label:wip");
+        insta::assert_snapshot!("label_scope_list_80x24", h.screen(80, 24));
+        insta::assert_snapshot!(
+            "label_scope_landed_80x24",
+            landed_of_labels(IconSet::Unicode).screen(80, 24)
         );
     }
 

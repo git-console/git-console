@@ -2487,7 +2487,7 @@ mod tests {
             let mut read = |prs: Vec<PrSummary>| {
                 let (shown, _) = split(hidden(prs, read_all), &none);
                 let complete = complete_kinds(&shown, &on);
-                seen.new_prs(of_queue(&shown, &on), &complete)
+                seen.new_prs(of_queue(&shown, &on), &Default::default(), &complete)
             };
             assert!(read(vec![a.clone(), b.clone()]).is_empty(), "baseline");
             assert!(read(vec![a.clone()]).is_empty(), "#2 left");
@@ -2706,7 +2706,7 @@ mod tests {
         let mut seen = Seen::default();
         let mut read = |prs: Vec<PrSummary>, snoozes: &snooze::Snoozes| {
             let (shown, _) = split(queue(prs, true), snoozes);
-            seen.new_prs(of_queue(&shown, &on), &on)
+            seen.new_prs(of_queue(&shown, &on), &Default::default(), &on)
         };
         let none = snooze::Snoozes::new();
         assert!(

@@ -1458,12 +1458,13 @@ fn tab_with(
 }
 
 /// One issue tab's size as stored (NEX-422, the NEX-405 rules): its sync
-/// and its members per repo and author, so a tab counts under any scope.
+/// and its members per repo, author and labels, so a tab counts under any
+/// scope.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IssueTabSize {
     pub key: String,
     pub sync: Option<SyncStatus>,
-    /// Its issues per repo and author.
+    /// Its issues per repo, author and labels.
     pub rows_of: Vec<crate::scope::RowsOf>,
 }
 
@@ -1485,14 +1486,14 @@ impl IssueTabSize {
 pub(super) fn tab_sizes(conn: &Connection, keys: &[String]) -> Result<Vec<IssueTabSize>> {
     let mut stmt = conn
         .prepare_cached(
-            "SELECT r.full_name, i.author_login, i.author_kind, count(*)
+            "SELECT r.full_name, i.author_login, i.author_kind, i.labels_json, count(*)
              FROM issue_members m
              JOIN issues i ON i.pk = m.issue_pk
              JOIN repos r ON r.repo_db_id = i.repo_db_id
              WHERE m.tab_key = ?1
                AND m.first_seen_ms <= ?2
-             GROUP BY r.full_name, i.author_login, i.author_kind
-             ORDER BY r.full_name, i.author_login, i.author_kind",
+             GROUP BY r.full_name, i.author_login, i.author_kind, i.labels_json
+             ORDER BY r.full_name, i.author_login, i.author_kind, i.labels_json",
         )
         .map_err(|e| Error::cache("count issue tabs", e))?;
     let mut out = Vec::with_capacity(keys.len());

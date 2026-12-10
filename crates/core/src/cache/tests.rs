@@ -2134,6 +2134,7 @@ async fn section_sizes_count_the_rows_the_list_reads_per_repo() {
     let repo = |n: u64, rows: usize| crate::scope::RowsOf {
         author: Some("octocat".into()),
         kind: ngt_proto::AuthorKind::User,
+        labels: vec!["bug".into()],
         ..crate::scope::RowsOf::of_repo(format!("org/repo{n}"), rows)
     };
     assert_eq!(
@@ -3451,6 +3452,18 @@ async fn searching_ten_thousand_prs_is_fast() {
         let title: Vec<&str> = (0..6).map(|_| word()).collect();
         let mut p = pr(1 + n % 40, n, &title.join(" "), at);
         p.body = (0..600).map(|_| word()).collect::<Vec<_>>().join(" ");
+        // About 3,400 label lists, as a repo that sorts its PRs by label.
+        let names = [
+            format!("area/{}", n % 97),
+            format!("kind/{}", n % 7),
+            format!("Size: {}", n % 5),
+        ];
+        p.labels = (names.into_iter())
+            .map(|name| Label {
+                name,
+                color: "ededed".into(),
+            })
+            .collect();
         p
     };
     let dir = Dir::new("search-perf");
@@ -3518,6 +3531,27 @@ async fn searching_ten_thousand_prs_is_fast() {
         eprintln!("search {q:?}: {total} PRs, median {:?}", times[2]);
         // Fillers hold no digit: `zz9` is in no PR.
         assert_eq!(total == 0, q == "zz9", "{q}: {total} PRs");
+        worst.push((times[2], q));
+    }
+    // NEX-320 (review of #990): under a scope that hides as many labels as
+    // it can, each asked of every match. One of them hides a seventh.
+    let names: Vec<String> = (1..crate::scope::LABELS)
+        .map(|i| format!("do not merge {i}"))
+        .collect();
+    let line = format!("-label:\"{}|kind/3\"", names.join("|"));
+    let scope = crate::scope::Scope::parse(None, &line).unwrap();
+    let scope = Some(std::sync::Arc::new(scope));
+    for q in ["the", "token refresh"] {
+        let mut times = Vec::new();
+        for _ in 0..5 {
+            let start = Instant::now();
+            let found = cache.search_at(q.into(), 200, 0, scope.clone());
+            let found = found.await.unwrap();
+            times.push(start.elapsed());
+            assert!(found.total > found.outside && found.outside > 0, "{q}");
+        }
+        times.sort();
+        eprintln!("search {q:?} under a label scope: median {:?}", times[2]);
         worst.push((times[2], q));
     }
     worst.sort();
@@ -8594,7 +8628,7 @@ mod events {
     /// and a hidden new event stops its repo's mark.
     #[tokio::test]
     async fn the_feed_follows_the_scopes_people() {
-        use crate::scope::{People, Scope, Who};
+        use crate::scope::{Labels, People, Scope, Who};
         use ngt_proto::AuthorKind::{Bot, Unknown, User};
         let dir = Dir::new("activity-people");
         let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
@@ -8661,6 +8695,9 @@ mod events {
             "@nobody",
             // The repo terms are the world's, `author:` is no field here.
             "other/repo author:lena",
+            // An event has no label (NEX-320, part 4).
+            "label:bug -label:wip",
+            "-@lena label:bug",
         ]
         .map(String::from)
         .into_iter()
@@ -8681,6 +8718,7 @@ mod events {
                     author: None,
                     actor: login.as_deref(),
                     kind,
+                    labels: Labels::NONE,
                 };
                 scope.holds_who(People::EVENTS, who)
             };
@@ -13751,7 +13789,17 @@ async fn the_ci_board_reads_my_prs_and_my_worlds_branches() {
         .await
         .unwrap();
     assert_eq!((scoped.mine_total, scoped.mine_outside), (0, 6));
-    assert_eq!((scoped.red, scoped.branches), (board.red, 1));
+    assert_eq!((&scoped.red, scoped.branches), (&board.red, 1));
+    // NEX-320, part 4: by their labels too; the branches stay.
+    for (line, mine) in [("label:bug", (6, 0)), ("label:wip", (0, 6))] {
+        let scope = crate::scope::Scope::parse(None, line).unwrap();
+        let scoped = cache
+            .ci_board(vec![1, 2], Some(std::sync::Arc::new(scope)), 100, at + 20)
+            .await
+            .unwrap();
+        assert_eq!((scoped.mine_total, scoped.mine_outside), mine, "{line}");
+        assert_eq!((&scoped.red, scoped.branches), (&board.red, 1), "{line}");
+    }
 }
 
 /// #931: a newer row whose answer did not give the body or the label
@@ -14758,6 +14806,112 @@ mod search_more {
             .await
             .unwrap();
         assert_eq!((one.hits.len(), one.total, one.outside), (1, 2, 1));
+    }
+
+    /// NEX-320, part 4: a scope's `label:` keeps the PRs that `/` keeps:
+    /// in the list, in the tab's size and in search. One difference: a
+    /// hide also keeps a PR whose labels were not read whole. A landed
+    /// commit has no stored label, so the term hides none. Letters whose
+    /// lower case is not one letter for one (`\u{1e9e}`, a final sigma, the
+    /// micro sign) fold the same in all of them.
+    #[tokio::test]
+    async fn a_scopes_labels_keep_the_prs_of_the_filter() {
+        let dir = Dir::new("scope-labels");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let now = 10 * 24 * 3_600_000;
+        let labelled: [(&[&str], bool); 11] = [
+            (&["bug"], true),
+            (&["api", "Bug"], true),
+            (&["bug-report"], true),
+            (&["good first issue"], true),
+            (&[], true),
+            (&["\u{dc}bersetzung"], true),
+            (&["ui"], false),
+            (&["bug"], false),
+            (&["STRA\u{1e9e}E"], true),
+            (&["\u{39f}\u{394}\u{39f}\u{3a3}"], true),
+            (&["\u{39c}s"], true),
+        ];
+        let rows = (1..).zip(labelled).map(|(number, (names, whole))| {
+            let mut p = pr(1, number, "Token", i64::try_from(number).unwrap());
+            let label = |name: &&str| Label {
+                name: (*name).into(),
+                color: "d73a4a".into(),
+            };
+            p.labels = names.iter().map(label).collect();
+            p.labels_whole = whole;
+            p
+        });
+        cache
+            .record_section_fetch(fetch("s", 100, true, rows.collect()))
+            .await
+            .unwrap();
+        landed(
+            &cache,
+            &[(1, now - 1_000, "Refresh the token", PrLink::None)],
+            now,
+        )
+        .await;
+        let prs = cache.section("s".into(), 100).await.unwrap().prs;
+        assert_eq!(prs.len(), 11);
+        let sizes = cache.section_sizes(vec!["s".into()], 100).await.unwrap();
+        for (line, want) in [
+            ("label:bug", &[1, 2, 3, 8][..]),
+            ("-label:bug", &[4, 5, 6, 7, 9, 10, 11]),
+            ("label:Bug", &[2]),
+            ("-label:Bug", &[1, 3, 4, 5, 6, 7, 8, 9, 10, 11]),
+            ("label:bug|ui", &[1, 2, 3, 7, 8]),
+            ("label:bug label:api", &[2]),
+            ("label:bug -label:api|report", &[1, 8]),
+            ("label:\"good first issue\"", &[4]),
+            ("label:\u{fc}bersetzung", &[6]),
+            ("-label:\u{fc}ber", &[1, 2, 3, 4, 5, 7, 8, 9, 10, 11]),
+            ("label:\u{dc}BER", &[]),
+            ("label:nothing", &[]),
+            ("@octocat -label:bug|ui", &[4, 5, 6, 9, 10, 11]),
+            ("label:stra\u{df}e", &[9]),
+            ("label:\u{3bf}\u{3b4}\u{3bf}\u{3c2}", &[10]),
+            ("label:\u{3bf}\u{3b4}\u{3bf}\u{3c3}", &[]),
+            ("label:\u{b5}s", &[]),
+            ("label:\u{3bc}s", &[11]),
+            ("@nobody label:bug", &[]),
+        ] {
+            let scope = crate::scope::Scope::parse(None, line).unwrap();
+            let filter = crate::filter::Filter::parse(line).unwrap();
+            let mut held = Vec::new();
+            for p in &prs {
+                let holds = scope.holds_pr(p);
+                if holds {
+                    held.push(p.id.number);
+                }
+                let found = filter.matches(p, now);
+                if p.labels_whole {
+                    assert_eq!(holds, found, "{line}: #{} as the filter", p.id.number);
+                } else {
+                    assert!(holds || !found, "{line}: #{}", p.id.number);
+                }
+            }
+            held.sort_unstable();
+            assert_eq!(held, want, "{line}");
+            let of = sizes[0].rows_of.iter().filter(|r| r.held(Some(&scope)));
+            assert_eq!(
+                of.map(|r| r.n).sum::<usize>(),
+                held.len(),
+                "{line}: the tab"
+            );
+            let scope = Some(std::sync::Arc::new(scope));
+            let found = cache
+                .search_at("token".into(), 50, now, scope)
+                .await
+                .unwrap();
+            let mut hits: Vec<u64> = found.hits.iter().map(|h| h.pr.id.number).collect();
+            hits.sort_unstable();
+            assert_eq!(hits, held, "{line}: search");
+            assert_eq!((found.total, found.outside), (held.len(), 11 - held.len()));
+            // The commit's author is not known: only `@` leaves it out.
+            let commit = usize::from(!line.starts_with('@'));
+            assert_eq!(found.commits_total, commit, "{line}");
+        }
     }
 }
 
@@ -28119,7 +28273,7 @@ mod flow_rows {
     #[tokio::test]
     async fn landed_follows_the_scopes_people() {
         use crate::landed::Filter;
-        use crate::scope::{People, Scope, Who};
+        use crate::scope::{Labels, People, Scope, Who};
         use ngt_proto::AuthorKind::{Bot, User};
         let main = "refs/heads/main";
         let event = |id: u64, actor: &str, c: char| {
@@ -28221,6 +28375,9 @@ mod flow_rows {
             "author-kind:user",
             "@renovate",
             "@nobody",
+            // A landing has no stored label (NEX-320, part 4).
+            "label:bug -label:wip",
+            "-@lena label:bug",
         ]
         .map(String::from)
         .into_iter()
@@ -28246,6 +28403,7 @@ mod flow_rows {
                     author: r.author(),
                     actor: r.actor_login.as_deref(),
                     kind: r.author_kind(),
+                    labels: Labels::NONE,
                 };
                 scope.holds_who(People::LANDED, who)
             };
@@ -36256,6 +36414,52 @@ mod issues {
                 }),
                 reason: Some("COMPLETED".into()),
             }),
+        }
+    }
+
+    /// NEX-320, part 4: a scope's `label:` keeps the issues that `/`
+    /// keeps, in the tab and in its size. A label list that GitHub cut can
+    /// hold more: a hide keeps such an issue, and `/` does not.
+    #[tokio::test]
+    async fn a_scopes_labels_keep_the_issues_of_the_filter() {
+        let dir = Dir::new("scope-labels-issues");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        // #1 holds `bug`, of 101 labels; #2 and #3 are whole.
+        let mut api = issue(1, 2, 5_000);
+        api.labels[0].name = "api".into();
+        api.labels_total = 1;
+        let mut none = issue(1, 3, 5_000);
+        none.labels.clear();
+        none.labels_total = 0;
+        cache
+            .record_issue_tab(tab("t", 300, true, vec![issue(1, 1, 5_000), api, none]))
+            .await
+            .unwrap();
+        let issues = cache.issue_tab("t".into(), 10).await.unwrap().issues;
+        let sizes = cache.issue_tab_sizes(vec!["t".into()]).await.unwrap();
+        for (line, held, found) in [
+            ("label:bug", &[1][..], &[1][..]),
+            ("-label:bug", &[2, 3], &[2, 3]),
+            ("label:api", &[2], &[2]),
+            ("-label:api", &[1, 3], &[3]),
+            ("label:bug|api", &[1, 2], &[1, 2]),
+        ] {
+            let scope = crate::scope::Scope::parse(None, line).unwrap();
+            let filter = crate::filter::Query::<crate::cache::StoredIssue>::parse(line).unwrap();
+            let numbers = |keep: &dyn Fn(&crate::cache::StoredIssue) -> bool| {
+                let kept = issues.iter().filter(|i| keep(i));
+                let mut n: Vec<u64> = kept.map(|i| i.record.number).collect();
+                n.sort_unstable();
+                n
+            };
+            assert_eq!(numbers(&|i| scope.holds_issue(i)), held, "{line}");
+            assert_eq!(numbers(&|i| filter.matches(i, 6_000)), found, "{line}: `/`");
+            let of = sizes[0].rows_of.iter().filter(|r| r.held(Some(&scope)));
+            assert_eq!(
+                of.map(|r| r.n).sum::<usize>(),
+                held.len(),
+                "{line}: the tab"
+            );
         }
     }
 

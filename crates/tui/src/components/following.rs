@@ -1368,6 +1368,27 @@ mod tests {
         );
         let ana = Following::new(view(some), &scope("@ana repo:org/mobile-ios"));
         assert_eq!(ana.showing().as_deref(), Some("12 outside (3 off), 1 here"));
+        // A label scope (NEX-320, part 4): the labels of a stored PR; a row
+        // with none known is kept by a hide and not shown by a show.
+        let mut some = rows();
+        if let What::Pr(_, Some(pr)) = &mut some[0].what {
+            pr.labels = vec![ngt_core::cache::Label {
+                name: "wip".into(),
+                color: "ededed".into(),
+            }];
+        }
+        let f = Following::new(view(some.clone()), &scope("label:wip"));
+        assert!(
+            (f.showing()).is_some_and(|s| s.starts_with("12 outside") && s.ends_with(" 1 here")),
+            "{:?}",
+            f.showing()
+        );
+        let f = Following::new(view(some), &scope("-label:wip"));
+        assert!(
+            (f.showing()).is_some_and(|s| s.starts_with("1 outside") && s.ends_with(" 12 here")),
+            "{:?}",
+            f.showing()
+        );
         // With no whole pass yet there is no count.
         let mut none = (*view(rows())).clone();
         none.read_at_ms = None;

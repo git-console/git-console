@@ -4192,6 +4192,15 @@ impl<P: Provider + Send + Sync> Session<P> {
         Self::world_in_scope(cache, self.scope.shared().filter(|_| !asked), now).await
     }
 
+    /// The scope every read is under from now on. What the last one held
+    /// out of the alerts counts as seen.
+    fn set_scope(&mut self, scope: crate::scope::Active) {
+        if self.scope != scope {
+            self.alert_seen.scope_changed();
+            self.scope = scope;
+        }
+    }
+
     /// The scope whose people terms a feed follows (NEX-320). An explicit
     /// ask wins: for a repo outside the scope (`--repo`) the scope does
     /// not apply, and `--actor` names the person.
@@ -4298,13 +4307,13 @@ impl<P: Provider + Send + Sync> Session<P> {
     async fn send_prefs(&mut self) -> bool {
         let Some(path) = self.prefs_file() else {
             // Another account starts with no scope, as the front-end's.
-            self.scope = crate::scope::Active::Off;
+            self.set_scope(crate::scope::Active::Off);
             return true;
         };
         let prefs = self.choices.read(move || crate::prefs::load(&path)).await;
         self.diff_order = prefs.diff_order();
         let scope = crate::scope::Active::of(prefs.scope.as_ref(), &self.scopes);
-        self.scope = scope.clone();
+        self.set_scope(scope.clone());
         self.send(Update::Prefs(prefs)).await && self.send(Update::Scope(scope)).await
     }
 
@@ -5816,7 +5825,10 @@ impl<P: Provider + Send + Sync> Session<P> {
                 if alert && self.alerts.iter().any(|k| k.reads_next()) {
                     let complete = crate::alert::complete_kinds(&shown, &self.alerts);
                     let now_set = crate::alert::of_queue(&shown, &self.alerts);
-                    let new = self.alert_seen.new_prs(now_set, &complete);
+                    let scope = self.scope.scope();
+                    let out = scope.map(|s| crate::alert::held_out(&shown, s));
+                    let new =
+                        (self.alert_seen).new_prs(now_set, &out.unwrap_or_default(), &complete);
                     self.alert(new, Some(&shown)).await;
                 }
                 self.send(Update::Next {
@@ -6311,7 +6323,8 @@ impl<P: Provider + Send + Sync> Session<P> {
             return;
         }
         // Only what the scope holds (NEX-321): `:next` still counts the
-        // rest. Each is seen all the same, so it does not alert later.
+        // rest. Each is seen all the same, so it does not alert later; a
+        // PR that only a label hides is not among them (`held_out`).
         if let Some(scope) = self.scope.scope() {
             items = crate::alert::held(items, scope, shown);
         }
@@ -9644,7 +9657,7 @@ async fn run_loop<P, C, F>(
                     true
                 }
                 Some(Command::Scope(saved)) => {
-                    s.scope = crate::scope::Active::of(saved.as_ref(), &s.scopes);
+                    s.set_scope(crate::scope::Active::of(saved.as_ref(), &s.scopes));
                     s.save_prefs(move |p| {
                         if let Some(crate::scope::Saved::Typed(filter)) = &saved {
                             crate::scope::remember(&mut p.recent_scopes, filter);

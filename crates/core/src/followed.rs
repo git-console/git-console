@@ -122,7 +122,7 @@ impl FollowedRow {
         }
     }
 
-    /// Whether it is in the scope: its repo and its author.
+    /// Whether it is in the scope: its repo, its author and its labels.
     pub fn in_scope(&self, scope: &Scope) -> bool {
         scope.holds(&self.repo) && scope.holds_who(People::PRS, self.who())
     }

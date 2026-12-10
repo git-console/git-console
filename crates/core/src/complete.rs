@@ -31,7 +31,7 @@ pub const TUI_ONLY: &[(&str, &str)] = &[
     ("theme", "Pick the colours, or set a mode or theme"),
     (
         "scope",
-        "Show only some repos in every view: a name, owner/name, an org, -owner/name, off",
+        "Show only some repos in every view: a name, owner/name, an org, label:bug, -owner/name, off",
     ),
     ("quit", "Leave the TUI"),
 ];
@@ -332,8 +332,8 @@ fn theme_words(word: &str) -> Vec<Candidate> {
 }
 
 /// `:scope <word>` (NEX-321): as the first word `off` and the named
-/// scopes, by prefix then part; then, for any word, the repos and orgs of
-/// the cache ([`crate::scope::suggest`]).
+/// scopes, by prefix then part; then, for any word, the repos, orgs,
+/// people and labels of the cache ([`crate::scope::suggest`]).
 fn scope_words(word: &str, first: bool, ctx: Context<'_>) -> Vec<Candidate> {
     let candidate = |text: &str, help: String| Candidate {
         text: text.to_owned(),
@@ -369,15 +369,34 @@ fn scope_words(word: &str, first: bool, ctx: Context<'_>) -> Vec<Candidate> {
         out.extend(names.into_iter().map(|(_, c)| c));
     }
     out.extend(
-        crate::scope::suggest(word, &ctx.values.repos, &ctx.values.logins)
-            .into_iter()
-            .map(|s| candidate(&s.word, s.what)),
+        crate::scope::suggest(
+            word,
+            &ctx.values.repos,
+            &ctx.values.logins,
+            &ctx.values.labels,
+        )
+        .into_iter()
+        .map(|s| candidate(&s.word, s.what)),
     );
     out
 }
 
 /// Candidates for the word at the end of `line`.
 pub fn complete(line: &str, ctx: Context<'_>) -> Completion {
+    if let Some(rest) = line.trim_start().strip_prefix("scope")
+        && rest.starts_with(char::is_whitespace)
+    {
+        // A scope is read as `/` is, not as a shell line: a `'` is text
+        // (`label:won't-fix`), and only `"` quotes.
+        let at = crate::filter::last_word(rest).unwrap_or(rest.len());
+        let (before, word) = rest.split_at(at);
+        return Completion {
+            candidates: scope_words(word, before.trim().is_empty(), ctx),
+            start: line.len() - word.len(),
+            word: word.to_owned(),
+            paths_of: None,
+        };
+    }
     let (mut typed, open) = words(line);
     let (start, word) = if open {
         typed.pop().expect("an open word exists")
@@ -401,14 +420,6 @@ pub fn complete(line: &str, ctx: Context<'_>) -> Completion {
         if at_root && w == "theme" && typed.len() == 1 {
             return Completion {
                 candidates: theme_words(&word),
-                start,
-                word,
-                paths_of: None,
-            };
-        }
-        if at_root && w == "scope" {
-            return Completion {
-                candidates: scope_words(&word, typed.len() == 1, ctx),
                 start,
                 word,
                 paths_of: None,
@@ -1357,6 +1368,29 @@ mod tests {
         );
         assert_eq!(texts("scope org/api -w"), ["-org/web"]);
         assert_eq!(texts("scope cli"), ["cli/*", "cli/cli"]);
+        // Labels (NEX-320), quoted, and read as `/` reads them: a `'` is
+        // text, so the word after one completes too.
+        assert_eq!(texts("scope -label:fi"), ["-label:\"good first issue\""]);
+        assert_eq!(
+            texts("scope label:\"good f"),
+            ["label:\"good first issue\""]
+        );
+        assert_eq!(texts("scope label:won't-fix org/api -w"), ["-org/web"]);
+        let mut values = values.clone();
+        values.labels.push("won't-fix".into());
+        let line = " scope org label:won'";
+        let ctx = Context {
+            aliases: &BTreeMap::new(),
+            sections: &[],
+            history: &[],
+            values: &values,
+            chosen: None,
+            scopes: &scopes,
+            paths: None,
+        };
+        let found = complete(line, ctx);
+        assert_eq!(found.candidates[0].text, "label:won't-fix");
+        assert_eq!(&line[found.start..], "label:won'");
     }
 
     /// Completions with values and a chosen PR, as `(text, help)`.

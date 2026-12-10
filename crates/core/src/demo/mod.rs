@@ -194,13 +194,15 @@ impl Demo {
         let sizes = views
             .iter()
             .map(|v| {
-                // Per repo and author, as the cache counts them.
+                // Per repo, author and labels, as the cache counts them.
                 let mut rows_of: Vec<crate::scope::RowsOf> = Vec::new();
                 for pr in &v.prs {
+                    let labels: Vec<String> = pr.labels.iter().map(|l| l.name.clone()).collect();
                     let same = |r: &&mut crate::scope::RowsOf| {
                         r.repo == pr.pr_ref.full_name
                             && r.author == pr.author_login
                             && r.kind == pr.author_kind
+                            && r.labels == labels
                     };
                     match rows_of.iter_mut().find(same) {
                         Some(r) => r.n += 1,
@@ -208,6 +210,7 @@ impl Demo {
                             repo: pr.pr_ref.full_name.clone(),
                             author: pr.author_login.clone(),
                             kind: pr.author_kind,
+                            labels,
                             n: 1,
                         }),
                     }

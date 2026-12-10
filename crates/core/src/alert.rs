@@ -108,20 +108,32 @@ pub fn complete_kinds(shown: &crate::next::Shown, on: &[Kind]) -> Vec<Kind> {
         .collect()
 }
 
+/// The PRs of a read of `:next` that only a label term keeps out of the
+/// scope (NEX-320), by stable ID: [`Seen`] holds them out, as a label can
+/// go under the same scope. Not a snoozed PR: one that wakes is not new.
+pub fn held_out(shown: &crate::next::Shown, scope: &crate::scope::Scope) -> BTreeSet<String> {
+    let rows = shown.queue.rows.iter();
+    rows.filter(|row| scope.only_labels_hide(&row.pr))
+        .map(|row| row.pr.id.to_string())
+        .collect()
+}
+
 /// The alert items a scope holds (NEX-320, NEX-321): a branch by its
-/// repo, a PR by its repo and its author, from the read of `:next` it came
-/// from. A people term never hides a red branch.
+/// repo, a PR by its repo, its author and its labels, from the read of
+/// `:next` it came from. A people or a label term never hides a red
+/// branch. A PR that was held out and is snoozed now does not alert.
 pub fn held(
     mut items: Vec<(Kind, String)>,
     scope: &crate::scope::Scope,
     shown: Option<&crate::next::Shown>,
 ) -> Vec<(Kind, String)> {
-    let hidden: BTreeSet<String> = shown
-        .into_iter()
-        .flat_map(|s| s.queue.rows.iter().chain(&s.snoozed))
-        .filter(|row| !scope.holds_pr(&row.pr))
-        .map(|row| row.pr.pr_ref.to_string())
-        .collect();
+    let out = |s: &crate::next::Shown| {
+        let waits = s.queue.rows.iter().filter(|row| !scope.holds_pr(&row.pr));
+        let rows = waits.chain(&s.snoozed);
+        rows.map(|row| row.pr.pr_ref.to_string())
+            .collect::<BTreeSet<_>>()
+    };
+    let hidden = shown.map(out).unwrap_or_default();
     items.retain(|(kind, name)| match kind {
         Kind::MainRed => scope.holds(name),
         Kind::ReviewRequested | Kind::CiFailedOnMine => !hidden.contains(name),
@@ -134,6 +146,9 @@ pub fn held(
 #[derive(Debug, Default)]
 pub struct Seen {
     prs: Option<BTreeSet<(Kind, String)>>,
+    /// The PRs the scope in use holds out by a label alone (`held_out`)
+    /// that were not seen before it did: each alerts when it comes in.
+    held: BTreeSet<(Kind, String)>,
     red: Option<BTreeMap<String, RedState>>,
 }
 
@@ -151,19 +166,45 @@ impl Seen {
     /// for the others it only adds to it, so a PR an incomplete read left
     /// out does not alert again when it is back (NEX-134). A search that
     /// is never complete (SSO hides some PRs) still alerts on new ones.
-    pub fn new_prs(&mut self, now: Prs, complete: &[Kind]) -> Vec<(Kind, String)> {
-        let Some(before) = &mut self.prs else {
-            self.prs = Some(now.into_keys().collect());
-            return Vec::new();
-        };
-        let new = now
-            .iter()
-            .filter(|(key, _)| !before.contains(*key))
-            .map(|((kind, _), pr_ref)| (*kind, pr_ref.clone()))
-            .collect();
+    ///
+    /// `out`: the PRs the scope holds out by a label (`held_out`). One not
+    /// seen before stays unseen, also in the first read, so it is new in
+    /// the read in which it comes in. One seen before stays seen: it
+    /// alerts once, however often its labels change.
+    pub fn new_prs(
+        &mut self,
+        now: Prs,
+        out: &BTreeSet<String>,
+        complete: &[Kind],
+    ) -> Vec<(Kind, String)> {
+        let first = self.prs.is_none();
+        let before = self.prs.get_or_insert_default();
+        let mut new = Vec::new();
+        let mut seen = Vec::new();
+        self.held.retain(|(k, _)| !complete.contains(k));
+        for (key, pr_ref) in now {
+            let known = before.contains(&key);
+            if !known && out.contains(&key.1) {
+                self.held.insert(key);
+                continue;
+            }
+            self.held.remove(&key);
+            if !known && !first {
+                new.push((key.0, pr_ref));
+            }
+            seen.push(key);
+        }
         before.retain(|(k, _)| !complete.contains(k));
-        before.extend(now.into_keys());
+        before.extend(seen);
         new
+    }
+
+    /// The scope changed or went off: what it held out counts as seen now,
+    /// so a PR the new scope shows does not alert for that (NEX-320).
+    pub fn scope_changed(&mut self) {
+        if let Some(before) = &mut self.prs {
+            before.append(&mut self.held);
+        }
     }
 
     /// The repos whose default branch went from green to red. A repo this
@@ -262,14 +303,17 @@ pub fn text(items: &[(Kind, String)]) -> Option<String> {
 mod tests {
     use super::*;
 
-    /// NEX-321: the scope judges an alert by its repo. NEX-320: a PR alerts only when its author is in the scope too; a
-    /// red branch alerts whoever the people are.
-    #[test]
-    fn a_people_term_hides_a_pr_and_never_a_red_main() {
+    /// Kim's PR o/r1#7 with these labels, waiting for my review.
+    fn waiting(labels: &[&str], whole: bool) -> crate::next::NextRow {
         let mut pr = crate::overlap::tests::summary(1, 7, 1);
         pr.author_login = Some("kim".into());
-        let mut shown = crate::next::Shown::default();
-        shown.snoozed.push(crate::next::NextRow {
+        let label = |name: &&str| crate::cache::Label {
+            name: (*name).into(),
+            color: "ededed".into(),
+        };
+        pr.labels = labels.iter().map(label).collect();
+        pr.labels_whole = whole;
+        crate::next::NextRow {
             pr,
             reasons: vec![crate::next::Reason::ReviewRequested],
             facts_at_ms: None,
@@ -283,7 +327,108 @@ mod tests {
             move_since_ms: None,
             standing: None,
             approvals: Default::default(),
-        });
+        }
+    }
+
+    /// A read of `:next` with these rows.
+    fn queue(rows: Vec<crate::next::NextRow>) -> crate::next::Shown {
+        let mut shown = crate::next::Shown::default();
+        shown.queue.rows = rows;
+        shown
+    }
+
+    /// NEX-320, part 4 (review of #990): a PR that only a label keeps out
+    /// alerts when it comes in, once. A new scope, or none, alerts nothing
+    /// for what the old one held out.
+    #[test]
+    fn a_pr_that_a_label_held_out_alerts_when_it_comes_in() {
+        use crate::scope::Scope;
+        let scope = |line: &str| Scope::parse(None, line).unwrap();
+        // One read, as the session judges it.
+        let read = |seen: &mut Seen,
+                    shown: &crate::next::Shown,
+                    scope: Option<&Scope>,
+                    complete: &[Kind]| {
+            let out = scope.map(|s| held_out(shown, s)).unwrap_or_default();
+            let new = seen.new_prs(of_queue(shown, &Kind::ALL), &out, complete);
+            match scope {
+                Some(s) => held(new, s, Some(shown)),
+                None => new,
+            }
+        };
+        let all = Kind::ALL;
+        let with = |labels: &[&str]| queue(vec![waiting(labels, true)]);
+        let one = [(Kind::ReviewRequested, "o/r1#7".to_owned())];
+        let quiet = scope("-label:wip");
+        // Asked with `wip`, then `wip` goes: once, also when it comes back.
+        let mut seen = Seen::default();
+        let mut next = |labels: &[&str]| read(&mut seen, &with(labels), Some(&quiet), &all);
+        assert!(next(&["wip"]).is_empty(), "in the baseline");
+        assert!(next(&["wip"]).is_empty());
+        assert_eq!(next(&["ui"]), one, "it came in");
+        assert!(next(&["ui"]).is_empty());
+        assert!(next(&["wip"]).is_empty());
+        assert!(next(&["ui"]).is_empty(), "known: it alerted before");
+        // The same for one asked after the baseline.
+        let mut seen = Seen::default();
+        assert!(read(&mut seen, &queue(vec![]), Some(&quiet), &all).is_empty());
+        assert!(read(&mut seen, &with(&["wip"]), Some(&quiet), &all).is_empty());
+        assert_eq!(read(&mut seen, &with(&[]), Some(&quiet), &all), one);
+        // A list not read whole: a show does not claim the PR and holds it
+        // out; a hide does not hide it, so it alerts at once.
+        let cut = |labels: &[&str]| queue(vec![waiting(labels, false)]);
+        let bugs = scope("label:bug");
+        let mut seen = Seen::default();
+        assert!(read(&mut seen, &cut(&["ui"]), Some(&bugs), &all).is_empty());
+        assert_eq!(
+            read(&mut seen, &with(&["ui", "bug"]), Some(&bugs), &all),
+            one
+        );
+        let mut seen = Seen::default();
+        assert!(read(&mut seen, &queue(vec![]), Some(&quiet), &all).is_empty());
+        assert_eq!(read(&mut seen, &cut(&["ui"]), Some(&quiet), &all), one);
+        // The scope goes off, or another shows the PR: no news, also when
+        // the read before the change left the PR out.
+        let wip = scope("label:wip");
+        for (after, whole) in [(None, true), (Some(&wip), true), (None, false)] {
+            let mut seen = Seen::default();
+            assert!(read(&mut seen, &with(&["wip"]), Some(&quiet), &all).is_empty());
+            if !whole {
+                assert!(read(&mut seen, &queue(vec![]), Some(&quiet), &[]).is_empty());
+            }
+            seen.scope_changed();
+            assert!(read(&mut seen, &with(&["wip"]), after, &all).is_empty());
+        }
+        // Controls: with nothing held out, the label that goes says
+        // nothing; with no mark at the change, the PR is news.
+        let asks = |labels: &[&str]| of_queue(&with(labels), &Kind::ALL);
+        let mut seen = Seen::default();
+        seen.new_prs(asks(&["wip"]), &BTreeSet::new(), &all);
+        let new = seen.new_prs(asks(&[]), &BTreeSet::new(), &all);
+        assert!(new.is_empty(), "held out is what makes it alert");
+        let mut seen = Seen::default();
+        assert!(read(&mut seen, &with(&["wip"]), Some(&quiet), &all).is_empty());
+        let burst = read(&mut seen, &with(&["wip"]), None, &all);
+        assert_eq!(burst, one, "the mark is what keeps it quiet");
+        // Its author keeps it out too: seen, as before labels.
+        let both = scope("-@kim -label:wip");
+        let mut seen = Seen::default();
+        assert!(read(&mut seen, &with(&["wip"]), Some(&both), &all).is_empty());
+        assert!(read(&mut seen, &with(&["wip"]), None, &all).is_empty());
+        // Snoozed while it was held out: it never alerts.
+        let mut seen = Seen::default();
+        assert!(read(&mut seen, &with(&["wip"]), Some(&quiet), &all).is_empty());
+        let mut asleep = queue(vec![]);
+        asleep.snoozed.push(waiting(&[], true));
+        assert!(read(&mut seen, &asleep, Some(&quiet), &all).is_empty());
+    }
+
+    /// NEX-321: the scope judges an alert by its repo. NEX-320: a PR
+    /// alerts only when its author and its labels are in the scope too; a
+    /// red branch alerts whatever the people and the labels are.
+    #[test]
+    fn a_people_term_hides_a_pr_and_never_a_red_main() {
+        let shown = queue(vec![waiting(&["wip"], true)]);
         let items = || {
             vec![
                 (Kind::ReviewRequested, "o/r1#7".to_owned()),
@@ -298,11 +443,14 @@ mod tests {
         assert_eq!(held("@kim"), [Kind::ReviewRequested, Kind::MainRed]);
         assert_eq!(held("-@kim"), [Kind::MainRed]);
         assert_eq!(held("@lena"), [Kind::MainRed]);
+        // NEX-320, part 4: its labels too.
+        assert_eq!(held("label:wip"), [Kind::ReviewRequested, Kind::MainRed]);
+        assert_eq!(held("-label:wip"), [Kind::MainRed]);
         assert!(held("acme").is_empty(), "a repo term hides both");
         // On GitHub Enterprise Server the ref starts with the host.
         let mut ghe = shown.clone();
-        ghe.snoozed[0].pr.pr_ref.host = ngt_proto::Host::parse("ghe.example.com").unwrap();
-        let name = ghe.snoozed[0].pr.pr_ref.to_string();
+        ghe.queue.rows[0].pr.pr_ref.host = ngt_proto::Host::parse("ghe.example.com").unwrap();
+        let name = ghe.queue.rows[0].pr.pr_ref.to_string();
         assert_eq!(name, "ghe.example.com/o/r1#7");
         for (line, n) in [("o/r1", 1), ("-o/r1", 0)] {
             let scope = crate::scope::Scope::parse(None, line).unwrap();
@@ -326,12 +474,27 @@ mod tests {
         let all = Kind::ALL;
         let a = (Kind::ReviewRequested, "o/r#1");
         let b = (Kind::CiFailedOnMine, "o/r#2");
-        assert!(seen.new_prs(set(&[a]), &all).is_empty(), "the baseline");
-        assert!(seen.new_prs(set(&[a]), &all).is_empty(), "no change");
-        assert_eq!(seen.new_prs(set(&[a, b]), &all), [(b.0, b.1.to_owned())]);
-        assert!(seen.new_prs(set(&[b]), &all).is_empty(), "one gone");
+        assert!(
+            seen.new_prs(set(&[a]), &BTreeSet::new(), &all).is_empty(),
+            "the baseline"
+        );
+        assert!(
+            seen.new_prs(set(&[a]), &BTreeSet::new(), &all).is_empty(),
+            "no change"
+        );
+        assert_eq!(
+            seen.new_prs(set(&[a, b]), &BTreeSet::new(), &all),
+            [(b.0, b.1.to_owned())]
+        );
+        assert!(
+            seen.new_prs(set(&[b]), &BTreeSet::new(), &all).is_empty(),
+            "one gone"
+        );
         // Back again after a complete read without it: a new request.
-        assert_eq!(seen.new_prs(set(&[a, b]), &all), [(a.0, a.1.to_owned())]);
+        assert_eq!(
+            seen.new_prs(set(&[a, b]), &BTreeSet::new(), &all),
+            [(a.0, a.1.to_owned())]
+        );
     }
 
     /// NEX-134: an incomplete read alerts on what is new, and forgets
@@ -342,11 +505,21 @@ mod tests {
         let a = (Kind::ReviewRequested, "o/r#1");
         let b = (Kind::ReviewRequested, "o/r#2");
         let none: [Kind; 0] = [];
-        assert!(seen.new_prs(set(&[a]), &none).is_empty(), "the baseline");
-        assert!(seen.new_prs(set(&[]), &none).is_empty(), "a left out");
-        assert_eq!(seen.new_prs(set(&[b]), &none), [(b.0, b.1.to_owned())]);
         assert!(
-            seen.new_prs(set(&[a, b]), &none).is_empty(),
+            seen.new_prs(set(&[a]), &BTreeSet::new(), &none).is_empty(),
+            "the baseline"
+        );
+        assert!(
+            seen.new_prs(set(&[]), &BTreeSet::new(), &none).is_empty(),
+            "a left out"
+        );
+        assert_eq!(
+            seen.new_prs(set(&[b]), &BTreeSet::new(), &none),
+            [(b.0, b.1.to_owned())]
+        );
+        assert!(
+            seen.new_prs(set(&[a, b]), &BTreeSet::new(), &none)
+                .is_empty(),
             "a is back: not new"
         );
     }

@@ -1508,6 +1508,22 @@ actionable.
   Health. A row they hide stops its repo's mark (`Feed::hid`, in the window):
   the CLI's `--since last` reads the same marks. Whether a saved mark is
   older than the last look is `Feed::held`: no window and no `--type`.
+- A scope's label terms (NEX-320, part 4) are decided by
+  `Scope::holds_who` too, where `People::label` says that the view's rows
+  hold their labels (`Who::labels`). Each `label:` word must hold, as in
+  `/`; the words of a people field add up. `labels_whole` is not asked: a
+  label that is not in the list matches nothing, so a hide keeps the row
+  and a show leaves it out. Tab sizes and tallies (`RowsOf`, `Tally`)
+  hold the label names, so a `GROUP BY` there needs `labels_json`. Never
+  ask labels in SQL: `lower()` folds ASCII only, and each `json_each` per
+  match cost about 30 ms for 10,000 matches. Search reads the label list
+  of each match, decides each list once (`read::labels_in`), and gives
+  SQL the keys that fail. Before `People::LANDED` or `EVENTS` get
+  `label: true`, `people_in` must carry the labels in its key.
+- A PR that only a label term keeps out of the scope stays out of
+  `alert::Seen` (`alert::held_out`), so it alerts when it comes in. Set
+  `Session::scope` only through `set_scope`: it marks what the old scope
+  held out as seen, or the next read alerts for all of it.
 - What was checked on a head (#672) is `checked::of`, a pure function;
   `get_pr` fills `PrView::checked` in its read transaction, with the
   x-ray's stored commit list and the repo's stored CODEOWNERS

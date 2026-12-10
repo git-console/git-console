@@ -371,7 +371,7 @@ filter = "cli/cli rust-lang/rust"
 | Key | Meaning |
 |---|---|
 | `name` | One word, for `:scope <name>` and the top line |
-| `filter` | The repos, orgs and people to show, and with `-` to hide |
+| `filter` | The repos, orgs, people and labels to show, and with `-` to hide |
 
 - Each word names a repo or an org, as you would write it on GitHub:
   `owner/name` is one repo; `acme` (also `acme/*`) is every repo of
@@ -399,20 +399,46 @@ filter = "cli/cli rust-lang/rust"
   upper-case letter: `-@dependabot` hides `dependabot[bot]` too.
   `@owner/name` is a repo. `@me`, and `me` whole in `author:` or
   `actor:`, is refused: write your login.
+- Labels (NEX-320): `label:bug` means what it means in `/`. It matches a
+  part of the name, in any case unless you type an upper-case letter;
+  `label:bug|ui` is either; quotes keep spaces: `label:"good first
+  issue"`. A scope names 20 labels at most.
 - Words of one field add up (`@lena @sam`). Each field, and the repos,
   must hold: `acme @lena -author-kind:bot` shows Lena's rows in acme.
-  A hide always wins.
+  A row can have many labels, so each `label:` word must hold too, as in
+  `/`: `label:bug label:ui` shows the rows with both. A hide always wins.
 - What ngt does not know is not hidden by a hide, and not shown by a
   show: `-author-kind:bot` keeps a row whose author's kind GitHub did
   not give (in Landed: a commit with no PR), `author-kind:user` leaves
   it out and counts it, and so do `-@lena` and `@lena` with a row whose
-  author is not known. A deleted account is GitHub's user `ghost`.
+  author is not known. A deleted account is GitHub's user `ghost`. The
+  same holds for a label that is not in a list ngt did not read whole:
+  `-label:wip` keeps the row (`/` leaves it out), `label:wip` leaves it
+  out and counts it.
 - A term a view has no field for does not apply there, hides nothing,
   and the view says so (`actor:lena does not apply here`): `actor:` in
   the PR lists, `:next`, issues, `:search` and my PRs on `:ci`;
   `author:` in Activity; every people term in the overlap map, in
   Landed's Health and on the default branches of `:ci`.
-- A people term never hides a red main (founder, 2026-11-24): the
+- `label:` applies where the rows hold their labels:
+
+  | View | `label:` in a scope |
+  |---|---|
+  | PR list and its tab counts | applies |
+  | `:next`, Snoozed, YOUR ISSUES | applies |
+  | `:next`, Following | applies: the stored PR's or issue's labels; a change ngt did not store has none known |
+  | Issues and their tab counts | applies |
+  | `:ci`, MY PRS and MERGE QUEUE | applies |
+  | `:search`, PRs | applies |
+  | PR alerts; `outside scope` on a PR you open | applies |
+  | `:search`, landed commits | does not apply: `label:bug does not apply to commits` |
+  | Activity | does not apply: an event has no labels |
+  | Landed, its releases and Health | does not apply: ngt stores no labels with a landing, and few of their PRs |
+  | `:ci`, DEFAULT BRANCHES; the red-main badge and its alerts | does not apply: a label never hides a red main |
+  | `:overlap` | does not apply, as `author:`: the map is of PRs that meet, and a label would hide one of them |
+  | `:next`, Shipped; Triage | no term of a scope applies, also no repo: Shipped is the count of your own PRs, Triage is one repo |
+
+- A people or label term never hides a red main (founder, 2026-11-24): the
   red-main badge, its alerts, the branches of `:ci`, and Landed's main,
   releases and Health follow the repos and orgs alone.
 - A scope only hides rows. It never changes what ngt syncs, so a scope
@@ -437,12 +463,16 @@ filter = "cli/cli rust-lang/rust"
   the people too. `--repo` names one repo, read whatever the scope, and
   marked `outside scope`.
 - The red-main badge counts only the default branches in the scope,
-  and alerts come only for PRs (by repo and author) and branches (by
-  repo) in it. One outside it never alerts, also when the scope later
-  grows to hold it.
+  and alerts come only for PRs (by repo, author and labels) and branches
+  (by repo) in it. One outside it never alerts, also when the scope later
+  grows to hold it. One exception: a PR's labels change, and its repo and
+  its author do not. A PR that only a `label:` term keeps out alerts
+  once, when a change of its labels lets it into the scope: under
+  `-label:wip`, a review request alerts when `wip` goes. When you change
+  the scope or turn it off, the PRs it held out count as seen.
 - You can also type a scope that has no name: `:scope acme/api`, or
-  the same in the `S` picker. Both complete the repos, orgs and people
-  ngt knows, and offer the nearest names for a typo. The last five typed
+  the same in the `S` picker. Both complete the repos, orgs, people and
+  labels ngt knows, and offer the nearest names for a typo. The last five typed
   scopes are kept per account, and `S` lists them.
 - The scope in use is kept per account in the prefs file (above), by
   name for a named scope. If its name leaves the config, or a typed
@@ -453,7 +483,8 @@ filter = "cli/cli rust-lang/rust"
 
 Rules, each a config error when broken: a name is one word without `:`
 or `"`, is not `off`, and comes once; a filter is not empty, and each
-word names a repo or an org (`author:me` filters PRs, not repos).
+word names a repo, an org, a person or a label (`is:open` filters PRs,
+not your world; `author:me` is refused, write your login).
 
 ## `[changes]`
 

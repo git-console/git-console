@@ -23,6 +23,15 @@
 //! alerts and the branches of `:ci` ask [`Scope::holds`], the repo alone
 //! (founder, 2026-11-24).
 //!
+//! Labels (NEX-320, part 4): `label:` is the `/` filter's field and
+//! matches as it does there: a part of the name, smart case, `|` for
+//! either. A PR has many labels, so each `label:` word must hold, as in
+//! `/`: `label:bug label:api` is both. The rules of the people terms
+//! hold: a hide wins and hides no row whose labels may lack it, a show
+//! leaves out a row that is not known to have it, a view with no stored
+//! labels says that the term does not apply there, and no label decides
+//! about a default branch.
+//!
 //! An explicit ask for a repo outside the scope wins (founder,
 //! 2026-11-08): a `/` filter that names a full `repo:owner/name` the
 //! scope does not hold shows that repo, and the view says it is outside
@@ -34,11 +43,16 @@ use std::sync::Arc;
 use ngt_proto::AuthorKind;
 use serde::{Deserialize, Serialize};
 
+use crate::cache::Label;
 use crate::filter::{self, Query};
 
 /// How to write a scope: the end of each error, so a wrong word always
 /// says what a right one looks like.
-const HOW: &str = "type owner/name, an org, @login, or - before one to hide it";
+const HOW: &str = "type owner/name, an org, @login, label:bug, or - before one to hide it";
+
+/// The most labels one scope names, each `|` choice counted: a view asks
+/// each of them of every label of its rows when the scope or `/` changes.
+pub const LABELS: usize = 20;
 
 /// What a word names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -56,11 +70,14 @@ enum Kind {
     Actor,
     /// `author-kind:`.
     Account,
+    /// `label:`.
+    Label,
 }
 
 impl Kind {
-    /// A person or a kind of account, not a repo.
-    fn person(self) -> bool {
+    /// A person, a kind of account or a label: it decides about a row,
+    /// never about its repo.
+    fn of_row(self) -> bool {
         !matches!(self, Self::Org | Self::Repo)
     }
 }
@@ -74,8 +91,8 @@ pub enum Person {
     Kind,
 }
 
-/// The people fields a view's rows have (NEX-320): a term on another
-/// field does not apply there.
+/// The people fields a view's rows have, and whether their labels are
+/// stored (NEX-320): a term on another field does not apply there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct People {
     author: bool,
@@ -83,6 +100,7 @@ pub struct People {
     kind: bool,
     /// What `@login` stands for, as the `/` filter's `Fields::AT`.
     at: Option<Person>,
+    label: bool,
 }
 
 impl People {
@@ -93,89 +111,140 @@ impl People {
         actor: false,
         kind: true,
         at: Some(Person::Author),
+        label: true,
     };
-    /// Activity: who acted. Its `/` filter has no `author:`.
+    /// Activity: who acted. Its `/` filter has no `author:`, and an event
+    /// has no label.
     pub const EVENTS: Self = Self {
         author: false,
         actor: true,
         kind: true,
         at: Some(Person::Actor),
+        label: false,
     };
-    /// Landed commits.
+    /// Landed commits. Their read holds no label: few of their PRs are
+    /// stored, and the landed sync reads none.
     pub const LANDED: Self = Self {
         author: true,
         actor: true,
         kind: true,
         at: Some(Person::Author),
+        label: false,
     };
-    /// Checks of a branch, and the overlap map: no person.
+    /// Checks of a branch, and the overlap map: no person and no label.
     pub const NONE: Self = Self {
         author: false,
         actor: false,
         kind: false,
         at: None,
+        label: false,
     };
-    /// Search: PRs and landed commits, by their author.
+    /// Search: PRs and landed commits, by their author. Its PRs by their
+    /// labels too; its commits have none, as [`People::LANDED`].
     pub const SEARCH: Self = Self::PRS;
 
+    /// Whom a people term asks for; `None`: no field for it, or no people
+    /// term.
     fn of(self, kind: Kind) -> Option<Person> {
         match kind {
             Kind::At => self.at,
             Kind::Author => self.author.then_some(Person::Author),
             Kind::Actor => self.actor.then_some(Person::Actor),
             Kind::Account => self.kind.then_some(Person::Kind),
-            Kind::Org | Kind::Repo => None,
+            Kind::Org | Kind::Repo | Kind::Label => None,
+        }
+    }
+
+    /// Whether a term about a row applies.
+    fn applies(self, kind: Kind) -> bool {
+        match kind {
+            Kind::Label => self.label,
+            kind => self.of(kind).is_some(),
         }
     }
 }
 
-/// Who one row is about. `None` and [`AuthorKind::Unknown`] are not known.
+/// The labels of a row, as the view or a tally holds them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Labels<'a> {
+    Stored(&'a [Label]),
+    Names(&'a [String]),
+}
+
+impl<'a> Labels<'a> {
+    /// No label is known. Also a list ngt did not read whole matches only
+    /// by the labels it holds, so a hide keeps it and a show leaves it
+    /// out unless it holds the label.
+    pub const NONE: Self = Self::Names(&[]);
+
+    fn names(self) -> impl Iterator<Item = &'a str> {
+        let (stored, names): (&'a [Label], &'a [String]) = match self {
+            Self::Stored(labels) => (labels, &[]),
+            Self::Names(names) => (&[], names),
+        };
+        (stored.iter().map(|l| l.name.as_str())).chain(names.iter().map(String::as_str))
+    }
+}
+
+/// Who one row is about, and its labels. `None` and
+/// [`AuthorKind::Unknown`] are not known.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Who<'a> {
     pub author: Option<&'a str>,
     pub actor: Option<&'a str>,
     /// Of the view's own person.
     pub kind: AuthorKind,
+    pub labels: Labels<'a>,
 }
 
 impl<'a> Who<'a> {
-    /// A PR's or an issue's author.
+    /// A PR's or an issue's author, with no label known.
     pub fn author(login: Option<&'a str>, kind: AuthorKind) -> Self {
         Self {
             author: login,
             actor: None,
             kind,
+            labels: Labels::NONE,
         }
     }
 
     pub fn of_pr(pr: &'a crate::cache::PrSummary) -> Self {
-        Self::author(pr.author_login.as_deref(), pr.author_kind)
+        Self {
+            labels: Labels::Stored(&pr.labels),
+            ..Self::author(pr.author_login.as_deref(), pr.author_kind)
+        }
     }
 
     pub fn of_issue(issue: &'a crate::cache::StoredIssue) -> Self {
         let r = &issue.record;
-        Self::author(r.author_login.as_deref(), r.author_kind)
+        Self {
+            labels: Labels::Stored(&r.labels),
+            ..Self::author(r.author_login.as_deref(), r.author_kind)
+        }
     }
 }
 
-/// How many rows one author has in one repo: what a size or a tally
-/// counts a scope from.
+/// How many rows one author has in one repo with the same labels: what a
+/// size or a tally counts a scope from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RowsOf {
     /// `owner/name`.
     pub repo: String,
     pub author: Option<String>,
     pub kind: AuthorKind,
+    /// The names of the labels they hold (host text).
+    pub labels: Vec<String>,
     pub n: usize,
 }
 
 impl RowsOf {
-    /// Rows whose author is not known.
+    /// Rows whose author and labels are not known.
     pub fn of_repo(repo: impl Into<String>, n: usize) -> Self {
         Self {
             repo: repo.into(),
             author: None,
             kind: AuthorKind::Unknown,
+            labels: Vec::new(),
             n,
         }
     }
@@ -183,7 +252,10 @@ impl RowsOf {
     /// Of a PR list, under `scope` (`None`: no scope).
     pub fn held(&self, scope: Option<&Scope>) -> bool {
         scope.is_none_or(|s| {
-            let who = Who::author(self.author.as_deref(), self.kind);
+            let who = Who {
+                labels: Labels::Names(&self.labels),
+                ..Who::author(self.author.as_deref(), self.kind)
+            };
             s.holds(&self.repo) && s.holds_who(People::PRS, who)
         })
     }
@@ -208,14 +280,16 @@ pub struct Group<'a> {
     pub hides: Vec<Match<'a>>,
 }
 
-/// One repo, org or person to show or hide.
+/// One repo, org, person or label to show or hide.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct Term {
     hide: bool,
     kind: Kind,
     /// A repo or an org in lower case: GitHub's names do not care about
     /// case. A login in lower case too, unless it was typed with an
-    /// upper-case letter: then case matters, as in the `/` filter.
+    /// upper-case letter: then case matters, as in the `/` filter. A label
+    /// as a login; a `label:` word that shows keeps its choices together
+    /// (`bug|api`), since each such word must hold.
     value: String,
 }
 
@@ -229,12 +303,12 @@ impl Term {
                 full_name.eq_ignore_ascii_case(&self.value)
             }
             Kind::Repo => full_name.to_lowercase().contains(&self.value),
-            Kind::At | Kind::Author | Kind::Actor | Kind::Account => false,
+            Kind::At | Kind::Author | Kind::Actor | Kind::Account | Kind::Label => false,
         }
     }
 
     /// How the picker and the help show it: `acme/*`, `cli/cli`, `*api*`,
-    /// `@lena`, `author-kind:bot`.
+    /// `@lena`, `author-kind:bot`, `label:bug|api`.
     fn shown(&self) -> String {
         match self.kind {
             Kind::Org => format!("{}/*", self.value),
@@ -244,6 +318,7 @@ impl Term {
             Kind::Author => format!("author:{}", self.value),
             Kind::Actor => format!("actor:{}", self.value),
             Kind::Account => format!("author-kind:{}", self.value),
+            Kind::Label => filter::quote(&format!("label:{}", self.value)),
         }
     }
 }
@@ -254,6 +329,61 @@ fn login_text(value: &str) -> bool {
     value
         .chars()
         .all(|c| c.is_ascii_alphanumeric() || "-_[]".contains(c))
+}
+
+/// A choice as a term keeps it: in lower case unless case matters.
+fn cased(choice: &str) -> String {
+    if filter::case_matters(choice) {
+        choice.to_owned()
+    } else {
+        choice.to_lowercase()
+    }
+}
+
+/// The terms of a `label:` word. A label name is any text. Each choice of
+/// a hide is a term; the choices of a show are one term (`Term::value`).
+fn labels_of(word: &str, hide: bool, value: &str) -> Result<Vec<Term>, String> {
+    let mut choices: Vec<String> = Vec::new();
+    for choice in value.split('|').filter(|c| !c.is_empty()).map(cased) {
+        if !choices.contains(&choice) {
+            choices.push(choice);
+        }
+    }
+    if choices.is_empty() {
+        return Err(format!("`{word}` needs a label after it: {HOW}"));
+    }
+    if !hide {
+        choices = vec![choices.join("|")];
+    }
+    Ok(choices
+        .into_iter()
+        .map(|value| Term {
+            hide,
+            kind: Kind::Label,
+            value,
+        })
+        .collect())
+}
+
+/// A label term as a row is asked it: read once per scope, as a tab count
+/// asks it of thousands of rows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct LabelWord {
+    hide: bool,
+    /// Its choices, and whether case matters in each.
+    any: Vec<(String, bool)>,
+}
+
+impl LabelWord {
+    fn of(t: &Term) -> Self {
+        let choices = t.value.split('|');
+        Self {
+            hide: t.hide,
+            any: choices
+                .map(|c| (c.to_owned(), filter::case_matters(c)))
+                .collect(),
+        }
+    }
 }
 
 /// The terms of a people word: `@a|b`, `author:a`, `author-kind:bot`.
@@ -283,12 +413,11 @@ fn people_of(word: &str, hide: bool, kind: Kind, value: &str) -> Result<Vec<Term
             } else if !login_text(choice) {
                 return Err(format!("`{choice}` is no login: {HOW}"));
             }
-            let value = if filter::case_matters(choice) {
-                choice.to_owned()
-            } else {
-                choice.to_lowercase()
-            };
-            Ok(Term { hide, kind, value })
+            Ok(Term {
+                hide,
+                kind,
+                value: cased(choice),
+            })
         })
         .collect::<Result<Vec<_>, _>>()?;
     if terms.is_empty() {
@@ -322,6 +451,7 @@ fn terms_of(word: &str) -> Result<Vec<Term>, String> {
         Some(("author", v)) => return people_of(word, hide, Kind::Author, v),
         Some(("actor", v)) => return people_of(word, hide, Kind::Actor, v),
         Some(("author-kind", v)) => return people_of(word, hide, Kind::Account, v),
+        Some(("label", v)) => return labels_of(word, hide, v),
         Some((name, _))
             if !name.is_empty() && name.chars().all(|c| c.is_ascii_lowercase() || c == '-') =>
         {
@@ -388,8 +518,14 @@ fn bare(choice: &str) -> Result<(Kind, String), String> {
 /// `acme/api#7` or `acme/api.git` as `acme/api`, so the top line never
 /// shows a URL; any other word as written.
 fn tidy(word: &str, terms: &[Term]) -> String {
+    // A label word: quoted whole, so a name with spaces reads back.
+    if let Some(first) = terms.first().filter(|t| t.kind == Kind::Label) {
+        let sign = if first.hide { "-" } else { "" };
+        let names: Vec<&str> = terms.iter().map(|t| t.value.as_str()).collect();
+        return filter::quote(&format!("{sign}label:{}", names.join("|")));
+    }
     // A people word, as the terms read it: `!@Lena` as `-@Lena`.
-    if let Some(first) = terms.first().filter(|t| t.kind.person()) {
+    if let Some(first) = terms.first().filter(|t| t.kind.of_row()) {
         let sign = if first.hide { "-" } else { "" };
         let rest = terms[1..].iter().map(|t| format!("|{}", t.value));
         return format!("{sign}{}{}", first.shown(), rest.collect::<String>());
@@ -452,6 +588,8 @@ pub struct Scope {
     filter: String,
     /// In the order written, each once.
     terms: Vec<Term>,
+    /// The label terms of `terms`.
+    labels: Vec<LabelWord>,
 }
 
 impl Scope {
@@ -460,7 +598,9 @@ impl Scope {
     pub fn parse(name: Option<String>, filter: &str) -> Result<Self, String> {
         let words = filter::words(filter);
         if words.is_empty() {
-            return Err(format!("a scope needs a repo, an org or a person: {HOW}"));
+            return Err(format!(
+                "a scope needs a repo, an org, a person or a label: {HOW}"
+            ));
         }
         let mut terms: Vec<Term> = Vec::new();
         let mut written = Vec::new();
@@ -473,10 +613,19 @@ impl Scope {
                 }
             }
         }
+        let labels = (terms.iter()).filter(|t| t.kind == Kind::Label);
+        let labels: Vec<LabelWord> = labels.map(LabelWord::of).collect();
+        let n: usize = labels.iter().map(|w| w.any.len()).sum();
+        if n > LABELS {
+            return Err(format!(
+                "a scope takes at most {LABELS} labels, and this one names {n}"
+            ));
+        }
         Ok(Self {
             name,
             filter: written.join(" "),
             terms,
+            labels,
         })
     }
 
@@ -495,12 +644,12 @@ impl Scope {
 
     /// Whether the repo `owner/name` is in the scope: a word names it
     /// (or no word without `-` names a repo or an org), and no hide does.
-    /// The people terms do not ask here: a default branch, its badge and
-    /// its alerts follow this alone.
+    /// The people and label terms do not ask here: a default branch, its
+    /// badge and its alerts follow this alone.
     pub fn holds(&self, full_name: &str) -> bool {
         let mut shows = None;
         for t in &self.terms {
-            if t.kind.person() {
+            if t.kind.of_row() {
                 continue;
             }
             if t.hide {
@@ -514,10 +663,50 @@ impl Scope {
         shows.unwrap_or(true)
     }
 
-    /// Whether the people terms that apply in a view keep a row.
+    /// Whether it names a label.
+    pub fn has_labels(&self) -> bool {
+        !self.labels.is_empty()
+    }
+
+    /// Whether the label terms keep a row with these labels: each word
+    /// that shows has a choice some label holds, and no hide has one. What
+    /// the row does not hold can be not known: a hide keeps it, a show
+    /// does not claim it.
+    pub fn holds_labels(&self, labels: Labels<'_>) -> bool {
+        if self.labels.is_empty() {
+            return true;
+        }
+        // One text to look in, not one per label. No choice holds a `|`,
+        // so none matches over two names.
+        let mut lower = String::new();
+        for name in labels.names() {
+            lower.push_str(&filter::lower(name));
+            lower.push('|');
+        }
+        let mut written: Option<String> = None;
+        self.labels.iter().all(|w| {
+            let hit = w.any.iter().any(|(text, case_sensitive)| {
+                if *case_sensitive {
+                    written
+                        .get_or_insert_with(|| labels.names().collect::<Vec<_>>().join("|"))
+                        .contains(text)
+                } else {
+                    lower.contains(text)
+                }
+            });
+            hit != w.hide
+        })
+    }
+
+    /// Whether the people and label terms that apply in a view keep a row.
     /// The rule of [`Scope::people`], with no list of its groups: a tab
     /// count asks it for thousands of rows.
     pub fn holds_who(&self, people: People, who: Who<'_>) -> bool {
+        (!people.label || self.holds_labels(who.labels)) && self.holds_people(people, who)
+    }
+
+    /// [`Scope::holds_who`], the people terms alone.
+    fn holds_people(&self, people: People, who: Who<'_>) -> bool {
         [Kind::At, Kind::Author, Kind::Actor, Kind::Account]
             .into_iter()
             .all(|kind| {
@@ -555,12 +744,23 @@ impl Scope {
             })
     }
 
-    /// Whether a PR is in the scope: its repo and its author.
+    /// Whether a PR is in the scope: its repo, its author and its labels.
     pub fn holds_pr(&self, pr: &crate::cache::PrSummary) -> bool {
         self.holds(&pr.pr_ref.full_name) && self.holds_who(People::PRS, Who::of_pr(pr))
     }
 
-    /// Whether an issue is in the scope: its repo and its author.
+    /// Whether a label term alone keeps a PR out: its repo and its author
+    /// are in the scope. Those never change on a PR and labels do, so it
+    /// can come in under the same scope.
+    pub fn only_labels_hide(&self, pr: &crate::cache::PrSummary) -> bool {
+        let who = Who::of_pr(pr);
+        self.holds(&pr.pr_ref.full_name)
+            && self.holds_people(People::PRS, who)
+            && !self.holds_labels(who.labels)
+    }
+
+    /// Whether an issue is in the scope: its repo, its author and its
+    /// labels.
     pub fn holds_issue(&self, issue: &crate::cache::StoredIssue) -> bool {
         self.holds(&issue.record.repo.full_name)
             && self.holds_who(People::PRS, Who::of_issue(issue))
@@ -598,13 +798,13 @@ impl Scope {
         out.into_iter().map(|(_, group)| group).collect()
     }
 
-    /// The people terms that do not apply in a view, as they are written
-    /// (`-author-kind:bot`): the view says so, and they hide nothing
-    /// there.
+    /// The people and label terms that do not apply in a view, as they are
+    /// written (`-author-kind:bot`): the view says so, and they hide
+    /// nothing there.
     pub fn not_here(&self, people: People) -> Vec<String> {
         self.terms
             .iter()
-            .filter(|t| t.kind.person() && people.of(t.kind).is_none())
+            .filter(|t| t.kind.of_row() && !people.applies(t.kind))
             .map(|t| format!("{}{}", if t.hide { "-" } else { "" }, t.shown()))
             .collect()
     }
@@ -612,14 +812,15 @@ impl Scope {
     /// What it shows and hides, in words a person reads at a glance:
     /// `only acme/*, cli/cli · hide acme/dotfiles`; `all · hide noisy/*`.
     /// What shows adds up in one part, and each part must hold: `only
-    /// acme/* · only @lena`.
+    /// acme/* · only @lena`. Each `label:` word is a part of its own.
     pub fn describe(&self) -> String {
         let list = |terms: &mut dyn Iterator<Item = &Term>| {
             terms.map(Term::shown).collect::<Vec<_>>().join(", ")
         };
-        let field = |k: Kind| if k.person() { Some(k) } else { None };
+        let field = |k: Kind| if k.of_row() { Some(k) } else { None };
         let mut fields: Vec<Option<Kind>> = Vec::new();
-        for t in self.terms.iter().filter(|t| !t.hide) {
+        let labels = |t: &&Term| !t.hide && t.kind == Kind::Label;
+        for t in (self.terms.iter()).filter(|t| !t.hide && !labels(t)) {
             if !fields.contains(&field(t.kind)) {
                 fields.push(field(t.kind));
             }
@@ -632,6 +833,8 @@ impl Scope {
                 format!("only {}", list(&mut of))
             })
             .collect();
+        let labels = self.terms.iter().filter(labels);
+        parts.extend(labels.map(|t| format!("only {}", t.shown())));
         if parts.is_empty() {
             parts.push("all".to_owned());
         }
@@ -644,14 +847,14 @@ impl Scope {
 
     /// The words that name no repo in `known`, as [`Scope::describe`]
     /// shows them: most likely a typo. None while nothing is known. A
-    /// person is never one: the cache does not know every login.
+    /// person or a label is never one: the cache does not know them all.
     pub fn unknown(&self, known: &[String]) -> Vec<String> {
         if known.is_empty() {
             return Vec::new();
         }
         self.terms
             .iter()
-            .filter(|t| !t.kind.person())
+            .filter(|t| !t.kind.of_row())
             .filter(|t| !known.iter().any(|r| t.names(r)))
             .map(Term::shown)
             .collect()
@@ -683,6 +886,12 @@ impl Scope {
     pub fn same_as(&self, other: &Self) -> bool {
         let sorted = |s: &Self| {
             let mut terms = s.terms.clone();
+            // `label:a|b` is `label:b|a`.
+            for t in terms.iter_mut().filter(|t| t.kind == Kind::Label) {
+                let mut choices: Vec<&str> = t.value.split('|').collect();
+                choices.sort_unstable();
+                t.value = choices.join("|");
+            }
             terms.sort();
             terms
         };
@@ -698,12 +907,15 @@ impl Scope {
     }
 }
 
-/// How many rows a view shows per repo and author before the scope, so
-/// the picker can count any scope at once, as the user types it.
+/// The rows a [`Tally`] counts together: repo, author, kind, labels.
+type TallyKey = (String, Option<String>, &'static str, Vec<String>);
+
+/// How many rows a view shows per repo, author and labels before the
+/// scope, so the picker can count any scope at once, as the user types it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Tally {
-    /// Rows under the view's `/` filter: repo, author, kind.
-    rows: BTreeMap<(String, Option<String>, &'static str), usize>,
+    /// Rows under the view's `/` filter.
+    rows: BTreeMap<TallyKey, usize>,
     /// The full repos the `/` filter asks for: a scope that leaves one
     /// out does not apply ([`Scope::asked_outside`]).
     asked: Vec<String>,
@@ -723,6 +935,7 @@ impl Tally {
             full_name.to_owned(),
             who.author.map(str::to_owned),
             who.kind.as_str(),
+            who.labels.names().map(str::to_owned).collect(),
         );
         *self.rows.entry(key).or_default() += 1;
     }
@@ -742,9 +955,12 @@ impl Tally {
         let scope = scope.filter(|s| self.asked.iter().all(|r| s.holds(r)));
         self.rows
             .iter()
-            .fold((0, 0), |(held, out), ((repo, author, kind), n)| {
+            .fold((0, 0), |(held, out), ((repo, author, kind, labels), n)| {
                 let kind = AuthorKind::parse(kind).unwrap_or(AuthorKind::Unknown);
-                let who = Who::author(author.as_deref(), kind);
+                let who = Who {
+                    labels: Labels::Names(labels),
+                    ..Who::author(author.as_deref(), kind)
+                };
                 if scope.is_none_or(|s| s.holds(repo) && s.holds_who(People::PRS, who)) {
                     (held + n, out)
                 } else {
@@ -770,15 +986,23 @@ pub struct Suggestion {
 /// the short name), then part. A word with `/` names only repos. A bare
 /// org goes in as `owner/*`, so it reads as "all of it".
 ///
-/// `logins` complete `@`, `author:` and `actor:`, in their own order at
-/// the same rank.
-pub fn suggest(word: &str, known: &[String], logins: &[String]) -> Vec<Suggestion> {
+/// `logins` complete `@`, `author:` and `actor:`, and `labels` complete
+/// `label:`, each in its own order at the same rank.
+pub fn suggest(
+    word: &str,
+    known: &[String],
+    logins: &[String],
+    labels: &[String],
+) -> Vec<Suggestion> {
     let (sign, body) = match word.strip_prefix(['-', '!']) {
         Some(body) => ("-", body),
         None => ("", word),
     };
     if let Some(people) = suggest_people(sign, body, logins) {
         return people;
+    }
+    if let Some(value) = body.strip_prefix("label:") {
+        return suggest_labels(sign, value, labels);
     }
     let (field, rest) = match body.split_once(':') {
         Some(("repo", v)) => (Some(Kind::Repo), v),
@@ -921,6 +1145,41 @@ pub fn suggest(word: &str, known: &[String], logins: &[String]) -> Vec<Suggestio
     // Stable: each kind stays in the order of `known`.
     out.sort_by_key(|(tier, kind, _)| (*tier, *kind));
     out.into_iter().map(|(_, _, s)| s).collect()
+}
+
+/// The labels for what is typed after `label:`, as the `/` filter offers
+/// them: the case kept, and quoted when a name has a space.
+fn suggest_labels(sign: &str, value: &str, labels: &[String]) -> Vec<Suggestion> {
+    let value = value.replace('"', "");
+    let (before, typed) = value.rsplit_once('|').unwrap_or(("", value.as_str()));
+    let bar = if before.is_empty() { "" } else { "|" };
+    let hide = if sign.is_empty() { "" } else { "hide " };
+    let needle = typed.to_lowercase();
+    let mut out: Vec<(u8, &String)> = labels
+        .iter()
+        // A name the grammar writes as one value, and shows as it is.
+        .filter(|l| filter::writable(l) && crate::text::clean(l) == **l)
+        .filter_map(|l| {
+            let lower = filter::lower(l);
+            let tier = if *lower == needle {
+                0
+            } else if lower.starts_with(&needle) {
+                1
+            } else if lower.contains(&needle) {
+                2
+            } else {
+                return None;
+            };
+            Some((tier, l))
+        })
+        .collect();
+    out.sort_by_key(|(tier, _)| *tier);
+    out.into_iter()
+        .map(|(_, l)| Suggestion {
+            word: filter::quote(&format!("{sign}label:{before}{bar}{l}")),
+            what: format!("{hide}label"),
+        })
+        .collect()
 }
 
 /// The people for a word that asks for one; `None` for any other word.
@@ -1295,7 +1554,8 @@ mod tests {
             "@lena!",
             "author:a/b",
             "actor:[x y]",
-            "-label:x",
+            "label:",
+            "-label:|",
             "is:open",
             "a b/c!",
         ] {
@@ -1305,7 +1565,8 @@ mod tests {
         let err = |line: &str| Scope::parse(None, line).unwrap_err();
         assert_eq!(
             err("org:org is:open"),
-            "a scope takes no `is:`: type owner/name, an org, @login, or - before one to hide it"
+            "a scope takes no `is:`: type owner/name, an org, @login, label:bug, or - before \
+             one to hide it"
         );
         assert_eq!(
             err("author-kind:app"),
@@ -1383,6 +1644,7 @@ mod tests {
             author: None,
             actor: None,
             kind: Unknown,
+            labels: Labels::NONE,
         };
         for people in [People::PRS, People::EVENTS, People::LANDED] {
             for hide in ["-@lena", "-author:lena", "-actor:lena"] {
@@ -1422,6 +1684,7 @@ mod tests {
             author: Some("lena"),
             actor: Some("sam"),
             kind: AuthorKind::Unknown,
+            labels: Labels::NONE,
         };
         assert!(scope("@lena").holds_who(People::LANDED, sam));
         assert!(scope("@sam").holds_who(People::EVENTS, sam));
@@ -1465,7 +1728,7 @@ mod tests {
     fn suggest_completes_people() {
         let logins = ["Lena-S", "sam", "dependabot[bot]", "bad login"].map(String::from);
         let words = |w: &str| -> Vec<String> {
-            let found = suggest(w, &known(), &logins);
+            let found = suggest(w, &known(), &logins, &[]);
             found.into_iter().map(|s| s.word).collect()
         };
         assert_eq!(words("@le"), ["@lena-s"]);
@@ -1483,13 +1746,171 @@ mod tests {
         );
         assert!(words("@").is_empty() && words("@bad").is_empty());
         assert_eq!(words("@acme/d"), ["acme/dotfiles"], "a repo, as before");
-        assert_eq!(suggest("-@sam", &known(), &logins)[0].what, "hide person");
+        assert_eq!(
+            suggest("-@sam", &known(), &logins, &[])[0].what,
+            "hide person"
+        );
         // A login is a part: the word takes every one that holds it.
         let more = ["lena", "Lena-S", "dependabot", "dependabot[bot]"].map(String::from);
-        let what = |w: &str| suggest(w, &known(), &more)[0].what.clone();
+        let what = |w: &str| suggest(w, &known(), &more, &[])[0].what.clone();
         assert_eq!(what("-@lena"), "hide 2 people");
         assert_eq!(what("@lena-s"), "person");
         assert_eq!(what("@dependabot"), "person", "one app, two forms");
+    }
+
+    fn with(labels: &[String]) -> Who<'_> {
+        Who {
+            labels: Labels::Names(labels),
+            ..Who::author(Some("lena"), AuthorKind::User)
+        }
+    }
+
+    /// NEX-320, part 4: a label word is the `/` filter's: a part of a
+    /// name, smart case, `|` for either, and each word must hold. A hide
+    /// wins. It never decides about a repo.
+    #[test]
+    fn label_words_match_as_the_filter_does() {
+        let holds = |line: &str, labels: &[&str]| {
+            let labels: Vec<String> = labels.iter().map(|l| (*l).to_owned()).collect();
+            scope(line).holds_who(People::PRS, with(&labels))
+        };
+        assert!(holds("label:bug", &["ui", "Bug-report"]) && !holds("label:bug", &["ui"]));
+        assert!(!holds("label:Bug", &["bug"]) && holds("label:Bug", &["Bug"]));
+        assert!(holds("label:bug|ui", &["ui"]));
+        // Each word holds: a row has many labels, as in `/`.
+        assert!(holds("label:bug label:ui", &["ui", "bug"]));
+        assert!(!holds("label:bug label:ui", &["ui"]));
+        // A hide wins, over a show and for each of its choices.
+        assert!(!holds("label:bug -label:wip|old", &["bug", "old"]));
+        assert!(holds("label:bug -label:wip|old", &["bug"]));
+        assert!(holds("label:\"good first issue\"", &["good first issue"]));
+        // No choice matches over the end of one name and the start of
+        // the next.
+        assert!(!holds("label:gwi", &["bug", "wip"]) && !holds("label:Gwi", &["buG", "wip"]));
+        // With the people and the repos: each must hold.
+        assert!(holds("@lena label:bug", &["bug"]) && !holds("@kim label:bug", &["bug"]));
+        for line in ["label:bug", "-label:bug", "@lena label:nothing"] {
+            assert!(scope(line).holds("acme/api"), "{line}: a red main");
+        }
+        assert!(!scope("acme label:bug").holds("cli/cli"));
+        // Not known (none read, or a list that was cut): a hide keeps the
+        // row, a show does not claim it.
+        assert!(holds("-label:bug", &[]) && !holds("label:bug", &[]));
+    }
+
+    /// NEX-320, part 4: labels apply where the view stores them; another
+    /// view names the term, and it hides nothing there.
+    #[test]
+    fn a_label_applies_only_where_the_view_has_labels() {
+        let s = scope("acme label:bug|ui -label:\"on hold\"");
+        let bare = with(&[]);
+        for has in [People::PRS, People::SEARCH] {
+            assert!(s.not_here(has).is_empty());
+            assert!(!s.holds_who(has, bare));
+        }
+        for has in [People::EVENTS, People::LANDED, People::NONE] {
+            assert_eq!(s.not_here(has), ["label:bug|ui", "-label:\"on hold\""]);
+            assert!(s.holds_who(has, bare));
+        }
+        // A label alone names no field of a person.
+        assert!(s.people(People::PRS).is_empty());
+        assert!(scope("label:nobody").unknown(&known()).is_empty());
+    }
+
+    /// NEX-320, part 4: a label word is kept and said as it reads back,
+    /// with spaces and with `|`.
+    #[test]
+    fn a_label_word_is_kept_as_it_reads_back() {
+        for (typed, kept) in [
+            ("label:Bug", "label:Bug"),
+            ("!label:BUG|wip", "-label:BUG|wip"),
+            ("+label:bug|bug", "label:bug"),
+            (
+                "-label:\"on hold\"|\"do not merge\"",
+                "-label:\"on hold|do not merge\"",
+            ),
+        ] {
+            let s = scope(typed);
+            assert_eq!(s.filter(), kept, "{typed}");
+            assert!(scope(s.filter()).same_as(&s), "{typed}");
+        }
+        assert_eq!(
+            scope("acme @lena label:bug|ui label:p1 -label:wip").describe(),
+            "only acme/* · only @lena · only label:bug|ui · only label:p1 · hide label:wip"
+        );
+        assert_eq!(scope("-label:wip").describe(), "all · hide label:wip");
+        assert!(scope("label:a|b").same_as(&scope("label:b|a")));
+        assert!(!scope("label:a|b").same_as(&scope("label:a label:b")));
+    }
+
+    /// NEX-320, part 4: the labels of one scope are bounded, in one word
+    /// or in many.
+    #[test]
+    fn a_scope_takes_at_most_so_many_labels() {
+        let names: Vec<String> = (0..=LABELS).map(|i| format!("l{i}")).collect();
+        let most = names[..LABELS].join("|");
+        assert!(Scope::parse(None, &format!("label:{most}")).is_ok());
+        for line in [
+            format!("label:{}", names.join("|")),
+            format!("-label:{}", names.join(" -label:")),
+        ] {
+            assert_eq!(
+                Scope::parse(None, &line).unwrap_err(),
+                "a scope takes at most 20 labels, and this one names 21"
+            );
+        }
+    }
+
+    /// NEX-320, part 4: labels complete from those the cache knows, as
+    /// `/` offers them.
+    #[test]
+    fn suggest_completes_labels() {
+        let labels = [
+            "debug",
+            "Bug-report",
+            "bug",
+            "good first issue",
+            "a|b",
+            "x\u{202e}y",
+        ]
+        .map(String::from);
+        let words = |w: &str| -> Vec<String> {
+            let found = suggest(w, &known(), &[], &labels);
+            found.into_iter().map(|s| s.word).collect()
+        };
+        assert_eq!(
+            words("label:bu"),
+            ["label:Bug-report", "label:bug", "label:debug"]
+        );
+        assert_eq!(
+            words("-label:wip|first"),
+            ["-label:\"wip|good first issue\""]
+        );
+        assert_eq!(words("label:\"good fi"), ["label:\"good first issue\""]);
+        assert_eq!(words("label:").len(), 4, "only names the grammar writes");
+        assert_eq!(
+            suggest("!label:debug", &known(), &[], &labels)[0].what,
+            "hide label"
+        );
+    }
+
+    /// NEX-320, part 4: a tally and a size count under a label.
+    #[test]
+    fn a_tally_counts_a_label_scope() {
+        let names = ["bug", "ui"].map(String::from);
+        let mut tally = Tally::new([]);
+        for labels in [&names[..], &names[..1], &names[1..], &names[..0]] {
+            tally.add("acme/api", with(labels));
+        }
+        assert_eq!(tally.counts(Some(&scope("label:bug"))), (2, 2));
+        assert_eq!(tally.counts(Some(&scope("label:bug label:ui"))), (1, 3));
+        assert_eq!(tally.counts(Some(&scope("acme -label:ui"))), (2, 2));
+        let size = RowsOf {
+            labels: names.to_vec(),
+            ..RowsOf::of_repo("acme/api", 3)
+        };
+        assert!(size.held(Some(&scope("label:ui"))));
+        assert!(!size.held(Some(&scope("-label:ui"))));
     }
 
     #[test]
@@ -1525,7 +1946,7 @@ mod tests {
     fn suggest_completes_orgs_then_repos() {
         let known = known();
         let words = |w: &str| {
-            suggest(w, &known, &[])
+            suggest(w, &known, &[], &[])
                 .into_iter()
                 .map(|s| s.word)
                 .collect::<Vec<_>>()
@@ -1544,12 +1965,12 @@ mod tests {
         assert_eq!(words("org:aw"), ["org:awlab-io"]);
         assert_eq!(words("repo:cli/cli|aw"), ["repo:cli/cli|awlab-io/app"]);
         assert!(words("").is_empty() && words("-").is_empty() && words("author:x").is_empty());
-        let org = &suggest("acme", &known, &[])[0];
+        let org = &suggest("acme", &known, &[], &[])[0];
         assert_eq!(
             (org.word.as_str(), org.what.as_str()),
             ("acme/*", "org · 3 repos")
         );
-        assert_eq!(suggest("-cli/", &known, &[])[0].what, "hide repo");
+        assert_eq!(suggest("-cli/", &known, &[], &[])[0].what, "hide repo");
         assert_eq!(words("!dot"), ["-acme/dotfiles"]);
         // A typo: the names an edit or two away.
         assert_eq!(words("awalb-io"), ["awlab-io/*"]);
@@ -1557,7 +1978,7 @@ mod tests {
         assert_eq!(words("dotfils"), ["acme/dotfiles"]);
         assert!(words("zzzzzz").is_empty());
         assert_eq!(
-            suggest("acmr", &known, &[])[0].what,
+            suggest("acmr", &known, &[], &[])[0].what,
             "org · did you mean it?"
         );
     }

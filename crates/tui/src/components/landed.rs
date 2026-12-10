@@ -1443,6 +1443,14 @@ impl LandedView {
                 t.warn,
             ));
         }
+        // A landing has no stored labels: a label term hides nothing
+        // (NEX-320, part 4). Last, so it never pushes out what went wrong;
+        // Health says it under its rows.
+        notes.extend(
+            super::not_here(self.people_scope(), People::LANDED)
+                .filter(|_| !self.on_health())
+                .map(|text| Span::styled(text, t.muted)),
+        );
         let notes = (!notes.is_empty()).then(|| {
             let mut line = vec![Span::raw(" ")];
             for (i, n) in notes.into_iter().enumerate() {

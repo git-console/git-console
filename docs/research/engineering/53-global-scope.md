@@ -102,7 +102,10 @@ No usable Reddit threads were found.
    2026-11-25. The feeds filter by SQL beside the world's repo list, so
    counts and the heatmap follow; a red main follows the repos alone
    (founder, 2026-11-24).
-4. Labels, where a view has them.
+4. Labels, where a view has them: done 2026-12-10. The table of views is
+   in `docs/specs/config.md` (`[[scopes]]`). Not done: labels of landed
+   PRs and of their commits in search, which need a read or a stored
+   field, and any scope in Shipped.
 
 ## The picker (2026-11-09)
 

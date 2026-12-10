@@ -832,7 +832,10 @@ actionable.
   for a branch, the red badge and its alerts). Say a term that does not
   apply with `components::not_here` or `scope_line`, with the `People`
   of the view's rows. `outside_scope` takes what is hidden by kind
-  (`Hidden`): repos, then rows.
+  (`Hidden`): repos, then rows. Label terms (part 4) go the same way:
+  `Who::of_pr` and `of_issue` carry the labels. A view with two kinds of
+  rows says each kind's note with `scope_line_of` (search: PRs have
+  labels, landed commits do not).
 
 - The x-ray (NEX-348) places its cursor once, when the first versions
   come (`XrayView::placed`): on my reviewed version, else the newest.
