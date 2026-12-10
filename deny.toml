@@ -9,11 +9,6 @@ ignore = [
     # and theme data built into the binary, never host data (ADR 0022).
     # Review by 2027-03-27; drop this when syntect ships its PR #694.
     { id = "RUSTSEC-2025-0141", reason = "syntect reads only built-in data with bincode (ADR 0022)" },
-    # chrono is unmaintained (no vulnerability). ngt does not use it: rmcp
-    # depends on it and turns on schemars' `chrono04` feature. No version
-    # of either drops it. Review by 2027-02-17; drop this when rmcp moves
-    # off chrono.
-    { id = "RUSTSEC-2026-0543", reason = "chrono comes only through rmcp and schemars; ngt does not use it" },
 ]
 
 [licenses]

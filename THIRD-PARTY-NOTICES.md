@@ -55,7 +55,7 @@ that use it.
 
 | Licence | Crates |
 |---|---|
-| MIT License | 237 |
+| MIT License | 236 |
 | Unicode License v3 | 20 |
 | Apache License 2.0 | 7 |
 | ISC License | 4 |
@@ -484,7 +484,7 @@ limitations under the License.
 
 - aws-lc-sys 0.46.0
 - dunce 1.0.5
-- rmcp 3.11.0
+- rmcp 3.12.1
 - ryu 1.0.23
 - sync_wrapper 1.0.2
 
@@ -2085,7 +2085,7 @@ DEALINGS IN THE SOFTWARE.
 
 - hyper-rustls 0.27.10
 - rustls-native-certs 0.8.4
-- rustls 0.23.46
+- rustls 0.23.47
 
 ````text
 Copyright (c) 2016 Joseph Birr-Pixton <jpixton@gmail.com>
@@ -4056,7 +4056,7 @@ SOFTWARE.
 
 ### MIT License
 
-- two-face 0.5.2+bat-0.26.1
+- two-face 0.5.3+bat-0.27.0
 
 ````text
 MIT License
@@ -4367,9 +4367,9 @@ SOFTWARE.
 - rustversion 1.0.23
 - semver 1.0.28
 - serde-saphyr 2.2.0
-- serde 1.0.229
-- serde_core 1.0.229
-- serde_derive 1.0.229
+- serde 1.0.230
+- serde_core 1.0.230
+- serde_derive 1.0.230
 - serde_derive_internals 0.30.0
 - serde_ignored 0.1.14
 - serde_json 1.0.157
@@ -4475,44 +4475,6 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-````
-
-### MIT License
-
-- chrono 0.4.45
-
-````text
-Rust-chrono is dual-licensed under The MIT License [1] and
-Apache 2.0 License [2]. Copyright (c) 2014--2026, Kang Seonghoon and
-contributors.
-
-Nota Bene: This is same as the Rust Project's own license.
-
-
-[1]: <http://opensource.org/licenses/MIT>, which is reproduced below:
-
-~~~~
-The MIT License (MIT)
-
-Copyright (c) 2014, Kang Seonghoon.
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-THE SOFTWARE.
 ````
 
 ### MIT License
