@@ -463,6 +463,14 @@ impl Follows {
 /// only, from one function; in `:next` the cells show on every row).
 pub const MARK_W: usize = STAR_W + CELLS + 1;
 
+/// The heading over a path's cells, in each list that draws them.
+pub const PATH_HEAD: &str = "PATH";
+
+/// The heading over a row's mark, at most `MARK_W` cells: blank over the
+/// star, then `PATH_HEAD` over the cells. A list draws it only with the
+/// column.
+pub const MARK_HEAD: &str = "  PATH";
+
 /// A list row's mark: a followed change's star and the cells of its path
 /// as of `now_ms`; else, muted or not followed, its blank. Always `MARK_W`
 /// cells.

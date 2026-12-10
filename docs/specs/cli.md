@@ -865,7 +865,10 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   beside them is `true` when ngt cannot tell whether one reverts it: a
   commit that could do so was not read, the landing (or the ship) is not
   known, or a later revert was itself reverted. Else it is `false`. Human output and `--filter` (`is:released`,
-  `is:unreleased`) go by `ship`: `landed` prints the tag, `unreleased`,
+  `is:unreleased`) go by `ship`: `landed` prints the tag, with
+  `(pre-release)` after a prerelease's, and `v2.0.0-rc.1 (pre-release),
+  also in a stable release` when `ship_prerelease` is `false` (#973,
+  founder 2026-12-10; `xray path` says the same), `unreleased`,
   `no_releases`, `reverted`, `? reverted` (a revert is known, and whether
   it was undone or a release held the change before is not) or
   `unknown`, and `reverted` after a tag that a later commit reverts;

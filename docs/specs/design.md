@@ -523,8 +523,11 @@ is the form for a column or a cut line; wide is the form for text.
   ```
 - The context block (NEX-291, founder 2026-11-03: "fill it per view",
   as landed does): the account, then up to three facts of the view on
-  top, a muted label of at most 8 cells and a value of at most 20
-  cells, 28 from 160 columns (NEX-283). A longer value is cut between its parts (`, `), else between
+  top, a muted label of at most 8 cells and a value of at most 19
+  cells, 27 from 160 columns (NEX-283). Two blank cells at least stand
+  between the value and the first key (NEX-251, founder 2026-12-10), as
+  between two columns of keys: with one, `1 snoozed enter open` read as
+  one text. The value gives way, never a key, and no column moves. A longer value is cut between its parts (`, `), else between
   words, so a count stays whole or goes (`15 waiting⋯`); only one word
   too long (a name) is cut in the middle. Facts come from what the view holds; a fact
   the view does not know says `not known`, never 0 or a likely value.
@@ -539,7 +542,8 @@ is the form for a column or a cut line; wide is the form for text.
   - Activity: `showing` (`7 events`; in By PR `6 rows: 3 PRs, 3 refs`),
     `window` (the feed's: `last 7 days`, `since you looked`), `filter`
     (in By PR the tab first, as landed).
-  - `:next`: `showing` (`6 waiting, 1 snoozed`; filtered `3 of 6
+  - `:next`: `showing` (`6 waiting, 1 snoozed`, under 160 columns
+    `6 waiting⋯`, as the Snoozed tab has its count; filtered `3 of 6
     waiting`; `?` while a search never synced), `oldest` (`waits 17h`,
     the oldest known review request of the whole queue, `waits 17h, 1
     ?` when some requests have no time; `none`), `filter`.
@@ -549,7 +553,8 @@ is the form for a column or a cut line; wide is the form for text.
     `updated` (`12m ago`).
   - Diff: `files` (`5, +40 −12`; `300 of 3000` when GitHub lists only
     some), `seen` (files seen whole, as the header), `viewed` (GitHub's
-    marks for this head: `2 of 7, 1 ?`). A commit step or a versions
+    marks for this head: `2 of 7, 1 ?`; `at least 2 of 7` when the marks
+    are not whole, #977). A commit step or a versions
     diff shows only `files`.
   - Checks: `checks` (the newest run of each; `, more not read` when
     the host cut the list), `failing`, `running`.
@@ -625,6 +630,18 @@ is the form for a column or a cut line; wide is the form for text.
   (NEX-438, follow.md section 4): only once the session sent the whole
   set; before that the star's cells are not there, so no blank says "not
   followed". `?` names it in its legend.
+- The path's four cells have the heading `PATH` in each list that draws
+  them (NEX-251, founder 2026-12-10): the PR list, `:next`, Following,
+  Shipped, landed, the issues, search and both Activity tabs. It stands
+  over the cells, with blanks over the star, and shows only with their
+  column. Every view takes it from `follow.rs` (`PATH_HEAD`,
+  `MARK_HEAD`).
+- A time never stands alone on a wrapped row (NEX-251, founder
+  2026-12-10): it keeps the word before it, over the `·` and `as of`, so
+  the Merge line breaks before `threads · just now`. `text::wrap_fact`
+  holds the rule for the fact lines of the previews, the PR view, the
+  issue view and triage; a view never joins a time to its word itself.
+  Where a word and its time are wider than the row, the time goes alone.
 - Words that say who did something speak to the viewer (NEX-441):
   `your review`, `you (lena)`, `since you last looked`; never `my`, `me`
   or `I`. Names of places keep theirs: `Needs my review`, `Waiting on
@@ -2076,7 +2093,16 @@ is the form for a column or a cut line; wide is the form for text.
   the pane, the header line keeps the PR, the head and the layout;
   the pane holds the file count, the Viewed count and each file's
   counts. Its head: `FILES 7 · 2 viewed, 1 not known`, then `order
-  path` when it fits (a fact before a mode, which `O`'s note says). Each file: its status
+  path` when it fits (a fact before a mode, which `O`'s note says).
+  GitHub's Viewed marks say their age (#977, founder 2026-12-10), in
+  the pane's head and, without the pane, in the header: `1/5 viewed (as
+  of 2h ago)`, the age in `warn`. It shows when the oldest mark is more
+  than a minute older than the diff (the limit of the PR list's rows),
+  and after a failed read of the marks, whatever their age. `at least 1/5
+  viewed` says that the marks are not whole (GitHub's list was cut, or
+  holds a state new to ngt); then no `not known` count follows. Where the
+  row is short, the age is `(2h ago)`, then `1 not known` is `1 ?`. A
+  fresh, whole set says neither. Each file: its status
   letter in the file header's tone, its seen mark (B1: `✓` good, `◒`
   notable, `◦` accent; none for a file with no hunk), the name, `+N`
   `−N`, `◉N` threads, then GitHub's Viewed as `V` (faint; warn when the

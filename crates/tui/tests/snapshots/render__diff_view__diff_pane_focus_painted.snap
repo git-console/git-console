@@ -10,11 +10,11 @@ ccccc
 ................................cccccccc
   files    7, +40910 −40017     j/k     move                                  z      generated     A activity          I issues
   seen     2 of 3 files         enter   jump                                  ctrl-e header        L landed            . go to
-  viewed   2 of 7, 1 ?                                                                             ? all keys          Q next
+  viewed   at least 2 of 7                                                                         ? all keys          Q next
 
  org/api-gateway#4812 · on 3f7d57f · unified (auto) · moves partial                                        2 of 3 files seen · 4 of 7 lines
 ...................................................yyyyyyyyyyyyyyyy
- FILES 7 · 2 viewed, 1 not known   order path │   2 generated files folded · z shows them                                                  ┃
+ FILES 7 · at least 2 viewed       order path │   2 generated files folded · z shows them                                                  ┃
 ...........................................................................................................................................c
  assets/                                      │─ M src/session.rs  +2 −1 · 1 thread · viewed · seen · file 1/7 ────────────────────────────┃
 .................................................y...............ggggrrr...................................................................c

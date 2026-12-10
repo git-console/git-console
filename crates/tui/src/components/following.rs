@@ -285,7 +285,7 @@ impl Columns {
             s.push_str(&fit("TITLE", self.title, ell));
             s.push_str("  ");
         }
-        s.push_str(&fit("PATH", CELLS, ell));
+        s.push_str(&fit(follow::PATH_HEAD, CELLS, ell));
         s.push_str("  ");
         s.push_str(&fit("WHERE IT IS NOW", self.words, ell));
         s.push_str("  ");

@@ -6,8 +6,8 @@ expression: "painted(&h, 140, 30)"
 ccccc
  org/api-gateway#4812 · on 3f7d57f · unified (auto) · moves partial                                        0 of 3 files seen · 0 of 7 lines
 ...................................................yyyyyyyyyyyyyyyy
- FILES 7 · 2 viewed, 1 not known · 2 to send  │─ D assets/logo.png  +0 −0 · file 5/7 ──────────────────────────────────────────────────────⋅
-................................cccccccccccc.....r................ggggrrr
+ FILES 7 · at least 2 viewed · 2 to send      │─ D assets/logo.png  +0 −0 · file 5/7 ──────────────────────────────────────────────────────⋅
+............................cccccccccccc.........r................ggggrrr
  assets/                                      │   binary file                                                                              ⋅
    D   logo.png                       +0 −0   │─ A src/lock.rs  +3 −0 · changed since viewed · not seen · file 6/7 ────────────────────────⋅
 ...r.................................gggrrr......g............ggggrrr

@@ -33,8 +33,8 @@ c.g
   READY TO MERGE  1                                                                            │ Merge   ? not known (not read for this head yet)
   ✓ ✓  mobile-ios#2210           Cache avatar images on disk        ready to merge          5h │ Size    not known (not read for this head yet) · 1 open thread
 c.g.g...............................................................gggggggggggggg
-                                                                                               │ updated 12m ago · 3 comments · data from 2m ago · detail from
-                                                                                               │ 1m ago
+                                                                                               │ updated 12m ago · 3 comments · data from 2m ago · detail
+                                                                                               │ from 1m ago
                                                                                                │
                                                                                                │ ── DESCRIPTION ────────────────────────────────────────────────
                                                                                                │ The refresh held the lock across the await, so a second refresh

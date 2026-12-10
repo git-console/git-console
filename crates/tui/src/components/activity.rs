@@ -1223,8 +1223,11 @@ impl ActivityView {
         for (head, width) in [
             ("REPO", w.repo),
             ("PR", w.pr),
-            // Over the star's cells, if any: blank.
-            ("", if w.star { super::follow::MARK_W } else { 0 }),
+            // Over the mark's cells, if any.
+            (
+                super::follow::MARK_HEAD,
+                if w.star { super::follow::MARK_W } else { 0 },
+            ),
             ("TITLE", w.title),
             ("WHAT HAPPENED", w.what),
         ] {
@@ -1557,9 +1560,9 @@ impl ActivityView {
         if w.time > 0 {
             text.push_str(&format!("   {:<7}", "TIME"));
         }
-        // Over the star's cells, if any: blank.
+        // Over the mark's cells, if any.
         if w.star {
-            text.push_str(&" ".repeat(super::follow::MARK_W));
+            text.push_str(&cell(super::follow::MARK_HEAD, super::follow::MARK_W, ell));
         }
         for (head, width) in [
             ("REPO", w.repo),
@@ -2365,7 +2368,7 @@ impl Component for ActivityView {
                     parts.push(format!("{} {}", n - refs, prs(n - refs)));
                 }
                 // A ref's rows say "PR not known"; the fact stays in its
-                // 20 cells.
+                // 19 cells.
                 if refs > 0 {
                     let word = if refs == 1 { "ref" } else { "refs" };
                     parts.push(format!("{refs} {word}"));

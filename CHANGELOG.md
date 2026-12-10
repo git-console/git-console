@@ -1855,6 +1855,17 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- The four path cells have the heading `PATH` in every list that draws
+  them (NEX-251): the PR list, `:next`, landed, the issues, search and
+  Activity, as Following and Shipped had it.
+- The diff says how old GitHub's Viewed marks are (#977): `1/5 viewed (as
+  of 2h ago)` when they are more than a minute older than the diff, or
+  when the last read of them failed. `at least 1/5 viewed` says that
+  GitHub sent only a part of them. The files pane says the same.
+- `ngt landed` for people says `(pre-release)` after a prerelease's tag,
+  as `xray path` does, and both say `v2.0.0-rc.1 (pre-release), also in a
+  stable release` for a change that a stable release ships too (#973).
+  The JSON does not change.
 - `ngt demo` shows what came of your own pull requests (NEX-440): the
   Shipped tab of `:next` counts 8, where it said `?`. Four of them
   merged: two are released, one is not yet, and the CI of one failed on
@@ -2945,6 +2956,13 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- A time no longer stands alone on a wrapped row of a preview, the PR
+  view, the issue view or triage (NEX-251): the Merge line breaks before
+  `threads · just now`.
+- In the large header two blank cells at least stand between a value and
+  the first key (NEX-251); `1 snoozed enter open` read as one text. Under
+  160 columns `:next` says `6 waiting⋯` there; the Snoozed tab has its
+  count.
 - `ngt demo` no longer marks old reviews as `new` (#994): each refresh,
   every 15 s, moved the times of all its events. Now an event keeps its
   time, and its age grows while the demo runs.

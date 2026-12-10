@@ -1190,21 +1190,29 @@ pub async fn xray_path(
     Ok(xray_path_human(meta, &rows, src.now_ms))
 }
 
+/// The first release that holds a landed change. For a prerelease it says
+/// so, and whether a stable release ships the change too (#973, founder
+/// 2026-12-10).
+fn release_words(r: &Value) -> String {
+    let o = &r["release"];
+    let tag = o["tag"].as_str().unwrap_or_default();
+    if o["prerelease"] != true {
+        return tag.to_owned();
+    }
+    let stable = if r["ship_prerelease"] == false {
+        ", also in a stable release"
+    } else {
+        ""
+    };
+    format!("{tag} (pre-release){stable}")
+}
+
 /// Where a landed change stands, in `:xray path`'s words (#662).
 fn placement_words(r: &Value) -> Vec<String> {
     let by = reverted_by(r);
-    let tag = || {
-        let o = &r["release"];
-        let pre = if o["prerelease"] == true {
-            " (pre-release)"
-        } else {
-            ""
-        };
-        format!("{}{pre}", o["tag"].as_str().unwrap_or_default())
-    };
     match (r["ship"].as_str(), by) {
-        (Some("released"), None) => vec![tag()],
-        (Some("released"), Some(by)) => vec![format!("in {}", tag()), by],
+        (Some("released"), None) => vec![release_words(r)],
+        (Some("released"), Some(by)) => vec![format!("in {}", release_words(r)), by],
         (Some("reverted"), by) => vec![by.unwrap_or_else(|| "reverted".into())],
         (Some("unreleased"), _) => vec!["not released".into()],
         (Some("no_releases"), _) => vec!["no releases".into()],
@@ -2906,7 +2914,7 @@ fn human(r: &Value, now_ms: i64) -> String {
             let release = match (r["ship"].as_str(), &r["release"]) {
                 (Some("unknown"), _) if r["reverted_by"]["oid"].is_string() => "? reverted".into(),
                 (Some(w @ ("reverted" | "unknown")), _) => w.to_owned(),
-                (_, Value::Object(t)) => t["tag"].as_str().unwrap_or_default().to_owned(),
+                (_, Value::Object(_)) => release_words(r),
                 (_, other) => other.as_str().unwrap_or_default().to_owned(),
             };
             // The PR's title when known, not the merge commit's
@@ -3199,6 +3207,46 @@ mod tests {
         // #662: where a merged PR stands, in `:xray path`'s words.
         let by = serde_json::json!({ "oid": "f".repeat(40), "pr": 12 });
         let v1 = serde_json::json!({ "tag": "v1.0", "prerelease": false });
+        // #973: a change in a prerelease and then in a stable release.
+        let rc = serde_json::json!({ "tag": "v2.0.0-rc.1", "prerelease": true });
+        for (only_pre, by, path, landed) in [
+            (
+                serde_json::json!(false),
+                Value::Null,
+                "pass · v2.0.0-rc.1 (pre-release), also in a stable release\n",
+                "  v2.0.0-rc.1 (pre-release), also in a stable release  Old",
+            ),
+            (
+                serde_json::json!(false),
+                by.clone(),
+                "· in v2.0.0-rc.1 (pre-release), also in a stable release · reverted by #12\n",
+                "  v2.0.0-rc.1 (pre-release), also in a stable release  Old  reverted",
+            ),
+            // No stable release holds it yet, or ngt does not know.
+            (
+                serde_json::json!(true),
+                Value::Null,
+                "pass · v2.0.0-rc.1 (pre-release)\n",
+                "  v2.0.0-rc.1 (pre-release)  Old",
+            ),
+            (
+                Value::Null,
+                Value::Null,
+                "pass · v2.0.0-rc.1 (pre-release)\n",
+                "  v2.0.0-rc.1 (pre-release)  Old",
+            ),
+        ] {
+            let mut row = serde_json::json!({ "type": "merged_pr", "number": 6, "title": "Old",
+                "author": "ana", "author_kind": "user", "merged_at_ms": NOW, "landed": true,
+                "ci_on_branch": "pass", "ship": "released", "ship_prerelease": only_pre,
+                "release": rc, "reverted_by": by });
+            let text = xray_path_human(&meta, std::slice::from_ref(&row), NOW) + "\n";
+            assert!(text.contains(path), "{path:?}: {text}");
+            row["type"] = "landed".into();
+            row["headline"] = "Old".into();
+            let text = super::human(&row, NOW);
+            assert!(text.ends_with(landed), "{landed:?}: {text}");
+        }
         for (ship, release, by, want) in [
             ("released", v1.clone(), Value::Null, "pass · v1.0\n"),
             (

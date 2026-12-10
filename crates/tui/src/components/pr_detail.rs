@@ -24,7 +24,7 @@ use super::checks;
 use super::landed::{ci_label, placement_facts, release_words};
 use super::popup::{Choice, Filter, Look, Memory, Step};
 use super::status::{Fresh, NOT_KNOWN};
-use super::text::{clean, fit, fit_middle, line_width, span_width, width, wrap_line};
+use super::text::{clean, fit, fit_middle, line_width, span_width, width, wrap_fact, wrap_line};
 use super::{Component, Ctx, Fact};
 use crate::action::Action;
 use crate::event::AppEvent;
@@ -3331,7 +3331,7 @@ pub(super) fn labelled_rows(
     let mut lead = Some(lead);
     let mut out = Vec::new();
     for row in rows.into_iter().filter(|r| !r.is_empty()) {
-        for mut l in wrap_line(&Line::from(row), room) {
+        for mut l in wrap_fact(&Line::from(row), room) {
             let first = lead
                 .take()
                 .unwrap_or_else(|| Span::raw(" ".repeat(LABEL_W)));
@@ -3402,7 +3402,7 @@ pub(super) fn hang(mut line: Line<'static>, cols: usize) -> Vec<Line<'static>> {
         return super::text::wrap_indented(&line, cols);
     }
     let lead = line.spans.remove(0);
-    wrap_line(&line, cols - lead_w)
+    wrap_fact(&line, cols - lead_w)
         .into_iter()
         .enumerate()
         .map(|(i, mut row)| {

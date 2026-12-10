@@ -252,8 +252,11 @@ impl Columns {
         let mut text = " ".repeat(LEAD);
         for (w, name) in [
             (self.refs, "REF"),
-            // Over the star's cells, if any: blank.
-            (if self.star { super::follow::MARK_W } else { 0 }, ""),
+            // Over the mark's cells, if any.
+            (
+                if self.star { super::follow::MARK_W } else { 0 },
+                super::follow::MARK_HEAD,
+            ),
             (self.title, "TITLE"),
             (self.state, "STATE"),
             (self.when, "WHEN"),

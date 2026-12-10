@@ -4,7 +4,7 @@ expression: "Live::new(IconSet::Unicode, 80, 24).h.screen(80, 24)"
 ---
 " ngt demo data                                                  synced just now "
 " [1 Needs my review 7]  2 My PRs 4   3 0   4 7   ── sort: updated ▾ ────────────"
-" C R  REPO            #        TITLE                            AUTHOR      UPD "
+" C R  REPO            #   PATH TITLE                            AUTHOR      UPD "
 "›✗ ◦  api-gateway #4812 ✶ ✗◦◦◦ [re-review] Fix token refresh r⋯ max-ochre   12m "
 " ◉ ◦  web-app     #9921        Migrate settings page to the ne⋯ lena-ochre  14m "
 " ✓ ✓  mobile-ios  #2210        Cache avatar images on disk      nina-ochre   2h "

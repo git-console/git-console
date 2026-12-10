@@ -582,7 +582,8 @@ too (`Follows::id_of`, #889), and says what it will do by the same rule as
 on a stored row. A PR the set does not hold, or one name and number on
 two hosts, has no `*` there: its ID is not known, and `*` makes no guess.
 
-In a list a followed row's mark is its star and the four cells of its path
+The cells stand under the heading `PATH` in every list (NEX-251); the star
+has none. In a list a followed row's mark is its star and the four cells of its path
 before the title (`✶ ✓◉◦◦`, seven cells with the space after them; one
 function, `follow::mark`): the PR list, `:next` (PR and issue rows),
 landed, Activity (after the time, also on By PR), search (PR hits by ID,

@@ -30,9 +30,9 @@ cc
      commit   9f8e7d6: Rotate the token on refresh                                             │ Merge   ? not known (not read for this head yet)
 ..................................yyyyy....yyyyyyy
   api-gateway c0ffeec          Retry the token refresh once (#4790)     #4790  landed 3d ago   │ Size    not known (not read for this head yet) · 1 open thread
-     commit   Retry the token refresh once (#4790)                                             │ updated 12m ago · 3 comments · data from 2m ago · detail from
+     commit   Retry the token refresh once (#4790)                                             │ updated 12m ago · 3 comments · data from 2m ago · detail
 ........................yyyyy.yyyyyyy
-  billing beef01b              Refresh tokens on 401                    no PR  landed 5d ago   │ 1m ago
+  billing beef01b              Refresh tokens on 401                    no PR  landed 5d ago   │ from 1m ago
      commit   Refresh tokens on 401                                                            │
                                                                                                │ ── DESCRIPTION ────────────────────────────────────────────────
                                                                                                │ The refresh held the lock across the await, so a second refresh

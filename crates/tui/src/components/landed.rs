@@ -2353,8 +2353,11 @@ impl LandedView {
             (c.time, "TIME"),
             (c.repo, "REPO"),
             (c.pr, "PR"),
-            // Over the star's cells, if any: blank.
-            (if c.star { super::follow::MARK_W } else { 0 }, ""),
+            // Over the mark's cells, if any.
+            (
+                if c.star { super::follow::MARK_W } else { 0 },
+                super::follow::MARK_HEAD,
+            ),
             (c.title, "TITLE"),
             (c.author, "AUTHOR"),
             (c.release, "RELEASE"),

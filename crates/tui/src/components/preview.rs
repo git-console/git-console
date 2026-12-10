@@ -47,7 +47,7 @@ use super::Ctx;
 use super::checks;
 use super::pr_detail::{by_kind, no_decision, review_word, row_ci_word};
 use super::status::{Wait, count};
-use super::text::{clean, line_width, wrap_line, wrap_line_to};
+use super::text::{GLUE, clean, line_width, wrap_fact, wrap_line_to};
 use crate::event::AppEvent;
 use crate::format::{ago, duration};
 use crate::theme::Theme;
@@ -1943,13 +1943,18 @@ fn detail_in(read: Option<&Read>) -> Option<&Detail> {
     }
 }
 
-/// `line` wrapped at `cols`, each row one cell in from the edge.
+/// `line` wrapped at `cols` (`wrap_fact`), each row one cell in from the
+/// edge.
 pub(crate) fn padded(line: &Line<'_>, cols: usize) -> Vec<Line<'static>> {
-    padded_to(line, cols, usize::MAX).0
+    let mut rows = wrap_fact(line, cols.saturating_sub(1));
+    for row in &mut rows {
+        row.spans.insert(0, Span::raw(" "));
+    }
+    rows
 }
 
-/// The first `most` rows of `padded`, and whether more follow
-/// (`wrap_line_to`).
+/// The first `most` rows of host text, as `padded`, and whether more
+/// follow (`wrap_line_to`).
 pub(crate) fn padded_to(line: &Line<'_>, cols: usize, most: usize) -> (Vec<Line<'static>>, bool) {
     let (mut rows, more) = wrap_line_to(line, cols.saturating_sub(1), most);
     for row in &mut rows {
@@ -1958,14 +1963,10 @@ pub(crate) fn padded_to(line: &Line<'_>, cols: usize, most: usize) -> (Vec<Line<
     (rows, more)
 }
 
-/// Joins the words of a phrase that `fact` keeps on one row. Host text
-/// never holds it: `clean` makes it a plain space (NEX-242).
-const GLUE: &str = "\u{a0}";
-
-/// ` · ` and a time, "just now" or "12m ago", that a `fact` keeps on
-/// one row: the separator moves with the time.
+/// ` · ` and a time, "just now" or "12m ago". The wrap keeps it with the
+/// word before it (`wrap_fact`).
 fn when(now_ms: i64, then_ms: i64) -> String {
-    format!(" ·{GLUE}{}", ago(now_ms, then_ms).replace(' ', GLUE))
+    format!(" · {}", ago(now_ms, then_ms))
 }
 
 /// `parts` joined with ` · ` as one `fact`'s value (#983): each part after
@@ -1993,8 +1994,7 @@ pub(crate) fn fact_room(cols: usize) -> usize {
 }
 
 /// `label` in its column, then `value`, wrapped under the value. An
-/// empty label continues the fact above. A phrase joined with `GLUE`
-/// stays on one row, and shows plain spaces.
+/// empty label continues the fact above.
 pub(crate) fn fact(
     label: &str,
     value: Vec<Span<'static>>,
@@ -2003,15 +2003,10 @@ pub(crate) fn fact(
 ) -> Vec<Line<'static>> {
     let lead = LABEL + 1;
     let line = Line::from(value);
-    wrap_line(&line, cols.saturating_sub(lead))
+    wrap_fact(&line, cols.saturating_sub(lead))
         .into_iter()
         .enumerate()
         .map(|(i, mut row)| {
-            for span in &mut row.spans {
-                if span.content.contains(GLUE) {
-                    span.content = span.content.replace(GLUE, " ").into();
-                }
-            }
             let head = if i == 0 {
                 Span::styled(format!(" {label:<LABEL$}"), t.faint)
             } else {

@@ -421,7 +421,7 @@ pub fn whole(sync: Option<&ngt_core::cache::SyncStatus>) -> Option<i64> {
 /// The default branches for the context block (NEX-262, NEX-291): `1
 /// red, 2 green, 1 ?`, of `read` branches, `unknown` of them without
 /// settled CI. Before one is read: not known. `?` as for unknown CI:
-/// the block's values have 20 cells.
+/// the block's values have 19 cells.
 pub fn mains(red: u64, read: u64, unknown: u64) -> String {
     if read == 0 {
         return NOT_KNOWN.to_owned();

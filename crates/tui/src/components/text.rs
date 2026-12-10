@@ -650,6 +650,102 @@ pub fn wrap_line_to(line: &Line<'_>, room: usize, most: usize) -> (Vec<Line<'sta
     (lines.collect(), more)
 }
 
+/// Joins the words of a phrase that `wrap_fact` keeps on one row. Host
+/// text never holds it: `clean` makes it a plain space (NEX-242).
+pub const GLUE: &str = "\u{a0}";
+
+/// A fact's line wrapped at `room`, as `wrap_line`, but a time never
+/// stands alone on a row (NEX-251): `threads · just now` and `data from
+/// 2m ago` stay together. A phrase joined with `GLUE` stays on one row
+/// too, and shows plain spaces. Every fact line wraps here.
+pub fn wrap_fact(line: &Line<'_>, room: usize) -> Vec<Line<'static>> {
+    let mut rows = if line_width(line) <= room {
+        wrap_line(line, room)
+    } else {
+        wrap_line(&keep_times(line, room), room)
+    };
+    for span in rows.iter_mut().flat_map(|r| &mut r.spans) {
+        if span.content.contains(GLUE) {
+            span.content = span.content.replace(GLUE, " ").into();
+        }
+    }
+    rows
+}
+
+/// Whether two words are a time as `ngt_core::time::ago` says it, in
+/// brackets or before a comma too.
+fn is_age(first: &str, last: &str) -> bool {
+    let first = first.trim_start_matches('(');
+    let last = last.trim_end_matches([')', ',', ';']);
+    match last {
+        "now" => first == "just",
+        "ago" => first.starts_with(|c: char| c.is_ascii_digit()),
+        _ => false,
+    }
+}
+
+/// `line` with each time joined by `GLUE` to the word before it, over a
+/// separator and "as of". What would take more than `room` cells so joins
+/// fewer words: a joined phrase is never cut.
+fn keep_times(line: &Line<'_>, room: usize) -> Line<'static> {
+    let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+    // Each word's first and last byte, with empty words between two spaces.
+    let mut at = 0;
+    let words: Vec<(usize, usize)> = (text.split(' '))
+        .map(|w| {
+            let start = at;
+            at += w.len() + 1;
+            (start, start + w.len())
+        })
+        .collect();
+    let word = |i: usize| &text[words[i].0..words[i].1];
+    // The words that stay on one row, first and last, in order.
+    let mut kept: Vec<(usize, usize)> = Vec::new();
+    for last in 1..words.len() {
+        if !is_age(word(last - 1), word(last)) {
+            continue;
+        }
+        let mut first = last - 1;
+        while first > 0 && !word(first - 1).is_empty() {
+            first -= 1;
+            if !matches!(word(first), "\u{b7}" | "of" | "as" | "(as") {
+                break;
+            }
+        }
+        for first in first..last {
+            // A word that an earlier time keeps brings that phrase along.
+            let before = kept.last().copied().filter(|(_, end)| *end >= first);
+            let from = before.map_or(first, |(start, _)| start);
+            if width(&text[words[from].0..words[last].1]) <= room {
+                if before.is_some() {
+                    kept.pop();
+                }
+                kept.push((from, last));
+                break;
+            }
+        }
+    }
+    // The spaces that join: each is one byte after its word.
+    let joins: Vec<usize> = (kept.iter())
+        .flat_map(|&(first, last)| (first..last).map(|i| words[i].1))
+        .collect();
+    let mut from = 0;
+    let spans = line.spans.iter().map(|s| {
+        let end = from + s.content.len();
+        let mut out = String::with_capacity(s.content.len());
+        let mut done = from;
+        for &space in joins.iter().filter(|j| (from..end).contains(*j)) {
+            out.push_str(&text[done..space]);
+            out.push_str(GLUE);
+            done = space + 1;
+        }
+        out.push_str(&text[done..end]);
+        from = end;
+        Span::styled(out, s.style)
+    });
+    Line::from(spans.collect::<Vec<_>>()).style(line.style)
+}
+
 /// The rows of a wrap: each unit's text and the span it is of.
 struct Rows<'a> {
     done: Vec<Vec<(&'a str, usize)>>,
@@ -1192,6 +1288,92 @@ mod tests {
         }
         // The case the row is for: without it these lose cells.
         assert!(lost > 0);
+    }
+
+    fn fact_rows(parts: &[&str], room: usize) -> Vec<String> {
+        // Each part its own span, as a fact's words and its time are.
+        let line = Line::from(
+            parts
+                .iter()
+                .map(|p| Span::raw((*p).to_owned()))
+                .collect::<Vec<_>>(),
+        );
+        let rows = wrap_fact(&line, room);
+        rows.iter()
+            .map(|r| r.spans.iter().map(|s| s.content.as_ref()).collect())
+            .collect()
+    }
+
+    /// NEX-251 (founder 2026-12-10): the Merge line breaks so that its
+    /// time keeps the word before it.
+    #[test]
+    fn a_time_keeps_the_word_before_it() {
+        let merge = "x blocked: review required, 2 unresolved threads";
+        for (time, kept) in [
+            (" · just now", "threads · just now"),
+            (" · as of just now", "threads · as of just now"),
+            (" · as of 12m ago", "threads · as of 12m ago"),
+            (" (as of 2h ago)", "threads (as of 2h ago)"),
+        ] {
+            let rows = fact_rows(&[merge, time], merge.len());
+            assert_eq!(rows, ["x blocked: review required, 2 unresolved", kept]);
+        }
+        // Whole in one row: as it is.
+        let rows = fact_rows(&[merge, " · just now"], 80);
+        assert_eq!(rows, [format!("{merge} · just now")]);
+        // A phrase joined with `GLUE` shows plain spaces.
+        let glued = format!(" ·{GLUE}last{GLUE}one");
+        assert_eq!(
+            fact_rows(&["every 7d", &glued], 12),
+            ["every 7d", "· last one"]
+        );
+        assert_eq!(
+            fact_rows(&["every 7d", &glued], 40),
+            ["every 7d · last one"]
+        );
+    }
+
+    /// At each width: no row is a time alone, none is wider than the room,
+    /// and no text is lost, also where a word and its time do not fit.
+    #[test]
+    fn no_row_of_a_fact_is_a_time_alone() {
+        let unspaced = |s: &str| s.replace(' ', "");
+        for parts in [
+            vec![
+                "✗ blocked: 1 required check failing (test (linux)), 2 unresolved threads",
+                " · just now",
+            ],
+            vec!["updated 12m ago · 3 comments · data from 2m ago · detail from 1m ago"],
+            vec![
+                "2m ago",
+                " · opened 5d ago · 2 comments · data from just now",
+            ],
+            vec!["since 3h ago · as of just now"],
+            vec![
+                "owned by ",
+                "@acme/a-team-with-a-long-name",
+                " (as of 2h ago)",
+                ", more",
+            ],
+        ] {
+            let whole = parts.concat();
+            for room in 1..=width(&whole) + 1 {
+                let rows = fact_rows(&parts, room);
+                assert_eq!(
+                    unspaced(&rows.concat()),
+                    unspaced(&whole),
+                    "{room}: {rows:?}"
+                );
+                for (i, row) in rows.iter().enumerate() {
+                    assert!(width(row) <= room, "{room}: {rows:?}");
+                    // Wide enough for each word here with its time.
+                    let alone = row.trim().trim_start_matches("· ");
+                    let alone = alone.trim_start_matches('(').trim_start_matches("as of ");
+                    let time = alone.split_once(' ').is_some_and(|(a, b)| is_age(a, b));
+                    assert!(i == 0 || room < 46 || !time, "{room}: {rows:?}");
+                }
+            }
+        }
     }
 
     /// #688: wrapped rows are at most `room` cells as ratatui draws

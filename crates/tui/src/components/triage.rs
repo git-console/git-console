@@ -2314,7 +2314,7 @@ const LABEL: usize = 9;
 /// `label` in its column, then `value`, wrapped under the value.
 fn fact(label: &str, value: Vec<Span<'static>>, cols: usize, t: &Theme) -> Vec<Line<'static>> {
     let lead = LABEL + 1;
-    super::text::wrap_line(&Line::from(value), cols.saturating_sub(lead))
+    super::text::wrap_fact(&Line::from(value), cols.saturating_sub(lead))
         .into_iter()
         .enumerate()
         .map(|(i, mut row)| {

@@ -38,9 +38,9 @@ cr..............................................................rrrrrrrrrrrrrrrr
 yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
  ◦ infra⋯dules #311     Bump aws provider to 6.14               waiting               5h ago   │ Size    not known (not read for this head yet) · 1 open thread
 .c..............................................................cccccccccccccccccccccc
-      ◦ 2 workflows wait for approval by a maintainer                                          │ updated 12m ago · 3 comments · data from 2m ago · detail from
+      ◦ 2 workflows wait for approval by a maintainer                                          │ updated 12m ago · 3 comments · data from 2m ago · detail
 ......c
-  DEFAULT BRANCHES · landed                                                                    │ 1m ago
+  DEFAULT BRANCHES · landed                                                                    │ from 1m ago
  ✗ org/infra   eeeeeee  Rewrite the deploy script               no green run stored ⋯ 16h ago  │
 .r..............................................................rrrrrrrrrrrrrrrrrrrrrr
       failing: Lint, Tests                                                                     │ ── DESCRIPTION ────────────────────────────────────────────────

@@ -1,0 +1,31 @@
+---
+source: crates/tui/tests/render.rs
+expression: "painted(&old_marks(t(), false), 120, 14)"
+---
+ ngt · torben@github.com · Needs my review › #4812 › diff                                                 synced 2m ago
+ccccc
+ org/api-gateway#4812 · 7 files · +40910 −40017 · 1/7 viewed (as of 2h ago) · on 3f7d57f · 0/3 seen · unified (auto)
+..................................gggggg.rrrrrr..............yyyyyyyyyyyyyyy
+   2 generated files folded · z shows them                                                                             ┃
+.......................................................................................................................c
+─ M src/session.rs  +2 −1 · 1 thread · viewed · not seen · file 1/7 ───────────────────────────────────────────────────┃
+..y...............ggggrrr..............................................................................................c
+       ⋯ 81 unchanged lines · lines 82-86 · impl Session { · ◦ not seen                                                ┃
+..........................................................ccccccccccccc................................................c
+▌ 82 82       fn refresh(&mut self) {                                                                                  ┃
+.......................................................................................................................c
+▌ 83 83           let token = cache.get();                                                                             ┃
+.......................................................................................................................c
+▌ 84    -         let _guard = lock.lock();                                                                            ⋅
+r.rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr
+▌◉   84 +         let guard = lock.lock();                                                                             +
+gcgggggggggggggggggggggggggggggggggggggggg.............................................................................g
+▌        ▸ ◉ lena-s · 1h ago: This lock is held across the await. · 1 reply                                            ~
+...........cc..........................................................................................................y
+▌    85 +         drop(guard);                                                                                         ⋅
+g.gggggggggggggggggggggggggggg
+▌ 85 86           if token.expired() {                                                                                 +
+.......................................................................................................................g
+▌         \ No newline at end of file                                                                                  ~
+.......................................................................................................................y
+ j/k scroll · : command · ]/[ hunks · }/{ files · n/N threads · / filter · A activity · esc back · ? all keys

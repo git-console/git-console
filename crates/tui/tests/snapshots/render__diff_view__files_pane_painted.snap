@@ -9,11 +9,11 @@ ccccc
   account  torben@github.com    j/k scroll                a thread            /   filter           : command           n/N   threads
   files    7, +40910 −40017     ]/[ next/previous hunk    o open in browser   tab files            A activity          enter open
   seen     2 of 3 files         }/{ next/previous file    v approve           t   files pane       L landed            u     unviewed
-  viewed   2 of 7, 1 ?          esc back                  c comment           z   generated        ? all keys          r     sync
+  viewed   at least 2 of 7      esc back                  c comment           z   generated        ? all keys          r     sync
 
  org/api-gateway#4812 · on 3f7d57f · unified (auto) · moves partial                                        2 of 3 files seen · 4 of 7 lines
 ...................................................yyyyyyyyyyyyyyyy
- FILES 7 · 2 viewed, 1 not known   order path │   2 generated files folded · z shows them                                                  ┃
+ FILES 7 · at least 2 viewed       order path │   2 generated files folded · z shows them                                                  ┃
 ...........................................................................................................................................c
  assets/                                      │─ M src/session.rs  +2 −1 · 1 thread · viewed · seen · file 1/7 ────────────────────────────┃
 .................................................y...............ggggrrr...................................................................c

@@ -549,7 +549,7 @@ fn a_wide_header_shows_a_long_account_whole() {
     assert!(screen.contains(account), "{screen}");
     assert_eq!(heads(&screen), [40, 88, 112], "{screen}");
     let screen = h.screen(159, 50);
-    assert!(screen.contains("williammar⋯ithub.com"), "{screen}");
+    assert!(screen.contains("williamma⋯ithub.com  "), "{screen}");
     assert_eq!(heads(&screen), [32, 86, 111], "{screen}");
 }
 
@@ -3615,7 +3615,12 @@ fn detail_with_checks_and_threads_200x50() {
     let screen = opened_with(with_detail(20_000)).screen(200, 50);
     // What needs attention is listed; what passed is counted.
     assert!(
-        screen.contains("1 failing, 1 running, 1 not known, 1 passing, 1 skipped"),
+        screen.contains("1 failing, 1 running, 1 not known, 1 passing, 1 "),
+        "{screen}"
+    );
+    // NEX-251: the time keeps the word before it.
+    assert!(
+        screen.contains("        skipped · as of just now "),
         "{screen}"
     );
     // NEX-294: rows in columns; a state ngt does not know says what
@@ -8952,7 +8957,7 @@ mod diff_view {
             h.press(KeyCode::Char('V'));
             let one = h.screen(140, 35);
             assert!(one.contains("marked here · sent on leave"), "{one}");
-            assert!(one.contains("2 viewed, 1 not known · 1 to send"), "{one}");
+            assert!(one.contains("at least 2 viewed · 1 to send"), "{one}");
             // On to the next: `docs/SESSION.md`.
             h.press(KeyCode::Char('V'));
             let both = h.screen(140, 35);
@@ -8962,7 +8967,7 @@ mod diff_view {
             h.press(KeyCode::Char('g'));
             let narrow = h.screen(120, 30);
             assert!(
-                narrow.contains("· 2 to send · 2/7 viewed, 1 not known · on"),
+                narrow.contains("· 2 to send · at least 2/7 viewed · on"),
                 "{narrow}"
             );
             assert!(narrow.contains(" · viewed, to send"), "{narrow}");
@@ -11930,7 +11935,7 @@ mod diff_view {
     fn diff_folded_80x24() {
         let h = with_generated(IconSet::Unicode);
         let wide = h.screen(200, 24);
-        assert!(wide.contains("2/7 viewed, 1 not known"), "{wide}");
+        assert!(wide.contains("at least 2/7 viewed · on"), "{wide}");
         let shot = h.screen(80, 24);
         assert!(shot.contains("2 generated files folded"), "{shot}");
         insta::assert_snapshot!(shot);
@@ -11991,6 +11996,127 @@ mod diff_view {
         let mut h = generated_viewed(open_pane(t, generated_sample(), true));
         h.press(KeyCode::Char('}'));
         h
+    }
+
+    /// The diff (read 2 min before now) with GitHub's Viewed marks of its
+    /// first `marked` files, read at `at_ms`: `src/session.rs` is viewed.
+    /// `whole`: that read held every file GitHub lists.
+    fn marks_at(t: Theme, pane: bool, marked: usize, at_ms: i64, whole: bool) -> Harness {
+        use ngt_core::diff::{Viewed, ViewedFiles};
+        let d = generated_sample();
+        let mark = |path: &str| match path {
+            "src/session.rs" => Viewed::Viewed,
+            _ => Viewed::Unviewed,
+        };
+        let files = (d.files.iter().take(marked))
+            .map(|f| (f.path.clone(), mark(&f.path)))
+            .collect();
+        let mut h = open_pane(t, generated_sample(), pane);
+        h.app.update(&Update::Viewed {
+            id: queue()[0].id.clone(),
+            viewed: std::sync::Arc::new(ViewedFiles {
+                head_oid: d.head_oid,
+                files,
+                complete: whole,
+                fetched_at_ms: at_ms,
+            }),
+        });
+        h
+    }
+
+    /// Marks read 2 h before the diff, for the colour frames (#977).
+    pub(super) fn old_marks(t: Theme, pane: bool) -> Harness {
+        marks_at(t, pane, 7, NOW - 2 * HOUR, true)
+    }
+
+    /// #977 (founder 2026-12-10): the header and the files pane say how old
+    /// GitHub's Viewed marks are when they are more than a minute older
+    /// than the diff, or when the last read of them failed; and that the
+    /// count is a floor when the marks are not whole.
+    #[test]
+    fn the_viewed_marks_say_their_age_and_that_they_are_not_whole() {
+        let t = || Theme::new(IconSet::Unicode, false);
+        let read = NOW - 2 * MIN;
+        let old = NOW - 2 * HOUR;
+        for (marked, at_ms, whole, header, pane) in [
+            (7, read, true, "· 1/7 viewed · on ", "FILES 7 · 1 viewed  "),
+            (
+                7,
+                read - MIN,
+                true,
+                "· 1/7 viewed · on ",
+                "FILES 7 · 1 viewed  ",
+            ),
+            (
+                7,
+                read - MIN - 1,
+                true,
+                "· 1/7 viewed (as of 3m ago) · on ",
+                "FILES 7 · 1 viewed (as of 3m ago)",
+            ),
+            (
+                7,
+                old,
+                true,
+                "· 1/7 viewed (as of 2h ago) · on ",
+                "FILES 7 · 1 viewed (as of 2h ago)",
+            ),
+            (
+                6,
+                read,
+                true,
+                "· 1/7 viewed, 1 not known · on ",
+                "FILES 7 · 1 viewed, 1 not known ",
+            ),
+            (
+                6,
+                read,
+                false,
+                "· at least 1/7 viewed · on ",
+                "FILES 7 · at least 1 viewed ",
+            ),
+            (
+                6,
+                old,
+                false,
+                "· at least 1/7 viewed (as of 2h ago) · on ",
+                "FILES 7 · at least 1 viewed (as of 2h ago)",
+            ),
+        ] {
+            let alone = marks_at(t(), false, marked, at_ms, whole).screen(200, 40);
+            assert!(alone.contains(header), "{header}\n{alone}");
+            let beside = marks_at(t(), true, marked, at_ms, whole).screen(140, 35);
+            assert!(beside.contains(pane), "{pane}\n{beside}");
+        }
+        // A failed read of the marks: the stored ones stay, with their age.
+        let mut h = marks_at(t(), false, 7, read, true);
+        h.app.update(&Update::ViewedFailed {
+            id: queue()[0].id.clone(),
+            message: "cannot reach github.com".into(),
+        });
+        let failed = h.screen(200, 40);
+        assert!(
+            failed.contains("· 1/7 viewed (as of 2m ago) · on "),
+            "{failed}"
+        );
+        assert!(failed.contains("viewed marks not read"), "{failed}");
+        // At 80 columns the age is whole still, in its narrow form where it
+        // must be; the rows below do not move.
+        let old_80 = marks_at(t(), false, 7, old, true).screen(80, 24);
+        assert!(old_80.contains("· 1/7 viewed (as of 2h ago)"), "{old_80}");
+        let cut_80 = marks_at(t(), false, 6, old, true).screen(80, 24);
+        assert!(cut_80.contains("· 1/7 viewed, 1 ? (2h ago)"), "{cut_80}");
+        let new_80 = marks_at(t(), false, 7, read, true).screen(80, 24);
+        let below = |s: &str| s.lines().skip(2).map(str::to_owned).collect::<Vec<_>>();
+        assert_eq!(below(&old_80), below(&new_80));
+    }
+
+    /// The age is in `warn`, as other old data's.
+    #[test]
+    fn diff_old_marks_painted() {
+        let t = || Theme::new(IconSet::Unicode, true);
+        insta::assert_snapshot!(painted(&old_marks(t(), false), 120, 14));
+        insta::assert_snapshot!(painted(&old_marks(t(), true), 140, 14));
     }
 
     /// The tree: from 140 columns the files pane shows at once (NEX-258).
@@ -12072,7 +12198,7 @@ mod diff_view {
         assert!(!hidden.contains("FILES 7"), "{hidden}");
         assert!(hidden.contains("files hidden · t shows them"), "{hidden}");
         assert!(
-            hidden.contains("7 files · +40910 −40017 · 2/7 viewed, 1 not known · on 3f7d57f"),
+            hidden.contains("7 files · +40910 −40017 · at least 2/7 viewed · on 3f7d57f"),
             "{hidden}"
         );
         h.press(KeyCode::Char('t'));
@@ -38816,9 +38942,52 @@ mod context_facts {
             [
                 "files    7, +40910 −40017",
                 "seen     3 of 3 files",
-                "viewed   2 of 7, 1 ?"
+                "viewed   at least 2 of 7"
             ]
         );
+    }
+
+    /// NEX-251: two blank cells at least between a value and the keys, at
+    /// each width of the block; a long value gives way, never a key, and
+    /// the keys start in one column in every view.
+    #[test]
+    fn a_value_ends_two_cells_before_the_keys() {
+        let next = || next_view::with_queue(IconSet::Unicode);
+        let filtered = || {
+            let mut h = next();
+            h.press(KeyCode::Char('/'));
+            type_text(&mut h, "title:a-very-long-filter-that-takes-the-room");
+            h.press(KeyCode::Enter);
+            h
+        };
+        let diff = || diff_view::with_tree(IconSet::Unicode);
+        let views: [&dyn Fn() -> Harness; 3] = [&next, &filtered, &diff];
+        for (cols, block) in [(120, 30), (159, 30), (160, 38), (200, 38)] {
+            for (i, make) in views.iter().enumerate() {
+                let screen = make().screen(cols, 40);
+                let rows: Vec<Vec<char>> = (screen.lines())
+                    .map(|l| l.trim_matches('"').chars().collect())
+                    .collect();
+                let text = |r: &[char]| r.iter().collect::<String>();
+                let head = (rows.iter().position(|r| text(r).contains("CONTEXT")))
+                    .unwrap_or_else(|| panic!("no context block:\n{screen}"));
+                assert!(
+                    text(&rows[head][2 + block..]).starts_with("NAVIGATE"),
+                    "{i} at {cols}:\n{screen}"
+                );
+                for row in &rows[head + 1..head + 5] {
+                    assert_eq!(
+                        text(&row[block..2 + block]),
+                        "  ",
+                        "{i} at {cols}:\n{screen}"
+                    );
+                }
+            }
+        }
+        // Where it fits, the value is whole.
+        let wide = next().screen(160, 40);
+        assert!(wide.contains("showing  6 waiting, 1 snoozed "), "{wide}");
+        assert!(next().screen(120, 35).contains("  enter open "));
     }
 
     #[test]
@@ -38863,7 +39032,8 @@ mod context_facts {
         assert_eq!(
             facts(&h),
             [
-                "showing  6 waiting, 1 snoozed",
+                // The tab counts the snoozed one.
+                "showing  6 waiting⋯",
                 "oldest   waits 17h",
                 "filter   none"
             ]
@@ -39097,7 +39267,7 @@ mod context_facts {
         s.queue.sources[0].1 = None;
         let mut h = next_view::opened(IconSet::Unicode);
         next_view::answered(&mut h, s, false, None);
-        assert_eq!(facts(&h)[0], "showing  ? waiting, 1 snoozed");
+        assert_eq!(facts(&h)[0], "showing  ? waiting⋯");
     }
 
     /// Review of #389: a cut event list leaves the pushes not known; core
@@ -39434,6 +39604,8 @@ mod shots {
                 row_preview::answered(ci_board::shown, 120, 35, IconSet::Unicode)
             }),
             view(":next", &|| next_view::with_queue(IconSet::Unicode)),
+            // #962, NEX-251: the path's cells under their heading.
+            view(":next paths", &|| star::paths(IconSet::Unicode)),
             view("ci board", &|| ci_board::shown(IconSet::Unicode)),
             view("checks", &|| ci_view::shown(IconSet::Unicode)),
             view("job log", &|| {
@@ -39495,6 +39667,15 @@ mod shots {
             ("diff code", diff_view::code_coloured(t), 100, 24),
             // NEX-300: moved code, in two files.
             ("diff moved", diff_view::moved_in(t), 120, 35),
+            // #977: Viewed marks older than the diff, in the header and in
+            // the files pane.
+            ("diff old marks", diff_view::old_marks(t, false), 120, 35),
+            (
+                "diff old marks, pane",
+                diff_view::old_marks(t, true),
+                140,
+                35,
+            ),
             // NEX-297: Viewed marks that wait, and their question.
             ("diff marked", diff_view::marks::two_marked(t), 140, 35),
             (
@@ -40316,7 +40497,9 @@ mod preview {
         let h = answered(200, 50, IconSet::Unicode);
         let screen = h.screen(200, 50);
         for text in [
-            "✗ failing · 1 failing, 1 running, 1 not known, 1 passing, 1 skipped",
+            "✗ failing · 1 failing, 1 running, 1 not known, 1 passing, 1 ",
+            // NEX-251: the time keeps the word before it.
+            "         skipped · 2m ago",
             "✗ test (linux)",
             "Review  ◦ review required · asked: org/platform",
             "Size    not known (not read for this head yet) · 1 open thread",
@@ -58135,11 +58318,9 @@ mod star {
         assert!(line(&known, "#4807").contains("✶ "), "mine: {known}");
         assert!(!line(&known, "#311").contains('✶'), "{known}");
         let heads = line(&known, "TITLE");
-        // The number's gap, then the mark's seven cells, blank.
-        assert!(
-            heads.contains(&format!("#{}TITLE", " ".repeat(8))),
-            "{known}"
-        );
+        // The number's gap, then the mark's seven cells: blank over the
+        // star, `PATH` over the path's cells.
+        assert!(heads.contains("#   PATH TITLE"), "{known}");
         assert_eq!(at(heads, "TITLE"), title(&known), "{known}");
         let star = at(line(&known, "#4812"), "✶");
         assert!(heads.chars().nth(star) == Some(' '), "{known}");
@@ -58151,6 +58332,87 @@ mod star {
             line(&ascii, "#4812").contains("& ???? Fix token"),
             "{ascii}"
         );
+    }
+
+    /// NEX-251: each list that draws the path's cells heads them `PATH`,
+    /// over the cells and not over the star. Before the set is whole there
+    /// are no cells, and no heading.
+    #[test]
+    fn every_list_heads_the_paths_cells() {
+        let mut by_number = queue()[0].clone();
+        by_number.id.number = 14437;
+        by_number.pr_ref.full_name = "cli/cli".into();
+        let mut rows = set();
+        rows.push(followed(&by_number, Follow::Chosen));
+        let issue = super::issues_view::rows().remove(0);
+        rows.push(FollowedRow {
+            what: What::Issue(issue.id.clone(), Some(Box::new(issue.clone()))),
+            repo: issue.record.repo.full_name.clone(),
+            follow: Follow::Chosen,
+            past_end: false,
+            standing: None,
+            title: None,
+            waits: None,
+        });
+        let list = || Harness::new(IconSet::Unicode).with(normal());
+        let found = || {
+            let mut h = list();
+            super::search_view::search_for(&mut h, "token refresh");
+            let _ = super::search_view::searches(&mut h);
+            super::search_view::answered(&mut h, 1, super::search_view::found());
+            h
+        };
+        let landed = || {
+            let mut h = super::landed_view::opened(IconSet::Unicode);
+            h.app
+                .update(&Update::Landed(Box::new(super::landed_view::feed())));
+            h
+        };
+        type Make<'a> = &'a dyn Fn() -> Harness;
+        let views: [(&str, Make, u16); 8] = [
+            ("list", &list, 120),
+            (
+                ":next",
+                &|| super::next_view::with_queue(IconSet::Unicode),
+                120,
+            ),
+            ("landed", &landed, 120),
+            (
+                "issues",
+                &|| super::issues_view::open(IconSet::Unicode),
+                120,
+            ),
+            ("search", &found, 120),
+            (
+                "activity",
+                &|| super::activity_view::opened(IconSet::Unicode),
+                120,
+            ),
+            (
+                "activity narrow",
+                &|| super::activity_view::opened(IconSet::Unicode),
+                80,
+            ),
+            (
+                "by PR",
+                &|| super::activity_view::by_pr(IconSet::Unicode),
+                120,
+            ),
+        ];
+        for (name, make, cols) in views {
+            let mut h = make().no_preview();
+            sent(&mut h, rows.clone(), None, 0);
+            let unknown = h.screen(cols, 34);
+            assert!(!unknown.contains("PATH"), "{name}: {unknown}");
+            sent(&mut h, rows.clone(), Some(NOW - MIN), 0);
+            let screen = h.screen(cols, 34);
+            let star = at(line(&screen, "✶ ????"), "✶");
+            assert_eq!(
+                at(line(&screen, "PATH"), "PATH"),
+                star + 2,
+                "{name}: {screen}"
+            );
+        }
     }
 
     /// Another account: the old account's stars go with its views (review

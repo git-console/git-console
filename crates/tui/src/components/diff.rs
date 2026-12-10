@@ -1127,6 +1127,48 @@ struct Pane {
     before: Option<String>,
 }
 
+/// What GitHub's Viewed marks say of the files of one head (#977).
+struct MarksSaid {
+    viewed: usize,
+    files: usize,
+    /// Files with no mark.
+    not_known: usize,
+    /// ngt read the mark of every file GitHub lists; else the count is a
+    /// floor (`ViewedFiles::complete`).
+    whole: bool,
+    /// The time of the oldest mark, when it is more than a minute older
+    /// than the diff, or when the last read of the marks failed.
+    old_at: Option<i64>,
+}
+
+impl MarksSaid {
+    /// `1/5 viewed, 1 not known` and `(as of 2h ago)`; `at least 1/5
+    /// viewed` of a set that is not whole. Where `room` is short, the age
+    /// takes its narrow form, then what is not known.
+    fn said(&self, count: &str, room: usize, now_ms: i64) -> (String, Option<String>) {
+        let (long, short) = match (self.whole, self.not_known) {
+            (false, _) => (format!("at least {count} viewed"), None),
+            (true, 0) => (format!("{count} viewed"), None),
+            (true, n) => (
+                format!("{count} viewed, {n} not known"),
+                Some(format!("{count} viewed, {n} ?")),
+            ),
+        };
+        let Some(age) = self.old_at.map(|at| ago(now_ms, at)) else {
+            return (long, None);
+        };
+        let (whole, narrow) = (format!("(as of {age})"), format!("({age})"));
+        let fits = |words: &str, age: &str| width(words) + 1 + width(age) <= room;
+        if fits(&long, &whole) {
+            (long, Some(whole))
+        } else if fits(&long, &narrow) {
+            (long, Some(narrow))
+        } else {
+            (short.unwrap_or(long), Some(narrow))
+        }
+    }
+}
+
 pub struct DiffView {
     pr: PrSummary,
     /// A diff between two versions, not the PR's diff (NEX-233).
@@ -1900,6 +1942,27 @@ impl DiffView {
             (Some(d), Some(v)) => v.head_oid == d.diff.head_oid,
             _ => false,
         }
+    }
+
+    /// What GitHub's marks for this diff's head say (#977). `None`: no
+    /// marks for it.
+    fn marks_said(&self) -> Option<MarksSaid> {
+        if !self.viewed_known() {
+            return None;
+        }
+        let (d, v) = (self.diff.as_ref()?, self.viewed.as_ref()?);
+        let behind = d.diff.fetched_at_ms.saturating_sub(v.fetched_at_ms);
+        let old = self.viewed_error.is_some() || behind > super::pr_list::STALE_AFTER_MS;
+        let marks = &self.file_viewed;
+        Some(MarksSaid {
+            viewed: (marks.iter())
+                .filter(|m| **m == Some(Viewed::Viewed))
+                .count(),
+            files: marks.len(),
+            not_known: marks.iter().filter(|m| m.is_none()).count(),
+            whole: v.complete,
+            old_at: old.then_some(v.fetched_at_ms),
+        })
     }
 
     /// The marks `V` set and did not send yet (NEX-297): for the PR's diff
@@ -4644,27 +4707,26 @@ impl DiffView {
         }
         // GitHub's Viewed marks (NEX-156): only when they are for this
         // head. A file without a mark is not known, never "unviewed".
-        if self.viewed_known() && !pane && filtering.is_none() {
-            let seen = self
-                .file_viewed
-                .iter()
-                .filter(|v| **v == Some(Viewed::Viewed))
-                .count();
-            let unknown = self.file_viewed.iter().filter(|v| v.is_none()).count();
-            let mut text = format!("· {seen}/{} viewed", self.file_viewed.len());
-            if unknown > 0 {
-                text.push_str(&format!(", {unknown} not known"));
-            }
-            text.push(' ');
-            // Before the head: a narrow header keeps it.
-            spans.insert(viewed_at, Span::raw(text));
-        }
-        // The marks `V` set that wait (NEX-297), also when GitHub's are not
-        // known or `/` filters: what leaves is always said.
-        // Before GitHub's count: a narrow header keeps it.
+        // Before the head: a narrow header keeps it.
+        // First the marks `V` set that wait (NEX-297), also when GitHub's
+        // are not known or `/` filters: what leaves is always said.
+        let mut marks = Vec::new();
         if let Some(text) = self.to_send().filter(|_| !pane) {
-            spans.insert(viewed_at, Span::styled(format!("· {text} "), t.pending));
+            marks.push(Span::styled(format!("· {text} "), t.pending));
         }
+        if let Some(m) = self.marks_said()
+            && !pane
+            && filtering.is_none()
+        {
+            let used: usize = (spans[..viewed_at].iter().chain(&marks))
+                .map(|s| width(&s.content))
+                .sum();
+            let count = format!("{}/{}", m.viewed, m.files);
+            let (words, age) = m.said(&count, cols.saturating_sub(used + 2), ctx.now_ms);
+            marks.push(Span::raw(format!("· {words} ")));
+            marks.extend(age.map(|a| Span::styled(format!("{a} "), t.warn)));
+        }
+        spans.splice(viewed_at..viewed_at, marks);
         if let Some(e) = &self.viewed_error {
             spans.push(Span::styled(
                 format!(" · viewed marks not read: {}", clean(e)),
@@ -6224,21 +6286,9 @@ impl DiffView {
             ];
             // GitHub's Viewed count, as the header says it without the
             // pane (NEX-258): only when the marks are for this head.
-            let mut viewed_text = None;
-            if self.viewed_known() {
-                let viewed = self
-                    .file_viewed
-                    .iter()
-                    .filter(|v| **v == Some(Viewed::Viewed))
-                    .count();
-                let unknown = self.file_viewed.iter().filter(|v| v.is_none()).count();
-                let mut text = format!(" · {viewed} viewed");
-                if unknown > 0 {
-                    text.push_str(&format!(", {unknown} not known"));
-                }
-                viewed_text = Some(Span::styled(text, t.muted));
-            }
             let mut line = left;
+            let to_send =
+                (self.to_send()).map(|text| Span::styled(format!(" · {text}"), t.pending));
             let right = [
                 Span::styled("order ", t.faint),
                 Span::raw(d.order.label()),
@@ -6248,12 +6298,14 @@ impl DiffView {
             let w = |spans: &[Span]| spans.iter().map(|s| width(&s.content)).sum::<usize>();
             // The counts first, then the order when it fits: a fact before
             // a mode, which `O`'s note also says (review of #368).
-            if let Some(v) = viewed_text {
-                line.push(v);
+            if let Some(m) = self.marks_said() {
+                let used = w(&line) + to_send.as_ref().map_or(0, span_width);
+                let count = m.viewed.to_string();
+                let (words, age) = m.said(&count, room.saturating_sub(used + 3), ctx.now_ms);
+                line.push(Span::styled(format!(" · {words}"), t.muted));
+                line.extend(age.map(|a| Span::styled(format!(" {a}"), t.warn)));
             }
-            if let Some(text) = self.to_send() {
-                line.push(Span::styled(format!(" · {text}"), t.pending));
-            }
+            line.extend(to_send);
             if let Some(gap) = room.checked_sub(w(&line) + w(&right) + 1) {
                 line.push(Span::raw(" ".repeat(gap + 1)));
                 line.extend(right);
@@ -7356,17 +7408,14 @@ impl Component for DiffView {
                 |(done, all, ..)| format!("{done} of {all} files"),
             ),
         ));
-        let viewed = if self.viewed_known() {
-            let marks = &self.file_viewed;
-            let viewed = marks.iter().filter(|v| **v == Some(Viewed::Viewed)).count();
-            let unknown = marks.iter().filter(|v| v.is_none()).count();
-            let mut text = format!("{viewed} of {}", marks.len());
-            if unknown > 0 {
-                text.push_str(&format!(", {unknown} ?"));
+        let viewed = match self.marks_said() {
+            // The header and the pane say how old they are (#977).
+            Some(m) if !m.whole => format!("at least {} of {}", m.viewed, m.files),
+            Some(m) if m.not_known > 0 => {
+                format!("{} of {}, {} ?", m.viewed, m.files, m.not_known)
             }
-            text
-        } else {
-            NOT_KNOWN.to_owned()
+            Some(m) => format!("{} of {}", m.viewed, m.files),
+            None => NOT_KNOWN.to_owned(),
         };
         facts.push(Fact::new("viewed", viewed));
         facts

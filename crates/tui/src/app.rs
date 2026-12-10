@@ -306,7 +306,13 @@ const GRID_ROWS: usize = 4;
 const LARGE_ROWS: u16 = 4 + GRID_ROWS as u16;
 /// The context block's width in the large header.
 const CONTEXT_W: usize = 30;
-/// Its width from `ROOMY` columns (NEX-283): an account or a fact of 28
+/// The context block's label column.
+const FACT_LABEL_W: usize = 9;
+/// Blank cells between a fact's value and the first key (NEX-251), as
+/// between two columns of keys (`grid_fits`): with one, the key read as a
+/// word of the value (`1 snoozed enter open`).
+const FACT_GAP: usize = 2;
+/// Its width from `ROOMY` columns (NEX-283): an account or a fact of 27
 /// cells shows whole. The key columns then share the rest equally: 32
 /// each at 200 columns, so each one can still hold two sub-columns.
 const CONTEXT_ROOMY: usize = 38;
@@ -6428,11 +6434,11 @@ impl App {
             let mut spans = vec![Span::raw("  ")];
             match context.get(row) {
                 Some(fact) => {
-                    let value_w = ctx_w.saturating_sub(10);
+                    let value_w = ctx_w.saturating_sub(FACT_LABEL_W + FACT_GAP);
                     let value = fit_fact(&fact.value, value_w, t.icons.ellipsis);
-                    spans.push(Span::styled(pad(fact.label, 9), t.muted));
+                    spans.push(Span::styled(pad(fact.label, FACT_LABEL_W), t.muted));
                     spans.push(Span::styled(
-                        pad(&value, ctx_w.saturating_sub(9)),
+                        pad(&value, ctx_w.saturating_sub(FACT_LABEL_W)),
                         if fact.warn { t.warn } else { t.body },
                     ));
                 }

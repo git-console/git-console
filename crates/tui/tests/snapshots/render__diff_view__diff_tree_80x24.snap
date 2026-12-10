@@ -4,7 +4,7 @@ expression: "tree_in_place(IconSet::Unicode).screen(80, 24)"
 ---
 " ngt · #4812 › diff                                               synced 2m ago "
 " org/api-gateway#4812 · on 3f7d57f · 3/3 seen · unified (auto) · moves partial  "
-" FILES 7 · 2 viewed, 1 not known                                     order path "
+" FILES 7 · at least 2 viewed                                         order path "
 " assets/                                                                        "
 "   D   logo.png                                                         +0 −0   "
 " docs/                                                                          "

@@ -243,10 +243,12 @@ actionable.
   tabs showed `?` in the hero's first frame (NEX-227). The hand-drawn
   shell screen in `films.js` prints `:next` in its order (by WAIT): a
   world change that moves a wait can move its rows.
-- `preview::fact` wraps at plain spaces only. A phrase that must stay
-  on one row (a time: `when`, "just now") joins its words with
-  `GLUE` (U+00A0); `fact` shows it as plain spaces after the wrap
-  (NEX-227). Host text never holds U+00A0 (`clean`, NEX-242).
+- A fact line wraps with `text::wrap_fact`, through `preview::fact`,
+  `preview::padded`, `hang` or `labelled_rows` (NEX-251): it keeps a time
+  (`ago`) with the word before it. Another phrase that must stay on one
+  row joins its words with `GLUE` (U+00A0), which shows as plain spaces
+  after the wrap (NEX-227). Host text never holds U+00A0 (`clean`,
+  NEX-242); it wraps with `wrap_line` or `wrap_line_to`.
 - The list's preview (NEX-254, `components/preview.rs`) draws its
   facts from the list's row and its description from
   `Update::Preview` (a cache read, `Command::Preview`, sent from
@@ -1105,3 +1107,6 @@ actionable.
   `shipped::groups`, never look a row up by pointer per row (quadratic at
   5,000 rows). A view's text for the copy menu's last row comes from
   `Component::shared_text` (`CopyWhat::Text`).
+- The heading over the path's cells is `follow::PATH_HEAD` (a column of
+  cells alone) or `follow::MARK_HEAD` (a mark with its star): never a
+  literal. A list draws it only with the column.

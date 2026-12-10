@@ -1,0 +1,31 @@
+---
+source: crates/tui/tests/render.rs
+expression: "painted(&old_marks(t(), true), 140, 14)"
+---
+ ngt · torben@github.com · Needs my review › #4812 › diff                                                                     synced 2m ago
+ccccc
+ org/api-gateway#4812 · on 3f7d57f · unified (auto) · moves partial                                        0 of 3 files seen · 0 of 7 lines
+...................................................yyyyyyyyyyyyyyyy
+ FILES 7 · 1 viewed (as of 2h ago) order path │   2 generated files folded · z shows them                                                  ┃
+...................yyyyyyyyyyyyyyy.........................................................................................................c
+ assets/                                      │─ M src/session.rs  +2 −1 · 1 thread · viewed · not seen · file 1/7 ────────────────────────┃
+.................................................y...............ggggrrr...................................................................c
+   D   logo.png                       +0 −0   │       ⋯ 81 unchanged lines · lines 82-86 · impl Session { · ◦ not seen                     ┃
+...r.................................gggrrr..............................................................ccccccccccccc.....................c
+ docs/                                        │▌ 82 82       fn refresh(&mut self) {                                                       ┃
+...........................................................................................................................................c
+   R ◦ SESSION.md                     +1 −0   │▌ 83 83           let token = cache.get();                                                  ┃
+...m.c...............................gggrrr................................................................................................c
+ fixtures/                                    │▌ 84    -         let _guard = lock.lock();                                                 ⋅
+...............................................r.rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr
+   M   big.json               +40000 −40000   │▌◉   84 +         let guard = lock.lock();                                                  +
+...y.........................gggggggrrrrrrr....gcgggggggggggggggggggggggggggggggggggggggg..................................................g
+ src/                                         │▌        ▸ ◉ lena-s · 1h ago: This lock is held across the await. · 1 reply                 ~
+..........................................................cc...............................................................................y
+   A ◦ lock.rs                        +3 −0   │▌    85 +         drop(guard);                                                              ⋅
+...g.c...............................gggrrr....g.gggggggggggggggggggggggggggg
+   M ◦ session.rs                  +2 −1 ◉1 V │▌ 85 86           if token.expired() {                                                      +
+...y.c............................gggrrrccc................................................................................................g
+ ✓ seen  ◒ partly  ◦ not yet  V viewed        │▌         \ No newline at end of file                                                       ~
+...........................................................................................................................................y
+ j/k scroll · : command · ]/[ hunks · }/{ files · n/N threads · / filter · A activity · L landed · tab files · esc back · ? all keys

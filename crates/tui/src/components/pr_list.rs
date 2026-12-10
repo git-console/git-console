@@ -31,7 +31,7 @@ use super::popup::{Choice, centred, skip_to};
 use super::rows::{Gone, Place, Places};
 use super::status::{Fresh, Message};
 use super::tabs::Fit;
-use super::text::{clean, fit, fit_middle, right, width};
+use super::text::{cell, clean, fit, fit_middle, right, width};
 use super::{Component, Ctx, Fact};
 use crate::action::{Action, Goal};
 use crate::event::AppEvent;
@@ -2113,7 +2113,8 @@ impl Component for PrListView {
         header.push_str(&right("#", c.number, ell));
         header.push(' ');
         if c.star {
-            header.push_str(&" ".repeat(super::follow::MARK_W));
+            let w = super::follow::MARK_W;
+            header.push_str(&cell(super::follow::MARK_HEAD, w, ell));
         }
         let title = match one_repo.filter(|_| c.repo == 0) {
             Some(repo) => format!("TITLE in {repo}"),

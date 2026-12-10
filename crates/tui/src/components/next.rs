@@ -2203,13 +2203,16 @@ impl NextView {
         // `fit` cuts a head to its column, so the heads stay over their
         // columns on a narrow screen.
         let ell = t.icons.ellipsis;
-        // Over the star's cells, if any: blank.
-        let star = if c.star { super::follow::MARK_W } else { 0 };
+        // Over the mark's cells, if any.
+        let (mark, w) = if c.star {
+            (super::follow::MARK_HEAD, super::follow::MARK_W)
+        } else {
+            ("", 0)
+        };
         let mut text = format!(
-            "{:7}{}  {:star$}{}",
+            "{:7}{}  {mark:<w$}{}",
             "",
             fit("PR", c.pr, ell),
-            "",
             fit("TITLE", c.title, ell),
         );
         if c.why > 0 {
@@ -2675,7 +2678,7 @@ impl Component for NextView {
             n => format!(", {n} outside"),
         };
         let showing = match (self.matched(), self.snoozed()) {
-            // The tab counts the snoozed: a value has 20 to 28 cells.
+            // The tab counts the snoozed: a value has 19 to 27 cells.
             (n, false) if n == self.tab_held() && self.outside > 0 => {
                 format!("{waiting} waiting{outside}")
             }
