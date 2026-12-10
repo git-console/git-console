@@ -12764,6 +12764,290 @@ async fn a_resync_keeps_the_first_attempts() {
     );
 }
 
+/// #987: a table with a foreign key to a table of the history loses its
+/// rows when a resync swaps them, so it is copied with them
+/// (`HISTORY`) or kept (`HISTORY_KEPT`). Step 97's revert lists were in
+/// neither, and a reverted change read as released.
+#[test]
+fn a_resync_forgets_no_table_under_the_history() {
+    use super::write::{HISTORY, HISTORY_KEPT};
+    let dir = Dir::new("resync-tables");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let conn = Connection::open(cache.path()).unwrap();
+    let links: Vec<(String, String)> = conn
+        .prepare(
+            "SELECT m.name, f.\"table\" FROM sqlite_master m, pragma_foreign_key_list(m.name) f
+             WHERE m.type = 'table'",
+        )
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    let held = |t: &str| HISTORY.contains(&t) || HISTORY_KEPT.contains(&t);
+    let under: Vec<&(String, String)> = links.iter().filter(|(_, parent)| held(parent)).collect();
+    assert!(under.len() >= 5, "the query found the keys: {under:?}");
+    let forgotten: Vec<_> = under.iter().filter(|(t, _)| !held(t)).collect();
+    assert_eq!(forgotten, Vec::<&&(String, String)>::new());
+    // Parents come first, or the swap breaks a key.
+    for (table, parent) in under {
+        let at = |t: &str| HISTORY.iter().position(|h| *h == t);
+        if let (Some(table), Some(parent)) = (at(table), at(parent)) {
+            assert!(parent < table, "{table} before {parent}");
+        }
+    }
+}
+
+/// A cache of one repo for the resync tests below: events as `(ID, time)`,
+/// landings as `(commit, event ID, the commits it reverts)`, the chain
+/// from its lowest row (the frontier) with what each row reverts. Its
+/// event history is complete from `since`, as a sync at `now` read it.
+struct History<'a> {
+    now: i64,
+    since: i64,
+    events: &'a [(u64, i64)],
+    landings: &'a [(char, u64, &'a str)],
+    chain: &'a [(char, &'a str)],
+}
+
+impl History<'_> {
+    fn store(&self, path: &std::path::Path) {
+        let o = |c: char| c.to_string().repeat(40);
+        let conn = Connection::open(path).unwrap();
+        conn.execute_batch(
+            "PRAGMA foreign_keys = ON;
+             INSERT INTO repos (repo_db_id, node_id, full_name, is_private, fetched_at_ms)
+               VALUES (7, 'R_7', 'o/r', 0, 1);",
+        )
+        .unwrap();
+        for (i, (id, at)) in self.events.iter().enumerate() {
+            conn.execute(
+                "INSERT INTO events (event_key, repo_db_id, kind, git_ref, occurred_at,
+                                     occurred_at_ms, fetched_at_ms, seq)
+                 VALUES ('activity:' || ?1, 7, 'push', 'refs/heads/main', 't', ?2, 1, ?3)",
+                rusqlite::params![*id as i64, at, i as i64 + 1],
+            )
+            .unwrap();
+        }
+        for (i, (c, event, reverts)) in self.landings.iter().enumerate() {
+            conn.execute(
+                "INSERT INTO landed_events VALUES ('activity:' || ?1, 'done')",
+                [*event as i64],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO landed_commits (repo_db_id, oid, event_key, position, headline,
+                                             pr_state, mapped_seq, reverts_known)
+                 VALUES (7, ?1, 'activity:' || ?2, 0, 'landing', 'none', ?3, 1)",
+                rusqlite::params![o(*c), *event as i64, i as i64 + 1],
+            )
+            .unwrap();
+            for t in reverts.chars() {
+                conn.execute(
+                    "INSERT INTO landed_revert_targets VALUES (7, ?1, ?2)",
+                    [o(*c), o(t)],
+                )
+                .unwrap();
+            }
+        }
+        for (i, (c, reverts)) in self.chain.iter().enumerate() {
+            conn.execute(
+                "INSERT INTO main_chain (repo_db_id, oid, seq, reverts_known)
+                 VALUES (7, ?1, ?2, 1)",
+                rusqlite::params![o(*c), i as i64 + 1],
+            )
+            .unwrap();
+            for t in reverts.chars() {
+                conn.execute(
+                    "INSERT INTO chain_revert_targets VALUES (7, ?1, ?2)",
+                    [o(*c), o(t)],
+                )
+                .unwrap();
+            }
+        }
+        conn.execute(
+            "INSERT INTO event_sync (repo_db_id, complete_since_ms, last_attempt_ms)
+             VALUES (7, ?1, ?2)",
+            [self.since, self.now],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO landed_sync (repo_db_id, last_attempt_ms, frontier_oid)
+             VALUES (7, ?1, ?2)",
+            rusqlite::params![self.now, self.chain.first().map(|(c, _)| o(*c))],
+        )
+        .unwrap();
+    }
+
+    /// `self` read again as `fresh`: the cache after the swap.
+    async fn resynced(&self, name: &str, fresh: &History<'_>) -> (Dir, Cache, (usize, usize)) {
+        let dir = Dir::new(name);
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        self.store(cache.path());
+        let conn = Connection::open(cache.path()).unwrap();
+        conn.execute_batch(
+            "INSERT INTO event_pr_reads (event_key, repo_db_id, read_at_ms, pr_number, head_oid,
+                                         additions, deletions, changed_files)
+               SELECT event_key, repo_db_id, 5, 42, printf('%040d', seq), 3, 2, 1 FROM events;
+             INSERT INTO meta (key, value) VALUES ('event_seq', '9'), ('landed_seq', '9')
+               ON CONFLICT (key) DO UPDATE SET value = excluded.value;",
+        )
+        .unwrap();
+        drop(conn);
+        let fresh_dir = Dir::new(&format!("{name}-fresh"));
+        let scratch = Cache::open(&fresh_dir.0, &owner(1, "repo")).unwrap();
+        fresh.store(scratch.path());
+        let path = scratch.path().to_owned();
+        drop(scratch);
+        let counts = cache.swap_repo_history(path, 7).await.unwrap();
+        (dir, cache, counts)
+    }
+}
+
+/// Each row of `sql`, its columns as one text.
+fn texts(cache: &Cache, sql: &str) -> Vec<String> {
+    Connection::open(cache.path())
+        .unwrap()
+        .prepare(sql)
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap()
+}
+
+const RESYNC_DAY: i64 = 86_400_000;
+
+/// #987: a resync takes the lists of commits that one commit reverts
+/// (step 97) with their landings and chain rows. Without them a squash of
+/// two reverts read as "reverts nothing", for good. The frontier of a
+/// walk cut at its page cap comes too: its chain row is there first, or
+/// the schema refuses it and the whole resync of a busy repo fails.
+#[tokio::test]
+async fn a_resync_takes_the_revert_lists_and_the_frontier() {
+    let now = 1_000 * RESYNC_DAY;
+    let old = History {
+        now,
+        since: now - 90 * RESYNC_DAY,
+        events: &[(1, now - RESYNC_DAY)],
+        landings: &[('f', 1, "")],
+        chain: &[('f', "")],
+    };
+    let fresh = History {
+        now,
+        since: now - 90 * RESYNC_DAY,
+        events: &[(1, now - RESYNC_DAY), (2, now - 1)],
+        landings: &[('f', 1, ""), ('9', 2, "ab")],
+        chain: &[('e', "cd"), ('f', ""), ('9', "ab")],
+    };
+    let (_dir, cache, _) = old.resynced("resync-reverts", &fresh).await;
+    let targets = |table: &str| {
+        texts(
+            &cache,
+            &format!(
+                "SELECT substr(oid, 1, 1) || substr(target_oid, 1, 1) FROM {table} ORDER BY 1"
+            ),
+        )
+    };
+    assert_eq!(targets("landed_revert_targets"), ["9a", "9b"]);
+    assert_eq!(targets("chain_revert_targets"), ["9a", "9b", "ec", "ed"]);
+    assert_eq!(
+        texts(&cache, "SELECT frontier_oid FROM landed_sync"),
+        ["e".repeat(40)]
+    );
+}
+
+/// #987: a resync of a busy repo reads the newest events only (here the
+/// last 2 days), and later syncs read back 30 days. An older event stays
+/// as it is stored, with its number. Past the 30 days its landing stays
+/// too: no sync maps it again. A newer landing is mapped again, as the
+/// new chain does not hold it. No event and no commit is stored twice,
+/// and what the fresh read covers is the fresh read's alone. What GitHub
+/// said of a push's PR stays with each event.
+#[tokio::test]
+async fn a_resync_keeps_the_events_it_does_not_reach() {
+    let now = 1_000 * RESYNC_DAY;
+    let day = |n: i64| now - n * RESYNC_DAY;
+    let old = History {
+        now: now - 10,
+        since: day(85),
+        events: &[
+            (1, day(80)),
+            (2, day(40)),
+            (3, day(39)),
+            (4, day(10)),
+            (5, day(2)),
+            (6, day(1)),
+            (7, day(1)),
+        ],
+        // `f` landed long ago, and the fresh read finds it landed now.
+        landings: &[
+            ('a', 1, ""),
+            ('b', 2, "de"),
+            ('f', 3, ""),
+            ('c', 4, ""),
+            ('8', 6, ""),
+        ],
+        chain: &[('c', ""), ('8', "")],
+    };
+    let fresh = History {
+        now,
+        since: day(2),
+        // The cap cut the read at event 5's moment, after event 8.
+        // GitHub does not list event 7 any more.
+        events: &[(8, day(2)), (6, day(1)), (9, now - 1)],
+        landings: &[('8', 6, ""), ('f', 9, "")],
+        chain: &[('8', ""), ('f', "")],
+    };
+    let (_dir, cache, counts) = old.resynced("resync-older", &fresh).await;
+    assert_eq!(
+        texts(
+            &cache,
+            "SELECT substr(event_key, 10) || ' ' || seq FROM events ORDER BY seq"
+        ),
+        ["1 1", "2 2", "3 3", "4 4", "5 5", "8 10", "6 11", "9 12"]
+    );
+    assert_eq!(
+        texts(
+            &cache,
+            "SELECT substr(oid, 1, 1) || substr(event_key, 10) FROM landed_commits
+             ORDER BY mapped_seq"
+        ),
+        ["a1", "b2", "86", "f9"]
+    );
+    assert_eq!(counts, (8, 4));
+    assert_eq!(
+        texts(
+            &cache,
+            "SELECT substr(event_key, 10) FROM landed_events ORDER BY 1"
+        ),
+        ["1", "2", "3", "6", "9"],
+        "event 4 is mapped again"
+    );
+    assert_eq!(
+        texts(
+            &cache,
+            "SELECT substr(target_oid, 1, 1) FROM landed_revert_targets ORDER BY 1"
+        ),
+        ["d", "e"]
+    );
+    assert_eq!(
+        texts(
+            &cache,
+            "SELECT substr(event_key, 10) FROM event_pr_reads WHERE additions = 3 ORDER BY 1"
+        ),
+        ["1", "2", "3", "4", "5", "6"]
+    );
+    // The history is complete from where the fresh read ends, no earlier.
+    assert_eq!(
+        texts(
+            &cache,
+            "SELECT CAST(complete_since_ms AS TEXT) FROM event_sync"
+        ),
+        [day(2).to_string()]
+    );
+}
+
 /// Step 98 (NEX-440) upgrades a cache in place. A run stored at attempt
 /// 1 holds attempt 1's own times: they become its first attempt (an end
 /// only once it ended). A run stored at a later attempt holds that
@@ -21295,7 +21579,8 @@ mod flow_rows {
                     prerelease: None,
                     released_at_ms: None,
                     reverted_at_ms: None,
-                    gone: false,
+                    drop_revert: true,
+                    gone: Some(false),
                 })
                 .collect();
             RepoRows {
@@ -21811,7 +22096,8 @@ mod flow_rows {
             prerelease: None,
             released_at_ms: None,
             reverted_at_ms: None,
-            gone: false,
+            drop_revert: true,
+            gone: Some(false),
         };
         let hour = |ms: i64| ms.div_euclid(crate::landed::HOUR_MS);
         let mut conn = crate::history_file::open(&file, cache.account())
@@ -30005,6 +30291,55 @@ mod flow_rows {
         );
     }
 
+    /// #987: the branch lost a landing that a force push dropped (#902),
+    /// but not while a walk has still to read the chain down to it: it
+    /// may be there. The history file then says neither.
+    #[tokio::test]
+    async fn a_landing_below_a_cut_chain_is_not_lost() {
+        use crate::landed::Frontier;
+        let main = "refs/heads/main";
+        // `b` lands, then `c`; a force push takes `c` off the branch.
+        let mut forced = ev(20, "force_push", main, 'a');
+        forced.before_oid = Some(oid('c'));
+        let events = vec![ev(24, "push", main, 'b'), ev(23, "push", main, 'c'), forced];
+        let (_dir, cache) = setup("cut-not-lost", events).await;
+        let commits = vec![
+            commit(20, 'a', 0, PrLink::None, None),
+            commit(23, 'c', 0, PrLink::None, None),
+            commit(24, 'b', 0, PrLink::None, None),
+        ];
+        let mut l = landed(commits, &[20, 23, 24], vec![]);
+        l.chain = Some(crate::landed::ChainUpdate {
+            reset: true,
+            cut_above: None,
+            rows: vec![(oid('a'), 2), (oid('b'), 1)],
+        });
+        l.frontier = Frontier::Set(oid('b'));
+        cache.record_landed(l, T, T).await.unwrap();
+        let said = async || {
+            let filter = crate::landed::Filter::default();
+            let feed = cache
+                .landed_feed(filter, T - 86_400_000, T, vec![1], true)
+                .await
+                .unwrap();
+            let conn = crate::cache::history::connect(cache.path()).unwrap();
+            let kept = crate::cache::history::rows_up_to(&conn, 1, T, 100)
+                .unwrap()
+                .unwrap();
+            ['a', 'c'].map(|c| {
+                let row = feed.rows.iter().find(|r| r.oid == oid(c)).unwrap();
+                let kept = kept.landings.iter().find(|l| l.oid == oid(c)).unwrap();
+                (row.rewritten, kept.gone)
+            })
+        };
+        assert_eq!(said().await, [(false, Some(false)), (false, None)]);
+        // The walk ended and did not find it.
+        let mut l = landed(vec![], &[], vec![]);
+        l.frontier = Frontier::Clear;
+        cache.record_landed(l, T + 1, T + 1).await.unwrap();
+        assert_eq!(said().await, [(false, Some(false)), (true, Some(true))]);
+    }
+
     /// NEX-356: GitHub has no such commit (`object(oid:)` answers
     /// `null`). It stays "not known" and is asked again after a quarter
     /// of its age at that answer, at least `RERUN_EVERY`, not in every
@@ -30070,7 +30405,9 @@ mod flow_rows {
     /// NEX-333: a rollup is read in every sync in the first hour after its
     /// landing, as checks start; then a pass or "no checks" is final, and
     /// a failure is read again after `RERUN_EVERY`, or a quarter of its
-    /// age. A failure's names go with the read that brought them.
+    /// age. A failure's names go with the read that brought them: a read
+    /// that says it failed and brings no names leaves an older read that
+    /// names a failure as it is, and due (#987).
     #[tokio::test]
     async fn rollups_are_read_again_until_they_settle() {
         use crate::landed::{RERUN_EVERY, ROLLUP_SETTLE, RollupChecks};
@@ -30134,17 +30471,107 @@ mod flow_rows {
             due(cache.clone(), later + age / 4).await,
             (vec![oid('d')], vec![])
         );
-        // A read drops the names it does not bring: they are read again.
+        // #987: GitHub says it still failed, and the read of its checks
+        // failed. The names stay, as of their own read, and the landing
+        // stays red, not "not known". It is due again at once.
+        let again = later + age / 4;
+        let stored = || {
+            rusqlite::Connection::open(cache.path())
+                .unwrap()
+                .query_row(
+                    "SELECT rollup_state, rollup_read_ms, rollup_failed FROM landed_commits
+                     WHERE oid = ?1",
+                    [oid('d')],
+                    |r| {
+                        let names: Option<String> = r.get(2)?;
+                        let name = ["CodSpeed", "buildkite/bun"]
+                            .into_iter()
+                            .find(|n| names.as_ref().is_some_and(|all| all.contains(n)));
+                        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, name))
+                    },
+                )
+                .unwrap()
+        };
+        let ci = async || {
+            let filter = crate::landed::Filter::default();
+            let feed = cache
+                .landed_feed(filter, T - 86_400_000, again + 1, vec![1], true)
+                .await
+                .unwrap();
+            feed.rows.iter().find(|r| r.oid == oid('d')).unwrap().ci
+        };
+        for state in ["FAILURE", "ERROR"] {
+            let mut l = landed(vec![], &[], vec![]);
+            l.rollups.states = vec![rollup('d', Some(state))];
+            cache.record_landed(l, again, again).await.unwrap();
+            assert_eq!(stored(), ("FAILURE".into(), later, Some("CodSpeed")));
+            assert_eq!(ci().await, crate::landed::Ci::Fail);
+            assert_eq!(
+                due(cache.clone(), again + 1).await,
+                (vec![oid('d')], vec![])
+            );
+        }
+        // The next read brings its checks: they replace the names.
         let mut l = landed(vec![], &[], vec![]);
         l.rollups.states = vec![rollup('d', Some("FAILURE"))];
+        l.rollups.checks = vec![RollupChecks {
+            oid: oid('d'),
+            failed: vec![failed_check("buildkite/bun")],
+            push: Vec::new(),
+            passed: Vec::new(),
+        }];
+        cache.record_landed(l, again + 2, again + 2).await.unwrap();
+        assert_eq!(
+            stored(),
+            ("FAILURE".into(), again + 2, Some("buildkite/bun"))
+        );
+        assert_eq!(due(cache.clone(), again + 3).await, (vec![], vec![]));
+        // A list that says "cancelled" only is no failure to keep: a check
+        // can fail after it, and the state stays (Buildkite, after a
+        // cancelled CodSpeed). With no names read, it is not known.
+        let cancelled = crate::landed::RollupCheck {
+            failed: 0,
+            cancelled: Some(1),
+            checks: Some(Vec::new()),
+            ..failed_check("CodSpeed")
+        };
+        let mut l = landed(vec![], &[], vec![]);
+        l.rollups.states = vec![rollup('d', Some("FAILURE"))];
+        l.rollups.checks = vec![RollupChecks {
+            oid: oid('d'),
+            failed: vec![cancelled],
+            // Its rows with stored runs do not read this list.
+            push: vec![failed_check("CI")],
+            passed: Vec::new(),
+        }];
         cache
-            .record_landed(l, later + age / 4, later + age / 4)
+            .record_landed(l.clone(), again + 3, again + 3)
             .await
             .unwrap();
+        assert_eq!(stored().2, Some("CodSpeed"));
+        l.rollups.checks.clear();
+        cache.record_landed(l, again + 4, again + 4).await.unwrap();
+        assert_eq!(stored(), ("FAILURE".into(), again + 4, None));
+        assert_eq!(ci().await, crate::landed::Ci::Unknown);
         assert_eq!(
-            due(cache.clone(), later + age / 4 + 1).await,
+            due(cache.clone(), again + 5).await,
             (vec![], vec![oid('d')])
         );
+        // A state that did not fail drops any list.
+        let mut l = landed(vec![], &[], vec![]);
+        l.rollups.states = vec![rollup('d', Some("FAILURE"))];
+        l.rollups.checks = vec![RollupChecks {
+            oid: oid('d'),
+            failed: vec![failed_check("CodSpeed")],
+            push: Vec::new(),
+            passed: Vec::new(),
+        }];
+        cache.record_landed(l, again + 5, again + 5).await.unwrap();
+        assert_eq!(stored().2, Some("CodSpeed"));
+        let mut l = landed(vec![], &[], vec![]);
+        l.rollups.states = vec![rollup('d', Some("SUCCESS"))];
+        cache.record_landed(l, again + 6, again + 6).await.unwrap();
+        assert_eq!(stored(), ("SUCCESS".into(), again + 6, None));
     }
 
     /// NEX-335 (astral-sh/uv 588a741): GitHub runs push workflows only on

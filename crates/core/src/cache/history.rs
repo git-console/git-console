@@ -11,7 +11,7 @@ use rusqlite::{Connection, OptionalExtension};
 
 use super::read;
 use crate::history_file::{First, Landing, RepoRows};
-use crate::landed::{Actions, Placement, RevertLink, RunList};
+use crate::landed::{Actions, Placement, RevertLink, RevertState, RunList};
 use crate::main_ci_time::{FirstAttempts, PushRun};
 use crate::{Error, Result};
 
@@ -159,7 +159,13 @@ pub(super) fn rows_up_to(
                 prerelease: r.ship_prerelease(),
                 released_at_ms: r.released_after_ms.map(|after| r.landed_at_ms + after),
                 reverted_at_ms,
-                gone: r.rewritten,
+                drop_revert: drop_revert(r.revert, &r.reverted_by, &placement, r.seq.is_some()),
+                // Off the chain with no rewrite: not known (#987).
+                gone: match (r.rewritten, r.seq) {
+                    (true, _) => Some(true),
+                    (false, Some(_)) => Some(false),
+                    (false, None) => None,
+                },
             }
         })
         .collect();
@@ -178,6 +184,26 @@ pub(super) fn rows_up_to(
         landings,
         hours_read,
     }))
+}
+
+/// Whether new facts put a stored revert of a change in doubt (#987).
+/// They can only where the stored chain holds the change (`on_chain`): it
+/// then holds every commit after it, and so each revert. Then no commit
+/// that reverts it is a fact, where its place is known, and "whether a
+/// later commit undid it is not known" is a new commit's doubt. Off the
+/// chain, both can mean that the cache lost the revert: a repo with no
+/// releases has a known place there too.
+fn drop_revert(
+    revert: RevertState,
+    by: &RevertLink,
+    placement: &Placement,
+    on_chain: bool,
+) -> bool {
+    match revert {
+        RevertState::RevertReverted => true,
+        RevertState::UndoneNotKnown => on_chain,
+        _ => on_chain && *by == RevertLink::None && placement.unknown().is_none(),
+    }
 }
 
 /// A first attempt with no time.
@@ -207,4 +233,45 @@ fn hours_read(feed: &crate::landed::Feed) -> Vec<i64> {
         .filter(|(i, h)| *i > 0 && *i + 1 < n && h.read)
         .map(|(i, _)| first + i as i64)
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::landed::{PrLink, Release};
+
+    /// #987: only new facts take a stored revert from the history, never
+    /// a fact the cache lost.
+    #[test]
+    fn a_revert_is_dropped_only_on_new_facts() {
+        let by = RevertLink::Commit {
+            oid: "a".repeat(40),
+            pr: PrLink::None,
+        };
+        let drops = |revert: RevertState, by: &RevertLink, release: Release, on_chain: bool| {
+            drop_revert(revert, by, &Placement::of(revert, &release), on_chain)
+        };
+        let none = RevertLink::None;
+        // Nothing reverts it, and the chain holds every commit after it.
+        assert!(drops(RevertState::None, &none, Release::NotYet, true));
+        assert!(drops(RevertState::None, &none, Release::NoReleases, true));
+        // Off the chain so may its revert be, also with no releases.
+        assert!(!drops(RevertState::None, &none, Release::Unknown, false));
+        assert!(!drops(RevertState::None, &none, Release::NoReleases, false));
+        // A message not read could name it.
+        let unread = RevertLink::Unknown;
+        assert!(!drops(RevertState::None, &unread, Release::NotYet, true));
+        // The revert stands, or was itself reverted.
+        assert!(!drops(RevertState::Reverted, &by, Release::NotYet, true));
+        assert!(drops(
+            RevertState::RevertReverted,
+            &by,
+            Release::NotYet,
+            true
+        ));
+        // A new commit may have undone it, or the chain lost it.
+        let undone = RevertState::UndoneNotKnown;
+        assert!(drops(undone, &by, Release::NotYet, true));
+        assert!(!drops(undone, &by, Release::Unknown, false));
+    }
 }

@@ -18201,61 +18201,82 @@ mod landed {
         assert_eq!(chain_of(&cache).await, (vec!['2', '1'], None));
     }
 
-    /// NEX-175: a failed read below the frontier fails the repo's landed
-    /// sync, which the feed shows, and keeps everything: the event stays
-    /// unreached, the frontier stays, and the next sync reads there again.
+    /// NEX-175, #987: a failed read below the frontier holds back nothing
+    /// else: the new landing of the same sync is stored. What is below
+    /// stays as it was, "not known", and the next sync reads there again.
     /// A rate limit stops the whole sync and changes nothing.
     #[tokio::test(start_paused = true)]
     async fn a_failed_read_below_the_walk_keeps_the_frontier() {
         fresh_clock();
         let (_dir, cache, state) = setup("landed-below-fail").await;
         deep_first_sync(&state);
-        crate::events::sync_world(
+        landed_sync(&state, &cache).await;
+        assert_eq!(chain_of(&cache).await.1, Some('4'));
+
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Ok(ActivityPage::Page {
+                events: vec![ev(3, "push", "refs/heads/main", 'f', 'g', 10 * MIN)],
+                next: None,
+                etag: Some("E2".into()),
+            }));
+        state.history.lock().unwrap().push_back(Ok(MainHistory {
+            branch: "main".into(),
+            tip: o('g'),
+            commits: chain_page(&['g', 'f', 'e']),
+            next: Some("older".into()),
+        }));
+        state.merged.lock().unwrap().push_back(Ok(MergedPrs {
+            prs: vec![],
+            complete: true,
+        }));
+        state
+            .commit_prs
+            .lock()
+            .unwrap()
+            .push_back(Ok(vec![(o('g'), PrLink::None)]));
+        state.below.lock().unwrap().push_back(Err(Error::Host {
+            host: "github.com".into(),
+            message: "HTTP 502".into(),
+        }));
+        quiet_runs(&state);
+        tokio::time::sleep(5 * MIN).await;
+        landed_sync(&state, &cache).await;
+        let f = feed(&cache).await;
+        assert_eq!((rows(&f), f.unreached, f.failing), (vec!['g', 'f'], 1, 0));
+        let (chain, frontier) = chain_of(&cache).await;
+        assert_eq!((chain[0], chain.len(), frontier), ('g', 11, Some('4')));
+
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Ok(ActivityPage::NotModified));
+        state
+            .below
+            .lock()
+            .unwrap()
+            .push_back(Err(Error::RateLimited {
+                host: "github.com".into(),
+                retry_after_secs: 300,
+            }));
+        tokio::time::sleep(5 * MIN).await;
+        let w = crate::events::sync_world(
             &Fake(state.clone()),
             &cache,
             &[],
             &crate::follows::Choices::new(),
             clock,
         )
-        .await
-        .unwrap();
-        let before = (feed(&cache).await, chain_of(&cache).await);
-        for error in [
-            Error::Host {
-                host: "github.com".into(),
-                message: "HTTP 502".into(),
-            },
-            Error::RateLimited {
-                host: "github.com".into(),
-                retry_after_secs: 300,
-            },
-        ] {
-            let stops = error.stops_all();
-            state
-                .activity
-                .lock()
-                .unwrap()
-                .push_back(Ok(ActivityPage::NotModified));
-            state.below.lock().unwrap().push_back(Err(error));
-            tokio::time::sleep(5 * MIN).await;
-            let w = crate::events::sync_world(
-                &Fake(state.clone()),
-                &cache,
-                &[],
-                &crate::follows::Choices::new(),
-                clock,
-            )
-            .await;
-            assert_eq!(w.is_err(), stops);
-            if let Ok(w) = w {
-                assert_eq!(w.failed.len(), 1, "the repo's landed sync failed");
-            }
-            let f = feed(&cache).await;
-            assert_eq!(rows(&f), rows(&before.0));
-            assert_eq!((f.unreached, f.failing), (1, 1));
-            assert_eq!(chain_of(&cache).await, before.1);
-        }
-        assert_eq!(state.below_calls.lock().unwrap().len(), 2);
+        .await;
+        assert!(w.is_err(), "it stops the sync");
+        let f = feed(&cache).await;
+        assert_eq!((rows(&f), f.unreached, f.failing), (vec!['g', 'f'], 1, 1));
+        assert_eq!(chain_of(&cache).await, (chain, Some('4')));
+        let calls = state.below_calls.lock().unwrap().clone();
+        assert_eq!(calls, [(o('4'), None), (o('4'), None)], "read there again");
     }
 
     /// NEX-175: below the frontier, a page whose first parents were all
@@ -18415,6 +18436,249 @@ mod landed {
         assert_eq!(rows(&f), ['2', 'f']);
         assert_eq!(f.unreached, 1);
         assert_eq!(chain_of(&cache).await, (vec!['2'], None));
+    }
+
+    /// One sync of my world, which must not fail for the repo.
+    async fn landed_sync(state: &Arc<State>, cache: &Cache) {
+        let w = crate::events::sync_world(
+            &Fake(state.clone()),
+            cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
+        assert!(w.failed.is_empty(), "{:?}", w.failed);
+    }
+
+    /// The history `chars` (each the parent of the one before), one page.
+    fn chain_page(chars: &[char]) -> Vec<MainCommit> {
+        chars.windows(2).map(|w| commit(w[0], w[1])).collect()
+    }
+
+    /// #987: the branch moved by more than ten pages since the last sync
+    /// (here a page holds one commit). `f` and `b` landed before, and the
+    /// chain held them. Then `pushes` came, and the walk from the tip `q`
+    /// stops at `h`, above `g` and `f`.
+    async fn a_chain_cut_above_its_landings(
+        name: &str,
+        pushes: Vec<EventRecord>,
+        mapped: &[char],
+    ) -> (Dir, Cache, Arc<State>) {
+        let (dir, cache, state) = setup(name).await;
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Ok(ActivityPage::Page {
+                events: vec![
+                    ev(2, "push", "refs/heads/main", 'e', 'f', 60 * MIN),
+                    ev(1, "push", "refs/heads/main", 'a', 'b', 120 * MIN),
+                ],
+                next: None,
+                etag: Some("E".into()),
+            }));
+        state.history.lock().unwrap().push_back(Ok(MainHistory {
+            branch: "main".into(),
+            tip: o('f'),
+            commits: chain_page(&['f', 'e', 'd', 'c', 'b', 'a', '9']),
+            next: Some("older".into()),
+        }));
+        let no_prs = |oids: &[char]| {
+            state.merged.lock().unwrap().push_back(Ok(MergedPrs {
+                prs: vec![],
+                complete: true,
+            }));
+            let links = oids.iter().map(|c| (o(*c), PrLink::None)).collect();
+            state.commit_prs.lock().unwrap().push_back(Ok(links));
+        };
+        no_prs(&['f', 'b']);
+        quiet_runs(&state);
+        landed_sync(&state, &cache).await;
+        assert_eq!(
+            chain_of(&cache).await,
+            (vec!['f', 'e', 'd', 'c', 'b'], None)
+        );
+
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Ok(ActivityPage::Page {
+                events: pushes,
+                next: None,
+                etag: Some("E2".into()),
+            }));
+        let chain = ['q', 'p', 'o', 'n', 'm', 'l', 'k', 'j', 'i', 'h', 'g'];
+        state
+            .history
+            .lock()
+            .unwrap()
+            .extend(chain.windows(2).map(|w| {
+                Ok(MainHistory {
+                    branch: "main".into(),
+                    tip: o('q'),
+                    commits: vec![commit(w[0], w[1])],
+                    next: Some("older".into()),
+                })
+            }));
+        no_prs(mapped);
+        quiet_runs(&state);
+        tokio::time::sleep(5 * MIN).await;
+        landed_sync(&state, &cache).await;
+        assert_eq!(state.history_calls.lock().unwrap().len(), 1 + MAX_PAGES);
+        (dir, cache, state)
+    }
+
+    /// A sync with no new event, 5 minutes after the last.
+    async fn quiet_landed_sync(state: &Arc<State>, cache: &Cache) {
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Ok(ActivityPage::NotModified));
+        quiet_runs(state);
+        tokio::time::sleep(5 * MIN).await;
+        landed_sync(state, cache).await;
+    }
+
+    fn below_page(commits: Vec<MainCommit>) -> Result<Option<crate::landed::HistoryPage>> {
+        Ok(Some(crate::landed::HistoryPage {
+            commits,
+            next: Some("deeper".into()),
+        }))
+    }
+
+    /// #987: a walk that the page cap stopped above the stored chain takes
+    /// the place of that chain, and the landings it held are below. Their
+    /// release, red line and Health place read "not known" for good: no
+    /// sync read there again. The next sync now reads on below the new
+    /// chain until it holds each landing again, and then stops.
+    #[tokio::test(start_paused = true)]
+    async fn a_chain_cut_at_the_cap_grows_down_to_its_landings() {
+        fresh_clock();
+        let push = ev(3, "push", "refs/heads/main", 'p', 'q', 30 * MIN);
+        let (_dir, cache, state) =
+            a_chain_cut_above_its_landings("landed-cap-grows", vec![push], &['q']).await;
+        let (chain, frontier) = chain_of(&cache).await;
+        assert_eq!(
+            chain,
+            ['q', 'p', 'o', 'n', 'm', 'l', 'k', 'j', 'i', 'h'],
+            "the new chain, down to the cap"
+        );
+        assert_eq!(frontier, Some('h'));
+        let placed = async || -> Vec<(char, bool)> {
+            (feed(&cache).await.rows.iter())
+                .map(|r| (r.oid.chars().next().unwrap(), r.seq.is_some()))
+                .collect()
+        };
+        assert_eq!(
+            placed().await,
+            [('q', true), ('f', false), ('b', false)],
+            "not known while the chain does not reach them"
+        );
+
+        state.below.lock().unwrap().extend([
+            below_page(chain_page(&['h', 'g', 'f', 'e'])),
+            below_page(chain_page(&['e', 'd', 'c', 'b', 'a'])),
+        ]);
+        quiet_landed_sync(&state, &cache).await;
+        let calls = state.below_calls.lock().unwrap().clone();
+        assert_eq!(calls, [(o('h'), None), (o('h'), Some("deeper".into()))]);
+        let (chain, frontier) = chain_of(&cache).await;
+        assert_eq!(
+            chain[9..],
+            ['h', 'g', 'f', 'e', 'd', 'c', 'b'],
+            "down to the oldest landing"
+        );
+        assert_eq!(frontier, None);
+        assert_eq!(
+            placed().await,
+            [('q', true), ('f', true), ('b', true)],
+            "each landing has its place again"
+        );
+
+        quiet_landed_sync(&state, &cache).await;
+        assert_eq!(state.below_calls.lock().unwrap().len(), 2, "it stopped");
+    }
+
+    /// #987: the same cut, and it also leaves a push (`j` on `f`) behind.
+    /// Reading below maps that push first; the walk goes on to the
+    /// landings the old chain held.
+    #[tokio::test(start_paused = true)]
+    async fn a_walk_below_goes_on_past_its_events_to_the_old_landings() {
+        fresh_clock();
+        let pushes = vec![
+            ev(4, "push", "refs/heads/main", 'j', 'q', 20 * MIN),
+            ev(3, "push", "refs/heads/main", 'f', 'j', 30 * MIN),
+        ];
+        let mapped = ['q', 'p', 'o', 'n', 'm', 'l', 'k'];
+        let (_dir, cache, state) =
+            a_chain_cut_above_its_landings("landed-cap-events", pushes, &mapped).await;
+        assert_eq!(chain_of(&cache).await.1, Some('j'));
+        assert_eq!(feed(&cache).await.unreached, 1);
+
+        state.below.lock().unwrap().extend([
+            below_page(chain_page(&['j', 'i', 'h', 'g', 'f', 'e'])),
+            below_page(chain_page(&['e', 'd', 'c', 'b', 'a'])),
+        ]);
+        state.between.lock().unwrap().push_back(Ok(MergedPrs {
+            prs: vec![],
+            complete: true,
+        }));
+        let links = ['j', 'i', 'h', 'g'].map(|c| (o(c), PrLink::None));
+        state
+            .commit_prs
+            .lock()
+            .unwrap()
+            .push_back(Ok(links.to_vec()));
+        // Its finds are checked against the tip.
+        state.history.lock().unwrap().push_back(Ok(MainHistory {
+            branch: "main".into(),
+            tip: o('q'),
+            commits: vec![commit('q', 'p')],
+            next: Some("older".into()),
+        }));
+        quiet_landed_sync(&state, &cache).await;
+        let f = feed(&cache).await;
+        assert_eq!(f.unreached, 0);
+        assert!(f.rows.iter().all(|r| r.seq.is_some()), "{:?}", rows(&f));
+        let (chain, frontier) = chain_of(&cache).await;
+        assert_eq!((chain.last(), frontier), (Some(&'b'), None));
+        assert_eq!(state.below_calls.lock().unwrap().len(), 2);
+    }
+
+    /// #987: a force push that replaced the whole branch looks like a cut
+    /// walk at first. The landings it dropped are never found: the walk
+    /// below ends at a page committed over a day before the oldest of
+    /// them, and no later sync reads there again. They stay as they are.
+    #[tokio::test(start_paused = true)]
+    async fn a_rewritten_branch_is_not_walked_for_ever() {
+        fresh_clock();
+        let push = ev(3, "force_push", "refs/heads/main", 'f', 'q', 30 * MIN);
+        let (_dir, cache, state) =
+            a_chain_cut_above_its_landings("landed-cap-rewrite", vec![push], &['q']).await;
+        let landed = clock() - ms_of(5 * MIN) - ms_of(120 * MIN);
+        let old = landed - ms_of(crate::landed::DEEP_SLACK);
+        let page = |from: char, to: char, at: i64| {
+            below_page(vec![MainCommit {
+                committed_at_ms: Some(at),
+                ..commit(from, to)
+            }])
+        };
+        // A day before `b` landed, a commit can still be its ancestor.
+        state
+            .below
+            .lock()
+            .unwrap()
+            .extend([page('h', 'g', old), page('g', '0', old - 1)]);
+        quiet_landed_sync(&state, &cache).await;
+        assert_eq!(state.below_calls.lock().unwrap().len(), 2);
+        assert_eq!(chain_of(&cache).await, (vec!['q'], None));
+        assert_eq!(rows(&feed(&cache).await), ['q', 'f', 'b']);
+        quiet_landed_sync(&state, &cache).await;
+        assert_eq!(state.below_calls.lock().unwrap().len(), 2, "it stopped");
     }
 
     /// A repo where nothing landed in reach is read, not waiting: the

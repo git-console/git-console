@@ -1740,3 +1740,12 @@ actionable.
   counts its runs. `a_next_issue_row_stands_as_its_fix` compares an
   issue with its fix's row and with Following;
   `next_reads_standings_at_its_limit` times the issue lane too.
+- A table with a foreign key to a table of `write::HISTORY` loses its
+  rows at each repo resync (#987: step 97's revert lists, for good). Put
+  it in `HISTORY` (copied, after its parent) or `HISTORY_KEPT`;
+  `a_resync_forgets_no_table_under_the_history` checks it. The order
+  matters for triggers too: `landed_sync` after `main_chain`, as its
+  frontier must be a chain row.
+- SQL can be tried without a build (#987): python's `sqlite3` runs every
+  step of `schema.rs` (`re.findall(r'r#"\n(.*?)"#,', …)`), then the
+  statement under test on rows made by hand.

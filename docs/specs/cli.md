@@ -1531,10 +1531,13 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   (NEX-162).
 - **`sync --full [--repo R]`** also reads my world's history again: for
   each repo (or only `R`, which must be in the cache), its events (as far
-  back as a first sync reads: 10 pages; later syncs read on) and its
-  landings (commits, main chain,
+  back as a first sync reads: 10 pages; later syncs read on, back to 30
+  days) and its landings (commits, main chain,
   releases, runs) go into a scratch cache, then replace the stored ones in
   one transaction; a reader sees the old rows or the new ones, never a mix.
+  A stored event older than the new read reaches stays, and so does what
+  landed with it before the last 30 days (#987); a landing of those 30
+  days that the new read did not reach is found again by the next syncs.
   A repo that fails keeps its rows; a rate limit or a refused token stops
   the run. Events get new numbers and the cache a new ID, so every agent
   cursor answers `cursor_gone` once. A `resync` record per repo: `repo`

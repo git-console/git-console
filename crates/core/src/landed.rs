@@ -2883,6 +2883,10 @@ pub struct LandedWork {
     pub active: bool,
     /// Landed commits in reach, newest first (NEX-65).
     pub landed_oids: Vec<String>,
+    /// Those of `landed_oids` that the stored chain does not hold, with
+    /// when each landed (#987): a walk that stopped at the page cap may
+    /// have left them below the chain, or a force push dropped them.
+    pub off_chain: Vec<(String, i64)>,
     /// The stored first-parent chain: oid to number, and the top number.
     pub chain: HashMap<String, i64>,
     pub chain_top: Option<i64>,
@@ -4132,7 +4136,9 @@ async fn sync_repo_steps<P: crate::provider::Provider>(
         Some(b) => !on(b).is_empty(),
         None => !work.unmapped.is_empty(),
     };
-    let needs_deep = work.frontier.is_some() && !work.unreached.is_empty();
+    // #987: or landings the chain held until a walk stopped at the cap.
+    let needs_deep =
+        work.frontier.is_some() && !(work.unreached.is_empty() && work.off_chain.is_empty());
     let mut out = RepoLanded {
         repo_db_id,
         branch: work.branch.clone(),
@@ -4156,7 +4162,7 @@ async fn sync_repo_steps<P: crate::provider::Provider>(
         tip: TipRead::Clear,
     };
     // No landing in reach waits below it: rows above it need not stay.
-    if work.frontier.is_some() && work.unreached.is_empty() {
+    if work.frontier.is_some() && !needs_deep {
         out.frontier = Frontier::Clear;
     }
     // Nothing landed in reach: record the sync, so the view knows this
@@ -4261,16 +4267,27 @@ async fn sync_repo_steps<P: crate::provider::Provider>(
         && out.frontier == Frontier::Keep
         && pages < MAX_HISTORY_PAGES
     {
-        // A failure fails the repo's sync, as any other read here does.
-        let b = below(provider, &work, from, branch, MAX_HISTORY_PAGES - pages).await?;
-        if !b.commits.is_empty() && reader.is_none() {
-            // Releases then read from the tip, which shows whether a force
-            // push replaced the frontier.
-            reader = Some(Reader::start(provider, &work.node_id).await?);
+        match below(provider, &work, from, branch, MAX_HISTORY_PAGES - pages).await {
+            Ok(b) => {
+                if !b.commits.is_empty() && reader.is_none() {
+                    // Releases then read from the tip, which shows whether a
+                    // force push replaced the frontier.
+                    reader = Some(Reader::start(provider, &work.node_id).await?);
+                }
+                out.commits.extend(b.commits.iter().cloned());
+                out.reverts.read.extend(b.reverts.iter().cloned());
+                deep = Some(b);
+            }
+            Err(e) if e.stops_all() => return Err(e),
+            // #987: an old page that always fails must not hold back the new
+            // landings. The frontier stays: the next sync reads there again,
+            // and what is below it stays "not known".
+            Err(e) => tracing::warn!(
+                code = e.code().as_str(),
+                "history below the chain of repo {repo_db_id}: {}",
+                e.log_text()
+            ),
         }
-        out.commits.extend(b.commits.iter().cloned());
-        out.reverts.read.extend(b.reverts.iter().cloned());
-        deep = Some(b);
         steps.mark("below");
     }
     if let Some(branch) = out.branch.clone()
@@ -4335,7 +4352,12 @@ async fn sync_repo_steps<P: crate::provider::Provider>(
             )
             .await
             {
-                Ok((chain, read, reverts)) => {
+                Ok(ReleasesPlaced {
+                    chain,
+                    read,
+                    reverts,
+                    cut,
+                }) => {
                     out.reverts.read.extend(reverts);
                     // The chain no longer holds where the walk below began:
                     // a force push replaced it. What it found is not the
@@ -4351,6 +4373,14 @@ async fn sync_repo_steps<P: crate::provider::Provider>(
                             b.commits.iter().map(|c| c.oid.as_str()).collect();
                         out.commits.retain(|c| !gone.contains(c.oid.as_str()));
                         out.frontier = Frontier::Clear;
+                    }
+                    // #987: the page cap stopped the read above landings the
+                    // chain held before. Later syncs read on below it, as
+                    // for events a walk left behind.
+                    if let Some(last) = cut
+                        && !matches!(out.frontier, Frontier::Set(_))
+                    {
+                        out.frontier = Frontier::Set(last);
                     }
                     out.chain = Some(chain);
                     out.releases = Some(read);
@@ -4558,8 +4588,9 @@ async fn rollups<P: crate::provider::Provider>(
         }
     }
     // Names with every failure read: a check can fail later under the
-    // same state (review of #497). A read drops the stored names; those
-    // past the cap are read in the next syncs (`checks_due`).
+    // same state (review of #497). Those past the cap, or of a read that
+    // failed, are read in the next syncs: `checks_due` with no stored
+    // names, else `rollup_due`, as the stored read stays (#987).
     // #905: then the landings after a check's red whose passed checks
     // are not read, in what is left of the cap.
     let mut seen = HashSet::new();
@@ -4695,6 +4726,13 @@ struct Below {
 /// Read the history below the frontier `from`, at most `budget` pages,
 /// and map the unreached landing events (NEX-175). The history below a
 /// commit never changes, so these pages are the same in every sync.
+///
+/// It also brings back the landings that a capped read of the tip left
+/// below the new chain (#987). The frontier moves down with each sync and
+/// is cleared when every landing is found, at the root, or at a page
+/// committed `DEEP_SLACK` before the oldest landing still missing. So one
+/// cut costs at most the history of `REACH` and that margin, once: a
+/// landing that a force push dropped is never found, and ends there too.
 async fn below<P: crate::provider::Provider>(
     provider: &P,
     work: &LandedWork,
@@ -4703,12 +4741,10 @@ async fn below<P: crate::provider::Provider>(
     budget: usize,
 ) -> crate::Result<Below> {
     let events = &work.unreached;
-    let oldest = events.iter().map(|e| e.occurred_at_ms).min().unwrap_or(0);
-    let bound = oldest - DEEP_SLACK.as_millis() as i64;
     let mut history: Vec<MainCommit> = Vec::new();
     let mut next = None;
     let mut pages = 0;
-    let (m, chain, old) = loop {
+    let (m, chain, left) = loop {
         let Some(page) = provider
             .history_from(&work.node_id, from, next.take())
             .await?
@@ -4729,13 +4765,28 @@ async fn below<P: crate::provider::Provider>(
         next = page.next;
         let chain = first_parents(from, &history);
         let m = landings(&chain, events, next.is_none());
-        // Every first parent of this page is older than any unreached
-        // landing could be: those events are not on the branch.
+        // The oldest landing still to find, if any: of an unreached event,
+        // or stored and not on the chain yet (#987).
+        let on: HashSet<&str> = chain.iter().map(|c| c.oid.as_str()).collect();
+        let oldest = (work.off_chain.iter())
+            .filter(|(oid, _)| !on.contains(oid.as_str()))
+            .map(|(_, landed_ms)| *landed_ms)
+            .chain(
+                (events.iter())
+                    .filter(|_| !m.cut.is_empty())
+                    .map(|e| e.occurred_at_ms),
+            )
+            .min();
+        // Every first parent of this page is older than that landing could
+        // be: what is still missing is not on the branch.
         let mut firsts = chain.iter().filter(|c| read.contains(&c.oid)).peekable();
-        let old =
-            firsts.peek().is_some() && firsts.all(|c| c.committed_at_ms.is_some_and(|t| t < bound));
-        if m.cut.is_empty() || next.is_none() || old || pages == budget {
-            break (m, chain, old);
+        let old = oldest.is_some_and(|at| {
+            let bound = at - DEEP_SLACK.as_millis() as i64;
+            firsts.peek().is_some() && firsts.all(|c| c.committed_at_ms.is_some_and(|t| t < bound))
+        });
+        let left = oldest.is_some() && next.is_some() && !old;
+        if !left || pages == budget {
+            break (m, chain, left);
         }
     };
     let by: HashMap<&str, &MainCommit> = chain.iter().map(|c| (c.oid.as_str(), c)).collect();
@@ -4763,7 +4814,7 @@ async fn below<P: crate::provider::Provider>(
         .iter()
         .map(|l| landed_commit(l, by[l.oid.as_str()], &prs))
         .collect();
-    let frontier = if m.cut.is_empty() || old {
+    let frontier = if !left {
         Frontier::Clear
     } else {
         match frontier(&chain, events, &m.cut) {
@@ -4812,6 +4863,18 @@ fn landed_commit(
     }
 }
 
+/// What a read of a repo's releases found, with the chain it read to
+/// place them.
+struct ReleasesPlaced {
+    chain: ChainUpdate,
+    read: ReleasesRead,
+    reverts: Vec<(String, RevertRead)>,
+    /// The lowest commit read, when the page cap stopped the read before
+    /// it met the stored chain or held every landing in reach (#987): the
+    /// branch goes on below it, and so may the landings.
+    cut: Option<String>,
+}
+
 /// Read the repo's releases, bring the stored chain up to the branch tip,
 /// and place each release's merge base on it (NEX-65).
 async fn releases<P: crate::provider::Provider>(
@@ -4822,7 +4885,7 @@ async fn releases<P: crate::provider::Provider>(
     reader: Option<Reader>,
     now_ms: i64,
     host: &str,
-) -> crate::Result<(ChainUpdate, ReleasesRead, Vec<(String, RevertRead)>)> {
+) -> crate::Result<ReleasesPlaced> {
     let from = tags_from(now_ms);
     // The names stored as moving, by `moved_before`'s rule below: the
     // read counts line starts as the rows do (#879).
@@ -4900,16 +4963,17 @@ async fn releases<P: crate::provider::Provider>(
                 }
             })
             .collect();
-        return Ok((
-            ChainUpdate::default(),
-            ReleasesRead::Read {
+        return Ok(ReleasesPlaced {
+            chain: ChainUpdate::default(),
+            read: ReleasesRead::Read {
                 source: list.source,
                 tags,
                 complete_from_ms: list.complete_from_ms,
                 only_prereleases,
             },
-            Vec::new(),
-        ));
+            reverts: Vec::new(),
+            cut: None,
+        });
     }
     // Read from the tip until the read meets the stored chain, or, with no
     // chain stored, until it holds every landed commit in reach.
@@ -4917,7 +4981,7 @@ async fn releases<P: crate::provider::Provider>(
         Some(r) => r,
         None => Reader::start(provider, &work.node_id).await?,
     };
-    let chain = loop {
+    let (chain, found) = loop {
         let chain = r.chain();
         let read: HashSet<&str> = chain.iter().map(|c| c.oid.as_str()).collect();
         let met = chain.iter().any(|c| work.chain.contains_key(&c.oid));
@@ -4927,9 +4991,13 @@ async fn releases<P: crate::provider::Provider>(
             .chain(new.iter().map(|c| &c.oid))
             .all(|o| read.contains(o.as_str()));
         if met || covered || !r.more(provider, &work.node_id, host).await? {
-            break chain;
+            break (chain, met || covered);
         }
     };
+    // No match and more history: the page cap stopped the read.
+    let cut = (!found && r.next.is_some())
+        .then(|| chain.last().map(|c| c.oid.clone()))
+        .flatten();
     let update = extend_chain(&work.chain, work.chain_top, &chain);
     let mut seqs: HashMap<&str, i64> = if update.reset {
         HashMap::new()
@@ -5001,16 +5069,17 @@ async fn releases<P: crate::provider::Provider>(
             base_seq,
         });
     }
-    Ok((
-        update,
-        ReleasesRead::Read {
+    Ok(ReleasesPlaced {
+        chain: update,
+        read: ReleasesRead::Read {
             source: list.source,
             tags,
             complete_from_ms: list.complete_from_ms,
             only_prereleases,
         },
-        reverts_in(&chain).collect(),
-    ))
+        reverts: reverts_in(&chain).collect(),
+        cut,
+    })
 }
 
 /// The branch point of each stable release in the part of the list read

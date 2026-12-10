@@ -46,7 +46,7 @@ refuse a word ngt does not know.
 | `prerelease` | With `ship` `released` (step 2, #946): 1 when only a prerelease ships the change (no stable release holds it yet, or the repo has only ever published prereleases: released, marked (pre)); 0 when a stable release ships it. `NULL`: another `ship`, not known, or a row written before step 2. `NULL` is never stable. By `LandedRow::ship_prerelease`, the rule of Landed's records, an issue's ship and the PR's journey |
 | `released_at_ms` | When its first release was published: a GitHub Release only, and only when `ship` is `released` |
 | `reverted_at_ms` | When the commit that reverts it landed, if the feed holds it |
-| `gone` | 1: the default branch no longer holds it (#902) |
+| `gone` | 1: the default branch no longer holds it (#902); 0: it does, or this is not known |
 | `rule` | The version of the rule that wrote the row (`history_file::RULE`) |
 | `written_ms`, `sealed` | When ngt last wrote it; 1: sealed, never written again |
 
@@ -97,6 +97,26 @@ the other can still get landings.
   runs, `expired`) keeps it, as the cache keeps attempt 1 (cache rule
   98). `attempts` only grows. The other columns follow the cache while
   the row is open.
+- **"Not known" never replaces an answer** (#987). The cache can lose a
+  fact that the file still holds (a branch chain cut at its page cap, a
+  rollup not read), and the row would seal without it. A write keeps:
+  - `ci` (with `ci_of`, and `first` when the CI is the commit's own)
+    when it is `pass`, `fail`, `cancelled` or `no runs`;
+  - `pr` and `pr_number`, and an `author_kind` of `user` or `bot`;
+  - `ship` `released`, with `released_at_ms`, and `prerelease` 0;
+  - `ship` `reverted` and `reverted_at_ms`, also when the new answer is
+    `no_releases`, which says nothing of a revert. New facts take it
+    away: nothing reverts the change, its revert was reverted, or a
+    later commit may have undone it. Only while the branch chain holds
+    the change: off the chain, the cache may have lost the revert;
+  - `gone` 1, while it is not known whether the branch holds the commit.
+
+  One answer still replaces another (a later release, a re-run, a revert
+  undone). "Not yet" is no answer to keep: CI that runs or waits,
+  `unreleased`, `no_releases` and `prerelease` 1 (no stable release yet)
+  were true at their read only, and give way to "not known". Rows sealed
+  before this rule keep what they hold: nothing can tell which lost a
+  fact. `RULE` stays 1: what a write fills in did not change.
 - **A row is open for 31 days** after it landed (`OPEN_DAYS`), for
   re-runs, reverts and releases. Then it is sealed. A commit first
   written after 31 days goes in sealed.

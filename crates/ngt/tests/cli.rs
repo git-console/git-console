@@ -8797,7 +8797,8 @@ fn stats_forget_previews_then_removes_every_history_file() {
         prerelease: None,
         released_at_ms: None,
         reverted_at_ms: None,
-        gone: false,
+        drop_revert: true,
+        gone: Some(false),
     };
     let mut held = Vec::new();
     for (id, n) in [(1, 2), (2, 1)] {

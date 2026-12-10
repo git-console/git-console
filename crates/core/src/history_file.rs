@@ -156,8 +156,14 @@ pub struct Landing {
     pub released_at_ms: Option<i64>,
     /// When the commit that reverts it landed.
     pub reverted_at_ms: Option<i64>,
-    /// The default branch no longer holds it (#902).
-    pub gone: bool,
+    /// A revert stored before does not hold any more (#987): ngt knows
+    /// that none stands, that its revert was itself reverted, or that a
+    /// later commit may have undone it. `false`: one stands, or the cache
+    /// lost what it knew of it; a revert stored before stays then.
+    pub drop_revert: bool,
+    /// The default branch no longer holds it (#902). `None`: not known;
+    /// what is stored stays.
+    pub gone: Option<bool>,
 }
 
 /// What attempt 1 of a landed commit's own push runs says.
@@ -304,39 +310,119 @@ fn own(conn: &Connection, account: &AccountId) -> Result<()> {
     Ok(())
 }
 
+/// The stored CI stays: it is an answer and the new one is not (#987).
+macro_rules! keep_ci {
+    () => {
+        "(excluded.ci = 'unknown' AND landings.ci IN ('pass', 'fail', 'cancelled', 'no runs'))"
+    };
+}
+
+/// The stored first attempt stays: it is final, or the CI it goes with
+/// stays the commit's own.
+macro_rules! keep_first {
+    () => {
+        concat!(
+            "((landings.first IN ('green', 'failed', 'cancelled', 'skipped')
+               AND excluded.first <> 'push_tip')
+              OR (excluded.first = 'push_tip' AND landings.ci_of = 'own' AND ",
+            keep_ci!(),
+            "))"
+        )
+    };
+}
+
+/// Where the change stands: the new answer, else a stored release, or a
+/// stored revert that nothing new puts in doubt. "No releases" claims
+/// nothing of a revert (`Placement::of`).
+macro_rules! keep_ship {
+    () => {
+        "CASE WHEN landings.ship = 'reverted' AND NOT ?24
+                   AND excluded.ship IN ('unknown', 'no_releases') THEN 'reverted'
+              WHEN excluded.ship <> 'unknown' THEN excluded.ship
+              WHEN landings.ship = 'released' THEN 'released'
+              ELSE 'unknown' END"
+    };
+}
+
+/// `keep_ship` is `released`.
+macro_rules! keep_released {
+    () => {
+        "(excluded.ship = 'released'
+          OR (excluded.ship = 'unknown' AND landings.ship = 'released'))"
+    };
+}
+
 /// The first attempt's outcome is final once it is green, failed,
 /// cancelled or skipped: a later write (a host that deleted the runs, a
 /// run list read again) never replaces it, as the cache keeps attempt 1
 /// (schema step 98). Only a row whose CI became its push tip's takes the
 /// new value. A sealed row and a row of a newer rule are not written.
-const UPSERT_SQL: &str = "INSERT INTO landings (repo_db_id, oid, landed_at_ms, kind, position, pr,
+///
+/// "Not known" never replaces an answer (#987): a cache that lost a fact
+/// for a day (a chain read cut at its page cap, a rollup not read) would
+/// else lose it here for good, as the row seals. An answer is a settled
+/// CI (passed, failed, cancelled, no runs), a PR link, its author's kind,
+/// a release, a stable release (`prerelease` 0) and a revert; with each
+/// go the columns that say of what it is. One answer still replaces
+/// another: a later release, a re-run, a revert undone. `?24`
+/// (`Landing::drop_revert`): new facts put the stored revert in doubt, so
+/// it goes also when the answer is "not known".
+///
+/// "Not yet" is no such answer: CI that runs or waits, `unreleased`,
+/// `no_releases`, and `prerelease` 1 (no stable release yet) are true as
+/// of their read only. Kept past it, they would say in a sealed row that
+/// a change was never released when ngt does not know.
+const UPSERT_SQL: &str = concat!(
+    "INSERT INTO landings (repo_db_id, oid, landed_at_ms, kind, position, pr,
    pr_number, author_kind, ci, ci_of, first, first_took_ms, first_ended_ms, queued_ms, attempts,
    ship, released_at_ms, reverted_at_ms, gone, rule, written_ms, sealed, prerelease)
- VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19,
+ VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, coalesce(?19, 0),
    ?20, ?21, ?3 < ?22, ?23)
  ON CONFLICT (repo_db_id, oid) DO UPDATE SET
    landed_at_ms = excluded.landed_at_ms,
    kind = excluded.kind,
    position = excluded.position,
-   pr = excluded.pr,
-   pr_number = excluded.pr_number,
-   author_kind = excluded.author_kind,
-   ci = excluded.ci,
-   ci_of = excluded.ci_of,
-   first = iif((landings.first IN ('green', 'failed', 'cancelled', 'skipped') AND excluded.first <> 'push_tip'), landings.first, excluded.first),
-   first_took_ms = iif((landings.first IN ('green', 'failed', 'cancelled', 'skipped') AND excluded.first <> 'push_tip'), landings.first_took_ms, excluded.first_took_ms),
-   first_ended_ms = iif((landings.first IN ('green', 'failed', 'cancelled', 'skipped') AND excluded.first <> 'push_tip'), landings.first_ended_ms, excluded.first_ended_ms),
-   queued_ms = iif((landings.first IN ('green', 'failed', 'cancelled', 'skipped') AND excluded.first <> 'push_tip'), landings.queued_ms, excluded.queued_ms),
+   pr = iif(excluded.pr = 'unknown', landings.pr, excluded.pr),
+   pr_number = iif(excluded.pr = 'unknown', landings.pr_number, excluded.pr_number),
+   author_kind = iif(excluded.pr = 'unknown'
+                     OR (excluded.author_kind = 'unknown' AND excluded.pr_number IS landings.pr_number),
+                     landings.author_kind, excluded.author_kind),
+   ci = iif(",
+    keep_ci!(),
+    ", landings.ci, excluded.ci),
+   ci_of = iif(",
+    keep_ci!(),
+    ", landings.ci_of, excluded.ci_of),
+   first = iif(",
+    keep_first!(),
+    ", landings.first, excluded.first),
+   first_took_ms = iif(",
+    keep_first!(),
+    ", landings.first_took_ms, excluded.first_took_ms),
+   first_ended_ms = iif(",
+    keep_first!(),
+    ", landings.first_ended_ms, excluded.first_ended_ms),
+   queued_ms = iif(",
+    keep_first!(),
+    ", landings.queued_ms, excluded.queued_ms),
    attempts = coalesce(max(landings.attempts, excluded.attempts), landings.attempts,
                        excluded.attempts),
-   ship = excluded.ship,
-   prerelease = excluded.prerelease,
-   released_at_ms = excluded.released_at_ms,
-   reverted_at_ms = excluded.reverted_at_ms,
-   gone = excluded.gone,
+   ship = ",
+    keep_ship!(),
+    ",
+   prerelease = iif(",
+    keep_released!(),
+    ", coalesce(excluded.prerelease, nullif(landings.prerelease, 1)), NULL),
+   released_at_ms = iif(",
+    keep_released!(),
+    ", coalesce(excluded.released_at_ms, landings.released_at_ms), NULL),
+   reverted_at_ms = iif(?24, excluded.reverted_at_ms,
+                        coalesce(excluded.reverted_at_ms, landings.reverted_at_ms)),
+   gone = coalesce(?19, landings.gone),
    rule = excluded.rule,
    written_ms = excluded.written_ms
- WHERE landings.sealed = 0 AND landings.rule <= excluded.rule";
+ WHERE landings.sealed = 0 AND landings.rule <= excluded.rule",
+);
 
 /// Store one repo's rows in one transaction: seal the rows past
 /// `OPEN_DAYS`, insert or update the open ones by (repo, commit), add the
@@ -408,6 +494,7 @@ pub fn write(conn: &mut Connection, rows: &RepoRows, now_ms: i64) -> Result<Writ
                     now_ms,
                     open_from,
                     l.prerelease,
+                    l.drop_revert,
                 ])
                 .map_err(|e| Error::cache("store a history row", e))?;
         }
@@ -1164,7 +1251,8 @@ mod tests {
             prerelease: None,
             released_at_ms: None,
             reverted_at_ms: None,
-            gone: false,
+            drop_revert: true,
+            gone: Some(false),
         }
     }
 
@@ -1238,6 +1326,196 @@ mod tests {
         )
         .unwrap();
         assert_eq!(row(&conn, 'b').unwrap().1, Some(420_000));
+    }
+
+    /// #987: "not known" never replaces an answer, and then seals. One
+    /// answer replaces another, and a revert in new doubt goes.
+    #[test]
+    fn not_known_never_replaces_an_answer() {
+        let dir = Dir::new("not-known");
+        let mut conn = opened(&dir);
+        let at = T - DAY;
+        // What the cache says of a landing it lost the facts of.
+        let lost = || Landing {
+            pr: PrLink::Unknown,
+            author_kind: None,
+            ci: Ci::Unknown,
+            first: First::NotSeen,
+            attempts: None,
+            ship: "unknown",
+            drop_revert: false,
+            ..green('a', at, 1)
+        };
+        let released = |prerelease: bool| Landing {
+            ship: "released",
+            prerelease: Some(prerelease),
+            released_at_ms: Some(at + 60_000),
+            ..green('a', at, 600_000)
+        };
+        let reverted = || Landing {
+            ship: "reverted",
+            reverted_at_ms: Some(at + 5_000),
+            drop_revert: false,
+            ..green('a', at, 600_000)
+        };
+        type Kept = (
+            String,
+            Option<i64>,
+            Option<String>,
+            String,
+            String,
+            String,
+            Option<bool>,
+            Option<i64>,
+            Option<i64>,
+        );
+        let mut after = |writes: Vec<Landing>| -> Kept {
+            conn.execute("DELETE FROM landings", []).unwrap();
+            for l in writes {
+                write(&mut conn, &rows(vec![l], vec![]), T).unwrap();
+            }
+            conn.query_row(
+                "SELECT pr, pr_number, author_kind, ci, ci_of, ship, prerelease, released_at_ms,
+                        reverted_at_ms FROM landings",
+                [],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                        r.get(6)?,
+                        r.get(7)?,
+                        r.get(8)?,
+                    ))
+                },
+            )
+            .unwrap()
+        };
+        let whole: Kept = (
+            "pr".into(),
+            Some(7),
+            Some("user".into()),
+            "pass".into(),
+            "own".into(),
+            "released".into(),
+            Some(false),
+            Some(at + 60_000),
+            None,
+        );
+        assert_eq!(after(vec![released(false), lost()]), whole);
+        // Its CI would be its push tip's, and that is not known.
+        let tip = Landing {
+            ci_on_tip: true,
+            first: First::PushTip,
+            ..lost()
+        };
+        assert_eq!(after(vec![released(false), tip.clone()]), whole);
+        let red_tip = Landing {
+            ci: Ci::Fail,
+            ..tip
+        };
+        let got = after(vec![released(false), red_tip]);
+        assert_eq!((got.3.as_str(), got.4.as_str()), ("fail", "push_tip"));
+        // The author's kind alone is not known.
+        let unkind = Landing {
+            author_kind: Some(ngt_proto::AuthorKind::Unknown),
+            ..released(false)
+        };
+        assert_eq!(after(vec![released(false), unkind]), whole);
+
+        let place = |k: Kept| (k.5, k.6, k.7, k.8);
+        // A revert stays while ngt does not know, and goes when it does.
+        let kept = ("reverted".into(), None, None, Some(at + 5_000));
+        assert_eq!(place(after(vec![reverted(), lost()])), kept);
+        let timeless = Landing {
+            reverted_at_ms: None,
+            ..reverted()
+        };
+        assert_eq!(place(after(vec![reverted(), timeless])), kept);
+        let undone = Landing {
+            drop_revert: true,
+            ..lost()
+        };
+        assert_eq!(
+            place(after(vec![reverted(), undone])),
+            ("unknown".into(), None, None, None)
+        );
+        assert_eq!(
+            place(after(vec![reverted(), released(false)])),
+            ("released".into(), Some(false), Some(at + 60_000), None)
+        );
+        // "No releases" says nothing of a revert the cache lost.
+        let none = Landing {
+            ship: "no_releases",
+            ..lost()
+        };
+        assert_eq!(place(after(vec![reverted(), none.clone()])), kept);
+        let none_and_whole = Landing {
+            drop_revert: true,
+            ..none
+        };
+        assert_eq!(
+            place(after(vec![reverted(), none_and_whole])),
+            ("no_releases".into(), None, None, None)
+        );
+        // One answer replaces another: a release GitHub does not list now.
+        assert_eq!(
+            place(after(vec![released(false), green('a', at, 1)])),
+            ("unreleased".into(), None, None, None)
+        );
+        // A stable release stays; "only a prerelease yet" was true then.
+        let unmarked = || Landing {
+            prerelease: None,
+            released_at_ms: None,
+            ..released(false)
+        };
+        for (prerelease, mark) in [(false, Some(false)), (true, None)] {
+            assert_eq!(
+                place(after(vec![released(prerelease), unmarked()])),
+                ("released".into(), mark, Some(at + 60_000), None)
+            );
+        }
+        // Off the branch: stays while that is not known.
+        let mut gone = |now: Option<bool>| -> i64 {
+            let l = Landing {
+                gone: now,
+                ..lost()
+            };
+            write(&mut conn, &rows(vec![l], vec![]), T).unwrap();
+            conn.query_row("SELECT gone FROM landings", [], |r| r.get(0))
+                .unwrap()
+        };
+        let read = [None, Some(true), None, Some(false), None].map(&mut gone);
+        assert_eq!(read, [0, 1, 1, 0, 0]);
+    }
+
+    /// "Not yet" is true as of its read only (#987): an unfinished CI and
+    /// no release so far give way to "not known".
+    #[test]
+    fn not_yet_gives_way_to_not_known() {
+        let dir = Dir::new("not-yet");
+        let mut conn = opened(&dir);
+        let at = T - DAY;
+        let open = Landing {
+            ci: Ci::Running,
+            ..green('a', at, 1)
+        };
+        let lost = Landing {
+            ci: Ci::Unknown,
+            ship: "unknown",
+            ..open.clone()
+        };
+        write(&mut conn, &rows(vec![open], vec![]), T).unwrap();
+        write(&mut conn, &rows(vec![lost], vec![]), T).unwrap();
+        let got: (String, String) = conn
+            .query_row("SELECT ci, ship FROM landings", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(got, ("unknown".into(), "unknown".into()));
     }
 
     /// A row is open for `OPEN_DAYS`, then sealed: never written again.

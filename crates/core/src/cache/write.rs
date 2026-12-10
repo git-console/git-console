@@ -927,16 +927,26 @@ fn delete_members(
 
 /// The tables that hold one repo's history, parents first (NEX-92).
 /// `landed_events` has no repo column: its rows follow their events.
-const HISTORY: &[&str] = &[
+/// `landed_sync` comes after the chain: its frontier must be a chain row.
+/// A table with a foreign key to one of these loses its rows with them:
+/// it belongs here or in `HISTORY_KEPT` (#987;
+/// `a_resync_forgets_no_table_under_the_history` fails otherwise).
+pub(super) const HISTORY: &[&str] = &[
     "events",
     "event_sync",
-    "landed_sync",
     "landed_events",
     "landed_commits",
+    "landed_revert_targets",
     "main_chain",
+    "chain_revert_targets",
+    "landed_sync",
     "release_tags",
     "workflow_runs",
 ];
+
+/// Tables under `events` that a resync does not read (#987): the stored
+/// rows, keyed by `event_key`, stay with their events.
+pub(super) const HISTORY_KEPT: &[&str] = &["event_pr_reads"];
 
 /// Replace one repo's history (events and landings) with the one built in
 /// the cache file at `fresh`, in one transaction (NEX-92): a reader sees
@@ -944,6 +954,12 @@ const HISTORY: &[&str] = &[
 /// numbers after the stored ones, and the cache gets a new ID, so every
 /// agent cursor answers `cursor_gone` once and lists again. Returns the
 /// events and landed commits now stored for the repo.
+///
+/// The fresh read reaches back only as far as its `complete_since_ms`. A
+/// stored event from before then stays, with its number (#987): events
+/// never change, and no later sync reads past `events::HISTORY`. Its
+/// landing stays too when it is older than `landed::REACH`; a newer one
+/// is mapped again, as the new chain does not hold it.
 pub(super) fn swap_repo_history(
     conn: &mut Connection,
     fresh: &Path,
@@ -986,9 +1002,43 @@ fn swap_in(conn: &mut Connection, repo: i64) -> Result<(usize, usize)> {
              AND (first_started_ms IS NOT NULL OR first_ended_ms IS NOT NULL)"
     ))
     .map_err(err("keep the first attempts"))?;
+    // #987: the events the fresh read did not reach, and whether the
+    // landing of each stays: never for a commit that the fresh read landed.
+    let reach = crate::landed::REACH.as_millis();
+    tx.execute_batch(&format!(
+        "CREATE TEMP TABLE kept_events AS
+           SELECT e.event_key, e.occurred_at_ms < s.last_attempt_ms - {reach} AS landing
+           FROM main.events e JOIN fresh.event_sync s ON s.repo_db_id = e.repo_db_id
+           WHERE e.repo_db_id = {repo} AND e.occurred_at_ms <= s.complete_since_ms
+             AND e.event_key NOT IN (SELECT event_key FROM fresh.events);
+         CREATE UNIQUE INDEX temp.kept_events_key ON kept_events (event_key);"
+    ))
+    .map_err(err("keep the older events"))?;
+    for table in HISTORY_KEPT {
+        tx.execute_batch(&format!(
+            "CREATE TEMP TABLE kept_{table} AS
+               SELECT * FROM main.{table} WHERE repo_db_id = {repo};"
+        ))
+        .map_err(err("keep what was read of the events"))?;
+    }
+    let landing = "SELECT event_key FROM temp.kept_events WHERE landing";
     for table in HISTORY.iter().rev() {
+        let stays = match *table {
+            "events" => "event_key IN (SELECT event_key FROM temp.kept_events)".to_owned(),
+            "landed_events" => format!("event_key IN ({landing})"),
+            "landed_commits" => format!(
+                "event_key IN ({landing})
+                 AND oid NOT IN (SELECT oid FROM fresh.landed_commits WHERE repo_db_id = {repo})"
+            ),
+            // They go with their landing or chain row.
+            "landed_revert_targets" | "chain_revert_targets" => continue,
+            _ => "false".to_owned(),
+        };
         tx.execute(
-            &format!("DELETE FROM main.{table} WHERE {}", of_repo("main", table)),
+            &format!(
+                "DELETE FROM main.{table} WHERE {} AND NOT ({stays})",
+                of_repo("main", table)
+            ),
             [],
         )
         .map_err(err("remove the old history"))?;
@@ -1057,6 +1107,20 @@ fn swap_in(conn: &mut Connection, repo: i64) -> Result<(usize, usize)> {
          DROP TABLE temp.kept_first;",
     )
     .map_err(err("put back the first attempts"))?;
+    // #987: what GitHub said of a push's PR when it was pushed. It does
+    // not say that again once the PR is closed.
+    for table in HISTORY_KEPT {
+        tx.execute_batch(&format!(
+            "INSERT INTO main.{table}
+               SELECT * FROM temp.kept_{table}
+               WHERE event_key IN (SELECT event_key FROM main.events)
+               ON CONFLICT DO NOTHING;
+             DROP TABLE temp.kept_{table};"
+        ))
+        .map_err(err("put back what was read of the events"))?;
+    }
+    tx.execute_batch("DROP TABLE temp.kept_events;")
+        .map_err(err("drop the list of kept events"))?;
     tx.execute(
         "UPDATE main.meta SET value = CAST(
            max(CAST(value AS INTEGER), coalesce((SELECT max(seq) FROM main.events), 0)) AS TEXT)
@@ -5592,28 +5656,36 @@ pub(super) fn record_landed(
         }
         // NEX-333: GitHub's rollup of each landed commit read. Failed
         // checks hold only for the read they came with (review of #497):
-        // a check can fail later under the same state.
+        // a check can fail later under the same state. So a failing
+        // rollup read without its checks (`?5`) changes nothing while the
+        // row names a check that failed (#987): state, names and read
+        // time stay together, as of the older read, and the rollup stays
+        // due. Dropping the names made a red landing "not known". A list
+        // of cancelled checks alone goes: it says "no failure", and the
+        // check that failed since may be the one not read.
         // A first read, or a new state, changes what a row shows.
         let mut state = tx
-            .prepare_cached(
+            .prepare_cached(&format!(
                 "UPDATE landed_commits SET rollup_read_ms = ?3, rollup_state = ?4,
                    rollup_failed = NULL, rollup_failed_push = NULL, rollup_passed = NULL,
                    rollup_missing_ms = NULL
                  WHERE repo_db_id = ?1 AND oid = ?2
-                   AND (rollup_read_ms IS NULL OR rollup_state IS NOT ?4)",
-            )
+                   AND (rollup_read_ms IS NULL OR rollup_state IS NOT ?4)
+                   AND NOT (?5 AND {NAMES_A_FAILURE})"
+            ))
             .map_err(|e| Error::cache("prepare rollups", e))?;
         // #905: a rollup read again that still passed keeps its passed
         // checks: no check of it can have failed, and this sync reads no
         // contexts for it. Dropping them made a landing in its first hour
         // (read each sync) "not known" every other sync.
         let mut read_at = tx
-            .prepare_cached(
+            .prepare_cached(&format!(
                 "UPDATE landed_commits SET rollup_read_ms = ?3, rollup_failed = NULL,
                    rollup_failed_push = NULL,
                    rollup_passed = CASE WHEN rollup_state = 'SUCCESS' THEN rollup_passed END
-                 WHERE repo_db_id = ?1 AND oid = ?2",
-            )
+                 WHERE repo_db_id = ?1 AND oid = ?2
+                   AND NOT (?4 AND {NAMES_A_FAILURE})"
+            ))
             .map_err(|e| Error::cache("prepare rollups", e))?;
         // NEX-356: GitHub has no such commit. A rollup read before stays;
         // with none, the commit is asked less often. It shows nothing new.
@@ -5623,6 +5695,8 @@ pub(super) fn record_landed(
                  WHERE repo_db_id = ?1 AND oid = ?2 AND rollup_read_ms IS NULL",
             )
             .map_err(|e| Error::cache("prepare rollups", e))?;
+        let named: std::collections::HashSet<&str> =
+            (l.rollups.checks.iter()).map(|c| c.oid.as_str()).collect();
         for r in &l.rollups.states {
             if !r.found {
                 missing
@@ -5630,11 +5704,14 @@ pub(super) fn record_landed(
                     .map_err(|e| Error::cache("store a missing rollup", e))?;
                 continue;
             }
+            let unnamed = crate::landed::Rollup::of(true, r.state.as_deref())
+                == crate::landed::Rollup::Failure
+                && !named.contains(r.oid.as_str());
             added += state
-                .execute(params![repo, r.oid, started_ms, r.state])
+                .execute(params![repo, r.oid, started_ms, r.state, unnamed])
                 .map_err(|e| Error::cache("store a rollup", e))?;
             read_at
-                .execute(params![repo, r.oid, started_ms])
+                .execute(params![repo, r.oid, started_ms, unnamed])
                 .map_err(|e| Error::cache("store a rollup", e))?;
         }
         let mut checks = tx
@@ -5860,6 +5937,16 @@ pub(super) fn record_landed(
     tx.commit().map_err(|e| Error::cache("commit landed", e))?;
     Ok(added)
 }
+
+/// A landing's stored check lists name a check that failed, not only
+/// cancelled ones (#987). The push workflows' list counts only beside an
+/// empty one: a row with stored runs does not read it (`Checks::of`), and
+/// would then say "cancelled" by the other list alone.
+const NAMES_A_FAILURE: &str = "(EXISTS (SELECT 1 FROM json_each(rollup_failed) j
+             WHERE j.value ->> '$.failed' > 0 AND j.value ->> '$.cancelled' IS NOT NULL)
+     OR (json_array_length(rollup_failed) = 0
+         AND EXISTS (SELECT 1 FROM json_each(rollup_failed_push) j
+                     WHERE j.value ->> '$.failed' > 0)))";
 
 /// Why a landed sync kept its stored runs (NEX-152). No host text.
 pub(crate) const OLD_COPY: &str = "GitHub answered an old copy of the Actions runs list; \

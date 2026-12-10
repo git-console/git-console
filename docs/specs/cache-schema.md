@@ -1821,12 +1821,24 @@ only when the stored field of its own direction is 0.
     - An event whose `before` is not on the first-parent chain (a merge
       pushed with the old tip as its second parent) lands its commits
       down to the next older landing, never past it.
+    - A walk from the tip can also stop at the cap above the whole stored
+      chain (#987: over 1,000 commits since the last sync). The read does
+      not say whether a force push replaced the chain, so the new chain
+      takes its place, and the landings the old one held are below it:
+      their release, red line and Health place are "not known". The
+      frontier is then the lowest commit read, and the read below also
+      goes on until the chain holds each landing in reach again
+      (`LandedWork::off_chain`). Before, nothing read there again. A
+      chain cut before this fix stays cut until `ngt sync --full`.
     - The read stops, and the frontier is cleared, when every first
       parent of a page was committed more than a day
-      (`landed::DEEP_SLACK`) before the oldest unreached landing: such
-      events are not on the branch, and stay `unreached`. It is also
-      cleared when no unreached event is left in reach, and when the repo
-      no longer has the commit.
+      (`landed::DEEP_SLACK`) before the oldest landing still to find, of
+      an unreached event or off the chain: such landings are not on the
+      branch. Events stay `unreached`; a landing that a force push
+      dropped stays off the chain. It is also cleared when none is left
+      to find, at the root, and when the repo no longer has the commit.
+      So one cut costs at most 10 pages a sync, and in all the history of
+      the last 30 days and that day, once.
     - The schema allows only a commit of the repo's `main_chain`
       (triggers on insert and update); deleting that row (a force push,
       a reset, a prune) clears it. The prune keeps the frontier's row.
@@ -1848,10 +1860,15 @@ only when the stored field of its own direction is 0.
       0.8 s per 50 PRs), matched on the merge commit; the rest from each
       commit's associated PRs. The merged list (newest updated first)
       does not reach two weeks back on a busy repo.
-    - A failed read below fails the repo's landed sync, as any other
-      read there does: the feed counts the repo as failing, nothing of
-      that sync is stored, and the next sync reads there again. A rate
+    - A failed read below holds back nothing else of the sync (#987): it
+      is logged, the frontier stays, and the next sync reads there
+      again. What is below stays `unreached` or "not known". Before, an
+      old page that always failed kept every new landing out. A rate
       limit or a refused token stops the whole sync.
+    - While a frontier is set, a landing that the chain does not hold is
+      not known to be lost, also when it landed before a force push that
+      dropped commits (#902): the read below may still find it (#987).
+      It reads "not known", never `rewritten`.
     - A walk from the tip that leaves events behind also puts its chain
       under the stored one (pruned to the oldest landing), so its
       frontier is a chain row. Without a chain from the read of releases
@@ -2604,9 +2621,17 @@ only when the stored field of its own direction is 0.
       `STARTUP_FAILURE`, `ACTION_REQUIRED` and `CANCELLED` fail, as in
       the rollup. Read with every read of a failing state, at most 20
       commits a repo a sync (5 per point, up to 5 pages of 100 contexts
-      each): a check can fail later under the same state. Every rollup
-      read sets it to NULL first, so names past the cap, or of a commit
-      whose next page failed, are read in the next syncs.
+      each): a check can fail later under the same state. A new state
+      sets it to NULL. A read that says the commit still fails but brings
+      no names (past the cap, the read of the checks failed, or a next
+      page of it) changes nothing on a row whose names hold a failure
+      (`failed` over 0, #987): its state, names and `rollup_read_ms` stay
+      together as the older read gave them, and the rollup is due again
+      in the next sync. So the names can be older than the last sync; no
+      view shows how old they are. Before, each such read dropped them,
+      and a red landing read "not known" until a read of its checks
+      worked. A list of cancelled checks alone is dropped as before: it
+      says "no failure", and another check can have failed since.
     - A row's CI (`landed::ci_with`, also for the window's count, #704; and
       `failed_ci` in SQL for a read without the window's facts): a failing rollup is a failure, unless a cancelled
       newest Actions run alone explains it (it stays "cancelled",
@@ -2735,7 +2760,8 @@ only when the stored field of its own direction is 0.
       counts them seen. Until then no repo has a mark, and nothing is new.
     - A repo's history resync (NEX-92) gives the new rows numbers
       after the stored ones, in their old order, and renews `cache_id`:
-      every look reads as lost once.
+      every look reads as lost once. A row it keeps (older than the new
+      read, #987) keeps its number.
     - The look is kept as activity's (rule 18), in its own file per
       account (`looked-landed/`, JSON): one mark per repo, the highest
       `mapped_seq` seen there and when. Leaving Landed moves the mark of
@@ -3620,6 +3646,9 @@ No CLI or MCP command starts this optional work.
     - Rows stored before this step stay as they were: such a commit was
       stored not known (0 on a landing, 2 on the chain), and stays not
       known until it leaves the store.
+    - A repo's resync takes both lists with their rows (#987). Before, it
+      left them behind, and the commit read as "reverts nothing" for
+      good.
 98. A run's first attempt (schema step 98, NEX-440, ADR 0037).
     `workflow_runs.first_started_ms`, `first_ended_ms` and
     `first_conclusion`: attempt 1's `run_started_at`, its `updated_at`

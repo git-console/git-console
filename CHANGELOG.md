@@ -2934,6 +2934,22 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- Landed keeps what it knows when a read is cut, partial or fails
+  (#987):
+  - `ngt sync --full` keeps which commits a squash of several reverts
+    reverts. Before, the changes read as released or not reverted, for
+    good. It keeps stored events older than its new read: Activity from
+    day 31 to 90 of a busy repo was gone for good. And it no longer
+    fails on a repo with more landings than one walk reads.
+  - After over 1,000 commits since the last sync, older landings get
+    their release, red line and Health place back: the next syncs read
+    the branch on down to the oldest one, at most 10 pages each. Before,
+    they read "not known" for good.
+  - A red landing stays red, with its failed checks, when GitHub says it
+    still fails and the read of its checks does not work. It is asked
+    again in the next sync.
+  - `history.db` no longer replaces a known CI result, PR, release or
+    revert with "not known". Rows already sealed that way stay so.
 - Leaving a PR's diff stops the colour job that runs for it, not only
   the queued ones (#980). It sends no colours for a diff that is gone,
   and the next diff's colours do not wait for it.

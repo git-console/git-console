@@ -9051,16 +9051,17 @@ pub(super) fn landed_work(
             |r| r.get(0),
         )
         .map_err(|e| Error::cache("read landed activity", e))?;
-    let landed_oids = tx
+    let landed_in_reach = tx
         .prepare(
-            "SELECT c.oid FROM landed_commits c JOIN events e ON e.event_key = c.event_key
+            "SELECT c.oid, e.occurred_at_ms
+             FROM landed_commits c JOIN events e ON e.event_key = c.event_key
              WHERE c.repo_db_id = ?1 AND e.occurred_at_ms >= ?2
              ORDER BY e.occurred_at_ms DESC, CAST(substr(e.event_key, 10) AS INTEGER) DESC,
                       c.position ASC",
         )
         .and_then(|mut s| {
-            s.query_map(params![repo, from_ms], |r| r.get(0))?
-                .collect::<rusqlite::Result<Vec<String>>>()
+            s.query_map(params![repo, from_ms], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<Vec<(String, i64)>>>()
         })
         .map_err(|e| Error::cache("read landed commits in reach", e))?;
     let chain = tx
@@ -9070,6 +9071,11 @@ pub(super) fn landed_work(
                 .collect::<rusqlite::Result<std::collections::HashMap<String, i64>>>()
         })
         .map_err(|e| Error::cache("read the branch chain", e))?;
+    let off_chain: Vec<(String, i64)> = (landed_in_reach.iter())
+        .filter(|(oid, _)| !chain.contains_key(oid))
+        .cloned()
+        .collect();
+    let landed_oids: Vec<String> = landed_in_reach.into_iter().map(|(oid, _)| oid).collect();
     let chain_top = chain.values().copied().max();
     let chain_unread = tx
         .prepare_cached(
@@ -9391,6 +9397,7 @@ pub(super) fn landed_work(
         frontier,
         active,
         landed_oids,
+        off_chain,
         chain,
         chain_top,
         chain_unread,
@@ -9592,7 +9599,9 @@ pub(super) fn landed_select(filter: &str) -> String {
             -- NEX-380: when it was mapped.
             c.mapped_seq,
             -- #676: a person reviewed its PR, read with its facts.
-            CASE WHEN c.pr_title IS NOT NULL THEN c.pr_person_reviewed END
+            CASE WHEN c.pr_title IS NOT NULL THEN c.pr_person_reviewed END,
+            -- #987: the history below the chain is still to be read.
+            s.frontier_oid IS NOT NULL
      FROM landed_commits c
      JOIN events e ON e.event_key = c.event_key
      LEFT JOIN landed_commits t0
@@ -9660,9 +9669,9 @@ fn landed_rows<P: rusqlite::Params>(
             Option<i64>,
         ),
         // The repo's CI retention, when ngt fetched the landing's event,
-        // the tip of the push it came inside (NEX-335), and when it was
-        // mapped (NEX-380).
-        (Option<i64>, i64, Option<String>, i64),
+        // the tip of the push it came inside (NEX-335), when it was
+        // mapped (NEX-380), and whether the chain goes on below (#987).
+        (Option<i64>, i64, Option<String>, i64, bool),
         PrPart,
         RevertPart,
         // The rollup of the commit, and of the tip (NEX-333).
@@ -9705,7 +9714,7 @@ fn landed_rows<P: rusqlite::Params>(
                     r.get(12)?,
                     r.get(13)?,
                 ),
-                (r.get(14)?, r.get(26)?, r.get(27)?, r.get(36)?),
+                (r.get(14)?, r.get(26)?, r.get(27)?, r.get(36)?, r.get(38)?),
                 (
                     r.get(15)?,
                     r.get(16)?,
@@ -9731,7 +9740,7 @@ fn landed_rows<P: rusqlite::Params>(
     let commits: Vec<(i64, &str)> = raw
         .iter()
         .flat_map(
-            |((_, oid, ..), (.., repo_id, _, _, _), (_, _, tip, _), _, _, _)| {
+            |((_, oid, ..), (.., repo_id, _, _, _), (_, _, tip, _, _), _, _, _)| {
                 std::iter::once((*repo_id, oid.as_str()))
                     .chain(tip.as_deref().map(|t| (*repo_id, t)))
             },
@@ -9813,7 +9822,7 @@ fn landed_rows<P: rusqlite::Params>(
     for (
         (repo, oid, headline, author, at, kind),
         (actor, pos, state, number, repo_id, push, queue, seq),
-        (retention_days, fetched, tip, mapped_seq),
+        (retention_days, fetched, tip, mapped_seq, chain_goes_on),
         (pr_title, pr_author, additions, deletions, changed_files, author_kind, person_reviewed),
         (known, target, t_state, t_number, on_branch),
         (own_rollup, tip_rollup),
@@ -10066,8 +10075,11 @@ fn landed_rows<P: rusqlite::Params>(
             release,
             seq,
             // Off the chain, and landed before a force push that dropped
-            // commits (#902): the branch lost it.
-            rewritten: seq.is_none() && rewrites.get(&repo_id).is_some_and(|f| at < *f),
+            // commits (#902): the branch lost it. Not known while a walk
+            // has not read the chain down to it (#987).
+            rewritten: seq.is_none()
+                && !chain_goes_on
+                && rewrites.get(&repo_id).is_some_and(|f| at < *f),
             released_after_ms,
             stable,
             fetched_at_ms: fetched,
