@@ -607,3 +607,24 @@ accepted issue are closed by default.
   body had `Refs #670` but no `Refs NEX-438`. A PR of an issue that
   takes many PRs puts `Refs NEX-n` in its body (a word that does not
   close). Read the issue's status after each merge.
+
+- No local build (2026-12-10: the founder's disk guard refuses cargo
+  under 100 GiB free): a builder pushes a `probe/<topic>` branch with one
+  workflow that runs clippy and the named tests with
+  `INSTA_UPDATE=always`, breaks each fix on purpose, and uploads
+  `git diff` and the HTML of `shots::shots` as an artifact. Give each
+  step its own `timeout-minutes`: a hung test once held a probe for its
+  whole 40 minutes. Build workspace-wide (`--workspace`), or the cache of
+  `main` does not fit. Delete the branch after.
+- A Dependabot cargo PR can lock newer versions than its text names:
+  `cargo update` ignores the 7 day cooldown. Compare `Cargo.lock` with
+  the PR's text, and pin with `cargo update -p <crate> --precise <v>`.
+  `scripts/notices.sh` needs no build of cargo-about: its GitHub release
+  has binaries with checksums.
+- A yanked crate fails `cargo deny` on every Rust PR and on `main`.
+  Check `cargo deny check` first when every PR goes red at once.
+- GitHub shows a PR as conflicting when only `CHANGELOG.md` conflicts,
+  although git here merges it (union). Do not push a merge while its CI
+  runs: that cancels the run. When it is green, merge `main` in, check
+  which other files both sides changed, push, and squash with
+  `--match-head-commit`.
