@@ -2678,7 +2678,8 @@ impl Component for NextView {
             n => format!(", {n} outside"),
         };
         let showing = match (self.matched(), self.snoozed()) {
-            // The tab counts the snoozed: a value has 19 to 27 cells.
+            // A value has 19 to 27 cells: the tabs count both, and what
+            // the scope hides has its own line.
             (n, false) if n == self.tab_held() && self.outside > 0 => {
                 format!("{waiting} waiting{outside}")
             }
@@ -2703,7 +2704,7 @@ impl Component for NextView {
             }
         };
         vec![
-            Fact::new("showing", showing),
+            Fact::new("showing", showing).rest_on_screen(),
             Fact::new("oldest", oldest),
             Fact::new("filter", filter),
         ]

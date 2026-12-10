@@ -28,7 +28,7 @@ use crate::components::pr_detail::PrDetailView;
 use crate::components::pr_list::PrListView;
 use crate::components::scope_picker::{Pick, ScopePicker};
 use crate::components::status::{MESSAGE_MS, Message, RedBadge, Tone};
-use crate::components::text::{clean, fit, fit_fact, fit_middle, line_width, span_width, wrap};
+use crate::components::text::{clean, fit, fit_middle, line_width, span_width, wrap};
 use crate::components::{Component, Crumb, Ctx, Fact};
 use crate::event::AppEvent;
 use crate::keys::{self, Entry, Group, HELP_ONLY, Hint, Key};
@@ -590,6 +590,15 @@ fn symbols(t: &Theme) -> Vec<(String, &'static str)> {
         (
             format!("{}{}{}", i.ok, i.not_yet, i.expected),
             "Journey: merged, release not yet",
+        ),
+        // NEX-438, NEX-251: the four cells of a change's path in a list.
+        ("PATH".into(), "review, merge, CI on main, release"),
+        (
+            {
+                let p = i.path();
+                format!("{}{}{}{}", p.done, p.now, p.off, p.later)
+            },
+            "PATH: done, now, off track, later",
         ),
         // NEX-258: the diff's seen marks, on this machine only.
         (
@@ -6435,7 +6444,7 @@ impl App {
             match context.get(row) {
                 Some(fact) => {
                     let value_w = ctx_w.saturating_sub(FACT_LABEL_W + FACT_GAP);
-                    let value = fit_fact(&fact.value, value_w, t.icons.ellipsis);
+                    let value = fact.fitted(value_w, t.icons.ellipsis);
                     spans.push(Span::styled(pad(fact.label, FACT_LABEL_W), t.muted));
                     spans.push(Span::styled(
                         pad(&value, ctx_w.saturating_sub(FACT_LABEL_W)),

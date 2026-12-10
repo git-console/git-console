@@ -3033,6 +3033,28 @@ pub struct CheckCounts {
     pub skipped: usize,
 }
 
+impl CheckCounts {
+    /// Of `worst_first`'s checks: the newest run of each. The TUI's CI
+    /// board shows the same numbers.
+    pub fn of(checks: &[(crate::checks::Outcome, &crate::cache::CheckRecord)]) -> Self {
+        use crate::checks::Outcome;
+        let mut counts = Self::default();
+        for (o, _) in checks {
+            *match o {
+                Outcome::Failed => &mut counts.failing,
+                Outcome::Running => &mut counts.running,
+                Outcome::Waiting => &mut counts.waiting,
+                Outcome::Pending => &mut counts.pending,
+                Outcome::Unknown => &mut counts.unknown,
+                Outcome::Cancelled => &mut counts.cancelled,
+                Outcome::Passed => &mut counts.passing,
+                Outcome::Skipped => &mut counts.skipped,
+            } += 1;
+        }
+        counts
+    }
+}
+
 /// One check: the newest run of its kind, worst first, then by name.
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct CiCheck {

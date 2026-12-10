@@ -2,9 +2,12 @@
 //! PR view, or `:ci owner/repo#123`. The newest run of each check, worst
 //! first; each with its state, how long it took and when. The data is the
 //! PR's detail snapshot; it stays fresh while the view is open, like the
-//! PR view's.
+//! PR view's. While a check needs a look, the checks of a group that
+//! passed are one row (founder, 2026-12-10); `b` opens and closes it.
 
 use std::cell::Cell;
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
 use crossterm::event::KeyCode;
 use jiff::tz::TimeZone;
@@ -24,7 +27,7 @@ use super::filter_line::{self, FilterLine};
 use super::form;
 use super::rows::{Gone, Kind, Rows};
 use super::status::{Fresh, Message, NOT_KNOWN};
-use super::text::{clean, fit, right, width, wrap_indented};
+use super::text::{clean, filled, fit, right, width, wrap_indented};
 use super::{Component, Ctx, Fact};
 use crate::action::Action;
 use crate::event::AppEvent;
@@ -133,6 +136,15 @@ const KEYS: &[Entry] = &[
         group: Group::GoTo,
         short: "PR",
     },
+    // Founder, 2026-12-10: the fold key of the PR view and the issue view.
+    Entry {
+        keys: &[Key::char('b')],
+        hint: "b",
+        label: "all checks, or folded",
+        priority: 3,
+        group: Group::View,
+        short: "fold",
+    },
 ];
 
 const MOVE: usize = 0;
@@ -145,21 +157,40 @@ const RERUN: usize = 6;
 const FILTER: usize = 7;
 const CLEAR: usize = 8;
 const PR: usize = 10;
+const FOLD: usize = 11;
 
-/// A row: a group's title, or a check (its index in `checks`).
+/// A row of the list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Row {
+    /// A group's title.
     Group(String),
+    /// A check: its index in `checks`.
     Check(usize),
+    /// The checks of a group that passed, as one row: their indexes.
+    Passed(Range<usize>),
+    /// A blank line before `Gone`.
+    Blank,
+    /// The checks of this head that the newest read no longer holds.
+    Gone,
 }
 
 impl Row {
     fn kind(&self) -> Kind {
         match self {
             Self::Group(_) => Kind::Head,
-            Self::Check(_) => Kind::Item,
+            Self::Check(_) | Self::Passed(_) => Kind::Item,
+            Self::Blank | Self::Gone => Kind::Text,
         }
     }
+}
+
+/// What the cursor is on, across reads and folds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum On {
+    /// A check, also while a fold hides it.
+    Check(CheckId),
+    /// The fold of a group, by the group's title.
+    Passed(String),
 }
 
 pub struct CiView {
@@ -169,7 +200,9 @@ pub struct CiView {
     checks: Vec<(Outcome, CheckRecord)>,
     /// Per check in `checks`: how long it ran, or has run by the read
     /// (a running one grows only when data arrives), and its median when
-    /// it passes (NEX-263). `scale` is the longest of them all.
+    /// it passes (NEX-263). Only a check with a median has a bar; a
+    /// skipped one has no median (founder, 2026-12-10). `scale` is the
+    /// longest time or median of a check with a bar, 0 with none.
     times: Vec<(Option<i64>, Option<CheckMedian>)>,
     scale: i64,
     /// By a workflow group's title: what its runs on the default branch
@@ -187,8 +220,12 @@ pub struct CiView {
     names: usize,
     replaced: usize,
     rows: Vec<Row>,
-    /// The chosen check and the scroll (NEX-441).
-    list: Rows<CheckId>,
+    /// The chosen row and the scroll (NEX-441).
+    list: Rows<On>,
+    /// What `b` chose for this view; `None`: `folded` says.
+    fold: Option<bool>,
+    /// A group has two or more checks that passed: `b` has work.
+    foldable: bool,
     error: Option<String>,
     /// The first read on its way (NEX-255).
     wait: super::status::Wait,
@@ -217,6 +254,16 @@ pub struct CiView {
     /// Every check read since the view opened, with its latest outcome
     /// (`changes::checks`): a check that comes back is not new.
     seen: std::collections::HashMap<CheckId, Outcome>,
+    /// The checks read for one head since the view opened, and what they
+    /// were read with: the head, and whether the runs carry their event
+    /// (without it, the same check has another ID).
+    /// With each, whether no check of that read had an app: a read from
+    /// before ngt read apps (NEX-396).
+    held: HashMap<CheckId, bool>,
+    held_for: Option<(String, bool)>,
+    /// Of `held`, those the newest whole read of that head does not hold,
+    /// by name.
+    gone: Vec<CheckId>,
 }
 
 /// More changed checks than this at once: no tints, a count (doc 39 §10).
@@ -308,7 +355,76 @@ impl CiView {
             tints: std::collections::HashMap::new(),
             burst: false,
             seen: std::collections::HashMap::new(),
+            fold: None,
+            foldable: false,
+            held: HashMap::new(),
+            held_for: None,
+            gone: Vec::new(),
         }
+    }
+
+    /// The passing checks of a group are one row: as `b` left them, else
+    /// while a check needs a look. When none does, a list of folds alone
+    /// says nothing that the CHECKS line does not.
+    fn folded(&self) -> bool {
+        self.fold
+            .unwrap_or_else(|| self.checks.iter().any(|(o, _)| o.needs_look()))
+    }
+
+    /// Where the passing checks of one group that start at `i` end; `i`
+    /// when check `i` did not pass. They are next to each other: each
+    /// group's checks are sorted by outcome.
+    fn passed_to(&self, i: usize) -> usize {
+        (i..self.checks.len())
+            .find(|&n| self.checks[n].0 != Outcome::Passed || self.groups[n] != self.groups[i])
+            .unwrap_or(self.checks.len())
+    }
+
+    /// The checks of this head that the newest read no longer holds
+    /// (founder, 2026-12-10). Only two reads of one known head compare,
+    /// and only a whole read can say that a check is gone: a cut one can
+    /// only bring checks back. A failed read never comes here.
+    fn note_gone(&mut self) {
+        let Some(d) = &self.detail else {
+            return;
+        };
+        let read_for = d.head_sha.clone().map(|head| (head, d.events_known));
+        let whole = d.checks.len() as u64 >= d.checks_total;
+        let listed: HashSet<CheckId> = self
+            .checks
+            .iter()
+            .map(|(_, c)| ngt_core::changes::check_id(c))
+            .collect();
+        let no_apps = listed.iter().all(|k| k.4.is_none());
+        if read_for.is_none() || read_for != self.held_for {
+            self.gone.clear();
+            self.held = listed.into_iter().map(|k| (k, no_apps)).collect();
+            self.held_for = read_for;
+            return;
+        }
+        // A check from a read without apps is the same check with its app.
+        // In a read with apps, no app is an app ngt cannot see: another
+        // check than one of the same name with an app.
+        let bare: HashSet<CheckId> = listed.iter().map(ngt_core::changes::without_app).collect();
+        let held = &self.held;
+        let here =
+            |k: &CheckId| listed.contains(k) || (held.get(k) == Some(&true) && bare.contains(k));
+        if whole {
+            self.gone = held.keys().filter(|k| !here(k)).cloned().collect();
+            self.gone
+                .sort_by(|a, b| (&a.1, &a.2, &a.3).cmp(&(&b.1, &b.2, &b.3)));
+        } else {
+            self.gone.retain(|k| !here(k));
+        }
+        // A check whose app came is held once, as listed now.
+        let replaced: Vec<CheckId> = (held.keys())
+            .filter(|k| !listed.contains(*k) && here(k))
+            .cloned()
+            .collect();
+        for k in &replaced {
+            self.held.remove(k);
+        }
+        self.held.extend(listed.into_iter().map(|k| (k, no_apps)));
     }
 
     /// What a new read of the checks changed (NEX-409), by
@@ -334,15 +450,29 @@ impl CiView {
         self.chosen_is_seen();
     }
 
-    /// The chosen check is seen: its mark goes; its tint fades on
-    /// (NEX-255).
+    /// The chosen check is seen, or each check of the chosen fold: its
+    /// mark goes; its tint fades on (NEX-255).
     fn chosen_is_seen(&mut self) {
-        if let Some(id) = self.chosen().map(ngt_core::changes::check_id) {
-            self.marks.remove(&id);
+        if !self.marks.is_empty() {
+            let seen = match self.rows.get(self.list.at()) {
+                Some(Row::Check(i)) => *i..*i + 1,
+                Some(Row::Passed(of)) => of.clone(),
+                _ => 0..0,
+            };
+            for (_, c) in &self.checks[seen] {
+                self.marks.remove(&ngt_core::changes::check_id(c));
+            }
         }
         if self.marks.is_empty() {
             self.burst = false;
         }
+    }
+
+    /// Check `id` has a change's mark: until the cursor was on it, and
+    /// where the theme shows no colour for the rest of the visit, beside
+    /// what was tinted (founder, 2026-12-10).
+    fn marked(&self, id: &CheckId, t: &crate::theme::Theme) -> bool {
+        self.marks.contains(id) || (t.marks_changes() && self.tints.contains_key(id))
     }
 
     /// A check's tint now, from the first frame that draws it.
@@ -428,7 +558,7 @@ impl CiView {
         self.times = self
             .checks
             .iter()
-            .map(|(_, c)| {
+            .map(|(o, c)| {
                 // A commit status has no run to time.
                 let ran = match (c.kind, c.started_at_ms, c.completed_at_ms) {
                     (CheckKind::Status, ..) => None,
@@ -437,30 +567,36 @@ impl CiView {
                     _ => None,
                 }
                 .filter(|ms| *ms >= 0);
-                (ran, medians.get(c.key.as_str()).copied())
+                let median = medians.get(c.key.as_str()).copied();
+                (ran, median.filter(|_| *o != Outcome::Skipped))
             })
             .collect();
         self.scale = self
             .times
             .iter()
-            .flat_map(|(ran, m)| [*ran, m.map(|m| m.ms)])
-            .flatten()
+            .filter_map(|(ran, m)| m.map(|m| m.ms.max(ran.unwrap_or(0))))
             .max()
             .unwrap_or(0);
+        self.foldable = (0..self.checks.len()).any(|i| self.passed_to(i) > i + 1);
+        self.note_gone();
         self.refilter(Gone::Place);
     }
 
     /// The rows: each group's title, then its checks that pass the `/`
     /// filter; a group with none goes. The filter hides rows only: the
-    /// counts and facts stay on every check. The cursor keeps its check
-    /// while it shows, else `gone` says.
+    /// counts and facts stay on every check. It looks into the folds: with
+    /// a text, nothing folds. The cursor keeps its check while it shows,
+    /// on its fold while it does not, else `gone` says.
     fn refilter(&mut self, gone: Gone) {
         let q = filter_line::literal(self.query.as_ref());
+        let fold = q.is_none() && self.folded();
         self.rows.clear();
         let mut shown = 0;
         let mut last: Option<&String> = None;
-        for (i, texts) in self.searched.iter().enumerate() {
-            if !texts.passes(q.as_ref()) {
+        let mut i = 0;
+        while i < self.checks.len() {
+            if !self.searched[i].passes(q.as_ref()) {
+                i += 1;
                 continue;
             }
             let group = &self.groups[i];
@@ -468,44 +604,97 @@ impl CiView {
                 self.rows.push(Row::Group(group.clone()));
                 last = Some(group);
             }
-            self.rows.push(Row::Check(i));
-            shown += 1;
+            // One passing check needs no fold: its own row says more.
+            let end = if fold { self.passed_to(i) } else { i };
+            let next = end.max(i + 1);
+            self.rows.push(if next > i + 1 {
+                Row::Passed(i..next)
+            } else {
+                Row::Check(i)
+            });
+            shown += next - i;
+            i = next;
         }
         self.passing = (shown, self.checks.len());
+        if !self.gone.is_empty() && (shown > 0 || self.checks.is_empty()) {
+            if shown > 0 {
+                self.rows.push(Row::Blank);
+            }
+            self.rows.push(Row::Gone);
+        }
         let at = self.list.placed(
             gone,
             self.rows.len(),
             |i| self.rows[i].kind(),
-            |k| {
-                // By what makes it the same check: a re-run's key differs.
-                let same = (k.0, k.1.as_str(), k.2.as_deref(), k.3.as_deref(), k.4);
-                let holds = |passes: &dyn Fn(&CheckRecord) -> bool| {
-                    self.rows
-                        .iter()
-                        .position(|r| matches!(r, Row::Check(i) if passes(&self.checks[*i].1)))
-                };
-                holds(&|c| ngt_core::checks::same(c) == same).or_else(|| {
-                    // A check chosen before ngt read apps has none
-                    // (NEX-396).
-                    k.4.is_none()
-                        .then(|| {
-                            holds(&|c| {
-                                ngt_core::changes::without_app(&ngt_core::changes::check_id(c))
-                                    == *k
-                            })
-                        })
-                        .flatten()
-                })
-            },
+            |on| self.row_of(on),
         );
         self.go(at);
     }
 
-    /// The cursor on row `at`: its check is seen.
+    /// The row that holds what the cursor was on: a check's own row, or
+    /// the fold it is in; a group's fold, or the first check it showed.
+    /// When none of them passes now, the group's first row: the row in its
+    /// place can be another workflow's, and `R` would act there.
+    fn row_of(&self, on: &On) -> Option<usize> {
+        let k = match on {
+            On::Check(k) => k,
+            On::Passed(group) => {
+                let mut first = None;
+                for (at, r) in self.rows.iter().enumerate() {
+                    let i = match r {
+                        Row::Check(i) => *i,
+                        Row::Passed(of) => of.start,
+                        Row::Group(_) | Row::Blank | Row::Gone => continue,
+                    };
+                    if self.groups[i] != *group {
+                        continue;
+                    }
+                    if self.checks[i].0 == Outcome::Passed {
+                        return Some(at);
+                    }
+                    first = first.or(Some(at));
+                }
+                return first;
+            }
+        };
+        // By what makes it the same check: a re-run's key differs.
+        let same = (k.0, k.1.as_str(), k.2.as_deref(), k.3.as_deref(), k.4);
+        let holds = |passes: &dyn Fn(&CheckRecord) -> bool| {
+            self.rows.iter().position(|r| match r {
+                Row::Check(i) => passes(&self.checks[*i].1),
+                Row::Passed(of) => self.checks[of.clone()].iter().any(|(_, c)| passes(c)),
+                Row::Group(_) | Row::Blank | Row::Gone => false,
+            })
+        };
+        holds(&|c| ngt_core::checks::same(c) == same).or_else(|| {
+            // A check chosen before ngt read apps has none (NEX-396).
+            k.4.is_none()
+                .then(|| {
+                    holds(&|c| {
+                        ngt_core::changes::without_app(&ngt_core::changes::check_id(c)) == *k
+                    })
+                })
+                .flatten()
+        })
+    }
+
+    /// The cursor on row `at`: its check is seen. On a fold that took the
+    /// chosen check in, that check stays chosen: the fold gives it back.
     fn go(&mut self, at: Option<usize>) {
-        let key = at
-            .and_then(|i| self.check_at(i))
-            .map(ngt_core::changes::check_id);
+        let key = at.and_then(|at| match self.rows.get(at)? {
+            Row::Check(i) => Some(On::Check(ngt_core::changes::check_id(&self.checks[*i].1))),
+            Row::Passed(of) => {
+                let kept = self
+                    .list
+                    .key()
+                    .filter(|on| matches!(on, On::Check(_)) && self.row_of(on) == Some(at));
+                Some(
+                    kept.cloned()
+                        .unwrap_or_else(|| On::Passed(self.groups[of.start].clone())),
+                )
+            }
+            Row::Group(_) | Row::Blank | Row::Gone => None,
+        });
         self.list.put(at, key);
         self.chosen_is_seen();
     }
@@ -552,8 +741,14 @@ impl CiView {
     fn check_at(&self, row: usize) -> Option<&CheckRecord> {
         match self.rows.get(row)? {
             Row::Check(i) => self.checks.get(*i).map(|(_, c)| c),
-            Row::Group(_) => None,
+            Row::Group(_) | Row::Passed(_) | Row::Blank | Row::Gone => None,
         }
+    }
+
+    /// The cursor is on a check or on a fold.
+    fn on_item(&self) -> bool {
+        let row = self.rows.get(self.list.at());
+        row.is_some_and(|r| r.kind() == Kind::Item)
     }
 
     /// The header: the PR, and what the checks' state is and how old.
@@ -588,6 +783,18 @@ impl CiView {
             self.checks.iter().map(|(o, c)| (*o, c)).collect();
         let mut summary =
             checks::summary_line(&shown, &self.required, self.replaced, d, row, ctx.now_ms, t);
+        // Before how old the read is: its last span.
+        if !self.gone.is_empty() {
+            let gone = super::status::count(self.gone.len() as u64, "check", "checks");
+            let at = summary.spans.len().saturating_sub(1);
+            summary.spans.splice(
+                at..at,
+                [
+                    Span::styled(" · ", t.muted),
+                    Span::styled(format!("{gone} gone"), t.warn),
+                ],
+            );
+        }
         // NEX-409: a read changed too many checks to tint them.
         if self.burst && !self.marks.is_empty() {
             summary.push_span(Span::styled(
@@ -595,7 +802,9 @@ impl CiView {
                 t.new,
             ));
         }
-        out.push(summary);
+        // Wrapped as the PR view's: the age keeps the word before it
+        // (NEX-251).
+        out.extend(super::pr_detail::hang(summary, cols));
         out.extend(checks::head_note(d, row, t));
         out.extend(checks::waiting_note(row, t));
         // #669: what the running checks wait on.
@@ -634,9 +843,10 @@ impl CiView {
     }
 
     /// The columns for `cols` cells: the name's width, the bars (from
-    /// `BARS_FROM`), and the event's width (0: no room).
-    fn columns(cols: usize, names: usize) -> Columns {
-        let bars = cols >= BARS_FROM;
+    /// `BARS_FROM`, when a check has a median), and the event's width (0:
+    /// no room).
+    fn columns(cols: usize, names: usize, medians: bool) -> Columns {
+        let bars = medians && cols >= BARS_FROM;
         let fixed =
             4 + 1 + WORD + 1 + DUR + 2 + WHEN + if bars { 2 + BAR_W + 2 + MEDIAN_W } else { 0 };
         let event = if cols >= fixed + 30 + 2 + EVENT {
@@ -675,9 +885,60 @@ impl CiView {
         Line::styled(text.trim_end().to_owned(), t.faint)
     }
 
+    /// The checks of a group that passed, as one row (founder,
+    /// 2026-12-10). `hint`: the first such row names the key.
+    fn passed_line(
+        n: usize,
+        hint: bool,
+        lead: Span<'static>,
+        t: &crate::theme::Theme,
+    ) -> Line<'static> {
+        let hint = if hint { " · b shows them" } else { "" };
+        Line::from(vec![
+            lead,
+            Span::raw(" "),
+            Span::styled(t.icons.ok, t.good),
+            Span::styled(format!(" {n} passed{hint}"), t.muted),
+        ])
+    }
+
+    /// The names of the checks that are gone, on one row of `cols` cells;
+    /// those that do not fit are counted. A name that two checks of the
+    /// head have comes with its workflow, as the CI board writes it.
+    fn gone_line(&self, cols: usize, t: &crate::theme::Theme) -> Line<'static> {
+        let named = |k: &CheckId| {
+            let name = clean(&k.1);
+            match k.2.as_deref() {
+                Some(w) if self.held.keys().filter(|h| h.1 == k.1).count() > 1 => {
+                    format!("{name} · {}", clean(w))
+                }
+                _ => name,
+            }
+        };
+        let mut text = "  gone since you opened this: ".to_owned();
+        for (i, k) in self.gone.iter().enumerate() {
+            let left = self.gone.len() - i;
+            let name = format!("{}{}", if i > 0 { ", " } else { "" }, named(k));
+            let more = format!(", +{left} more");
+            // Room for the count of the names after it.
+            let after = if left > 1 { width(&more) } else { 0 };
+            if i > 0 && width(&text) + width(&name) + after > cols {
+                text.push_str(&more);
+                break;
+            }
+            text.push_str(&name);
+        }
+        if width(&text) > cols {
+            text = fit(&text, cols, t.icons.ellipsis);
+        }
+        Line::styled(text, t.warn)
+    }
+
     /// `c`: the columns (`columns`). From `BARS_FROM` columns, after the
     /// duration: a bar of the time against `scale` and the check's median
-    /// (NEX-263). `lead`: the first cell, the cursor or a change's mark.
+    /// (NEX-263); no bar with no median, and neither for a skipped check
+    /// (founder, 2026-12-10), whose name and time are muted too.
+    /// `lead`: the first cell, the cursor or a change's mark.
     /// `required`: `checks::required` of the check; with the attempt it
     /// comes after the name, in the name's column (#676).
     #[allow(clippy::too_many_arguments)]
@@ -718,12 +979,17 @@ impl CiView {
         } else {
             (width(&notes) + 3).min(name_w.saturating_sub(NAME_MIN))
         };
+        let text = if o == Outcome::Skipped {
+            t.muted
+        } else {
+            ratatui::style::Style::new()
+        };
         let mut spans = vec![
             lead,
             Span::styled(" ", t.accent),
             Span::styled(glyph, style),
             Span::raw(" "),
-            Span::raw(fit(&clean(&c.name), name_w - notes_w, ell)),
+            Span::styled(fit(&clean(&c.name), name_w - notes_w, ell), text),
         ];
         if notes_w > 0 {
             spans.push(Span::styled(
@@ -735,11 +1001,11 @@ impl CiView {
             Span::raw(" "),
             Span::styled(fit(&word, WORD, ell), style),
             Span::raw(" "),
-            Span::raw(right(&dur, DUR, ell)),
+            Span::styled(right(&dur, DUR, ell), text),
         ]);
         if bars {
             let fill = t.icons.bars.last().copied().unwrap_or("#");
-            let cells = match time.0 {
+            let cells = match time.0.filter(|_| time.1.is_some()) {
                 Some(ms) if ms > 0 && scale > 0 => {
                     let n = (ms as f64 / scale as f64 * BAR_W as f64).ceil() as usize;
                     n.clamp(1, BAR_W)
@@ -748,7 +1014,9 @@ impl CiView {
             };
             let median = match time.1 {
                 Some(m) => format!("median {}", took(m.ms)),
-                None if c.kind == CheckKind::Run => "median not known".to_owned(),
+                None if c.kind == CheckKind::Run && o != Outcome::Skipped => {
+                    "median not known".to_owned()
+                }
                 None => String::new(),
             };
             spans.push(Span::raw("  "));
@@ -814,6 +1082,8 @@ impl Component for CiView {
             MOVE | PAGE | ENDS => self.passing.0 > 0,
             FILTER => !self.checks.is_empty(),
             CLEAR => self.query.is_some(),
+            // `/` opens the folds while it has a text.
+            FOLD => self.foldable && self.query.as_ref().is_none_or(|q| q.applied().is_empty()),
             LOG => self.chosen().is_some_and(has_log),
             // A GitHub Actions job names the run to re-run; a run whose
             // jobs all passed has nothing to re-run (NEX-280).
@@ -824,11 +1094,12 @@ impl Component for CiView {
         }
     }
 
-    /// `enter` on another check says it has no log here; `R` on a run
-    /// whose jobs all passed asks GitHub, which says nothing failed.
+    /// `enter` on another check says it has no log here, and on a fold
+    /// which key opens it; `R` on a run whose jobs all passed asks GitHub,
+    /// which says nothing failed.
     fn answers(&self, index: usize) -> bool {
         match index {
-            LOG => self.chosen().is_some(),
+            LOG => self.on_item(),
             RERUN => self.chosen().is_some_and(has_log),
             _ => false,
         }
@@ -839,7 +1110,7 @@ impl Component for CiView {
     /// With none, they drop out.
     fn reserved(&self, index: usize) -> bool {
         let any = |f: &dyn Fn(&(Outcome, CheckRecord)) -> bool| self.checks.iter().any(f);
-        self.chosen().is_some()
+        self.on_item()
             && match index {
                 LOG => any(&|(_, c)| has_log(c)),
                 RERUN => {
@@ -878,7 +1149,8 @@ impl Component for CiView {
         // the PR's head now. Every count is that commit's.
         let old = checks::head_note(d, row, ctx.theme).is_some();
         let mut facts = vec![
-            Fact::new("checks", all).old_head(old),
+            // The header names the older head and a cut list.
+            Fact::new("checks", all).old_head(old).rest_on_screen(),
             Fact::new("failing", count(Outcome::Failed).to_string()),
             Fact::new("running", count(Outcome::Running).to_string()),
         ];
@@ -891,6 +1163,18 @@ impl Component for CiView {
     /// Opening the view asks for the PR's detail and keeps it fresh.
     fn reopen(&self) -> Option<Command> {
         Some(Command::Open(self.pr.id.clone()))
+    }
+
+    /// Back after a leave (`]`, `-`) is a new visit: what was gone or
+    /// changed in the one before is not marked in this one.
+    fn revived(&mut self, _left: u64) {
+        self.tints.clear();
+        self.marks.clear();
+        self.burst = false;
+        self.gone.clear();
+        self.held.clear();
+        self.held_for = None;
+        self.refilter(Gone::Place);
     }
 
     /// As the PR view: its PR's updates reach it while hidden.
@@ -950,6 +1234,10 @@ impl Component for CiView {
             (MOVE | ENDS | PAGE, code) => self.move_by(code),
             (SYNC, _) => return Action::Send(Command::Refresh),
             (FILTER, _) => self.query.get_or_insert_with(FilterLine::new).edit(),
+            (FOLD, _) => {
+                self.fold = Some(!self.folded());
+                self.refilter(Gone::Place);
+            }
             (CLEAR, _) => {
                 self.query = None;
                 self.refilter(Gone::Place);
@@ -967,6 +1255,9 @@ impl Component for CiView {
             // workflow.
             (LOG, _) => {
                 let Some(c) = self.chosen() else {
+                    if self.on_item() {
+                        self.note = Some(Message::info("b shows the checks that passed"));
+                    }
                     return Action::Consumed;
                 };
                 match (c.workflow.is_some(), check_run(c)) {
@@ -1054,11 +1345,37 @@ impl Component for CiView {
             form::draw(frame, body, vec![line]);
             return;
         }
-        let c = Self::columns(usize::from(body.width), self.names);
-        let [heads, body] =
-            Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(body);
-        frame.render_widget(crate::components::text::Row(Self::heads(c, t)), heads);
+        let cols = usize::from(body.width);
+        let medians = self.times.iter().any(|(_, m)| m.is_some());
+        let c = Self::columns(cols, self.names, medians);
+        // No heads over the line that names what is gone alone.
+        let body = if self.passing.0 > 0 {
+            let [heads, body] =
+                Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(body);
+            frame.render_widget(crate::components::text::Row(Self::heads(c, t)), heads);
+            body
+        } else {
+            body
+        };
         let height = usize::from(body.height);
+        // A row's check by what makes it the same check, only while a
+        // change is marked or tinted.
+        let changed = !self.marks.is_empty() || !self.tints.is_empty();
+        // The cursor in the first cell, as in the list; else the mark of a
+        // change (NEX-409).
+        let lead = |chosen: bool, marked: bool| {
+            if chosen {
+                Span::styled(t.icons.cursor, t.accent)
+            } else if marked {
+                Span::styled(t.icons.mark, t.new)
+            } else {
+                Span::styled(" ", t.accent)
+            }
+        };
+        // While `/` takes the keys, `b` is a letter: no fold names it.
+        let first_fold = (self.rows.iter())
+            .position(|r| matches!(r, Row::Passed(_)))
+            .filter(|_| !self.typing());
         let window = self
             .list
             .window(height, self.rows.len(), |i| self.rows[i].kind(), |_| 1);
@@ -1067,35 +1384,43 @@ impl Component for CiView {
             .map(|at| (at, &self.rows[at]))
             .map(|(at, row)| match row {
                 // Over the glyphs, as landed's day heads (NEX-288).
-                Row::Group(name) => self.group_line(name, usize::from(body.width), t),
+                Row::Group(name) => self.group_line(name, cols, t),
+                Row::Blank => Line::raw(""),
+                Row::Gone => self.gone_line(cols, t),
+                Row::Passed(of) => {
+                    let chosen = at == self.list.at();
+                    let marked = changed
+                        && self.checks[of.clone()]
+                            .iter()
+                            .any(|(_, c)| self.marked(&ngt_core::changes::check_id(c), t));
+                    let lead = lead(chosen, marked);
+                    let line = Self::passed_line(of.len(), first_fold == Some(at), lead, t);
+                    if chosen {
+                        ctx.select_row(body, at - top_row);
+                        filled(line, cols).style(t.selected)
+                    } else {
+                        line
+                    }
+                }
                 Row::Check(i) => {
                     let (o, check) = &self.checks[*i];
                     let time = self.times.get(*i).copied().unwrap_or((None, None));
                     let chosen = at == self.list.at();
-                    // A row's check by what makes it the same check,
-                    // only while a change is marked or tinted.
-                    let changed = !self.marks.is_empty() || !self.tints.is_empty();
                     let id = changed.then(|| ngt_core::changes::check_id(check));
-                    // The cursor in the first cell, as in the list; else
-                    // the mark of a change not seen yet (NEX-409).
-                    let lead = if chosen {
-                        Span::styled(t.icons.cursor, t.accent)
-                    } else if id.as_ref().is_some_and(|id| self.marks.contains(id)) {
-                        Span::styled(t.icons.mark, t.new)
-                    } else {
-                        Span::styled(" ", t.accent)
-                    };
+                    let lead = lead(chosen, id.as_ref().is_some_and(|id| self.marked(id, t)));
                     let required = self.required.get(*i).copied().flatten();
                     let line =
                         Self::check_line(*o, check, required, time, self.scale, c, lead, ctx);
                     let (line, under) = if chosen {
                         ctx.select_row(body, at - top_row);
-                        (line.style(t.selected), t.selected.bg)
+                        (filled(line, cols).style(t.selected), t.selected.bg)
                     } else {
                         (line, None)
                     };
                     match id.and_then(|id| self.tint_now(&id, under, ctx)) {
+                        // The tint covers the row too, as the list's.
                         Some(colour) => {
+                            let line = filled(line, cols);
                             let style = line.style.bg(colour);
                             line.style(style)
                         }

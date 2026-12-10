@@ -7,6 +7,22 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `?` explains the four path cells of a list: `PATH`, review, merge, CI on
+  main, release (NEX-418).
+- The CI board counts each PR's checks beside its state, worst first:
+  `failing  ✗ 2 ◉ 1 ✓ 41` (NEX-418). They are the numbers of `ngt ci
+  <PR>`, with no new read. A PR whose checks are for an older commit or
+  another CI state, are not read or not whole, shows none. Counts read
+  more than a minute ago say so, `(1h ago)`, or do not show. A narrow
+  board drops them first.
+- The checks view names a check that the head no longer has (NEX-418):
+  `1 check gone` on the CHECKS line and `gone since you opened this:
+  deploy-preview` under the list, for the rest of the visit. A push, a
+  cut list and a failed read make no check gone.
+- Without colour and in the ascii set, a static mark (`✦`, ascii `$`)
+  stands beside each fact of the PR view and each check that a read
+  changed, for the rest of the visit, where colour shows a tint
+  (NEX-418).
 - A scope takes labels (NEX-320): `label:bug`, `-label:wip`,
   `label:bug|ui` and `label:"good first issue"`, as in the `/` filter; two
   `label:` words must both hold. They hide rows in the PR lists, `:next`,
@@ -683,7 +699,7 @@ tool copies the matching section into the GitHub release notes.
   queued, the Journey when a known stage comes or moves, the threads'
   counts, and a review or a comment new to the view, which also says
   `new` for the rest of the visit (so without colour too). The checks
-  view tints and marks (`✦`, ascii `*`) a check that failed since, or
+  view tints and marks (`✦`, ascii `$`) a check that failed since, or
   that it never showed before; the mark stays until the cursor reaches
   the check. More than 8 changed checks give a `✦ N new` count instead
   of tints. The view's first read tints nothing. When CI turns green or
@@ -1855,6 +1871,22 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- In the ascii icon set the mark of a change is `$`: `*` is also a check
+  that runs (NEX-418).
+- The large header cuts a value with no `⋯` where the same screen says the
+  rest: `10 waiting` in `:next`, as the Snoozed tab has its count
+  (NEX-418).
+- In the checks view, the checks of a group that passed are one row while
+  a check needs a look: `✓ 38 passed · b shows them` (NEX-418). `b` opens
+  and folds them, and the choice stays while the view is open; `/` finds a
+  check in a fold. When no check needs a look, every check has its row.
+- The CHECKS line of the checks view and the PR view leads with what needs
+  a look: `2 failed, 1 running · 41 passed · 1 skipped` (NEX-418).
+- In the checks view, a check with no median has no bar, and the AGAINST
+  THE MEDIAN column goes when no check has one; a skipped check never has
+  a bar (NEX-418).
+- The cursor's background fills its row in the checks view, the landing
+  runs, overlap and the path view, as in the lists (NEX-418).
 - The four path cells have the heading `PATH` in every list that draws
   them (NEX-251): the PR list, `:next`, landed, the issues, search and
   Activity, as Following and Shipped had it.

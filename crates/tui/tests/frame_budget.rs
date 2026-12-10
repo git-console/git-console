@@ -4334,9 +4334,18 @@ fn a_keystroke_in_a_full_ci_view_repaints_within_budget() {
             fetched_at_ms: 1,
             pr_updated_at_ms: None,
             checks_at_ms: 1,
-            head_sha: None,
+            // Known, so that each read compares what is gone.
+            head_sha: Some("abc".into()),
             checks_total: checks.len() as u64,
-            check_medians: Vec::new(),
+            // Each with a bar (NEX-263).
+            check_medians: vec![
+                Some(ngt_core::cache::CheckMedian {
+                    ms: 60_000,
+                    p90_ms: None,
+                    runs: 10,
+                });
+                checks.len()
+            ],
             run_again: Vec::new(),
             checks,
             events_known: true,
@@ -4383,6 +4392,55 @@ fn a_keystroke_in_a_full_ci_view_repaints_within_budget() {
     eprintln!("ci view: arrival first {first_arrival:?}");
     within_budget("ci view: arrival", arrivals);
     within_budget("ci view: key to frame", times);
+    // Founder, 2026-12-10: the checks that passed are folded; `b` opens
+    // them, and every check has its row. Each key fits both ways.
+    let drawn = |app: &ngt_tui::app::App| {
+        let mut check =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 50)).unwrap();
+        check.draw(|f| app.render(f)).unwrap();
+        check.backend().to_string()
+    };
+    assert!(drawn(&app).contains("passed · b shows them"));
+    let folds: Vec<Duration> = (0..41)
+        .map(|_| {
+            let start = Instant::now();
+            app.handle_key(KeyEvent::from(KeyCode::Char('b')));
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    within_budget("ci view: folds", folds);
+    let screen = drawn(&app);
+    assert!(!screen.contains("b shows them") && screen.contains("median 1m 00s"));
+    let times: Vec<Duration> = (0..200)
+        .map(|i| {
+            let start = Instant::now();
+            app.handle_key(KeyEvent::from(keys[i % keys.len()]));
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    within_budget("ci view: unfolded, key to frame", times);
+    app.handle_key(KeyEvent::from(KeyCode::Char('b')));
+    // Half of the checks are gone from a read, then back in the next.
+    let mut half = view.clone();
+    let d = half.detail.as_mut().unwrap();
+    d.checks.truncate(1_000);
+    d.check_medians.truncate(1_000);
+    d.checks_total = 1_000;
+    let lost: Vec<Duration> = (0..20)
+        .map(|_| {
+            app.update(&ngt_core::session::Update::Pr(Box::new(view.clone())));
+            let fewer = ngt_core::session::Update::Pr(Box::new(half.clone()));
+            let start = Instant::now();
+            app.update(&fewer);
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    assert!(drawn(&app).contains("1000 checks gone"));
+    within_budget("ci view: checks gone", lost);
+    app.update(&ngt_core::session::Update::Pr(Box::new(view.clone())));
     // NEX-389: `/` at the same limit.
     let arrive = ngt_core::session::Update::Pr(Box::new(view.clone()));
     filter_budget(
@@ -4767,10 +4825,21 @@ fn a_keystroke_in_a_full_ci_board_repaints_within_budget() {
     };
     let board = CiBoard {
         mine: (0..ngt_core::session::LIST_LIMIT as u64)
-            .map(|i| BoardRow {
-                pr: queue::pr(i),
-                ci: ngt_proto::CiState::Failure,
-                detail: Some(detail.clone()),
+            .map(|i| {
+                let mut pr = queue::pr(i);
+                let mut detail = detail.clone();
+                // Checks of the row's head and state: their counts show
+                // after the state (founder, 2026-12-10).
+                if let Some(d) = pr.details.as_mut() {
+                    d.head_sha = Some("abc".into());
+                    detail.head_sha = d.head_sha.clone();
+                    detail.ci_state = Some(d.ci_state);
+                }
+                BoardRow {
+                    pr,
+                    ci: ngt_proto::CiState::Failure,
+                    detail: Some(detail),
+                }
             })
             .collect(),
         mine_total: ngt_core::session::LIST_LIMIT,
@@ -4827,6 +4896,10 @@ fn a_keystroke_in_a_full_ci_board_repaints_within_budget() {
     eprintln!("ci board: arrival first {first_arrival:?}");
     within_budget("ci board: arrival", arrivals);
     within_budget("ci board: key to frame", times);
+    let mut check = ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 50)).unwrap();
+    check.draw(|f| app.render(f)).unwrap();
+    let screen = check.backend().to_string();
+    assert!(screen.contains("✗ 9 ✓ 51"), "{screen}");
     facet_budget(&mut app, &mut term);
     // NEX-159: `/` with the view's own fields, typed at the list limit.
     within_budget(

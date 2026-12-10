@@ -90,7 +90,7 @@ diff lines have `+` and `-`, so no state depends on colour alone.
 `NO_COLOR` turns colour off (NEX-85); alerts are then bold.
 
 `motion` (NEX-255) says how a row that a sync changed shows it. Every
-mode marks the row with `✦` (ascii `*`) until you select it. With
+mode marks the row with `✦` (ascii `$`) until you select it. With
 `"full"`, the row also gets a tint (alert for CI turned red, changes
 requested or a new conflict; the accent for a new push, comment or row)
 that holds for 2 s or 1.5 s and fades in 8 steps over 1 s. `"reduced"`

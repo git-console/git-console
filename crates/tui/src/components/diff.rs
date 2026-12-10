@@ -7400,7 +7400,9 @@ impl Component for DiffView {
             return vec![Fact::new("files", shown)];
         }
         // As the header: a moved PR's diff is of an older head.
-        let mut facts = vec![Fact::new("files", shown).old_head(!self.current)];
+        let files = Fact::new("files", shown).old_head(!self.current);
+        // The header has the lines, and a line of its own the older head.
+        let mut facts = vec![files.rest_on_screen()];
         facts.push(Fact::new(
             "seen",
             self.seen_counts().map_or_else(

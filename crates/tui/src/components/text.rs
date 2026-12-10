@@ -48,6 +48,29 @@ pub fn line_width(line: &Line<'_>) -> usize {
     line.spans.iter().map(span_width).sum()
 }
 
+/// `line` filled to `cols` cells, so that its background (the cursor's,
+/// a change's tint) covers the row to its end: a `Paragraph` styles only
+/// the cells that hold text.
+pub fn filled(mut line: Line<'static>, cols: usize) -> Line<'static> {
+    let blank = cols.saturating_sub(line_width(&line));
+    if blank > 0 {
+        line.push_span(Span::raw(" ".repeat(blank)));
+    }
+    line
+}
+
+/// `mark` in the first cell of `line`, where the line leaves it blank.
+/// No cell moves.
+pub fn mark_lead(line: &mut Line<'static>, mark: Span<'static>) {
+    let Some(first) = line.spans.iter_mut().find(|s| !s.content.is_empty()) else {
+        return;
+    };
+    if let Some(rest) = first.content.strip_prefix(' ') {
+        first.content = rest.to_owned().into();
+        line.spans.insert(0, mark);
+    }
+}
+
 /// The pieces ratatui draws of `span`, in order: the byte a piece starts
 /// at, its text and its cells. A piece is what ratatui puts into one
 /// cell (a letter with its marks) and never splits; one of 0 cells is

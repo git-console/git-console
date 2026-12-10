@@ -2049,7 +2049,7 @@ fn size_spans(size: Size, later: bool, t: &Theme) -> Vec<Span<'static>> {
 /// before ngt kept it must be at least as new as the row's CI. Each sync
 /// moves that time, so the time alone hid the checks 30 s after a
 /// prefetch. An unknown head is not the same head.
-fn current<'a>(row: &PrSummary, detail: Option<&'a Detail>) -> Option<&'a Detail> {
+pub(crate) fn current<'a>(row: &PrSummary, detail: Option<&'a Detail>) -> Option<&'a Detail> {
     let r = row.details.as_ref()?;
     let d = detail?;
     let same = r.head_sha.is_some() && d.head_sha == r.head_sha;

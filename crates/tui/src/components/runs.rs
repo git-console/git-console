@@ -27,7 +27,7 @@ use super::checks;
 use super::landed::TITLE_MIN;
 use super::rows::{Gone, Kind, Rows};
 use super::status::{Fresh, Message, NOT_KNOWN, READ_FAILED, SYNC_FAILED, feeds_stale_after_ms};
-use super::text::{cell, clean, right, width, wrap_indented};
+use super::text::{cell, clean, filled, right, width, wrap_indented};
 use super::{Component, Ctx, Fact};
 use crate::action::Action;
 use crate::event::AppEvent;
@@ -1027,7 +1027,7 @@ impl Component for RunsView {
                 };
                 if chosen {
                     ctx.select_row(body, at - first);
-                    line.style(t.selected)
+                    filled(line, usize::from(body.width)).style(t.selected)
                 } else {
                     line
                 }

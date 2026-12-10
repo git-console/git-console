@@ -2690,6 +2690,7 @@ fn p_says_when_there_is_no_room_for_the_preview() {
 /// Rule 7: what a letter means in every view with rows, by its labels.
 const LETTERS: &[(char, &[&str])] = &[
     ('a', &["accept"]),
+    ('b', &["all checks, or folded"]),
     ('c', &["compare with another version"]),
     ('C', &["checks"]),
     ('d', &["diff"]),

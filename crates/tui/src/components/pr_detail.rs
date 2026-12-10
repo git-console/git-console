@@ -24,7 +24,9 @@ use super::checks;
 use super::landed::{ci_label, placement_facts, release_words};
 use super::popup::{Choice, Filter, Look, Memory, Step};
 use super::status::{Fresh, NOT_KNOWN};
-use super::text::{clean, fit, fit_middle, line_width, span_width, width, wrap_fact, wrap_line};
+use super::text::{
+    clean, filled, fit, fit_middle, line_width, mark_lead, span_width, width, wrap_fact, wrap_line,
+};
 use super::{Component, Ctx, Fact};
 use crate::action::Action;
 use crate::event::AppEvent;
@@ -594,6 +596,8 @@ impl PrDetailView {
 
     /// `rows` of `fact` with its change tint now (NEX-409), each filled
     /// to `cols` cells, so the tint covers the row as the list's does.
+    /// Where the theme shows no colour, a mark in the first cell of the
+    /// fact says so, for the rest of the visit (founder, 2026-12-10).
     fn tinted(
         &self,
         fact: &changes::Fact,
@@ -601,18 +605,25 @@ impl PrDetailView {
         cols: usize,
         ctx: &Ctx<'_>,
     ) -> Vec<Line<'static>> {
-        let colour = self.tints.get(fact).and_then(|(change, since)| {
-            crate::fx::tint(*change, since.get()?, ctx.now_ms, None, ctx.theme).colour
-        });
+        let t = ctx.theme;
+        let Some((change, since)) = self.tints.get(fact) else {
+            return rows;
+        };
+        let mut rows = rows;
+        if t.marks_changes()
+            && let Some(first) = rows.first_mut()
+        {
+            mark_lead(first, Span::styled(t.icons.mark, t.new));
+        }
+        let colour = since
+            .get()
+            .and_then(|since| crate::fx::tint(*change, since, ctx.now_ms, None, t).colour);
         let Some(colour) = colour else {
             return rows;
         };
         rows.into_iter()
-            .map(|mut row| {
-                let w = line_width(&row);
-                if w < cols {
-                    row.push_span(Span::raw(" ".repeat(cols - w)));
-                }
+            .map(|row| {
+                let row = filled(row, cols);
                 let style = row.style.bg(colour);
                 row.style(style)
             })
@@ -3826,6 +3837,9 @@ impl Component for PrDetailView {
     /// the session's next answer, not one from before that save
     /// (NEX-354).
     fn revived(&mut self, left: u64) {
+        // What a read changed is marked for the visit it came in.
+        self.tints.clear();
+        self.changed();
         self.opened = None;
         self.left_before = left;
         self.count_news();

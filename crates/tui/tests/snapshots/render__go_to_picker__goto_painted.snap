@@ -25,7 +25,8 @@ ccccc...........................................................................
  DESCRIPTION  │  a  by             mkoenig: their PRs in the cache                   │
  Adds a mutex └ type to find · enter open · esc close ───────────────────────────────┘
 
- CHECKS 1 failing, 1 running, 1 not known, 1 passing, 1 skipped · as of 1m ago
+ CHECKS 1 failed, 1 running, 1 not known · 1 passed · 1 skipped · as of 1m ago
+........rrrrrrrr..ccccccccc
    ✗ test (linux)    failing    CI  2m ago
 ...r.................rrrrrrrrr
    ◉ test (macos)    running    CI  started 2m ago

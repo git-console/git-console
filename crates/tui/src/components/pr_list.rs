@@ -1683,14 +1683,16 @@ impl Component for PrListView {
             0 => String::new(),
             n => format!(", {n} outside"),
         };
-        facts.push(Fact::new(
+        let showing = Fact::new(
             "showing",
             match &self.view {
                 None => super::status::NOT_KNOWN.to_owned(),
                 Some(_) if shown == total => format!("{total} PRs{outside}"),
                 Some(_) => format!("{shown} of {total} PRs{outside}"),
             },
-        ));
+        );
+        // What the scope hides has its own line.
+        facts.push(showing.rest_on_screen());
         facts.push(Fact::new(
             "sort",
             self.order.by.first(self.order.reverse).to_owned(),

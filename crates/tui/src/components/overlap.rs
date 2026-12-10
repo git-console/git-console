@@ -26,7 +26,7 @@ use super::form;
 use super::landed::{ROOMY, TITLE_CAP, title_before_note};
 use super::rows::{Gone, Kind, Rows};
 use super::status::{Fresh, NOT_KNOWN, count as plural};
-use super::text::{clean, fit, fit_middle, width, wrap_indented};
+use super::text::{clean, filled, fit, fit_middle, width, wrap_indented};
 use super::{Component, Ctx, Fact};
 use crate::action::{Action, Goal};
 use crate::event::AppEvent;
@@ -907,7 +907,8 @@ impl Component for OverlapView {
             overlap.push_str(&format!(", {} ?", map.not_known.len()));
         }
         vec![
-            Fact::new("overlap", overlap),
+            // The header counts what is not known.
+            Fact::new("overlap", overlap).rest_on_screen(),
             Fact::new("groups", map.groups.len().to_string()),
             Fact::new("files", format!("{files} shared")),
         ]
@@ -1155,7 +1156,7 @@ impl Component for OverlapView {
                     if let Some(lead) = line.spans.first_mut().filter(|s| s.content == "  ") {
                         *lead = Span::styled(format!("{} ", t.icons.cursor), t.accent);
                     }
-                    line.style(t.selected)
+                    filled(line, cols).style(t.selected)
                 } else {
                     line
                 }

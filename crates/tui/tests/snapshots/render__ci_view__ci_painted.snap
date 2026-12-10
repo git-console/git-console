@@ -5,25 +5,26 @@ expression: "super::diff_view::painted(&h, 150, 26)"
  ngt · torben@github.com · Needs my review › #4812 checks                                                                               synced 1m ago
 ccccc
  org/api-gateway#4812 Fix token refresh race in session middleware
- CHECKS 1 failing, 1 running, 2 passing, 2 skipped · 1 replaced run not counted · as of 1m ago
+ CHECKS 1 failed, 1 running · 2 passed · 2 skipped · 1 replaced run not counted · as of 1m ago
+........rrrrrrrr..ccccccccc
    required: not known
 
-    NAME                   STATE          TIME  AGAINST THE MEDIAN                      WHEN              EVENT
+    NAME                   STATE          TIME  WHEN              EVENT
   CI
-› ✗ test (linux)           failing      1m 00s  ████████████████████  median not known  2m ago            pull_request
-ccr........................rrrrrrrrrr...........rrrrrrrrrrrrrrrrrrrr
-  ◉ test (macos)           running      1m 00s  ████████████████████  median not known  started 2m ago    pull_request
-ccc........................cccccccccc...........cccccccccccccccccccc
-  ✓ build                  passing      1m 00s  ████████████████████  median not known  3m ago            pull_request
-ccg........................gggggggggg...........gggggggggggggggggggg
+› ✗ test (linux)           failing      1m 00s  2m ago            pull_request
+ccr........................rrrrrrrrrr
+  ◉ test (macos)           running      1m 00s  started 2m ago    pull_request
+ccc........................cccccccccc
+  ✓ build                  passing      1m 00s  3m ago            pull_request
+ccg........................gggggggggg
   COMMIT STATUSES
-  ✓ netlify/deploy-preview passing                                                      5m ago
+  ✓ netlify/deploy-preview passing              5m ago
 ccg........................gggggggggg
   Lint
-  - lint                   skipped      1m 00s  ████████████████████  median not known  3m ago            pull_request
+  - lint                   skipped      1m 00s  3m ago            pull_request
 cc
   OTHER CHECKS
-  - codecov/patch          skipped      1m 00s  ████████████████████  median not known  4m ago            pull_request
+  - codecov/patch          skipped      1m 00s  4m ago            pull_request
 cc
 
 

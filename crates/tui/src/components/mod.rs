@@ -337,6 +337,8 @@ pub struct Fact {
     /// The view warns that this data is for an older head: the value
     /// is drawn in warn, as the view's own warning.
     pub warn: bool,
+    /// What follows the value's first part is on the same screen too.
+    pub rest_on_screen: bool,
 }
 
 impl Fact {
@@ -345,7 +347,33 @@ impl Fact {
             label,
             value: value.into(),
             warn: false,
+            rest_on_screen: false,
         }
+    }
+
+    /// The parts after the first (`, `) are on the same screen too, in a
+    /// tab, the view's header or its own line: where they do not fit, they
+    /// go with no cut mark (founder, 2026-12-10).
+    pub fn rest_on_screen(self) -> Self {
+        Self {
+            rest_on_screen: true,
+            ..self
+        }
+    }
+
+    /// The value in `max` cells (`text::fit_fact`).
+    pub fn fitted(&self, max: usize, ellipsis: &str) -> String {
+        let value = text::clean(&self.value);
+        // Each shorter form of whole parts, the longest first.
+        let mut shorter = std::iter::successors(Some(value.as_str()), |v| {
+            v.rsplit_once(", ").map(|(first, _)| first)
+        });
+        if self.rest_on_screen
+            && let Some(fits) = shorter.find(|v| text::width(v) <= max)
+        {
+            return fits.to_owned();
+        }
+        text::fit_fact(&value, max, ellipsis)
     }
 
     /// The value for an older head (NEX-291): `old head` after its first
@@ -849,4 +877,24 @@ pub trait Component {
     /// above its input on the last row (NEX-179). The app calls it for
     /// the view on top.
     fn render_over(&self, _frame: &mut Frame, _area: Rect, _ctx: &Ctx<'_>) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Fact;
+
+    /// Founder, 2026-12-10: a part that is on the same screen goes with no
+    /// cut mark where it does not fit. Another cut says that more was
+    /// there.
+    #[test]
+    fn a_part_that_is_on_screen_goes_without_a_mark() {
+        let value = "10 waiting, 2 snoozed, 3 outside";
+        let cut = Fact::new("showing", value);
+        assert_eq!(cut.fitted(19, "⋯"), "10 waiting⋯");
+        let said = cut.rest_on_screen();
+        assert_eq!(said.fitted(40, "⋯"), value);
+        assert_eq!(said.fitted(21, "⋯"), "10 waiting, 2 snoozed");
+        assert_eq!(said.fitted(19, "⋯"), "10 waiting");
+        assert_eq!(said.fitted(6, "⋯"), "10⋯", "the first part is cut");
+    }
 }

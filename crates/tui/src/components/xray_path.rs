@@ -25,7 +25,7 @@ use super::filter_line::{self, FilterLine};
 use super::landed::{TITLE_MIN, share_title};
 use super::rows::{Gone, Kind, Rows};
 use super::status::{Fresh, Message, NOT_KNOWN, count as plural};
-use super::text::{clean, fit, fit_middle, width, wrap_line};
+use super::text::{clean, filled, fit, fit_middle, width, wrap_line};
 use super::{Component, Ctx, Fact};
 use crate::action::{Action, Goal};
 use crate::event::AppEvent;
@@ -1415,7 +1415,7 @@ impl Component for PathView {
             .map(|i| {
                 let line = self.line(self.rows[i], cols, ctx);
                 if Some(i) == chosen {
-                    line.style(t.selected)
+                    filled(line, cols).style(t.selected)
                 } else {
                     line
                 }

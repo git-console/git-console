@@ -20,7 +20,7 @@ expression: screen
 " DESCRIPTION                                                                                                            "
 " Adds a mutex around the refresh.                                                                                       "
 "                                                                                                                        "
-" CHECKS 1 passing, 1 skipped · 1 replaced run not counted · 10 workflows wait for approval · as of 1m ago               "
+" CHECKS 1 passed · 1 skipped · 1 replaced run not counted · 10 workflows wait for approval · as of 1m ago               "
 "   ◦ 10 workflows wait for approval by a maintainer                                                                     "
 "                                                                                                                        "
 " REVIEWS                                                                                                                "

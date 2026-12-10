@@ -173,6 +173,7 @@ each one.
 | `a` | diff | menu on the thread here (the chosen one, else the first below the sticky rows, in the current hunk first): reply, resolve or unresolve |
 | `b` | PR | all text, or folded |
 | `b` | issue | all text, or folded |
+| `b` | checks | every check, or the checks of a group that passed as one row (founder, 2026-12-10). While a check needs a look they start folded; the choice stays while the view is open. Offered when a group has two or more; `/` with a text looks into the folds, so it is not offered then |
 | `b` | diff | all thread text, or folded (NEX-301): the text of every thread the diff shows, resolved ones too; again, none of it |
 | `B` | PR | base moved: the PRs merged into the base since the PR's merge base, those that touch its files first (`✦`: the same files, not a conflict check; `?`: not sure, a file list is cut). Enter opens the chosen PR, `d` its diff, `/` filters (below), Esc or `q` closes; it opens again on the PR it was on, also after a read sorts it again. A bot is `renovate b`, as in the list. Offered when the Base line lists PRs (`· B`; NEX-387; also from the `:` bar's list of actions) |
 | `c` | PR, diff | comment on the PR |

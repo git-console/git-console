@@ -2433,15 +2433,20 @@ impl Component for XrayView {
         vec![
             // As the header's warning: the list is for an older head or
             // base.
-            Fact::new("commits", commits).old(self.list().and_then(|l| self.differs(l)).and_then(
-                |d| match d {
-                    Differs::OlderHead => Some("old head"),
-                    Differs::OlderBase => Some("old base"),
-                    Differs::NewerBase => None,
-                },
-            )),
+            Fact::new("commits", commits)
+                .old(
+                    self.list()
+                        .and_then(|l| self.differs(l))
+                        .and_then(|d| match d {
+                            Differs::OlderHead => Some("old head"),
+                            Differs::OlderBase => Some("old base"),
+                            Differs::NewerBase => None,
+                        }),
+                )
+                .rest_on_screen(),
             Fact::new("versions", versions),
-            Fact::new("threads", threads),
+            // The header counts the open ones too.
+            Fact::new("threads", threads).rest_on_screen(),
         ]
     }
 

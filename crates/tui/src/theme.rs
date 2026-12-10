@@ -81,7 +81,8 @@ pub struct Icons {
     pub wrapped: &'static str,
     /// Beside a line of code with characters that do not show (NEX-242).
     pub hidden: &'static str,
-    /// A row a sync changed, until it is selected (NEX-255).
+    /// A row a sync changed, until it is selected (NEX-255). In the ascii
+    /// set no other glyph of a row is `$`.
     pub mark: &'static str,
     /// After a count that went up, and one that went down (NEX-268). `⇡`
     /// and `⇣`, not the mockup's `↑` and `↓`, which are East Asian
@@ -238,7 +239,8 @@ impl Icons {
                 unfolded: "v",
                 wrapped: ">",
                 hidden: "%",
-                mark: "*",
+                // Not `*`: that is CI running in this set (review of #1001).
+                mark: "$",
                 up: "^",
                 down: "v",
                 bars: &[" ", ".", ":", "-", "=", "+", "*", "#"],
@@ -610,6 +612,14 @@ impl Theme {
     /// The `[ui] transparent` setting.
     pub fn transparent(&self) -> bool {
         self.transparent
+    }
+
+    /// A fact that a read changed has a static mark for the rest of the
+    /// visit (founder, 2026-12-10), only without colour and in the ascii
+    /// set: elsewhere the tint says it (NEX-409).
+    pub fn marks_changes(&self) -> bool {
+        // The same two facts turn syntax colour off.
+        !self.syntax
     }
 
     /// Changes with every change of the roles (the theme, the
@@ -1476,6 +1486,32 @@ mod tests {
             Icons::for_set(IconSet::Ascii).bad,
         ] {
             assert!(g.is_ascii());
+        }
+    }
+
+    /// Review of #1001: the mark of a change stands beside a CI glyph, in
+    /// the cursor's cell: it is none of them.
+    #[test]
+    fn the_mark_of_a_change_is_no_other_glyph_of_a_row() {
+        for set in [IconSet::Unicode, IconSet::Nerd, IconSet::Ascii] {
+            let i = Icons::for_set(set);
+            let row = [
+                i.cursor,
+                i.ok,
+                i.bad,
+                i.error,
+                i.pending,
+                i.expected,
+                i.approved,
+                i.none,
+                i.unknown,
+                i.conflict,
+                i.star,
+                i.duplicate,
+                i.folded,
+                i.unfolded,
+            ];
+            assert!(!row.contains(&i.mark), "{set:?}: {}", i.mark);
         }
     }
 

@@ -5716,26 +5716,13 @@ pub fn ci_checks_records(
     now_ms: i64,
     vis: &Visibility,
 ) -> Vec<Value> {
-    use crate::checks::Outcome;
     use crate::records::CiChecksRecord as C;
     let trust = Trust::host_text(vis.of_id(pr.id.repo_db_id));
     let row = pr.details.as_ref();
     let head = row.and_then(|d| d.head_sha.clone());
     let (mut sorted, replaced) = crate::checks::worst_first(&detail.checks, detail.events_known);
     let checks_end = checks_end_record(pr, detail);
-    let mut counts = r::CheckCounts::default();
-    for (o, _) in &sorted {
-        *match o {
-            Outcome::Failed => &mut counts.failing,
-            Outcome::Running => &mut counts.running,
-            Outcome::Waiting => &mut counts.waiting,
-            Outcome::Pending => &mut counts.pending,
-            Outcome::Unknown => &mut counts.unknown,
-            Outcome::Cancelled => &mut counts.cancelled,
-            Outcome::Passed => &mut counts.passing,
-            Outcome::Skipped => &mut counts.skipped,
-        } += 1;
-    }
+    let counts = r::CheckCounts::of(&sorted);
     if needs_look {
         sorted.retain(|(o, _)| o.needs_look());
         // NEX-416: at most `NEEDS_LOOK_RUNNING` checks that have not

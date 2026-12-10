@@ -390,6 +390,19 @@ actionable.
   puts a line's style only on cells with text: `tinted` pads each row
   to its column's width. A tint test reads cells by text, not by row
   index; `screen()` quotes each line.
+- The checks view's rows (NEX-418): `Row::Passed` is the fold of a
+  group's passing checks, and the cursor's key is `On`, not a check: a
+  fold keeps the check it took in. A row index is no check index; a test
+  that reads a passing check among failing ones presses `b` first. What
+  is gone compares only whole reads of one known head (`note_gone`): the
+  `with_detail` fixture has no head, `for_the_head` has one.
+- `Fact::rest_on_screen` drops the parts of a context value that do not
+  fit with no cut mark. Use it only when a fixed line of the same screen
+  (a tab, the header) says them: a section's head can scroll away.
+- `text::filled` fills a row to the width, so a background covers it: a
+  `Paragraph` styles only cells with text. `Theme::marks_changes` says
+  where a change has a static mark (no colour, ascii); `text::mark_lead`
+  puts it in a blank first cell.
 - "Reading …" labels come from `status::Wait` (NEX-255): blank for
   300 ms after the first frame that draws them. A test that looks for
   the label draws with `Harness::waited`. A view that keeps rows in a

@@ -78,10 +78,22 @@ fn waiting(row: Option<&PrDetailsView>) -> u64 {
     row.and_then(|x| x.waiting).unwrap_or(0)
 }
 
-/// ` Checks 2 failing (1 required), 14 passing · … · as of 3m ago`.
-/// `required` is `required()` of `checks`. The failing count says how
+/// The word of a count (founder, 2026-12-10): what the checks did. A row
+/// says the state its check has (`Outcome::word`).
+fn counted(o: Outcome) -> &'static str {
+    match o {
+        Outcome::Failed => "failed",
+        Outcome::Passed => "passed",
+        o => o.word(),
+    }
+}
+
+/// ` CHECKS 2 failed (1 required), 1 running · 14 passed · … · as of 3m
+/// ago`: first the checks that need a look (`Outcome::needs_look`), each
+/// count in its tone, then the rest, muted.
+/// `required` is `required()` of `checks`. The failed count says how
 /// many of them block the merge (#676) only when ngt knows it: for each
-/// failing check, or for at least one that is required.
+/// failed check, or for at least one that is required.
 pub(crate) fn summary_line(
     checks: &[(Outcome, &CheckRecord)],
     required: &[Option<bool>],
@@ -91,8 +103,9 @@ pub(crate) fn summary_line(
     now: i64,
     t: &Theme,
 ) -> Line<'static> {
-    let count = |o: Outcome| checks.iter().filter(|(x, _)| *x == o).count();
-    let summary: Vec<String> = [
+    let mut look: Vec<Span<'static>> = Vec::new();
+    let mut rest: Vec<String> = Vec::new();
+    for o in [
         Outcome::Failed,
         Outcome::Running,
         Outcome::Waiting,
@@ -101,20 +114,26 @@ pub(crate) fn summary_line(
         Outcome::Cancelled,
         Outcome::Passed,
         Outcome::Skipped,
-    ]
-    .into_iter()
-    .filter(|o| count(*o) > 0)
-    .map(|o| {
-        let blocking = if o == Outcome::Failed {
-            failing_required(checks, required)
-        } else {
-            String::new()
-        };
-        format!("{} {}{blocking}", count(o), o.word())
-    })
-    .collect();
+    ] {
+        let n = checks.iter().filter(|(x, _)| *x == o).count();
+        if n == 0 {
+            continue;
+        }
+        let text = format!("{n} {}", counted(o));
+        if !o.needs_look() {
+            rest.push(text);
+            continue;
+        }
+        if !look.is_empty() {
+            look.push(Span::raw(", "));
+        }
+        look.push(Span::styled(text, mark(o, t).1));
+        if o == Outcome::Failed {
+            look.push(Span::raw(failing_required(checks, required)));
+        }
+    }
     let waiting = waiting(row);
-    let notes: String = [
+    let notes = [
         (replaced > 0).then(|| {
             plural(
                 replaced as u64,
@@ -129,28 +148,40 @@ pub(crate) fn summary_line(
                 "workflows wait for approval",
             )
         }),
-    ]
-    .into_iter()
-    .flatten()
-    .map(|n| format!(" · {n}"))
-    .collect();
-    // No checks on an old head may be expired history (NEX-75).
-    let expired = row.is_none_or(|x| x.retention.may_have_expired(x.head_at_ms, now));
-    Line::from(vec![
-        // A section head in faint capitals (NEX-259).
-        Span::styled(" CHECKS ", t.faint),
-        Span::raw(match (summary.is_empty(), waiting > 0, expired) {
-            (true, false, true) => "not known (CI history may have expired)".to_owned(),
-            (true, false, false) => "none".to_owned(),
-            (true, true, _) => "none started".to_owned(),
-            (false, _, _) => summary.join(", "),
-        }),
-        Span::raw(notes),
-        Span::styled(format!(" · as of {}", ago(now, d.checks_at_ms)), t.muted),
-    ])
+    ];
+    // A section head in faint capitals (NEX-259).
+    let mut spans = vec![Span::styled(" CHECKS ", t.faint)];
+    if checks.is_empty() {
+        // No checks on an old head may be expired history (NEX-75).
+        let expired = row.is_none_or(|x| x.retention.may_have_expired(x.head_at_ms, now));
+        spans.push(Span::raw(match (waiting > 0, expired) {
+            (false, true) => "not known (CI history may have expired)",
+            (false, false) => "none",
+            (true, _) => "none started",
+        }));
+    } else if look.is_empty() {
+        spans.push(Span::styled(rest.join(" · "), t.muted));
+    } else {
+        spans.extend(look);
+        spans.extend(
+            rest.iter()
+                .map(|text| Span::styled(format!(" · {text}"), t.muted)),
+        );
+    }
+    spans.extend(
+        notes
+            .into_iter()
+            .flatten()
+            .map(|n| Span::raw(format!(" · {n}"))),
+    );
+    spans.push(Span::styled(
+        format!(" · as of {}", ago(now, d.checks_at_ms)),
+        t.muted,
+    ));
+    Line::from(spans)
 }
 
-/// ` (1 required)` after the failing count (#676). `(none required)` only
+/// ` (1 required)` after the failed count (#676). `(none required)` only
 /// when each failing check is known not to be; with some not known, they
 /// are counted, and with none known to be required nothing is said.
 fn failing_required(checks: &[(Outcome, &CheckRecord)], required: &[Option<bool>]) -> String {

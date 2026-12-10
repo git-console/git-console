@@ -1,0 +1,44 @@
+---
+source: crates/tui/tests/render.rs
+expression: "super::diff_view::painted(&h, 120, 30)"
+---
+ ngt · torben@github.com · Needs my review › #4812 checks                                                 synced 1m ago
+ccccc
+ org/api-gateway#4812 Fix token refresh race in session middleware
+ CHECKS 2 failed (1 required), 1 running · 42 passed · 1 skipped · 1 check gone · as of 1m ago
+........rrrrrrrr...............ccccccccc...........................yyyyyyyyyyyy
+
+    NAME                    STATE          TIME  WHEN              EVENT
+  CI
+› ✗ test (linux) · required failing      1m 00s  2m ago            pull_request
+ccr.........................rrrrrrrrrr
+  ✗ test (windows)          failing      1m 00s  2m ago            pull_request
+ccr.........................rrrrrrrrrr
+  ◉ test (macos)            running      1m 00s  started 2m ago    pull_request
+ccc.........................cccccccccc
+  ✓ 38 passed · b shows them
+c.g
+  Lint
+  ✓ 3 passed
+c.g
+  Release
+  ✓ package                 passing      1m 00s  3m ago            pull_request
+ccg.........................gggggggggg
+  Docs
+  - docs-preview            skipped      1m 00s  3m ago            pull_request
+cc
+
+  gone since you opened this: deploy-preview
+yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
+
+
+
+
+
+
+
+
+
+
+
+ j/k move · enter log · / filter · : command · r sync · R re-run · A activity · L landed · esc back · ? all keys

@@ -2087,8 +2087,11 @@ impl Component for IssuesView {
                     }
                     Some(_) => format!("{shown} of {total} issues{outside}"),
                 },
-            ),
-            Fact::new("sort", "updated, newest first"),
+            )
+            // What the scope hides has its own line.
+            .rest_on_screen(),
+            // The tabs' row has the order's arrow.
+            Fact::new("sort", "updated, newest first").rest_on_screen(),
             Fact::new("filter", filter.unwrap_or_else(|| "none".to_owned())),
         ]
     }

@@ -2059,7 +2059,7 @@ fn the_pr_view_never_shows_old_rows() {
     let mut h = opened_with(with_detail(MIN));
     let screen = h.screen(120, 40);
     assert!(screen.contains("as of 1m ago"), "{screen}");
-    assert!(screen.contains("1 failing"), "{screen}");
+    assert!(screen.contains("1 failed"), "{screen}");
 
     let mut fresh = with_detail(MIN);
     fresh.detail.as_mut().unwrap().checks.clear();
@@ -3615,7 +3615,7 @@ fn detail_with_checks_and_threads_200x50() {
     let screen = opened_with(with_detail(20_000)).screen(200, 50);
     // What needs attention is listed; what passed is counted.
     assert!(
-        screen.contains("1 failing, 1 running, 1 not known, 1 passing, 1 "),
+        screen.contains("1 failed, 1 running, 1 not known · 1 passed · 1 "),
         "{screen}"
     );
     // NEX-251: the time keeps the word before it.
@@ -4580,7 +4580,7 @@ fn replaced_runs_and_waiting_workflows_are_said() {
     s.waiting = Some(10);
     let screen = opened_with(view).screen(120, 30);
     for want in [
-        "CHECKS 1 passing, 1 skipped · 1 replaced run not counted · 10 workflows wait for approval",
+        "CHECKS 1 passed · 1 skipped · 1 replaced run not counted · 10 workflows wait for approval",
         "10 workflows wait for approval by a maintainer",
         "expected (as of 2m ago; GitHub's rollup says passing)",
     ] {
@@ -4841,6 +4841,23 @@ fn the_help_explains_the_symbols() {
             h.screen(80, 24)
                 .contains(&format!("{none}          none: the host"))
         );
+        // NEX-251: the path's four cells, as every list heads them.
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Char('?'));
+        type_text(&mut h, "PATH");
+        let screen = h.screen(80, 24);
+        let cells = if icons == IconSet::Ascii {
+            "+*xo"
+        } else {
+            "✓◉✗◦"
+        };
+        for row in [
+            "PATH       review, merge, CI on main, release".to_owned(),
+            format!("{cells}       PATH: done, now, off track, later"),
+        ] {
+            assert!(screen.contains(&row), "{row}\n{screen}");
+        }
     }
 }
 
@@ -23021,6 +23038,46 @@ fn the_list_asks_to_prefetch_the_rows_it_would_open_next() {
     );
 }
 
+/// Founder, 2026-12-10: the cursor's background goes to the end of its
+/// row in the checks view, the landing runs, overlap and the path view,
+/// as in the lists.
+#[test]
+fn the_cursors_background_fills_its_row() {
+    let unicode = IconSet::Unicode;
+    let views = [
+        ("checks", in_colour(|| ci_view::shown(unicode))),
+        (
+            "a fold",
+            in_colour(|| {
+                let mut h = ci_view::folded(unicode);
+                for _ in 0..3 {
+                    h.press(KeyCode::Char('j'));
+                }
+                h
+            }),
+        ),
+        ("runs", in_colour(|| runs_view::shown(unicode))),
+        ("run jobs", in_colour(|| runs_view::shown_jobs(unicode))),
+        ("overlap", in_colour(|| change_areas::shown(unicode))),
+        ("path", in_colour(|| xray_path_view::shown(unicode))),
+    ];
+    for (name, h) in views {
+        let h = h.no_preview();
+        for w in [80, 160] {
+            let back = h.drawn(w, 30);
+            let buf = back.buffer();
+            let on = |x: u16, y: u16| {
+                let m = buf[(x, y)].modifier;
+                m.contains(ratatui::style::Modifier::REVERSED)
+            };
+            let rows: Vec<u16> = (0..30).filter(|y| on(0, *y)).collect();
+            assert_eq!(rows.len(), 1, "{name} {w}: {rows:?}\n{}", h.screen(w, 30));
+            let cells = (0..w).filter(|x| on(*x, rows[0])).count();
+            assert_eq!(cells, usize::from(w), "{name}\n{}", h.screen(w, 30));
+        }
+    }
+}
+
 /// NEX-31: a PR's checks, grouped by workflow, worst first.
 mod ci_view {
     use super::*;
@@ -23159,7 +23216,7 @@ mod ci_view {
                     "{key:?} {w}: {running}"
                 );
                 assert!(
-                    screen.contains("1 failing (1 required)"),
+                    screen.contains("1 failed (1 required)"),
                     "{key:?} {w}: {screen}"
                 );
                 // One check is required: no other check row says it.
@@ -23354,18 +23411,18 @@ mod ci_view {
         let screen = shown(with_required(&[], &[]));
         let note = line_of(&screen, "required: not known");
         assert!(!note.contains(" for "), "{note}");
-        assert!(screen.contains("1 failing, "), "{screen}");
+        assert!(screen.contains("1 failed, "), "{screen}");
         // Known for the failing check only.
         let screen = shown(with_required(&[("run:6", Some(true))], &[]));
         assert!(
             screen.contains("required: not known for 5 of 6 checks"),
             "{screen}"
         );
-        assert!(screen.contains("1 failing (1 required)"), "{screen}");
+        assert!(screen.contains("1 failed (1 required)"), "{screen}");
         // Known for each, and the failing one does not block the merge.
         let none: Vec<(&str, Option<bool>)> = ALL.iter().map(|k| (*k, Some(false))).collect();
         let screen = shown(with_required(&none, &[]));
-        assert!(screen.contains("1 failing (none required)"), "{screen}");
+        assert!(screen.contains("1 failed (none required)"), "{screen}");
         assert!(!screen.contains("required: not known"), "{screen}");
         // Checks of an older head say nothing for this one.
         let mut old = with_required(&[("run:6", Some(true))], &[]);
@@ -23377,30 +23434,30 @@ mod ci_view {
     }
 
     /// NEX-263: from 110 columns each run's time shows as a bar against
-    /// the longest time or median shown, with its median when it passes;
-    /// a run with too few passing runs says "median not known"; a commit
-    /// status has neither.
+    /// the longest time or median of the checks with a bar, with its
+    /// median when it passes. Without a median there is nothing to compare
+    /// with (founder, 2026-12-10): a run with too few passing runs says
+    /// "median not known" and has no bar; a commit status and a skipped
+    /// check have neither, also when the check has a median.
     #[test]
     fn a_check_shows_against_its_median() {
         let mut view = detail();
         let d = view.detail.as_mut().unwrap();
         d.checks
-            .retain(|c| ["run:1", "run:6", "status:S_1"].contains(&c.key.as_str()));
+            .retain(|c| ["run:1", "run:6", "run:4", "status:S_1"].contains(&c.key.as_str()));
         let took = |c: &mut CheckRecord, mins: i64| {
             c.started_at_ms = Some(NOW - 10 * MIN);
             c.completed_at_ms = Some(NOW - 10 * MIN + mins * MIN);
         };
         took(&mut d.checks[0], 2);
         took(&mut d.checks[1], 6);
-        d.check_medians = vec![
-            Some(ngt_core::cache::CheckMedian {
-                ms: 3 * MIN,
-                p90_ms: None,
-                runs: 5,
-            }),
-            None,
-            None,
-        ];
+        took(&mut d.checks[2], 1);
+        let median = Some(ngt_core::cache::CheckMedian {
+            ms: 3 * MIN,
+            p90_ms: None,
+            runs: 5,
+        });
+        d.check_medians = vec![median, None, median, None];
         let mut h = Harness::new(IconSet::Unicode).with(normal());
         h.press(KeyCode::Char('C'));
         h.app.update(&Update::Pr(Box::new(view)));
@@ -23415,11 +23472,13 @@ mod ci_view {
         let bar = |l: &str| l.matches('█').count();
         let build = line("build");
         assert!(build.contains("median 3m 00s"), "{build}");
-        // 2 of the 6 minutes the longest took: 7 of 20 cells.
-        assert_eq!(bar(&build), 7, "{build}");
+        // 2 of the 3 minutes of its median: 14 of 20 cells.
+        assert_eq!(bar(&build), 14, "{build}");
         let linux = line("test (linux)");
         assert!(linux.contains("median not known"), "{linux}");
-        assert_eq!(bar(&linux), 20, "{linux}");
+        assert_eq!(bar(&linux), 0, "{linux}");
+        let lint = line("  - lint");
+        assert!(bar(&lint) == 0 && !lint.contains("median"), "{lint}");
         let status = line("netlify/deploy-preview");
         assert!(bar(&status) == 0 && !status.contains("median"), "{status}");
         let narrow = h.screen(100, 30);
@@ -23506,10 +23565,557 @@ mod ci_view {
         insta::assert_snapshot!(shown(IconSet::Ascii).screen(80, 24));
     }
 
+    /// `detail` with a median for each run but the failing one's, the
+    /// skipped ones too.
+    fn barred(icons: IconSet) -> Harness {
+        let mut view = detail();
+        let d = view.detail.as_mut().unwrap();
+        d.check_medians = d
+            .checks
+            .iter()
+            .map(|c| {
+                let timed = c.kind == CheckKind::Run && c.name != "test (linux)";
+                timed.then_some(ngt_core::cache::CheckMedian {
+                    ms: 3 * MIN,
+                    p90_ms: None,
+                    runs: 5,
+                })
+            })
+            .collect();
+        let mut h = Harness::new(icons).with(normal());
+        h.press(KeyCode::Char('C'));
+        h.app.update(&Update::Pr(Box::new(view)));
+        h
+    }
+
+    #[test]
+    fn ci_bars_200x50() {
+        insta::assert_snapshot!(barred(IconSet::Unicode).screen(200, 50));
+    }
+
     /// NEX-263: the bars in the ascii set.
     #[test]
     fn ci_ascii_200x50() {
-        insta::assert_snapshot!(shown(IconSet::Ascii).screen(200, 50));
+        insta::assert_snapshot!(barred(IconSet::Ascii).screen(200, 50));
+    }
+
+    /// A PR whose passing checks need more than a screen, read for the
+    /// row's head: in `CI` two checks failed, one runs and 38 passed, in
+    /// `Lint` 3 passed, in `Release` one; `docs-preview` was skipped and
+    /// `deploy-preview` passed as a commit status.
+    pub(super) fn many() -> PrView {
+        let mut view = for_the_head();
+        let d = view.detail.as_mut().unwrap();
+        let mut key = 0;
+        let mut add = |workflow: &str, name: &str, conclusion: Option<&str>, ago: i64| {
+            key += 1;
+            let key = format!("run:{key}");
+            d.checks
+                .push(run(&key, name, Some(workflow), conclusion, ago));
+        };
+        add("CI", "test (linux)", Some("FAILURE"), 2 * MIN);
+        add("CI", "test (windows)", Some("FAILURE"), 2 * MIN);
+        add("CI", "test (macos)", None, MIN);
+        for name in ["build", "clippy", "fmt", "unit (linux)", "unit (macos)"] {
+            add("CI", name, Some("SUCCESS"), 3 * MIN);
+        }
+        for i in 1..=33 {
+            add("CI", &format!("shard {i:02}"), Some("SUCCESS"), 3 * MIN);
+        }
+        for name in ["eslint", "prettier", "stylelint"] {
+            add("Lint", name, Some("SUCCESS"), 3 * MIN);
+        }
+        add("Release", "package", Some("SUCCESS"), 3 * MIN);
+        add("Docs", "docs-preview", Some("SKIPPED"), 3 * MIN);
+        // The fixture's own checks are before these.
+        d.checks.drain(..5);
+        d.checks.push(CheckRecord {
+            kind: CheckKind::Status,
+            key: "status:S_9".into(),
+            workflow: None,
+            event: None,
+            status: None,
+            started_at_ms: Some(NOW - 5 * MIN),
+            completed_at_ms: None,
+            ..run("", "deploy-preview", None, Some("SUCCESS"), 5 * MIN)
+        });
+        for c in &mut d.checks {
+            c.is_required = Some(c.name == "test (linux)");
+        }
+        d.checks_total = d.checks.len() as u64;
+        view
+    }
+
+    /// `many` without the check `name`.
+    fn without(name: &str) -> PrView {
+        let mut view = many();
+        let d = view.detail.as_mut().unwrap();
+        d.checks.retain(|c| c.name != name);
+        d.checks_total = d.checks.len() as u64;
+        view
+    }
+
+    fn read(h: &mut Harness, view: PrView) {
+        h.app.update(&Update::Pr(Box::new(view)));
+    }
+
+    /// The checks of `many`, then a read that no longer holds one of
+    /// them: the founder's frame of 2026-12-10.
+    pub(super) fn folded(icons: IconSet) -> Harness {
+        let mut h = Harness::new(icons).with(normal());
+        h.press(KeyCode::Char('C'));
+        read(&mut h, many());
+        read(&mut h, without("deploy-preview"));
+        h
+    }
+
+    #[test]
+    fn folded_80x24() {
+        insta::assert_snapshot!(folded(IconSet::Unicode).screen(80, 24));
+    }
+
+    #[test]
+    fn folded_120x35() {
+        insta::assert_snapshot!(folded(IconSet::Unicode).screen(120, 35));
+    }
+
+    #[test]
+    fn folded_200x50() {
+        insta::assert_snapshot!(folded(IconSet::Unicode).screen(200, 50));
+    }
+
+    #[test]
+    fn folded_ascii_80x24() {
+        insta::assert_snapshot!(folded(IconSet::Ascii).screen(80, 24));
+    }
+
+    #[test]
+    fn folded_painted() {
+        let h = in_colour(|| folded(IconSet::Unicode));
+        insta::assert_snapshot!(super::diff_view::painted(&h, 120, 30));
+    }
+
+    /// `b` opened the folds: every check has its row.
+    #[test]
+    fn unfolded_80x24() {
+        let mut h = folded(IconSet::Unicode);
+        h.press(KeyCode::Char('b'));
+        insta::assert_snapshot!(h.screen(80, 24));
+    }
+
+    /// Founder, 2026-12-10: while a check needs a look, the checks of a
+    /// group that passed are one row. One check that passed, a skipped
+    /// one and every check that needs a look have their own row. The
+    /// first such row names `b`, which opens them all, and the choice
+    /// stays when the PR is read again.
+    #[test]
+    fn passed_checks_fold_until_b_shows_them() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.press(KeyCode::Char('C'));
+        read(&mut h, many());
+        let folded = h.screen(120, 75);
+        let own = [
+            "test (linux)",
+            "test (windows)",
+            "test (macos)",
+            "package",
+            "docs-preview",
+            "deploy-preview",
+        ];
+        for name in own {
+            assert!(folded.contains(name), "{name}: {folded}");
+        }
+        assert!(
+            folded.contains("  ✓ 38 passed · b shows them  "),
+            "{folded}"
+        );
+        assert!(
+            folded.contains("  ✓ 3 passed  "),
+            "only the first names b\n{folded}"
+        );
+        for name in ["build", "shard 01", "eslint"] {
+            assert!(!folded.contains(name), "{name}: {folded}");
+        }
+        h.press(KeyCode::Char('b'));
+        let open = h.screen(120, 75);
+        for name in ["build", "shard 33", "eslint", "docs-preview"] {
+            assert!(open.contains(name), "{name}: {open}");
+        }
+        assert!(!open.contains("b shows them"), "{open}");
+        read(&mut h, many());
+        assert_eq!(h.screen(120, 75), open, "a read keeps them open");
+        h.press(KeyCode::Char('b'));
+        assert_eq!(h.screen(120, 75), folded, "and folds them again");
+    }
+
+    /// A required check that has not passed is never in a fold, whatever
+    /// its state: the fold holds only checks that passed.
+    #[test]
+    fn a_fold_holds_only_checks_that_passed() {
+        for conclusion in ["FAILURE", "CANCELLED", "SKIPPED", "SOMETHING_NEW"] {
+            let mut view = many();
+            let d = view.detail.as_mut().unwrap();
+            let c = d.checks.iter_mut().find(|c| c.name == "shard 07").unwrap();
+            c.conclusion = Some(conclusion.into());
+            c.is_required = Some(true);
+            let mut h = Harness::new(IconSet::Unicode).with(normal());
+            h.press(KeyCode::Char('C'));
+            read(&mut h, view);
+            let screen = h.screen(120, 60);
+            let row = line_of(&screen, "shard 07");
+            assert!(row.contains("· required"), "{conclusion}: {screen}");
+            assert!(screen.contains("✓ 37 passed"), "{conclusion}: {screen}");
+        }
+    }
+
+    /// When no check needs a look, a list of folds alone says nothing
+    /// that the CHECKS line does not: every check has its row, until `b`
+    /// folds them. That choice stays too.
+    #[test]
+    fn nothing_folds_when_no_check_needs_a_look() {
+        let green = || {
+            let mut view = many();
+            for c in &mut view.detail.as_mut().unwrap().checks {
+                if c.kind == CheckKind::Run && c.name != "docs-preview" {
+                    c.status = Some("COMPLETED".into());
+                    c.conclusion = Some("SUCCESS".into());
+                }
+            }
+            view
+        };
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.press(KeyCode::Char('C'));
+        read(&mut h, green());
+        let screen = h.screen(120, 70);
+        assert!(
+            screen.contains("CHECKS 46 passed · 1 skipped · as of 1m ago"),
+            "{screen}"
+        );
+        assert!(screen.contains("shard 33"), "{screen}");
+        h.press(KeyCode::Char('b'));
+        read(&mut h, green());
+        let screen = h.screen(120, 70);
+        assert!(screen.contains("✓ 41 passed · b shows them"), "{screen}");
+        assert!(!screen.contains("shard 33"), "{screen}");
+    }
+
+    /// The cursor keeps its check while a fold hides it, also across a
+    /// read; on a fold it came to with `j`, it keeps the fold. Enter there
+    /// says which key opens it.
+    #[test]
+    fn the_cursor_keeps_its_check_through_a_fold() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.press(KeyCode::Char('C'));
+        read(&mut h, many());
+        h.press(KeyCode::Char('b'));
+        for _ in 0..40 {
+            if cursor_line(&h).contains("shard 05") {
+                break;
+            }
+            h.press(KeyCode::Char('j'));
+        }
+        assert!(cursor_line(&h).contains("shard 05"));
+        h.press(KeyCode::Char('b'));
+        assert!(cursor_line(&h).contains("38 passed"));
+        read(&mut h, without("build"));
+        assert!(cursor_line(&h).contains("37 passed"));
+        h.press(KeyCode::Char('b'));
+        assert!(cursor_line(&h).contains("shard 05"));
+        // The fold itself, from the rows above it.
+        h.press(KeyCode::Char('b'));
+        h.press(KeyCode::Char('k'));
+        assert!(cursor_line(&h).contains("test (macos)"));
+        h.press(KeyCode::Char('j'));
+        assert!(cursor_line(&h).contains("37 passed"));
+        // Its first check fails: the cursor stays on the fold.
+        let mut red = without("build");
+        let d = red.detail.as_mut().unwrap();
+        let clippy = d.checks.iter_mut().find(|c| c.name == "clippy").unwrap();
+        clippy.conclusion = Some("FAILURE".into());
+        read(&mut h, red);
+        assert!(cursor_line(&h).contains("36 passed"));
+        h.press(KeyCode::Enter);
+        let screen = h.screen(120, 30);
+        assert!(
+            screen.contains("b shows the checks that passed"),
+            "{screen}"
+        );
+        let sent = commands_of(&mut h);
+        assert!(
+            !sent.iter().any(|c| matches!(c, Command::JobLog { .. })),
+            "{sent:?}"
+        );
+        h.press(KeyCode::Char('b'));
+        assert!(cursor_line(&h).contains("fmt"));
+    }
+
+    /// Review of #1001: when no check of the chosen fold passes any more,
+    /// the cursor goes to its group's first row, never to the row in its
+    /// place: that can be another workflow's, where Enter and `R` act.
+    #[test]
+    fn a_fold_that_ends_leaves_the_cursor_in_its_workflow() {
+        // `CI` has one check that runs and two that passed; `Build` two.
+        let state = |build: (&str, Option<&str>)| {
+            let mut view = for_the_head();
+            let d = view.detail.as_mut().unwrap();
+            let pass = Some("SUCCESS");
+            d.checks = vec![
+                run("run:1", "test", Some("CI"), None, MIN),
+                run("run:2", "fmt", Some("CI"), pass, 3 * MIN),
+                run("run:3", "lint", Some("CI"), pass, 3 * MIN),
+                run("run:4", "compile", Some("Build"), build.1, 3 * MIN),
+                run("run:5", "link", Some("Build"), build.1, 3 * MIN),
+            ];
+            for c in &mut d.checks[3..] {
+                c.status = Some(build.0.into());
+            }
+            d.checks_total = 5;
+            view
+        };
+        for build in [("IN_PROGRESS", None), ("COMPLETED", Some("FAILURE"))] {
+            let mut h = Harness::new(IconSet::Unicode).with(normal());
+            h.press(KeyCode::Char('C'));
+            read(&mut h, state(("COMPLETED", Some("SUCCESS"))));
+            h.press(KeyCode::Char('G'));
+            assert!(cursor_line(&h).contains("2 passed"));
+            let screen = h.screen(120, 30);
+            assert!(screen.contains("✓ 2 passed · b shows them"), "{screen}");
+            assert!(!cursor_line(&h).contains("b shows them"), "Build's fold");
+            read(&mut h, state(build));
+            let on = cursor_line(&h);
+            assert!(on.contains("compile"), "{build:?}: {on}");
+        }
+    }
+
+    /// `/` looks into the folds; without its text they fold again.
+    #[test]
+    fn slash_finds_a_check_in_a_fold() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.press(KeyCode::Char('C'));
+        read(&mut h, many());
+        h.press(KeyCode::Char('/'));
+        let empty = h.screen(120, 40);
+        assert!(empty.contains("38 passed"), "no text yet\n{empty}");
+        // `b` is a letter of the text now.
+        assert!(!empty.contains("b shows them"), "{empty}");
+        type_text(&mut h, "shard 0");
+        h.press(KeyCode::Enter);
+        let screen = h.screen(120, 40);
+        assert!(screen.contains("shard 07"), "{screen}");
+        assert!(screen.contains("/shard 0 (9 of 47)"), "{screen}");
+        assert!(!screen.contains("b shows them"), "{screen}");
+        assert!(!offers(&mut h, "b", "all checks, or folded"));
+        h.press(KeyCode::Esc);
+        let screen = h.screen(120, 40);
+        assert!(!screen.contains("shard 07"), "{screen}");
+        assert!(cursor_line(&h).contains("38 passed"));
+        assert!(offers(&mut h, "b", "all checks, or folded"));
+    }
+
+    /// The CHECKS line leads with what needs a look (founder,
+    /// 2026-12-10), then the rest, and what is gone before the age.
+    #[test]
+    fn the_checks_line_leads_with_what_needs_a_look() {
+        let screen = folded(IconSet::Unicode).screen(140, 40);
+        assert!(
+            screen.contains(
+                "CHECKS 2 failed (1 required), 1 running · 42 passed · 1 skipped \
+                 · 1 check gone · as of 1m ago"
+            ),
+            "{screen}"
+        );
+    }
+
+    /// The age keeps the word before it when the line wraps (NEX-251).
+    #[test]
+    fn the_checks_lines_age_is_never_alone() {
+        let screen = folded(IconSet::Unicode).screen(80, 24);
+        let age = line_of(&screen, "as of 1m ago");
+        assert!(age.contains("gone · as of 1m ago"), "{screen}");
+    }
+
+    /// No check has a median: no column for it (founder, 2026-12-10).
+    #[test]
+    fn with_no_median_there_is_no_median_column() {
+        let screen = folded(IconSet::Unicode).screen(200, 50);
+        for text in ["AGAINST", "█", "median"] {
+            assert!(!screen.contains(text), "{text}: {screen}");
+        }
+    }
+
+    /// A check that the newest whole read of the same head no longer
+    /// holds is counted and named for the rest of the visit, until it
+    /// comes back (founder, 2026-12-10). A new head, a head not known, a
+    /// cut read, a failed one and a read that brings the apps make no
+    /// check gone.
+    #[test]
+    fn a_check_that_the_head_lost_is_named() {
+        let opened = || {
+            let mut h = Harness::new(IconSet::Unicode).with(normal());
+            h.press(KeyCode::Char('C'));
+            read(&mut h, many());
+            h
+        };
+        let named = "  gone since you opened this: eslint";
+        let is_gone = |h: &Harness| {
+            let screen = h.screen(120, 40);
+            let (said, name) = (screen.contains("1 check gone"), screen.contains(named));
+            assert_eq!(said, name, "{screen}");
+            said
+        };
+        let mut h = opened();
+        assert!(!is_gone(&h), "the first read");
+        read(&mut h, without("eslint"));
+        assert!(is_gone(&h));
+        // A failed read and a cut one change nothing; `/` neither.
+        h.app.update(&Update::DetailFailed {
+            id: queue()[0].id.clone(),
+            code: "network",
+            message: "timed out".into(),
+        });
+        assert!(is_gone(&h));
+        let cut = |mut view: PrView| {
+            view.detail.as_mut().unwrap().checks_total += 5;
+            view
+        };
+        read(&mut h, cut(without("eslint")));
+        assert!(is_gone(&h));
+        read(&mut h, without("eslint"));
+        assert!(is_gone(&h), "for the rest of the visit");
+        read(&mut h, many());
+        assert!(!is_gone(&h), "it came back");
+
+        // A cut read makes no check gone.
+        let mut h = opened();
+        read(&mut h, cut(without("eslint")));
+        assert!(!is_gone(&h), "a cut read");
+
+        // Another head has its own checks, and the old head's are no
+        // news there.
+        let pushed = |mut view: PrView| {
+            view.summary.details.as_mut().unwrap().head_sha = Some("def".into());
+            view.detail.as_mut().unwrap().head_sha = Some("def".into());
+            view
+        };
+        let mut h = opened();
+        read(&mut h, pushed(without("eslint")));
+        assert!(!is_gone(&h), "a new head");
+        let mut h = opened();
+        read(&mut h, without("eslint"));
+        assert!(is_gone(&h));
+        read(&mut h, pushed(without("eslint")));
+        assert!(!is_gone(&h), "a push after it");
+
+        // A head that is not known is not the same head.
+        let no_head = |mut view: PrView| {
+            view.detail.as_mut().unwrap().head_sha = None;
+            view
+        };
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.press(KeyCode::Char('C'));
+        read(&mut h, no_head(many()));
+        read(&mut h, no_head(without("eslint")));
+        assert!(!is_gone(&h), "no head");
+
+        // A read from before ngt read apps, then one with each run's app:
+        // the same checks.
+        let mut h = opened();
+        let with_apps = |mut view: PrView| {
+            for c in &mut view.detail.as_mut().unwrap().checks {
+                if c.kind == CheckKind::Run {
+                    c.app_id = Some(15_368);
+                }
+            }
+            view
+        };
+        read(&mut h, with_apps(many()));
+        assert!(!is_gone(&h), "the apps came");
+        read(&mut h, with_apps(without("eslint")));
+        assert!(is_gone(&h), "counted once");
+
+        // Another visit.
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Char(']'));
+        assert!(!is_gone(&h), "a new visit");
+        read(&mut h, with_apps(without("eslint")));
+        assert!(!is_gone(&h), "and its first read");
+    }
+
+    /// Review of #1001: a gone check whose name another check of the head
+    /// has comes with its workflow.
+    #[test]
+    fn a_gone_check_of_a_shared_name_says_its_workflow() {
+        let mut two = many();
+        let d = two.detail.as_mut().unwrap();
+        let mut nightly = d.checks.iter().find(|c| c.name == "build").unwrap().clone();
+        nightly.key = "run:900".into();
+        nightly.workflow = Some("Nightly".into());
+        d.checks.push(nightly);
+        d.checks_total += 1;
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.press(KeyCode::Char('C'));
+        read(&mut h, two);
+        read(&mut h, without("eslint"));
+        let screen = h.screen(120, 40);
+        assert!(
+            screen.contains("gone since you opened this: build · Nightly, eslint "),
+            "{screen}"
+        );
+    }
+
+    /// Review of #1001: two apps can report one name, and ngt cannot see
+    /// each app. The check with no app is gone when only the other one
+    /// stays.
+    #[test]
+    fn a_check_of_another_app_is_not_the_same_check() {
+        let with_apps = |second: bool| {
+            let mut view = many();
+            let d = view.detail.as_mut().unwrap();
+            for c in &mut d.checks {
+                c.app_id = (c.kind == CheckKind::Run).then_some(15_368);
+            }
+            if second {
+                let mut other = d
+                    .checks
+                    .iter()
+                    .find(|c| c.name == "eslint")
+                    .unwrap()
+                    .clone();
+                other.key = "run:901".into();
+                other.app_id = None;
+                d.checks.push(other);
+                d.checks_total += 1;
+            }
+            view
+        };
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.press(KeyCode::Char('C'));
+        read(&mut h, with_apps(true));
+        read(&mut h, with_apps(false));
+        let screen = h.screen(120, 40);
+        assert!(screen.contains("· 1 check gone ·"), "{screen}");
+        assert!(screen.contains("opened this: eslint · Lint "), "{screen}");
+    }
+
+    /// Every check of the head is gone: the list says so, not "No checks
+    /// to list"; names that do not fit the row are counted.
+    #[test]
+    fn many_gone_checks_are_counted() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.press(KeyCode::Char('C'));
+        read(&mut h, many());
+        let mut none = many();
+        let d = none.detail.as_mut().unwrap();
+        d.checks.clear();
+        d.checks_total = 0;
+        read(&mut h, none);
+        let screen = h.screen(80, 24);
+        assert!(screen.contains("CHECKS none · 47 checks gone"), "{screen}");
+        assert!(
+            screen.contains("gone since you opened this: build, clippy, deploy-preview, +44 more"),
+            "{screen}"
+        );
+        assert!(!screen.contains("NAME"), "{screen}");
     }
 
     /// The checks with `/test` applied (NEX-389).
@@ -25114,6 +25720,222 @@ mod ci_board {
             screen.contains("passed on retry: integration tests 1, integration tests 2"),
             "{screen}"
         );
+    }
+
+    /// `board`, with the checks of `ci_view::many` on the first PR.
+    fn counted_board() -> CiBoard {
+        let mut b = board();
+        let view = super::ci_view::many();
+        b.mine[0] = BoardRow {
+            pr: view.summary,
+            ci: CiState::Failure,
+            detail: view.detail,
+        };
+        b
+    }
+
+    fn with_board(icons: IconSet, b: CiBoard) -> Harness {
+        let mut h = asked(icons);
+        h.app.update(&Update::CiBoard(std::sync::Arc::new(b)));
+        h
+    }
+
+    pub(super) fn counted(icons: IconSet) -> Harness {
+        with_board(icons, counted_board())
+    }
+
+    #[test]
+    fn ci_board_counts_80x24() {
+        insta::assert_snapshot!(counted(IconSet::Unicode).screen(80, 24));
+    }
+
+    #[test]
+    fn ci_board_counts_120x35() {
+        insta::assert_snapshot!(counted(IconSet::Unicode).screen(120, 35));
+    }
+
+    #[test]
+    fn ci_board_counts_200x50() {
+        insta::assert_snapshot!(counted(IconSet::Unicode).screen(200, 50));
+    }
+
+    #[test]
+    fn ci_board_counts_ascii_120x35() {
+        insta::assert_snapshot!(counted(IconSet::Ascii).screen(120, 35));
+    }
+
+    /// Founder, 2026-12-10: a PR's checks are counted beside its state,
+    /// worst first, the newest run of each. No counts for checks of an
+    /// older commit, of another CI state or not read, and none of a list
+    /// that GitHub cut: they are not the PR's.
+    #[test]
+    fn a_pr_shows_the_counts_of_its_checks() {
+        let row = |b: CiBoard, w: u16, number: &str| {
+            let h = with_board(IconSet::Unicode, b).no_preview();
+            let screen = h.screen(w, 50);
+            let row = screen.lines().find(|l| l.contains(number)).unwrap();
+            row.to_owned()
+        };
+        for w in [120, 200] {
+            let line = row(counted_board(), w, "#4812");
+            assert!(line.contains(" failing  ✗ 2 ◉ 1 ✓ 43 "), "{w}: {line}");
+            // Checks for an older commit, and not read.
+            for number in ["#9921", "#1204"] {
+                let line = row(counted_board(), w, number);
+                assert!(!line.contains("✗ 1") && !line.contains("✓"), "{line}");
+            }
+        }
+        // A replaced run is not counted.
+        let mut again = counted_board();
+        let d = again.mine[0].detail.as_mut().unwrap();
+        let mut older = d.checks[0].clone();
+        older.key = "run:0".into();
+        d.checks.push(older);
+        d.checks_total += 1;
+        assert!(row(again, 200, "#4812").contains("✗ 2 ◉ 1 ✓ 43"));
+        type Edit = fn(&mut PrDetailView);
+        let edits: [(&str, Edit); 4] = [
+            ("another head", |d| d.head_sha = Some("0ld".into())),
+            ("no head", |d| d.head_sha = None),
+            ("another state", |d| {
+                d.ci_state = Some(Some(CiState::Pending))
+            }),
+            ("a cut list", |d| d.checks_total += 1),
+        ];
+        for (what, edit) in edits {
+            let mut b = counted_board();
+            edit(b.mine[0].detail.as_mut().unwrap());
+            let line = row(b, 200, "#4812");
+            assert!(
+                line.contains(" failing ") && !line.contains('◉'),
+                "{what}: {line}"
+            );
+        }
+    }
+
+    /// `counted_board`, its first PR's checks read `ago` before now, with
+    /// the CI state the row shows.
+    fn read_board(ago: i64) -> CiBoard {
+        let mut b = counted_board();
+        let row = &mut b.mine[0];
+        let d = row.detail.as_mut().unwrap();
+        d.checks_at_ms = NOW - ago;
+        d.fetched_at_ms = NOW - ago;
+        d.ci_state = Some(row.pr.details.as_ref().unwrap().ci_state);
+        b
+    }
+
+    pub(super) fn old(icons: IconSet) -> Harness {
+        with_board(icons, read_board(HOUR))
+    }
+
+    #[test]
+    fn ci_board_old_counts_120x35() {
+        insta::assert_snapshot!(old(IconSet::Unicode).screen(120, 35));
+    }
+
+    /// Review of #1001: the counts of an old read say how old they are, in
+    /// warn, as the diff's old marks do; where the age does not fit, the
+    /// counts go with it.
+    #[test]
+    fn the_counts_of_an_old_read_say_their_age() {
+        let line = |b: CiBoard, w: u16| {
+            let h = with_board(IconSet::Unicode, b).no_preview();
+            line_of(&h.screen(w, 50), "#4812")
+        };
+        for w in [120, 200] {
+            let old = line(read_board(HOUR), w);
+            assert!(
+                old.contains(" failing  ✗ 2 ◉ 1 ✓ 43 (1h ago) "),
+                "{w}: {old}"
+            );
+            let new = line(read_board(MIN), w);
+            assert!(new.contains("✓ 43 ") && !new.contains("(1m"), "{w}: {new}");
+        }
+        let narrow = line(read_board(HOUR), 80);
+        assert!(
+            narrow.contains(" failing ") && !narrow.contains('◉') && !narrow.contains("1h ago"),
+            "{narrow}"
+        );
+        // Alone on the board, at every width: never without the age.
+        let mut alone = read_board(HOUR);
+        alone.red.clear();
+        alone.retried.clear();
+        alone.queue.clear();
+        let mut shown = 0;
+        for w in 80..=200 {
+            let line = line(alone.clone(), w);
+            assert_eq!(
+                line.contains('◉'),
+                line.contains("✓ 43 (1h ago) "),
+                "{w}: {line}"
+            );
+            shown += usize::from(line.contains('◉'));
+        }
+        assert!(shown > 30, "they show at {shown} widths");
+        let h = in_colour(|| with_board(IconSet::Unicode, read_board(HOUR)));
+        assert_eq!(super::colour_of(&h, "(1h ago)"), 'y');
+    }
+
+    /// Review of #1001: while CI is pending, a read older than the row's
+    /// CI counts nothing, as it does not say that a check runs
+    /// (`runs_of_head!`). A read as new as that counts, with its age.
+    #[test]
+    fn pending_ci_counts_only_a_read_as_new_as_it() {
+        for (ci_ago, counted) in [(2 * MIN, false), (2 * HOUR, true)] {
+            let mut b = counted_board();
+            let row = &mut b.mine[0];
+            row.ci = CiState::Pending;
+            let facts = row.pr.details.as_mut().unwrap();
+            facts.ci_state = Some(CiState::Pending);
+            facts.ci_at_ms = NOW - ci_ago;
+            let d = row.detail.as_mut().unwrap();
+            d.checks_at_ms = NOW - HOUR;
+            d.ci_state = Some(Some(CiState::Pending));
+            let h = with_board(IconSet::Unicode, b).no_preview();
+            let line = line_of(&h.screen(200, 50), "#4812");
+            assert!(line.contains(" pending "), "{line}");
+            assert_eq!(line.contains("✗ 2 ◉ 1 ✓ 43 (1h ago)"), counted, "{line}");
+            assert_eq!(line.contains("✓ 43"), counted, "{line}");
+        }
+    }
+
+    fn line_of(screen: &str, text: &str) -> String {
+        let line = screen.lines().find(|l| l.contains(text));
+        line.unwrap_or_else(|| panic!("no {text} in\n{screen}"))
+            .to_owned()
+    }
+
+    /// The counts are the first thing to go: at 80 columns the board of
+    /// PRs alone is as it is with none, and where they show, no title
+    /// and no repo is shorter for them.
+    #[test]
+    fn the_counts_go_first_when_narrow() {
+        let mut counts = counted_board();
+        counts.red.clear();
+        counts.retried.clear();
+        counts.queue.clear();
+        let mut none = counts.clone();
+        none.mine[0].detail.as_mut().unwrap().checks_total += 1;
+        let screen = |b: &CiBoard, w: u16| {
+            with_board(IconSet::Unicode, b.clone())
+                .no_preview()
+                .screen(w, 50)
+        };
+        assert_eq!(screen(&counts, 80), screen(&none, 80));
+        let mut shown = 0;
+        for w in (80..=200).step_by(5) {
+            let (with, without) = (screen(&counts, w), screen(&none, w));
+            if !with.contains("✗ 2 ◉ 1 ✓ 43") {
+                assert_eq!(with, without, "{w}");
+                continue;
+            }
+            shown += 1;
+            for title in ["Migrate settings page to the new router", " billing "] {
+                assert!(with.contains(title), "{w}: {with}");
+            }
+        }
+        assert!(shown > 5, "they show at {shown} widths");
     }
 
     /// Review of #391: narrow, the repo gives way first; the PR's
@@ -31325,7 +32147,7 @@ mod two_columns {
         v.summary.details.as_mut().unwrap().ci_state = Some(CiState::Failure);
         let screen = opened_with(v).screen(80, 24);
         assert!(screen.contains(" CI      ✗ failing"), "{screen}");
-        assert!(screen.contains("CHECKS 1 cancelled, 3 passing"), "{screen}");
+        assert!(screen.contains("CHECKS 1 cancelled · 3 passed"), "{screen}");
         assert!(
             screen.contains("   - deploy  cancelled  CI"),
             "the cancelled check has its row: {screen}"
@@ -39033,7 +39855,7 @@ mod context_facts {
             facts(&h),
             [
                 // The tab counts the snoozed one.
-                "showing  6 waiting⋯",
+                "showing  6 waiting",
                 "oldest   waits 17h",
                 "filter   none"
             ]
@@ -39226,8 +40048,9 @@ mod context_facts {
         );
     }
 
-    /// Review of #389: a value too long for its 20 cells is cut between
-    /// parts, never inside a number.
+    /// Review of #389: a value too long for its 19 cells is cut between
+    /// parts, never inside a number. The tab beside it counts the snoozed
+    /// ones, so no cut mark (founder, 2026-12-10).
     #[test]
     fn a_long_value_is_cut_between_parts() {
         let mut s = next_view::shown();
@@ -39242,7 +40065,41 @@ mod context_facts {
         s.snoozed = (15..27).map(copy).collect();
         let mut h = next_view::opened(IconSet::Unicode);
         next_view::answered(&mut h, s, false, None);
-        assert_eq!(facts(&h)[0], "showing  15 waiting⋯");
+        assert_eq!(facts(&h)[0], "showing  15 waiting");
+    }
+
+    /// Founder, 2026-12-10: what does not fit the context block goes with
+    /// no cut mark only where the same screen says it.
+    #[test]
+    fn a_part_goes_without_a_mark_only_where_the_screen_says_it() {
+        // The board's header counts what is not known.
+        let mut b = ci_board::board();
+        let failing = b.mine[1].clone();
+        b.mine = (0..12)
+            .map(|n| {
+                let mut row = failing.clone();
+                row.pr.id.number = 20_000 + n;
+                row.pr.pr_ref.number = 20_000 + n;
+                row
+            })
+            .collect();
+        b.mine_total = 27;
+        let mut h = ci_board::asked(IconSet::Unicode);
+        h.app.update(&Update::CiBoard(std::sync::Arc::new(b)));
+        assert_eq!(facts(&h)[1], "my PRs   12 of 27 failing");
+        let screen = h.screen(120, 35);
+        assert!(
+            screen.contains("my PRs: 12 failing, 2 not known"),
+            "{screen}"
+        );
+        // The tabs' row has the issues' order.
+        let h = issues_view::open(IconSet::Unicode);
+        assert_eq!(facts(&h)[1], "sort     updated");
+        let screen = h.screen(120, 35);
+        assert!(screen.contains("sort: updated ▾"), "{screen}");
+        // No place says how many of By PR's rows are refs: a mark.
+        let h = activity_view::by_pr(IconSet::Unicode);
+        assert!(facts(&h)[0].ends_with('⋯'), "{:?}", facts(&h));
     }
 
     /// Review of #389: a waiting request without a time may wait longer
@@ -39267,7 +40124,7 @@ mod context_facts {
         s.queue.sources[0].1 = None;
         let mut h = next_view::opened(IconSet::Unicode);
         next_view::answered(&mut h, s, false, None);
-        assert_eq!(facts(&h)[0], "showing  ? waiting⋯");
+        assert_eq!(facts(&h)[0], "showing  ? waiting");
     }
 
     /// Review of #389: a cut event list leaves the pushes not known; core
@@ -39311,7 +40168,7 @@ mod context_facts {
         let mut h = Harness::new(IconSet::Unicode).with(normal());
         h.press(KeyCode::Char('C'));
         h.app.update(&Update::Pr(Box::new(v)));
-        assert_eq!(facts(&h)[0], "checks   6, old head⋯");
+        assert_eq!(facts(&h)[0], "checks   6, old head");
         // Without an older head, the cut shows whole.
         let mut v = ci_view::detail();
         v.detail.as_mut().expect("detail").checks_total = 140;
@@ -39339,7 +40196,7 @@ mod context_facts {
             diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(diff_view::sample())),
             current: false,
         });
-        assert_eq!(facts(&h)[0], "files    5, old head⋯");
+        assert_eq!(facts(&h)[0], "files    5, old head");
         // A commit step: the PR's progress is not its.
         let mut h = diff_view::with_commits();
         h.press(KeyCode::Char('C'));
@@ -39607,7 +40464,12 @@ mod shots {
             // #962, NEX-251: the path's cells under their heading.
             view(":next paths", &|| star::paths(IconSet::Unicode)),
             view("ci board", &|| ci_board::shown(IconSet::Unicode)),
+            view("ci board counts", &|| ci_board::counted(IconSet::Unicode)),
+            // Review of #1001: the counts of an old read say their age.
+            view("ci board old counts", &|| ci_board::old(IconSet::Unicode)),
             view("checks", &|| ci_view::shown(IconSet::Unicode)),
+            // Founder, 2026-12-10: what passed is folded, one check gone.
+            view("checks folded", &|| ci_view::folded(IconSet::Unicode)),
             view("job log", &|| {
                 ci_view::with_log(IconSet::Unicode, ci_view::job_log(0))
             }),
@@ -43418,16 +44280,59 @@ mod change_tints {
         insta::assert_snapshot!(tints(&h, 200, 50));
     }
 
-    /// Without colour (or in ascii) a tint never shows: the facts say
-    /// their state in words.
+    /// Without colour a tint never shows (founder, 2026-12-10): a static
+    /// mark in the first cell of a fact says that a read changed it.
     #[test]
-    fn pr_view_without_colour_shows_no_tint() {
+    fn pr_view_without_colour_marks_what_changed() {
         let mut h = pr_view(Theme::new(IconSet::Ascii, false));
         h.drawn(80, 24);
         h.app.update(&Update::Pr(Box::new(after())));
         let buf = h.drawn(80, 24).buffer().clone();
         assert!(buf.content.iter().all(|c| c.bg == Color::Reset));
         insta::assert_snapshot!(h.screen(80, 24));
+    }
+
+    /// The mark stays for the rest of the visit, long after a tint went,
+    /// and is gone in the next visit. It shows without colour and in the
+    /// ascii set only, beside the facts a tint shows and no others. No
+    /// text moves for it.
+    #[test]
+    fn a_changed_fact_keeps_its_mark_for_the_visit() {
+        let line = |screen: &str, text: &str| {
+            screen
+                .lines()
+                .find(|l| l.contains(text))
+                .unwrap_or_else(|| panic!("no {text}\n{screen}"))
+                .trim_matches('"')
+                .to_owned()
+        };
+        let changed = ["head def", "failing (as of", "THREADS ", "kim-r"];
+        for (theme, mark) in [
+            (Theme::new(IconSet::Ascii, false), Some('$')),
+            (Theme::new(IconSet::Ascii, true), Some('$')),
+            (Theme::new(IconSet::Unicode, false), Some('✦')),
+            (toned(), None),
+        ] {
+            let mut h = pr_view(theme);
+            let first = h.screen(120, 60);
+            assert!(line(&first, "pending (as of").starts_with(' '), "{first}");
+            h.app.update(&Update::Pr(Box::new(after())));
+            h.app.set_now(NOW + HOUR);
+            let screen = h.screen(120, 60);
+            for text in changed {
+                let row = line(&screen, text);
+                let lead = mark.unwrap_or(' ');
+                assert!(row.starts_with(lead), "{mark:?} {text}: {screen}");
+            }
+            for text in ["Review  ", "lena-s  "] {
+                assert!(line(&screen, text).starts_with(' '), "{text}: {screen}");
+            }
+            // Another visit.
+            h.press(KeyCode::Esc);
+            h.press(KeyCode::Char(']'));
+            let again = h.screen(120, 60);
+            assert!(line(&again, "failing (as of").starts_with(' '), "{again}");
+        }
     }
 
     /// Review of #584: without colour, a review or a comment that came
@@ -43657,6 +44562,10 @@ mod change_tints {
         h.app.update(&Update::Pr(Box::new(v)));
         let screen = h.screen(120, 30);
         assert!(screen.contains("· ✦ 9 new"), "{screen}");
+        // They passed, so they are in the fold, which has their mark.
+        let fold = screen.lines().find(|l| l.contains("10 passed")).unwrap();
+        assert!(fold.starts_with("\"✦"), "{screen}");
+        h.press(KeyCode::Char('b'));
         assert_eq!(bg_of(&h, "new job 3", 10), Color::Reset);
         assert_eq!(h.app.next_frame_ms(), None);
     }
@@ -43677,7 +44586,67 @@ mod change_tints {
         insta::assert_snapshot!(tints(&h, 200, 50));
     }
 
-    /// Without colour, in ascii: the marks show (`*`), no tint.
+    /// Where no colour shows, a check that a read changed keeps its mark
+    /// for the rest of the visit, also after the cursor was on it
+    /// (founder, 2026-12-10).
+    #[test]
+    fn a_changed_check_keeps_its_mark_without_colour() {
+        let mut h = checks_view(Theme::new(IconSet::Ascii, false));
+        h.app.update(&Update::Pr(Box::new(checks_after())));
+        let lead = |h: &Harness, name: &str| {
+            let screen = h.screen(80, 24);
+            let line = screen.lines().find(|l| l.contains(name)).unwrap();
+            line.chars().nth(1).unwrap()
+        };
+        h.press(KeyCode::Char('j'));
+        assert_eq!(lead(&h, "test (macos)"), '>');
+        h.press(KeyCode::Char('k'));
+        assert_eq!(lead(&h, "test (macos)"), '$', "seen, and still marked");
+        // Not the glyph of a check that runs or waits.
+        assert_eq!(lead(&h, "docs"), '$');
+        assert_eq!(lead(&h, "build"), ' ', "unchanged");
+        // Another visit.
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Char(']'));
+        assert_eq!(lead(&h, "test (macos)"), ' ');
+    }
+
+    /// Review of #1001: another visit has no mark of the one before, also
+    /// for a check the cursor never reached, and no count of them.
+    #[test]
+    fn another_visit_of_the_checks_marks_nothing() {
+        let mut many = super::ci_view::detail();
+        let d = many.detail.as_mut().unwrap();
+        for i in 0..9 {
+            let mut c = d.checks[0].clone();
+            c.key = format!("run:{}", 100 + i);
+            c.name = format!("new job {i}");
+            d.checks.push(c);
+        }
+        d.checks_total = d.checks.len() as u64;
+        for next in [checks_after(), many] {
+            let mut h = checks_view(toned());
+            h.app.update(&Update::Pr(Box::new(next)));
+            let screen = h.screen(120, 30);
+            assert!(screen.contains('✦'), "{screen}");
+            h.press(KeyCode::Esc);
+            h.press(KeyCode::Char(']'));
+            let again = h.screen(120, 30);
+            assert!(again.contains("CHECKS"), "{again}");
+            assert!(!again.contains('✦'), "{again}");
+        }
+    }
+
+    /// A tint covers the check's row to its end, as the list's does.
+    #[test]
+    fn a_tint_fills_the_row_of_a_check() {
+        let mut h = checks_view(toned());
+        h.app.update(&Update::Pr(Box::new(checks_after())));
+        let red = ngt_tui::fx::tint(Change::Escalation, NOW, NOW, None, &toned()).colour;
+        assert_eq!(Some(bg_of(&h, "test (macos)", 119)), red);
+    }
+
+    /// Without colour, in ascii: the marks show (`$`), no tint.
     #[test]
     fn checks_view_ascii_marks_without_colour() {
         let mut h = checks_view(Theme::new(IconSet::Ascii, false));

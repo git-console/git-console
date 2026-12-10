@@ -44,6 +44,8 @@ contract where the two differ; the table says where.
 | `launch-ux.html` | 2 Column widths in lists (Landed at 120x35) | #643 | built: option B for every list. As in the frame, Landed's CI is the glyph alone and the author follows the title. A title has 40 cells before a column that only adds to the row shows |
 | `67-mockups/issues.html` | Issues: the `I` view, the Flow row, the issue view (v2), triage (v2), links in the PR view and Landed | NEX-420 | chosen 2026-11-16: own view, Flow row, all in phase 1; triage v2 (decide fast, send once) chosen; the issue view v2 proposed |
 | `68-mockups/bets.html` | Checked on this commit: the block in the PR view | #672 | built: the block under the Path, `CHECKED ON <head>`. Versions are short commit IDs, not `v4`: the PR view reads no version numbers (the x-ray does). No footer line. At most 10 reviewers (REVIEWS lists all). `:next` says the approval facts as row tags (`[approval old]`, `[bot approval only]`) and `/` terms (`approval:old`, `approval:bot`, `approval:unknown`), not as the mockup's CHECKED ON HEAD column: `:next` reads no tests, owners or runs, and a tag stays at 80 columns |
+| `last-changes.html` | A Checks, B CI board (today and proposed) | NEX-418 | built (founder 2026-12-10): passing checks fold, the CHECKS line, no bar without a median, the cursor's whole row, checks that are gone, counts on the board. The CHECKS line counts all 42 passed checks, a commit status too; `1 check gone` follows the skipped ones as in the frame. The counts stand in the STATE column |
+| `last-changes.html` | C Queue, D Viewed marks, E `ngt landed` | NEX-251 | see their own issues |
 
 Real frames of built views, with the terminal's tones, come from the
 shots tool (`crates/tui/AGENTS.md`); compare them with these mockups
@@ -242,6 +244,7 @@ is the form for a column or a cut line; wide is the form for text.
 | Commits that wait for a release (NEX-407) | `not released (3 commits since v2.101.4)` | `not released` |
 | In a prerelease (#904) | `in v4.2.0-rc.1 (pre) · no stable yet` | `in rc.1 (pre)` |
 | Check, branch | a check is `failing`; a branch is `red` | `✗` |
+| Checks counted on the CHECKS line | `2 failed, 1 running · 41 passed` | `✗ 2 ◉ 1 ✓ 41` |
 | Bot | `dependabot (bot)` | `dependabot` with a muted `b`, never cut off |
 | You | `you` | `you` |
 | New since your visit | `new` | `•` |
@@ -528,8 +531,13 @@ is the form for a column or a cut line; wide is the form for text.
   between the value and the first key (NEX-251, founder 2026-12-10), as
   between two columns of keys: with one, `1 snoozed enter open` read as
   one text. The value gives way, never a key, and no column moves. A longer value is cut between its parts (`, `), else between
-  words, so a count stays whole or goes (`15 waiting⋯`); only one word
-  too long (a name) is cut in the middle. Facts come from what the view holds; a fact
+  words, so a count stays whole or goes (`6 rows: 3 PRs⋯`); only one word
+  too long (a name) is cut in the middle. A part that is on the same
+  screen goes with no `⋯` (founder, 2026-12-10): `:next`'s snoozed count
+  is on its tab, the issues' order on the tabs' row, what is not known on
+  the CI board's and overlap's header, what a scope hides on its own
+  line, the older head, the cut list and the lines in the header of the
+  checks, the diff and the x-ray. Facts come from what the view holds; a fact
   the view does not know says `not known`, never 0 or a likely value.
   Inside a count, a part ngt does not know is `?` (`1 red, 2 green,
   1 ?`). Data for an older head, which the view warns about, says
@@ -543,7 +551,7 @@ is the form for a column or a cut line; wide is the form for text.
     `window` (the feed's: `last 7 days`, `since you looked`), `filter`
     (in By PR the tab first, as landed).
   - `:next`: `showing` (`6 waiting, 1 snoozed`, under 160 columns
-    `6 waiting⋯`, as the Snoozed tab has its count; filtered `3 of 6
+    `6 waiting`, as the Snoozed tab has its count; filtered `3 of 6
     waiting`; `?` while a search never synced), `oldest` (`waits 17h`,
     the oldest known review request of the whole queue, `waits 17h, 1
     ?` when some requests have no time; `none`), `filter`.
@@ -1271,13 +1279,56 @@ is the form for a column or a cut line; wide is the form for text.
   failing, running, and "not known" when ngt cannot tell; "expected"
   stays for checks that never reported; cancelled and skipped are
   their own. GitHub's words (SUCCESS, FAILURE) appear only as the raw
-  state of a check ngt cannot read: `not known (COMPLETED/X)`.
+  state of a check ngt cannot read: `not known (COMPLETED/X)`. The
+  CHECKS line counts what the checks did (founder, 2026-12-10): `2
+  failed`, `41 passed`; a check's own row says its state, `failing`,
+  `passing`.
+- The CHECKS line (founder, 2026-12-10), in the checks view and the PR
+  view, leads with the checks that need a look, each count in its tone
+  (failed in alert, running, waiting and pending in pending, not known
+  and cancelled muted), then the rest, muted:
+  ```
+   CHECKS 2 failed (1 required), 1 running · 41 passed · 1 skipped · 1 check gone · as of 1m ago
+  ```
+  Replaced runs and workflows that wait for approval come before what
+  is gone. With no check that needs a look it starts with `41 passed`.
+- Passing checks fold (founder, 2026-12-10), in the checks view: the
+  checks of a group that passed are one row, `✓ 38 passed · b shows
+  them`; only the first such row names the key. `b` opens and folds them
+  all, and that choice stays while the view is open, also when the PR is
+  read again. Without a choice they are folded while a check of the PR
+  needs a look (`Outcome::needs_look`: it failed, was cancelled, is not
+  known or has not finished). When none does, every check has its row: a
+  list of folds alone says nothing that the CHECKS line does not.
+  - One passing check of a group keeps its row: it says more than `1
+    passed`. A skipped check keeps its row too, all of it muted. Only a
+    check that passed is ever in a fold, so a required check that has
+    not passed never is.
+  - The cursor can be on a fold. A chosen check that a fold takes in
+    stays chosen: the cursor is on the fold, and `b` gives the check
+    back. Enter on a fold says that `b` shows the checks.
+  - `/` with a text looks into the folds and shows what it finds. While
+    `/` takes the keys, no fold names `b`: it is a letter then.
+  - When no check of the chosen fold passes any more, the cursor goes to
+    the first row of its group, never to another workflow's.
+  - A check in a fold that a read marked (`✦`) marks the fold.
+- Checks that are gone (founder, 2026-12-10), in the checks view: a
+  check that the newest read of the same head no longer holds is counted
+  on the CHECKS line and named under the list, in warn, for the rest of
+  the visit: `gone since you opened this: deploy-preview`. Names that do
+  not fit the row are counted (`+3 more`). A name that another check of
+  the head has too comes with its workflow (`build · Nightly`). Two apps'
+  checks of one name are two checks. When the check comes back, it
+  is not gone. A new head starts again: its checks come over time. A
+  read whose head is not known, a list that GitHub cut and a failed read
+  make no check gone.
 - The CI view and the CI board (NEX-259, part 1) take the list's look:
   the `›` cursor in the accent on the chosen row; ngt's own group heads
   in faint capitals (`COMMIT STATUSES`, `OTHER CHECKS`, `MY PRS`,
   `DEFAULT BRANCHES`, `MERGE QUEUE`), a workflow's name faint as GitHub
   has it; in the CI view faint column heads (NAME, STATE, TIME, AGAINST
-  THE MEDIAN from 110 columns, WHEN, EVENT when it fits) and Enter for
+  THE MEDIAN from 110 columns when a check has one, WHEN, EVENT when it
+  fits) and Enter for
   the job log (`l` too). A running check's TIME is its time from its
   start to the read, as its bar says; blank for a commit status (its
   start resets at each post), and when the start is not known or comes
@@ -1403,7 +1454,9 @@ is the form for a column or a cut line; wide is the form for text.
   every list (`:next`, the checks view and overlap too), and of the PR
   view's thread rows (NEX-302; with two columns, the first column of
   theirs), and of the diff's chosen thread row, in the hunk rail's
-  cell; a group head starts in column 2.
+  cell; a group head starts in column 2. The cursor's background goes to
+  the end of the row in every list, also in the checks view, the landing
+  runs, overlap and the path view (founder, 2026-12-10).
 - The columns of the lists (founder 2026-11-24, #643): one rule for the
   PR list, `:next`, Landed, Activity, the issues view, search, overlap
   and the CI board (`components/columns.rs`). A column takes the width
@@ -1482,7 +1535,23 @@ is the form for a column or a cut line; wide is the form for text.
   head says what the time is, muted (`MY PRS · updated`, `DEFAULT
   BRANCHES · landed`, `MERGE QUEUE · read`); the repo gives its cells
   down to 10, so the title has about 28 at 80 columns. STATE gives its
-  cells first, down to 16; REF never does. The names of the checks that passed on a retry
+  cells first, down to 16; REF never does.
+  After a PR's state come the counts of its checks (founder,
+  2026-12-10), worst first, each mark in its tone: `failing  ✗ 2 ◉ 1
+  ✓ 41`. `✗` failed, `◉` runs, waits or is pending, `?` not known, `-`
+  cancelled, `✓` passed; a skipped check has no result and no number.
+  They are the numbers of `ngt ci <PR>`, from the stored detail: no new
+  read. They show only for checks of the head and the CI state that the
+  row shows (as the preview's counts), and never for a list that GitHub
+  cut. While CI is pending, a read older than the row's CI counts
+  nothing, as it does not make the row say `running`. The counts of a
+  read older than a minute say its age in warn, `failing  ✗ 1 ◉ 40 ✓ 2
+  (1h ago)`: GitHub can finish checks without a change that makes ngt
+  read the detail again. Where the age does not fit, the counts go with
+  it. STATE grows to 37 cells for them, else to 26 (no age), only where
+  no other column gives a cell and the title keeps 40; under that, no
+  row shows counts. New counts wider than that end in `⋯`.
+  The names of the checks that passed on a retry
   are on a note line, as the failing names are.
   Search has REF (`org/repo#12` or `org/repo c0ffeec`, without an org
   that every hit has), TITLE, STATE (a
@@ -1535,7 +1604,7 @@ is the form for a column or a cut line; wide is the form for text.
    Size    +12 −3 in 1 file              │ DESCRIPTION
    Review  ◦ review required             │ Adds a mutex around the refresh.
    CI      ✗ failing (as of 2m ago)      │
-   CHECKS 1 failing, 1 passing           │ THREADS 1 open · 0 waiting on you
+   CHECKS 1 failed · 1 passed            │ THREADS 1 open · 0 waiting on you
      ✗ test (linux)  failing  CI  2m ago │ › ◉ src/session.rs:84
    REVIEWS                               │     lena-s · 1h ago: This lock ⋯
      ✗ lena-s  changes requested  1h ago │
@@ -2020,7 +2089,7 @@ is the form for a column or a cut line; wide is the form for text.
   files · 34 commits (GitHub: 197) · since 3f2a91c, 4d ago` for first
   parents (GitHub's behind count in brackets), `197 commits, merged
   branches' commits too` for GitHub's count. Touching PRs come first
-  with `✦` (the mark glyph, as the mockup; ascii `*`) and the first
+  with `✦` (the mark glyph, as the mockup; ascii `$`) and the first
   shared file at the right (`+1` for more), then the not sure ones with
   `?`, then the rest, newest first: number, merge age, author (as
   in the PR list), title. The last row: `⋯ 3 not checked
@@ -2356,10 +2425,13 @@ is the form for a column or a cut line; wide is the form for text.
   `0 repos`. A scope that hides repos keeps its own line (NEX-321).
 - The checks view's bars (NEX-263, part 3, founder 2026-11-01): from 110
   columns, after a run's duration, a bar of whole cells (`█`, ascii `#`)
-  in the check's tone, against the longest time or median shown, then
-  `median 4m 12s`, or `median not known` under 3 passing runs. A running
-  check's bar is its time up to the read, so it grows only when data
-  arrives. A commit status has neither. The median is over the repo's
+  in the check's tone, against the longest time or median of the checks
+  with a bar, then `median 4m 12s`. A bar needs a median (founder,
+  2026-12-10): under 3 passing runs the row has no bar and says `median
+  not known`, and when no check of the PR has one, the column and its
+  head go. A running check's bar is its time up to the read, so it grows
+  only when data arrives. A commit status and a skipped check have
+  neither. The median is over the repo's
   runs of the same name and workflow that passed on other heads in the
   last 30 days (`check_history`, cache rule 50), by nearest rank
   (`stats::Measure`, #669).
@@ -2369,7 +2441,7 @@ is the form for a column or a cut line; wide is the form for text.
   its passing runs usually end, as the "Stats in place" mockup says
   main CI's time:
   ```
-   CHECKS 1 running, 14 passing · as of 1m ago
+   CHECKS 1 running · 14 passed · as of 1m ago
      ends last: e2e, 4m so far · half end by 7m, 9 of 10 by 10m (23 runs, 30 days, PRs you opened in ngt)
   ```
   It is the running check whose 90th percentile ends last, or one that
@@ -2769,10 +2841,16 @@ is the form for a column or a cut line; wide is the form for text.
   review; changes requested escalate) and a conversation comment new
   to the view (also the first one). The tint fills the row
   to its column's width. Its fade starts at the first frame after the
-  read. The PR view has no `✦` marks: its facts say their state in
-  words, and a review or comment that came while the view is open says
-  `new` for the rest of the visit, as one since the last visit does
-  (NEX-315), so the change shows without colour too. The checks view marks and tints
+  read. The PR view has no `✦` marks in colour: its facts say their state
+  in words, and a review or comment that came while the view is open
+  says `new` for the rest of the visit, as one since the last visit does
+  (NEX-315). Without colour (`NO_COLOR`) and in the ascii set, where a
+  tint does not show or may not, a static mark (`✦`, ascii `$`) is in the
+  first cell of each fact that the tint would cover, for the rest of the
+  visit (founder, 2026-12-10); no text moves for it. The checks view
+  does the same: there a changed check keeps its mark after the cursor
+  was on it. More than 8 changed checks have no tints, so their marks go
+  as before. The checks view marks and tints
   a check by what makes runs the same check (kind, name, workflow,
   event; `checks::same`): a re-run keeps its row's tint. A check that
   failed from a known state escalates; a check the view never showed
@@ -2783,7 +2861,8 @@ is the form for a column or a cut line; wide is the form for text.
   the cursor cell until the cursor reaches the check; more than 8 at
   once give the `✦ N new` count on the CHECKS line instead of tints.
 - Built (NEX-255, part 1) in the PR list: the static mark is `✦`
-  (ascii `*`; `●` is East Asian Ambiguous) in the cursor cell, until the
+  (ascii `$`, as `*` is CI running there; `●` is East Asian Ambiguous)
+  in the cursor cell, until the
   row is selected; the tint and fade below; the "N updated" chip; the
   motion setting. A tint starts at the first frame that draws the row,
   so a change that arrives while the user looks elsewhere still fades

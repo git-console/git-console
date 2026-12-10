@@ -30,7 +30,7 @@ EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE
          first review +4d (bot +9h) · no GitHub approval · not queued   │   ◉ src/session.rs:84
          · last commit 2m ago                                           │          let token = cache.get();
                                                                         │     +    let _guard = lock.lock();
- CHECKS 1 failing, 1 running, 1 not known, 1 passing, 1                 │     +    if token.expired() {
+ CHECKS 1 failed, 1 running, 1 not known · 1 passed · 1                 │     +    if token.expired() {
         skipped · as of 1m ago                                          │     lena-s · 1h ago: This lock is held across the await.
    ✗ test (linux)    failing    CI  2m ago                              │     mkoenig · 30m ago: Good catch, moving it.
    ◉ test (macos)    running    CI  started 2m ago                      │   ✓ src/client.rs:12 (outdated) resolved

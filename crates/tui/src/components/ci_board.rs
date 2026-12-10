@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 use crossterm::event::KeyCode;
 use jiff::tz::TimeZone;
+use ngt_core::cache::CheckRecord;
 use ngt_core::changes::Change;
 use ngt_core::checks::Outcome;
 use ngt_core::checks::Runs;
@@ -21,6 +22,7 @@ use ngt_core::ci::{
     BoardRow, BranchRow, CiBoard, CiNow, QueueRow, QuietBranch, RedSince, Unfinished,
 };
 use ngt_core::filter::{BoardItem, Query, QuietItem};
+use ngt_core::records::CheckCounts;
 use ngt_core::scope::People;
 use ngt_core::session::{Command, Update};
 use ngt_core::web::Page;
@@ -38,7 +40,7 @@ use super::filter_line::{self, FilterLine};
 use super::landed::{REPO_W, WIDE};
 use super::rows::{Gone, Kind, Rows};
 use super::status::{Fresh, Message, NOT_KNOWN, count as plural, filter_fact, mains};
-use super::text::{cell, clean, wrap_indented};
+use super::text::{cell, clean, width, wrap_indented};
 use super::{Component, Ctx, Fact};
 use crate::action::{Action, Goal};
 use crate::event::AppEvent;
@@ -192,6 +194,13 @@ const LEAD: usize = 3;
 /// gave its own.
 const STATE_MIN: usize = 16;
 
+/// In STATE, a PR's word with its gap, then the cells of its checks'
+/// counts: `✗ 12 ◉ 3 ✓ 120` and a little more.
+const STATE_WORD: usize = 9;
+const COUNTS: usize = 17;
+/// The age of the counts' read after them: ` (11mo ago)`.
+const COUNTS_AGE: usize = AGO_W + 3;
+
 /// What each kind of item's time is, in WHEN or in its part's head.
 const UPDATED: &str = "updated";
 const LANDED: &str = "landed";
@@ -212,6 +221,8 @@ struct Widths {
     refs: usize,
     state: usize,
     when: usize,
+    /// A PR has checks for its head: their counts go after its state.
+    counts: bool,
 }
 
 /// Cells of each column of an item's line; 0: not shown. One grid for
@@ -231,7 +242,9 @@ impl Columns {
     /// The widest values (`columns::fit`). REPO gives its cells first
     /// (founder, 2026-11-04), then STATE; the repo, then the time drop. The PR's number or
     /// the commit never gives way. Below `WIDE` (founder, 2026-11-04)
-    /// WHEN holds bare ages, so the title gets the room.
+    /// WHEN holds bare ages, so the title gets the room. The counts of a
+    /// PR's checks come last: STATE grows for them only where the title
+    /// reads well without a cell of another column (founder, 2026-12-10).
     fn new(cols: usize, w: &Widths) -> Self {
         let bare = cols < WIDE;
         let when = match w.when {
@@ -239,25 +252,45 @@ impl Columns {
             _ if bare => AGO_W,
             n => n,
         };
+        let grid = |state: usize| {
+            columns::fit(
+                cols,
+                cols,
+                LEAD,
+                [
+                    Col::new(w.repos.widest(), "REPO".len(), REPO_W)
+                        .shrinks(REPO_NARROW)
+                        .least(),
+                    Col::new(state, "STATE".len(), STATE_CAP)
+                        .shrinks(STATE_MIN)
+                        .last(),
+                    // The last one ends the row.
+                    Col::new(when, "WHEN".len(), when).gap(1).least(),
+                    Col::new(w.refs, "REF".len(), w.refs),
+                ],
+            )
+        };
+        let mut placed = grid(w.state);
+        // With room for the counts' age, else for the counts of a new read.
+        for counts in [COUNTS + COUNTS_AGE, COUNTS] {
+            let state = STATE_WORD + counts;
+            if !w.counts || w.state >= state {
+                break;
+            }
+            let wide = grid(state);
+            let others = |g: &Grid<4>| (g.cols[0], g.cols[2], g.cols[3]);
+            if wide.title >= columns::TITLE_GOOD
+                && wide.cols[1] == state + columns::GAP
+                && others(&wide) == others(&placed)
+            {
+                placed = wide;
+                break;
+            }
+        }
         let Grid {
             title,
             cols: [repo, state, when, refs],
-        } = columns::fit(
-            cols,
-            cols,
-            LEAD,
-            [
-                Col::new(w.repos.widest(), "REPO".len(), REPO_W)
-                    .shrinks(REPO_NARROW)
-                    .least(),
-                Col::new(w.state, "STATE".len(), STATE_CAP)
-                    .shrinks(STATE_MIN)
-                    .last(),
-                // The last one ends the row.
-                Col::new(when, "WHEN".len(), when).gap(1).least(),
-                Col::new(w.refs, "REF".len(), w.refs),
-            ],
-        );
+        } = placed;
         Self {
             repo,
             refs,
@@ -286,14 +319,22 @@ impl Columns {
         Line::styled(text, t.faint)
     }
 
+    /// The cells for the counts after a PR's state; 0: none. A narrow
+    /// row loses them first, on every row of the board.
+    fn counts(&self) -> usize {
+        let room = self.state.saturating_sub(columns::GAP + STATE_WORD);
+        if room >= COUNTS { room } else { 0 }
+    }
+
     /// An item's line: the glyph, then its values in the columns. The
-    /// first span is the cursor's cell.
+    /// first span is the cursor's cell. `state`: its words, and for a PR
+    /// the counts of its checks, at most `counts` cells.
     fn line(
         &self,
         mark: (&'static str, Style),
         (repos, repo): (&Repos, &str),
         [refs, title]: [&str; 2],
-        state: (String, Style),
+        (state, tone, counts): (String, Style, Vec<Span<'static>>),
         when: (&str, String),
         t: &crate::theme::Theme,
     ) -> Line<'static> {
@@ -310,8 +351,14 @@ impl Columns {
         if self.title > 0 {
             spans.push(Span::raw(cell(title, self.title, ell)));
         }
-        if self.state > 0 {
-            spans.push(Span::styled(cell(&state.0, self.state, ell), state.1));
+        if self.state > 0 && counts.is_empty() {
+            spans.push(Span::styled(cell(&state, self.state, ell), tone));
+        } else if self.state > 0 {
+            let used: usize = counts.iter().map(super::text::span_width).sum();
+            let blank = self.state.saturating_sub(STATE_WORD + used);
+            spans.push(Span::styled(cell(&state, STATE_WORD, ell), tone));
+            spans.extend(counts);
+            spans.push(Span::raw(" ".repeat(blank)));
         }
         if self.when > 0 {
             let text = if self.bare {
@@ -1074,7 +1121,9 @@ impl CiBoardView {
         .filter_map(|(any, verb)| any.then_some(verb.len() + 1 + AGO_W))
         .max()
         .unwrap_or(0);
+        let counts = b.mine.iter().any(|r| Self::counted(r).is_some());
         Widths {
+            counts,
             repos: Repos::of(repos),
             refs,
             state: states.max().unwrap_or(0),
@@ -1169,8 +1218,10 @@ impl CiBoardView {
             )],
             Row::Mine(i) => {
                 let r = &b.mine[i];
-                let mut out = vec![Self::pr_line(r, c, &self.widths.repos, ctx)];
-                out.extend(Self::notes(r, ctx));
+                let sorted = r.detail.as_ref().map(|d| checks::newest_sorted(d).0);
+                let sorted = sorted.unwrap_or_default();
+                let mut out = vec![Self::pr_line(r, &sorted, c, &self.widths.repos, ctx)];
+                out.extend(Self::notes(r, &sorted, ctx));
                 out
             }
             Row::Red(i) => Self::branch_lines(&b.red[i], true, c, &self.widths.repos, ctx),
@@ -1182,32 +1233,33 @@ impl CiBoardView {
     /// The lines under a PR: the checks that need a look
     /// (`Outcome::needs_look`: a cancelled one can be why CI fails,
     /// NEX-308), workflows that wait for approval, or why that is not
-    /// known.
-    fn notes(row: &BoardRow, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
+    /// known. `sorted`: `newest_sorted` of its stored checks.
+    fn notes(
+        row: &BoardRow,
+        sorted: &[(Outcome, &CheckRecord)],
+        ctx: &Ctx<'_>,
+    ) -> Vec<Line<'static>> {
         let t = ctx.theme;
         let mut out: Vec<Line<'static>> = Vec::new();
-        if let Some(d) = &row.detail {
-            let (sorted, _) = checks::newest_sorted(d);
-            let bad: Vec<_> = sorted.iter().filter(|(o, _)| o.needs_look()).collect();
-            out.extend(bad.iter().take(CHECKS_SHOWN).map(|(o, c)| {
-                let (mark, style) = checks::mark(*o, t);
-                let workflow = c
-                    .workflow
-                    .as_deref()
-                    .map_or(String::new(), |w| format!(" · {}", clean(w)));
-                Line::from(vec![
-                    Span::raw("      "),
-                    Span::styled(mark, style),
-                    Span::raw(format!(" {}{workflow} ", clean(&c.name))),
-                    Span::styled(Self::status(*o, c, ctx.now_ms), t.muted),
-                ])
-            }));
-            if bad.len() > CHECKS_SHOWN {
-                out.push(Line::styled(
-                    format!("      and {} more", bad.len() - CHECKS_SHOWN),
-                    t.muted,
-                ));
-            }
+        let bad: Vec<_> = sorted.iter().filter(|(o, _)| o.needs_look()).collect();
+        out.extend(bad.iter().take(CHECKS_SHOWN).map(|(o, c)| {
+            let (mark, style) = checks::mark(*o, t);
+            let workflow = c
+                .workflow
+                .as_deref()
+                .map_or(String::new(), |w| format!(" · {}", clean(w)));
+            Line::from(vec![
+                Span::raw("      "),
+                Span::styled(mark, style),
+                Span::raw(format!(" {}{workflow} ", clean(&c.name))),
+                Span::styled(Self::status(*o, c, ctx.now_ms), t.muted),
+            ])
+        }));
+        if bad.len() > CHECKS_SHOWN {
+            out.push(Line::styled(
+                format!("      and {} more", bad.len() - CHECKS_SHOWN),
+                t.muted,
+            ));
         }
         // The row knows this without a detail read (NEX-89).
         if let Some(mut line) = checks::waiting_note(row.pr.details.as_ref(), t) {
@@ -1235,6 +1287,68 @@ impl CiBoardView {
             )),
         }
         out
+    }
+
+    /// The detail whose checks the row may count (founder, 2026-12-10):
+    /// read for the head and the CI state the row shows (as the preview's
+    /// counts, `preview::current`), and not cut. Else no count: a count
+    /// of other checks, or of a part of them, is not the PR's. While CI is
+    /// pending the checks move, so a read older than the row's CI counts
+    /// none, as the cache then does not say `running` (`runs_of_head!`).
+    fn counted(row: &BoardRow) -> Option<&ngt_core::cache::PrDetailView> {
+        let facts = row.pr.details.as_ref()?;
+        let pending = facts.ci_state == Some(CiState::Pending);
+        super::preview::current(&row.pr, row.detail.as_ref())
+            .filter(|d| d.checks.len() as u64 >= d.checks_total)
+            .filter(|d| !pending || d.checks_at_ms >= facts.ci_at_ms)
+    }
+
+    /// `✗ 2 ◉ 1 ✓ 41`, worst first: the checks by their marks, the
+    /// numbers that `ngt ci <PR>` gives. Checks that run, wait or are
+    /// pending share a mark and a number; a skipped check has no result
+    /// and no number. What does not fit `room` cells is a `⋯`. `age`: the
+    /// counts of an old read end in ` (1h ago)`, in warn; where it does
+    /// not fit, the counts go with it.
+    fn counts(
+        n: &CheckCounts,
+        age: Option<String>,
+        room: usize,
+        t: &crate::theme::Theme,
+    ) -> Vec<Span<'static>> {
+        let parts: Vec<(Outcome, usize)> = [
+            (Outcome::Failed, n.failing),
+            (Outcome::Running, n.running + n.waiting + n.pending),
+            (Outcome::Unknown, n.unknown),
+            (Outcome::Cancelled, n.cancelled),
+            (Outcome::Passed, n.passing),
+        ]
+        .into_iter()
+        .filter(|(_, n)| *n > 0)
+        .collect();
+        let mut out: Vec<Span<'static>> = Vec::new();
+        let mut used = 0;
+        for (k, (o, n)) in parts.iter().enumerate() {
+            let (mark, style) = checks::mark(*o, t);
+            let gap = if k > 0 { " " } else { "" };
+            let text = format!("{gap}{mark} {n}");
+            // Room for the `⋯` of the parts after it.
+            let after = if k + 1 < parts.len() { 2 } else { 0 };
+            if age.is_none() && used + width(&text) + after > room {
+                out.push(Span::styled(format!("{gap}{}", t.icons.ellipsis), t.muted));
+                break;
+            }
+            used += width(&text);
+            out.push(Span::styled(text, style));
+        }
+        match age.map(|age| format!(" ({age})")) {
+            Some(_) if out.is_empty() => out,
+            Some(age) if used + width(&age) > room => Vec::new(),
+            Some(age) => {
+                out.push(Span::styled(age, t.warn));
+                out
+            }
+            None => out,
+        }
     }
 
     /// The row's stored checks are for another commit than its head:
@@ -1275,17 +1389,31 @@ impl CiBoardView {
         }
     }
 
-    fn pr_line(row: &BoardRow, c: &Columns, repos: &Repos, ctx: &Ctx<'_>) -> Line<'static> {
+    fn pr_line(
+        row: &BoardRow,
+        sorted: &[(Outcome, &CheckRecord)],
+        c: &Columns,
+        repos: &Repos,
+        ctx: &Ctx<'_>,
+    ) -> Line<'static> {
         let t = ctx.theme;
         let runs = row.pr.details.as_ref().and_then(|d| d.runs);
         let state = Self::pr_state(row.ci, runs);
         let (mark, style) = Self::pr_mark(row.ci, runs, t);
         let number = format!("#{}", row.pr.pr_ref.number);
+        let counts = match (c.counts(), Self::counted(row)) {
+            (room, Some(d)) if room > 0 => {
+                let old = ctx.now_ms - d.checks_at_ms > super::pr_list::STALE_AFTER_MS;
+                let age = old.then(|| ago(ctx.now_ms, d.checks_at_ms));
+                Self::counts(&CheckCounts::of(sorted), age, room, t)
+            }
+            _ => Vec::new(),
+        };
         c.line(
             (mark, style),
             (repos, &row.pr.pr_ref.full_name),
             [&number, &row.pr.title],
-            (state.1.to_owned(), style),
+            (state.1.to_owned(), style, counts),
             (UPDATED, ago(ctx.now_ms, row.pr.updated_at_ms)),
             t,
         )
@@ -1355,7 +1483,7 @@ impl CiBoardView {
             (mark, mark_style),
             (repos, &tip.repo),
             [&oid, &what],
-            (state, style),
+            (state, style, Vec::new()),
             (LANDED, ago(ctx.now_ms, tip.landed_at_ms)),
             t,
         )];
@@ -1424,7 +1552,7 @@ impl CiBoardView {
             (t.icons.pending, t.pending),
             (repos, &q.pr.pr_ref.full_name),
             [&number, &q.pr.title],
-            (Self::queue_state(q), t.pending),
+            (Self::queue_state(q), t.pending, Vec::new()),
             (READ, ago(ctx.now_ms, q.read_at_ms)),
             t,
         )
@@ -1639,8 +1767,9 @@ impl Component for CiBoardView {
             mine
         };
         vec![
-            Fact::new("main", main),
-            Fact::new("my PRs", mine),
+            // The header counts the red ones and what is not known.
+            Fact::new("main", main).rest_on_screen(),
+            Fact::new("my PRs", mine).rest_on_screen(),
             Fact::new("filter", filter),
         ]
     }
