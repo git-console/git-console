@@ -32,6 +32,7 @@ use crate::provider::{Provider, as_user};
 use crate::review::{self, Write, WriteContext, WriteKind, WriteTarget};
 use crate::{Error, ErrorCode, Result};
 
+mod claims;
 mod files;
 mod issue_tabs;
 mod issue_view;
@@ -40,6 +41,7 @@ mod triage;
 
 pub use issue_tabs::ISSUES_LIMIT;
 
+use claims::Claim;
 use schedule::Presence;
 
 /// How many PRs a list shows at most. GitHub returns at most 1,000 per query.
@@ -2645,6 +2647,18 @@ fn limit(backoff: &mut Option<i64>, failed_sync: &mut Option<(i64, i64)>, until:
     *failed_sync = None;
 }
 
+/// The schedule other processes share for the section with `key`. `None`
+/// when the cache cannot be read (NEX-107).
+async fn shared_of(cache: &Cache, key: String, clock: Clock) -> Option<ScheduleState> {
+    match cache.schedule_state(key).await {
+        Ok(state) => Some(sane(state, clock())),
+        Err(e) => {
+            tracing::warn!("cannot read the sync schedule: {}", e.log_text());
+            None
+        }
+    }
+}
+
 /// No sync of a section before this time: this process's `backoff`, or a
 /// stored wait. The backoff of `failed_sync` (its end, and when the sync
 /// failed) counts no more once a good sync of the section started later.
@@ -2867,6 +2881,8 @@ enum Done<P> {
     /// cache it read, and the batch as sent.
     TriagePrepared(PathBuf, Result<crate::triage::send::Prepared>),
     TriageSent(PathBuf, crate::triage::Sent),
+    /// What the shared schedule answered a section's sync (NEX-188).
+    SlotAnswered(SlotAsk, SlotAnswer),
     Synced(std::result::Result<(), Failure>),
     /// The PR, the cache it was written to, and the result.
     Detail(PrId, std::path::PathBuf, Result<()>),
@@ -2889,6 +2905,10 @@ enum Done<P> {
     PrefetchPlanned(PrefetchContext, Result<crate::cache::PrefetchPlan>),
     /// A `Find` that went to the host, the cache it wrote to, and the PR.
     Found(PrTarget, std::path::PathBuf, Box<Result<PrSummary>>),
+    /// The claim on the world sync (NEX-188): when the sync after it is
+    /// due, whether it is ours, and the rate limit that holds the account
+    /// now, if one does.
+    EventsClaimed(i64, Result<bool>, Option<Error>),
     /// An event sync of my world, and the cache it wrote to.
     Events(PathBuf, Result<crate::events::WorldSync>),
     /// A diff fetch, and the cache of the account it wrote to.
@@ -3025,6 +3045,32 @@ enum Done<P> {
     ),
     /// A write, the result, and whether fetching the PR again worked.
     Written(Box<Write>, Result<()>, Result<()>),
+}
+
+/// A section's sync that asks for its slot of the shared schedule.
+#[derive(Clone, Copy)]
+struct SlotAsk {
+    /// The section, by its index.
+    index: usize,
+    /// The user asked (`r`): it skips the interval and any claim, never
+    /// the backoff.
+    manual: bool,
+    /// It follows another section's sync in a round (`SyncSections`).
+    follows: bool,
+}
+
+enum SlotAnswer {
+    /// The slot is ours, since when and until when, and the schedule as
+    /// it was before.
+    Won {
+        now: i64,
+        until: i64,
+        shared: ScheduleState,
+    },
+    /// Not due after all, a wait holds, or another process has the slot.
+    Held,
+    /// The cache did not say.
+    Failed,
 }
 
 /// The colours of some files of one stored diff.
@@ -3411,16 +3457,16 @@ struct Session<P> {
     /// behind it are read (NEX-400). Another host error of one PR is read
     /// again after `PREFETCH_RETRY`.
     prefetch_failed: Vec<FailedPrefetch>,
-    /// Claims of syncs that run now: the cache, the scope's key and the
-    /// time claimed until. Given back if the session quits before they
-    /// end (NEX-96).
-    sync_claim: Option<(Cache, String, i64)>,
-    events_claim: Option<(Cache, i64)>,
-    /// The first end of each claim: a claim renewed while its sync ran
-    /// goes back to it when the sync ends, so the schedule stays as it
-    /// was (NEX-149).
-    sync_claim_first: Option<i64>,
-    events_claim_first: Option<i64>,
+    /// The claims of syncs that ask for their slot or run now. Given back
+    /// if the session quits before they end (NEX-96).
+    sync_claim: Option<Arc<Claim>>,
+    events_claim: Option<Arc<Claim>>,
+    /// `events_claim` is asked for, and its sync does not run yet.
+    events_claiming: bool,
+    /// Writes of the shared schedule that nobody waits for (NEX-188), in
+    /// the order the loop asked them (`queue_claim_write`). The session
+    /// ends after them.
+    claim_writes: tokio::task::JoinSet<()>,
     /// The running issue tab walk's claim (NEX-422): the cache, the tab's
     /// scope and the walk's `Showing::claimed`. Given back when the
     /// session drops the walk or quits; kept when the walk ends.
@@ -3649,22 +3695,10 @@ impl<P: Provider + Send + Sync> Session<P> {
     /// be read (NEX-107): "no claim, no wait" would be a guess that could
     /// sync over another process's claim or a rate-limit wait.
     async fn shared(&self) -> Option<ScheduleState> {
-        self.shared_of(self.section().key.clone()).await
-    }
-
-    /// `shared` for the section with `key`: its own stored backoff.
-    async fn shared_of(&self, key: String) -> Option<ScheduleState> {
-        let state = match &self.shown {
-            Some((cache, _)) => match cache.schedule_state(key).await {
-                Ok(state) => state,
-                Err(e) => {
-                    tracing::warn!("cannot read the sync schedule: {}", e.log_text());
-                    return None;
-                }
-            },
-            None => ScheduleState::default(),
-        };
-        Some(sane(state, (self.clock)()))
+        match &self.shown {
+            Some((cache, _)) => shared_of(cache, self.section().key.clone(), self.clock).await,
+            None => Some(ScheduleState::default()),
+        }
     }
 
     fn presence(&self) -> Presence {
@@ -3732,60 +3766,116 @@ impl<P: Provider + Send + Sync> Session<P> {
         })
     }
 
-    /// Claim the slot and start a sync of the section on screen.
-    /// `manual`: the user pressed `r`, which skips the interval and any
-    /// claim, but never the backoff.
-    async fn start_sync<'a>(&mut self, manual: bool) -> Option<Pending<'a, P>>
-    where
-        P: 'a,
-    {
-        self.start_sync_of(self.visible, manual).await
-    }
-
-    /// `start_sync` for section `index`. Its pages reach the screen only
-    /// while it is the section on screen (`Early`).
-    async fn start_sync_of<'a>(&mut self, index: usize, manual: bool) -> Option<Pending<'a, P>>
+    /// Ask for the slot of section `index`, before its sync. The claim is
+    /// a write and can wait behind a long one, so it runs beside the loop
+    /// (NEX-188): `Done::SlotAnswered` says what came of it. An automatic
+    /// sync also checks there that it is still due: presence or another
+    /// process may have moved its time since the timer was set.
+    fn ask_slot<'a>(&mut self, ask: SlotAsk) -> Option<Pending<'a, P>>
     where
         P: 'a,
     {
         // A refused token asks for nothing until `r` connects again: a
         // round of `SyncSections` stops here too.
-        if self.blocked {
+        if !self.reads_host() {
             return None;
         }
-        let key = self.sections.get(index)?.key.clone();
-        let provider = self.provider.clone()?;
+        let key = self.sections.get(ask.index)?.key.clone();
         let (cache, _) = self.shown.clone()?;
-        let now = (self.clock)();
-        let Some(shared) = self.shared_of(key.clone()).await else {
-            self.backoff_until_ms = Some(now + ms(schedule::MANUAL_GAP));
-            return None;
-        };
-        if self.allowed_ms(&shared).is_some_and(|at| at > now) {
-            return None;
+        // The round goes with the `r` that asked for it: a section shown
+        // while the claim waits drops only an `r` not taken yet.
+        if ask.manual && ask.index == self.visible {
+            self.take_round();
         }
-        let until = now + ms(schedule::jitter(schedule::FOCUSED, 0.0));
-        match cache.claim_sync(key.clone(), now, until, manual).await {
-            Ok(true) => {
-                self.sync_claim = Some((cache.clone(), key.clone(), until));
-                self.sync_claim_first = Some(until);
+        // `r` on the section on screen waits for this one.
+        self.slot_wanted.store(
+            self.refresh_wanted && ask.index != self.visible,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        let claim = Arc::new(Claim::section(cache.clone(), key.clone()));
+        self.sync_claim = Some(claim.clone());
+        let due = (!ask.manual).then(|| self.due_ms());
+        let (clock, backoff, failed_sync) = (self.clock, self.backoff_until_ms, self.failed_sync);
+        Some(Box::pin(async move {
+            if let Some(due) = due
+                && !due.await.is_some_and(|d| d <= clock())
+            {
+                return Done::SlotAnswered(ask, SlotAnswer::Held);
             }
-            // Another process holds the slot; the loop shows its data.
-            Ok(false) => return None,
-            Err(e) => {
-                // Do not retry at once: that would spin on a broken cache.
-                tracing::warn!("cannot claim the sync slot: {}", e.log_text());
-                self.backoff_until_ms = Some(now + ms(schedule::MANUAL_GAP));
+            let Some(shared) = shared_of(&cache, key, clock).await else {
+                return Done::SlotAnswered(ask, SlotAnswer::Failed);
+            };
+            let now = clock();
+            if allowed(backoff, failed_sync, &shared).is_some_and(|at| at > now) {
+                return Done::SlotAnswered(ask, SlotAnswer::Held);
+            }
+            let until = now + ms(schedule::jitter(schedule::FOCUSED, 0.0));
+            let answer = match claim.take(now, until, ask.manual).await {
+                Ok(true) => SlotAnswer::Won { now, until, shared },
+                // Another process holds the slot; the loop shows its data.
+                Ok(false) => SlotAnswer::Held,
+                Err(e) => {
+                    tracing::warn!("cannot claim the sync slot: {}", e.log_text());
+                    SlotAnswer::Failed
+                }
+            };
+            Done::SlotAnswered(ask, answer)
+        }))
+    }
+
+    /// The round asked for last syncs next. It names every other section,
+    /// so it replaces one that did not start.
+    fn take_round(&mut self) {
+        if !self.round.is_empty() {
+            self.others_wanted = std::mem::take(&mut self.round);
+        }
+    }
+
+    /// The slot's answer: start the section's sync if the slot is ours.
+    /// Its pages reach the screen only while it is the section on screen
+    /// (`Early`).
+    async fn start_sync<'a>(&mut self, ask: SlotAsk, answer: SlotAnswer) -> Option<Pending<'a, P>>
+    where
+        P: 'a,
+    {
+        let claim = self.sync_claim.take()?;
+        let (now, until, shared) = match answer {
+            SlotAnswer::Won { now, until, shared } => (now, until, shared),
+            SlotAnswer::Held => return None,
+            // Do not retry at once: that would spin on a broken cache. A
+            // longer wait stays: a limit met while the claim waited.
+            SlotAnswer::Failed => {
+                let soon = (self.clock)() + ms(schedule::MANUAL_GAP);
+                self.backoff_until_ms = self.backoff_until_ms.max(Some(soon));
                 return None;
             }
-        }
+        };
+        // The token was refused, or a read met a rate limit, while the
+        // claim waited: the sync would ask the host all the same.
+        let waits = self
+            .allowed_ms(&shared)
+            .is_some_and(|at| at > (self.clock)());
+        let provider = self
+            .provider
+            .clone()
+            .filter(|_| self.reads_host() && !waits);
+        let Some(provider) = provider else {
+            self.give_back(claim).await;
+            return None;
+        };
+        self.sync_claim = Some(claim.clone());
+        let index = ask.index;
+        let cache = claim.cache().clone();
+        let key = self.sections[index].key.clone();
         self.last_attempt_ms.insert(key, now);
         // A sync that starts answers a pending `r`, whatever started it,
-        // and starts the round that `r` asked for.
+        // and starts the round that `r` asked for: also one pressed while
+        // the claim waited.
         if index == self.visible {
             self.refresh_wanted = false;
-            let round = std::mem::take(&mut self.round);
-            self.others_wanted.extend(round);
+            self.take_round();
+            self.slot_wanted
+                .store(false, std::sync::atomic::Ordering::Relaxed);
         }
         self.jitter_unit = schedule::random_unit();
         let section = self.sections[index].clone();
@@ -3794,11 +3884,6 @@ impl<P: Provider + Send + Sync> Session<P> {
         let (clock, failures) = (self.clock, self.failures);
         let (rows, screen) = (self.updates.clone(), self.screen.clone());
         let wanted = self.slot_wanted.clone();
-        // `r` on the section on screen waits for this one.
-        wanted.store(
-            self.refresh_wanted && index != self.visible,
-            std::sync::atomic::Ordering::Relaxed,
-        );
         let round = !self.others_wanted.is_empty();
         Some(Box::pin(async move {
             let early = Early {
@@ -3817,8 +3902,20 @@ impl<P: Provider + Send + Sync> Session<P> {
                 failures,
                 Some(&early),
             );
-            Done::Synced(synced.await)
+            Done::Synced(claim.hold(until, clock, synced).await)
         }))
+    }
+
+    /// No sync starts for `ask`: show the cache as it is now; the status
+    /// says why. The `r` that asked is answered, and its round goes. What
+    /// is followed too (#899): another process's sync can have moved it,
+    /// and a hold can be long. A round's next section shows nothing: the
+    /// sync before it just did.
+    async fn slot_held(&mut self, ask: SlotAsk) -> bool {
+        if ask.manual {
+            self.others_wanted.clear();
+        }
+        ask.follows || (self.show_section().await && self.send_followed())
     }
 
     fn fail(&mut self, retry_in: Option<Duration>) {
@@ -3835,6 +3932,26 @@ impl<P: Provider + Send + Sync> Session<P> {
         limit(&mut self.backoff_until_ms, &mut self.failed_sync, until);
     }
 
+    /// A read met a rate limit, which binds the whole account: extend the
+    /// wait, never shorten it, and tell other processes (NEX-52). This
+    /// process waits from now on; the store waits for the writer beside
+    /// the loop (NEX-188), and `Cache::hold_sections` holds this process's
+    /// other reads meanwhile.
+    async fn account_limited(&mut self, retry_after_secs: u64) {
+        let until = (self.clock)().saturating_add(wait_ms(retry_after_secs));
+        self.limit_met(until);
+        let Some((cache, _)) = self.shown.clone() else {
+            return;
+        };
+        let key = self.section().key.clone();
+        self.queue_claim_write(async move {
+            if let Err(e) = cache.hold_sections(key, until).await {
+                tracing::warn!("cannot store the rate-limit wait: {}", e.log_text());
+            }
+        })
+        .await;
+    }
+
     /// `fail` for a sync. A rate limit binds the account: no good sync
     /// ends it.
     fn sync_failed(&mut self, f: &Failure) {
@@ -3848,15 +3965,8 @@ impl<P: Provider + Send + Sync> Session<P> {
     /// A finished sync: update the schedule, then show the section as
     /// stored, success or failure.
     async fn synced(&mut self, result: std::result::Result<(), Failure>) -> bool {
-        // The sync ended: its claim is the schedule now, at its first end
-        // if it was renewed (NEX-149).
-        if let (Some((cache, key, until)), Some(first)) =
-            (self.sync_claim.take(), self.sync_claim_first.take())
-            && until != first
-            && let Err(e) = cache.move_sync_claim(key, until, first).await
-        {
-            tracing::warn!("cannot set the sync claim back: {}", e.log_text());
-        }
+        // The sync ended: its claim is the schedule now (`Claim::hold`).
+        self.sync_claim = None;
         match result {
             Ok(()) => {
                 self.failures = 0;
@@ -5408,9 +5518,10 @@ impl<P: Provider + Send + Sync> Session<P> {
         self.events_next_ms
     }
 
-    /// Claim the shared event sync and start it; `None` when another
-    /// process holds it or the user is gone.
-    async fn start_events<'a>(&mut self) -> Option<Pending<'a, P>>
+    /// Ask for the world sync's slot, beside the loop as a section's is
+    /// (`ask_slot`); `None` when the user is gone. `Done::EventsClaimed`
+    /// says what came of it.
+    fn ask_events<'a>(&mut self) -> Option<Pending<'a, P>>
     where
         P: 'a,
     {
@@ -5431,25 +5542,77 @@ impl<P: Provider + Send + Sync> Session<P> {
         if manual {
             self.events_manual_ms = Some(now);
         }
-        let provider = self.provider.clone()?;
+        self.provider.as_ref()?;
         let (cache, _) = self.shown.clone()?;
         // A running read needs a lease longer than the renewal window.
         // Restore the polling deadline when it ends, as for a long sync.
         let lease_until = now + ms(every.max(schedule::FOCUSED));
-        match cache.claim_events(now, lease_until, manual).await {
-            Ok(true) => {
-                self.events_last_ms = Some(now);
-                self.events_claim = Some((cache.clone(), lease_until));
-                self.events_claim_first = Some(now + ms(every));
-            }
+        let claim = Arc::new(Claim::events(cache));
+        self.events_claim = Some(claim.clone());
+        self.events_claiming = true;
+        let clock = self.clock;
+        Some(Box::pin(async move {
+            let won = claim.take(now, lease_until, manual).await;
+            // Also one met while the claim waited. A check that fails says
+            // nothing: the sync checks again, and says why it stops.
+            let limited = crate::events::rate_limit_held(claim.cache(), clock).await;
+            Done::EventsClaimed(now + ms(every), won, limited.ok().flatten())
+        }))
+    }
+
+    /// The world sync's slot answered: start the sync if the slot is ours.
+    /// The next one is due at `due`; `limited`: a rate limit holds it.
+    async fn start_events<'a>(
+        &mut self,
+        due: i64,
+        won: Result<bool>,
+        limited: Option<Error>,
+    ) -> Option<Pending<'a, P>>
+    where
+        P: 'a,
+    {
+        self.events_claiming = false;
+        let claim = self.events_claim.take()?;
+        let ours = self.shows_cache(claim.cache());
+        match won {
+            Ok(true) => {}
             Ok(false) => {
-                self.events_elsewhere = true;
+                // Another process syncs. An `r` pressed meanwhile stays
+                // wanted: it takes the slot next.
+                self.events_elsewhere = ours;
                 return None;
             }
             Err(e) => {
                 tracing::warn!("cannot claim the event sync: {}", e.log_text());
                 return None;
             }
+        }
+        let provider = self.provider.clone().filter(|_| ours && self.reads_host());
+        let Some(provider) = provider else {
+            // The account changed, or its token was refused, while the
+            // claim waited. The same account syncs after its reconnect.
+            if ours {
+                self.events_next_ms = Some((self.clock)());
+            }
+            self.give_back(claim).await;
+            return None;
+        };
+        // A rate limit met while the claim waited: give the slot back and
+        // ask nothing (ADR 0015). The feeds say why, as after a sync that
+        // a stored limit stops.
+        if let Some(limit) = limited {
+            self.events_done(Err(limit));
+            self.events_elsewhere = true;
+            self.give_back(claim).await;
+            return None;
+        }
+        let cache = claim.cache().clone();
+        self.events_claim = Some(claim.clone());
+        self.events_last_ms = Some((self.clock)());
+        self.events_next_ms = Some(due);
+        // This sync answers an `r` pressed while the claim waited.
+        if std::mem::take(&mut self.events_manual) {
+            self.events_manual_ms = self.events_last_ms;
         }
         let (extra, clock) = (self.world_repos.clone(), self.clock);
         let progress = self.events_progress.clone();
@@ -5477,10 +5640,10 @@ impl<P: Provider + Send + Sync> Session<P> {
                     .as_ref()
                     .and_then(|s| s.repo.clone())
             };
-            let result = crate::events::sync_world_with(
+            let sync = crate::events::sync_world_with(
                 &*provider, &cache, &extra, &follows, clock, &told, &focus,
-            )
-            .await;
+            );
+            let result = claim.hold(due, clock, sync).await;
             Done::Events(cache.path().to_owned(), result)
         }))
     }
@@ -5554,18 +5717,47 @@ impl<P: Provider + Send + Sync> Session<P> {
         }
         // The claim this process made is the shared schedule: move it, so
         // the next claim succeeds. A claim another process took since
-        // stays; that process syncs.
-        if let Some(until) = self.events_until {
-            match cache.move_events_claim(until, at).await {
-                Ok(true) => self.events_until = Some(at),
-                Ok(false) => return,
-                Err(e) => {
-                    tracing::warn!("cannot move the event claim: {}", e.log_text());
-                    return;
-                }
+        // stays, and that process syncs: the next claim here is refused.
+        self.move_events_claim(cache, at).await;
+        self.events_next_ms = Some(at);
+    }
+
+    /// Move this process's last world sync claim, if it made one, to end
+    /// at `at`. The next claim is asked after this write (NEX-188).
+    async fn move_events_claim(&mut self, cache: &Cache, at: i64) {
+        let Some(until) = self.events_until else {
+            return;
+        };
+        self.events_until = Some(at);
+        let cache = cache.clone();
+        self.queue_claim_write(async move {
+            if let Err(e) = cache.move_events_claim(until, at).await {
+                tracing::warn!("cannot move the event claim: {}", e.log_text());
+            }
+        })
+        .await;
+    }
+
+    /// Send a write of the shared schedule to the cache's writer, and do
+    /// not wait for it: it can wait behind a long one (NEX-188). One poll
+    /// puts it in the writer's queue, so these writes and the claims asked
+    /// after them run in the order the loop asked.
+    async fn queue_claim_write(&mut self, write: impl Future<Output = ()> + Send + 'static) {
+        while self.claim_writes.try_join_next().is_some() {}
+        let mut write = Box::pin(write);
+        tokio::select! {
+            biased;
+            () = &mut write => {}
+            () = std::future::ready(()) => {
+                self.claim_writes.spawn(write);
             }
         }
-        self.events_next_ms = Some(at);
+    }
+
+    /// Give `claim` back without waiting for the write.
+    async fn give_back(&mut self, claim: Arc<Claim>) {
+        self.queue_claim_write(async move { claim.give_back().await })
+            .await;
     }
 
     /// Why a feed that asks for `repo` by name and covers `covered` repos
@@ -5617,7 +5809,7 @@ impl<P: Provider + Send + Sync> Session<P> {
     /// Returns whether repos have older events left to read (NEX-162).
     fn events_done(&mut self, result: Result<crate::events::WorldSync>) -> bool {
         // The claim stays as the shared schedule of the next world sync.
-        if let Some((_, until)) = self.events_claim.take() {
+        if let Some(until) = self.events_claim.take().and_then(|c| c.end()) {
             self.events_until = Some(until);
         }
         match result {
@@ -6596,11 +6788,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             retry_after_secs, ..
         } = &e
         {
-            let until = (self.clock)().saturating_add(wait_ms(*retry_after_secs));
-            self.limit_met(until);
-            if let Some((cache, _)) = &self.shown {
-                hold_on_rate_limit(cache, &self.section().key, &e, self.clock).await;
-            }
+            self.account_limited(*retry_after_secs).await;
         }
     }
 
@@ -7602,13 +7790,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                 retry_after_secs: Some(secs),
                 ..
             }) => {
-                let until = (self.clock)().saturating_add(wait_ms(secs));
-                self.limit_met(until);
-                if let Some((cache, _)) = &self.shown
-                    && let Err(e) = cache.hold_sections(self.section().key.clone(), until).await
-                {
-                    tracing::warn!("cannot store the rate-limit wait: {}", e.log_text());
-                }
+                self.account_limited(secs).await;
                 true
             }
             Ok(_) => true,
@@ -7649,13 +7831,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                 retry_after_secs: Some(secs),
                 ..
             }) => {
-                let until = (self.clock)().saturating_add(wait_ms(secs));
-                self.limit_met(until);
-                if let Some((cache, _)) = &self.shown
-                    && let Err(e) = cache.hold_sections(self.section().key.clone(), until).await
-                {
-                    tracing::warn!("cannot store the rate-limit wait: {}", e.log_text());
-                }
+                self.account_limited(secs).await;
             }
             Ok(_) => {}
         }
@@ -8606,90 +8782,20 @@ impl<P: Provider + Send + Sync> Session<P> {
         }
     }
 
-    /// When a claim of a sync that still runs must be renewed (NEX-149).
-    fn claim_renew_ms(&self, syncing: bool, eventing: bool) -> Option<i64> {
-        let sync = self
-            .sync_claim
-            .as_ref()
-            .filter(|_| syncing)
-            .map(|(_, _, until)| until - RENEW_BEFORE_MS);
-        let events = self
-            .events_claim
-            .as_ref()
-            .filter(|_| eventing)
-            .map(|(_, until)| until - RENEW_BEFORE_MS);
-        match (sync, events) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        }
-    }
-
-    /// Renew the claims of syncs that still run and end soon, so another
-    /// process does not start the same walk half way (NEX-149). A claim
-    /// that is no longer ours (an `r` elsewhere took it) or a cache error
-    /// stops the renewal; the sync itself goes on.
-    async fn renew_claims(&mut self, syncing: bool, eventing: bool) {
-        let now = (self.clock)();
-        if syncing
-            && let Some((cache, key, until)) = self.sync_claim.clone()
-            && until - RENEW_BEFORE_MS <= now
-        {
-            let next = now + ms(schedule::FOCUSED);
-            self.sync_claim = match cache.move_sync_claim(key.clone(), until, next).await {
-                Ok(true) => Some((cache, key, next)),
-                Ok(false) => None,
-                Err(e) => {
-                    tracing::warn!("cannot renew the sync claim: {}", e.log_text());
-                    None
-                }
-            };
-        }
-        if eventing
-            && let Some((cache, until)) = self.events_claim.clone()
-            && until - RENEW_BEFORE_MS <= now
-        {
-            let next = now + ms(schedule::FOCUSED);
-            self.events_claim = match cache.move_events_claim(until, next).await {
-                Ok(true) => Some((cache, next)),
-                Ok(false) => None,
-                Err(e) => {
-                    tracing::warn!("cannot renew the event claim: {}", e.log_text());
-                    None
-                }
-            };
-        }
-    }
-
-    /// A world sync ended: set a claim renewed while it ran back to its
-    /// first end, so the next world sync is due as before (NEX-149).
-    async fn restore_events_claim(&mut self) {
-        let first = self.events_claim_first.take();
-        if let (Some((cache, until)), Some(first)) = (self.events_claim.clone(), first)
-            && until != first
-        {
-            match cache.move_events_claim(until, first).await {
-                Ok(true) => self.events_claim = Some((cache, first)),
-                Ok(false) => {}
-                Err(e) => tracing::warn!("cannot set the event claim back: {}", e.log_text()),
-            }
-        }
-    }
-
     /// Quitting: give back the claims of syncs that did not end, so the
-    /// next start syncs at once (NEX-96). A crash keeps them; they run out.
-    /// A claim another process took since stays (`release_sync`).
+    /// next start syncs at once (NEX-96), also a claim whose write still
+    /// waits. A crash keeps them; they run out. A claim another process
+    /// took since stays (`release_sync`). Then wait for the writes of the
+    /// schedule still queued.
     async fn release_claims(&mut self) {
-        if let Some((cache, key, until)) = self.sync_claim.take()
-            && let Err(e) = cache.release_sync(key, until).await
+        for claim in [self.sync_claim.take(), self.events_claim.take()]
+            .into_iter()
+            .flatten()
         {
-            tracing::warn!("cannot give back the sync claim: {}", e.log_text());
-        }
-        if let Some((cache, until)) = self.events_claim.take()
-            && let Err(e) = cache.release_events(until).await
-        {
-            tracing::warn!("cannot give back the event claim: {}", e.log_text());
+            self.give_back(claim).await;
         }
         self.release_issue_claim().await;
+        while self.claim_writes.join_next().await.is_some() {}
     }
 
     /// The session drops the running issue tab walk, or quits: give back
@@ -8701,10 +8807,13 @@ impl<P: Provider + Send + Sync> Session<P> {
             return;
         };
         let until = claimed.load(std::sync::atomic::Ordering::Relaxed);
-        if until != 0
-            && let Err(e) = cache.release_scope(scope, until).await
-        {
-            tracing::warn!("cannot give back the issue tab's claim: {}", e.log_text());
+        if until != 0 {
+            self.queue_claim_write(async move {
+                if let Err(e) = cache.release_scope(scope, until).await {
+                    tracing::warn!("cannot give back the issue tab's claim: {}", e.log_text());
+                }
+            })
+            .await;
         }
     }
 
@@ -8849,15 +8958,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                     retry_after_secs, ..
                 } = &e
                 {
-                    // The limit binds the whole account: extend the wait,
-                    // never shorten it, and tell other processes (NEX-52).
-                    let until = now.saturating_add(wait_ms(*retry_after_secs));
-                    self.limit_met(until);
-                    if let Some((cache, _)) = &self.shown
-                        && let Err(e) = cache.hold_sections(self.section().key.clone(), until).await
-                    {
-                        tracing::warn!("cannot store the rate-limit wait: {}", e.log_text());
-                    }
+                    self.account_limited(*retry_after_secs).await;
                 }
                 if still_open {
                     // A PR that is gone is not asked for again.
@@ -8874,6 +8975,30 @@ impl<P: Provider + Send + Sync> Session<P> {
         }
     }
 
+    /// An away poll can have put the next world sync 15 minutes ahead:
+    /// with the user here, bring it to the focused pace. Move only our own
+    /// completed claim; another process's claim and every rate-limit hold
+    /// still apply. While our sync runs, its end does it.
+    async fn feeds_catch_up(&mut self) {
+        let now = (self.clock)();
+        let at = self
+            .events_last_ms
+            .map_or(now, |last| last + ms(schedule::FEED_FOCUSED))
+            .max(now)
+            .max(self.events_hold_ms.unwrap_or(now));
+        if (self.events_claim.is_none() || self.events_claiming)
+            && self.events_next_ms.is_some_and(|next| at < next)
+            && let Some((cache, _)) = self.shown.clone()
+        {
+            // A claim that waits for the writer decides itself: ours
+            // sets the next time, another process's leaves this one.
+            if !self.events_claiming {
+                self.move_events_claim(&cache, at).await;
+            }
+            self.events_next_ms = Some(at);
+        }
+    }
+
     /// The user is back after being away: show what the cache holds now
     /// (another process may have synced). The schedule then syncs at once if
     /// the data is older than one focused interval.
@@ -8885,31 +9010,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         // Start the away timer on focus loss, even after a long watch.
         self.last_active_ms = (self.clock)();
         if was != Presence::Here && self.presence() == Presence::Here {
-            // An away poll can have put the next world sync 15 minutes
-            // ahead. Move only our own completed claim; another process's
-            // claim and every rate-limit hold still apply.
-            let now = (self.clock)();
-            let at = self
-                .events_last_ms
-                .map_or(now, |last| last + ms(schedule::FEED_FOCUSED))
-                .max(now)
-                .max(self.events_hold_ms.unwrap_or(now));
-            if self.events_claim.is_none()
-                && self.events_next_ms.is_some_and(|next| at < next)
-                && let Some((cache, _)) = &self.shown
-            {
-                if let Some(until) = self.events_until {
-                    match cache.move_events_claim(until, at).await {
-                        Ok(true) => self.events_until = Some(at),
-                        Ok(false) => {}
-                        Err(e) => tracing::warn!(
-                            "cannot move the event claim on return: {}",
-                            e.log_text()
-                        ),
-                    }
-                }
-                self.events_next_ms = Some(at);
-            }
+            self.feeds_catch_up().await;
             return self.show_section().await;
         }
         true
@@ -9104,8 +9205,8 @@ async fn run_loop<P, C, F>(
         prefetch_failed: Vec::new(),
         sync_claim: None,
         events_claim: None,
-        sync_claim_first: None,
-        events_claim_first: None,
+        events_claiming: false,
+        claim_writes: tokio::task::JoinSet::new(),
         issue_claim: None,
         state_dir,
         prepared: None,
@@ -9346,7 +9447,7 @@ async fn run_loop<P, C, F>(
                     .filter(|_| detail_due)
                     .map(|(id, _)| id.clone())
             },
-            feeds: events_pending.is_some() || resync_pending.is_some(),
+            feeds: (events_pending.is_some() && !s.events_claiming) || resync_pending.is_some(),
             connecting: connect_pending,
         };
         if !s.tell_reading(reading).await {
@@ -9438,11 +9539,10 @@ async fn run_loop<P, C, F>(
         } else {
             None
         };
-        let claim_wake = s.claim_renew_ms(pending.is_some(), events_pending.is_some());
         let wake_ms = earliest(
             earliest(
                 earliest(earliest(section_wake, detail_wake), events_wake),
-                earliest(earliest(prefetch_wake, next_wake), claim_wake),
+                earliest(prefetch_wake, next_wake),
             ),
             earliest(issues_wake, issue_view_wake),
         );
@@ -10415,26 +10515,29 @@ async fn run_loop<P, C, F>(
                             None => alive,
                         }
                     }
+                    Done::SlotAnswered(ask, answer) => match s.start_sync(ask, answer).await {
+                        Some(sync) => {
+                            pending = Some(sync);
+                            s.send(Update::Syncing(true)).await
+                        }
+                        None => s.slot_held(ask).await,
+                    },
                     Done::Synced(result) => {
                         let ok = result.is_ok();
                         let alive = s.synced(result).await;
                         let alive = alive && if s.others_wanted.is_empty() {
                             true
                         } else {
-                            let next = s.others_wanted.remove(0);
-                            match s.start_sync_of(next, true).await {
-                                Some(fut) => {
-                                    pending = Some(fut);
-                                    s.send(Update::Syncing(true)).await
-                                }
-                                // Held (a backoff after a failure, a
-                                // refused token): the rest waits for
-                                // another `r`; the status says why.
-                                None => {
-                                    s.others_wanted.clear();
-                                    true
-                                }
-                            }
+                            let next = SlotAsk {
+                                index: s.others_wanted.remove(0),
+                                manual: true,
+                                follows: true,
+                            };
+                            pending = s.ask_slot(next);
+                            // Held (a backoff after a failure, a refused
+                            // token): the rest waits for another `r`; the
+                            // status says why.
+                            pending.is_some() || s.slot_held(next).await
                         };
                         // A section can bring a new repo into my world.
                         if ok && events_pending.is_none() {
@@ -10489,6 +10592,7 @@ async fn run_loop<P, C, F>(
                     | Done::Resynced(..)
                     | Done::ShippedStored(..)
                     | Done::ShippedSynced(..)
+                    | Done::EventsClaimed(..)
                     | Done::Events(..) => {
                         unreachable!("finds and writes run in their own slots")
                     }
@@ -10514,13 +10618,29 @@ async fn run_loop<P, C, F>(
             done = async { events_pending.as_mut().expect("guarded").await }, if events_pending.is_some() => {
                 events_pending = None;
                 match done {
+                    Done::EventsClaimed(due, won, limited) => {
+                        events_pending = s.start_events(due, won, limited).await;
+                        // The world sync is held (another process, or this
+                        // one's own claim after `r`): what is stored reaches
+                        // the feed only if the feed reads again (NEX-144).
+                        if std::mem::take(&mut s.events_elsewhere) {
+                            s.send(Update::EventsChanged).await
+                                && s.send_red_mains(false).await
+                                && s.send_followed()
+                        } else {
+                            true
+                        }
+                    }
                     Done::Events(cache, result) => {
                         // A result for an account no longer on screen changes nothing.
                         let ours = s.shown.as_ref().is_some_and(|(c, _)| c.path() == cache);
                         let ok = result.is_ok();
                         let (alive, history_left) = if ours {
-                            s.restore_events_claim().await;
                             let left = s.events_done(result);
+                            // The user came back while it ran or waited.
+                            if s.presence() == Presence::Here {
+                                s.feeds_catch_up().await;
+                            }
                             // New actors for the bar's values (NEX-159).
                             // New CI on main and releases reach what is
                             // followed now, not at the next section sync (#899).
@@ -10530,6 +10650,7 @@ async fn run_loop<P, C, F>(
                                 && s.send_followed();
                             (told, left)
                         } else {
+                            s.events_claim = None;
                             (true, false)
                         };
                         if ours && ok {
@@ -11174,9 +11295,6 @@ async fn run_loop<P, C, F>(
             },
             _ = tokio::time::sleep(sleep), if wake_ms.is_some() => {
                 let now = clock();
-                if claim_wake.is_some_and(|w| w <= now) {
-                    s.renew_claims(pending.is_some(), events_pending.is_some()).await;
-                }
                 if detail_wake.is_some_and(|w| w <= now) {
                     detail_for_user = s.detail_user.is_some();
                     detail_pending = s.start_detail();
@@ -11188,17 +11306,8 @@ async fn run_loop<P, C, F>(
                     prefetch_pending = s.plan_prefetch(detail_for.as_ref(), find_for.as_ref());
                     prefetch_planning = prefetch_pending.is_some();
                 }
-                // The world sync is held (another process, or this one's
-                // own claim after `r`): what is stored reaches the feed only
-                // if the feed reads again (NEX-144).
-                let mut feed_alive = true;
                 if events_wake.is_some_and(|w| w <= now) {
-                    events_pending = s.start_events().await;
-                    if std::mem::take(&mut s.events_elsewhere) {
-                        feed_alive = s.send(Update::EventsChanged).await
-                            && s.send_red_mains(false).await
-                            && s.send_followed();
-                    }
+                    events_pending = s.ask_events();
                 }
                 if issues_wake.is_some_and(|w| w <= now) {
                     s.issues_woke();
@@ -11231,9 +11340,7 @@ async fn run_loop<P, C, F>(
                 if section_wake.is_some_and(|w| w <= now) {
                     due_ms = None;
                 }
-                if !feed_alive {
-                    false
-                } else if section_wake.is_none_or(|w| w > now) {
+                if section_wake.is_none_or(|w| w > now) {
                     true
                 } else if s.provider.is_none() || (manual && s.blocked) {
                     // Not connected, or the token was refused: connect
@@ -11251,34 +11358,18 @@ async fn run_loop<P, C, F>(
                     // auto-merge on claims nothing), and offline no sync
                     // sends it. No host read: the cache and the log.
                     s.send_followed()
-                } else if manual || s.due_ms().await.is_some_and(|d| d <= clock()) {
-                    // Checked again: presence or another process may have
-                    // moved the due time since the timer was set.
+                } else {
                     if manual {
                         s.refresh_wanted = false;
                         s.last_manual_ms = Some(clock());
                     }
-                    match s.start_sync(manual).await {
-                        Some(fut) => {
-                            pending = Some(fut);
-                            s.send(Update::Syncing(true)).await
-                        }
-                        // Backoff, or another process holds the slot: show
-                        // the cache as it is now; the status says why. The
-                        // `r` that asked is answered, and its round goes.
-                        // What is followed too (#899): another process's
-                        // sync can have moved it, and a hold can be long.
-                        None => {
-                            if manual {
-                                s.round.clear();
-                            }
-                            s.show_section().await && s.send_followed()
-                        }
-                    }
-                } else {
-                    // Not due after all: another process synced (show its
-                    // data and what is followed), or the user went away.
-                    s.show_section().await && s.send_followed()
+                    let ask = SlotAsk {
+                        index: s.visible,
+                        manual,
+                        follows: false,
+                    };
+                    pending = s.ask_slot(ask);
+                    pending.is_some() || s.slot_held(ask).await
                 }
             },
         };

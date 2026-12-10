@@ -42,6 +42,18 @@ sync of that section ends the wait for the round too. Before, the open TUI showe
 old rows and the failure until its own backoff ended (60 s to 15 min)
 while the cache held a newer good sync.
 
+Amended 2026-12-10 (NEX-188): the session loop waits for no write of this
+schedule. A claim is a write, and one can wait 29 to 47 ms behind a
+section's store, 0.5 to 2.3 s behind the daily prune (2026-10-23), and up
+to 30 s for another process's write lock; a key waited with it. Now the
+claim is the first step of the sync it is for, beside the loop. While it
+waits, no sync runs and no view says one does. An `r` pressed meanwhile is
+answered by the sync that then starts; when the claim is lost, that `r`
+stays and takes the slot. A claim won after the token was refused, a rate
+limit began or the account changed is given back, with no request. A rate
+limit holds its process from the moment it is met, also while its store
+waits. Quitting gives back a claim whose write still waits.
+
 ## Context
 ADR 0007 planned four pollers (review queue, pending CI, PR on screen,
 review and merge state), a cap of 10 search requests per minute across

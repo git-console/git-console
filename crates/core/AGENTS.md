@@ -681,8 +681,19 @@ actionable.
   only: `facets_count_as_the_reference_does` compares the two on
   generated rows. A change of what a count means changes both.
 - A claim renewed while a long sync runs goes back to its first end when
-  the sync ends (`sync_claim_first`): else the schedule moves with the
+  the sync ends (`Claim::hold`): else the schedule moves with the
   last renewal and the section syncs less often (NEX-149 review).
+- The session loop awaits no write of the shared schedule (NEX-188): a
+  write can wait 0.5 to 2.3 s behind the daily prune. A claim is the
+  first step in its sync's slot (`ask_slot`, `ask_events`; the answer
+  starts the sync), the sync renews it (`session/claims.rs`), and moves
+  and give-backs go through `queue_claim_write`, in the order asked. A
+  read that meets a rate limit sets this process's wait at once and
+  queues its store (`account_limited`); `Cache::world_hold` counts a
+  limit whose write still waits. A test holds one write with
+  `Cache::hold_write` (`session/tests/claims.rs`); the paused clock
+  stands while the session waits for that write, so wait on its `asked`,
+  never sleep.
 - Read a PR's review through `review_now()`, never `review()` alone:
   GitHub's `null` decision also comes where a ruleset asks for an
   approval (hol-guard#3537). Say "none" only when the base's rules, read

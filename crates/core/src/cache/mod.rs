@@ -105,11 +105,27 @@ pub struct Cache {
     /// The account's history file (ADR 0037), when the process keeps it
     /// (`keep_history`): a landed sync and the daily prune write to it.
     history: Arc<std::sync::OnceLock<crate::history_file::HistoryFile>>,
+    /// The end of a rate limit whose write waits (NEX-188); 0: none. This
+    /// process's reads see it at once (`world_hold`), the others once it
+    /// is stored.
+    waiting_hold: Arc<std::sync::atomic::AtomicI64>,
     /// The writer thread, which closes the file after the reader:
     /// `close` waits for it (#965).
     #[cfg(test)]
     writer: Arc<std::sync::Mutex<Option<std::thread::JoinHandle<()>>>>,
+    /// `hold_write`.
+    #[cfg(test)]
+    held_write: Arc<std::sync::Mutex<Option<HeldWrite>>>,
 }
+
+/// The next write by this method waits on the writer thread: told when
+/// it is asked, until the gate opens.
+#[cfg(test)]
+type HeldWrite = (
+    &'static str,
+    tokio::sync::oneshot::Sender<()>,
+    mpsc::Receiver<()>,
+);
 
 /// The longest a view waits for the history file in all, over every repo
 /// it reads (ADR 0037). Its read never waits for a lock, so this bounds
@@ -331,8 +347,11 @@ impl Cache {
             settled: Arc::default(),
             kept_tabs: Arc::default(),
             history: Arc::default(),
+            waiting_hold: Arc::default(),
             #[cfg(test)]
             writer: Arc::new(std::sync::Mutex::new(Some(writer))),
+            #[cfg(test)]
+            held_write: Arc::default(),
         })
     }
 
@@ -459,6 +478,32 @@ impl Cache {
         .await
     }
 
+    /// Hold the next write by `method` (a method of this type) and every
+    /// write after it, as a long write before it would, until the sender
+    /// of `release` sends or goes (NEX-188). `asked`: the session asked
+    /// for that write.
+    #[cfg(test)]
+    pub(crate) fn hold_write(
+        &self,
+        method: &'static str,
+        asked: tokio::sync::oneshot::Sender<()>,
+        release: mpsc::Receiver<()>,
+    ) {
+        *self.held_write.lock().unwrap() = Some((method, asked, release));
+    }
+
+    /// The gate of the write whose job is named `job`, if a test holds it.
+    #[cfg(test)]
+    fn gate_of(&self, job: &str) -> Option<mpsc::Receiver<()>> {
+        let (_, asked, release) = self
+            .held_write
+            .lock()
+            .unwrap()
+            .take_if(|(method, ..)| job.contains(&format!("::{method}::")))?;
+        let _ = asked.send(());
+        Some(release)
+    }
+
     async fn run<T, F>(&self, f: F, skip_if_left: bool) -> Result<T>
     where
         T: Send + 'static,
@@ -470,8 +515,14 @@ impl Cache {
         let left = Left(Arc::new(AtomicBool::new(false)));
         let job_left = left.0.clone();
         let queue = if skip_if_left { &self.reads } else { &self.tx };
+        #[cfg(test)]
+        let gate = self.gate_of(std::any::type_name::<F>());
         queue
             .send(Box::new(move |conn: Result<&mut Connection>| {
+                #[cfg(test)]
+                if let Some(gate) = gate {
+                    let _ = gate.recv();
+                }
                 if skip_if_left && job_left.load(Ordering::Relaxed) {
                     return;
                 }
@@ -2071,21 +2122,39 @@ impl Cache {
 
     /// Hold every section's next try until `until_ms` or later (NEX-52).
     pub async fn hold_sections(&self, section_key: String, until_ms: i64) -> Result<()> {
-        self.call(move |conn| write::hold_sections(conn, &section_key, until_ms))
-            .await
+        let write = self.call(move |conn| write::hold_sections(conn, &section_key, until_ms));
+        self.holding(until_ms, write).await
+    }
+
+    /// Run `write`, which stores a rate limit until `until_ms`, and hold
+    /// this process's reads from now on, not from its commit (NEX-188):
+    /// the write can wait behind a long one. One that fails holds them
+    /// until the limit ends.
+    async fn holding(&self, until_ms: i64, write: impl Future<Output = Result<()>>) -> Result<()> {
+        self.waiting_hold.fetch_max(until_ms, Ordering::Relaxed);
+        write.await?;
+        // A longer one that still waits stays.
+        let _ =
+            self.waiting_hold
+                .compare_exchange(until_ms, 0, Ordering::Relaxed, Ordering::Relaxed);
+        Ok(())
     }
 
     /// Hold the world sync and every section until `until_ms` or later
     /// (NEX-183): a rate limit the world sync met, for every process.
     pub async fn hold_events(&self, until_ms: i64) -> Result<()> {
-        self.call(move |conn| write::hold_events(conn, until_ms))
-            .await
+        let write = self.call(move |conn| write::hold_events(conn, until_ms));
+        self.holding(until_ms, write).await
     }
 
-    /// The latest stored rate-limit wait that holds the world sync
-    /// (NEX-183). See [`read::world_hold`].
+    /// The latest rate-limit wait that holds the world sync (NEX-183):
+    /// stored (see [`read::world_hold`]), or met by this process and not
+    /// stored yet.
     pub async fn world_hold(&self) -> Result<Option<i64>> {
-        self.read(|conn| read::world_hold(conn)).await
+        // Before the read: a write that ends between the two is in it.
+        let waiting = self.waiting_hold.load(Ordering::Relaxed);
+        let stored = self.read(|conn| read::world_hold(conn)).await?;
+        Ok(stored.max((waiting != 0).then_some(waiting)))
     }
 
     /// Claim the next automatic sync until `until_ms`. See

@@ -3196,15 +3196,20 @@ mod expiring_token {
         run.until(|u| conclusion(u).as_deref() == Some("SUCCESS"))
             .await;
 
-        // The sync is held until the detail read was refused.
+        // The detail read is held until the sync asked with the old token
+        // too: refused before, the sync would ask nothing (NEX-188). The
+        // sync is held until the detail read was refused.
+        let (refuse, waits) = oneshot::channel();
+        *old.detail_gate.lock().unwrap() = Some(waits);
         let (release, held) = oneshot::channel();
         *old.gate.lock().unwrap() = Some(held);
         old.answers.lock().unwrap().push_back(refused());
         run.send(Command::Refresh).await;
         detail_calls_reach(&old, 2, Duration::from_secs(10)).await;
-        while old.calls.lock().unwrap().len() < 2 {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        saved(|| old.calls.lock().unwrap().len() == 2).await;
+        refuse.send(()).unwrap();
+        // The session takes the refusal before the sync's answer.
+        tokio::time::sleep(Duration::from_millis(10)).await;
         release.send(()).unwrap();
         run.until(|u| conclusion(u).as_deref() == Some("FAILURE"))
             .await;
@@ -6504,6 +6509,10 @@ async fn preview_navigation_does_not_wait_for_the_cache_reader() {
     let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
     let mut run = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
     run.sync_done().await;
+    // The world sync ended: its last reads are not what this test holds.
+    run.until(|u| matches!(u, Update::EventsChanged)).await;
+    run.until(|u| matches!(u, Update::Reading(r) if !r.feeds))
+        .await;
     run.send(Command::Preview(pr_id(1))).await;
     run.until(|u| matches!(u, Update::Preview { .. })).await;
     let (release, gate) = std::sync::mpsc::channel();
@@ -21833,6 +21842,9 @@ mod line;
 
 /// Section sync against a model (NEX-92, ADR 0023).
 mod model;
+
+/// Claims on the shared schedule that wait for the writer (NEX-188).
+mod claims;
 
 /// NEX-290: a landing's runs come from the cache; a run's jobs from the
 /// host, named by their request, in the user's lane or in the background,

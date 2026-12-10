@@ -2945,6 +2945,14 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- Keys no longer wait for the sync schedule's writes (NEX-188). Before a
+  sync, and while one ran, ngt stored its claim on the shared schedule
+  before it took the next key: up to 30 s while another ngt held the
+  cache, 0.5 to 2.3 s behind the daily prune. These writes, and the
+  store of a rate limit that a PR read met, now run beside the keys.
+- Back at the terminal while a world sync for an away user runs, the
+  feeds go on at the focused pace (NEX-188). Before, the next sync could
+  be 15 minutes away.
 - A read that cannot say something no longer erases it or calls it whole
   (#987):
   - `:next` says `+` after a count of open PRs on an issue, and "not
