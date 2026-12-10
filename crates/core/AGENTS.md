@@ -1489,7 +1489,12 @@ actionable.
   result; a write gets `demo::NO_WRITE`. A world function that takes a
   number or an ID from the front-end returns `Option` or is asked
   through `world::holds` first: the others panic outside the world.
-  Every time in the world is `now - ago`; a time that says when data
+  Every event of the world is `now - ago`, which counts back from the
+  start of the run: a poll (every 15 s) moves no event, or the PR view
+  calls old reviews `new` (#994: `changes::pr` compares two reads). A
+  window over the events counts from `now.ms()`, and a landing can leave
+  it. The checks that run are the exception: they have run as long at
+  each read, since they never end. A time that says when data
   was read goes through `Time::read` (in the live demo a list row said
   "[not seen 1m]" and the header STALE, because a film's read is a
   minute old). `every_time_of_the_world_moves_with_now` finds a fixed

@@ -236,9 +236,9 @@ actionable.
   derive a new fact, never type a second copy. A header message goes
   with `Take::wait`, not with extra keys. `wait` also polls the world
   again: 5 s later a film's read is past its limit, and Following and
-  Shipped said `as of 1m ago` on every open row. But a poll moves every
-  time of the world, so an open PR view then marks its reviews `new`:
-  keep those steps out of a film. A take starts from
+  Shipped said `as of 1m ago` on every open row. A poll moves only the
+  times of the reads: an event keeps its time (#994,
+  `a_refresh_of_the_demo_marks_nothing_new`). A take starts from
   `Demo::start()`, as `ngt demo` does: with a section alone, the other
   tabs showed `?` in the hero's first frame (NEX-227). The hand-drawn
   shell screen in `films.js` prints `:next` in its order (by WAIT): a

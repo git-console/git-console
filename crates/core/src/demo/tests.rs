@@ -203,9 +203,10 @@ fn days(text: &str) -> std::collections::BTreeSet<String> {
         .collect()
 }
 
-/// The world's times move with now (the note on fixtures with fixed
-/// times in the root `AGENTS.md`): the same world 400 days later has
-/// every time 400 days later, and no day of the first as text.
+/// The world's times move with now, when a run starts (the note on
+/// fixtures with fixed times in the root `AGENTS.md`): the same world
+/// 400 days later has every time 400 days later, and no day of the first
+/// as text.
 #[test]
 fn every_time_of_the_world_moves_with_now() {
     for at in [Demo::film, Demo::live] {
@@ -468,20 +469,204 @@ fn first_update_ms(update: &Update) -> i64 {
 }
 
 /// A sync key reads the world again as it is now; any other answer
-/// keeps the world's time, so the list and a PR opened later agree.
+/// keeps the last read, so the list and a PR opened later agree. An
+/// event keeps its time over both (#994).
 #[test]
-fn only_a_sync_moves_the_world_to_now() {
+fn only_a_sync_reads_the_world_again() {
     let mut demo = Demo::film(THEN + 999);
-    let start = first_update_ms(&demo.start()[2]);
-    assert_eq!(start % 1_000, 0, "a host's times are whole seconds");
+    let start = demo.start();
+    let (event, read) = (first_update_ms(&start[2]), synced_at(&start));
+    assert_eq!(event % 1_000, 0, "a host's times are whole seconds");
     let hour = 3_600_000;
-    let shown = held(&mut demo, Command::Show(0), THEN + hour);
-    assert_eq!(first_update_ms(&shown), start);
-    let synced = demo.answer(Command::Refresh, THEN + hour);
-    assert!(matches!(synced.updates[0], Update::Syncing(false)));
-    assert_eq!(first_update_ms(&synced.updates[1]), start + hour);
-    let shown = held(&mut demo, Command::Show(0), THEN + 2 * hour);
-    assert_eq!(first_update_ms(&shown), start + hour);
+    let shown = updates(&mut demo, Command::Show(0), THEN + hour);
+    assert_eq!(synced_at(&shown), read);
+    let synced = updates(&mut demo, Command::Refresh, THEN + hour);
+    assert!(matches!(synced[0], Update::Syncing(false)));
+    assert_eq!(synced_at(&synced), read + hour);
+    assert_eq!(first_update_ms(&synced[1]), event);
+    let shown = updates(&mut demo, Command::Show(0), THEN + 2 * hour);
+    assert_eq!(synced_at(&shown), read + hour);
+    assert_eq!(first_update_ms(&shown[0]), event);
+}
+
+/// The live session's polls: each of the first five minutes, then every
+/// five minutes of an hour.
+fn polls() -> impl Iterator<Item = i64> {
+    let poll = i64::try_from(POLL.as_millis()).unwrap();
+    let five = 300_000;
+    (1..=five / poll)
+        .map(move |n| THEN + n * poll)
+        .chain((2..=12).map(move |n| THEN + n * five))
+}
+
+/// #994: a poll that changed nothing is no news of a PR, by the rules of
+/// the PR view: not between two reads (`changes::pr`), and not since a
+/// visit (`seen::news`). Over an hour of polls, for each PR the world
+/// lists and each that landed. A check that runs stays within its usual
+/// time.
+#[test]
+fn a_poll_is_no_news_of_an_open_pr() {
+    use crate::changes::{Merges, PrRead, pr as changed};
+    let mut demo = Demo::live(THEN);
+    let mut ids: Vec<PrId> = (listed(&mut demo, THEN).into_iter())
+        .map(|(id, _)| id)
+        .collect();
+    ids.extend([4809, 4790, 9918].map(|n| world::pr(Time::live(THEN), n).id));
+    ids.sort_by_key(|id| id.number);
+    ids.dedup();
+    assert_eq!(ids.len(), 14);
+    let view = |updates: Vec<Update>| {
+        (updates.into_iter())
+            .find_map(|u| match u {
+                Update::Pr(view) => Some(view),
+                _ => None,
+            })
+            .expect("the open PR, read again")
+    };
+    let mut running = 0;
+    for id in ids {
+        let n = id.number;
+        let mut demo = Demo::live(THEN);
+        let mut old = view(updates(&mut demo, Command::Open(id), THEN));
+        let visit = crate::seen::Opened {
+            at_ms: THEN,
+            data_ms: crate::seen::data_of(old.detail.as_ref().unwrap()),
+            head: None,
+        };
+        for now in polls() {
+            let new = view(demo.poll(now));
+            fn read(v: &crate::cache::PrView) -> PrRead<'_> {
+                PrRead {
+                    pr: &v.summary,
+                    detail: v.detail.as_ref(),
+                    landing: v.landing.as_ref(),
+                }
+            }
+            let facts = changed(read(&old), read(&new), now, &mut Merges::default());
+            assert_eq!(facts, [], "#{n} after {} s", (now - THEN) / 1_000);
+            let detail = new.detail.as_ref().unwrap();
+            let news = crate::seen::news(&visit, detail, Some(world::ME));
+            assert_eq!(news, Default::default(), "#{n} since a visit");
+            for c in detail.checks.iter().filter(|c| c.conclusion.is_none()) {
+                running += 1;
+                let left = crate::time_left::of_check(detail, crate::checks::outcome(c), c);
+                assert!(
+                    matches!(left, crate::time_left::Left::Usual(u) if !u.longer()),
+                    "{} of #{n}: {left:?}",
+                    c.name
+                );
+            }
+            old = new;
+        }
+    }
+    assert!(running > 0, "no check runs: nothing was tried");
+}
+
+/// #994: the same for the rows: the sections, `:next`, and the feeds.
+/// What is new in activity since my last look stays what it was.
+#[test]
+fn a_poll_is_no_news_of_the_rows() {
+    use crate::cache::PrSummary;
+    use crate::changes::{self, Merges};
+    let mut demo = Demo::live(THEN);
+    let activity = || Command::Activity {
+        filter: Default::default(),
+        pinned: None,
+    };
+    let landed = || Command::Landed {
+        filter: Default::default(),
+        pinned: None,
+    };
+    let events = |demo: &mut Demo, now: i64| match held(demo, activity(), now) {
+        Update::Activity(feed) => (feed.rows.into_iter())
+            .map(|r| (r.event.key, r.event.occurred_at_ms, r.new))
+            .collect::<Vec<_>>(),
+        other => panic!("{other:?}"),
+    };
+    let landings = |demo: &mut Demo, now: i64| match held(demo, landed(), now) {
+        Update::Landed(feed) => feed.rows,
+        other => panic!("{other:?}"),
+    };
+    let rows = |updates: &[Update]| -> [Vec<PrSummary>; 2] {
+        let section = updates.iter().find_map(|u| match u {
+            Update::Section(view) => Some(view.prs.clone()),
+            _ => None,
+        });
+        let next = updates.iter().find_map(|u| match u {
+            Update::Next { shown, .. } => {
+                Some(shown.queue.rows.iter().map(|r| r.pr.clone()).collect())
+            }
+            _ => None,
+        });
+        [section.expect("the section"), next.expect("the queue")]
+    };
+    let mut first = demo.start();
+    first.extend(updates(&mut demo, Command::Next { sync: false }, THEN));
+    let mut old = rows(&first);
+    let seen = events(&mut demo, THEN);
+    let new = seen.iter().filter(|(.., new)| *new).count();
+    assert!(
+        new > 0 && new < seen.len(),
+        "some events are new to me: {new}"
+    );
+    let mut old_landings = landings(&mut demo, THEN);
+    for now in polls() {
+        let read = rows(&demo.poll(now));
+        for (a, b) in old.iter().zip(&read) {
+            assert_eq!(changes::of(a, b, now, &mut Merges::default()), []);
+            let times = |rows: &[PrSummary]| -> Vec<(PrId, i64)> {
+                (rows.iter())
+                    .map(|p| (p.id.clone(), p.updated_at_ms))
+                    .collect()
+            };
+            assert_eq!(times(a), times(b));
+        }
+        old = read;
+        assert_eq!(events(&mut demo, now), seen);
+        let rows = landings(&mut demo, now);
+        assert_eq!(changes::landed(&old_landings, &rows, now), []);
+        assert_eq!(rows.len(), old_landings.len());
+        old_landings = rows;
+    }
+}
+
+/// A demo left open for days still answers: the feeds' windows move with
+/// now, and what is older than a window leaves it, as on a host.
+#[test]
+fn a_run_of_days_still_answers() {
+    let mut demo = Demo::live(THEN);
+    updates(&mut demo, Command::CiBoard, THEN);
+    updates(&mut demo, Command::Next { sync: false }, THEN);
+    for (hours, landings) in [(3, 11), (12, 9), (30, 0), (24 * 9, 0)] {
+        let now = THEN + hours * 3_600_000;
+        demo.poll(now);
+        let Update::Landed(feed) = held(
+            &mut demo,
+            Command::Landed {
+                filter: Default::default(),
+                pinned: None,
+            },
+            now,
+        ) else {
+            panic!("no landed feed");
+        };
+        assert!(feed.rows.iter().all(|r| r.landed_at_ms >= now - DAY));
+        assert_eq!(feed.rows.len(), landings, "{hours} h");
+        let Update::Activity(feed) = held(
+            &mut demo,
+            Command::Activity {
+                filter: Default::default(),
+                pinned: None,
+            },
+            now,
+        ) else {
+            panic!("no activity feed");
+        };
+        assert!(
+            (feed.rows.iter()).all(|r| r.event.occurred_at_ms >= now - 7 * DAY),
+            "{hours} h"
+        );
+    }
 }
 
 fn synced_at(updates: &[Update]) -> i64 {

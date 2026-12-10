@@ -97,7 +97,8 @@ pub const POLL: std::time::Duration = std::time::Duration::from_secs(15);
 /// that the views show again. Nothing of it leaves the process.
 #[derive(Debug, Clone)]
 pub struct Demo {
-    /// The world's "now": every time in it is this long ago.
+    /// When the run started, which the events count back from, and when
+    /// the world was read last.
     now: Time,
     /// The PRs snoozed in `:next`, by number.
     snoozed: BTreeSet<u64>,
@@ -145,8 +146,8 @@ impl Demo {
 
     /// Read the world again as it is at `now_ms`, as the real session
     /// polls the host: the section, and what the views on screen read
-    /// last. Nothing changed in the world, so only the ages of the
-    /// reads do.
+    /// last. Nothing changed in the world, so only the times of the
+    /// reads do: an event that moved would be `new` on screen (#994).
     pub fn poll(&mut self, now_ms: i64) -> Vec<Update> {
         self.now = self.now.at(second(now_ms));
         let mut updates = self.section();

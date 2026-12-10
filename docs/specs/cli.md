@@ -1966,9 +1966,11 @@ before they give it a token.
   `--repo`, `--since` or another filter argument, `:overlap`, a
   compare, `:xray path`, and `:doctor` (run `ngt doctor` in a shell: it
   reads your real setup).
-- The world's times move with the clock: on any day its ages read the
-  same. The session reads the world again every 15 s, as the real
-  session polls GitHub, so the views say `synced just now`.
+- The world starts with the demo: on any day its first ages read the
+  same, and they grow while the demo runs. The session reads the world
+  again every 15 s, as the real session polls GitHub, so the views say
+  `synced just now`. Nothing in it changes between two reads, so no
+  read marks a row or a review as new.
 - It is the TUI only, as `ngt` without a command: a usage error (2) for
   an agent, when stdin or stdout is not a terminal, when `TERM` is
   unset or `dumb`, and with an output flag or `--account`. It answers

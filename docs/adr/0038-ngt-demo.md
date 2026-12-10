@@ -31,7 +31,12 @@ but that world lived in the TUI's test code: only a test could show it.
 - **The world lives in `ngt_core::demo::world`.** It moved from
   `crates/tui/tests/shots/demo/`. The films' takes and `ngt demo` read
   it through the same answers (`demo::Demo::answer`): one source.
-- **Every time in the world is "this long before now"** (`world::Time`).
+- **Every event in the world is "this long before the run started"**
+  (`world::Time`; amended 2026-12-10, #994: it was "before now", so each
+  poll moved every event, and an open PR view called old reviews `new`).
+  Its age grows while the demo runs, as on a host. The checks that still
+  run are the exception: they never end, so each read finds them as far
+  as the first did.
   A film's moment is fixed, and its data was read a little before it,
   as the frames show. In `ngt demo` the data was read at the poll.
 - **`demo::run` is the session.** It answers each `session::Command`

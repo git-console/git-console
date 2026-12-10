@@ -1,7 +1,7 @@
 # 0014. Speed gates: gungraun, a pseudo-terminal test and vt100
 
 Date: 2026-09-25
-Status: Accepted 2026-09-25 by the founder (NEX-12). Amended 2026-09-30 (NEX-74): the cold start's p95 is a coarse stall gate, see the note at the end. Amended 2026-11-11 (NEX-357): on a PR the gates run only with the `speed` label (`.github/workflows/speed.yml`), and daily on `main`, to cut CI cost (doc 54). Amended 2026-11-11 (NEX-359): the speed job builds the wall-time tests in the bench profile, see the note at the end. Amended 2026-11-14 (NEX-402): the slowest run never decides a `frame_budget` gate, see the note at the end.
+Status: Accepted 2026-09-25 by the founder (NEX-12). Amended 2026-09-30 (NEX-74): the cold start's p95 is a coarse stall gate, see the note at the end. Amended 2026-11-11 (NEX-357): on a PR the gates run only with the `speed` label (`.github/workflows/speed.yml`), and daily on `main`, to cut CI cost (doc 54). Amended 2026-11-11 (NEX-359): the speed job builds the wall-time tests in the bench profile, see the note at the end. Amended 2026-11-14 (NEX-402): the slowest run never decides a `frame_budget` gate, see the note at the end. Amended 2026-12-10 (#934): that gate names its run by its rank; no limit changed, see the note at the end.
 
 ## Context
 The brief makes two budgets non-negotiable: cold start from cache under
@@ -22,7 +22,7 @@ zellij, yazi, gitui or Codex gate speed in CI, so there is no template to copy.
 | Gate | How | Where |
 |---|---|---|
 | Keystroke to repaint | gungraun counts the instructions of one key plus one frame under Valgrind. A fixed cap per bench (measured on CI times 1.5) fails the job | `crates/tui/benches/frame.rs` |
-| Same, wall time | Release-only test: median and p99 under 16 ms, of at least 20 runs; the slowest run never decides (NEX-402) | `crates/tui/tests/frame_budget.rs` |
+| Same, wall time | Release-only test: the median and the second slowest of at least 20 runs under 16 ms (rank 19 of 20; from 200 runs on the p99); the slowest run never decides (NEX-402) | `crates/tui/tests/frame_budget.rs` |
 | Cold start | The optimized binary (bench profile, NEX-359) on a pseudo-terminal in CI's speed job (debug in the check job, NEX-147), 30 runs: median < 100 ms, p95 < 500 ms (a stall gate, NEX-74), from spawn to the first frame that shows the cached list | `crates/ngt/tests/terminal.rs` |
 | Sync markers | The same run checks that every frame sits between the DEC 2026 markers; `render.rs` also checks them on a byte buffer | both |
 | Terminal smoke | The same run checks the screen, a clean `q` exit and the restored screen. The same app runs inside apt's tmux too | `crates/ngt/tests/terminal.rs` |
@@ -179,3 +179,13 @@ instruction counts, and the facet opening and the overlap are not in
 the bench yet.
 
 The run takes about 1 s longer (29.0 s to 30.2 s locally).
+
+## Amended 2026-12-10 (#934): the gate names its run by its rank
+
+The note above calls the second slowest of 20 runs the p99. It is not:
+it is the 19th of 20, and it passes with one run in 20 over the budget.
+`within_budget` now prints it as `rank 19 of 20`, and prints how many
+runs were not under 16 ms. From 200 runs on it is the p99 (rank 397 of
+400), also named by its rank. The limits and the rule of when a gate
+fails did not change. A claim about what a user sees needs more runs
+that do not depend on each other: the release benchmark of #934.

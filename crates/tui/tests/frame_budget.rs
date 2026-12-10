@@ -640,20 +640,30 @@ fn many_alike_repos_repaint_within_budget() {
 const RUNS: usize = 20;
 
 /// The one gate for every time in this file (NEX-402): the median and
-/// the p99 of `times` are within the budget, and the slowest run never
-/// decides. A shared runner can stall one frame: on CI one of 20
-/// arrivals took 16.4 ms against a median of 2.6 ms. Under 200 runs
-/// the p99 is the slowest run, so the gate takes the second slowest.
-/// A real regression slows most runs and still fails; precision stays
+/// one run near the slow end of the sorted `times` are within the
+/// budget, and the slowest run never decides. A shared runner can stall
+/// one frame: on CI one of 20 arrivals took 16.4 ms against a median of
+/// 2.6 ms. The run near the end is the second slowest under 200 runs
+/// (rank 19 of 20), and the p99 from 200 on (rank 397 of 400). It is
+/// named by its rank (#934): the 19th of 20 is no p99, and it passes
+/// with one run over the budget. The line says how many were over. A
+/// real regression slows most runs and still fails; precision stays
 /// with the instruction counts of `benches/frame.rs`.
 fn within_budget(what: &str, mut times: Vec<Duration>) {
     let n = times.len();
     assert!(n >= RUNS, "{what}: {n} runs timed, the gate needs {RUNS}");
     times.sort();
-    let (median, p99, max) = (times[n / 2], times[(n * 99 / 100).min(n - 2)], times[n - 1]);
-    eprintln!("{what}: median {median:?}, p99 {p99:?}, max {max:?}");
-    assert!(median < BUDGET, "{what}: median {median:?} ≥ {BUDGET:?}");
-    assert!(p99 < BUDGET, "{what}: p99 {p99:?} ≥ {BUDGET:?}");
+    let at = (n * 99 / 100).min(n - 2);
+    let (median, near_max, max) = (times[n / 2], times[at], times[n - 1]);
+    let rank = format!("rank {} of {n}", at + 1);
+    let over = times.iter().filter(|t| **t >= BUDGET).count();
+    let said = format!(
+        "{what}: median {median:?}, {rank} {near_max:?}, max {max:?}, \
+         {over} of {n} not under {BUDGET:?}"
+    );
+    eprintln!("{said}");
+    assert!(median < BUDGET, "the median is over the budget: {said}");
+    assert!(near_max < BUDGET, "{rank} is over the budget: {said}");
 }
 
 /// `update` arrives `RUNS` times: how long each took to its frame. The

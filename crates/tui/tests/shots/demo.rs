@@ -503,6 +503,8 @@ fn demo() {
 struct Live {
     h: Harness,
     demo: demo::Demo,
+    /// The app's clock: `NOW`, until `poll` moves it on.
+    now: i64,
     w: u16,
     rows: u16,
     /// What the app asked the session for, in order.
@@ -522,6 +524,7 @@ impl Live {
         let mut live = Self {
             h,
             demo,
+            now: NOW,
             w,
             rows,
             asked: Vec::new(),
@@ -533,7 +536,7 @@ impl Live {
     /// Answer what the app asked for, held or not, as the session does.
     fn answer(&mut self) {
         for c in commands_of(&mut self.h) {
-            for update in self.demo.answer(c.clone(), NOW).updates {
+            for update in self.demo.answer(c.clone(), self.now).updates {
                 self.h.app.update(&update);
             }
             self.asked.push(c);
@@ -542,7 +545,8 @@ impl Live {
 
     /// As `Take::settle`: answer, draw, and answer what the frame asks.
     fn settle(&mut self) {
-        for now in [NOW, NOW, NOW, NOW + 1_000, NOW] {
+        let now = self.now;
+        for now in [now, now, now, now + 1_000, now] {
             self.answer();
             self.h.app.set_now(now);
             self.h.drawn(self.w, self.rows);
@@ -555,6 +559,18 @@ impl Live {
     fn press(&mut self, code: KeyCode) -> String {
         self.h.press(code);
         self.settle();
+        self.h.screen(self.w, self.rows)
+    }
+
+    /// The clock moves to the session's next poll: it reads its world
+    /// again, and the views take it in. Gives the screen after it.
+    fn poll(&mut self) -> String {
+        self.now += i64::try_from(demo::POLL.as_millis()).unwrap();
+        self.h.app.set_now(self.now);
+        for update in self.demo.poll(self.now) {
+            self.h.app.update(&update);
+        }
+        self.answer();
         self.h.screen(self.w, self.rows)
     }
 
@@ -775,6 +791,59 @@ fn a_write_key_in_the_demo_sends_and_asks_nothing() {
         .collect();
     assert!(writes.is_empty(), "{writes:?}");
     assert!(live.asked.iter().any(|c| matches!(c, Command::Open(_))));
+}
+
+/// #994: the demo reads its world again every 15 s, and nothing in it
+/// changed. Five minutes on one screen: no view marks a row, a review
+/// or a comment as new that it did not mark at first, and activity
+/// keeps its marks since I looked.
+#[test]
+fn a_refresh_of_the_demo_marks_nothing_new() {
+    // The word alone, and not the one in a title of the world ("the new
+    // router"), which a column can cut.
+    let marks = |screen: &str| {
+        let words: Vec<&str> = screen.split_whitespace().collect();
+        let new = (words.windows(2)).filter(|w| w[1] == "new" && w[0] != "the");
+        new.count() + screen.matches('✦').count()
+    };
+    let checks = |walk: &str, live: &mut Live, first: &str| {
+        for n in 1..=20 {
+            let screen = live.poll();
+            assert_eq!(
+                marks(&screen),
+                marks(first),
+                "{walk} after {n} polls:\n{screen}\nat first:\n{first}"
+            );
+        }
+    };
+    let walks: &[&[KeyCode]] = &[
+        &[],
+        &[Enter],
+        &[Enter, Char('C')],
+        &[Enter, Char('T')],
+        &[Char('L')],
+        &[Char('L'), Enter],
+        &[Char('A')],
+        &[Char('F')],
+        &[Char('F'), Char('4')],
+        &[Char('I')],
+    ];
+    for walk in walks {
+        let mut live = Live::new(IconSet::Unicode, 200, 50);
+        let mut first = live.h.screen(200, 50);
+        for key in *walk {
+            first = live.press(*key);
+        }
+        if *walk == [Char('A')] {
+            assert!(marks(&first) > 0, "activity marks nothing:\n{first}");
+        }
+        checks(&format!("{walk:?}"), &mut live, &first);
+    }
+    for line in ["next", "ci", "pr show ochre-labs/api-gateway#4809"] {
+        let mut live = Live::new(IconSet::Unicode, 200, 50);
+        let first = live.run(line);
+        checks(line, &mut live, &first);
+    }
 }
 
 /// NEX-440: in the demo no tab of `:next` says `?`: Shipped's census is

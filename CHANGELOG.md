@@ -2945,6 +2945,9 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- `ngt demo` no longer marks old reviews as `new` (#994): each refresh,
+  every 15 s, moved the times of all its events. Now an event keeps its
+  time, and its age grows while the demo runs.
 - Keys no longer wait for the sync schedule's writes (NEX-188). Before a
   sync, and while one ran, ngt stored its claim on the shared schedule
   before it took the next key: up to 30 s while another ngt held the

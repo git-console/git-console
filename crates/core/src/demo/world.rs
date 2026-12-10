@@ -22,10 +22,15 @@ use crate::landed::{Ci, Feed, LandedRow, PrFacts, PrLink, RedWorkflow, Release, 
 use crate::merge::{BaseRules, MergeFacts, QueueEntry};
 use ngt_proto::{AuthorKind, CiState, Host, Mergeable, PrId, PrRef, PrState, ReviewDecision};
 
-/// When the world is looked at. Every time in the world is "this
-/// long before it", so the world reads the same on any day.
+/// When the world is looked at. Every event in the world is "this long
+/// before its start", so the world reads the same on any day, and an
+/// event keeps its time while a run goes on: its age grows, as on a
+/// host. Only a read is as old as the world is looked at (`read`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Time {
+    /// When the run started: the events count back from it.
+    start_ms: i64,
+    /// Now: when the world was read last.
     ms: i64,
     live: bool,
 }
@@ -34,17 +39,26 @@ impl Time {
     /// A fixed moment, for the films: the data was read a little before
     /// it (a list a minute, a PR 25 s), as their frames show.
     pub fn film(ms: i64) -> Self {
-        Self { ms, live: false }
+        Self {
+            start_ms: ms,
+            ms,
+            live: false,
+        }
     }
 
     /// The moment of a read in `ngt demo`: the data was read now. The
     /// session reads again before a view calls its data stale, as the
     /// real session polls the host.
     pub fn live(ms: i64) -> Self {
-        Self { ms, live: true }
+        Self {
+            start_ms: ms,
+            ms,
+            live: true,
+        }
     }
 
-    /// The same kind of time, at `ms`.
+    /// The same run, read at `ms`: every event keeps its time (#994). A
+    /// time that moved would be news to a view that compares two reads.
     pub fn at(self, ms: i64) -> Self {
         Self { ms, ..self }
     }
@@ -59,12 +73,12 @@ impl Time {
     }
 }
 
-/// A time of the world: `ago` before now.
+/// When an event of the world was: `ago` before the run started.
 impl std::ops::Sub<i64> for Time {
     type Output = i64;
 
     fn sub(self, ago: i64) -> i64 {
-        self.ms - ago
+        self.start_ms - ago
     }
 }
 
@@ -753,9 +767,12 @@ fn took(repo: &str, name: &str) -> i64 {
 }
 
 /// The checks of `p`'s head: all start 20 s after its push. Pending:
-/// the tests still run.
+/// the tests still run. They end in no read of the world, so they have
+/// run as long at each read: with a fixed start they ran "longer than 9
+/// of 10 runs" a few minutes into a run.
 fn checks(now: Time, p: &Pr) -> Vec<CheckRecord> {
     let start = now - p.pushed + 20_000;
+    let running = now.ms() - p.pushed + 20_000;
     let done = |i: u64, name: &str, ok: bool| {
         let c = if ok { "SUCCESS" } else { "FAILURE" };
         check(p.number * 10 + i, name, Some(c), start, took(p.repo, name))
@@ -765,7 +782,7 @@ fn checks(now: Time, p: &Pr) -> Vec<CheckRecord> {
         if tests_done {
             done(i, name, ok)
         } else {
-            check(p.number * 10 + i, name, None, start, took(p.repo, name))
+            check(p.number * 10 + i, name, None, running, took(p.repo, name))
         }
     };
     let mut out = vec![done(1, "build", true), done(2, "clippy", true)];
@@ -2140,13 +2157,29 @@ fn health(now: Time, rows: &[LandedRow]) -> crate::landed::health::Health {
             checks.push((check, marks));
         }
     }
-    Health::of(checks, now - DAY, now.ms())
+    Health::of(checks, now.ms() - DAY, now.ms())
+}
+
+/// The landed row of PR `number`, one of `LANDINGS`.
+fn landing_of(now: Time, number: u64) -> LandedRow {
+    let at = LANDINGS.iter().position(|n| *n == number).unwrap();
+    landed_row(now, at)
+}
+
+/// The newest landing whose CI failed.
+fn red_tip(now: Time) -> LandedRow {
+    landing_of(now, *LANDINGS.iter().find(|n| red(**n)).unwrap())
 }
 
 pub fn landed(now: Time) -> Feed {
     use crate::landed::{HOUR_MS, Hour, Hours, Took};
-    let rows: Vec<LandedRow> = (0..LANDINGS.len()).map(|i| landed_row(now, i)).collect();
-    let first_ms = (now - DAY).div_euclid(HOUR_MS) * HOUR_MS;
+    // The window moves with now: a landing leaves it when it is a day old.
+    let since_ms = now.ms() - DAY;
+    let rows: Vec<LandedRow> = (0..LANDINGS.len())
+        .map(|i| landed_row(now, i))
+        .filter(|r| r.landed_at_ms >= since_ms)
+        .collect();
+    let first_ms = since_ms.div_euclid(HOUR_MS) * HOUR_MS;
     let mut hours = vec![
         Hour {
             landed: 0,
@@ -2160,7 +2193,6 @@ pub fn landed(now: Time) -> Feed {
         hours[i].landed += 1;
         hours[i].red |= r.ci == Ci::Fail;
     }
-    let tip = rows.iter().find(|r| r.ci == Ci::Fail).unwrap().clone();
     let facts = crate::landed::WindowFacts {
         reverted: 0,
         took: {
@@ -2175,7 +2207,7 @@ pub fn landed(now: Time) -> Feed {
         },
         main: crate::landed::MainState {
             red: vec![crate::ci::BranchRow {
-                tip,
+                tip: red_tip(now),
                 newer: 0,
                 red_since: crate::ci::RedSince::Commit {
                     oid: landing_oid(4790),
@@ -2194,7 +2226,7 @@ pub fn landed(now: Time) -> Feed {
         failed: rows.iter().filter(|r| r.ci == Ci::Fail).count() as u64,
         rows,
         facts: Some(facts),
-        since_ms: now - DAY,
+        since_ms,
         repos: REPOS.len() as u64,
         failing: 0,
         releases_failing: 0,
@@ -2408,14 +2440,6 @@ pub fn log(now: Time, job_id: u64) -> Option<crate::ci::JobLog> {
 
 pub fn board(now: Time) -> crate::ci::CiBoard {
     use crate::ci::{BoardRow, BranchRow, CiBoard, QueueRow, RedSince};
-    let feed = landed(now);
-    let red_tip = feed.rows.iter().find(|r| r.ci == Ci::Fail).unwrap().clone();
-    let retried = feed
-        .rows
-        .iter()
-        .find(|r| r.pr == PrLink::Pr(RETRIED))
-        .unwrap()
-        .clone();
     let mine = |n: u64| {
         let p = find(n);
         BoardRow {
@@ -2435,7 +2459,7 @@ pub fn board(now: Time) -> crate::ci::CiBoard {
         mine_total: MINE.len(),
         mine_unknown: 0,
         red: vec![BranchRow {
-            tip: red_tip,
+            tip: red_tip(now),
             newer: 0,
             red_since: RedSince::Commit {
                 oid: landing_oid(4790),
@@ -2443,7 +2467,7 @@ pub fn board(now: Time) -> crate::ci::CiBoard {
             },
         }],
         retried: vec![BranchRow {
-            tip: retried,
+            tip: landing_of(now, RETRIED),
             newer: 0,
             red_since: RedSince::Unknown,
         }],
@@ -2675,6 +2699,9 @@ pub fn activity(now: Time) -> crate::events::Feed {
             }
         })
         .collect();
+    // The window moves with now; each event keeps its key.
+    let since_ms = now.ms() - crate::events::DEFAULT_SINCE.as_millis() as i64;
+    rows.retain(|r| r.event.occurred_at_ms >= since_ms);
     let hidden = rows
         .iter()
         .filter(|r| HIDDEN_KINDS.contains(&r.event.kind.as_str()))
@@ -2696,7 +2723,7 @@ pub fn activity(now: Time) -> crate::events::Feed {
         synced_at_ms: Some(now.read(40_000)),
         complete_since_ms: Some(now - 90 * DAY),
         history: Default::default(),
-        since_ms: Some(now - crate::events::DEFAULT_SINCE.as_millis() as i64),
+        since_ms: Some(since_ms),
         last_looked: Some(Looks {
             cache_id: "c1".into(),
             base: None,
