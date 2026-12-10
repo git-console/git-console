@@ -5045,6 +5045,13 @@ async fn opening_a_pr_never_waits_for_a_long_write() {
     run.quit().await;
 }
 
+/// The session took every command sent before this. Commands run in
+/// order, so what it sent before it took them is in `seen` now.
+async fn left(run: &mut Run) {
+    run.send(Command::Next { sync: false }).await;
+    run.until(|u| matches!(u, Update::Next { .. })).await;
+}
+
 async fn open_session(name: &str) -> (Run, Arc<State>, Dir) {
     let dir = Dir::new(name);
     let cache = Cache::open(&dir.0, &owner()).unwrap();
@@ -9651,10 +9658,11 @@ mod diffs {
     }
 
     /// NEX-169: back from the diff to its PR, the PR stays open, but the
-    /// diff's queued colour jobs are dropped: they would hold the user
-    /// lane. The queued file's blob is never read.
+    /// diff's colour jobs are dropped: they would hold the user lane. The
+    /// queued file's blob is never read, and the running job, held here in
+    /// its worker, sends nothing (#980).
     #[tokio::test(start_paused = true)]
-    async fn leaving_a_diff_drops_its_queued_colour_jobs() {
+    async fn leaving_a_diff_drops_its_colour_jobs() {
         use crate::diff::Blob;
         fresh_clock();
         let (mut run, state, dir) = open_session("colour-diff-left").await;
@@ -9682,20 +9690,29 @@ mod diffs {
             )]),
             Ok(vec![(other.into(), Some(Blob::Text("q\nz\n".into())))]),
         ]);
+        let (started, running) = oneshot::channel();
+        let (release, gate) = std::sync::mpsc::channel();
+        crate::xray::version_diff::hold_next_colours(started, gate);
         run.send(Command::Colour {
             id: pr_id(1),
             paths: vec!["a.rs".into()],
             ahead: vec!["c.rs".into()],
         })
         .await;
+        run.provider_started(running).await;
         run.send(Command::DiffLeft(pr_id(1))).await;
-        let u = run
-            .until(|u| colours(u).is_some() || matches!(u, Update::ColoursFailed { .. }))
-            .await;
-        assert_eq!(colours(&u), Some(vec![("a.rs".into(), 2)]), "{u:?}");
+        left(&mut run).await;
+        release.send(()).unwrap();
         // Give the session time to start a next job, if it had one.
         tokio::time::sleep(Duration::from_secs(5)).await;
         run.drain();
+        assert!(
+            !run.seen
+                .iter()
+                .any(|u| colours(u).is_some() || matches!(u, Update::ColoursFailed { .. })),
+            "{:?}",
+            kinds(&run.seen)
+        );
         assert_eq!(*state.blob_calls.lock().unwrap(), [vec![OID.to_owned()]]);
     }
 
@@ -28055,7 +28072,8 @@ mod compare {
         run.send(ask_whole(3, 0)).await;
         run.until(|u| whole(u).is_some()).await;
         run.send(Command::DiffLeft(pr_id(1))).await;
-        run.drain();
+        // Colours the session sent before it took the leave came first.
+        left(&mut run).await;
         let before = run.seen.len();
         tokio::time::sleep(Duration::from_secs(5)).await;
         run.drain();
@@ -28065,6 +28083,43 @@ mod compare {
                 .all(|u| whole(u).is_none() && colours_for(u).is_none()),
             "{:?}",
             &run.seen[before..]
+        );
+    }
+
+    /// #980: a colour job of the compare's diff still runs when the user
+    /// leaves the diff. It ends later, and its colours never come.
+    #[tokio::test(start_paused = true)]
+    async fn colours_found_after_the_diff_is_left_never_come() {
+        use crate::diff::Blob;
+        fresh_clock();
+        let (mut run, state, dir) = open_session("whole-colours-left").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        cache
+            .record_version_compare(pr_id(1), rewritten(1))
+            .await
+            .unwrap();
+        state.blobs_at.lock().unwrap().push_back(Ok(vec![
+            Fetched::Blob(Blob::Text("fn a() {}\n".into())),
+            Fetched::Blob(Blob::Text("fn b() {}\n".into())),
+        ]));
+        let (started, running) = oneshot::channel();
+        let (release, gate) = std::sync::mpsc::channel();
+        crate::xray::version_diff::hold_next_colours(started, gate);
+        run.send(ask_whole(1, 0)).await;
+        run.provider_started(running).await;
+        run.send(Command::DiffLeft(pr_id(1))).await;
+        left(&mut run).await;
+        release.send(()).unwrap();
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        run.drain();
+        assert!(
+            run.seen.iter().any(|u| whole(u).is_some()),
+            "its lines came"
+        );
+        assert!(
+            run.seen.iter().all(|u| colours_for(u).is_none()),
+            "{:?}",
+            kinds(&run.seen)
         );
     }
 }

@@ -1384,9 +1384,10 @@ pub enum Command {
         data_ms: i64,
         head: Option<String>,
     },
-    /// The PR's diff left the screen (NEX-169): its queued colour jobs
-    /// wait for nobody, and would hold the user lane. A job that runs
-    /// ends; the view asks again for what never came when it is back.
+    /// The PR's diff left the screen (NEX-169): its colour jobs, queued
+    /// and running, wait for nobody, and would hold the user lane. None
+    /// sends colours after this (#980); the view asks again for what never
+    /// came when it is back.
     DiffLeft(PrId),
     /// Open a page of the account's host in the browser (NEX-70).
     /// Answered with `Browsing`, then `BrowseFailed` if it did not open.
@@ -3091,9 +3092,10 @@ async fn colour_files<P: Provider + Send + Sync>(
         blobs.extend(read);
     }
     let head_oid = diff.head_oid;
-    let files = tokio::task::spawn_blocking(move || {
+    let files = crate::xray::version_diff::colour_in_background(move |wanted| {
         files
             .into_iter()
+            .take_while(|_| wanted())
             .filter_map(|(path, hunks, oid)| {
                 let text = match oid.map(|o| blobs.get(&o)) {
                     None => None,
@@ -3101,7 +3103,7 @@ async fn colour_files<P: Provider + Send + Sync>(
                     // Binary, too large, or not on the host: plain.
                     Some(_) => return None,
                 };
-                match crate::syntax::colour_file(&path, &hunks, text) {
+                match crate::syntax::colour_file_while(&path, &hunks, text, wanted) {
                     Ok(colours) => colours.map(|c| (path, c)),
                     Err(_) => {
                         // Never expected: the host's text does not match
@@ -3114,8 +3116,7 @@ async fn colour_files<P: Provider + Send + Sync>(
             })
             .collect()
     })
-    .await
-    .map_err(|e| Error::stopped("the colour worker", &e))?;
+    .await?;
     Ok(Coloured { head_oid, files })
 }
 
@@ -9219,10 +9220,10 @@ async fn run_loop<P, C, F>(
     // ahead (NEX-156) have a slot of their own in the background lane, so
     // a file on screen never waits for them; they start only while no
     // file on screen waits.
-    let mut colour_pending: Option<Pending<'_, P>> = None;
+    let mut colour_pending: Option<(PrId, Pending<'_, P>)> = None;
     let mut colour_queue: std::collections::VecDeque<(PrId, Vec<String>, u64)> =
         std::collections::VecDeque::new();
-    let mut ahead_pending: Option<Pending<'_, P>> = None;
+    let mut ahead_pending: Option<(PrId, Pending<'_, P>)> = None;
     let mut ahead_queue: std::collections::VecDeque<(PrId, Vec<String>)> =
         std::collections::VecDeque::new();
     macro_rules! start_colours {
@@ -9230,12 +9231,12 @@ async fn run_loop<P, C, F>(
             if colour_pending.is_none() {
                 colour_pending = colour_queue
                     .pop_front()
-                    .map(|(id, paths, turn)| s.colour(id, paths, Some(turn)));
+                    .map(|(id, paths, turn)| (id.clone(), s.colour(id, paths, Some(turn))));
             }
             if colour_pending.is_none() && ahead_pending.is_none() {
                 ahead_pending = ahead_queue
                     .pop_front()
-                    .map(|(id, paths)| s.colour(id, paths, None));
+                    .map(|(id, paths)| (id.clone(), s.colour(id, paths, None)));
             }
         };
     }
@@ -10248,6 +10249,10 @@ async fn run_loop<P, C, F>(
                     }
                     colour_queue.retain(|(queued, ..)| *queued != id);
                     ahead_queue.retain(|(queued, _)| *queued != id);
+                    // Its running jobs stop, and send nothing (#980).
+                    colour_pending.take_if(|(of, _)| *of == id);
+                    ahead_pending.take_if(|(of, _)| *of == id);
+                    start_colours!();
                     true
                 }
                 Some(Command::TriagePrepare { only }) => {
@@ -10943,7 +10948,7 @@ async fn run_loop<P, C, F>(
                     _ => unreachable!("only viewed reads run here"),
                 }
             },
-            done = async { colour_pending.as_mut().expect("guarded").await }, if colour_pending.is_some() => {
+            done = async { colour_pending.as_mut().expect("guarded").1.as_mut().await }, if colour_pending.is_some() => {
                 colour_pending = None;
                 start_colours!();
                 match done {
@@ -10951,7 +10956,7 @@ async fn run_loop<P, C, F>(
                     _ => unreachable!("only colours run here"),
                 }
             },
-            done = async { ahead_pending.as_mut().expect("guarded").await }, if ahead_pending.is_some() => {
+            done = async { ahead_pending.as_mut().expect("guarded").1.as_mut().await }, if ahead_pending.is_some() => {
                 ahead_pending = None;
                 start_colours!();
                 match done {

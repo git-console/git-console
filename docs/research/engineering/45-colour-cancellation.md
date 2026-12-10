@@ -1,5 +1,9 @@
 # Stop obsolete version-diff colour work
 
+Update 2026-12-10 (#980): the ordinary PR diff's colour jobs now use the
+same worker. `DiffLeft` drops the running job of that PR too, so its
+syntax work stops and no colours of a left diff are sent.
+
 Date: 2026-11-04. Baseline: `384bf025`.
 Follow-up to finding P2 in [review 42](42-system-review.md).
 The founder requested this work without a Linear issue.

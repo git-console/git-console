@@ -2934,6 +2934,9 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- Leaving a PR's diff stops the colour job that runs for it, not only
+  the queued ones (#980). It sends no colours for a diff that is gone,
+  and the next diff's colours do not wait for it.
 - The preview of a followed change no longer breaks the line of its
   repo's release rhythm inside `last one 2d before the read` (#983).
 - After an update that adds a step to `history.db`, main CI's usual time

@@ -800,15 +800,48 @@ impl ColourJob {
     }
 }
 
-/// The receiver belongs to the awaiting future, not to the worker.
-/// Dropping that future closes it even if the blocking task has started.
-async fn colour_in_background(
-    work: impl FnOnce(&dyn Fn() -> bool) -> Colours + Send + 'static,
-) -> Result<Colours> {
+/// The gate of a held colour worker (`hold_next_colours`): told when the
+/// worker runs; it waits until the other end sends or goes.
+#[cfg(test)]
+type Gate = (
+    tokio::sync::oneshot::Sender<()>,
+    std::sync::mpsc::Receiver<()>,
+);
+
+#[cfg(test)]
+thread_local! {
+    static HELD: std::cell::RefCell<Option<Gate>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Hold the next colour worker that a task on this thread starts.
+#[cfg(test)]
+pub(crate) fn hold_next_colours(
+    running: tokio::sync::oneshot::Sender<()>,
+    release: std::sync::mpsc::Receiver<()>,
+) {
+    HELD.set(Some((running, release)));
+}
+
+/// Colour in a blocking worker, which asks between lines whether someone
+/// still waits. The receiver belongs to the awaiting future, not to the
+/// worker. Dropping that future closes it even if the blocking task has
+/// started.
+pub(crate) async fn colour_in_background<T: Send + 'static>(
+    work: impl FnOnce(&dyn Fn() -> bool) -> T + Send + 'static,
+) -> Result<T> {
     let (needed, interest) = tokio::sync::oneshot::channel::<()>();
-    let result = tokio::task::spawn_blocking(move || work(&|| !needed.is_closed()))
-        .await
-        .map_err(|e| Error::stopped("the colour worker", &e));
+    #[cfg(test)]
+    let held = HELD.take();
+    let result = tokio::task::spawn_blocking(move || {
+        #[cfg(test)]
+        if let Some((running, release)) = held {
+            let _ = running.send(());
+            let _ = release.recv();
+        }
+        work(&|| !needed.is_closed())
+    })
+    .await
+    .map_err(|e| Error::stopped("the colour worker", &e));
     drop(interest);
     result
 }
