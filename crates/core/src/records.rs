@@ -1039,6 +1039,19 @@ pub struct PrStatus {
     /// `null` when known; left out with `release_rhythm`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub release_rhythm_unknown: Option<Option<&'static str>>,
+    /// While no release holds the merged PR (`journey.release.state` is
+    /// `none`, and no prerelease holds it; NEX-407): what waits to ship on
+    /// the default branch, the PR's commits among it, as a landed `branch`
+    /// record says it. `commits` counts every commit that waits, not only
+    /// the PR's. Left out otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unreleased: Option<Unreleased>,
+    /// Why `unreleased` is `"unknown"`: as a landed `branch` record's
+    /// `unknown_reason`, or `quiet` (nothing landed in the last 30 days:
+    /// ngt no longer reads the branch). `null` when known; left out with
+    /// `unreleased`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unreleased_unknown: Option<Option<&'static str>>,
     /// What landed on the PR's base branch since its merge base
     /// (NEX-387): `"unknown"` until read for its head and base (`--sync`).
     pub drift: OrUnknown<Drift>,

@@ -19708,6 +19708,265 @@ mod flow_rows {
         );
     }
 
+    /// NEX-407: the PR view's read of a merged PR that no release holds
+    /// gives what waits on its branch, as Landed gives it: the count, the
+    /// count of a list whose last read failed, and why it is not known
+    /// once a landing came after that read. A PR that a release holds has
+    /// none. (`window_facts` holds the newest landing equal in every test
+    /// that reads Landed.)
+    #[tokio::test]
+    async fn the_pr_view_counts_what_waits_as_landed_does() {
+        use crate::landed::{
+            BranchUnreleased, ChainUpdate, Filter, NotKnown, ReleasesRead, StoredTag, Tag,
+            TagSource, Unreleased, Waiting,
+        };
+        let main = "refs/heads/main";
+        let min = 60_000;
+        let (_dir, cache) = setup(
+            "landed-pr-unreleased",
+            vec![
+                ev(10, "push", main, 'a'),
+                ev(9, "push", main, 'b'),
+                ev(8, "push", main, 'c'),
+                ev(7, "push", main, 'd'),
+                // Newer, and it landed nothing.
+                ev(6, "push", "refs/heads/topic", 'e'),
+            ],
+        )
+        .await;
+        let mut first = landed(
+            vec![
+                commit(10, 'a', 0, PrLink::Pr(7), Some("Land")),
+                commit(9, 'b', 0, PrLink::Pr(8), Some("Land")),
+                commit(8, 'c', 0, PrLink::None, None),
+            ],
+            &[10, 9, 8],
+            vec![],
+        );
+        first.chain = Some(ChainUpdate {
+            reset: false,
+            cut_above: None,
+            rows: vec![(oid('c'), 3), (oid('b'), 2), (oid('a'), 1)],
+        });
+        first.releases = Some(ReleasesRead::Read {
+            source: TagSource::Releases,
+            tags: vec![StoredTag {
+                tag: Tag {
+                    name: "v1.0.0".into(),
+                    commit_oid: oid('a'),
+                    at_ms: T - 10 * min + 30_000,
+                    prerelease: false,
+                    latest: false,
+                },
+                moving: false,
+                base_seq: Some(1),
+                branch_point: None,
+            }],
+            complete_from_ms: 0,
+            only_prereleases: false,
+        });
+        cache.record_landed(first, T, T).await.unwrap();
+        merged_prs(&cache, &[(7, 'a'), (8, 'b')]).await;
+        let of_pr = |number: u64| {
+            cache.read(move |conn| {
+                let view = read::get_pr(conn, &Host::github_com(), &id(1, number), T + 2 * min)?;
+                Ok(view.unwrap().landing.unwrap().unreleased)
+            })
+        };
+        let of_landed = || async {
+            let feed = cache
+                .landed_feed(
+                    Filter::default(),
+                    T - 86_400_000,
+                    T + 2 * min,
+                    vec![1],
+                    true,
+                )
+                .await
+                .unwrap();
+            let r = feed.facts.unwrap().releases.remove(0);
+            Some(BranchUnreleased {
+                unreleased: r.unreleased,
+                read_failed: r.read_failed,
+            })
+        };
+        let two = |read_failed| {
+            Some(BranchUnreleased {
+                unreleased: Unreleased::Known(Waiting {
+                    tag: "v1.0.0".into(),
+                    prerelease: false,
+                    released_at_ms: Some(T - 10 * min + 30_000),
+                    commits: 2,
+                    oldest_landed_ms: Some(T - 9 * min),
+                    read_ms: T,
+                }),
+                read_failed,
+            })
+        };
+        assert_eq!(of_pr(8).await.unwrap(), two(false));
+        assert_eq!(of_landed().await, two(false));
+        assert_eq!(of_pr(7).await.unwrap(), None, "v1.0.0 holds it");
+
+        // The next read of releases fails: the count is of the last one.
+        let mut failed = landed(vec![], &[], vec![]);
+        failed.releases = Some(ReleasesRead::Failed("boom".into()));
+        cache.record_landed(failed, T + 1, T + 1).await.unwrap();
+        assert_eq!(of_pr(8).await.unwrap(), two(true));
+        assert_eq!(of_landed().await, two(true));
+
+        // `d` lands, and the read fails again: never the old count.
+        let mut second = landed(vec![commit(7, 'd', 0, PrLink::None, None)], &[7], vec![]);
+        second.releases = Some(ReleasesRead::Failed("boom".into()));
+        cache.record_landed(second, T + 2, T + 2).await.unwrap();
+        let behind = Some(BranchUnreleased {
+            unreleased: Unreleased::Unknown(NotKnown::Behind),
+            read_failed: true,
+        });
+        assert_eq!(of_pr(8).await.unwrap(), behind);
+        assert_eq!(of_landed().await, behind);
+    }
+
+    /// NEX-407: a repo that makes stable releases, with a newer rc. A
+    /// change in the rc is on its way (#904): nothing is counted for it. A
+    /// change above the rc waits, and the count is since the rc, as Landed
+    /// gives it, marked as a prerelease: the PR view shows no count then.
+    #[tokio::test]
+    async fn a_count_since_a_prerelease_says_so() {
+        use crate::landed::{
+            ChainUpdate, Filter, ReleasesRead, StoredTag, Tag, TagSource, Unreleased,
+        };
+        let main = "refs/heads/main";
+        let events = vec![
+            ev(10, "push", main, 'a'),
+            ev(9, "push", main, 'b'),
+            ev(8, "push", main, 'c'),
+        ];
+        let (_dir, cache) = setup("landed-pr-since-rc", events).await;
+        let commits = vec![
+            commit(10, 'a', 0, PrLink::Pr(7), Some("Land")),
+            commit(9, 'b', 0, PrLink::Pr(8), Some("Land")),
+            commit(8, 'c', 0, PrLink::Pr(9), Some("Land")),
+        ];
+        let mut l = landed(commits, &[10, 9, 8], vec![]);
+        l.chain = Some(ChainUpdate {
+            reset: false,
+            cut_above: None,
+            rows: vec![(oid('c'), 3), (oid('b'), 2), (oid('a'), 1)],
+        });
+        let release = |name: &str, c: char, id: i64, base: i64, prerelease| StoredTag {
+            tag: Tag {
+                name: name.into(),
+                commit_oid: oid(c),
+                at_ms: T - id * 60_000 + 30_000,
+                prerelease,
+                latest: false,
+            },
+            moving: false,
+            base_seq: Some(base),
+            branch_point: None,
+        };
+        l.releases = Some(ReleasesRead::Read {
+            source: TagSource::Releases,
+            tags: vec![
+                release("v1.0.0", 'a', 10, 1, false),
+                release("v1.1.0-rc.1", 'b', 9, 2, true),
+            ],
+            complete_from_ms: 0,
+            only_prereleases: false,
+        });
+        cache.record_landed(l, T, T).await.unwrap();
+        merged_prs(&cache, &[(7, 'a'), (8, 'b'), (9, 'c')]).await;
+        let of_pr = |number: u64| {
+            cache.read(move |conn| {
+                let view = read::get_pr(conn, &Host::github_com(), &id(1, number), T)?;
+                Ok(view.unwrap().landing.unwrap().unreleased)
+            })
+        };
+        assert_eq!(of_pr(7).await.unwrap(), None, "v1.0.0 holds it");
+        assert_eq!(of_pr(8).await.unwrap(), None, "in rc.1: on its way");
+        let waits = of_pr(9).await.unwrap().unwrap().unreleased;
+        let Unreleased::Known(w) = &waits else {
+            panic!("{waits:?}");
+        };
+        assert_eq!(
+            (w.tag.as_str(), w.prerelease, w.commits),
+            ("v1.1.0-rc.1", true, 1)
+        );
+        let feed = cache
+            .landed_feed(Filter::default(), T - 86_400_000, T, vec![1], true)
+            .await
+            .unwrap();
+        assert_eq!(feed.facts.unwrap().releases[0].unreleased, waits);
+    }
+
+    /// NEX-407: the open PR's read finds the newest landing by the index of
+    /// landing events, and visits no event of another branch (#932): 500
+    /// newer pushes to topic branches cost it not one more step.
+    #[tokio::test]
+    async fn the_newest_landing_reads_no_other_branch() {
+        use rusqlite::StatementStatus;
+        let main = "refs/heads/main";
+        let events = vec![
+            ev(1_000, "push", main, 'a'),
+            ev(1_001, "push", main, 'b'),
+            ev(1_002, "push", main, 'c'),
+        ];
+        let (_dir, cache) = setup("landed-newest-read", events).await;
+        let commits = vec![
+            commit(1_000, 'a', 0, PrLink::None, None),
+            commit(1_001, 'b', 0, PrLink::None, None),
+            commit(1_002, 'c', 0, PrLink::None, None),
+        ];
+        let l = landed(commits, &[1_000, 1_001, 1_002], vec![]);
+        cache.record_landed(l, T, T).await.unwrap();
+        let read = || {
+            cache.read(|conn| {
+                let sql = read::newest_landing_sql();
+                let plan: Vec<String> = (conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")))
+                    .unwrap()
+                    .query_map([1, 0], |r| r.get(3))
+                    .unwrap()
+                    .map(Result::unwrap)
+                    .collect();
+                let mut s = conn.prepare(&sql).unwrap();
+                let found: (Option<i64>, i64) =
+                    s.query_row([1, 0], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+                Ok((found, s.get_status(StatementStatus::VmStep), plan))
+            })
+        };
+        let (found, steps, plan) = read().await.unwrap();
+        assert_eq!(found, (None, T), "fetched at T, not on a chain");
+        assert!(steps > 0);
+        assert!(
+            plan.iter().any(|p| p.contains(
+                "SEARCH e USING INDEX events_landings (repo_db_id=? AND git_ref=? AND occurred_at_ms>?)"
+            )),
+            "{plan:?}"
+        );
+        assert!(!plan.iter().any(|p| p.starts_with("SCAN")), "{plan:?}");
+        assert!(
+            !plan.iter().any(|p| p == "USE TEMP B-TREE FOR ORDER BY"),
+            "{plan:?}"
+        );
+        let topics = (1..=500)
+            .map(|i| ev(i, "push", &format!("refs/heads/topic-{i}"), 'e'))
+            .collect();
+        let topics = RepoEvents {
+            repo_db_id: 1,
+            events: topics,
+            etag: None,
+            complete_since_ms: Some(T - 30 * 86_400_000),
+            not_modified: false,
+            older_cursor: None,
+        };
+        cache
+            .record_repo_events(topics, T + 1, T + 1)
+            .await
+            .unwrap();
+        let (found, after, _) = read().await.unwrap();
+        assert_eq!((found, after), ((None, T), steps));
+    }
+
     /// #613: the landed sync's read of a merged PR's closing links makes
     /// a release head's list of fixed issues whole, and gives the
     /// landing's `closes #n`. The PRs whose links are due come released

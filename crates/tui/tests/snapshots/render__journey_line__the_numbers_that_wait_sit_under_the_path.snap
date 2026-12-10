@@ -37,7 +37,7 @@ not released 120
 not released 200
  Path    ✓ review ─ ✓ merge ─ ✓ main CI ─ ◉ release
          not released · 14m ago · landed as bbbbbbb
-         new release lines about every 7d · last one 2d before the read
-         (4 gaps)
+         new release lines about every 7d
+         · last one 2d before the read (4 gaps)
          first review +1d · approved +3h · merged +10m by lena-s
          · CI on main ✓

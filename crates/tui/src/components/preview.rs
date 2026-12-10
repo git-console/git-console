@@ -1968,6 +1968,25 @@ fn when(now_ms: i64, then_ms: i64) -> String {
     format!(" ·{GLUE}{}", ago(now_ms, then_ms).replace(' ', GLUE))
 }
 
+/// `parts` joined with ` · ` as one `fact`'s value (#983): each part after
+/// the first stays on one row up to its brackets, and the separator moves
+/// with it, as the PR view's rows break.
+pub(crate) fn joined(parts: Vec<Vec<Span<'static>>>) -> Vec<Span<'static>> {
+    let mut out = Vec::new();
+    for (i, part) in parts.into_iter().enumerate() {
+        if i == 0 {
+            out.extend(part);
+            continue;
+        }
+        let text: String = part.iter().map(|s| s.content.as_ref()).collect();
+        let style = part.first().map(|s| s.style).unwrap_or_default();
+        let (phrase, rest) = text.split_at(text.find(" (").unwrap_or(text.len()));
+        let phrase = phrase.replace(' ', GLUE);
+        out.push(Span::styled(format!(" ·{GLUE}{phrase}{rest}"), style));
+    }
+    out
+}
+
 /// The cells a `fact`'s value has on one row of `cols`.
 pub(crate) fn fact_room(cols: usize) -> usize {
     cols.saturating_sub(LABEL + 1)

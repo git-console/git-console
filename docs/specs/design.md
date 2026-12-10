@@ -239,6 +239,7 @@ is the form for a column or a cut line; wide is the form for text.
 | No read yet | `not read yet` | same |
 | Unknown | `not known`, with the reason | `?` |
 | Not released | `not released` | `–` under a heading; never blank for unknown |
+| Commits that wait for a release (NEX-407) | `not released (3 commits since v2.101.4)` | `not released` |
 | In a prerelease (#904) | `in v4.2.0-rc.1 (pre) · no stable yet` | `in rc.1 (pre)` |
 | Check, branch | a check is `failing`; a branch is `red` | `✗` |
 | Bot | `dependabot (bot)` | `dependabot` with a muted `b`, never cut off |
@@ -1933,10 +1934,22 @@ is the form for a column or a cut line; wide is the form for text.
   known (more than 50 reviews)`, `? CI on main, release not known (not
   in :landed, which holds 30 days)`, `? CI on main not known (:landed
   has not read it yet)`. A detail read before ngt read these facts says
-  `? not read yet`. The help (`?`) names the stages. Not in the line
-  (the mockup's own words): how many commits wait since the last
-  release (`not released (3 commits since v2.101.4)`): the landed store
-  does not count them per PR yet.
+  `? not read yet`. The help (`?`) names the stages.
+  While no release holds the PR, the line says how many commits wait on
+  the default branch since the last release (NEX-407, the mockup's own
+  words): `not released (3 commits since v2.101.4)`. The count is the
+  one of Landed's "Unreleased" line, by the same rule
+  (`landed::unreleased`), from stored data only: every commit that
+  waits, the PR's among them. When the last read of releases failed, it
+  adds `releases read 2h ago` in warn, as Landed does. Where Landed says
+  `? not known`, the words stay `not released yet`: never a guess. So
+  too when the newest release on the branch is a prerelease, also in a
+  repo that makes stable releases: the count would be since
+  `v2.102.0-rc.1`, and only a stable release ends the path (#904).
+  Landed shows that count with its `pre` mark, and `pr status` gives it
+  with `prerelease` `true`. A change that
+  a prerelease holds, a reverted one, one whose commit a rewrite of the
+  branch dropped, and a repo with no releases keep their own words.
 - The PR view's Path block takes the place of the Journey's track and of
   the Landed line where the PR's standing is known (NEX-438, `follow.md`,
   section 4). Under its words, the number of the stage that waits, on
@@ -1945,7 +1958,9 @@ is the form for a column or a cut line; wide is the form for text.
   `main_ci` when CI on main is usually done, while `unreleased` how
   often the repo releases. No number, too few, any reason it is not known, or
   another stage: no row. Both come with the PR's read; the frame reads
-  nothing.
+  nothing. On its path and `unreleased`, the words themselves say how
+  many commits wait (NEX-407): `not released (3 commits since v2.101.4)
+  · 14m ago`; else the stages under them do. Never both.
 - Base drift on the Base line (NEX-387; founder 2026-11-14, doc 59's
   mockup A and its "Base-moved list" tab; words: founder 2026-11-15;
   one line: founder 2026-11-15, NEX-411): what landed on the base since
@@ -2465,6 +2480,9 @@ is the form for a column or a cut line; wide is the form for text.
   `unreleased`, on a muted row under the Path, as main CI's usual time;
   the row says nothing. The read measures each repo once for all its
   rows that wait on a release.
+  Where the row is too long even with the count alone, it breaks between
+  its two parts (#983): `· last one 2d before the read (4 gaps)` starts
+  the next row, and is never cut inside.
 - Review wait in place (#891 item 5, #669 item 5, doc 70 part 1; the
   rule is from the coordinating agents' review of #891, founder review
   pending): beside a PR that waits for review, how long the repo's

@@ -2919,6 +2919,24 @@
             "trust": {
               "$ref": "#/$defs/Trust"
             },
+            "unreleased": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Unreleased"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "While no release holds the merged PR (`journey.release.state` is\n`none`, and no prerelease holds it; NEX-407): what waits to ship on\nthe default branch, the PR's commits among it, as a landed `branch`\nrecord says it. `commits` counts every commit that waits, not only\nthe PR's. Left out otherwise."
+            },
+            "unreleased_unknown": {
+              "description": "Why `unreleased` is `\"unknown\"`: as a landed `branch` record's\n`unknown_reason`, or `quiet` (nothing landed in the last 30 days:\nngt no longer reads the branch). `null` when known; left out with\n`unreleased`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "verdict": {
               "description": "`ready`, `blocked`, `in_merge_queue`, `unknown`, `not_read`,\n`merged` or `closed`.",
               "type": "string"
@@ -4013,6 +4031,76 @@
         "UnknownWord": {
           "description": "The word `unknown`: ngt could not tell. Never a guess.",
           "enum": [
+            "unknown"
+          ],
+          "type": "string"
+        },
+        "Unreleased": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UnreleasedSince"
+            },
+            {
+              "$ref": "#/$defs/UnreleasedWord"
+            }
+          ],
+          "description": "The commits on the default branch above its newest release\n(NEX-313), `\"no_releases\"` (the repo has no release and no tag), or\n`\"unknown\"`: the list of releases is cut or not read, the newest\nrelease is not placed yet, no release in reach holds a commit of the\nbranch, or the branch is not read to its tip."
+        },
+        "UnreleasedSince": {
+          "properties": {
+            "commits": {
+              "description": "First-parent commits above it, up to the tip: each merge counts\nonce. Can count commits older than the window.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "oldest_landed_ms": {
+              "description": "When the oldest of them landed; `null` with none, or when that\ncommit is not stored as a landing.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "prerelease": {
+              "type": "boolean"
+            },
+            "read_at_ms": {
+              "description": "The read of releases the count comes from.",
+              "format": "int64",
+              "type": "integer"
+            },
+            "read_failed": {
+              "description": "The last read of releases failed: a release published since then\nis missing.",
+              "type": "boolean"
+            },
+            "released_at_ms": {
+              "description": "Its publish time; `null` for a tag of a repo without releases.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "since_tag": {
+              "description": "The release that holds the most of the branch: by its place on the\nfirst-parent chain, never by name or date. Never a moving tag.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "since_tag",
+            "prerelease",
+            "released_at_ms",
+            "commits",
+            "oldest_landed_ms",
+            "read_at_ms",
+            "read_failed"
+          ],
+          "type": "object"
+        },
+        "UnreleasedWord": {
+          "enum": [
+            "no_releases",
             "unknown"
           ],
           "type": "string"
@@ -15508,6 +15596,24 @@
             "trust": {
               "$ref": "#/$defs/Trust"
             },
+            "unreleased": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Unreleased"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "While no release holds the merged PR (`journey.release.state` is\n`none`, and no prerelease holds it; NEX-407): what waits to ship on\nthe default branch, the PR's commits among it, as a landed `branch`\nrecord says it. `commits` counts every commit that waits, not only\nthe PR's. Left out otherwise."
+            },
+            "unreleased_unknown": {
+              "description": "Why `unreleased` is `\"unknown\"`: as a landed `branch` record's\n`unknown_reason`, or `quiet` (nothing landed in the last 30 days:\nngt no longer reads the branch). `null` when known; left out with\n`unreleased`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "verdict": {
               "description": "`ready`, `blocked`, `in_merge_queue`, `unknown`, `not_read`,\n`merged` or `closed`.",
               "type": "string"
@@ -16371,6 +16477,76 @@
         "UnknownWord": {
           "description": "The word `unknown`: ngt could not tell. Never a guess.",
           "enum": [
+            "unknown"
+          ],
+          "type": "string"
+        },
+        "Unreleased": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UnreleasedSince"
+            },
+            {
+              "$ref": "#/$defs/UnreleasedWord"
+            }
+          ],
+          "description": "The commits on the default branch above its newest release\n(NEX-313), `\"no_releases\"` (the repo has no release and no tag), or\n`\"unknown\"`: the list of releases is cut or not read, the newest\nrelease is not placed yet, no release in reach holds a commit of the\nbranch, or the branch is not read to its tip."
+        },
+        "UnreleasedSince": {
+          "properties": {
+            "commits": {
+              "description": "First-parent commits above it, up to the tip: each merge counts\nonce. Can count commits older than the window.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "oldest_landed_ms": {
+              "description": "When the oldest of them landed; `null` with none, or when that\ncommit is not stored as a landing.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "prerelease": {
+              "type": "boolean"
+            },
+            "read_at_ms": {
+              "description": "The read of releases the count comes from.",
+              "format": "int64",
+              "type": "integer"
+            },
+            "read_failed": {
+              "description": "The last read of releases failed: a release published since then\nis missing.",
+              "type": "boolean"
+            },
+            "released_at_ms": {
+              "description": "Its publish time; `null` for a tag of a repo without releases.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "since_tag": {
+              "description": "The release that holds the most of the branch: by its place on the\nfirst-parent chain, never by name or date. Never a moving tag.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "since_tag",
+            "prerelease",
+            "released_at_ms",
+            "commits",
+            "oldest_landed_ms",
+            "read_at_ms",
+            "read_failed"
+          ],
+          "type": "object"
+        },
+        "UnreleasedWord": {
+          "enum": [
+            "no_releases",
             "unknown"
           ],
           "type": "string"

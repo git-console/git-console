@@ -153,6 +153,10 @@ fn plain(standing: Option<&Standing>, cols: usize, t: &Theme) -> String {
     fit(&short, cols, t.icons.ellipsis).trim_end().to_owned()
 }
 
+/// The words of a change that waits for a release. The PR view adds how
+/// many commits wait (NEX-407).
+pub const NOT_RELEASED: &str = "not released";
+
 /// The long words and the short ones, of any age.
 fn both(standing: Option<&Standing>) -> (String, String) {
     let same = |s: &str| (s.to_owned(), s.to_owned());
@@ -167,7 +171,7 @@ fn both(standing: Option<&Standing>) -> (String, String) {
         (Stage::Queue, _) if s.via == Some(Via::AutoMerge) => pair("auto-merge on", "auto-merge"),
         (Stage::Queue, _) => pair("in the merge queue", "in queue"),
         (Stage::MainCi, _) => pair("CI on main runs", "main CI"),
-        (Stage::Unreleased, _) => same("not released"),
+        (Stage::Unreleased, _) => same(NOT_RELEASED),
         (Stage::Landed, _) => pair("landed; this repo makes no releases", "landed"),
         // A repo of prereleases only: its prerelease is its release
         // (#904), released, marked (pre) (#949).

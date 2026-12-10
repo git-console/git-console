@@ -1678,7 +1678,7 @@ pub(super) fn ci_board(
     let mine_total = prs.len();
     let mut details = std::collections::HashMap::new();
     for pr in &prs {
-        if let Some(d) = get_pr_in(&tx, host, &pr.id)?.and_then(|v| v.detail) {
+        if let Some(d) = get_pr_in(&tx, host, &pr.id, now_ms)?.and_then(|v| v.detail) {
             details.insert(pr.id.clone(), d);
         }
     }
@@ -3478,7 +3478,7 @@ pub(super) fn get_pr(
         .map_err(|e| Error::cache("begin read", e))?;
     // The cache fills its standing in the read of the PR (NEX-438), and
     // what was checked on its head (#672).
-    let view = match get_pr_in(&tx, host, id)? {
+    let view = match get_pr_in(&tx, host, id, now_ms)? {
         None => None,
         Some(v) => {
             let (commits, owners) = checked_inputs(&tx, id)?;
@@ -3967,7 +3967,7 @@ pub(super) fn get_pr_preview(
     Ok(preview)
 }
 
-fn get_pr_in(conn: &Connection, host: &Host, id: &PrId) -> Result<Option<PrView>> {
+fn get_pr_in(conn: &Connection, host: &Host, id: &PrId, now_ms: i64) -> Result<Option<PrView>> {
     match pr_head(conn, host, id)? {
         None => Ok(None),
         Some((summary, body, pk, node_id)) => {
@@ -3982,8 +3982,16 @@ fn get_pr_in(conn: &Connection, host: &Host, id: &PrId) -> Result<Option<PrView>
             )?;
             // How often the repo releases, beside "not released" (#669):
             // only for a change that landed. Following does not read it.
+            // While no release holds it, what waits on its branch too
+            // (NEX-407), from the same list.
             if let Some(l) = landing.as_mut().filter(|l| !l.commits.is_empty()) {
-                l.rhythm = Some(repo_rhythm(conn, to_i64(id.repo_db_id, "repo ID")?)?);
+                let repo = to_i64(id.repo_db_id, "repo ID")?;
+                let state = tag_state(conn, repo)?;
+                let tags = release_tags(conn, repo)?;
+                l.rhythm = Some(rhythm_of(repo, &tags, &state)?);
+                if l.waits_for_release() {
+                    l.unreleased = Some(branch_unreleased(conn, repo, &tags, &state, now_ms)?);
+                }
             }
             // Parsed here, off the UI loop (NEX-161, NEX-243).
             let doc = std::sync::Arc::new(crate::markdown::Doc::parse(&body));
@@ -5392,6 +5400,7 @@ pub(super) fn pr_landing_in(
         releases_read_ms,
         rollup,
         rhythm: None,
+        unreleased: None,
     })
 }
 
@@ -5555,6 +5564,7 @@ pub(super) fn pr_landings_in(
             releases_read_ms,
             rollup,
             rhythm: None,
+            unreleased: None,
         });
     }
     Ok(out)
@@ -12079,16 +12089,22 @@ pub(super) fn landed_counts_sql(scope: &str, people: &str) -> String {
     )
 }
 
+/// `LANDING_KINDS` as SQL literals, word for word as the partial index
+/// `events_landings` holds them (step 84).
+fn landing_kinds_sql() -> String {
+    crate::landed::LANDING_KINDS
+        .iter()
+        .map(|k| format!("'{k}'"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// Landing events on known default branches by hour (?4 ms) and state,
 /// of the repos in ?1, the one ?2 names if any, from ?3 on. The kinds
 /// are literals, as the partial index `events_landings` (step 84,
 /// NEX-378) holds them: SQLite uses it only for the same words.
 pub(super) fn landing_events_sql() -> String {
-    let kinds = crate::landed::LANDING_KINDS
-        .iter()
-        .map(|k| format!("'{k}'"))
-        .collect::<Vec<_>>()
-        .join(", ");
+    let kinds = landing_kinds_sql();
     format!(
         "SELECT e.occurred_at_ms / ?4,
                 count(*) FILTER (WHERE l.state IS NULL),
@@ -12605,6 +12621,30 @@ fn window_facts(
     // Each branch in scope now, by the `:ci` board's rule (NEX-262).
     let (_, in_sync) = branch_state(tx, in_scope)?;
     let branch_repos = reach.branch_rows(tx, &in_sync, now_ms, row_facts)?;
+    // Every test that reads Landed holds the PR view's own read of a
+    // repo's newest landing equal to this one (NEX-407).
+    #[cfg(all(test, debug_assertions))]
+    for (repo, rows) in in_sync.iter().zip(&branch_repos) {
+        // A landing on the name the branch had before is not read there.
+        let on_branch = |tip: &crate::landed::LandedRow| {
+            tx.query_row(
+                "SELECT e.git_ref IS 'refs/heads/' || s.branch
+                 FROM landed_commits c JOIN events e ON e.event_key = c.event_key
+                 JOIN landed_sync s ON s.repo_db_id = c.repo_db_id
+                 WHERE c.repo_db_id = ?1 AND c.oid = ?2",
+                params![repo, tip.oid],
+                |r| r.get::<_, bool>(0),
+            )
+            .unwrap()
+        };
+        if rows.first().is_none_or(on_branch) {
+            assert_eq!(
+                newest_landing(tx, *repo, now_ms)?,
+                rows.first().map(|r| (r.seq, r.fetched_at_ms)),
+                "the newest landing of repo {repo}"
+            );
+        }
+    }
     // Each repo's newest landing in reach (NEX-313): no landing in reach
     // is a quiet branch, whose releases ngt no longer reads.
     let mut tips: std::collections::HashMap<String, crate::landed::LandedRow> = branch_repos
@@ -12898,7 +12938,7 @@ fn repo_releases(
     since_ms: i64,
     reverts: &crate::landed::RepoReverts,
 ) -> Result<Option<crate::landed::RepoReleases>> {
-    use crate::landed::{RepoReleases, newest_holding, unreleased};
+    use crate::landed::RepoReleases;
     let Some((name, read_failed, top)): Option<(String, bool, Option<i64>)> = tx
         .query_row(
             "SELECT r.full_name, s.tags_error IS NOT NULL,
@@ -12919,29 +12959,8 @@ fn repo_releases(
     // fetched its event is compared with the read of releases on ngt's
     // own clock, never GitHub's (review of #472).
     let tip = tips.remove(&name);
-    // When the oldest commit above the newest release landed.
-    let oldest = match newest_holding(&tags).and_then(|t| t.base_seq) {
-        Some(base) => tx
-            .prepare_cached(
-                "SELECT e.occurred_at_ms FROM main_chain mc
-                 JOIN landed_commits c ON c.repo_db_id = mc.repo_db_id AND c.oid = mc.oid
-                 JOIN events e ON e.event_key = c.event_key
-                 WHERE mc.repo_db_id = ?1 AND mc.seq = ?2",
-            )
-            .and_then(|mut s| {
-                s.query_row(params![repo, base + 1], |r| r.get(0))
-                    .optional()
-            })
-            .map_err(|e| Error::cache("read the oldest unreleased landing", e))?,
-        None => None,
-    };
-    let unreleased = unreleased(
-        &tags,
-        &state,
-        top,
-        tip.as_ref().map(|t| (t.seq, t.fetched_at_ms)),
-        oldest,
-    );
+    let newest = tip.as_ref().map(|t| (t.seq, t.fetched_at_ms));
+    let unreleased = unreleased_above(tx, repo, &tags, &state, top, newest)?;
     let placed: Vec<crate::landed::StoredTag> = tags
         .iter()
         .filter(|t| !t.moving && t.base_seq.is_some_and(|b| b > 0))
@@ -12959,6 +12978,104 @@ fn repo_releases(
         fixed,
         rhythm,
     }))
+}
+
+/// What waits to ship on the default branch of `repo` (NEX-313), from its
+/// stored releases and chain: `landed::unreleased`, with when the oldest
+/// commit above the newest release landed. `top`: the highest stored chain
+/// number; `tip`: the newest landing in reach. Landed and the PR view
+/// (NEX-407) both count through this.
+fn unreleased_above(
+    conn: &Connection,
+    repo: i64,
+    tags: &[crate::landed::StoredTag],
+    state: &crate::landed::TagState,
+    top: Option<i64>,
+    tip: Option<(Option<i64>, i64)>,
+) -> Result<crate::landed::Unreleased> {
+    let newest = crate::landed::newest_holding(tags).and_then(|t| t.base_seq);
+    let oldest = match newest {
+        Some(base) => conn
+            .prepare_cached(
+                "SELECT e.occurred_at_ms FROM main_chain mc
+                 JOIN landed_commits c ON c.repo_db_id = mc.repo_db_id AND c.oid = mc.oid
+                 JOIN events e ON e.event_key = c.event_key
+                 WHERE mc.repo_db_id = ?1 AND mc.seq = ?2",
+            )
+            .and_then(|mut s| {
+                s.query_row(params![repo, base + 1], |r| r.get(0))
+                    .optional()
+            })
+            .map_err(|e| Error::cache("read the oldest unreleased landing", e))?,
+        None => None,
+    };
+    Ok(crate::landed::unreleased(tags, state, top, tip, oldest))
+}
+
+/// What waits to ship beside one PR that waits (NEX-407), as Landed counts
+/// it: a few index lookups, never the repo's landings (#932).
+fn branch_unreleased(
+    conn: &Connection,
+    repo: i64,
+    tags: &[crate::landed::StoredTag],
+    state: &crate::landed::TagState,
+    now_ms: i64,
+) -> Result<crate::landed::BranchUnreleased> {
+    let (read_failed, top) = conn
+        .prepare_cached(
+            "SELECT s.tags_error IS NOT NULL,
+                    (SELECT max(seq) FROM main_chain WHERE repo_db_id = s.repo_db_id)
+             FROM landed_sync s WHERE s.repo_db_id = ?1",
+        )
+        .and_then(|mut s| {
+            s.query_row([repo], |r| Ok((r.get(0)?, r.get(1)?)))
+                .optional()
+        })
+        .map_err(|e| Error::cache("read the chain's top", e))?
+        .unwrap_or((false, None));
+    let tip = newest_landing(conn, repo, now_ms)?;
+    Ok(crate::landed::BranchUnreleased {
+        unreleased: unreleased_above(conn, repo, tags, state, top, tip)?,
+        read_failed,
+    })
+}
+
+/// `newest_landing`'s read: the default branch's landing events, the
+/// newest first, up to the first that landed a commit. The partial index
+/// `events_landings` (step 84) holds only such events, by branch: a push
+/// to another branch is never visited, however many there are
+/// (`the_newest_landing_reads_no_other_branch`). Plan: `SEARCH e USING
+/// INDEX events_landings (repo_db_id=? AND git_ref=? AND
+/// occurred_at_ms>?)`; only events of one time are sorted. The kinds are
+/// literals, as the index holds them.
+pub(super) fn newest_landing_sql() -> String {
+    let kinds = landing_kinds_sql();
+    format!(
+        "SELECT m.seq, e.fetched_at_ms
+         FROM events e INDEXED BY events_landings
+         CROSS JOIN landed_commits c ON c.event_key = e.event_key
+         LEFT JOIN main_chain m ON m.repo_db_id = c.repo_db_id AND m.oid = c.oid
+         WHERE e.repo_db_id = ?1
+           AND e.git_ref = (SELECT 'refs/heads/' || branch FROM landed_sync WHERE repo_db_id = ?1)
+           AND e.occurred_at_ms >= ?2
+           AND e.kind IN ({kinds})
+         ORDER BY {LANDED_ORDER} LIMIT 1"
+    )
+}
+
+/// The newest landing in `REACH` on a repo's default branch, as Landed
+/// picks it (the first of `Reach::newest_rows`): its chain number, and when
+/// ngt fetched its event. `None`: nothing landed in reach under the
+/// branch's name. After a rename, until a commit lands, that is so too: the
+/// count is then not known, never a guess.
+fn newest_landing(conn: &Connection, repo: i64, now_ms: i64) -> Result<Option<(Option<i64>, i64)>> {
+    let from_ms = now_ms.saturating_sub(crate::landed::REACH.as_millis() as i64);
+    conn.prepare_cached(&newest_landing_sql())
+        .and_then(|mut s| {
+            s.query_row([repo, from_ms], |r| Ok((r.get(0)?, r.get(1)?)))
+                .optional()
+        })
+        .map_err(|e| Error::cache("read the newest landing", e))
 }
 
 /// The issues each placed release of `repo` fixed (NEX-426): the stored

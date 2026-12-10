@@ -3162,6 +3162,156 @@ mod journey_line {
         v
     }
 
+    /// `v` with `commits` waiting on its branch since `tag` (NEX-407), as
+    /// of the releases read 2h ago.
+    fn with_waiting(mut v: PrView, commits: u64, tag: &str, read_failed: bool) -> PrView {
+        use ngt_core::landed::{BranchUnreleased, Unreleased, Waiting};
+        v.landing.as_mut().expect("landed").unreleased = Some(BranchUnreleased {
+            unreleased: Unreleased::Known(Waiting {
+                tag: tag.into(),
+                prerelease: false,
+                released_at_ms: Some(NOW - 3 * DAY),
+                commits,
+                oldest_landed_ms: Some(NOW - DAY),
+                read_ms: NOW - 2 * HOUR,
+            }),
+            read_failed,
+        });
+        v
+    }
+
+    /// NEX-407 (doc 59, mockup A): a merged PR that no release holds says
+    /// how many commits wait since the last release, in the Path's words
+    /// when it is on its path.
+    #[test]
+    fn commits_that_wait_80x24() {
+        let v = with_waiting(unreleased(None, None), 3, "v2.101.4", false);
+        insta::assert_snapshot!(opened_with(v).screen(80, 24));
+    }
+
+    #[test]
+    fn commits_that_wait_200x50() {
+        let v = with_waiting(unreleased(None, None), 3, "v2.101.4", false);
+        insta::assert_snapshot!(opened_with(v).screen(200, 50));
+    }
+
+    #[test]
+    fn commits_that_wait_ascii_80x24() {
+        let v = with_waiting(unreleased(None, None), 3, "v2.101.4", false);
+        let mut h = Harness::new(IconSet::Ascii).with(normal());
+        h.press(KeyCode::Enter);
+        h.app.update(&Update::Pr(Box::new(v)));
+        insta::assert_snapshot!(h.screen(80, 24));
+    }
+
+    /// Off its path the stages say it, as the mockup draws it.
+    #[test]
+    fn commits_that_wait_with_red_main() {
+        let red = |w| {
+            let v = on_path(
+                merged_red(),
+                Stage::Unreleased,
+                Track::Off(Off::MainRedSince),
+            );
+            path_rows(&screen_of(
+                IconSet::Unicode,
+                &with_waiting(v, 3, "v2.101.4", false),
+                w,
+                50,
+            ))
+        };
+        insta::assert_snapshot!(format!("80:\n{}\n\n200:\n{}\n", red(80), red(200)));
+    }
+
+    /// NEX-407: the count only where Landed's rule knows it; else the
+    /// words from before. Said once, host text cleaned; a failed read of
+    /// releases says how old the count is, as Landed does.
+    #[test]
+    fn the_count_that_waits_is_never_a_guess() {
+        use ngt_core::landed::{NotKnown, RevertLink, RevertState, Unreleased};
+        let on = || unreleased(None, None);
+        let said = path_words(&with_waiting(on(), 1, "v2.101.4\u{202e}", false), 120);
+        assert!(
+            said.contains("not released (1 commit since v2.101.4 ) · 14m ago · landed as"),
+            "{said}"
+        );
+        assert_eq!(said.matches("not released").count(), 1, "{said}");
+        assert!(!said.contains("releases read"), "{said}");
+        let said = path_words(&with_waiting(on(), 3, "v2.101.4", true), 120);
+        assert!(
+            said.contains(
+                "not released (3 commits since v2.101.4) · 14m ago · releases read 2h ago · landed"
+            ),
+            "{said}"
+        );
+        // At the stage before, and with no standing: the stages say it.
+        for v in [at_main_ci(None, None), merged_red()] {
+            let on_path = v.standing.is_some();
+            let v = with_waiting(v, 3, "v2.101.4", true);
+            let said = match on_path {
+                true => path_words(&v, 120),
+                false => words(&v, 120),
+            };
+            assert!(
+                said.ends_with("· not released (3 commits since v2.101.4) · releases read 2h ago"),
+                "{said}"
+            );
+        }
+        // Not known, nothing counted, or since a prerelease: no count.
+        let change = |f: &dyn Fn(&mut PrLanding)| {
+            let mut v = with_waiting(merged_red(), 3, "v2.101.4", true);
+            f(v.landing.as_mut().expect("landed"));
+            words(&v, 120)
+        };
+        let with =
+            |u: Unreleased| change(&|l| l.unreleased.as_mut().expect("set").unreleased = u.clone());
+        let Unreleased::Known(three) = with_waiting(merged_red(), 3, "v2.102.0-rc.1", false)
+            .landing
+            .and_then(|l| l.unreleased)
+            .expect("set")
+            .unreleased
+        else {
+            unreachable!()
+        };
+        let mut pre = three.clone();
+        pre.prerelease = true;
+        let mut none = three;
+        none.commits = 0;
+        for u in [
+            Unreleased::Unknown(NotKnown::Cut),
+            Unreleased::Unknown(NotKnown::Unplaced("v2.102.0".into())),
+            Unreleased::NoReleases,
+            Unreleased::Known(pre),
+            Unreleased::Known(none),
+        ] {
+            let said = with(u.clone());
+            assert!(said.ends_with("· not released yet"), "{u:?}: {said}");
+        }
+        // On its path too: a repo with stable releases and a newer rc.
+        let mut v = with_waiting(on(), 3, "v2.102.0-rc.1", false);
+        let l = v.landing.as_mut().expect("landed");
+        if let Some(Unreleased::Known(w)) = l.unreleased.as_mut().map(|u| &mut u.unreleased) {
+            w.prerelease = true;
+        }
+        let said = path_words(&v, 120);
+        assert!(
+            said.contains("not released · 14m ago · landed as"),
+            "{said}"
+        );
+        assert!(change(&|l| l.unreleased = None).ends_with("· not released yet"));
+        // Another end than a wait keeps its words, whatever waits.
+        let said = change(&|l| {
+            l.commits[0].revert = RevertState::Reverted;
+            l.commits[0].reverted_by = RevertLink::Unknown;
+        });
+        assert!(said.ends_with("· reverted"), "{said}");
+        let said = change(&|l| l.commits[0].release = Release::NoReleases);
+        assert!(said.ends_with("· no releases"), "{said}");
+        let said = change(&|l| l.commits[0].rewritten = true);
+        assert!(!said.contains("not released"), "{said}");
+        assert!(!said.contains("since v"), "{said}");
+    }
+
     fn tip_oid() -> String {
         "b".repeat(40)
     }

@@ -732,7 +732,7 @@ impl Following {
         lines.extend(preview::fact("Path", path, w.fact, t));
         let room = preview::fact_room(w.fact);
         if let Some(waits) = usual_wait(row, room, ctx.now_ms, &self.tz, t) {
-            lines.extend(preview::fact("", waits, w.fact, t));
+            lines.extend(preview::fact("", preview::joined(waits), w.fact, t));
         }
         let standing = row.standing.as_ref();
         // With no standing, an issue's row rests on its read of the
@@ -922,7 +922,7 @@ fn usual_wait(
     now_ms: i64,
     tz: &jiff::tz::TimeZone,
     t: &Theme,
-) -> Option<Vec<Span<'static>>> {
+) -> Option<Vec<Vec<Span<'static>>>> {
     use ngt_core::followed::Waits;
     let usual = match row.waits.as_ref()? {
         Waits::MainCi { expected, branch } => super::waits::Usual {

@@ -2522,6 +2522,33 @@ pub struct PrLanding {
     /// `None`: not read with this landing (only the PR view's read gives
     /// it).
     pub rhythm: Option<crate::release_rhythm::Rhythm>,
+    /// What waits to ship on its branch (NEX-407), read only with the PR
+    /// view and only while the change itself waits (`waits_for_release`).
+    /// `None`: not read.
+    pub unreleased: Option<BranchUnreleased>,
+}
+
+impl PrLanding {
+    /// No release holds the change yet, by its stored placement (NEX-407):
+    /// the journey's release stage has not happened. Not for a reverted
+    /// change, one that a prerelease holds, a repo that makes no releases,
+    /// a commit a rewrite of the branch dropped, or a placement that is
+    /// not known.
+    pub fn waits_for_release(&self) -> bool {
+        self.commits.first().is_some_and(|tip| {
+            !tip.rewritten && matches!(tip.ship_placement().0, Placement::Release(Release::NotYet))
+        })
+    }
+}
+
+/// What waits to ship on one default branch, beside one PR that waits
+/// (NEX-407): what Landed holds in `RepoReleases`, by the same rule
+/// (`unreleased`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BranchUnreleased {
+    pub unreleased: Unreleased,
+    /// As `RepoReleases::read_failed`.
+    pub read_failed: bool,
 }
 
 /// What the view's summary says of a whole window (NEX-262).

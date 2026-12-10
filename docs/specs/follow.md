@@ -729,7 +729,9 @@ no read gives one yet) the Journey and the Landed line stay as they are.
          · CI on main ✗ +22m · not released yet
 ```
 Under 42 cells the cells stand alone (doc 69's mockup has the names after
-the cells; here the eye need not count). "Not released" is said once. Old facts say so last:
+the cells; here the eye need not count). "Not released" is said once, with
+how many commits wait since the last release where that is known (NEX-407):
+`not released (3 commits since v2.101.4)`. Old facts say so last:
 `reverted · 3h ago · as of 2h ago`.
 
 ## 5. Shipped

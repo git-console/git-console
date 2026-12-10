@@ -39,6 +39,13 @@ actionable.
   moves `fixes_at_ms`, so the claim needs no tab check. The Following
   read ages a fix's standing by it (`Standing::resting_on`); a row with
   no fix says it through `FollowedRow::fixes_old_at`.
+- `PrLanding::unreleased` (NEX-407) is filled only by `read::get_pr_in`,
+  and only while `PrLanding::waits_for_release` holds. Landed and the PR
+  view count through one function (`read::unreleased_above`). The PR view
+  finds the branch's newest landing with `newest_landing`, by the partial
+  index `events_landings`: never walk `events_repo_time` for it, which
+  holds every push to every branch. `window_facts` holds it equal to
+  Landed's own tip in every debug test, so change both together.
 - `PrView::main_ci_time` (#669) is filled only by `read::get_pr`, and
   only when the standing is `main_ci`. Every other reader leaves it
   `None`, and `pr status` then says `not_read`. The Following read

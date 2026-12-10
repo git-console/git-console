@@ -1144,6 +1144,16 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   `too_few` (under 5 line starts), `uneven` (the 75th percentile of the
   gaps is over 3 times the 25th) or `mixed_repos`. Left out at every other stage, and for a repo with no
   release and no tag: it says nothing, never 0.
+  `unreleased` (NEX-407), only while no release holds the merged PR
+  (`journey.release.state` is `none`, and no prerelease holds it): what
+  waits to ship on the default branch, as a `landed` `branch` record's
+  `unreleased`, by the same rule. `commits` counts every commit that
+  waits, the PR's among them. `"unknown"`, never a guess, with
+  `unreleased_unknown`: the reasons of `unknown_reason` there, and
+  `quiet` (nothing landed in 30 days, so ngt no longer reads the
+  branch). `null` when known. With `prerelease` `true` the newest
+  release on the branch is a prerelease, and the count is since it, not
+  since the last stable release: the TUI's PR view then shows no count.
   `checked_on_head` (#672, doc 68 bet 3) is what the host says was
   checked on `head`, as the PR view's Checked block says it.
   `reviews`: each reviewer's latest approval or change request, else

@@ -7,7 +7,7 @@ use ngt_core::cache::{
 };
 use ngt_core::changes::{self, Change, PrRead};
 use ngt_core::checks::Outcome;
-use ngt_core::landed::PrLanding;
+use ngt_core::landed::{BranchUnreleased, PrLanding, Unreleased};
 use ngt_core::markdown::{BodiesCode, HiddenCode};
 use ngt_core::merge::Verdict;
 use ngt_core::review::{FileChangeKind, Opinions, ReviewNow, SinceReview, WriteKind, WriteTarget};
@@ -2307,6 +2307,8 @@ impl PrDetailView {
             (State::Unknown(why), _) => not_known(&mut parts, &ci_name, why, String::new()),
             _ => {}
         }
+        let waiting = self.waiting();
+        let releases_read = self.releases_read(ctx);
         match release.state {
             _ if !merged_pr => {}
             State::Done => {
@@ -2332,11 +2334,13 @@ impl PrDetailView {
             // In a prerelease only: a stop on the way, in the standing's
             // words (#904, #945).
             State::None => {
-                let words = match &j.prerelease {
-                    Some(p) => format!("in {} (pre) · no stable yet", clean(&p.name)),
-                    None => "not released yet".to_owned(),
+                let words = match (&j.prerelease, &waiting) {
+                    (Some(p), _) => format!("in {} (pre) · no stable yet", clean(&p.name)),
+                    (None, Some(since)) => format!("{} {since}", super::follow::NOT_RELEASED),
+                    (None, None) => "not released yet".to_owned(),
                 };
-                parts.push(Part::Said(vec![Span::styled(words, t.pending)]))
+                parts.push(Part::Said(vec![Span::styled(words, t.pending)]));
+                parts.extend(releases_read.clone().map(|r| Part::Said(vec![r])));
             }
             State::NoReleases => parts.push(Part::Said(vec![Span::styled("no releases", t.muted)])),
             State::Reverted => parts.push(Part::Said(vec![Span::styled("reverted", t.notable)])),
@@ -2401,7 +2405,20 @@ impl PrDetailView {
         let mut first = vec![label("Path", t)];
         first.extend(track.spans);
         let pad = || Span::raw(" ".repeat(LABEL_W));
-        let mut facts = vec![words.spans];
+        let mut words = words.spans;
+        // How many commits wait, beside "not released" (NEX-407).
+        let waiting = (self.waiting())
+            .filter(|_| (words.first()).is_some_and(|s| s.content == super::follow::NOT_RELEASED));
+        let releases_read = match &waiting {
+            Some(since) => {
+                let tone = words[0].style;
+                words.insert(1, Span::styled(format!(" {since}"), tone));
+                self.releases_read(ctx)
+            }
+            None => None,
+        };
+        let mut facts = vec![words];
+        facts.extend(releases_read.map(|r| vec![r]));
         facts.extend(self.landing_facts(&said, t));
         let mut out = vec![Line::from(first)];
         out.extend(labelled_rows(pad(), facts, cols));
@@ -2415,10 +2432,42 @@ impl PrDetailView {
         };
         let waits = super::waits::line(standing.stage, usual, room, ctx.now_ms, &self.tz, t);
         if let Some(waits) = waits {
-            out.extend(labelled_rows(pad(), vec![waits], cols));
+            out.extend(labelled_rows(pad(), waits, cols));
         }
         out.extend(labelled_rows(pad(), stages, cols));
         out
+    }
+
+    /// What waits to ship beside the PR while no release holds it
+    /// (NEX-407), by the count Landed shows (`landed::unreleased`).
+    /// `None`: the PR does not wait, or the count is not known.
+    fn unreleased(&self) -> Option<(&ngt_core::landed::Waiting, bool)> {
+        let l = (self.landing.as_ref()).filter(|l| l.waits_for_release())?;
+        match l.unreleased.as_ref()? {
+            BranchUnreleased {
+                unreleased: Unreleased::Known(w),
+                read_failed,
+                // Since a prerelease it is no count since the last release:
+                // only a stable one ends the path (#904).
+            } if w.commits > 0 && !w.prerelease => Some((w, *read_failed)),
+            _ => None,
+        }
+    }
+
+    /// `(3 commits since v2.101.4)` (NEX-407, doc 59 mockup A): how many
+    /// commits wait on the default branch since the last release.
+    fn waiting(&self) -> Option<String> {
+        let (w, _) = self.unreleased()?;
+        let commits = if w.commits == 1 { "commit" } else { "commits" };
+        Some(format!("({} {commits} since {})", w.commits, clean(&w.tag)))
+    }
+
+    /// `releases read 2h ago`, in warn, as Landed says it: the last read of
+    /// releases failed, so the count can miss a release since then.
+    fn releases_read(&self, ctx: &Ctx<'_>) -> Option<Span<'static>> {
+        let (w, _) = self.unreleased().filter(|(_, failed)| *failed)?;
+        let words = format!("releases read {}", ago(ctx.now_ms, w.read_ms));
+        Some(Span::styled(words, ctx.theme.warn))
     }
 
     /// What the Path's words (`said`) do not say of the landing: its

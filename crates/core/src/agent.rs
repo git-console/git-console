@@ -639,7 +639,8 @@ pub fn branches(feed: &Feed, now_ms: i64, vis: &Visibility) -> Vec<Value> {
         .filter(|r| seen.insert(r.repo.clone()))
         .map(|row| {
             let of = releases.iter().find(|p| p.repo == row.repo);
-            let (unreleased, unknown_reason) = unreleased(of);
+            let (unreleased, unknown_reason) =
+                unreleased(of.map(|p| (&p.unreleased, p.read_failed)));
             // Beside commits that wait to ship (#669).
             let waits = of.filter(
                 |p| matches!(&p.unreleased, crate::landed::Unreleased::Known(w) if w.commits > 0),
@@ -663,11 +664,14 @@ pub fn branches(feed: &Feed, now_ms: i64, vis: &Visibility) -> Vec<Value> {
         .collect()
 }
 
-/// A repo's unreleased commits as a record (NEX-313), and why they are
-/// not known; a repo the facts do not hold is not read.
-fn unreleased(of: Option<&crate::landed::RepoReleases>) -> (r::Unreleased, Option<&'static str>) {
+/// A repo's unreleased commits as a record (NEX-313), with whether the
+/// last read of its releases failed, and why they are not known. `None`:
+/// not read. Also `pr status`'s `unreleased` (NEX-407).
+fn unreleased(
+    of: Option<(&crate::landed::Unreleased, bool)>,
+) -> (r::Unreleased, Option<&'static str>) {
     use crate::landed::Unreleased as U;
-    match of.map(|p| (&p.unreleased, p.read_failed)) {
+    match of {
         Some((U::Known(w), read_failed)) => (
             r::Unreleased::Since(r::UnreleasedSince {
                 since_tag: clean(&w.tag),
@@ -891,6 +895,8 @@ pub const UNTRUSTED_PR_STATUS: &[&str] = &[
     "checks_end",
     // The last release's tag (#669).
     "release_rhythm",
+    // A release's tag (NEX-407).
+    "unreleased",
 ];
 
 /// The PR a target names in this cache; `None` when an `owner/repo#n` is
@@ -1875,6 +1881,11 @@ pub fn pr_status_row(pr: &crate::cache::PrView, now_ms: i64, vis: &Visibility) -
         Some(rhythm) => release_rhythm_record(Some(rhythm)),
         None => release_rhythm_record(Some(&crate::release_rhythm::Rhythm::NotRead)),
     };
+    // What waits to ship beside it, only while no release holds it
+    // (NEX-407): not beside a placement that is not known.
+    let unreleased = (pr.landing.as_ref())
+        .filter(|l| s.state == PrState::Merged && l.waits_for_release())
+        .map(|l| unreleased((l.unreleased.as_ref()).map(|u| (&u.unreleased, u.read_failed))));
     let auto_merge = auto_merge_record(pr, now_ms);
     r::PrStatus {
         id: s.id.to_string(),
@@ -1946,6 +1957,8 @@ pub fn pr_status_row(pr: &crate::cache::PrView, now_ms: i64, vis: &Visibility) -
         standing: standing_record(pr, now_ms),
         release_rhythm: release_rhythm.0,
         release_rhythm_unknown: release_rhythm.1,
+        unreleased_unknown: unreleased.as_ref().map(|(_, why)| *why),
+        unreleased: unreleased.map(|(u, _)| u),
         drift: drift_record(pr),
         drift_error: match &pr.drift {
             Some(crate::drift::Drift::NotRead { failed: Some(f) }) => Some(clean(&f.code)),
@@ -7132,6 +7145,68 @@ mod golden {
         assert_eq!(status["standing"]["stage"], "released");
         assert!(status.get("release_rhythm").is_none(), "{status}");
         assert!(status.get("release_rhythm_unknown").is_none(), "{status}");
+
+        // NEX-407: how many commits wait beside it, as a `branch` record
+        // says it, or `unknown` and why; only while no release holds it.
+        use crate::landed::{BranchUnreleased, NotKnown, RevertState, Unreleased, Waiting};
+        let waits = |release: Release, unreleased: Option<Unreleased>, revert| {
+            let mut v = view(release, None);
+            let l = v.landing.as_mut().unwrap();
+            l.commits[0].revert = revert;
+            l.unreleased = unreleased.map(|unreleased| BranchUnreleased {
+                unreleased,
+                read_failed: true,
+            });
+            let s = pr_status(&v, read + DAY, &vis);
+            (
+                s.get("unreleased").cloned(),
+                s.get("unreleased_unknown").cloned(),
+            )
+        };
+        let three = || {
+            Some(Unreleased::Known(Waiting {
+                tag: "v1.4\u{1b}[2J".into(),
+                prerelease: false,
+                released_at_ms: Some(read - DAY),
+                commits: 3,
+                oldest_landed_ms: Some(read - 1),
+                read_ms: read,
+            }))
+        };
+        assert_eq!(
+            waits(Release::NotYet, three(), RevertState::None),
+            (
+                Some(serde_json::json!({
+                    "since_tag": "v1.4 [2J", "prerelease": false, "released_at_ms": read - DAY,
+                    "commits": 3, "oldest_landed_ms": read - 1, "read_at_ms": read,
+                    "read_failed": true,
+                })),
+                Some(Value::Null)
+            )
+        );
+        assert!(UNTRUSTED_PR_STATUS.contains(&"unreleased"));
+        let unknown = |why: &str| (Some("unknown".into()), Some(why.into()));
+        assert_eq!(
+            waits(Release::NotYet, None, RevertState::None),
+            unknown("not_read")
+        );
+        let behind = Some(Unreleased::Unknown(NotKnown::Behind));
+        assert_eq!(
+            waits(Release::NotYet, behind, RevertState::None),
+            unknown("behind")
+        );
+        for (release, revert) in [
+            (Release::Unknown, RevertState::None),
+            (Release::NoReleases, RevertState::None),
+            (Release::NotYet, RevertState::Reverted),
+            (Release::NotYet, RevertState::NotKnown),
+        ] {
+            assert_eq!(
+                waits(release.clone(), three(), revert),
+                (None, None),
+                "{release:?} {revert:?}"
+            );
+        }
     }
 
     /// #669: `ci <PR>` gives each running check its time against its
@@ -8883,6 +8958,18 @@ mod golden {
                 tags.iter().map(|t| (1, t)),
                 &held,
             ));
+            // NEX-407: and how many commits wait beside it.
+            landing.unreleased = Some(crate::landed::BranchUnreleased {
+                unreleased: crate::landed::Unreleased::Known(crate::landed::Waiting {
+                    tag: "v1.4\u{1b}[31m".into(),
+                    prerelease: false,
+                    released_at_ms: Some(900),
+                    commits: 3,
+                    oldest_landed_ms: Some(950),
+                    read_ms: 4_000,
+                }),
+                read_failed: false,
+            });
             out.push(pr_status(&journey, 5_000, &vis));
         }
         out.push(pr_status_end());

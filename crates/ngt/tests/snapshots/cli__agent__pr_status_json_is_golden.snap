@@ -219,7 +219,8 @@ expression: v
       "drift",
       "checked_on_head",
       "checks_end",
-      "release_rhythm"
+      "release_rhythm",
+      "unreleased"
     ]
   }
 }

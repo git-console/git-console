@@ -7,6 +7,12 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- The PR view says how many commits wait for a release (NEX-407): a
+  merged PR that no release holds reads `not released (3 commits since
+  v2.101.4)`, by the count of Landed's "Unreleased" line. After a failed
+  read of releases it adds how old the count is. Where the count is not
+  known, the words stay as before. `pr status` gives the same facts in
+  `unreleased` and `unreleased_unknown`.
 - `ngt pr show` says when a PR's label list is not whole (#976):
   `labels_whole` beside `labels`, also in the MCP tool `pr_show`.
   `false`: a label that is not in the list is not known, never missing.
@@ -2928,6 +2934,8 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- The preview of a followed change no longer breaks the line of its
+  repo's release rhythm inside `last one 2d before the read` (#983).
 - After an update that adds a step to `history.db`, main CI's usual time
   reads the older file at once (#973). Before, it said "not read" until
   the next landed sync wrote the file.

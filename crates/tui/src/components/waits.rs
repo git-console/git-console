@@ -33,6 +33,8 @@ pub struct Usual<'a> {
 /// unreleased, how often the repo releases. Muted, with its count, window and source: in `room`
 /// the source goes first, then the window; the count stays. No number,
 /// no commit that waits, or another stage: `None`. Nothing is read here.
+/// In parts, which the views join with ` · `: a row breaks between two,
+/// never inside one that fits (#983).
 pub fn line(
     stage: Stage,
     usual: Usual<'_>,
@@ -40,7 +42,7 @@ pub fn line(
     now_ms: i64,
     tz: &jiff::tz::TimeZone,
     t: &Theme,
-) -> Option<Vec<Span<'static>>> {
+) -> Option<Vec<Vec<Span<'static>>>> {
     let words: Vec<String> = match stage {
         Stage::Review => {
             let Some(Wait::Usual(u)) = usual.review else {
@@ -89,8 +91,14 @@ pub fn line(
         .find(|w| width(w) <= room)
         .or(words.last())?
         .clone();
-    Some(vec![Span::styled(text, t.muted)])
+    let parts = text
+        .split(SEP)
+        .map(|p| vec![Span::styled(p.to_owned(), t.muted)]);
+    Some(parts.collect())
 }
+
+/// What joins the parts of core's words.
+const SEP: &str = " · ";
 
 /// A time "by" in `tz`, up to the next whole minute so it stays true (as
 /// `main_ci_time` rounds a duration): `14:32` today, else with its day
