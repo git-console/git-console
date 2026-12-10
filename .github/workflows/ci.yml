@@ -58,7 +58,7 @@ jobs:
       # rustup is on the runner and installs the version in rust-toolchain.toml.
       - run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e # v2.90.10
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: cargo-deny,cargo-shear
       - run: cargo fmt --all --check
@@ -78,7 +78,7 @@ jobs:
       # only: two PRs that each pass the Notices check can leave it stale
       # together. About 1 minute. The version is the one in notices.yml.
       - if: github.event_name != 'pull_request'
-        uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e # v2.90.10
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: cargo-about@0.9.3
       - name: Third-party notices are current
