@@ -75,6 +75,15 @@ pub enum ItemKind {
     },
 }
 
+impl ItemKind {
+    /// A removal from the merge queue that did not merge the PR: the PR
+    /// left its path. The one rule for the journey and the change log.
+    pub fn is_left_queue(&self) -> bool {
+        matches!(self, Self::Unqueued { reason }
+            if !reason.as_deref().is_some_and(|r| r.eq_ignore_ascii_case("merged")))
+    }
+}
+
 /// An account as the host gave it: its login and its type.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Actor {

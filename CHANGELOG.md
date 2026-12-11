@@ -3012,6 +3012,18 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- Following a change after its merge no longer tells what `main` said
+  before: CI on `main` and a revert came as news when ngt first read the
+  repo, hours after the fact (NEX-438).
+- `ngt watch mine` prints its state and the news of your PRs while the
+  first read of your repos still runs (NEX-438). Before, it printed
+  nothing until that read ended: 26 minutes with 21 repos.
+- A snoozed change that is off track stays snoozed while its CI on main
+  runs again (#1005). Before, the re-run dropped the snooze, and the row
+  came back when the run failed again.
+- `ngt watch mine` and `ngt next --following` no longer say `left_queue`
+  when the merge queue merged the PR (NEX-438). GitHub removes a PR from
+  the queue then too, with the reason `merged`. No alert was wrong.
 - `main is red since it landed` needs proof that main was green when the
   change came, and then says so from the first failure (#670). Before, it
   waited for a second red landing, and it took any older green run as

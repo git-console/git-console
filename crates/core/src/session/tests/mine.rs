@@ -469,6 +469,51 @@ async fn a_signal_gives_the_claim_back() {
     assert_eq!(end["next"], of(&out, "meta")[0]["cursor"]);
 }
 
+/// The Follow soak, 2026-12-11: the first read of 21 repos took 26
+/// minutes, and the loop said nothing until it ended. It goes on beside
+/// the read: it says its state, reads my PRs and prints their news. A
+/// signal in the middle of both reads gives both claims back.
+#[tokio::test(start_paused = true)]
+async fn a_long_read_of_my_world_holds_no_news() {
+    fresh_clock();
+    let dir = Dir::new("mine-long-world");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let state = host(vec![my_pr(1, ReviewDecision::ReviewRequired)]);
+    *state.activity_delay.lock().unwrap() = 30 * MIN;
+    let out = Records::default();
+    let before = Mutex::new((Vec::new(), Vec::new(), 0));
+    let (_hold, gate) = oneshot::channel();
+    let key = crate::next::Source::Mine.section().key;
+    let held = Mutex::new(None);
+    let ctrl_c = async {
+        tokio::time::sleep(2 * MIN).await;
+        let said = states(&out);
+        *state.fallback.lock().unwrap() = Some(vec![my_pr(1, ReviewDecision::ChangesRequested)]);
+        tokio::time::sleep(3 * MIN).await;
+        *before.lock().unwrap() = (said, changes(&out), world_reads(&state));
+        // The next search hangs.
+        *state.gate.lock().unwrap() = Some(gate);
+        tokio::time::sleep(2 * MIN).await;
+        let slot = cache.schedule_state(key.clone()).await.unwrap();
+        *held.lock().unwrap() = slot.next_due_at_ms;
+        Ended::Signal(2)
+    };
+    let at = (&state, &cache, &dir);
+    let ended = run(at, vec![], plan(60 * MIN), ctrl_c, &out).await.unwrap();
+    assert_eq!(ended, Ended::Signal(2));
+    let (said, news, reads) = before.lock().unwrap().clone();
+    assert_eq!(said, ["github"], "it says where the news comes from");
+    assert_eq!(news, ["changes_requested"]);
+    assert_eq!(reads, 1, "the one read of my world still runs");
+    assert!(searches(&state).len() >= 4, "my PRs go on being read");
+    assert!(held.lock().unwrap().is_some(), "a search ran too");
+    // Both claims went back: the next ngt reads at once.
+    let slot = cache.schedule_state(key).await.unwrap();
+    assert_eq!(slot.next_due_at_ms, None, "the claim of my PRs went back");
+    let next = cache.claim_events(clock(), clock() + 60_000, false).await;
+    assert!(next.unwrap(), "the claim of my world went back");
+}
+
 /// A follow file that cannot be read is never "none chosen": the loop
 /// says so once and runs no pass, since a pass would find every chosen
 /// change gone. Once it can be read, the news comes.
@@ -541,6 +586,42 @@ async fn a_refused_token_is_read_again_once() {
             assert_eq!(states(&out), ["github"]);
         }
     }
+}
+
+/// A token refused to the search beside a long read of my world: no
+/// search again with it, no `host_error`, and once that read ends the
+/// token is read again and my PRs at once.
+#[tokio::test(start_paused = true)]
+async fn a_token_refused_beside_a_long_read_is_read_again_after_it() {
+    fresh_clock();
+    let dir = Dir::new("mine-token-beside");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let state = host(vec![my_pr(1, ReviewDecision::ReviewRequired)]);
+    *state.activity_delay.lock().unwrap() = 10 * MIN;
+    let renewed = host(vec![my_pr(1, ReviewDecision::ReviewRequired)]);
+    let out = Records::default();
+    let before = Mutex::new((0, 0));
+    let refuse = async {
+        tokio::time::sleep(90 * SEC).await;
+        (state.answers.lock().unwrap()).push_back(Err(Error::Auth {
+            message: "github.com rejected the token".into(),
+            remediation: "Run `gh auth login` again.".into(),
+        }));
+        tokio::time::sleep(5 * MIN).await;
+        *before.lock().unwrap() = (searches(&state).len(), searches(&renewed).len());
+        tokio::time::sleep(4 * MIN).await;
+        pending::<Ended>().await
+    };
+    let makes = vec![ok(&renewed, &cache, "me@github.com")];
+    let at = (&state, &cache, &dir);
+    let ended = run(at, makes, plan(15 * MIN), refuse, &out).await;
+    assert_eq!(ended.unwrap(), Ended::Timeout);
+    let (with_old, with_new) = *before.lock().unwrap();
+    assert!(with_old >= 2, "the search ran beside the read");
+    assert_eq!(with_new, 0, "the read of my world still ran");
+    assert_eq!(searches(&state).len(), with_old, "no search after it");
+    assert!(searches(&renewed).len() >= 4);
+    assert_eq!(states(&out), ["github"]);
 }
 
 /// `--interval` and more open PRs only make the search slower, and the

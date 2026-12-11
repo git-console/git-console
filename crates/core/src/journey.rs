@@ -494,16 +494,10 @@ pub fn of(input: &Input<'_>) -> Journey {
                 f.items
                     .iter()
                     .filter_map(|i| match &i.kind {
-                        ItemKind::Unqueued { reason }
-                            if !reason
-                                .as_deref()
-                                .is_some_and(|r| r.eq_ignore_ascii_case("merged")) =>
-                        {
-                            Some(Removal {
-                                at_ms: i.at_ms,
-                                reason: reason.clone(),
-                            })
-                        }
+                        ItemKind::Unqueued { reason } if i.kind.is_left_queue() => Some(Removal {
+                            at_ms: i.at_ms,
+                            reason: reason.clone(),
+                        }),
                         _ => None,
                     })
                     .collect(),

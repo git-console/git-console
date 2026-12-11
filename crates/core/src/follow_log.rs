@@ -179,8 +179,11 @@ pub fn facts(
             let kind = match item.kind {
                 ItemKind::Ready => Kind::Ready,
                 ItemKind::Queued => Kind::Queued,
-                ItemKind::Unqueued { .. } => Kind::LeftQueue,
-                ItemKind::Draft | ItemKind::Dismissed { .. } => continue,
+                ItemKind::Unqueued { .. } if item.kind.is_left_queue() => Kind::LeftQueue,
+                // The queue merged it: `merged` says so.
+                ItemKind::Unqueued { .. } | ItemKind::Draft | ItemKind::Dismissed { .. } => {
+                    continue;
+                }
             };
             add(Fact::new(kind, item.at_ms.to_string(), Some(item.at_ms)));
         }
@@ -256,8 +259,10 @@ pub fn facts(
 
 /// A standing as the log keeps it: its stage, track and why, its releases
 /// with the (pre) mark (#949), and the review decision the log last knew
-/// (`None`: not known yet).
-pub fn standing_json(s: &Standing, decision: Option<Decision>) -> String {
+/// (`None`: not known yet). `landing_known`: ngt has read how it landed, so
+/// a later fact of main is a change and not a first look
+/// ([`Found::is_first_look`]).
+pub fn standing_json(s: &Standing, decision: Option<Decision>, landing_known: bool) -> String {
     let (track, why) = match &s.track {
         Track::On => ("on", None),
         Track::Off(why) => ("off", Some(why.as_str())),
@@ -272,6 +277,7 @@ pub fn standing_json(s: &Standing, decision: Option<Decision>) -> String {
         "prerelease": s.prerelease.as_ref().map(|p| &p.name),
         "only_prereleases": s.prerelease.as_ref().is_some_and(|p| p.only),
         "review": decision.map(Decision::as_str),
+        "landing_known": landing_known,
     })
     .to_string()
 }
@@ -293,6 +299,39 @@ pub fn stored_decision(json: Option<&str>) -> Option<Decision> {
     Decision::parse(v.get("review")?.as_str()?)
 }
 
+/// Whether ngt had read how the change landed at a stored
+/// [`standing_json`]. `true` too where it does not say: stored before
+/// 2026-12-11.
+pub fn stored_landing_known(json: Option<&str>) -> bool {
+    let known = |text: &str| {
+        let v: serde_json::Value = serde_json::from_str(text).ok()?;
+        v.get("landing_known")?.as_bool()
+    };
+    json.and_then(known).unwrap_or(true)
+}
+
+/// When a change landed, and when what main says of it came to be, by the
+/// host's times. `None`: not stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Landing {
+    pub landed_at_ms: i64,
+    /// When the Actions runs of its commit ended.
+    pub ci_ended_ms: Option<i64>,
+    /// When the commit that reverts it landed.
+    pub reverted_at_ms: Option<i64>,
+}
+
+impl Landing {
+    pub fn of(landing: &PrLanding, now_ms: i64) -> Option<Self> {
+        let tip = landing.commits.first()?;
+        Some(Self {
+            landed_at_ms: tip.landed_at_ms,
+            ci_ended_ms: tip.timing_at(now_ms).ended_at_ms,
+            reverted_at_ms: tip.reverted_at_ms,
+        })
+    }
+}
+
 /// What one read found of a followed change for the log: its facts and
 /// review decision, of the PR they are about (the change itself, or an
 /// issue's fix), with its standing.
@@ -302,6 +341,28 @@ pub struct Found {
     pub facts: Vec<Fact>,
     pub decision: Option<Decision>,
     pub standing: Standing,
+    /// `None`: how it landed is not read, or it did not land.
+    pub landing: Option<Landing>,
+}
+
+impl Found {
+    /// Whether `fact` is old, though the log sees it now for the first
+    /// time: how the change landed was not read at the pass before, it
+    /// landed before its log began, and nothing dates the fact later. CI
+    /// on main and a revert carry no host time of their own, so a change
+    /// followed after its merge would tell them as news once its repo is
+    /// read (the Follow soak, 2026-12-11).
+    pub fn is_first_look(&self, fact: &Fact, began_ms: i64) -> bool {
+        let Some(l) = self.landing.filter(|l| l.landed_at_ms < began_ms) else {
+            return false;
+        };
+        let at = match fact.kind {
+            Kind::MainPassed | Kind::MainFailed => l.ci_ended_ms,
+            Kind::Reverted => l.reverted_at_ms,
+            _ => return false,
+        };
+        at.is_none_or(|at| at < began_ms)
+    }
 }
 
 /// How far back a read with no cursor goes (`ngt next --following`,

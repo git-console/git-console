@@ -233,3 +233,12 @@ actionable.
   commands, so `visible` in `main.rs` copies the built grammar without
   them. A new hidden flag or command needs nothing more; the bash check
   in `completions_print_a_script_for_each_shell` proves the copy.
+
+- A soak needs no local build (2026-12-11, 44 GiB free): a workflow on a
+  `probe/<topic>` branch builds one Mac binary (`macos-15`, `cargo build
+  --release --locked -p ngt`, about 6 minutes, 10x price) and uploads it.
+  `scripts/follow_soak.py` then follows public PRs with it (NEX-438).
+  When it says `wrong`, look at GitHub first: its first `wrong` was the
+  script's own. A nightly on a schedule and a job that may fail are not in
+  GitHub's rollup. `NGT_LOG=info,ngt_core=debug` gives the time of each
+  repo's read.

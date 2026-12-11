@@ -21,7 +21,7 @@ pub mod issues;
 use crate::merge::{Blocker, QueueEntry, Verdict};
 use crate::review::{Opinions, ReviewNow};
 use crate::session::Section;
-use crate::standing::{Off, Standing, Track};
+use crate::standing::{MainCi, Off, Stage, Standing, Track};
 pub use issues::{IssueRow, IssueSource, IssueUnknown};
 use ngt_proto::{CiState, ReviewDecision};
 
@@ -341,8 +341,8 @@ pub enum Reason {
 }
 
 /// How long a reverted change stays in YOUR MOVE, from its revert (#670):
-/// nothing is left to resolve there. Following keeps it. A choice of the
-/// agents (review of #1004), not yet the founder's.
+/// nothing is left to resolve there. Following keeps it (founder,
+/// 2026-12-11).
 pub const REVERTED_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
 /// The followed PRs that are a row of the queue by where they stand, with
@@ -376,6 +376,21 @@ fn off_reason(standing: &Standing) -> Option<&Off> {
             why @ (Off::Reverted(_) | Off::MainRedSince | Off::MainFailing | Off::LeftQueue(_)),
         ) => Some(why),
         _ => None,
+    }
+}
+
+/// Whether where the change stands says neither that it is back on its
+/// path nor that it is off it (#1005): it merged, and its CI on main has
+/// not ended (a re-run) or was cancelled, or its track is not known.
+fn undecided(standing: &Standing) -> bool {
+    let cancelled = standing.stage == Stage::Unreleased && standing.ci == MainCi::NotKnown;
+    match standing.track {
+        Track::On => standing.stage == Stage::MainCi || cancelled,
+        Track::Unknown(_) => !matches!(
+            standing.stage,
+            Stage::Draft | Stage::Review | Stage::Queue | Stage::Closed | Stage::MergedElsewhere
+        ),
+        Track::Off(_) => false,
     }
 }
 
@@ -932,6 +947,10 @@ pub struct NextQueue {
     /// What is followed was read whole (NEX-438). `false`: a followed PR
     /// off track may be missing, so no snooze of one is dropped.
     pub followed_known: bool,
+    /// The followed PRs that merged and whose CI on main has not ended, or
+    /// whose track is not known: neither back on their path nor off it, so
+    /// no snooze of one is dropped (#1005).
+    pub followed_open: std::collections::BTreeSet<String>,
     /// Why the follow file was not read: my PRs alone are then followed.
     pub followed_problem: Option<String>,
 }
@@ -1399,6 +1418,11 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
         .map(|p| (p.id.repo_db_id, p.id.number))
         .collect();
     let (issues, issue_unknown) = issues::derive(&inputs.issues, &rows, &mine_ids, me);
+    let followed_open = (inputs.followed.iter())
+        .flat_map(|v| v.followed().filter(|r| !r.past_end))
+        .filter(|r| r.standing.as_ref().is_none_or(undecided))
+        .map(|r| r.key().to_string())
+        .collect();
     NextQueue {
         rows,
         unknown,
@@ -1407,6 +1431,7 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
         issue_unknown,
         issue_sources: inputs.issues.syncs,
         followed_known,
+        followed_open,
         followed_problem: inputs.followed.and_then(|v| v.problem.clone()),
     }
 }
@@ -1910,8 +1935,12 @@ pub fn split(mut queue: NextQueue, snoozes: &snooze::Snoozes) -> (Shown, Vec<Str
                 .keys()
                 .filter(|id| !issue_key(id) && !seen.contains(*id))
                 // The searches do not say whether a followed PR is still
-                // off track: what is followed does (NEX-438).
-                .filter(|id| queue.followed_known || !snooze::was_off(&snoozes[*id]))
+                // off track: what is followed does (NEX-438). While its CI
+                // on main runs again, that says nothing new (#1005).
+                .filter(|id| {
+                    (queue.followed_known && !queue.followed_open.contains(*id))
+                        || !snooze::was_off(&snoozes[*id])
+                })
                 .cloned(),
         );
     }
@@ -2983,6 +3012,58 @@ mod tests {
         // Not known: kept. Known, and back on its path: dropped.
         assert!(split(queue_of(None), &snoozes).1.is_empty());
         assert_eq!(split(queue_of(Some(vec![])), &snoozes).1, [id]);
+    }
+
+    /// #1005: a re-run of CI on main, or a standing that is not known, is
+    /// no news: the snooze of a change off track stays, so the row does
+    /// not come back when the run fails again. Once CI passed, or the
+    /// change arrived, the snooze goes. The snooze of an open PR that left
+    /// the queue goes by its own row's rules.
+    #[test]
+    fn a_rerun_of_ci_on_main_keeps_the_snooze() {
+        use crate::followed::tests::{NOW, off, view};
+        use crate::standing::Unknown as NotKnown;
+        let queue_of = |row| {
+            let inputs = Inputs {
+                syncs: Source::ALL.iter().map(|s| (*s, sync(true))).collect(),
+                followed: Some(std::sync::Arc::new(view(vec![row]))),
+                ..Inputs::default()
+            };
+            derive(inputs, NOW)
+        };
+        let red = || off(1, Off::MainRedSince);
+        let at = |stage, track| {
+            let mut row = red();
+            let s = row.standing.as_mut().unwrap();
+            (s.stage, s.track, s.ci) = (stage, track, MainCi::Passed);
+            queue_of(row)
+        };
+        let first = queue_of(red());
+        let id = first.rows[0].pr.id.to_string();
+        let snoozes = snooze::Snoozes::from([(id.clone(), first.rows[0].fingerprint())]);
+        let woken = |q| split(q, &snoozes).1;
+        let unknown = || Track::Unknown(NotKnown::CiNotKnown);
+        assert!(woken(at(Stage::MainCi, Track::On)).is_empty(), "it runs");
+        assert!(woken(at(Stage::MainCi, unknown())).is_empty());
+        assert!(woken(at(Stage::Unreleased, unknown())).is_empty());
+        let mut cancelled = red();
+        let s = cancelled.standing.as_mut().unwrap();
+        (s.stage, s.track, s.ci) = (Stage::Unreleased, Track::On, MainCi::NotKnown);
+        assert!(woken(queue_of(cancelled)).is_empty(), "it was cancelled");
+        // It failed again: still snoozed.
+        let (shown, woke) = split(queue_of(red()), &snoozes);
+        assert_eq!((shown.queue.rows.len(), shown.snoozed.len()), (0, 1));
+        assert!(woke.is_empty());
+        // It passed, or it arrived.
+        assert_eq!(
+            woken(at(Stage::Unreleased, Track::On)),
+            std::slice::from_ref(&id)
+        );
+        assert_eq!(
+            woken(at(Stage::Released, Track::On)),
+            std::slice::from_ref(&id)
+        );
+        assert_eq!(woken(at(Stage::Review, unknown())), [id]);
     }
 
     /// NEX-372: the built-in search for others' PRs finds those I

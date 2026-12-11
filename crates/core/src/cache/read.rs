@@ -5125,6 +5125,7 @@ fn followed_pr_of(
         facts: crate::follow_log::facts(&pr, detail.as_ref(), landing.as_ref(), s, now_ms),
         decision: crate::follow_log::decision(&pr),
         standing: s.clone(),
+        landing: (landing.as_ref()).and_then(|l| crate::follow_log::Landing::of(l, now_ms)),
     });
     let waiting = landing.as_ref().and_then(waiting_of);
     let branch = landing.and_then(|l| l.branch);

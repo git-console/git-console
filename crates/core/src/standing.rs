@@ -2545,6 +2545,40 @@ mod tests {
         );
     }
 
+    /// GitHub also removes a PR from the merge queue when the queue merges
+    /// it, with the reason `merged` (zed-industries/zed#66919,
+    /// 2026-12-11): the change log takes that for no `left_queue` (the
+    /// Follow soak, NEX-438). A removal for another reason, or with none,
+    /// is one, also on a PR that merged later.
+    #[test]
+    fn a_merge_by_the_queue_is_no_left_queue_in_the_log() {
+        use crate::follow_log::{Kind, facts};
+        let left = |reasons: &[Option<&str>]| {
+            let mut v = view(4812);
+            for (i, reason) in (0i64..).zip(reasons) {
+                let at = NOW - HOUR + 2 * i * MIN;
+                items(&mut v).push(Item {
+                    kind: ItemKind::Queued,
+                    at_ms: at,
+                });
+                items(&mut v).push(Item {
+                    kind: ItemKind::Unqueued {
+                        reason: reason.map(Into::into),
+                    },
+                    at_ms: at + MIN,
+                });
+            }
+            let s = of_view(&v, NOW);
+            let found = facts(&v.summary, v.detail.as_ref(), v.landing.as_ref(), &s, NOW);
+            let of = |kind| found.iter().filter(|f| f.kind == kind).count();
+            (of(Kind::Queued), of(Kind::LeftQueue))
+        };
+        assert_eq!(left(&[Some("merged")]), (1, 0));
+        assert_eq!(left(&[Some("MERGED")]), (1, 0));
+        assert_eq!(left(&[Some("failed_checks"), Some("merged")]), (2, 1));
+        assert_eq!(left(&[None]), (1, 1));
+    }
+
     /// The codes are the spec's: a view, the JSON and the log share them.
     #[test]
     fn the_codes_are_those_of_the_spec() {

@@ -30048,6 +30048,66 @@ mod flow_rows {
         assert_eq!(take_news(&again).await, []);
     }
 
+    /// The Follow soak, 2026-12-11: a change followed after its merge, in
+    /// a repo that ngt reads only later. What main said of it before the
+    /// follow is no news; what main said since is. A landing after the
+    /// follow is news whenever CI ended, as is a result of a landing that
+    /// the log knew before.
+    #[tokio::test]
+    async fn what_main_said_before_the_follow_is_no_news() {
+        use crate::follows::{Choice, How, Key};
+        const MIN: i64 = 60_000;
+        // PR #7 landed at `T - MIN`.
+        let cases = [
+            ("ended-before", T, T - 30_000, false),
+            ("ended-since", T, T + 5 * MIN, true),
+            ("landed-since", T - 30 * MIN, T + 5 * MIN, true),
+        ];
+        for (name, began, ended, is_news) in cases {
+            let (_dir, cache) = setup(name, vec![ev(1, "pr_merge", "refs/heads/main", 'b')]).await;
+            merged_prs(&cache, &[(7, 'b')]).await;
+            let follow = Choice {
+                how: How::Follow,
+                at_ms: 1,
+            };
+            let choices: crate::follows::Choices = [(Key::Pr(id(1, 7)).to_string(), follow)].into();
+            // The baseline: how it landed is not read yet.
+            cache.follow_pass(choices.clone(), began).await.unwrap();
+            let failed = WorkflowRun {
+                created_at_ms: T - MIN,
+                started_at_ms: Some(T - MIN),
+                updated_at_ms: Some(ended),
+                ..run(11, 1, "CI", 'b', "failure", 1)
+            };
+            let commits = vec![commit(1, 'b', 0, PrLink::Pr(7), Some("Land"))];
+            let mut read = listed(landed(commits, &[1], vec![failed]), T - DAY);
+            read.chain = Some(crate::landed::ChainUpdate {
+                reset: false,
+                cut_above: None,
+                rows: vec![(oid('b'), 1)],
+            });
+            let now = T + 20 * MIN;
+            cache.record_landed(read, now, now).await.unwrap();
+            cache.follow_pass(choices.clone(), now).await.unwrap();
+            let main: Vec<bool> = (super::change_events(&cache).into_iter())
+                .filter(|(kind, ..)| kind == "main_failed")
+                .map(|(.., silent)| !silent)
+                .collect();
+            assert_eq!(main, [is_news], "{name}");
+            // It stays so: the same fact is stored once.
+            cache.follow_pass(choices, now + 1).await.unwrap();
+            let again = super::change_events(&cache);
+            assert_eq!(
+                again
+                    .iter()
+                    .filter(|(kind, ..)| kind == "main_failed")
+                    .count(),
+                1,
+                "{name}"
+            );
+        }
+    }
+
     /// #905: PR #7 lands as `b`; its push run passed and CodSpeed failed
     /// GitHub's rollup. `c` lands after it with its push run passed and
     /// the rollup `c_state`, with `c_checks` read for a failure, or when

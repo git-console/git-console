@@ -1683,6 +1683,9 @@ that read a slot last goes on; another one takes over 15 s later. With an
 open TUI the TUI reads my world, and my PRs while "My PRs" is on screen;
 the loop reads only the rest, and prints what the TUI's passes find. It
 looks at the cache every 15 s. After a laptop's sleep it reads once.
+The first read of my world can be long: 14 busy repos and 7 small ones took
+26 minutes (2026-12-11). The loop goes on beside it: it reads my PRs, and
+prints the news and the state from what is stored so far.
 
 **Trouble.** A rate limit, no network, an error of GitHub, a repo that
 cannot be read and a follow file that cannot be read do not end it. The

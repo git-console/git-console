@@ -490,7 +490,8 @@ below says.
 As built (schema step 100, `follow_log`):
 - **The facts** of a change (`follow_log::facts`), from stored reads
   only: `opened` (its creation time), `ready`, `queued`, `left_queue`
-  (the detail's journey events, by their times), `checks_failed` and
+  (the detail's journey events, by their times; a removal whose reason is
+  `merged` is the merge, no `left_queue`), `checks_failed` and
   `checks_passed` (the row's CI of the head as of now, not of a draft),
   `merged` and `closed` (once, with the host's time: a state read alone
   knows the end and not when, so the log waits for the read that dates
@@ -521,7 +522,14 @@ As built (schema step 100, `follow_log`):
   `gone_ms`): what moved while the log did not look is no news. A row
   the limit of 500 holds out after it was read is found: its facts are
   stored. A fact the host dates before the change's log
-  began (`began_ms`) is `silent` too. A prerelease is told once:
+  began (`began_ms`) is `silent` too. CI on main and a revert have no
+  host time of their own in the log. So when the log first learns how a
+  change landed (`landing_known` in `standing_json` was false), and it
+  landed before the log began, they are silent, unless a stored time says
+  that they came later: the end of the commit's Actions runs, or the
+  landing of the commit that reverts it (`Found::is_first_look`). Before
+  2026-12-11 they came as news when ngt first read the repo, hours after
+  the fact. A prerelease is told once:
   `prereleased <tag>` after a `released` event of that tag (a log from
   before #904) is silent, and so is `released <tag>` of a repo of
   prereleases only after a `prereleased` event of that tag (#949: the
@@ -576,7 +584,8 @@ As built (schema step 100, `follow_log`):
   A PR of someone else that no list reads keeps the hourly detail read of
   the world sync (#928), so its review and CI events can come an hour
   late; its landing, CI on main, revert and release do not. It runs the
-  pass after each of its reads, and after a read of another ngt that ran
+  pass after each of its reads, each 15 s beside a long read of my world
+  that stored something, and after a read of another ngt that ran
   none (`ngt sync`). With a follow file it cannot read, it runs none.
 
 **Alerts** (#670, founder 2026-11-24; the kinds and the config:
@@ -751,14 +760,17 @@ one reason more. WHY is the standing's long words. WAIT counts from when
 it left its path: the landing (`main_red_since`), the removal from the
 queue, the revert's landing; `?` where no time is stored, and for
 `main_failing`. A reverted change leaves YOUR MOVE 7 days after its
-revert, as nothing is left to resolve (`next::REVERTED_MS`): a choice of
-the coordinating agent (review of #1004), to be confirmed by the founder.
-Following keeps it; one whose revert has no known time stays. Old facts say their age in WAIT. The other off reasons of an open
+revert, as nothing is left to resolve (`next::REVERTED_MS`; founder,
+2026-12-11). Following keeps it; one whose revert has no known time stays. Old facts say their age in WAIT. The other off reasons of an open
 PR (checks, changes requested, a conflict) have their own reasons there,
 for my PRs. Not a row: a muted change, one 30 days past its end, an
 issue, and a PR that ngt has not stored (only Landed knows it, #897):
 Following shows those. `z` snoozes it until it is off track for another
-reason, or its head, CI or review change. A snooze taken before it merged
+reason, or its head, CI or review change. While its CI on main runs
+again or was cancelled, or where it stands is not known, the snooze
+stays, so a run that
+fails again brings no row back (#1005). It goes once CI passed. A snooze
+taken before it merged
 does not hold it. The session derives the queue from what it last sent as
 followed, and sends the queue again when a change went off track or back.
 
@@ -935,4 +947,7 @@ alone).
 Doc 69, section 9. Each `why` has a row in one table test, run through
 every caller. The same facts twice make one event; two processes make
 one event; a partial page, 403, 429 and a timeout make none. A 7-day
-soak on public repos, every event compared with `gh api`.
+soak on public repos, every event compared with `gh api`:
+`scripts/follow_soak.py run <ngt> <dir>`, then `report <dir>`. It follows
+PRs in 14 busy repos through `ngt watch mine`, asks GitHub by queries of
+its own, and also lists what GitHub knows and the log does not.

@@ -147,6 +147,13 @@ an hour each. The loop needs one search a minute for all of them.
 - My world (`events::sync_world`), with its own caps on the details of
   followed PRs (60 an hour) and issues (20 an hour).
 
+**Beside a long read** (2026-12-11, the Follow soak): the first read of my
+world takes minutes on busy repos, and the loop once printed nothing until
+it ended. It now goes on beside that read: each look (15 s) reads my PRs
+under their own claim when they are due, runs the log's pass and prints.
+A token that the host refuses to that search is read again once the long
+read ended: the connect swaps the provider and the cache under it.
+
 **How often.** 60 s after the last read of a slot by any process, while
 something moved in the last hour; the start counts as a move. Then 5
 minutes. `--interval` only makes it slower. The stored backoff and the

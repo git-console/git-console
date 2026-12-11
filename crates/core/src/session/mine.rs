@@ -7,12 +7,14 @@
 //! (a section's slot) and my world (the events' slot). A slot that
 //! another process read lately is left to it: the loop then reads only
 //! the cache. After a read it runs the log's pass, and prints each new
-//! event of the log as `ngt next --following` does.
+//! event of the log as `ngt next --following` does. The first read of my
+//! world can take many minutes: the loop goes on beside it.
 
 use std::collections::HashMap;
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use ngt_proto::PrId;
@@ -22,7 +24,7 @@ use super::claims::Claim;
 use super::{Clock, Connected, Section, ms, sane, schedule, sync_section, token_refused};
 use crate::agent::Cursor;
 use crate::cache::{Cache, SyncStatus};
-use crate::events::{hold_rate_limit, rate_limit_held, sync_world};
+use crate::events::{hold_rate_limit, rate_limit_held, sync_world_with};
 use crate::follows::Choices;
 use crate::provider::Provider;
 use crate::{Error, ErrorCode, Result};
@@ -351,10 +353,13 @@ enum Step {
     Done,
     /// The host refused the token.
     Refused(Error),
+    /// Nobody reads the output.
+    Closed,
 }
 
 struct Loop<P, C> {
-    provider: P,
+    /// Shared with the read of my world, which runs beside the loop.
+    provider: Arc<P>,
     cache: Cache,
     connect: C,
     account: String,
@@ -372,8 +377,8 @@ struct Loop<P, C> {
     follows_error: Option<String>,
     prs: Slot,
     world: Slot,
-    /// The claim of the read that runs now: the end gives it back.
-    claim: Option<Arc<Claim>>,
+    /// The claims of the reads that run now: the end gives them back.
+    claims: Vec<Arc<Claim>>,
     /// When the last rate limit that this loop saw ends, or ended.
     limit_ms: Option<i64>,
     /// Failed searches in a row, for the backoff.
@@ -384,6 +389,9 @@ struct Loop<P, C> {
     asked: HashMap<(PrId, i64), Asked>,
     /// The token was read again since the last good read.
     token_reread: bool,
+    /// The host refused the token to the search beside a read of my world:
+    /// no further search, and the token is read again once that read ends.
+    refused: Option<Error>,
     /// This loop read something since the last pass.
     synced: bool,
     /// The newest attempt of any process on a slot.
@@ -416,7 +424,7 @@ where
     let timeout_ms = i64::try_from(plan.timeout_ms).unwrap_or(i64::MAX);
     let end_ms = started_ms.saturating_add(timeout_ms);
     let mut watch = Loop {
-        provider: connected.provider,
+        provider: Arc::new(connected.provider),
         cache: connected.cache,
         connect: reconnect,
         account: connected.label,
@@ -432,12 +440,13 @@ where
         follows_error: None,
         prs: Slot::default(),
         world: Slot::default(),
-        claim: None,
+        claims: Vec::new(),
         limit_ms: None,
         failures: 0,
         open_prs: None,
         asked: HashMap::new(),
         token_reread: false,
+        refused: None,
         synced: false,
         attempt_ms: None,
         said: None,
@@ -468,11 +477,16 @@ where
             },
         }
     };
-    if let Some(claim) = watch.claim.take()
-        && tokio::time::timeout(GIVE_BACK, claim.give_back())
-            .await
-            .is_err()
-    {
+    let claims = std::mem::take(&mut watch.claims);
+    // Both at once: the second write is in the queue too when the first
+    // waits behind a long one. A slot has one claim, so there are two.
+    let give = async |i: usize| {
+        if let Some(claim) = claims.get(i) {
+            claim.give_back().await;
+        }
+    };
+    let give_back = async { tokio::join!(give(0), give(1)) };
+    if tokio::time::timeout(GIVE_BACK, give_back).await.is_err() {
         tracing::warn!("the sync claim was not given back in time; it runs out");
     }
     match &ended {
@@ -627,7 +641,9 @@ where
     /// for the next look. `false`: nobody reads the output.
     async fn round(&mut self, emit: &mut impl FnMut(Value) -> bool) -> Result<bool> {
         self.read_choices().await;
-        self.sync().await?;
+        if !self.sync(emit).await? {
+            return Ok(false);
+        }
         if !self.news(emit).await? || !self.say(emit).await? {
             return Ok(false);
         }
@@ -666,10 +682,11 @@ where
     }
 
     /// Read the two slots, each when it is due and its claim is won. A
-    /// rate limit, this process's or another's, holds both.
-    async fn sync(&mut self) -> Result<()> {
+    /// rate limit, this process's or another's, holds both. `false`:
+    /// nobody reads the output.
+    async fn sync(&mut self, emit: &mut impl FnMut(Value) -> bool) -> Result<bool> {
         if self.limited().await? {
-            return Ok(());
+            return Ok(true);
         }
         for world in [false, true] {
             // A network that is down fails the next read too.
@@ -679,18 +696,25 @@ where
             let mut again = false;
             loop {
                 let step = if world {
-                    self.read_world(again).await?
+                    self.read_world(again, emit).await?
                 } else {
                     self.read_prs(again).await?
                 };
                 match step {
                     Step::Done => break,
                     Step::Refused(e) => self.reconnect(e).await?,
+                    Step::Closed => return Ok(false),
                 }
                 again = true;
             }
         }
-        Ok(())
+        if let Some(e) = self.refused.take() {
+            self.reconnect(e).await?;
+            if let Step::Refused(e) = self.read_prs(true).await? {
+                return Err(e);
+            }
+        }
+        Ok(true)
     }
 
     /// Whether a stored rate limit holds the account now.
@@ -724,17 +748,22 @@ where
     /// Take `claim` for a read now. `false`: another process holds the
     /// slot, or a rate limit began meanwhile and the claim went back.
     async fn take(&mut self, claim: &Arc<Claim>, now: i64, until: i64) -> Result<bool> {
-        self.claim = Some(claim.clone());
+        self.claims.push(claim.clone());
         if !claim.take(now, until, false).await? {
-            self.claim = None;
+            self.drop_claim(claim);
             return Ok(false);
         }
         if self.limited().await? {
             claim.give_back().await;
-            self.claim = None;
+            self.drop_claim(claim);
             return Ok(false);
         }
         Ok(true)
+    }
+
+    /// The read under `claim` ended: the end does not give it back.
+    fn drop_claim(&mut self, claim: &Arc<Claim>) {
+        self.claims.retain(|c| !Arc::ptr_eq(c, claim));
     }
 
     /// The search for my PRs, then the details their rows are ahead of.
@@ -781,10 +810,10 @@ where
                 ..
             } = self;
             let read = async {
-                sync_section(provider, cache, mine, &setup.sections, clock, *failures)
+                sync_section(&**provider, cache, mine, &setup.sections, clock, *failures)
                     .await
                     .map_err(|f| f.error)?;
-                read_details(provider, cache, choices, asked, clock).await
+                read_details(&**provider, cache, choices, asked, clock).await
             };
             claim.hold(until, clock, read).await
         };
@@ -797,7 +826,7 @@ where
             }
             Err(e) if token_refused(&e) => {
                 claim.give_back().await;
-                self.claim = None;
+                self.drop_claim(&claim);
                 return Ok(Step::Refused(e));
             }
             Err(e) => {
@@ -805,7 +834,7 @@ where
                 self.met(e).await?;
             }
         }
-        self.claim = None;
+        self.drop_claim(&claim);
         let stored = sane(self.cache.schedule_state(key).await?, (self.clock)());
         self.prs = Slot {
             read_ms: Some(now),
@@ -817,7 +846,17 @@ where
 
     /// My world, with the repos of what is followed: what landed, CI on
     /// main, releases, and the followed PRs and issues that no list reads.
-    async fn read_world(&mut self, again: bool) -> Result<Step> {
+    ///
+    /// The first read of many busy repos takes minutes (21 repos: 26
+    /// minutes, 2026-12-11). So the loop goes on beside it, as the TUI
+    /// does: each look reads my PRs when they are due, runs the log's pass
+    /// on what is stored so far, and prints the news and the state. The
+    /// read is polled all the time, so no request of it waits for a look.
+    async fn read_world(
+        &mut self,
+        again: bool,
+        emit: &mut impl FnMut(Value) -> bool,
+    ) -> Result<Step> {
         let now = (self.clock)();
         let stored = self.world_attempt(now).await?;
         self.attempt_ms = self.attempt_ms.max(stored);
@@ -833,17 +872,41 @@ where
             self.world.reader = Some(Reader::Other);
             return Ok(Step::Done);
         }
+        // `state` says who reads while the read runs.
+        self.world.reader = Some(Reader::This);
         let first = now + self.lease_ms(schedule::FEED_FOCUSED);
-        let read = {
-            let sync = sync_world(
-                &self.provider,
-                &self.cache,
-                &self.setup.repos,
-                &self.choices,
-                self.clock,
-            );
-            claim.hold(first, self.clock, sync).await
-        };
+        let (provider, cache) = (self.provider.clone(), self.cache.clone());
+        let (repos, choices) = (self.setup.repos.clone(), self.choices.clone());
+        let (clock, look) = (self.clock, self.waits.look);
+        // Something is stored that no pass saw yet.
+        let stored_more = AtomicBool::new(false);
+        let progress = || stored_more.store(true, Ordering::Relaxed);
+        let no_focus = || None;
+        let sync = sync_world_with(
+            &*provider, &cache, &repos, &choices, clock, &progress, &no_focus,
+        );
+        let mut sync = std::pin::pin!(claim.hold(first, clock, sync));
+        let mut read = None;
+        while read.is_none() {
+            tokio::select! {
+                biased;
+                done = &mut sync => read = Some(done),
+                () = tokio::time::sleep(look) => {
+                    self.synced |= stored_more.swap(false, Ordering::Relaxed);
+                    let mut beside = std::pin::pin!(self.beside(emit));
+                    let someone_reads = loop {
+                        tokio::select! {
+                            done = &mut sync, if read.is_none() => read = Some(done),
+                            more = &mut beside => break more?,
+                        }
+                    };
+                    if !someone_reads {
+                        return Ok(Step::Closed);
+                    }
+                }
+            }
+        }
+        let read = read.expect("the loop above ends with the read");
         self.syncs += 1;
         self.synced = true;
         match read {
@@ -851,18 +914,32 @@ where
             Ok(_) => self.token_reread = false,
             Err(e) if token_refused(&e) => {
                 claim.give_back().await;
-                self.claim = None;
+                self.drop_claim(&claim);
                 return Ok(Step::Refused(e));
             }
             Err(e) => self.met(e).await?,
         }
-        self.claim = None;
+        self.drop_claim(&claim);
         self.world = Slot {
             read_ms: Some(now),
             stored_ms: self.world_attempt((self.clock)()).await?,
             reader: Some(Reader::This),
         };
         Ok(Step::Done)
+    }
+
+    /// One look while my world is read: my PRs when they are due, then the
+    /// news and the state. `false`: nobody reads the output. A refused
+    /// token waits for the end of that read (`refused`): the connect swaps
+    /// the provider and the cache. The stored refusal is no `state` then.
+    async fn beside(&mut self, emit: &mut impl FnMut(Value) -> bool) -> Result<bool> {
+        if self.refused.is_none()
+            && !self.limited().await?
+            && let Step::Refused(e) = self.read_prs(false).await?
+        {
+            self.refused = Some(e);
+        }
+        Ok(self.news(emit).await? && (self.refused.is_some() || self.say(emit).await?))
     }
 
     /// When a process last asked for my world; a time from before a
@@ -906,7 +983,8 @@ where
         match (self.connect)().await {
             Ok(c) if c.same_account(&self.cache) => {
                 // The connect's own handle: it may have rebuilt the cache.
-                (self.provider, self.cache) = (c.provider, c.cache);
+                (self.provider, self.cache) = (Arc::new(c.provider), c.cache);
+                self.refused = None;
                 Ok(())
             }
             Ok(_) => {

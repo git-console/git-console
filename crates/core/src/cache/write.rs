@@ -4609,7 +4609,7 @@ pub(super) fn follow_pass(
     choices: &crate::follows::Choices,
     now_ms: i64,
 ) -> Result<crate::follow_log::Pass> {
-    use crate::follow_log::{Fact, standing_json, stored_decision};
+    use crate::follow_log::{Fact, standing_json, stored_decision, stored_landing_known};
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| Error::cache("begin the log's pass", e))?;
@@ -4713,7 +4713,9 @@ pub(super) fn follow_pass(
                 .and_then(|(_, json, _)| stored_decision(json.as_deref()));
             // A decision not known keeps the one stored.
             let decision = f.decision.or(stored);
-            let json = standing_json(&f.standing, decision);
+            let json = standing_json(&f.standing, decision, f.landing.is_some());
+            let landing_is_new =
+                (log.as_ref()).is_some_and(|(_, json, _)| !stored_landing_known(json.as_deref()));
             let (began, baseline) = match log {
                 Some((began, _, false)) => {
                     let every = now_ms - LOG_PASSED_EVERY_MS;
@@ -4730,7 +4732,7 @@ pub(super) fn follow_pass(
                     (now_ms, true)
                 }
             };
-            let pr = crate::follows::Key::Pr(f.pr).to_string();
+            let pr = crate::follows::Key::Pr(f.pr.clone()).to_string();
             // A PR this change has no event about yet: an issue's fix moved
             // to it. What it knows with no host time is no news.
             let new_pr = !baseline
@@ -4761,8 +4763,10 @@ pub(super) fn follow_pass(
                     .and_then(|rows| rows.collect())
                     .map_err(e("read a change's log"))?
             };
-            for fact in f.facts {
-                let mut silent = baseline || fact.host_ms.map_or(new_pr, |at| at < began);
+            let first_look = |fact: &Fact| landing_is_new && f.is_first_look(fact, began);
+            for fact in &f.facts {
+                let mut silent =
+                    baseline || fact.host_ms.map_or(new_pr, |at| at < began) || first_look(fact);
                 silent |= match fact.kind {
                     // Told as `released` already: no news again.
                     crate::follow_log::Kind::Prereleased => {
@@ -4785,7 +4789,7 @@ pub(super) fn follow_pass(
                     }
                     _ => false,
                 };
-                news.push((key.clone(), pr.clone(), fact, silent));
+                news.push((key.clone(), pr.clone(), fact.clone(), silent));
             }
             let changed = (f.decision)
                 .filter(|d| Some(*d) != stored)
