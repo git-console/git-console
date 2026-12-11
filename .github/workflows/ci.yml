@@ -12,7 +12,7 @@ on:
   pull_request:
     paths: ["**", "!docs/**", "!**.md", "skills/**", "docs/specs/schema.json", "THIRD-PARTY-NOTICES-SYNTAXES.md"]
   schedule:
-    - cron: "41 4 * * *" # daily, on main
+    - cron: "41 4 * * *" # daily, on main, when it changed (see `changed`)
   workflow_dispatch:
 
 permissions:
@@ -29,6 +29,35 @@ env:
   RUSTFLAGS: -D warnings
 
 jobs:
+  # The daily run on a `main` that did not change repeats a result we have
+  # (founder's cap: 20 USD a month). It runs when main moved, when the last
+  # run of this commit did not pass, and each Monday: a test that depends
+  # on the date, or a moved runner image, still shows within a week.
+  # When this job fails, the run goes on.
+  changed:
+    name: did main change
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read # the last runs of this workflow
+    outputs:
+      run: ${{ steps.last.outputs.run }}
+    steps:
+      - id: last
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          WORKFLOW: ci.yml
+        run: |
+          set -euo pipefail
+          last=$(gh api "repos/$GH_REPO/actions/workflows/$WORKFLOW/runs?branch=main&head_sha=$GITHUB_SHA&status=completed&per_page=20" \
+            --jq '[.workflow_runs[] | select(.event == "schedule" or .event == "workflow_dispatch")][0].conclusion // "none"')
+          run=true
+          if [ "$last" = success ] && [ "$(date -u +%u)" != 1 ]; then run=false; fi
+          echo "last run of $GITHUB_SHA: $last, run: $run"
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
   # One job for everything that shares the build: GitHub bills each job
   # by the started minute (NEX-54).
   # Pinned to 24.04 (NEX-141): its wall-clock cache gates depend on the
@@ -36,6 +65,8 @@ jobs:
   # purpose, with the speed job (speed.yml), and compare the gate times.
   check:
     name: fmt, clippy, test, deny, shear
+    needs: changed
+    if: ${{ !cancelled() && needs.changed.outputs.run != 'false' }}
     runs-on: ubuntu-24.04
     # About 20 to 24 min since 2026-12 (cargo test alone about 16 min);
     # two runs stopped at the old 25-min limit on 2026-12-05. A hang must

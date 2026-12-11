@@ -10,7 +10,7 @@ on:
     types: [opened, synchronize, reopened, labeled]
     paths: ["**", "!docs/**", "!**.md", "skills/**", "docs/specs/schema.json"]
   schedule:
-    - cron: "11 5 * * *" # daily, on main
+    - cron: "11 5 * * *" # daily, on main, when it changed (see `changed`)
   workflow_dispatch:
 
 permissions:
@@ -27,14 +27,45 @@ env:
   RUSTFLAGS: -D warnings
 
 jobs:
+  # The daily run on a `main` that did not change repeats a result we have
+  # (founder's cap: 20 USD a month). It runs when main moved, when the last
+  # run of this commit did not pass, and each Monday: a test that depends
+  # on the date, or a moved runner image, still shows within a week.
+  # When this job fails, the run goes on.
+  changed:
+    name: did main change
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read # the last runs of this workflow
+    outputs:
+      run: ${{ steps.last.outputs.run }}
+    steps:
+      - id: last
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          WORKFLOW: speed.yml
+        run: |
+          set -euo pipefail
+          last=$(gh api "repos/$GH_REPO/actions/workflows/$WORKFLOW/runs?branch=main&head_sha=$GITHUB_SHA&status=completed&per_page=20" \
+            --jq '[.workflow_runs[] | select(.event == "schedule" or .event == "workflow_dispatch")][0].conclusion // "none"')
+          run=true
+          if [ "$last" = success ] && [ "$(date -u +%u)" != 1 ]; then run=false; fi
+          echo "last run of $GITHUB_SHA: $last, run: $run"
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
   # Speed gates (NEX-12, ADR 0014). Pinned to 24.04: instruction counts
   # depend on the OS, libc and Valgrind; move on purpose and reset the caps.
   speed:
     name: speed gates
+    needs: changed
     if: >-
+      !cancelled() && needs.changed.outputs.run != 'false' && (
       github.event_name != 'pull_request' ||
       (github.event.action == 'labeled' && github.event.label.name == 'speed') ||
-      (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'speed'))
+      (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'speed')))
     runs-on: ubuntu-24.04
     # About 8 min; 20 on a cold cache (NEX-267, NEX-359).
     timeout-minutes: 30

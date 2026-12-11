@@ -241,7 +241,8 @@ nearest one.
   job bills about 2 minutes, a speed run 8 or more.
   A CI run bills about 21 minutes, and the project spent its monthly
   cap in 11 days (NEX-357). CI and Audit no longer run on pushes to
-  `main`; they run daily there. Push a PR only when it is ready: each
+  `main`; they run daily there, and skip a commit whose last run passed,
+  except on Mondays (job `changed`). Push a PR only when it is ready: each
   push runs CI again, and a cancelled run still bills its minutes.
   Merge `origin/main` into a PR only when it conflicts.
   The check job builds with line tables only
