@@ -4316,9 +4316,13 @@ pub const LOG_KEPT_MS: i64 = 90 * 24 * 60 * 60 * 1000;
 /// - a list read saw it within that limit and says auto-merge is on for
 ///   its head, with no detail of that head within the limit (#948): the
 ///   list keeps it at `queue`, but whether GitHub holds it comes only
-///   from such a detail.
+///   from such a detail;
+/// - or a read of its state alone found it closed after its detail was
+///   read (the Follow soak, 2026-12-11): only a detail says when it
+///   closed, and the log waits for that time, so a PR that no list reads
+///   never told `closed`. Once: the detail read then is newer.
 ///
-/// The first kind goes first: a list reads none of its facts, while the
+/// A closed one goes first: its end is news. Then the first kind: a list reads none of its facts, while the
 /// second has the list's and lacks only its track. In each kind, the
 /// least recently read or tried first. At most `per_sync`, and at most
 /// `per_hour` claims in the last hour over both kinds, counted over every
@@ -4399,7 +4403,7 @@ fn follow_details_due(
     conn.prepare_cached(
         "WITH f AS (
            SELECT p.pk, p.repo_db_id, p.number, p.node_id, p.state, p.head_sha,
-                  p.auto_merge, p.auto_merge_head, p.follow_read_ms,
+                  p.auto_merge, p.auto_merge_head, p.follow_read_ms, p.state_read_ms,
                   d.fetched_at_ms AS detail_ms, d.head_oid AS detail_head,
                   EXISTS (SELECT 1 FROM section_members m
                           WHERE m.pr_pk = p.pk
@@ -4410,15 +4414,18 @@ fn follow_details_due(
            LEFT JOIN pr_detail_state d ON d.pr_pk = p.pk
          )
          SELECT pk, repo_db_id, number, node_id FROM f
-         WHERE state = 'open'
-           AND (follow_read_ms IS NULL OR follow_read_ms <= ?2 OR follow_read_ms > ?3)
-           AND CASE WHEN listed
+         WHERE (follow_read_ms IS NULL OR follow_read_ms <= ?2 OR follow_read_ms > ?3)
+           AND CASE WHEN state = 'closed'
+                 THEN state_read_ms IS NOT NULL
+                      AND (detail_ms IS NULL OR detail_ms < state_read_ms)
+                 WHEN state <> 'open' THEN 0
+                 WHEN listed
                  THEN auto_merge = 'on' AND auto_merge_head = head_sha
                       AND (detail_head IS NOT head_sha
                            OR detail_ms <= ?2 OR detail_ms > ?3)
                  ELSE detail_ms IS NULL OR detail_ms <= ?2 OR detail_ms > ?3
                END
-         ORDER BY listed, max(coalesce(detail_ms, 0), coalesce(follow_read_ms, 0)), pk
+         ORDER BY state = 'open', listed, max(coalesce(detail_ms, 0), coalesce(follow_read_ms, 0)), pk
          LIMIT ?4",
     )
     .and_then(|mut s| {

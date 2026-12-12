@@ -6244,6 +6244,68 @@ async fn followed_details_are_claimed_within_their_caps() {
     assert_eq!(claim(later + hour + 1).await, [6, 1]);
 }
 
+/// The Follow soak, 2026-12-11: a followed PR that no list reads closed,
+/// and only a read of its state alone saw it (#661). Only a detail says
+/// when it closed, so the log waited for one that never came. Its detail
+/// is claimed once its state was read after the detail; a closed PR whose
+/// detail is newer, or that a list fetch stored, is not; a read that failed
+/// is tried again after the hour, as the others.
+#[tokio::test]
+async fn a_followed_pr_closed_by_a_state_read_gets_its_detail_once() {
+    let dir = Dir::new("follow-details-closed");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let hour = crate::standing::DETAIL_OLD_MS;
+    let now = 10 * hour;
+    let mut prs: Vec<PrRecord> = (1..=2).map(|n| pr(1, n, "a", 10)).collect();
+    prs[1].state = PrState::Closed;
+    cache
+        .record_section_fetch(fetch("s", now - hour, true, prs.clone()))
+        .await
+        .unwrap();
+    let gone: Vec<String> = prs.iter().map(|p| p.node_id.clone()).collect();
+    let left = cache.drop_members("s".into(), gone, now - hour, vec![], vec![], now - hour);
+    left.await.unwrap();
+    for p in &prs {
+        let mut d = detail(vec![], vec![]);
+        d.pr = p.clone();
+        cache.record_pr_detail(now - 10, d).await.unwrap();
+    }
+    let claim = |at: i64| {
+        let cache = cache.clone();
+        async move {
+            let got = cache
+                .claim_follow_details(follow_all(2), at, 3, 10)
+                .await
+                .unwrap();
+            got.into_iter()
+                .map(|(id, _)| id.number)
+                .collect::<Vec<u64>>()
+        }
+    };
+    assert!(claim(now).await.is_empty(), "fresh details");
+    // PR 1 closed: a read of its state alone says so.
+    let node = prs[0].node_id.clone();
+    let read = cache.record_left_states(
+        vec![(node.clone(), now + hour)],
+        vec![(node, PrState::Closed)],
+        now,
+    );
+    assert_eq!(read.await.unwrap(), 1);
+    assert_eq!(claim(now + 1).await, [1], "its detail, once");
+    assert!(claim(now + hour / 2).await.is_empty(), "the hour holds");
+    // That read failed: tried again after the hour.
+    assert_eq!(claim(now + hour + 2).await, [1]);
+    // It read the detail of the closed PR: no more.
+    let mut d = detail(vec![], vec![]);
+    d.pr = prs[0].clone();
+    d.pr.state = PrState::Closed;
+    cache.record_pr_detail(now + hour + 3, d).await.unwrap();
+    assert!(
+        claim(now + 3 * hour).await.is_empty(),
+        "read after it closed"
+    );
+}
+
 /// A followed PR for the claims of #948: its head is `head` 40 times, and
 /// the list or the detail says `auto` about auto-merge.
 fn followed_row(n: u64, head: char, auto: Option<crate::merge::AutoMerge>) -> PrRecord {

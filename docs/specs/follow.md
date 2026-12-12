@@ -365,8 +365,11 @@ past that limit. The same read takes a followed open PR that a list read
 saw within the hour when the list says auto-merge is on for its head and
 no detail of that head is under an hour old (#948): the list keeps it at
 `queue`, but whether GitHub holds it (the track: on, or off with a
-blocker) comes only from such a detail. PRs that no list read saw go
-first, as a list reads none of their facts; then these. In each group,
+blocker) comes only from such a detail. So does a followed PR that a
+read of its state alone found closed after its detail was read: only a
+detail says when it closed, and the log tells `closed` only with that
+time (the Follow soak, 2026-12-11). Closed ones go first, then PRs that
+no list read saw, as a list reads none of their facts; then these. In each group,
 the least recently read or tried first. A claim on the row
 (`follow_read_ms`, cache rule 106) holds for that hour, also when the
 read fails, or its batch answers another count of PRs (the log says

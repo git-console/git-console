@@ -3012,6 +3012,10 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- A followed PR that you do not author and that no section holds now
+  tells `closed` when it is closed without a merge (NEX-438). ngt read
+  its detail again only while it was open, and only the detail says when
+  it closed, so the event never came.
 - Following a change after its merge no longer tells what `main` said
   before: CI on `main` and a revert came as news when ngt first read the
   repo, hours after the fact (NEX-438).

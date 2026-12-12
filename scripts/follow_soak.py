@@ -56,6 +56,8 @@ SETTLE_MS = 10 * 60_000
 # has its details read once an hour, under a cap (section 2).
 LATE_MS = 4 * HOUR
 OPEN_MAX = 120
+# How often ngt reads the detail of a followed PR that no list reads.
+DETAIL_MS = HOUR
 GOOD = {"SUCCESS", "NEUTRAL", "SKIPPED"}
 BAD = {"FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ACTION_REQUIRED", "ERROR"}
 
@@ -274,6 +276,11 @@ def compare(event, repo, number):
         ends = [e for _, _, e, _ in every if e]
         if want in said and kind.startswith("main") and ends and max(ends) < event["began_ms"] - OLD_MS:
             return WRONG, f"old news: its checks ended {iso(max(ends))}, followed {iso(event['began_ms'])}"
+        # A PR's own checks: GitHub's rollup counts a cancelled one as a
+        # failure, and ngt says what GitHub says (renovatebot/renovate#48853).
+        # CI on main has the founder's rule: a cancelled check is no failure.
+        if kind == "checks_failed" and "cancelled" in said:
+            return OK, "cancelled checks, as GitHub's rollup counts them"
         if want in said:
             return OK, ""
         state, names = ci_at(every, seen)
@@ -335,8 +342,14 @@ def missing(change, repo, number, have, began, now):
         want("closed", ms(pr["closedAt"]))
     names = {"ReadyForReviewEvent": "ready", "AddedToMergeQueueEvent": "queued",
              "RemovedFromMergeQueueEvent": "left_queue"}
+    end = ms(pr["mergedAt"] or pr["closedAt"])
     for i in pr["timelineItems"]["nodes"]:
         if i.get("reason") == "merged":
+            continue
+        # A PR of someone else has its detail read once an hour while it is
+        # open (follow.md, section 2): a step its end came within the hour of
+        # can be missed by design (zed-industries/zed#68141).
+        if end and end - ms(i["createdAt"]) < DETAIL_MS:
             continue
         want(names[i["__typename"]], ms(i["createdAt"]), str(ms(i["createdAt"])))
     oid = pr["mergeCommit"] and pr["mergeCommit"]["oid"]
