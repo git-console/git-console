@@ -6246,7 +6246,8 @@ async fn followed_details_are_claimed_within_their_caps() {
 
 /// The Follow soak, 2026-12-11: a followed PR that no list reads closed,
 /// and only a read of its state alone saw it (#661). Only a detail says
-/// when it closed, so the log waited for one that never came. Its detail
+/// when it closed, so the log waited for one that never came. The same
+/// for a PR merged into a branch that no landing dates (2026-12-19). Its detail
 /// is claimed once its state was read after the detail; a closed PR whose
 /// detail is newer, or that a list fetch stored, is not; a read that failed
 /// is tried again after the hour, as the others.
@@ -6256,7 +6257,7 @@ async fn a_followed_pr_closed_by_a_state_read_gets_its_detail_once() {
     let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
     let hour = crate::standing::DETAIL_OLD_MS;
     let now = 10 * hour;
-    let mut prs: Vec<PrRecord> = (1..=2).map(|n| pr(1, n, "a", 10)).collect();
+    let mut prs: Vec<PrRecord> = (1..=3).map(|n| pr(1, n, "a", 10)).collect();
     prs[1].state = PrState::Closed;
     cache
         .record_section_fetch(fetch("s", now - hour, true, prs.clone()))
@@ -6274,7 +6275,7 @@ async fn a_followed_pr_closed_by_a_state_read_gets_its_detail_once() {
         let cache = cache.clone();
         async move {
             let got = cache
-                .claim_follow_details(follow_all(2), at, 3, 10)
+                .claim_follow_details(follow_all(3), at, 3, 10)
                 .await
                 .unwrap();
             got.into_iter()
@@ -6292,17 +6293,29 @@ async fn a_followed_pr_closed_by_a_state_read_gets_its_detail_once() {
     );
     assert_eq!(read.await.unwrap(), 1);
     assert_eq!(claim(now + 1).await, [1], "its detail, once");
+    // PR 3 merged into a branch that no landing dates (the second soak,
+    // 2026-12-19: astral-sh/uv#23852 into `release/0.14.0`).
+    let node = prs[2].node_id.clone();
+    let read = cache.record_left_states(
+        vec![(node.clone(), now + hour)],
+        vec![(node, PrState::Merged)],
+        now,
+    );
+    assert_eq!(read.await.unwrap(), 1);
+    assert_eq!(claim(now + 2).await, [3], "merged: its detail, once");
     assert!(claim(now + hour / 2).await.is_empty(), "the hour holds");
-    // That read failed: tried again after the hour.
-    assert_eq!(claim(now + hour + 2).await, [1]);
-    // It read the detail of the closed PR: no more.
-    let mut d = detail(vec![], vec![]);
-    d.pr = prs[0].clone();
-    d.pr.state = PrState::Closed;
-    cache.record_pr_detail(now + hour + 3, d).await.unwrap();
+    // Those reads failed: tried again after the hour.
+    assert_eq!(claim(now + hour + 3).await, [1, 3]);
+    // It read the details of both: no more.
+    for (i, state) in [(0, PrState::Closed), (2, PrState::Merged)] {
+        let mut d = detail(vec![], vec![]);
+        d.pr = prs[i].clone();
+        d.pr.state = state;
+        cache.record_pr_detail(now + hour + 4, d).await.unwrap();
+    }
     assert!(
         claim(now + 3 * hour).await.is_empty(),
-        "read after it closed"
+        "read after they ended"
     );
 }
 
@@ -30113,19 +30126,22 @@ mod flow_rows {
     /// The Follow soak, 2026-12-11: a change followed after its merge, in
     /// a repo that ngt reads only later. What main said of it before the
     /// follow is no news; what main said since is. A landing after the
-    /// follow is news whenever CI ended, as is a result of a landing that
-    /// the log knew before.
+    /// follow is news whenever CI ended. The second soak (2026-12-19): the
+    /// landing was read before the follow and its CI after, though that CI
+    /// had ended before the follow: no news either; ended after it, news.
     #[tokio::test]
     async fn what_main_said_before_the_follow_is_no_news() {
         use crate::follows::{Choice, How, Key};
         const MIN: i64 = 60_000;
         // PR #7 landed at `T - MIN`.
         let cases = [
-            ("ended-before", T, T - 30_000, false),
-            ("ended-since", T, T + 5 * MIN, true),
-            ("landed-since", T - 30 * MIN, T + 5 * MIN, true),
+            ("ended-before", T, T - 30_000, false, false),
+            ("ended-since", T, T + 5 * MIN, true, false),
+            ("landed-since", T - 30 * MIN, T + 5 * MIN, true, false),
+            ("ci-read-late", T, T - 30_000, false, true),
+            ("ci-read-late-since", T, T + 5 * MIN, true, true),
         ];
-        for (name, began, ended, is_news) in cases {
+        for (name, began, ended, is_news, landing_first) in cases {
             let (_dir, cache) = setup(name, vec![ev(1, "pr_merge", "refs/heads/main", 'b')]).await;
             merged_prs(&cache, &[(7, 'b')]).await;
             let follow = Choice {
@@ -30133,7 +30149,22 @@ mod flow_rows {
                 at_ms: 1,
             };
             let choices: crate::follows::Choices = [(Key::Pr(id(1, 7)).to_string(), follow)].into();
-            // The baseline: how it landed is not read yet.
+            let commits = || vec![commit(1, 'b', 0, PrLink::Pr(7), Some("Land"))];
+            let chain = || {
+                Some(crate::landed::ChainUpdate {
+                    reset: false,
+                    cut_above: None,
+                    rows: vec![(oid('b'), 1)],
+                })
+            };
+            if landing_first {
+                // How it landed is read, with no run of its CI yet.
+                let mut read = listed(landed(commits(), &[1], vec![]), T - DAY);
+                read.chain = chain();
+                cache.record_landed(read, began, began).await.unwrap();
+            }
+            // The baseline: CI on main is not known; with `landing_first`
+            // the landing is.
             cache.follow_pass(choices.clone(), began).await.unwrap();
             let failed = WorkflowRun {
                 created_at_ms: T - MIN,
@@ -30141,13 +30172,11 @@ mod flow_rows {
                 updated_at_ms: Some(ended),
                 ..run(11, 1, "CI", 'b', "failure", 1)
             };
-            let commits = vec![commit(1, 'b', 0, PrLink::Pr(7), Some("Land"))];
-            let mut read = listed(landed(commits, &[1], vec![failed]), T - DAY);
-            read.chain = Some(crate::landed::ChainUpdate {
-                reset: false,
-                cut_above: None,
-                rows: vec![(oid('b'), 1)],
-            });
+            let mut read = listed(landed(commits(), &[1], vec![failed]), T - DAY);
+            read.chain = chain();
+            if landing_first {
+                (read.commits, read.events, read.chain) = (vec![], vec![], None);
+            }
             let now = T + 20 * MIN;
             cache.record_landed(read, now, now).await.unwrap();
             cache.follow_pass(choices.clone(), now).await.unwrap();

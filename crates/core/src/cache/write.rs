@@ -4317,13 +4317,15 @@ pub const LOG_KEPT_MS: i64 = 90 * 24 * 60 * 60 * 1000;
 ///   its head, with no detail of that head within the limit (#948): the
 ///   list keeps it at `queue`, but whether GitHub holds it comes only
 ///   from such a detail;
-/// - or a read of its state alone found it closed after its detail was
-///   read (the Follow soak, 2026-12-11): only a detail says when it
-///   closed, and the log waits for that time, so a PR that no list reads
-///   never told `closed`. Once: the detail read then is newer.
+/// - or a read of its state alone found it closed or merged after its
+///   detail was read (the Follow soak, 2026-12-11 and 12-19): only a
+///   detail says when it closed, or when it merged into a branch that is
+///   not the default (no landing dates that), and the log waits for that
+///   time, so a PR that no list reads never told `closed` or `merged`.
+///   Once: the detail read then is newer.
 ///
-/// A closed one goes first: its end is news. Then the first kind: a list reads none of its facts, while the
-/// second has the list's and lacks only its track. In each kind, the
+/// A closed or merged one goes first: its end is news. Then the first
+/// kind: a list reads none of its facts, while the second has the list's and lacks only its track. In each kind, the
 /// least recently read or tried first. At most `per_sync`, and at most
 /// `per_hour` claims in the last hour over both kinds, counted over every
 /// process: each claim stores its time on the row (`follow_read_ms`).
@@ -4415,7 +4417,7 @@ fn follow_details_due(
          )
          SELECT pk, repo_db_id, number, node_id FROM f
          WHERE (follow_read_ms IS NULL OR follow_read_ms <= ?2 OR follow_read_ms > ?3)
-           AND CASE WHEN state = 'closed'
+           AND CASE WHEN state IN ('closed', 'merged')
                  THEN state_read_ms IS NOT NULL
                       AND (detail_ms IS NULL OR detail_ms < state_read_ms)
                  WHEN state <> 'open' THEN 0
@@ -4616,7 +4618,9 @@ pub(super) fn follow_pass(
     choices: &crate::follows::Choices,
     now_ms: i64,
 ) -> Result<crate::follow_log::Pass> {
-    use crate::follow_log::{Fact, standing_json, stored_decision, stored_landing_known};
+    use crate::follow_log::{
+        Fact, standing_json, stored_ci_unknown, stored_decision, stored_landing_known,
+    };
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| Error::cache("begin the log's pass", e))?;
@@ -4723,6 +4727,8 @@ pub(super) fn follow_pass(
             let json = standing_json(&f.standing, decision, f.landing.is_some());
             let landing_is_new =
                 (log.as_ref()).is_some_and(|(_, json, _)| !stored_landing_known(json.as_deref()));
+            let ci_was_unknown =
+                (log.as_ref()).is_some_and(|(_, json, _)| stored_ci_unknown(json.as_deref()));
             let (began, baseline) = match log {
                 Some((began, _, false)) => {
                     let every = now_ms - LOG_PASSED_EVERY_MS;
@@ -4770,7 +4776,8 @@ pub(super) fn follow_pass(
                     .and_then(|rows| rows.collect())
                     .map_err(e("read a change's log"))?
             };
-            let first_look = |fact: &Fact| landing_is_new && f.is_first_look(fact, began);
+            let first_look =
+                |fact: &Fact| f.is_first_look(fact, began, landing_is_new, ci_was_unknown);
             for fact in &f.facts {
                 let mut silent =
                     baseline || fact.host_ms.map_or(new_pr, |at| at < began) || first_look(fact);

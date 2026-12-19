@@ -162,6 +162,10 @@ def runs(repo, oid):
             newest = attempt_ms and r["started_at"] and ms(r["started_at"]) >= attempt_ms
             if verdict in BAD and ended == "SUCCESS" and newest:
                 verdict = "NEUTRAL"
+            # A job that failed because its run was cancelled: the run's
+            # end decides (pnpm/pnpm e992708, 2026-12-13).
+            if verdict in BAD and ended == "CANCELLED" and newest:
+                verdict = "CANCELLED"
             # Two workflows can have a job of one name.
             name = f"{r['check_suite']['id']}/{r['name']}" if event is None else f"{event}/{r['name']}"
             out.append((name, ms(r["started_at"]), ms(r["completed_at"]), verdict))
@@ -269,6 +273,17 @@ def compare(event, repo, number):
         every = runs(repo, subject)
         if every is None:
             return LOOK, "the commit is gone"
+        # A commit inside a push of several has no run of its own: CI ran on
+        # the push's newest commit, and ngt takes that one's (cli.md, NEX-335;
+        # astral-sh/uv 20b5dd7, 2026-12-16).
+        tip = subject
+        if kind.startswith("main") and not every and rollup(repo, subject) is None:
+            later = gh(f"repos/{repo}/compare/{subject}...{pr['default']}?per_page=10") or {"commits": []}
+            for c in later["commits"][:10]:
+                found = runs(repo, c["sha"])
+                if found:
+                    every, tip = found, c["sha"]
+                    break
         want = "failed" if kind.endswith("failed") else "passed"
         # ngt saw the state at its last read, up to 5 minutes before the
         # pass for its own reads and up to an hour for a detail.
@@ -281,8 +296,12 @@ def compare(event, repo, number):
         # CI on main has the founder's rule: a cancelled check is no failure.
         if kind == "checks_failed" and "cancelled" in said:
             return OK, "cancelled checks, as GitHub's rollup counts them"
+        # A PR's head: GitHub's rollup is what ngt shows, and a rollup of a
+        # fixed commit changes only by a re-run.
+        if kind.startswith("checks") and rollup(repo, subject) == {"failed": "FAILURE", "passed": "SUCCESS"}[want]:
+            return OK, "as GitHub's rollup says"
         if want in said:
-            return OK, ""
+            return OK, "" if tip == subject else f"CI of the push's tip {tip[:9]}"
         state, names = ci_at(every, seen)
         why = f"its checks said {state}: {', '.join(names[:4])}"
         if rollup(repo, subject) == {"failed": "FAILURE", "passed": "SUCCESS"}[want]:

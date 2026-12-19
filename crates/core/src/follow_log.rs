@@ -310,6 +310,16 @@ pub fn stored_landing_known(json: Option<&str>) -> bool {
     json.and_then(known).unwrap_or(true)
 }
 
+/// Whether CI on main was not known at a stored [`standing_json`]. `false`
+/// where it does not say.
+pub fn stored_ci_unknown(json: Option<&str>) -> bool {
+    let ci = |text: &str| {
+        let v: serde_json::Value = serde_json::from_str(text).ok()?;
+        Some(v.get("ci")?.as_str()? == MainCi::NotKnown.as_str())
+    };
+    json.and_then(ci).unwrap_or(false)
+}
+
 /// When a change landed, and when what main says of it came to be, by the
 /// host's times. `None`: not stored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -347,21 +357,35 @@ pub struct Found {
 
 impl Found {
     /// Whether `fact` is old, though the log sees it now for the first
-    /// time: how the change landed was not read at the pass before, it
-    /// landed before its log began, and nothing dates the fact later. CI
-    /// on main and a revert carry no host time of their own, so a change
-    /// followed after its merge would tell them as news once its repo is
-    /// read (the Follow soak, 2026-12-11).
-    pub fn is_first_look(&self, fact: &Fact, began_ms: i64) -> bool {
+    /// time. CI on main and a revert carry no host time of their own, so a
+    /// change followed after its merge would tell them as news once its
+    /// repo is read (the Follow soak, 2026-12-11). It is old when the change
+    /// landed before its log began, and
+    /// - how it landed was not read at the pass before (`landing_new`), and
+    ///   nothing dates the fact later; or
+    /// - CI on main was not known at the pass before (`ci_was_unknown`),
+    ///   and its Actions runs ended before the log began: ngt read late
+    ///   what had ended (the second soak, 2026-12-19: jj-vcs/jj#10924's CI
+    ///   ended 19 minutes before the follow).
+    pub fn is_first_look(
+        &self,
+        fact: &Fact,
+        began_ms: i64,
+        landing_new: bool,
+        ci_was_unknown: bool,
+    ) -> bool {
         let Some(l) = self.landing.filter(|l| l.landed_at_ms < began_ms) else {
             return false;
         };
-        let at = match fact.kind {
-            Kind::MainPassed | Kind::MainFailed => l.ci_ended_ms,
-            Kind::Reverted => l.reverted_at_ms,
-            _ => return false,
-        };
-        at.is_none_or(|at| at < began_ms)
+        let before = |at: Option<i64>| at.is_none_or(|at| at < began_ms);
+        match fact.kind {
+            Kind::MainPassed | Kind::MainFailed if landing_new => before(l.ci_ended_ms),
+            Kind::MainPassed | Kind::MainFailed => {
+                ci_was_unknown && l.ci_ended_ms.is_some_and(|at| at < began_ms)
+            }
+            Kind::Reverted => landing_new && before(l.reverted_at_ms),
+            _ => false,
+        }
     }
 }
 

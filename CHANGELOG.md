@@ -3012,6 +3012,10 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- A followed PR that merged into another branch than the default now
+  tells `merged`, as a closed one tells `closed` (NEX-438). And CI on
+  `main` that ended before you followed the change is no news, also when
+  ngt read the landing before and its CI after (NEX-438).
 - A followed PR that you do not author and that no section holds now
   tells `closed` when it is closed without a merge (NEX-438). ngt read
   its detail again only while it was open, and only the detail says when

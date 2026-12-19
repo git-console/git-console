@@ -366,9 +366,11 @@ saw within the hour when the list says auto-merge is on for its head and
 no detail of that head is under an hour old (#948): the list keeps it at
 `queue`, but whether GitHub holds it (the track: on, or off with a
 blocker) comes only from such a detail. So does a followed PR that a
-read of its state alone found closed after its detail was read: only a
-detail says when it closed, and the log tells `closed` only with that
-time (the Follow soak, 2026-12-11). Closed ones go first, then PRs that
+read of its state alone found closed or merged after its detail was
+read: only a detail says when it closed, or when it merged into a branch
+that is not the default (no landing dates that), and the log tells
+`closed` and `merged` only with that time (the Follow soak, 2026-12-11
+and 12-19). Ended ones go first, then PRs that
 no list read saw, as a list reads none of their facts; then these. In each group,
 the least recently read or tried first. A claim on the row
 (`follow_read_ms`, cache rule 106) holds for that hour, also when the
@@ -530,7 +532,10 @@ As built (schema step 100, `follow_log`):
   change landed (`landing_known` in `standing_json` was false), and it
   landed before the log began, they are silent, unless a stored time says
   that they came later: the end of the commit's Actions runs, or the
-  landing of the commit that reverts it (`Found::is_first_look`). Before
+  landing of the commit that reverts it (`Found::is_first_look`). When
+  the log knew how it landed but not its CI on main, and the commit's
+  Actions runs ended before the log began, CI on main is silent too: ngt
+  read late what had ended (the second soak, 2026-12-19). Before
   2026-12-11 they came as news when ngt first read the repo, hours after
   the fact. A prerelease is told once:
   `prereleased <tag>` after a `released` event of that tag (a log from
