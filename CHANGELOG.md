@@ -7,6 +7,10 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- The first three starts of an account say where to begin: `Q shows what
+  needs you, with reasons · ? lists all keys`. The line goes when you open
+  either. An empty queue names `ngt demo` when GitHub has no PR for you
+  (NEX-452).
 - A Claude Code plugin: `claude plugin marketplace add
   torbenlabs97/next-gen-tui`, then `claude plugin install ngt@ngt`, adds the
   skill and the read-only MCP server. The skill is the one of the release,

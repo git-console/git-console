@@ -318,6 +318,23 @@ const fn follow_as(label: &'static str) -> Entry {
     }
 }
 
+/// The line that says where to begin, in the first starts of an account
+/// (NEX-452).
+#[derive(Default)]
+struct StartLine {
+    /// The account's choices let it show; `None` until they come.
+    of_account: Option<bool>,
+    /// A frame showed it.
+    drawn: std::cell::Cell<bool>,
+    /// The session knows that this start showed it.
+    counted: bool,
+    /// The user opened the queue or the help, maybe before the choices came.
+    found: bool,
+}
+
+/// The rows a view needs before the line that says where to begin takes
+/// one (NEX-452).
+const START_ROWS: u16 = 12;
 /// The header is one line, and the hints go to a footer line. Ctrl-E
 /// turns on the large one, a context block and a grid of hints by group
 /// (NEX-253, k9s; NEX-450). It draws from this size only.
@@ -727,6 +744,8 @@ pub struct App {
     /// The user asked for the grid of keys on large terminals (Ctrl-E,
     /// NEX-253, NEX-450), saved per account.
     large_header: bool,
+    /// The line of the list that says where to begin (NEX-452).
+    start_line: StartLine,
     /// The terminal's size at the last frame: Ctrl-E says when the large
     /// header does not fit.
     size: std::cell::Cell<(u16, u16)>,
@@ -912,6 +931,7 @@ impl Sent {
             | Command::DiffWrap(_)
             | Command::DiffOrder { .. }
             | Command::LargeHeader(_)
+            | Command::StartLine { .. }
             | Command::HidePreview(_)
             | Command::HideDiffFiles(_)
             | Command::DiffHideSpace(_)
@@ -1070,6 +1090,7 @@ impl App {
             links: crate::components::Links::default(),
             selection: std::cell::Cell::new(None),
             large_header: false,
+            start_line: StartLine::default(),
             size: std::cell::Cell::new((0, 0)),
             cursor: ngt_core::config::Cursor::default(),
             alerts: std::collections::VecDeque::new(),
@@ -1309,6 +1330,25 @@ impl App {
     pub fn handle_key(&mut self, key: KeyEvent) {
         self.take_key(key);
         self.next_marks_ask();
+        if self.help.is_some() || self.top().name() == crate::components::next::NAME {
+            self.start_line.found = true;
+        }
+        self.count_start();
+    }
+
+    /// Tell the session once that this start showed the line that says
+    /// where to begin, and once that the user needs it no more (NEX-452).
+    fn count_start(&mut self) {
+        if self.start_line.of_account != Some(true) {
+            return;
+        }
+        if self.start_line.found {
+            self.start_line.of_account = Some(false);
+            self.send(Command::StartLine { found: true });
+        } else if self.start_line.drawn.get() && !self.start_line.counted {
+            self.start_line.counted = true;
+            self.send(Command::StartLine { found: false });
+        }
     }
 
     fn take_key(&mut self, key: KeyEvent) {
@@ -4584,6 +4624,7 @@ impl App {
         self.marks_moved(event);
         self.take_update(event);
         self.next_marks_ask();
+        self.count_start();
     }
 
     fn take_update(&mut self, event: &AppEvent) {
@@ -4632,6 +4673,8 @@ impl App {
                 if let Some(picker) = self.theme_picker.take() {
                     self.show_look(picker.before);
                 }
+                // The new account's choices say whether it shows.
+                self.start_line = StartLine::default();
                 // The new account's scope comes after its prefs.
                 self.scope = ngt_core::scope::Active::Off;
                 self.scope_picker = None;
@@ -4936,6 +4979,8 @@ impl App {
             Update::Reading(r) if r.connecting => self.blocked = None,
             Update::Prefs(prefs) => {
                 self.large_header = prefs.large_header;
+                // Also when the choices come again: one start counts once.
+                (self.start_line.of_account).get_or_insert(prefs.start_line());
                 self.pane.set_hidden(prefs.hide_preview);
                 self.prefs = Some(prefs.clone());
             }
@@ -5146,6 +5191,18 @@ impl App {
             }
             None => body,
         };
+        // Where to begin, on the first view alone (NEX-452).
+        let begin = self.start_line.of_account == Some(true)
+            && self.stack.len() == 1
+            && ctx.blocked.is_none()
+            && body.height >= START_ROWS;
+        let [body, row] =
+            Layout::vertical([Constraint::Fill(1), Constraint::Length(u16::from(begin))])
+                .areas(body);
+        if begin {
+            self.start_line.drawn.set(true);
+            frame.render_widget(self.start_row(), row);
+        }
         self.top().render(frame, body, &ctx);
         self.top().render_over(frame, body, &ctx);
         // An overlay covers the view's refs: no links under it.
@@ -5207,6 +5264,19 @@ impl App {
             self.top().disarm();
         }
         self.place_cursor(frame);
+    }
+
+    /// The line that says where to begin (NEX-452).
+    fn start_row(&self) -> crate::components::text::Row<'static> {
+        let t = &self.theme;
+        crate::components::text::Row(Line::from(vec![
+            Span::raw(" "),
+            Span::styled(GLOBAL[NEXT].hint, t.accent),
+            Span::styled(" shows what needs you, with reasons", t.body),
+            Span::styled(" · ", t.faint),
+            Span::styled(GLOBAL[HELP].hint, t.accent),
+            Span::styled(" lists all keys", t.body),
+        ]))
     }
 
     /// With `[ui] cursor = "selection"`, the cursor goes to the start of

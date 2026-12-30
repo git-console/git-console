@@ -1056,6 +1056,10 @@ pub enum Command {
     /// The TUI shows the grid of keys where it fits (`true`) or one line
     /// of them: save it for the account on screen (NEX-253, NEX-450).
     LargeHeader(bool),
+    /// This start showed the line that says where to begin, or the user
+    /// found the queue or the help (`found`): count it for the account on
+    /// screen (NEX-452).
+    StartLine { found: bool },
     /// The PR list hides its preview pane (`true`) or shows it where it
     /// fits: save it for the account on screen (NEX-254).
     HidePreview(bool),
@@ -9978,6 +9982,10 @@ async fn run_loop<P, C, F>(
                 }
                 Some(Command::LargeHeader(large)) => {
                     s.save_prefs(move |p| p.large_header = large);
+                    true
+                }
+                Some(Command::StartLine { found }) => {
+                    s.save_prefs(move |p| p.count_start(found));
                     true
                 }
                 Some(Command::HidePreview(hide)) => {

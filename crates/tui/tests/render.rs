@@ -230,10 +230,12 @@ struct Harness {
 
 /// The preferences of an account that shows the grid of keys (Ctrl-E).
 /// The harness has them, so each view's large snapshots test the grid;
-/// `one_line_header` gives the default.
+/// `one_line_header` gives the default. The user knows the queue:
+/// the line of a new account has its own test (NEX-452).
 fn grid_prefs() -> ngt_core::prefs::Prefs {
     ngt_core::prefs::Prefs {
         large_header: true,
+        first_starts: ngt_core::prefs::FIRST_STARTS,
         ..Default::default()
     }
 }
@@ -262,8 +264,10 @@ impl Harness {
     /// The header as a new account has it: one line, with no grid of
     /// keys on a large terminal (NEX-450).
     fn one_line_header(mut self) -> Self {
-        let prefs = ngt_core::prefs::Prefs::default();
-        self.app.update(&Update::Prefs(prefs));
+        self.app.update(&Update::Prefs(ngt_core::prefs::Prefs {
+            large_header: false,
+            ..grid_prefs()
+        }));
         self
     }
 
@@ -28224,6 +28228,40 @@ mod next_view {
         }
     }
 
+    /// NEX-452: an empty queue names the demo only when GitHub gave no PR
+    /// at all: each search read every match and found none.
+    #[test]
+    fn an_empty_queue_of_a_new_user_names_the_demo() {
+        use ngt_core::next::IssueSource;
+        let empty = |total, complete, issues: Option<SyncStatus>| {
+            let mut s = Shown::default();
+            s.queue.issue_sources = vec![(IssueSource::Assigned, issues)];
+            s.queue.sources = (Source::ALL.iter())
+                .map(|source| {
+                    let mut sync = synced(MIN, None);
+                    sync.total = total;
+                    sync.complete = Some(complete);
+                    (*source, Some(sync))
+                })
+                .collect();
+            let mut h = opened(IconSet::Unicode);
+            answered(&mut h, s, false, None);
+            h.screen(100, 24)
+        };
+        let demo = "ngt demo in a shell shows ngt with demo data";
+        let read = || Some(synced(MIN, None));
+        let new = empty(Some(0), true, read());
+        assert!(new.contains("Nothing waits on you"), "{new}");
+        assert!(new.contains(demo), "{new}");
+        for (total, complete) in [(Some(3), true), (Some(0), false), (None, true)] {
+            assert!(!empty(total, complete, read()).contains(demo));
+        }
+        assert!(
+            !empty(Some(0), true, None).contains(demo),
+            "issues not read"
+        );
+    }
+
     #[test]
     fn next_issues_80x24() {
         insta::assert_snapshot!(with_issues(IconSet::Unicode).screen(80, 24));
@@ -39753,6 +39791,84 @@ mod header_size {
             screen.contains("the keys by group show from 120x35"),
             "{screen}"
         );
+    }
+
+    /// NEX-452: in the first starts of an account the list says where to
+    /// begin. The line goes for good when the queue or the help opens; the
+    /// session counts the starts.
+    #[test]
+    fn a_new_account_reads_where_to_begin() {
+        let words = "Q shows what needs you, with reasons · ? lists all keys";
+        let start = |icons, first_starts| {
+            let mut h = Harness::new(icons).with(normal());
+            // A new `App`, as a new start: the harness told its own the
+            // choices of a user who knows ngt.
+            let (tx, commands) = mpsc::channel(8);
+            let theme = Theme::new(icons, false);
+            h.app = App::new(theme, ngt_core::session::Section::defaults(), tx);
+            h.commands = commands;
+            h.app.set_now(NOW);
+            let prefs = ngt_core::prefs::Prefs {
+                first_starts,
+                ..Default::default()
+            };
+            h.app.update(&Update::Prefs(prefs));
+            h.with(normal())
+        };
+        let count = |found| Command::StartLine { found };
+        for key in ['Q', '?'] {
+            let mut h = start(IconSet::Unicode, 0);
+            assert!(!commands_of(&mut h).contains(&count(false)), "not drawn");
+            assert!(h.screen(80, 24).contains(words));
+            h.press(KeyCode::Char('j'));
+            assert!(h.screen(80, 24).contains(words), "a move keeps it");
+            // The choices can come again: one start counts once.
+            let again = ngt_core::prefs::Prefs::default();
+            h.app.update(&Update::Prefs(again));
+            assert!(h.screen(80, 24).contains(words));
+            h.press(KeyCode::Char('k'));
+            let sent = commands_of(&mut h);
+            assert_eq!(sent.iter().filter(|c| **c == count(false)).count(), 1);
+            h.press(KeyCode::Char(key));
+            assert!(commands_of(&mut h).contains(&count(true)), "{key}");
+            assert!(!h.screen(80, 24).contains(words), "{key}");
+            h.press(KeyCode::Esc);
+            let screen = h.screen(80, 24);
+            assert!(!screen.contains(words), "{key}: {screen}");
+        }
+        // The help opened before the account's choices came.
+        let mut h = start(IconSet::Unicode, 0);
+        let account = |label: &str, previous: Option<&str>| Update::Account {
+            label: label.into(),
+            previous: previous.map(Into::into),
+        };
+        h.app.update(&account("a@github.com", None));
+        h.app.update(&account("b@github.com", Some("a@github.com")));
+        assert!(!h.screen(80, 24).contains(words), "b's choices come next");
+        h.press(KeyCode::Char('?'));
+        h.app
+            .update(&Update::Prefs(ngt_core::prefs::Prefs::default()));
+        h.press(KeyCode::Esc);
+        assert!(!h.screen(80, 24).contains(words));
+        assert!(commands_of(&mut h).contains(&count(true)));
+        // Another account has its own count.
+        h.app.update(&account("c@github.com", Some("b@github.com")));
+        h.app
+            .update(&Update::Prefs(ngt_core::prefs::Prefs::default()));
+        assert!(h.with(normal()).screen(80, 24).contains(words), "c is new");
+        let mut h = start(IconSet::Unicode, 2);
+        assert!(h.screen(80, 24).contains(words), "the third start");
+        assert!(!h.screen(80, 10).contains(words), "no room for it");
+        h = start(IconSet::Unicode, ngt_core::prefs::FIRST_STARTS);
+        assert!(!h.screen(80, 24).contains(words), "the fourth start");
+        assert!(!commands_of(&mut h).contains(&count(false)));
+        for (name, icons, w, rows) in [
+            ("start_80x24", IconSet::Unicode, 80, 24),
+            ("start_200x50", IconSet::Unicode, 200, 50),
+            ("start_ascii_80x24", IconSet::Ascii, 80, 24),
+        ] {
+            insta::assert_snapshot!(name, start(icons, 0).screen(w, rows));
+        }
     }
 
     /// What a new account sees on a large terminal: each place with one

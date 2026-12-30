@@ -903,6 +903,7 @@ impl Demo {
             | Command::HideDrafts(_)
             | Command::DiffWrap(_)
             | Command::LargeHeader(_)
+            | Command::StartLine { .. }
             | Command::HidePreview(_)
             | Command::HideDiffFiles(_)
             | Command::DiffHideSpace(_)

@@ -30,7 +30,8 @@ prints the path.
 - Choices made in the TUI are not config: the draft switch (Ctrl-D),
   each section's order (`s`, NEX-159), the diff's files pane hidden
   with `t` on a wide screen and its whitespace choice (`_`, NEX-258)
-  and the scope in use (`S`, NEX-321) live per account in
+  and the scope in use (`S`, NEX-321) live per account, with the count
+  of first starts that say where to begin (NEX-452), in
   `<state dir>/prefs/<host>-<user id>.json`, which ngt writes
   (`docs/specs/cli.md`). There is no config key for a default order.
   The diff's seen hunks (NEX-258) live in

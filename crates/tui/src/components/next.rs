@@ -2538,6 +2538,16 @@ impl NextView {
             .max()
     }
 
+    /// Each PR search read every match, and GitHub gave none (NEX-452).
+    fn no_prs_at_all(&self) -> bool {
+        self.shown.as_ref().is_some_and(|s| {
+            let none = |sync: &Option<ngt_core::cache::SyncStatus>| {
+                (sync.as_ref()).is_some_and(|s| s.complete == Some(true) && s.total == Some(0))
+            };
+            !s.queue.sources.is_empty() && s.queue.sources.iter().all(|(_, s)| none(s))
+        })
+    }
+
     /// The built-in searches that never synced, and how many there are.
     fn unread_searches(&self) -> (usize, usize) {
         let Some(s) = &self.shown else {
@@ -3456,6 +3466,15 @@ impl Component for NextView {
                 form::says(&format!("Nothing waits on you{within}"), &[], t)
             };
             let mut lines = vec![line];
+            // A new user has nothing to see here yet (NEX-452).
+            if !self.snoozed() && unread == 0 && self.no_prs_at_all() {
+                let what = "No open PR of yours, and none asks for your review";
+                lines.push(form::says(
+                    what,
+                    &[("ngt demo", "in a shell shows ngt with demo data")],
+                    t,
+                ));
+            }
             lines.extend(self.outside_line(usize::MAX, t));
             form::draw(frame, body, lines);
             return;

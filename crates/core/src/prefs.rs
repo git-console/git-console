@@ -62,9 +62,45 @@ pub struct Prefs {
     /// comes back with one key.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recent_scopes: Vec<String>,
+    /// How many starts showed the line that says where to begin
+    /// (NEX-452); `FIRST_STARTS` once the user found the queue or the
+    /// help. Default: a new account.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub first_starts: u8,
+}
+
+/// The starts that show the line that says where to begin (NEX-452).
+pub const FIRST_STARTS: u8 = 3;
+
+fn is_zero(n: &u8) -> bool {
+    *n == 0
 }
 
 impl Prefs {
+    /// The choices of a file that cannot be read: the defaults, but for an
+    /// account that has started before. A start then writes nothing
+    /// (NEX-452).
+    fn not_read() -> Self {
+        Self {
+            first_starts: FIRST_STARTS,
+            ..Self::default()
+        }
+    }
+
+    /// This start shows the line that says where to begin (NEX-452).
+    pub fn start_line(&self) -> bool {
+        self.first_starts < FIRST_STARTS
+    }
+
+    /// One start showed that line, or (`found`) the user needs it no more.
+    pub fn count_start(&mut self, found: bool) {
+        self.first_starts = if found {
+            FIRST_STARTS
+        } else {
+            self.first_starts.saturating_add(1).min(FIRST_STARTS)
+        };
+    }
+
     /// The order of the section with this key.
     pub fn sort(&self, section: &str) -> Order {
         self.sorts.get(section).map(Order::from).unwrap_or_default()
@@ -107,12 +143,12 @@ pub fn load(path: &Path) -> Prefs {
     match std::fs::read_to_string(path) {
         Ok(text) => serde_json::from_str(&text).unwrap_or_else(|e| {
             tracing::warn!("cannot read the view choices {}: {e}", path.display());
-            Prefs::default()
+            Prefs::not_read()
         }),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Prefs::default(),
         Err(e) => {
             tracing::warn!("cannot read the view choices {}: {e}", path.display());
-            Prefs::default()
+            Prefs::not_read()
         }
     }
 }
@@ -218,7 +254,8 @@ mod tests {
         std::fs::write(&path, r#"{"hide_drafts":true,"sort":"size"}"#).unwrap();
         assert_eq!(load(&path), hide);
         std::fs::write(&path, "{not json").unwrap();
-        assert_eq!(load(&path), Prefs::default());
+        assert_eq!(load(&path), Prefs::not_read());
+        assert!(!Prefs::not_read().start_line(), "a start writes nothing");
         let other = AccountId {
             host: Host::github_com(),
             user_db_id: 7,
@@ -264,6 +301,23 @@ mod tests {
             serde_json::from_str(r#"{"hide_drafts":true,"diff_order":"risk"}"#).unwrap();
         assert!(newer.hide_drafts);
         assert_eq!(newer.diff_order(), Files::Path);
+    }
+
+    /// NEX-452: three starts show the line that says where to begin, or
+    /// fewer when the user finds the queue or the help first.
+    #[test]
+    fn three_starts_say_where_to_begin() {
+        let mut p = Prefs::default();
+        for _ in 0..FIRST_STARTS {
+            assert!(p.start_line());
+            p.count_start(false);
+        }
+        assert!(!p.start_line());
+        p.count_start(false);
+        assert_eq!(p.first_starts, FIRST_STARTS);
+        let mut p = Prefs::default();
+        p.count_start(true);
+        assert!(!p.start_line());
     }
 
     /// NEX-159: each section keeps its order. A newer ngt's order name

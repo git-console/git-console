@@ -297,6 +297,14 @@ is the form for a column or a cut line; wide is the form for text.
   blank row stands under the top line. The hints say first what to do
   with the row, then the queue, then the row's diff and checks, then the
   other places.
+- In the first three starts of an account the PR list ends with one line
+  that says where to begin (NEX-452): `Q shows what needs you, with
+  reasons · ? lists all keys`. It goes for good when the queue (also at
+  its Following tab, `F`) or the help opens. It takes a row only where the
+  view keeps 11, and never beside a problem that stops every read. A start
+  counts when a frame showed the line. The count is in the prefs file; with
+  a file that cannot be read the line does not show. `ngt demo` has no
+  such line.
 - After Ctrl-E, on large terminals (120x35 and up): a context block and
   a hint grid grouped by purpose (navigate, act, view, go to), then a
   last column, MORE (founder, 2026-11-03, NEX-293). Each heading names
@@ -1995,7 +2003,8 @@ is the form for a column or a cut line; wide is the form for text.
   read: CI or a review GitHub did not give, and a list GitHub cut, stay
   unknown after a sync. While a stored rate limit holds
   the searches, `r` is not offered, and an empty queue says `Rate
-  limited: wait 1m.`
+  limited: wait 1m.` When every search was read whole and GitHub gave no
+  PR at all, the empty queue names `ngt demo` in a second line (NEX-452).
   A row whose issue other open PRs also close has a line under it per
   such issue (founder 2026-11-02): `≃ 3 open PRs link issue #4402 · 1
   by bots`, the glyph in the accent under the PR column, the words
