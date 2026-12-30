@@ -247,7 +247,7 @@ is the form for a column or a cut line; wide is the form for text.
 | Checks counted on the CHECKS line | `2 failed, 1 running · 41 passed` | `✗ 2 ◉ 1 ✓ 41` |
 | Bot | `dependabot (bot)` | `dependabot` with a muted `b`, never cut off |
 | You | `you` | `you` |
-| New since your visit | `new` | `•` |
+| New since your visit, or changed by a read | `new` | `✦` (ascii `$`), in every view |
 | Hidden by a filter, by the scope | `12 of 40`, `3 outside scope` | same |
 
 - AGE is always the time since the PR or issue was opened.
@@ -507,7 +507,7 @@ is the form for a column or a cut line; wide is the form for text.
   Health follow the repos alone; beside a release's own count, the
   rows listed say `· 4 in this window and scope` while people are hidden.
   Landed whose people hide every landing keeps its tabs, and Health its
-  checks. While the people stop a mark, the look says `◉ 10 new, or not
+  checks. While the people stop a mark, the look says `✦ 10 new, or not
   seen without the scope` (`nothing new in the scope`), with no time,
   and `--since last` names its window by the mark (`since the last mark,
   3h ago`) in the header, on the By PR tab and in the fact. A term the view has no field for is
@@ -632,10 +632,11 @@ is the form for a column or a cut line; wide is the form for text.
   known`) after them; then a rule to the end of the line when it fits.
   When the tabs do not fit, the other tabs' names give way one at a
   time from the right (NEX-340): `[1 All 45]  2 Red 14   3 Reverts 0
-  4 2   5 24   6 45`.
+  4 2   5 24   6 45`. A tab with no count (Landed's Health) gives its
+  name last: `7` alone says nothing.
   Each PR list tab counts its section as stored, the PRs in the scope
   but not under the `/` filter (the filter has its own count): `[1 Needs
-  my review 7]  2 My PRs 3   3 Failing checks (2 of 5)   4 Involved ?`.
+  my review 7]  2 My PRs 3   3 My failing PRs (2 of 5)   4 Involved ?`.
   `?` (muted) is a section that never synced; `(2 of 5)` or `(2+)` (in
   warn, on screen too) a section whose last read stopped short or that
   the list cuts at its limit. Under a scope a short count is the PRs in
@@ -1072,8 +1073,11 @@ is the form for a column or a cut line; wide is the form for text.
   to ADR 0005's width rule; ascii ` .:-=+*#`): red where one failed CI,
   with a `✗` row under red hours so colour is not needed; `⋅` (ascii
   `?`) for an hour not read whole, never a bar of 0; blank for a read
-  hour with none. A window wider than the terminal merges hours (per 2,
-  3, 6, 12 hours or per day) and says so; a legend follows when it fits.
+  hour with none. It shows from a view of about 45 rows (NEX-451): in a
+  shorter one those two rows go to the landings, and the summary, the red
+  line and the rows still say what is red. A window wider than the
+  terminal merges hours (per 2, 3, 6, 12 hours or per day) and says so;
+  a legend follows when it fits.
   The row under the bar names where it starts (`−24h`, `−7d`) and holds
   the `✗` marks.
   An hour is read only when every repo synced after its end, the event
@@ -1139,9 +1143,9 @@ is the form for a column or a cut line; wide is the form for text.
   turned red tints the red line. A wider read (`m`) marks nothing.
   "New since you looked" (NEX-380, founder 2026-11-13, option B): a
   landing ngt mapped after your last look has the tag `new`, in the
-  `new` tone, not activity's `◉`: in Landed `◉` already means running
-  CI, in the same colour. No column moves. The header says it in
-  activity's words, first after the title: `◉ 3 new since you looked
+  `new` tone. `◉` never means new, and `✦` is on the rows that a read
+  changed (NEX-451). No column moves. The header says it in
+  activity's words, first after the title: `3 new since you looked
   2h ago`, or `nothing new since you looked 2h ago` (muted); `--since
   last` says its window there only, and an empty one says `Nothing new
   since you looked · :landed shows the last 24 hours`. A look from
@@ -2540,8 +2544,8 @@ is the form for a column or a cut line; wide is the form for text.
            CI on main usually done by 10:23 (20 landings)
    When    since 14m ago · as of 3m ago
   ```
-  The tab's row says nothing: its words cell holds at most 44 cells,
-  too narrow even for the count. Under 120x30 there is no preview; the
+  The tab's row says nothing: its words cell is often too narrow even
+  for the count. Under 120x30 there is no preview; the
   PR view says it. `Cache::followed` reads it in the session's read of
   what is followed, never in a frame: it groups the rows by the repo
   they wait in (an issue's fix's), measures each repo once for all its

@@ -806,7 +806,8 @@ Until the session sent what is followed there is no tab 3 and no tab 4
 footer, help or palette.
 
 The Following tab: off track, on the way, arrived; in each the newest
-change first, one with no known time last. Off needs a fact. An end stays
+change first, one with no known time last (`?` under SINCE, NEX-451: no
+stored fact says when it began). Off needs a fact. An end stays
 an end, also when its track is not known. Anything else that is not known
 is on the way, and says so. A row that a read put off track is marked until
 it is chosen, as the queue's changes (in this session: the marks of another
@@ -818,7 +819,9 @@ says it first (`2 outside (2 off), 5 here`) and cuts the rest.
 
 The title keeps 20 cells from 80 columns on; the words take the rest, in
 their short form where it must be, and the reference gives its cells before
-them. The preview has the words in full, since when, and as of when.
+them. On a wide screen the title column ends at the longest title, so the
+path stands beside it, also in Shipped (NEX-451). The preview has the
+words in full, since when, and as of when.
 Under the Path it says how long the thing the row waits on usually takes,
 on a muted row, in the PR view's words (`waits::line`; design.md has the
 rules): in review and waiting for one (neither approved nor sent back with

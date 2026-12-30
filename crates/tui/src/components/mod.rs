@@ -269,14 +269,16 @@ pub(crate) fn held_window(at_ms: i64, now_ms: i64) -> String {
 
 /// The look's words, first after a feed's title (NEX-340), and whether
 /// they say that something is new. `held`: the scope's people stop the
-/// marks, so ngt does not know what the user saw nor when.
-pub(crate) fn look_words(new: u64, held: bool, when: &str, icon: &str) -> (String, bool) {
+/// marks, so ngt does not know what the user saw nor when. `icon`: the
+/// glyph that marks the new rows; `None` where they have the word `new`.
+pub(crate) fn look_words(new: u64, held: bool, when: &str, icon: Option<&str>) -> (String, bool) {
+    let icon = icon.map_or_else(String::new, |i| format!("{i} "));
     // No "new" mark beside 0 (NEX-278).
     let words = match (new, held) {
         (0, true) => "nothing new in the scope".to_owned(),
         (0, false) => format!("nothing new since you looked {when}"),
-        (n, true) => format!("{icon} {n} new, or not seen without the scope"),
-        (n, false) => format!("{icon} {n} new since you looked {when}"),
+        (n, true) => format!("{icon}{n} new, or not seen without the scope"),
+        (n, false) => format!("{icon}{n} new since you looked {when}"),
     };
     (words, new > 0)
 }

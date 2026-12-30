@@ -232,9 +232,11 @@ impl Columns {
     /// The title first: it says what the row is, and the preview has the
     /// words in full. Then the words in their short form, then the
     /// reference; what is left goes to the title until it reads well, to
-    /// the words in their long form, and to the title. `widest` is the
-    /// rows' widest reference and words.
-    fn of(widest: (usize, usize), cols: usize) -> Self {
+    /// the words in their long form, to the title, up to the longest one
+    /// (past it the path would stand far from its row, NEX-451), and to
+    /// the widest words.
+    /// `widest` is the rows' widest reference, words and title.
+    fn of(widest: (usize, usize, usize), cols: usize) -> Self {
         // One free cell at the end.
         let fixed = LEAD + GAP + CELLS + GAP + GAP + AGO_W + 1;
         let mut reference = widest.0.clamp(9, REFERENCE);
@@ -263,7 +265,8 @@ impl Columns {
         }
         give(&mut words, widest.1.min(WORDS));
         if title > 0 {
-            give(&mut title, usize::MAX);
+            give(&mut title, widest.2);
+            give(&mut words, widest.1);
         } else {
             give(&mut words, usize::MAX);
         }
@@ -300,6 +303,14 @@ fn held(view: &FollowedView, scope: Option<&Scope>) -> (Vec<usize>, Vec<usize>) 
     (0..view.rows.len())
         .filter(|&i| view.rows[i].follow != Follow::Muted)
         .partition(|&i| scope.is_none_or(|s| view.rows[i].in_scope(s)))
+}
+
+/// What stands before the title of a row that is not a PR.
+fn kind_mark(row: &FollowedRow) -> &'static str {
+    match row.what {
+        What::Issue(..) => "[issue] ",
+        What::Pr(..) => "",
+    }
 }
 
 /// What is said of some rows.
@@ -380,9 +391,9 @@ pub struct Following {
     /// Rows that a read put off track, not chosen since.
     marks: HashSet<Key>,
     repos: Repos,
-    /// The widest reference and words; measured at the first frame after a
+    /// The widest reference, words and title; measured at the first frame after a
     /// change.
-    widest: Cell<Option<(usize, usize)>>,
+    widest: Cell<Option<(usize, usize, usize)>>,
     /// The local time zone (ADR 0020): main CI's clock time is said in it.
     tz: jiff::tz::TimeZone,
 }
@@ -756,17 +767,19 @@ impl Following {
         }
     }
 
-    /// The widest reference and words, not measured in each frame.
-    fn widest(&self, now_ms: i64, t: &Theme) -> (usize, usize) {
+    /// The widest reference, words and title, not measured in each frame.
+    fn widest(&self, now_ms: i64, t: &Theme) -> (usize, usize, usize) {
         if let Some(w) = self.widest.get() {
             return w;
         }
         let rows = self.held.iter().map(|&i| &self.view.rows[i]);
-        let mut w = (0, 0);
+        let mut w = (0, 0, 0);
         for r in rows {
             let reference = columns::cells(self.repos.shown(&r.repo)) + columns::number(r.number());
             w.0 = w.0.max(reference);
             w.1 = w.1.max(width(&words(r, usize::MAX, now_ms, t)));
+            let title = r.title().map_or(0, |title| width(&clean(title)));
+            w.2 = w.2.max(width(kind_mark(r)) + title);
         }
         self.widest.set(Some(w));
         w
@@ -886,10 +899,7 @@ impl Following {
             Span::raw(" ".repeat(GAP)),
         ];
         if c.title > 0 {
-            let issue = match row.what {
-                What::Issue(..) => "[issue] ",
-                What::Pr(..) => "",
-            };
+            let issue = kind_mark(row);
             let (title, style) = match row.title() {
                 Some(title) => (clean(title), t.body),
                 None => ("title not read".to_owned(), t.faint),
@@ -900,8 +910,13 @@ impl Following {
         }
         spans.extend(cells(row, now_ms, t).unwrap_or_else(|| vec![Span::raw(" ".repeat(CELLS))]));
         let said = words(row, c.words, now_ms, t);
-        let since = row.standing.as_ref().and_then(|s| s.since_ms);
-        let since = since.map_or_else(String::new, |at| ago(now_ms, at));
+        // A time that no stored fact says is not known, never a blank.
+        // A row with no path has no such time.
+        let since = match row.standing.as_ref().and_then(|s| s.since_ms) {
+            Some(at) => ago(now_ms, at),
+            None if row.has_path() => "?".to_owned(),
+            None => String::new(),
+        };
         spans.extend([
             Span::raw(" ".repeat(GAP)),
             Span::styled(fit(&said, c.words, ell), tone(row, t)),
@@ -1743,18 +1758,22 @@ mod tests {
     #[test]
     fn the_title_comes_first() {
         for (reference, said) in [(9, 18), (24, 60), (60, 400), (9, 400), (60, 15)] {
-            for cols in 78..260 {
-                let c = Columns::of((reference, said), cols);
-                assert!(c.title >= TITLE, "{cols}: {c:?}");
-                assert!(c.words >= said.min(WORDS_MIN), "{cols}: {c:?}");
-            }
-            for cols in 50..78 {
-                let c = Columns::of((reference, said), cols);
-                assert!(c.words >= said.min(WORDS_MIN), "{cols}: {c:?}");
+            for longest in [5, 60, 400] {
+                let of = |cols| Columns::of((reference, said, longest), cols);
+                for cols in 78..260 {
+                    let c = of(cols);
+                    assert!(c.title >= TITLE, "{cols}: {c:?}");
+                    assert!(c.title <= longest.max(TITLE_GOOD), "{cols}: {c:?}");
+                    assert!(c.words >= said.min(WORDS_MIN), "{cols}: {c:?}");
+                }
+                for cols in 50..78 {
+                    let c = of(cols);
+                    assert!(c.words >= said.min(WORDS_MIN), "{cols}: {c:?}");
+                }
             }
         }
         // Room for all: the long words.
-        assert_eq!(Columns::of((18, 33), 130).words, 33);
+        assert_eq!(Columns::of((18, 33, 60), 130).words, 33);
     }
 
     /// No row passes the width, at any width; host texts are cleaned.
@@ -1777,6 +1796,39 @@ mod tests {
                 assert!(!text.contains(['\u{202e}', '\u{1b}']), "{text:?}");
             }
         }
+    }
+
+    /// NEX-451: on a wide screen the path stands beside the longest title,
+    /// and a time that no fact says is `?`.
+    #[test]
+    fn the_path_stands_beside_the_longest_title() {
+        let t = Theme::new(IconSet::Unicode, false);
+        let mut rows = rows();
+        let s = rows.iter_mut().find_map(|r| r.standing.as_mut());
+        s.expect("a standing").since_ms = None;
+        let f = tab(rows);
+        let widest = f.widest(NOW, &t);
+        let c = Columns::of(widest, 300);
+        assert_eq!(c.title, widest.2.max(TITLE_GOOD));
+        // What is left shows long words whole.
+        assert_eq!(Columns::of((18, 90, 60), 300).words, 90);
+        let mut unsure = 0;
+        for p in &f.layout {
+            let Place::Row(i) = *p else { continue };
+            let line = f.line(*p, c, NOW, &t);
+            let since = line.spans.last().unwrap().content.trim().to_owned();
+            let row = &f.view.rows[i];
+            let at = row.standing.as_ref().and_then(|s| s.since_ms);
+            assert_eq!(since == "?", at.is_none() && row.has_path(), "{line}");
+            assert_eq!(since.is_empty(), !row.has_path(), "{line}");
+            unsure += usize::from(since == "?");
+        }
+        assert!(unsure > 0);
+        // A followed PR that no read reached yet: `?`, never a blank.
+        let f = tab(vec![pr(1, "a", "One", None)]);
+        let row = f.layout.iter().find(|p| matches!(p, Place::Row(_)));
+        let line = f.line(*row.unwrap(), c, NOW, &t);
+        assert_eq!(line.spans.last().unwrap().content.trim(), "?", "{line}");
     }
 
     /// The columns are measured again after a read and after a scope.

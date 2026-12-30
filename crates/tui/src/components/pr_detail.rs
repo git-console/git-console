@@ -1298,7 +1298,7 @@ impl PrDetailView {
                             "   force-pushed {} since{}",
                             count(s.force_pushes as usize, "time"),
                             if s.new_commits.is_none() {
-                                " · the reviewed commit is no longer in the PR"
+                                " · reviewed commit not in the last 100 commits"
                             } else {
                                 ""
                             }

@@ -22,6 +22,7 @@ use ngt_core::ci::{
     BoardRow, BranchRow, CiBoard, CiNow, QueueRow, QuietBranch, RedSince, Unfinished,
 };
 use ngt_core::filter::{BoardItem, Query, QuietItem};
+use ngt_core::landed::PrLink;
 use ngt_core::records::CheckCounts;
 use ngt_core::scope::People;
 use ngt_core::session::{Command, Update};
@@ -1424,10 +1425,20 @@ impl CiBoardView {
         let short = |s: &str| s.chars().take(7).collect::<String>();
         match &b.red_since {
             RedSince::Commit { oid, at_ms } => {
+                // The PR says more than its commit, but it reads as the
+                // cause: only where it is the one change since green.
+                let pr = (b.tip.red.iter())
+                    .filter(|w| w.changes_total == 1)
+                    .flat_map(|w| &w.changes)
+                    .find(|c| c.oid == *oid)
+                    .and_then(|c| match c.pr {
+                        PrLink::Pr(n) => Some(format!("#{n}")),
+                        _ => None,
+                    });
                 let first = if *oid == b.tip.oid {
                     String::new()
                 } else {
-                    format!(" at {}", short(oid))
+                    format!(" at {}", pr.unwrap_or_else(|| short(oid)))
                 };
                 match at_ms {
                     Some(at) => format!("red since {}{first}", ago(*at)),

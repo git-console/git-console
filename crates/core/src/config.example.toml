@@ -35,7 +35,7 @@
 # query = "is:pr is:open author:@me archived:false"
 #
 # [[sections]]
-# title = "Failing checks"
+# title = "My failing PRs"
 # query = "is:pr is:open author:@me status:failure archived:false"
 #
 # [[sections]]

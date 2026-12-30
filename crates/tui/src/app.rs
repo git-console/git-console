@@ -2488,10 +2488,7 @@ impl App {
                 }
                 let index =
                     if let Some(title) = &args.section {
-                        let found = self
-                            .sections
-                            .iter()
-                            .position(|s| s.title.eq_ignore_ascii_case(title.trim()));
+                        let found = Section::named(&self.sections, title);
                         Some(found.ok_or_else(|| {
                             format!(
                                 "no section `{title}`; sections: {}",

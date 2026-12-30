@@ -4,6 +4,6 @@ expression: "diff_view::painted(&h, 120, 3)"
 ---
  ngt · torben@github.com  PRs  Q queue  I issues  L landed  M CI  A activity                              synced 1m ago
 ccccc
- 1 Needs my review 7   2 My PRs 3   3 Failing checks (2 of 5)   4 Involved ?   ── sort updated ▾ ───────────────────────
-..................cc.................................yyyyyyyy
+ 1 Needs my review 7   2 My PRs 3   3 My failing PRs (2 of 5)   4 Involved ?   ── sort updated ▾ ───────────────────────
+..................cc................................yyyyyyyyy
  enter open · : command · j/k move · / filter · r sync · tab/1-9 section · C checks · d diff · q quit · ? all keys

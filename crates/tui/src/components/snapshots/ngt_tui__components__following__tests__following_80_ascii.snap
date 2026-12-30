@@ -12,9 +12,9 @@ expression: "table(80, IconSet::Ascii)"
 |  api-gateway#4801  Split the middleware     +*oo  in the merge queue    6m ago|
 |  api-gateway#803   [issue] Requests time ~  +*oo  fix · in queue        6m ago|
 |  mobile-ios#2210   Cache avatar images on~  +++*  not released          1h ago|
-|  docs#77           Explain the retry rules  ????  not read yet                |
+|  docs#77           Explain the retry rules  ????  not read yet               ?|
 |  api-gateway#801   [issue] Requests time ~        no linked PR read           |
-|  api-gateway#802   [issue] Requests time ~  ????  fixes not read              |
+|  api-gateway#802   [issue] Requests time ~  ????  fixes not read             ?|
 |  ARRIVED  3|
 |  infra#311         Bump aws provider to 6~  ++++  in v6.14.0            2h ago|
 |  infra#312         title not read           ++++  in v6.14.0 ?          2h ago|

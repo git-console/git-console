@@ -163,12 +163,24 @@ impl Section {
         .expect("a valid built-in section")
     }
 
+    /// The old and the new title of a default section (NEX-451).
+    const RENAMED: (&str, &str) = ("Failing checks", "My failing PRs");
+
+    /// The place of the section with this title; case is ignored. The old
+    /// title of a default section finds it too, so scripts keep working.
+    pub fn named(sections: &[Self], title: &str) -> Option<usize> {
+        let at = |title: &str| (sections.iter()).position(|s| s.title.eq_ignore_ascii_case(title));
+        let title = title.trim();
+        let (old, new) = Self::RENAMED;
+        at(title).or_else(|| at(new).filter(|_| title.eq_ignore_ascii_case(old)))
+    }
+
     /// The sections without a config (founder, 2026-09-25).
     pub fn defaults() -> Vec<Self> {
         [
             ("My PRs", "is:pr is:open author:@me archived:false"),
             (
-                "Failing checks",
+                Self::RENAMED.1,
                 "is:pr is:open author:@me status:failure archived:false",
             ),
             (

@@ -10,7 +10,7 @@ expression: screen
 "  sort     newest update first  tab/1-9 section                       p      preview   d diff          s sort           "
 "  filter   none                 q       quit                          ctrl-d drafts    ? all keys      T x-ray          "
 "                                                                                                                        "
-" [1 Needs my review 7]  2 My PRs 4   3 Failing checks 0   4 Involved 7   ── sort: updated ▾ ────────────────────────────"
+" [1 Needs my review 7]  2 My PRs 4   3 My failing PRs 0   4 Involved 7   ── sort: updated ▾ ────────────────────────────"
 " C R  REPO            #   PATH TITLE                                                                   AUTHOR       UPD "
 "›✗ ◦  api-gateway #4812 ✶ ✗◦◦◦ [re-review] Fix token refresh race in session middleware                max-ochre    12m "
 " ◉ ◦  web-app     #9921        Migrate settings page to the new router                                 lena-ochre   14m "

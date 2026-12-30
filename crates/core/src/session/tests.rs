@@ -7069,7 +7069,7 @@ fn section_queries_are_normalized() {
     let titles: Vec<String> = Section::defaults().into_iter().map(|s| s.title).collect();
     assert_eq!(
         titles,
-        ["Needs my review", "My PRs", "Failing checks", "Involved"]
+        ["Needs my review", "My PRs", "My failing PRs", "Involved"]
     );
 }
 

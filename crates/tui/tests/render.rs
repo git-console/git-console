@@ -16245,7 +16245,7 @@ mod activity_view {
         // before my look but stored after it (NEX-60).
         // Screen lines come quoted from the test backend.
         // The chosen row has the cursor in its first cell (NEX-259).
-        let marked = |needle: &str| lines[at(needle)].chars().nth(2) == Some('◉');
+        let marked = |needle: &str| lines[at(needle)].chars().nth(2) == Some('✦');
         assert!(
             marked("trunk") && marked("fix-race") && marked("night"),
             "{screen}"
@@ -16497,7 +16497,7 @@ mod activity_view {
             .unwrap_or_default()
             .to_owned();
         assert!(
-            head.contains("Activity · ◉ 4 new since you looked 3h ago · 5 repos · last 7 days"),
+            head.contains("Activity · ✦ 4 new since you looked 3h ago · 5 repos · last 7 days"),
             "{head}"
         );
         let mut h = Harness::new(IconSet::Unicode).with(normal());
@@ -18881,10 +18881,7 @@ mod landed_view {
     fn the_health_tab_lists_each_check_of_the_window() {
         let h = on_health(IconSet::Unicode);
         let screen = h.screen(120, 34);
-        assert!(
-            screen.contains("[7 Health 7]") || screen.contains("7 Health 7"),
-            "{screen}"
-        );
+        assert!(screen.contains("[7 Health]"), "{screen}");
         let line = |what: &str| {
             screen
                 .lines()
@@ -19790,7 +19787,8 @@ mod landed_view {
     }
 
     /// NEX-340: when the tabs do not fit, the names give way one at a
-    /// time from the right; the nearest keep their words.
+    /// time from the right; the nearest keep their words. Health has no
+    /// count, so its name stays: `7` alone says nothing (NEX-451).
     #[test]
     fn tab_names_give_way_from_the_right() {
         let h = opened(IconSet::Unicode);
@@ -19800,16 +19798,13 @@ mod landed_view {
             line.to_owned()
         };
         let at80 = tabs(80);
-        assert!(at80.contains("5 Bots 1   6 1   7 0"), "{at80}");
+        assert!(at80.contains("5 Bots 1   6 1   7 Health"), "{at80}");
         let at70 = tabs(70);
-        assert!(at70.contains("4 Direct 2   5 1   6 1   7 0"), "{at70}");
+        assert!(at70.contains("5 1   6 1   7 Health"), "{at70}");
         let at60 = tabs(60);
+        assert!(at60.contains("4 2   5 1   6 1   7 Health"), "{at60}");
         assert!(
-            at60.contains("3 Reverts 2   4 2   5 1   6 1   7 0"),
-            "{at60}"
-        );
-        assert!(
-            tabs(90).contains("6 Unreleased 1   7 Health 0"),
+            tabs(90).contains("6 Unreleased 1   7 Health"),
             "{}",
             tabs(90)
         );
@@ -20628,7 +20623,7 @@ mod landed_view {
     #[test]
     fn the_hourly_bar_marks_unread_and_red_hours_and_merges_to_fit() {
         let h = opened(IconSet::Unicode);
-        let screen = h.screen(120, 35);
+        let screen = h.screen(120, 50);
         let bar = screen
             .lines()
             .find(|l| l.contains("per hour"))
@@ -20692,7 +20687,7 @@ mod landed_view {
         let mut f = feed();
         f.facts = None;
         none.app.update(&Update::Landed(Box::new(f)));
-        assert!(!none.screen(120, 35).contains("per hour"));
+        assert!(!none.screen(120, 50).contains("per hour"));
     }
 
     /// Review of #318: the notes that say how far to trust the data rank
@@ -20703,6 +20698,13 @@ mod landed_view {
         let busy = opened(IconSet::Unicode).screen(80, 24);
         assert!(busy.contains("1 repo failed to sync"), "{busy}");
         assert!(!busy.contains("More feed notes"), "{busy}");
+        for w in [40, 60, 80, 120] {
+            for rows in 40..=60 {
+                let screen = opened(IconSet::Unicode).screen(w, rows);
+                let both = screen.contains(" per hour ") && screen.contains("More feed notes");
+                assert!(!both, "{w}x{rows}: {screen}");
+            }
+        }
         let mut h = Harness::new(IconSet::Unicode).with(normal());
         h.press(KeyCode::Char('L'));
         let mut f = feed();
@@ -20713,7 +20715,14 @@ mod landed_view {
         f.gone = 0;
         f.complete_since_ms = Some(NOW - 30 * DAY);
         h.app.update(&Update::Landed(Box::new(f)));
-        let calm = h.screen(80, 24);
+        // NEX-451: a short view gives the bar's two rows to the landings;
+        // the summary still counts the red ones.
+        for (w, rows) in [(80, 24), (120, 35)] {
+            let short = h.screen(w, rows);
+            assert!(!short.contains(" per hour "), "{short}");
+            assert!(short.contains("failed"), "{short}");
+        }
+        let calm = h.screen(80, 50);
         assert!(calm.contains(" per hour "), "{calm}");
         let marks = calm
             .lines()
@@ -25533,6 +25542,34 @@ mod ci_board {
             ..CiBoard::default()
         })));
         insta::assert_snapshot!(h.screen(80, 24));
+    }
+
+    /// NEX-451: a branch that turned red names the PR that landed there,
+    /// where it is the only change since green; one of several, or a
+    /// commit with no known PR, keeps its hash: a name reads as the cause.
+    #[test]
+    fn a_red_branch_names_the_pr_where_it_turned_red() {
+        use ngt_core::landed::PrLink as Pr;
+        for (pr, total, says) in [
+            (Pr::Pr(4790), 1, "red since 3h ago at #4790"),
+            (Pr::Pr(4790), 3, "red since 3h ago at 7777777"),
+            (Pr::Unknown, 1, "red since 3h ago at 7777777"),
+        ] {
+            let mut b = board();
+            let mut red = super::landed_view::feed().rows[1].red.clone();
+            assert!(!red.is_empty(), "the fixture's red commit");
+            red.truncate(1);
+            red[0].changes = vec![ngt_core::landed::Change {
+                oid: "7".repeat(40),
+                pr,
+            }];
+            red[0].changes_total = total;
+            b.red[1].tip.red = red;
+            let mut h = asked(IconSet::Unicode);
+            h.app.update(&Update::CiBoard(std::sync::Arc::new(b)));
+            let screen = h.no_preview().screen(200, 50);
+            assert!(screen.contains(says), "{says}: {screen}");
+        }
     }
 
     /// NEX-162: the board does not depend on the section on screen: the
@@ -40823,7 +40860,7 @@ mod one_look {
         type Open = fn() -> Harness;
         let views: [(&str, &str, &str, Open); 12] = [
             ("pr view", pr, pr, || opened_with(with_detail(MIN))),
-            ("activity", "Activity · ◉", "Activity", || {
+            ("activity", "Activity · ✦", "Activity", || {
                 activity_view::opened(IconSet::Unicode)
             }),
             ("ci board", "CI · 2 of 5", "CI", || {
@@ -48247,7 +48284,7 @@ mod scope {
         );
         h.press(KeyCode::Char('7'));
         let screen = h.screen(200, 40);
-        assert!(screen.contains("[7 Health 7]"), "{screen}");
+        assert!(screen.contains("[7 Health]"), "{screen}");
         assert!(
             row_has(&screen, &["red", "oven-sh/bun", "buildkite/bun"]),
             "{screen}"
@@ -49265,12 +49302,12 @@ mod tab_counts {
     fn each_tab_says_its_count_or_that_it_is_not_known() {
         let h = Harness::new(IconSet::Unicode).with(normal());
         let line = tabs(&h, 200);
-        assert!(line.contains("2 My PRs ?   3 Failing checks ?"), "{line}");
+        assert!(line.contains("2 My PRs ?   3 My failing PRs ?"), "{line}");
         let h = sized(IconSet::Unicode);
         let line = tabs(&h, 200);
         assert!(
             line.contains(
-                "[1 Needs my review 7]  2 My PRs 3   3 Failing checks (2 of 5)   4 Involved ?"
+                "[1 Needs my review 7]  2 My PRs 3   3 My failing PRs (2 of 5)   4 Involved ?"
             ),
             "{line}"
         );
@@ -49404,10 +49441,10 @@ mod tab_counts {
         };
         h.app.update(&Update::Scope(api()));
         let line = tabs(&h, 200);
-        assert!(line.contains("3 Failing checks (0+) "), "{line}");
+        assert!(line.contains("3 My failing PRs (0+) "), "{line}");
         h.app.update(&Update::Scope(Active::Off));
         let line = tabs(&h, 200);
-        assert!(line.contains("3 Failing checks (2 of 5) "), "{line}");
+        assert!(line.contains("3 My failing PRs (2 of 5) "), "{line}");
 
         // The tab on screen: a walk that stopped at 7 of 20 PRs.
         let mut sync = synced(MIN, None);

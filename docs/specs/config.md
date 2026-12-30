@@ -217,7 +217,7 @@ query starts that section's cache afresh.
 
 Which PRs a section lists comes from GitHub's search index, which can lag
 behind by minutes. What each row says (state, CI, review) is read live in
-the same answer. So "Failing checks" can briefly list a PR whose row
+the same answer. So "My failing PRs" can briefly list a PR whose row
 already shows green (NEX-91). A sync that is incomplete (over 1,000
 results, or pages that moved while read) removes no row: a row it did
 not see stays, dim, with how long ago a sync saw it (`[not seen 3h]`).
@@ -234,7 +234,7 @@ title = "My PRs"
 query = "is:pr is:open author:@me archived:false"
 
 [[sections]]
-title = "Failing checks"
+title = "My failing PRs"
 query = "is:pr is:open author:@me status:failure archived:false"
 
 [[sections]]

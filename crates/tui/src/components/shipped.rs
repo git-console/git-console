@@ -62,9 +62,10 @@ const WORDS: usize = 44;
 impl Columns {
     /// The words in their short form first, then the reference, then the
     /// title; what is left goes to the title until it reads well, to the
-    /// words, and to the title. `widest` is the rows' widest reference and
-    /// words.
-    fn of(widest: (usize, usize), cols: usize) -> Self {
+    /// words, to the title, up to the longest one (past it the path would
+    /// stand far from its row, NEX-451), and to the widest words. `widest`
+    /// is the rows' widest reference, words and title.
+    fn of(widest: (usize, usize, usize), cols: usize) -> Self {
         // One free cell at the end.
         let fixed = LEAD + GAP + CELLS + GAP + GAP + AGO_W + 1;
         let reference = widest.0.clamp(9, REFERENCE);
@@ -80,7 +81,9 @@ impl Columns {
         words += n;
         left -= n;
         if title > 0 {
-            title += left;
+            let n = left.min(widest.2.saturating_sub(title));
+            title += n;
+            words += (left - n).min(widest.1.saturating_sub(words));
         } else {
             words += left;
         }
@@ -127,9 +130,9 @@ pub struct Shipped {
     layout: Vec<Place>,
     list: Rows<PrId>,
     repos: Repos,
-    /// The widest reference and words; measured at the first frame after a
+    /// The widest reference, words and title; measured at the first frame after a
     /// change.
-    widest: Cell<Option<(usize, usize)>>,
+    widest: Cell<Option<(usize, usize, usize)>>,
     /// The counts and how much was read, built when the census comes, not
     /// in each frame (review of #938: about 5,000 allocations a frame at
     /// the tested limit).
@@ -395,18 +398,20 @@ impl Shipped {
         Some(shipped::text::md(&view, local, host))
     }
 
-    /// The widest reference and words, not measured in each frame.
-    fn widest(&self, now_ms: i64, t: &Theme) -> (usize, usize) {
+    /// The widest reference, words and title, not measured in each frame.
+    fn widest(&self, now_ms: i64, t: &Theme) -> (usize, usize, usize) {
         if let Some(w) = self.widest.get() {
             return w;
         }
-        let mut w = (0, 0);
+        let mut w = (0, 0, 0);
         for r in self.rows() {
             let reference = columns::cells(self.repos.shown(&r.pr.repo.full_name))
                 + columns::number(r.pr.number);
             w.0 = w.0.max(reference);
             let words = follow::words(r.standing.as_ref(), usize::MAX, now_ms, t);
             w.1 = w.1.max(width(&words));
+            let title = r.title.as_ref().map_or(0, |title| width(&clean(title)));
+            w.2 = w.2.max(title);
         }
         self.widest.set(Some(w));
         w
@@ -534,5 +539,26 @@ impl Shipped {
             Span::styled(right(&ago(now_ms, shipped::age_ms(r)), AGO_W, ell), t.muted),
         ]);
         Line::from(spans)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// NEX-451: the path stands beside the longest title, the words get
+    /// what is left, and no width is passed.
+    #[test]
+    fn the_title_ends_at_the_longest_one() {
+        let c = Columns::of((18, 90, 60), 300);
+        assert_eq!((c.title, c.words), (60, 90));
+        for cols in 60..300 {
+            let c = Columns::of((18, 90, 60), cols);
+            assert!(c.title <= 60, "{cols}: {c:?}");
+            let gap = if c.title == 0 { 0 } else { GAP };
+            let fixed = LEAD + GAP + CELLS + GAP + GAP + AGO_W + 1;
+            let used = fixed + c.reference + gap + c.title + c.words;
+            assert!(used <= cols, "{cols}: {c:?}");
+        }
     }
 }

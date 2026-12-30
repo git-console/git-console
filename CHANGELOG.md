@@ -1903,6 +1903,17 @@ tool copies the matching section into the GitHub release notes.
 - `4 off track` on the top line says its key, `F` (NEX-450).
 - The hints name a row's diff and checks before the other places
   (NEX-450).
+- Landed keeps its hourly bar for tall views, and its Health tab has no
+  count beside the counts of commits (NEX-451).
+- Activity marks what is new with `✦`, as every other view, and Landed
+  says `new` in words. `◉` no longer means "new" (NEX-451).
+- The default section "Failing checks" is called "My failing PRs": it
+  lists only yours. `ngt pr list --section "Failing checks"` still finds
+  it (NEX-451).
+- Following and Shipped keep the path beside the title on wide screens,
+  and Following shows `?` for a time it does not know (NEX-451).
+- The CI board names the PR where a branch turned red, when it is the
+  only change since the last green run (NEX-451).
 - In the ascii icon set the mark of a change is `$`: `*` is also a check
   that runs (NEX-418).
 - The large header cuts a value with no `⋯` where the same screen says the
@@ -3020,6 +3031,8 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- After a force push, the PR view no longer says that the reviewed commit
+  left the PR: ngt reads the last 100 commits, and says that (NEX-451).
 - A followed PR that merged into another branch than the default now
   tells `merged`, as a closed one tells `closed` (NEX-438). And CI on
   `main` that ended before you followed the change is no news, also when

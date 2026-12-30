@@ -2474,6 +2474,27 @@ mod tests {
 
     const ID: &str = "0123456789abcdef0123456789abcdef";
 
+    /// NEX-451: a script that names a default section by its old title
+    /// still finds it; a section with that title comes first.
+    #[test]
+    fn the_old_title_of_a_default_section_still_finds_it() {
+        use crate::session::Section;
+        let args = |title: &str| crate::grammar::PrListArgs {
+            needs_review: false,
+            mine: false,
+            section: Some(title.to_owned()),
+            head_prefix: None,
+        };
+        let mut sections = Section::defaults();
+        let (_, found) = list_section(&args(" failing CHECKS"), &sections).unwrap();
+        assert_eq!(found.title, "My failing PRs");
+        let theirs = Section::new("Failing checks", "is:pr is:open status:failure").unwrap();
+        sections.push(theirs);
+        let (_, found) = list_section(&args("Failing checks"), &sections).unwrap();
+        assert_eq!(found.title, "Failing checks");
+        assert!(list_section(&args("Failing"), &sections).is_err());
+    }
+
     #[test]
     fn a_cursor_round_trips_and_a_bad_one_is_refused() {
         let c = Cursor {
@@ -5223,10 +5244,8 @@ pub fn list_section(
             .join(", ")
     };
     match &args.section {
-        Some(title) => sections
-            .iter()
-            .find(|s| s.title.eq_ignore_ascii_case(title.trim()))
-            .map(|s| of("section", s))
+        Some(title) => crate::session::Section::named(sections, title)
+            .map(|at| of("section", &sections[at]))
             .ok_or_else(|| {
                 Error::Usage(format!(
                     "no section `{}`; sections: {}",

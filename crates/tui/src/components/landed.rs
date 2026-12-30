@@ -1292,7 +1292,9 @@ impl LandedView {
         if let Some(at_ms) = f.looked_at_ms {
             let when = ago(ctx.now_ms, at_ms);
             spans.push(Span::styled(" · ", t.faint));
-            let (words, new) = super::look_words(f.new_count, f.held, &when, t.icons.pending);
+            // No `✦`: these rows have the word `new`, and `✦` is on the rows
+            // that a read changed.
+            let (words, new) = super::look_words(f.new_count, f.held, &when, None);
             spans.push(Span::styled(words, if new { t.new } else { t.muted }));
         }
         spans.extend([
@@ -1475,7 +1477,11 @@ impl LandedView {
         // bar (review of #318). Without room the marks go first, then the
         // bar; the summary keeps its `✗ failed` count.
         let used: usize = lines.iter().map(|l| wrap_indented(l, cols).len()).sum();
-        let mut bar = hour_lines(f, ctx, cols);
+        // A shorter view keeps its rows for the landings (NEX-451).
+        let mut bar = match rows >= HOURS_ROWS {
+            true => hour_lines(f, ctx, cols),
+            false => Vec::new(),
+        };
         while !bar.is_empty() && used + bar.len() > rows {
             bar.pop();
         }
@@ -2287,7 +2293,13 @@ impl LandedView {
             .enumerate()
             .map(|(i, ((name, _), n))| super::tabs::Tab {
                 name,
-                count: n.to_string(),
+                // Its rows are checks: beside counts of commits, a count
+                // of checks reads as commits (NEX-451).
+                count: if i == HEALTH {
+                    String::new()
+                } else {
+                    n.to_string()
+                },
                 tone: if i == 1 && n > 0 { t.alert } else { t.muted },
                 short: false,
             })
@@ -2457,7 +2469,7 @@ impl LandedView {
             tags.push((ci_word(ci_now).to_owned(), ci_style));
         }
         // Mapped since you last looked (NEX-380, founder 2026-11-13): a
-        // word, as `◉` already means running CI in the CI column.
+        // word, as `✦` marks a row that a read changed.
         if r.new {
             tags.push(("new".to_owned(), t.new));
         }
@@ -2618,6 +2630,10 @@ pub(crate) fn closes_tag(r: &LandedRow) -> Option<String> {
         more => format!("closes {first} +{more}"),
     })
 }
+
+/// The hourly bar shows when the head may take this many rows (a third
+/// of the view): from about 45 rows.
+const HOURS_ROWS: usize = 14;
 
 /// Cells of the hourly bar's label: ` per 12 hours `.
 const HOURS_LABEL: usize = 14;

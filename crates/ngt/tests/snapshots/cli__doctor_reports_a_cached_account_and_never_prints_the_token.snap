@@ -110,7 +110,7 @@ expression: "doctor_json(&sb, &out)"
     },
     {
       "key": "is:pr is:open author:@me status:failure archived:false",
-      "title": "Failing checks"
+      "title": "My failing PRs"
     },
     {
       "key": "is:pr is:open involves:@me -author:@me archived:false",

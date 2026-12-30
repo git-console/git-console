@@ -12,9 +12,9 @@ expression: "table(120, IconSet::Unicode)"
 |  api-gateway#4801  Split the middleware                      ✓◉◦◦  in the merge queue                           6m ago|
 |  api-gateway#803   [issue] Requests time out                 ✓◉◦◦  fix #4801 · in the merge queue               6m ago|
 |  mobile-ios#2210   Cache avatar images on disk               ✓✓✓◉  not released                                 1h ago|
-|  docs#77           Explain the retry rules                   ????  not read yet                                       |
+|  docs#77           Explain the retry rules                   ????  not read yet                                      ?|
 |  api-gateway#801   [issue] Requests time out                       no linked PR read                                  |
-|  api-gateway#802   [issue] Requests time out                 ????  its closing PRs were not read                      |
+|  api-gateway#802   [issue] Requests time out                 ????  its closing PRs were not read                     ?|
 |  ARRIVED  3|
 |  infra#311         Bump aws provider to 6.14                 ✓✓✓✓  released in v6.14.0                          2h ago|
 |  infra#312         title not read                            ✓✓✓✓  released in v6.14.0 · release not known      2h ago|

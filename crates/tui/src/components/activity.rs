@@ -974,7 +974,7 @@ impl ActivityView {
         // First, so a narrow terminal cuts the counts, not this.
         if let Some(at_ms) = f.looked_at_ms {
             let when = ago(ctx.now_ms, at_ms);
-            let (words, new) = super::look_words(f.new_count, f.held, &when, t.icons.pending);
+            let (words, new) = super::look_words(f.new_count, f.held, &when, Some(t.icons.mark));
             spans.push(Span::styled(
                 format!("· {words} "),
                 if new { t.new } else { t.muted },
@@ -1256,7 +1256,7 @@ impl ActivityView {
                 Span::raw(" ")
             },
             if said.new {
-                Span::styled(format!("{} ", t.icons.pending), t.new)
+                Span::styled(format!("{} ", t.icons.mark), t.new)
             } else {
                 Span::raw("  ")
             },
@@ -1624,7 +1624,7 @@ impl ActivityView {
                 Span::raw(" ")
             });
             spans.push(if r.new {
-                Span::styled(format!("{} ", t.icons.pending), t.new)
+                Span::styled(format!("{} ", t.icons.mark), t.new)
             } else {
                 Span::raw("  ")
             });

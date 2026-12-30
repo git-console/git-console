@@ -74,7 +74,8 @@ enum Shows {
 
 /// The tabs alone, as `line` draws them in `cols`, with the gap after the
 /// last one: a view that puts more on the line around them (the PR list)
-/// gives them the room that is left. They never pass `cols`: when the
+/// gives them the room that is left. A tab with no count gives its name
+/// last: a number alone says nothing. They never pass `cols`: when the
 /// names of the others are gone, their counts go, all together, then
 /// whole tabs from the right (an elided run shows `⋯`), then the tab on
 /// screen's name is cut. A count is never cut.
@@ -85,19 +86,18 @@ pub fn spans(t: &Theme, tabs: &[Tab<'_>], on: usize, cols: usize) -> (Vec<Span<'
         .sum::<usize>()
         + 2;
     let mut shows = vec![Shows::All; tabs.len()];
-    for i in (0..tabs.len()).rev() {
+    let mut others: Vec<usize> = (0..tabs.len()).rev().filter(|i| *i != on).collect();
+    others.sort_by_key(|&i| tabs[i].count.is_empty());
+    for &i in &others {
         if used <= cols {
             break;
         }
-        if i != on {
-            shows[i] = Shows::Count;
-            used -= width(tabs[i].name) + 1;
-        }
+        shows[i] = Shows::Count;
+        used -= width(tabs[i].name) + 1;
     }
     // The estimate above keeps each view's look where the tabs fit; from
     // here, the drawn width decides (review of #576).
     let wide = |spans: &[Span]| spans.iter().map(|s| width(&s.content)).sum::<usize>();
-    let others: Vec<usize> = (0..tabs.len()).rev().filter(|i| *i != on).collect();
     let name = tabs.get(on).map_or("", |tab| tab.name);
     let mut drawn = draw(t, tabs, on, &shows, name);
     for &i in &others {
@@ -117,6 +117,7 @@ pub fn spans(t: &Theme, tabs: &[Tab<'_>], on: usize, cols: usize) -> (Vec<Span<'
         }
         drawn = draw(t, tabs, on, &shows, name);
     }
+    others.sort_by_key(|&i| std::cmp::Reverse(i));
     for &i in &others {
         if wide(&drawn) <= cols {
             break;
@@ -153,17 +154,21 @@ pub fn spans(t: &Theme, tabs: &[Tab<'_>], on: usize, cols: usize) -> (Vec<Span<'
 fn draw(t: &Theme, tabs: &[Tab<'_>], on: usize, shows: &[Shows], name: &str) -> Vec<Span<'static>> {
     let mut spans = vec![Span::raw(" ")];
     for (i, tab) in tabs.iter().enumerate() {
-        let n = &tab.count;
+        // A tab with no count leaves out the space before it too.
+        let n = &match tab.count.is_empty() {
+            true => String::new(),
+            false => format!(" {}", tab.count),
+        };
         if i == on && t.has_colour() {
             spans.push(Span::styled(
                 format!("{} {name}", i + 1),
                 t.body.add_modifier(Modifier::UNDERLINED),
             ));
             let tone = if tab.short { tab.tone } else { t.accent };
-            spans.push(Span::styled(format!(" {n}"), tone));
+            spans.push(Span::styled(n.clone(), tone));
             spans.push(Span::raw("   "));
         } else if i == on {
-            spans.push(Span::styled(format!("[{} {name} {n}]", i + 1), t.body));
+            spans.push(Span::styled(format!("[{} {name}{n}]", i + 1), t.body));
             spans.push(Span::raw("  "));
         } else {
             match shows[i] {
@@ -179,9 +184,9 @@ fn draw(t: &Theme, tabs: &[Tab<'_>], on: usize, shows: &[Shows], name: &str) -> 
                     spans.push(Span::raw("  "));
                 }
                 Shows::Count | Shows::All => {
-                    spans.push(Span::styled(format!("{} ", i + 1), t.faint));
+                    spans.push(Span::styled(format!("{}", i + 1), t.faint));
                     if shows[i] == Shows::All {
-                        spans.push(Span::styled(format!("{} ", tab.name), t.muted));
+                        spans.push(Span::styled(format!(" {}", tab.name), t.muted));
                     }
                     spans.push(Span::styled(n.clone(), tab.tone));
                     spans.push(Span::raw("   "));

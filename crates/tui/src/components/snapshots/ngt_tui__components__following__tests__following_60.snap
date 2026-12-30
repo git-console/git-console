@@ -12,9 +12,9 @@ expression: "table(60, IconSet::Unicode)"
 |  api-gateway#4801  ✓◉◦◦  in the merge queue         6m ago|
 |  api-gateway#803   ✓◉◦◦  fix #4801 · in queue       6m ago|
 |  mobile-ios#2210   ✓✓✓◉  not released               1h ago|
-|  docs#77           ????  not read yet                     |
+|  docs#77           ????  not read yet                    ?|
 |  api-gateway#801         no linked PR read                |
-|  api-gateway#802   ????  fixes not read                   |
+|  api-gateway#802   ????  fixes not read                  ?|
 |  ARRIVED  3|
 |  infra#311         ✓✓✓✓  released in v6.14.0        2h ago|
 |  infra#312         ✓✓✓✓  in v6.14.0 ?               2h ago|
