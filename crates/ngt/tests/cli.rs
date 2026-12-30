@@ -9374,7 +9374,8 @@ fn config_import_gh_dash_refuses_a_missing_or_large_file() {
     assert!(hint.contains("import-gh-dash <file>"), "{hint}");
     let said = err["error"]["message"].as_str().unwrap();
     assert!(
-        json_slashes(said).contains(".config/gh-dash/config.yml"),
+        said.replace('\\', "/")
+            .contains(".config/gh-dash/config.yml"),
         "{said}"
     );
 

@@ -344,8 +344,9 @@ nearest one.
   29). In Markdown, put a command in backticks: the script reads the name
   outside them as the product. Write "two ngt windows", not "two ngt".
 - Windows (NEX-165): the tests run only in the `Scheduled` workflow
-  (weekly, or `gh workflow run Scheduled --ref <branch>`; about 25 min,
-  2x minutes). `/home/u` is not absolute there (no drive): path tests
+  (weekly, or `gh workflow run Scheduled --ref <branch>`; about 35 min,
+  2x minutes). Read its result: it failed or stopped at its limit all of
+  December 2026, and no PR shows that. `/home/u` is not absolute there (no drive): path tests
   build absolute paths per system. Build shown paths with `Path::join`;
   doctor snapshots replace `MAIN_SEPARATOR` with `/`. Windows cannot
   delete an open file, and a dropped `Cache` closes its file later, on

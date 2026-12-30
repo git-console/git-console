@@ -18,8 +18,13 @@ async fn reds(cache: &Cache, world: Vec<u64>, now_ms: i64) -> Vec<crate::ci::Red
 struct Dir(PathBuf);
 
 impl Dir {
+    /// A new folder on each call, also for a name used before. Windows
+    /// cannot delete a cache that is still open: a test that made the
+    /// same folder again in a loop read the rows of the round before.
     fn new(name: &str) -> Self {
-        let p = std::env::temp_dir().join(format!("ngt-cache-{name}-{}", std::process::id()));
+        static MADE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let p = std::env::temp_dir().join(format!("ngt-cache-{name}-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&p);
         Self(p)
     }

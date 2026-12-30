@@ -38,7 +38,12 @@ jobs:
     name: tests on Windows
     if: github.event_name == 'workflow_dispatch' || github.event.schedule == '41 6 * * 1'
     runs-on: windows-latest
-    timeout-minutes: 30
+    # 2026-12-30: 22 minutes to build with full debug info, then more than
+    # 8 for the tests. Three weekly runs in December stopped at 30.
+    timeout-minutes: 45
+    env:
+      # As the check job in ci.yml (#939).
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
