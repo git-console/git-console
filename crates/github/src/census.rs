@@ -18,8 +18,8 @@ use gic_proto::PrState;
 use serde::Deserialize;
 
 use crate::client::Client;
-use crate::issues::is_oid;
 use crate::time::{format_ms, parse_ms};
+use gic_proto::is_oid;
 
 /// 1 point per page of 100 (doc 72).
 pub const QUERY: &str = "query ($q: String!, $after: String) {

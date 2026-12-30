@@ -138,12 +138,17 @@ Controls:
   (`Client::send_raw`). Test
   `a_host_error_reaches_the_terminal_but_not_the_log`.
 - gh runs with `GH_TELEMETRY=0` and `DO_NOT_TRACK=1` (`auth.rs:166-167`).
-- The update check is the one request that is not for the
-  account: a GET of Git Console's latest release on `api.github.com` only, with
-  no token, cookie or identifier, no redirect and a 1 MiB cap
-  (`client.rs`, `latest_release_tag`). Its words come from the parsed
-  version and a fixed URL, never from the release's text
-  (`crates/core/src/update.rs`).
+- The update check is the one request that is not for the account: a
+  GET of Git Console's latest release on `api.github.com` only, with no token,
+  cookie or identifier, no redirect and a 1 MiB cap (`client.rs`,
+  `latest_release`). Its words come from the parsed version and a fixed URL,
+  never from the release's text (`crates/core/src/update.rs`). It asks by the
+  repo's numeric ID (`RELEASES_REPO_ID`), not by its name: after a rename the
+  old name can go to another person, whose release would then get Git Console's
+  update command (`gh skill` had this: GHSA-q2rq-2r2v-2jm5). When the answer
+  names another repo, the notice is a link to it and no command. Tests
+  `a_renamed_repo_gives_its_link_and_no_command` and
+  `the_releases_repo_id_is_the_repos` (a new repo must set its ID).
 - To pick the update command, the update check reads the dist installer's
   receipt (`<config home>/git-console/git-console-receipt.json`), a
   local file any process of the user can write. It reads at most 64 KiB, off
@@ -191,6 +196,13 @@ Controls:
   `escape_sequences_in_titles_never_reach_the_terminal`,
   `odd_spaces_show_as_plain_spaces`,
   `a_character_keeps_a_few_combining_marks`.
+- The whole path is tested: `hostile::poison`
+  (`crates/gic/tests/fixture/hostile.rs`) puts one hostile text into each
+  text column of a filled cache. `no_command_prints_a_hostile_character`
+  runs the read commands, as text and as JSON, and
+  `no_view_draws_a_hostile_character` reads the bytes that the main views
+  send. A new column gets the text unless `is_structure` names it; a new
+  command or view needs a line in the test.
 - Text from the config and from arguments is not host text, but a config
   can come from someone else. `Section::new` and the issues' `Tab::new`
   clean a title that holds hidden characters (`text::clean_name`). Every
@@ -539,6 +551,15 @@ Controls:
   from the path: `sync_needed` says to run the same command with
   `--sync`.
 
+- The last wall (`output::walled` in `crates/cli/src/output.rs`): every
+  text a command prints goes through it, on stdout and on stderr. It
+  holds where a place forgot `clean`, or where JSON keeps an error's own
+  words: `serde_json` escapes C0 but writes DEL, C1 (U+009B starts an
+  escape sequence), bidi controls and line separators as they are. In
+  JSON they become `\uXXXX`, the same value; in text for people a space.
+  Tests `no_control_character_reaches_the_terminal` and
+  `a_c1_control_in_the_config_does_not_reach_the_terminal`.
+
 Limits: `clean` keeps look-alike letters; they cannot start an escape
 sequence. A copied title is still host text. Hidden characters in host
 text other than code (titles, bodies, comments) are removed without a
@@ -713,18 +734,23 @@ Controls:
   status, without copying client-provided names (`crates/gic/src/main.rs`,
   `crates/mcp/src/lib.rs`). A session that does not start logs fixed
   words: rmcp's error text quotes the client's first message
-  (`start_error`). rmcp drops an input line over 16 MiB, so a
-  client cannot make the server hold an unbounded line.
+  (`start_error`). rmcp refuses an input line over 16 MiB
+  (`-32600`) and goes on, so a client cannot make the server hold an
+  unbounded line. Test `a_line_that_is_too_long_ends_nothing`.
 
 Limits: tags, labels and instructions are advice; they do not stop a
 model that obeys injected text (doc 34: adaptive attacks beat 12
 defences). Fences and the per-run word stop forged structure, not a
 model that follows a fenced order. The agent-mode gate (T4) depends on how
 Git Console detects agents and on what an agent with a shell leaves alone: an
-agent passes it when it sets no known variable, unsets them (`env -u
-CLAUDECODE …`), sets `GIC_ALLOW_WRITES=1` itself, edits `[safety]
+agent passes it when it sets no known variable (Aider, Droid and Warp's
+local agent set none that is documented), when it is an old Claude Code
+(before 2.1.172) that works in a terminal of its own, when it unsets them
+(`env -u CLAUDECODE …`), sets `GIC_ALLOW_WRITES=1` itself, edits `[safety]
 agent_writes` in the config, or starts `gic mcp --allow-writes` in its
-own shell and writes to it. The skill tells agents to do none of these;
+own shell and writes to it. A write from a process with no terminal needs
+no opt-in: scripts do that (founder, 2026-12-30). The skill tells
+agents to do none of these;
 the agent's own permission rules (`babysit.md`) are the boundary. Each
 gap between two visible non-ASCII characters can still hold nothing, a
 ZWJ or a ZWNJ: about 1.58 bits, so about 200 bytes in 1,000 CJK
@@ -878,15 +904,29 @@ Controls:
   true` (`config::agent_writes`, checked in `crates/gic/src/main.rs`).
   Dry runs still work. `gic mcp` is not affected: its writes need
   `--allow-writes`. Test `an_agent_sends_a_write_only_when_a_person_allows_it`.
+- A plan goes out once (`crates/core/src/sent_plans.rs`). A
+  comment does not move the PR's head, so GitHub would take its plan
+  again. Git Console stores the plan ID in the account's `sent-plans/` file
+  before it sends, also for `gic mcp` and other processes; with no place
+  to store it, nothing is sent. The same `--confirm` again is
+  `plan_stale` (11), also when the first answer was lost; a write GitHub
+  refused can go again. A new dry run of the same write has another ID
+  and says when it was sent before (`meta.sent_before`, and a line). A
+  comment can change its own plan (it moves the issue's update time, or
+  joins a pending review), so a write that posts a text is also known by
+  a hash of the account, the target and the text (`sent_plans::Key`). The
+  file remembers 30 days. Writes from the TUI's dialogs are not in it: a
+  person confirms each one. Test `a_confirmed_plan_goes_out_once`.
 
 Limits: a plan ID is no secret and no signature (`plan.rs:1-10`). GitHub
 has no idempotency key, so a write with a lost answer may have applied.
 Read-only mode stops only Git Console's own writes. A base branch that changes
 in the moment between Git Console's last read and GitHub's merge is not found.
 GitHub can build a merge's commit message from the PR's title and
-description; Git Console shows neither in the question and does not bind them. A
-PR comment's or a reply's plan ID stays valid after it was sent, as the
-head did not move: the same `--confirm` again posts it again.
+description; Git Console shows neither in the question and does not bind them.
+The plan's hash is FNV-1a: it finds a change, not a forgery. Someone who
+can choose the text can find two texts with one ID, so approve the text
+and not the ID alone.
 
 ## T5. Local data exposure
 
@@ -897,7 +937,13 @@ Controls:
 - The cache file is created 0600 before SQLite opens it, so `-wal` and
   `-shm` get that mode; each open checks it again
   (`crates/core/src/cache/mod.rs:1077-1105`). New directories are 0700
-  (`crates/core/src/paths.rs:95`). Logs (`crates/gic/src/log.rs:214`),
+  (`crates/core/src/paths.rs:95`). A cache or state folder that
+  another user owns stops each command at the start, before the log
+  (`Dirs::check_owner`), since its owner can replace the folders in it;
+  each write checks its own folder too. Doctor still runs, and its
+  `folders` check warns also when others can write to one (tests
+  `doctor_runs_when_it_cannot_write_its_log` and
+  `a_folder_of_another_user_is_refused_and_an_open_one_is_named`). Logs (`crates/gic/src/log.rs:214`),
   state files (`write_private`, `paths.rs:279`) and the editor's file (`create_new`,
   removed after use, also when its first write fails; `review::edit_text`)
   are created 0600.

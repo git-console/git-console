@@ -51,7 +51,7 @@ pub async fn branch_merge_base(
     branch: &str,
     head: &str,
 ) -> Result<Option<MergeBase>> {
-    if branch.is_empty() || !crate::since::is_oid(head) {
+    if branch.is_empty() || !gic_proto::is_oid(head) {
         return Err(Error::Internal("a merge base of a non-commit".into()));
     }
     let path = format!(
@@ -78,7 +78,7 @@ pub async fn branch_merge_base(
         (&c.base_commit, "tip"),
         (&c.merge_base_commit, "merge base"),
     ] {
-        if !crate::since::is_oid(&c.sha) {
+        if !gic_proto::is_oid(&c.sha) {
             return Err(bad(client, what));
         }
     }

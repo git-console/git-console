@@ -87,10 +87,32 @@ impl Dirs {
     pub fn config_file(&self) -> PathBuf {
         self.config.join("config.toml")
     }
+
+    /// An error when another user owns the cache or the state folder
+    /// (#1022): that user can replace each folder in it, also one that gic
+    /// made. Call it before the first write. A config can be a file that
+    /// someone else keeps: only a write to its folder checks it.
+    pub fn check_owner(&self) -> Result<()> {
+        #[cfg(unix)]
+        self.check_owner_as(me())?;
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    fn check_owner_as(&self, me: u32) -> Result<()> {
+        for dir in [&self.cache, &self.state] {
+            if std::fs::metadata(dir).is_ok_and(|m| foreign(&m, me)) {
+                return Err(not_mine(dir));
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Create `dir` and its parents. New directories are private (0700) on Unix,
-/// because the cache and logs hold private repo data (ADR 0010).
+/// because the cache and logs hold private repo data (ADR 0010). One that
+/// another user owns is refused: that user can replace what gic keeps
+/// there (#1022). `gic doctor` warns about more ([`folder_problem`]).
 pub fn ensure_private_dir(dir: &Path) -> Result<()> {
     let mut builder = std::fs::DirBuilder::new();
     builder.recursive(true);
@@ -101,7 +123,67 @@ pub fn ensure_private_dir(dir: &Path) -> Result<()> {
     }
     builder
         .create(dir)
-        .map_err(|e| Error::io(format!("cannot create {}", dir.display()), e))
+        .map_err(|e| Error::io(format!("cannot create {}", dir.display()), e))?;
+    #[cfg(unix)]
+    if std::fs::metadata(dir).is_ok_and(|m| foreign(&m, me())) {
+        return Err(not_mine(dir));
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn not_mine(dir: &Path) -> Error {
+    Error::io(
+        format!("cannot use {}", dir.display()),
+        io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "another user owns this folder; GIC_CACHE_DIR, GIC_STATE_DIR and GIC_CONFIG_DIR name \
+             other folders",
+        ),
+    )
+}
+
+#[cfg(unix)]
+fn me() -> u32 {
+    rustix::process::geteuid().as_raw()
+}
+
+/// Whether a user that `me` does not trust owns the folder. root is
+/// trusted: it reads and writes every folder anyway. And root itself
+/// takes every folder: in a container it often works in a mounted one of
+/// the user outside.
+#[cfg(unix)]
+fn foreign(meta: &std::fs::Metadata, me: u32) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    me != 0 && meta.uid() != me && meta.uid() != 0
+}
+
+/// Whether another user can write to the folder. Many Linux systems give
+/// each user a group of their own, with the user's number, and make new
+/// folders group-writable (umask 002): nobody else is in that group.
+#[cfg(unix)]
+fn open_to_others(meta: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let own_group = meta.gid() == meta.uid();
+    meta.mode() & 0o002 != 0 || (meta.mode() & 0o020 != 0 && !own_group)
+}
+
+/// Why `dir`, one of gic's own folders, is not safe, or `None`. It is
+/// also `None` for a folder that does not exist. Unix only.
+pub fn folder_problem(dir: &Path) -> Option<&'static str> {
+    #[cfg(unix)]
+    {
+        let meta = std::fs::metadata(dir).ok()?;
+        if foreign(&meta, me()) {
+            return Some("another user owns it");
+        }
+        open_to_others(&meta).then_some("other users can write to it")
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = dir;
+        None
+    }
 }
 
 /// The name of `account`'s file in a state directory, without an
@@ -719,5 +801,50 @@ pub(crate) mod tests {
         let mode = std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
         std::fs::remove_dir_all(&base).unwrap();
         assert_eq!(mode, 0o700);
+    }
+
+    /// #1022: a user who can write to gic's folder can replace its files.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_of_another_user_is_refused_and_an_open_one_is_named() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let dir = std::env::temp_dir().join(format!("gic-paths-open-{}", std::process::id()));
+        assert_eq!(folder_problem(&dir), None, "no folder, no problem");
+        ensure_private_dir(&dir).unwrap();
+        assert_eq!(folder_problem(&dir), None);
+        let mode = |m| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(m)).unwrap();
+        // Others can read: the files in it are 0600.
+        mode(0o755);
+        assert_eq!(folder_problem(&dir), None);
+        mode(0o757);
+        assert_eq!(folder_problem(&dir), Some("other users can write to it"));
+        mode(0o775);
+        let meta = std::fs::metadata(&dir).unwrap();
+        let shared = meta.gid() != meta.uid();
+        // The check at the start finds the root folder, and takes one that
+        // is not there yet.
+        let dirs = |cache: &Path, state: &Path| Dirs {
+            config: dir.clone(),
+            cache: cache.into(),
+            state: state.into(),
+        };
+        let none = dir.join("none");
+        let other = meta.uid() + 1;
+        for d in [dirs(&dir, &none), dirs(&none, &dir)] {
+            assert!(d.check_owner().is_ok());
+            assert_eq!(d.check_owner_as(other).is_err(), meta.uid() != 0);
+        }
+        assert!(dirs(&none, &none).check_owner_as(other).is_ok());
+        assert_eq!(
+            folder_problem(&dir).is_some(),
+            shared,
+            "a group of one is safe"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+        // A test cannot give a folder away: it asks as another user.
+        let owner = meta.uid();
+        assert!(!foreign(&meta, owner));
+        assert!(!foreign(&meta, 0), "root takes a mounted folder");
+        assert_eq!(foreign(&meta, owner + 1), owner != 0);
     }
 }

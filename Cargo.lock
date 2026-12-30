@@ -877,6 +877,7 @@ dependencies = [
  "insta",
  "jiff",
  "ratatui",
+ "rusqlite",
  "rustix",
  "secrecy",
  "serde_json",

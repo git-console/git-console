@@ -6583,6 +6583,10 @@
               "minimum": 0,
               "type": "integer"
             },
+            "sent_before": {
+              "$ref": "#/$defs/SentBefore",
+              "description": "The last time gic sent this same write, in the last 30 days. Left out, never `null`, when it did not."
+            },
             "trust": {
               "$ref": "#/$defs/Trust"
             },
@@ -6605,6 +6609,31 @@
             "plan_id",
             "untrusted_fields",
             "trust"
+          ],
+          "type": "object"
+        },
+        "SentBefore": {
+          "description": "An earlier send of the write that a dry run plans.",
+          "properties": {
+            "at_ms": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "outcome": {
+              "description": "`sent`, or `unknown`: no answer came, so it may have happened.",
+              "type": "string"
+            },
+            "times": {
+              "description": "How many times gic sent it.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "times",
+            "at_ms",
+            "outcome"
           ],
           "type": "object"
         },
@@ -9075,6 +9104,10 @@
               "minimum": 0,
               "type": "integer"
             },
+            "sent_before": {
+              "$ref": "#/$defs/SentBefore",
+              "description": "The last time gic sent this same write, in the last 30 days. Left out, never `null`, when it did not."
+            },
             "state": {
               "description": "`open` or `closed`, when planned.",
               "type": "string"
@@ -9242,6 +9275,31 @@
             "mutation",
             "outcome",
             "message"
+          ],
+          "type": "object"
+        },
+        "SentBefore": {
+          "description": "An earlier send of the write that a dry run plans.",
+          "properties": {
+            "at_ms": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "outcome": {
+              "description": "`sent`, or `unknown`: no answer came, so it may have happened.",
+              "type": "string"
+            },
+            "times": {
+              "description": "How many times gic sent it.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "times",
+            "at_ms",
+            "outcome"
           ],
           "type": "object"
         },
@@ -17063,6 +17121,31 @@
           ],
           "type": "string"
         },
+        "SentBefore": {
+          "description": "An earlier send of the write that a dry run plans.",
+          "properties": {
+            "at_ms": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "outcome": {
+              "description": "`sent`, or `unknown`: no answer came, so it may have happened.",
+              "type": "string"
+            },
+            "times": {
+              "description": "How many times gic sent it.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "times",
+            "at_ms",
+            "outcome"
+          ],
+          "type": "object"
+        },
         "Trust": {
           "description": "A trust label, in the shape of GitHub's MCP labels. On a row:\nthat row. On `meta`: the strictest label of the rows, what the whole\nresult must be treated as.",
           "properties": {
@@ -17132,6 +17215,10 @@
               "format": "uint32",
               "minimum": 0,
               "type": "integer"
+            },
+            "sent_before": {
+              "$ref": "#/$defs/SentBefore",
+              "description": "The last time gic sent this same write, in the last 30 days. Left out, never `null`, when it did not."
             },
             "trust": {
               "$ref": "#/$defs/Trust"

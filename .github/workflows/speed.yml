@@ -172,6 +172,7 @@ jobs:
       # The bench profile, not release: it reuses the build above. It is
       # release that keeps its symbols (NEX-359, ADR 0014).
       - name: Wall time (16 ms per key and frame, key to screen), cold start, terminal smoke in tmux
-        run: cargo test --locked --profile bench -p gic-tui -p git-console --test frame_budget --test terminal -- --nocapture
+        # Every gate runs: a failure in one file hid the other's gates (#1058).
+        run: cargo test --locked --profile bench --no-fail-fast -p gic-tui -p git-console --test frame_budget --test terminal -- --nocapture
         env:
           GIC_REQUIRE_TMUX: "1"

@@ -55,6 +55,7 @@ struct Login {
 struct ContextNode {
     #[serde(rename = "__typename")]
     typename: String,
+    #[serde(default, deserialize_with = "crate::oid::optional")]
     head_ref_oid: Option<String>,
     base_ref_name: Option<String>,
     is_draft: Option<bool>,
@@ -121,6 +122,7 @@ struct GqlPending {
 
 #[derive(Debug, Deserialize)]
 struct Oid {
+    #[serde(deserialize_with = "crate::oid::required")]
     oid: String,
 }
 

@@ -71,16 +71,26 @@ pub struct Paths {
     pub cache_dir: String,
     pub state_dir: String,
     pub log_dir: String,
+    /// gic's folders that are not safe, each with why (#1022): the
+    /// `folders` check says it.
+    #[serde(skip)]
+    pub unsafe_folders: Vec<(String, &'static str)>,
 }
 
 impl Paths {
     pub fn new(config_file: &Path, cache: &Path, state: &Path) -> Self {
         let s = |p: &Path| p.display().to_string();
+        let config = config_file.parent().unwrap_or(config_file);
+        let logs = state.join("logs");
         Self {
+            unsafe_folders: [config, cache, state, &logs]
+                .into_iter()
+                .filter_map(|p| Some((s(p), crate::paths::folder_problem(p)?)))
+                .collect(),
             config_file: s(config_file),
             cache_dir: s(cache),
             state_dir: s(state),
-            log_dir: s(&state.join("logs")),
+            log_dir: s(&logs),
         }
     }
 }
@@ -220,7 +230,7 @@ pub enum Status {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Check {
-    /// Stable: `config`, `gh`, `token:<host>`, `cache:<account>`,
+    /// Stable: `config`, `folders`, `gh`, `token:<host>`, `cache:<account>`,
     /// `online:<host or account>`.
     pub id: String,
     pub status: Status,
@@ -359,6 +369,16 @@ pub fn evaluate(report: &mut Report, now_ms: i64) {
         && c.status != Status::Fail
     {
         c.message.push_str("; read-only: writes are off");
+    }
+
+    let open = &report.paths.unsafe_folders;
+    if !open.is_empty() {
+        let list: Vec<String> = open.iter().map(|(p, why)| format!("{p}: {why}")).collect();
+        checks.push(Check::warn(
+            "folders",
+            format!("gic's folders are not safe: {}", list.join("; ")),
+            Some("Make each folder yours, then run `chmod go-w` on it.".into()),
+        ));
     }
 
     for h in &report.hosts {

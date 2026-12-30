@@ -14,8 +14,8 @@ use serde::Deserialize;
 
 use crate::client::Client;
 use crate::files::checked_name;
-use crate::since::is_oid;
 use crate::time::parse_ms;
+use gic_proto::is_oid;
 
 /// 1 point.
 pub const QUERY: &str =

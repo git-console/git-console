@@ -264,3 +264,15 @@ The transport tests use the existing approved `tokio` workspace dependency
 as a dev dependency of `ngt-mcp`. No package, version or runtime dependency
 is added. Production admission uses a standard-library atomic counter;
 read cancellation uses the SDK token's `run_until_cancelled` method.
+
+## Note 2026-12-30 (#1024): revision 2026-07-28
+
+- `ngt mcp` serves both kinds of client: `server/discover` and calls with
+  their version in `_meta`, and the old `initialize`. The tests drive both
+  with raw JSON-RPC (`a_new_client_discovers_the_server_and_can_fall_back`,
+  `an_old_client_gets_its_own_revision`).
+- The refusal of a ninth call has the code -31000. The revision keeps
+  -32000 to -32019 for itself.
+- `readOnlyHint` stays `true` on `sync`: it changes only ngt's own cache.
+  With `false`, clients ask before each sync.
+- The lock file no longer holds `chrono` for rmcp, but `jiff`.

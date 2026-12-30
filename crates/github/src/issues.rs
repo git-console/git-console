@@ -13,7 +13,7 @@ use gic_core::issues::{
     PlanningStatus, StateReason, SubIssues, Timeline, TimelineItem,
 };
 use gic_core::{Error, Result};
-use gic_proto::{Host, IssueState, PrState, ReviewDecision};
+use gic_proto::{Host, IssueState, PrState, ReviewDecision, is_oid};
 use serde::Deserialize;
 
 use crate::search::{PageInfo, author_kind, present, rollup_state};
@@ -892,13 +892,6 @@ fn fits(what: &str, part: u64, total: u64) -> bool {
         tracing::warn!("{what} summary counts more than its total; it stays unknown");
     }
     fits
-}
-
-/// A commit ID: 40 or 64 lower-case hex digits.
-pub(crate) fn is_oid(o: &str) -> bool {
-    matches!(o.len(), 40 | 64)
-        && o.bytes()
-            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
 
 fn fixes(host: &Host, list: FixList) -> Result<Fixes> {

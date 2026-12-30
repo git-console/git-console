@@ -165,7 +165,7 @@ async fn a_burst_refuses_excess_work_without_queueing_it() {
             "too many tool calls; wait for a call to finish, then retry"
         );
         assert!(answer["id"].as_u64().unwrap() > LIMIT as u64);
-        assert_eq!(answer["error"]["code"], -32000);
+        assert_eq!(answer["error"]["code"], -31000);
         assert_eq!(
             answer["error"]["data"],
             json!({"retryable":true, "limit":LIMIT})

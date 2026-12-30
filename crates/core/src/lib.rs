@@ -66,6 +66,7 @@ pub mod run_again;
 pub mod scope;
 pub mod search;
 pub mod seen;
+pub mod sent_plans;
 pub mod session;
 pub mod shipped;
 pub mod skill;

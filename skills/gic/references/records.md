@@ -196,7 +196,7 @@ nothing is sent and the exit status is 11 (`plan_stale`).
 
 | Record | Fields |
 |---|---|
-| `meta` | `schema`, `command` (`"ci rerun"`), `account`, `read_at_ms`, `pr`, `pr_id` (the stable `pr:gh:…` ID), `head`, `confirm`, `plan_id`, `untrusted_fields` |
+| `meta` | `schema`, `command` (`"ci rerun"`), `account`, `read_at_ms`, `pr`, `pr_id` (the stable `pr:gh:…` ID), `head`, `confirm`, `plan_id`, `sent_before` (only when Git Console sent this same write in the last 30 days: `times`, `at_ms`, `outcome` `sent` or `unknown`), `untrusted_fields` |
 | `rerun` | `run_id`, `workflow`, `attempt` (before), `commit`, `jobs` (the jobs that did not pass), `outcome` (`would_rerun`, `started`, `accepted`, `unknown`, `failed`, `not_sent`: an earlier re-run hit a rate limit or a refused token, so the rest was not sent), `new_attempt` (for `started`), `message` (for `unknown`, `failed` and `not_sent`) |
 | `end` | `runs`, `sent` (a re-run request went out: false for a dry run, when no run failed, or when every run was `not_sent`) |
 
@@ -208,7 +208,8 @@ GitHub. Without `--confirm` nothing is sent and the exit status is 6;
 exit status is 0 when GitHub said it was done, 1 when the answer was lost
 (`unknown`). When the head, the text, the thread, the reviewer or the
 pending review changed since the dry run, nothing is sent and the exit
-status is 11 (`plan_stale`). When GitHub refuses the write as it is (a
+status is 11 (`plan_stale`). A plan goes out once: the same `--confirm`
+again, also after a lost answer, is 11 and sends nothing. When GitHub refuses the write as it is (a
 moved head, a merge method the repo does not allow), nothing was applied
 and the exit status is 12 (`host_refused`). A text with a
 character a person cannot see (Unicode Tags, variation selector runs,
@@ -225,7 +226,7 @@ write"` prints the records.
 
 | Record | Fields |
 |---|---|
-| `meta` | `schema`, `command` (for example `"pr reply"`), `account`, `read_at_ms`, `pr`, `pr_id`, `head`, `confirm`, `plan_id`, `untrusted_fields` |
+| `meta` | `schema`, `command` (for example `"pr reply"`), `account`, `read_at_ms`, `pr`, `pr_id`, `head`, `confirm`, `plan_id`, `sent_before` (only when Git Console sent this same write in the last 30 days: `times`, `at_ms`, `outcome` `sent` or `unknown`), `untrusted_fields` |
 | `write` | `action` (`approve`, `request_changes`, `comment`, `reply`, `resolve`, `unresolve`, `ready`, `draft`, `request_review`, `merge`, `close`, `reopen`), `thread`, `reviewer`, `merge` (for `merge`: `queue`, `auto_merge` or `merge`), `method` (`merge`, `squash` or `rebase`; none for the queue), `body` (the text as sent: spaces other than U+0020 made plain), `spaces_replaced` (how many), `lines` (what the write does, as the TUI asks it), `outcome` (`would_send`, `sent`, `unknown`), `message` (for `unknown`) |
 | `end` | `sent` |
 
@@ -265,7 +266,7 @@ prints the records.
 
 | Record | Fields |
 |---|---|
-| `meta` | `schema`, `command` (for example `"issue close"`), `account`, `read_at_ms`, `issue`, `issue_id`, `updated_at` (GitHub's, when planned), `state`, `confirm`, `plan_id`, `untrusted_fields`, `trust` (a transfer: the stricter of both repos; a duplicate in another repo: the stricter of the issue's repo and the duplicate's, `unknown` for a repo Git Console does not store) |
+| `meta` | `schema`, `command` (for example `"issue close"`), `account`, `read_at_ms`, `issue`, `issue_id`, `updated_at` (GitHub's, when planned), `state`, `confirm`, `plan_id`, `sent_before` (as in a review write), `untrusted_fields`, `trust` (a transfer: the stricter of both repos; a duplicate in another repo: the stricter of the issue's repo and the duplicate's, `unknown` for a repo Git Console does not store) |
 | `write` | `action` (`comment`, `label`, `assign`, `close`, `reopen`, `transfer`), `body`, `spaces_replaced`, `add`, `remove` (labels or logins), `reason` (`completed`, `not_planned`, `duplicate`), `duplicate_of`, `to`, `moves` (a transfer), `moved_to` (where the issue lives after a sent transfer), `lines`, `skipped` (parts that change nothing, not sent), `steps` (each `mutation`, `outcome`: `would_send`, `sent`, `unknown`, `failed`, `not_sent`, and `message`), `outcome` (`would_send`, `sent`, `unknown`, `partly_sent`) |
 | `end` | `sent` (a step was sent, or its answer was lost and it may have applied) |
 

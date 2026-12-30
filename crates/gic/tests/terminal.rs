@@ -1651,19 +1651,26 @@ fn an_agent_in_a_terminal_gets_json_and_no_tui() {
         }
         (status, std::mem::take(&mut pty.bytes))
     };
-    let (status, bytes) = run(&[], &[("CLAUDECODE", "1")]);
+    let (status, bytes) = run(&[], &[("CLAUDE_CODE_CHILD_SESSION", "1")]);
     let text = String::from_utf8_lossy(&bytes);
     assert_eq!(status, Some(2), "{text}");
     assert!(text.trim_start().starts_with("{\"error\""), "{text}");
     assert!(text.contains("an agent runs gic with a command"), "{text}");
     assert!(find(&bytes, b"\x1b[?1049h").is_none(), "no TUI: {text}");
 
-    let (_, bytes) = run(&["doctor"], &[("CLAUDECODE", "1")]);
+    let (_, bytes) = run(&["doctor"], &[("CLAUDE_CODE_CHILD_SESSION", "1")]);
     let text = String::from_utf8_lossy(&bytes);
     assert!(text.trim_start().starts_with('{'), "JSON: {text}");
     let (_, bytes) = run(&["doctor"], &[]);
     let text = String::from_utf8_lossy(&bytes);
     assert!(text.trim_start().starts_with("gic "), "human: {text}");
+
+    // Claude Code's editor extensions set this in the editor's terminal,
+    // where a person types: the TUI opens.
+    let mut pty = Pty::spawn_with(&sb, &[("CLAUDECODE", "1")]);
+    assert!(pty.until(Duration::from_secs(10), shows_the_list));
+    let (status, _) = pty.quit();
+    assert_eq!(status, Some(0));
 }
 
 /// #822: `gic next` for a person says in one line when the snooze file
@@ -1735,7 +1742,7 @@ fn an_unknown_config_key_is_told_on_the_terminal() {
     };
     let text = run(&[]);
     assert!(text.starts_with(&format!("warning: {said}")), "{text}");
-    let text = run(&[("CLAUDECODE", "1")]);
+    let text = run(&[("CLAUDE_CODE_CHILD_SESSION", "1")]);
     assert!(!text.contains("unknown key"), "{text}");
 
     let mut pty = Pty::spawn(&sb);
@@ -1874,19 +1881,21 @@ fn release_server(tag: &str) -> (String, std::sync::Arc<std::sync::atomic::Atomi
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
     let asked = std::sync::Arc::new(AtomicUsize::new(0));
-    let body = format!("{{\"tag_name\":\"{tag}\",\"draft\":false,\"prerelease\":false}}");
+    let body = format!(
+        "{{\"tag_name\":\"{tag}\",\"draft\":false,\"prerelease\":false,\"html_url\":\
+         \"https://github.com/git-console/git-console/releases/tag/{tag}\"}}"
+    );
     let count = asked.clone();
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(mut stream) = stream else { break };
             let mut request = [0u8; 4096];
             let _ = stream.read(&mut request);
-            if find(
-                &request,
-                b"GET /repos/git-console/git-console/releases/latest",
-            )
-            .is_some()
-            {
+            let get = format!(
+                "GET /repositories/{}/releases/latest",
+                gic_core::update::RELEASES_REPO_ID
+            );
+            if find(&request, get.as_bytes()).is_some() {
                 count.fetch_add(1, Ordering::SeqCst);
             }
             let _ = write!(
@@ -2419,7 +2428,7 @@ fn gic_demo_refuses_an_agent_a_pipe_and_flags() {
         assert!(find(&pty.bytes, b"\x1b[?1049h").is_none(), "a TUI: {text}");
         (status, text)
     };
-    let (status, text) = run(&["demo"], &[("CLAUDECODE", "1")]);
+    let (status, text) = run(&["demo"], &[("CLAUDE_CODE_CHILD_SESSION", "1")]);
     assert_eq!(status, Some(2), "{text}");
     assert!(text.trim_start().starts_with("{\"error\""), "{text}");
     assert!(
@@ -2492,4 +2501,63 @@ fn gic_demo_paints_its_list_within_the_cold_start_budget() {
         median < MEDIAN_BUDGET,
         "median {median:?} ≥ {MEDIAN_BUDGET:?}"
     );
+}
+
+/// #1025: whatever text GitHub gave, no view sends the terminal a
+/// character that it obeys or that a person cannot see. The bytes gic
+/// wrote are read, not the screen: a terminal hides what it obeys.
+#[test]
+fn no_view_draws_a_hostile_character() {
+    use fixture::hostile;
+    let _one_at_a_time = serial();
+    let sb = Sandbox::bare("hostile");
+    let (cache, state) = (sb.root.join("cache"), sb.root.join("state"));
+    hostile::fill(&fixture::Events::new(&cache, &state));
+    let account = fixture::owner().account;
+    hostile::poison(&gic_core::cache::Cache::file_path(&cache, &account));
+    let mut pty = Pty::spawn(&sb);
+    // The keys, then the title or the popup that shows they worked.
+    let steps = [
+        ("", "[conflict] CHOSTILE"),
+        // The details, not the row alone: `t` needs the threads.
+        (":pr show ratatui/ratatui#1997\r", "THREADS "),
+        ("t", "┌ threads"),
+        ("\x1b", "t outline"),
+        ("C", "› checks"),
+        ("\x1b", "t outline"),
+        ("T", "› x-ray"),
+        ("\x1b", "t outline"),
+        ("d", "› diff"),
+        ("A", " Activity · "),
+        ("f", "┌ filter by value"),
+        ("\x1b", "By PR"),
+        ("L", " Landed · "),
+        ("I", "Assigned "),
+        ("\r", "› issue #101"),
+        ("Q", "WAITING ON ME"),
+        ("F", "OFF TRACK"),
+        ("M", " CI · "),
+        (":search HOSTILE\r", " search HOSTILE"),
+    ];
+    for (keys, shows) in steps {
+        pty.master.write_all(keys.as_bytes()).unwrap();
+        let drawn = pty.until(Duration::from_secs(10), |s| {
+            let text = s.contents();
+            text.contains(shows) && text.contains("HOSTILE")
+        });
+        let screen = pty.screen.screen().contents();
+        assert!(drawn, "{keys:?} did not show {shows:?}:\n{screen}");
+    }
+    let text = String::from_utf8_lossy(&pty.bytes);
+    // The escapes, returns and tabs that gic itself may send are not in
+    // `BAD` here; the hostile ones are looked for as a whole.
+    let bad = |c: char| hostile::BAD.contains(&c) && !matches!(c, '\u{1b}' | '\r' | '\t' | '\u{8}');
+    let found: std::collections::BTreeSet<char> = text.chars().filter(|c| bad(*c)).collect();
+    assert!(found.is_empty(), "sent to the terminal: {found:?}");
+    for sequence in ["\x1b]52;", "\x1b]8;;http://hostile", "\x1b[7777X"] {
+        assert!(
+            !text.contains(sequence),
+            "sent to the terminal: {sequence:?}"
+        );
+    }
 }

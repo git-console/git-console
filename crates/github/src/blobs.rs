@@ -17,7 +17,7 @@ use serde::Deserialize;
 
 use crate::client::Client;
 use crate::files::checked_name;
-use crate::since::is_oid;
+use gic_proto::is_oid;
 
 /// Blobs per query: at most about 5 MB of text in one answer.
 pub const BATCH: usize = 10;

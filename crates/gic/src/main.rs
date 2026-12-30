@@ -47,7 +47,7 @@ fn main() -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().collect();
     let stdin_tty = std::io::stdin().is_terminal();
     let stdout_tty = std::io::stdout().is_terminal();
-    let agent = output::agent(|k| std::env::var(k).ok());
+    let agent = output::agent(|k| std::env::var(k).ok(), stdin_tty && stdout_tty);
     let out = OutputMode::detect(&args, stdout_tty, agent);
     // An agent's usage error carries the full help (NEX-82); a person's
     // names the command's own `--help` (NEX-245).
@@ -125,7 +125,18 @@ fn run(
         None => gic_core::account::gh_host(std::env::var("GH_HOST").ok().as_deref())?,
     };
     let dirs = Dirs::from_env()?;
-    start_logging(&dirs)?;
+    let logging = dirs.check_owner().and_then(|()| start_logging(&dirs));
+    // Doctor runs without a log: its `folders` check says why (#1022).
+    let doctor = matches!(cli.command, Some(grammar::Command::Doctor(_)));
+    let logs = dirs.state.join("logs");
+    let named = || {
+        [&dirs.cache, &dirs.state, &logs]
+            .iter()
+            .any(|d| paths::folder_problem(d).is_some())
+    };
+    if !(doctor && logging.is_err() && named()) {
+        logging?;
+    }
     debug_panic_switch();
     debug_host_error()?;
     // After the log starts: it says where the repo came from.
@@ -147,7 +158,7 @@ fn run(
             }
         };
         // A closed pipe is not an error.
-        let _ = writeln!(std::io::stdout().lock(), "{}", printed.text);
+        let _ = output::print(&printed.text, out);
         return Ok(printed.status);
     }
     // NEX-245: the example config needs no account, cache or config. It
@@ -178,7 +189,7 @@ fn run(
             home().as_deref(),
         )?;
         // A closed pipe is not an error.
-        let _ = writeln!(std::io::stdout().lock(), "{}", printed.text);
+        let _ = output::print(&printed.text, out);
         return Ok(printed.status);
     }
     // ADR 0037: forget needs no token, cache, config or network. An
@@ -187,7 +198,7 @@ fn run(
         let only = account.as_ref().map(|s| account_of(&dirs, s)).transpose()?;
         let printed = gic_cli::stats::forget(cli, args, out, &dirs.state, only.as_ref())?;
         // A closed pipe is not an error.
-        let _ = writeln!(std::io::stdout().lock(), "{}", printed.text);
+        let _ = output::print(&printed.text, out);
         return Ok(printed.status);
     }
     let loaded = config::load(&dirs.config_file());
@@ -227,7 +238,12 @@ fn run(
         && person
     {
         let label = if *warning { "warning" } else { "note" };
-        let _ = writeln!(std::io::stderr().lock(), "{label}: {text}");
+        let line = format!("{label}: {text}");
+        let _ = writeln!(
+            std::io::stderr().lock(),
+            "{}",
+            output::walled(&line, OutputMode::Human)
+        );
     }
 
     // `gic mcp` (NEX-174): stdout carries only MCP messages until the
@@ -305,10 +321,8 @@ fn run(
                     gic_cli::feeds::note_repo_from(&mut record, cli.repo_from.as_deref());
                 }
                 if let Some(line) = gic_cli::watch_line(&record, out) {
-                    let mut stdout = std::io::stdout().lock();
                     // A closed pipe is not an error; the watch goes on.
-                    let _ = writeln!(stdout, "{line}");
-                    let _ = stdout.flush();
+                    let _ = output::print(&line, out);
                 }
             };
             let outcome = block_on(session::watch_pr(
@@ -332,10 +346,7 @@ fn run(
                 let Some(line) = gic_cli::watch_mine_line(&record, out, now) else {
                     return true;
                 };
-                let mut stdout = std::io::stdout().lock();
-                writeln!(stdout, "{line}")
-                    .and_then(|()| stdout.flush())
-                    .is_ok()
+                output::print(&line, out).is_ok()
             };
             let setup = gic_core::session::mine::Setup {
                 state_dir: dirs.state.clone(),
@@ -387,7 +398,7 @@ fn run(
                 )
             }))??;
             // A closed pipe (`gic landed --ndjson | head -1`) is not an error.
-            let _ = writeln!(std::io::stdout().lock(), "{}", printed.text);
+            let _ = output::print(&printed.text, out);
             Ok(printed.status)
         }
         (Mode::Tui, _) => {
@@ -728,7 +739,7 @@ fn run_doctor(
     });
     let text = gic_cli::doctor::render(&report, out, home().as_deref());
     // A closed pipe (`gic doctor | head -3`) is not an error.
-    let _ = writeln!(std::io::stdout().lock(), "{}", text.trim_end());
+    let _ = output::print(text.trim_end(), out);
     Ok(gic_core::doctor::exit_status(&report))
 }
 

@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 
 use gic_core::review::{CommitLine, FileChange, FileChangeKind, ReviewedAt, SinceReview};
 use gic_core::{Error, Result};
+use gic_proto::is_oid;
 use serde::Deserialize;
 
 use crate::client::Client;
@@ -49,6 +50,7 @@ struct StartData {
 struct StartNode {
     #[serde(rename = "__typename")]
     typename: String,
+    #[serde(default, deserialize_with = "crate::oid::optional")]
     head_ref_oid: Option<String>,
     repository: Option<Repo>,
     commits: Option<Nodes<CommitNode>>,
@@ -69,6 +71,7 @@ struct WithTree {
 
 #[derive(Debug, Deserialize)]
 struct Oid {
+    #[serde(deserialize_with = "crate::oid::required")]
     oid: String,
 }
 
@@ -99,6 +102,7 @@ struct CommitNode {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct GqlCommit {
+    #[serde(deserialize_with = "crate::oid::required")]
     oid: String,
     message_headline: String,
     tree: Oid,
@@ -115,17 +119,13 @@ struct Entry {
     name: String,
     #[serde(rename = "type")]
     kind: String,
+    #[serde(deserialize_with = "crate::oid::required")]
     oid: String,
 }
 
 #[derive(Debug, Deserialize)]
 struct TreeNode {
     entries: Option<Vec<Entry>>,
-}
-
-/// A 40- or 64-character hex object ID. Only such text reaches a query.
-pub(crate) fn is_oid(s: &str) -> bool {
-    matches!(s.len(), 40 | 64) && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 pub async fn since_review(

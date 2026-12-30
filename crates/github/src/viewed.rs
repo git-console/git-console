@@ -16,7 +16,7 @@ use serde_json::json;
 
 use crate::client::Client;
 use crate::files::checked_name;
-use crate::since::is_oid;
+use gic_proto::is_oid;
 
 pub const QUERY: &str = include_str!("viewed.graphql");
 
@@ -119,7 +119,7 @@ impl Read {
                 });
             }
             Some(_) => {}
-            None => self.head = Some(pull.head_ref_oid.to_ascii_lowercase()),
+            None => self.head = Some(pull.head_ref_oid),
         }
         match &self.base {
             Some(base) if *base != pull.base_ref_name => {
@@ -229,7 +229,7 @@ pub async fn set_viewed(
             let value = answer?;
             let head = &value["pullRequest"]["headRefOid"];
             if let Some(head) = head.as_str().filter(|h| is_oid(h)) {
-                head_oid = Some(head.to_ascii_lowercase());
+                head_oid = Some(head.to_owned());
             }
             Ok(())
         })

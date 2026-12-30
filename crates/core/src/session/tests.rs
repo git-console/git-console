@@ -26002,6 +26002,7 @@ async fn a_cli_write_is_sent_only_with_its_dry_runs_plan() {
     fresh_clock();
     let dir = Dir::new("cli-writes");
     let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let plans = crate::sent_plans::SentPlans::new(&dir.0, cache.account());
     let state = Arc::new(State::default());
     let mut detail = detail_of(1, "SUCCESS");
     detail.threads = vec![crate::cache::ThreadRecord {
@@ -26044,8 +26045,10 @@ async fn a_cli_write_is_sent_only_with_its_dry_runs_plan() {
         body: Some("Fixed in the next push.".into()),
     };
     let run = |confirm: Option<String>| {
-        let (fake, cache, target, reply) = (&fake, &cache, &target, &reply);
-        async move { crate::writes::run(fake, cache, target, reply, confirm.as_deref(), clock).await }
+        let (fake, cache, plans, target, reply) = (&fake, &cache, &plans, &target, &reply);
+        async move {
+            crate::writes::run(fake, cache, plans, target, reply, confirm.as_deref(), clock).await
+        }
     };
 
     answer(&state, "a");
@@ -26077,6 +26080,21 @@ async fn a_cli_write_is_sent_only_with_its_dry_runs_plan() {
     assert_eq!(sent.exit_status(), 0);
     assert_eq!(*state.writes.lock().unwrap(), [WriteKind::Reply]);
 
+    // #1021: a reply does not move the head, so GitHub would take it
+    // twice. The plan that was sent never goes again.
+    answer(&state, "a");
+    let err = run(Some(dry.plan_id.clone())).await.unwrap_err();
+    assert_eq!(err.code(), crate::ErrorCode::PlanStale);
+    assert!(err.to_string().contains("sent already"), "{err}");
+    assert_eq!(state.writes.lock().unwrap().len(), 1, "sent twice");
+    // To say it again on purpose takes a new dry run, which says so.
+    answer(&state, "a");
+    let again = run(None).await.unwrap();
+    assert_ne!(again.plan_id, dry.plan_id);
+    assert_eq!(again.sent_before.unwrap().times, 1);
+    let last = again.lines.last().unwrap();
+    assert!(last.starts_with("SENT BEFORE"), "{last}");
+
     // A lost answer is unknown, not an error and not "sent".
     answer(&state, "a");
     state
@@ -26087,9 +26105,19 @@ async fn a_cli_write_is_sent_only_with_its_dry_runs_plan() {
             host: "github.com".into(),
             message: "timed out".into(),
         }));
-    let lost = run(Some(dry.plan_id.clone())).await.unwrap();
+    let lost = run(Some(again.plan_id.clone())).await.unwrap();
     assert!(matches!(lost.outcome, Some(Outcome::Unknown(_))));
     assert_eq!(lost.exit_status(), 1);
+    // The retry that a script or an agent makes then sends nothing.
+    answer(&state, "a");
+    let err = run(Some(again.plan_id.clone())).await.unwrap_err();
+    assert_eq!(err.code(), crate::ErrorCode::PlanStale);
+    assert!(err.to_string().contains("may have happened"), "{err}");
+    assert_eq!(
+        state.writes.lock().unwrap().len(),
+        2,
+        "sent after a lost answer"
+    );
 
     // Another PR's thread: refused before the host is asked.
     state.contexts.lock().unwrap().clear();
@@ -26102,7 +26130,7 @@ async fn a_cli_write_is_sent_only_with_its_dry_runs_plan() {
         thread: Some("PRRT_9".into()),
         ..reply.clone()
     };
-    let err = crate::writes::run(&fake, &cache, &target, &other, None, clock)
+    let err = crate::writes::run(&fake, &cache, &plans, &target, &other, None, clock)
         .await
         .unwrap_err();
     assert_eq!(err.code(), crate::ErrorCode::NotFound);
@@ -26155,6 +26183,7 @@ async fn a_cli_thread_write_checks_the_permission_of_its_direction() {
     fresh_clock();
     let dir = Dir::new("cli-unresolve");
     let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let plans = crate::sent_plans::SentPlans::new(&dir.0, cache.account());
     let state = Arc::new(State::default());
     let mut detail = detail_of(1, "SUCCESS");
     detail.threads = threads_both_ways();
@@ -26181,8 +26210,10 @@ async fn a_cli_thread_write_checks_the_permission_of_its_direction() {
         body: None,
     };
     let run = |req: Request, confirm: Option<String>| {
-        let (fake, cache, target) = (&fake, &cache, &target);
-        async move { crate::writes::run(fake, cache, target, &req, confirm.as_deref(), clock).await }
+        let (fake, cache, plans, target) = (&fake, &cache, &plans, &target);
+        async move {
+            crate::writes::run(fake, cache, plans, target, &req, confirm.as_deref(), clock).await
+        }
     };
 
     for (kind, thread) in [
@@ -26243,6 +26274,7 @@ async fn a_cli_merge_goes_only_when_ready_and_as_planned() {
     fresh_clock();
     let dir = Dir::new("cli-merge");
     let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let plans = crate::sent_plans::SentPlans::new(&dir.0, cache.account());
     let state = Arc::new(State::default());
     let detail = |merge_state: &str| {
         let mut d = detail_of(1, "SUCCESS");
@@ -26285,8 +26317,10 @@ async fn a_cli_merge_goes_only_when_ready_and_as_planned() {
         body: None,
     };
     let run = |confirm: Option<String>| {
-        let (fake, cache, target, merge) = (&fake, &cache, &target, &merge);
-        async move { crate::writes::run(fake, cache, target, merge, confirm.as_deref(), clock).await }
+        let (fake, cache, plans, target, merge) = (&fake, &cache, &plans, &target, &merge);
+        async move {
+            crate::writes::run(fake, cache, plans, target, merge, confirm.as_deref(), clock).await
+        }
     };
 
     // Blocked: refused with the merge line's words, nothing planned.
@@ -26320,9 +26354,17 @@ async fn a_cli_merge_goes_only_when_ready_and_as_planned() {
     // Read-only mode refuses it before the host sees it.
     answer(detail("CLEAN"), context("a", false));
     let locked = crate::provider::Guarded::new(Fake(state.clone()), true);
-    let err = crate::writes::run(&locked, &cache, &target, &merge, Some(&dry.plan_id), clock)
-        .await
-        .unwrap_err();
+    let err = crate::writes::run(
+        &locked,
+        &cache,
+        &plans,
+        &target,
+        &merge,
+        Some(&dry.plan_id),
+        clock,
+    )
+    .await
+    .unwrap_err();
     assert_eq!(err.code(), crate::ErrorCode::ReadOnly);
     assert!(state.writes.lock().unwrap().is_empty(), "read-only sent");
 
@@ -30900,6 +30942,7 @@ async fn only_pr_status_sync_reads_base_drift() {
     fresh_clock();
     let dir = Dir::new("drift-only-status");
     let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let plans = crate::sent_plans::SentPlans::new(&dir.0, cache.account());
     let state = Arc::new(State::default());
     let mine = || {
         let mut p = waiting_pr(1);
@@ -30945,9 +30988,17 @@ async fn only_pr_status_sync_reads_base_drift() {
         login: None,
         body: Some("Looks good.".into()),
     };
-    crate::writes::run(&Fake(state.clone()), &cache, &target, &comment, None, clock)
-        .await
-        .unwrap();
+    crate::writes::run(
+        &Fake(state.clone()),
+        &cache,
+        &plans,
+        &target,
+        &comment,
+        None,
+        clock,
+    )
+    .await
+    .unwrap();
     assert_eq!(asked(), 0, "a write reads no drift");
     // A cut file list is stored: `pr status --sync` reads the whole one.
     let file = |p: &str| crate::files::ChangedFile {

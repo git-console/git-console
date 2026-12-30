@@ -4,6 +4,9 @@
 //! The shape follows real review queues: a few dozen repos, long titles,
 //! some labels, every CI and review state, some unknown.
 
+#[allow(dead_code)]
+pub mod hostile;
+
 use std::path::Path;
 
 use gic_core::accounts;
@@ -812,6 +815,16 @@ impl Events {
     /// it read versions (NEX-233): no versions part (NEX-236).
     pub fn store_commits_without_versions(&self, full_name: &str, number: u64, answer: &str) {
         self.store_list(full_name, number, answer, false);
+    }
+
+    /// Store the diff of a stored PR (#1025).
+    pub fn store_diff(&self, full_name: &str, number: u64, diff: gic_core::diff::PrDiff) {
+        self.rt_block(async {
+            let id = self.cache.find_pr(full_name.into(), number).await.unwrap();
+            let id = id.expect("the PR is stored");
+            let at = diff.fetched_at_ms;
+            self.cache.record_pr_diff(id, at, diff).await.unwrap();
+        });
     }
 
     /// Store a compare of two versions of a stored PR (`xray compare`,

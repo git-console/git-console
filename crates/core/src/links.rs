@@ -9,7 +9,7 @@
 //! merged PRs, and `totalCount` counts them. So only open PRs are kept,
 //! and a group's count is the open PRs read, never GitHub's total.
 
-use gic_proto::{AuthorKind, CiState, ReviewDecision};
+use gic_proto::{AuthorKind, CiState, ReviewDecision, is_oid};
 
 use crate::{Error, Result};
 
@@ -104,11 +104,6 @@ impl LinkingPr {
     pub fn ci_now(&self, now_ms: i64) -> crate::ci::CiNow {
         crate::ci::linked(self.ci, self.row.as_ref(), now_ms)
     }
-}
-
-/// A commit ID: 40 or 64 lower-case hex digits.
-fn is_oid(s: &str) -> bool {
-    matches!(s.len(), 40 | 64) && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// `links` as the cache stores it: a JSON object.

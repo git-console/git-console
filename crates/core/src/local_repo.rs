@@ -11,6 +11,7 @@
 //! user owns ("dubious ownership") and does not go up into a folder of
 //! `GIT_CEILING_DIRECTORIES`.
 
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
@@ -137,11 +138,12 @@ fn from_checkout_owned(
         })
         .collect();
     let mut others: Vec<Host> = Vec::new();
+    let mut seen = HashSet::new();
     let mut remotes = Vec::new();
     for remote in all {
         if remote.1.0 == *host {
             remotes.push(remote);
-        } else if !others.contains(&remote.1.0) {
+        } else if seen.insert(remote.1.0.clone()) {
             others.push(remote.1.0.clone());
         }
     }
@@ -309,14 +311,16 @@ struct Remote {
 /// that comes twice adds to the first.
 fn remotes(text: &str) -> Vec<Remote> {
     let mut out: Vec<Remote> = Vec::new();
+    // Where each name is: a config can hold thousands (#1022).
+    let mut places: HashMap<String, usize> = HashMap::new();
     let mut current: Option<usize> = None;
     for line in text.lines() {
         let line = line.trim();
         if line.starts_with('[') {
             current = remote_name(line).map(|name| {
-                out.iter().position(|r| r.name == name).unwrap_or_else(|| {
+                *places.entry(name).or_insert_with_key(|name| {
                     out.push(Remote {
-                        name,
+                        name: name.clone(),
                         ..Remote::default()
                     });
                     out.len() - 1
@@ -731,5 +735,26 @@ mod tests {
         for not in ["", "#1", "o/r#1", "1a", "-1"] {
             assert!(!is_bare_number(not), "{not}");
         }
+    }
+
+    /// #1022: 24,000 remotes took 2.2 s, on each start in that folder.
+    #[test]
+    fn a_config_with_thousands_of_remotes_reads_fast() {
+        use std::fmt::Write as _;
+        let mut text = String::new();
+        for i in 0..20_000 {
+            writeln!(text, "[remote \"r{i}\"]\nurl = https://h/o/r{i}").unwrap();
+        }
+        text.push_str("[remote \"r7\"]\ngh-resolved = base\n");
+        let start = std::time::Instant::now();
+        let read = remotes(&text);
+        let took = start.elapsed();
+        assert_eq!(read.len(), 20_000);
+        assert_eq!(
+            read[7].resolved.as_deref(),
+            Some("base"),
+            "a second section adds"
+        );
+        assert!(took < std::time::Duration::from_millis(700), "{took:?}");
     }
 }

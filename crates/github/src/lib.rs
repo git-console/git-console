@@ -26,6 +26,7 @@ pub mod issues;
 pub mod landed;
 pub mod links;
 mod notices;
+mod oid;
 pub mod paths;
 pub mod review_since;
 pub mod review_waits;

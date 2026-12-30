@@ -171,3 +171,22 @@ Ctrl-C close, and no other key closes it, but Triage's `d`, which drops
 the decision and ends the question.
 An update is drawn at the frame limit, a key is taken at once: a `y`
 between them approved a text nobody saw.
+
+## Amended 2026-12-30 (#1021): a command's plan goes out once
+
+A PR comment does not move the PR's head, so its plan ID stayed good after
+the send, and GitHub has no idempotency key. A command (also over `ngt
+mcp`) now stores the plan ID before it sends, in the account's
+`sent-plans/` file, and refuses the same ID again. Three choices:
+
+- **Stored before the send, not after.** A crash or a lost answer leaves
+  "it may have happened", and the plan does not go again. This is what
+  Stripe's idempotency keys do on the server's side.
+- **The same write can go again on purpose.** Its next dry run has another
+  ID and says when it was sent before. We do not refuse it: people post
+  "ping" twice.
+- **A plan has no end by time.** It ends when the head moves, the issue
+  changes or it was sent. A person may confirm the next morning.
+
+The hash stays FNV-1a. SHA-256 needs a new direct dependency, and helps
+only someone who approves an ID without reading the text.

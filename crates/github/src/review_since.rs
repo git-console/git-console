@@ -47,6 +47,7 @@ pub struct SinceData {
 #[serde(rename_all = "camelCase")]
 struct SincePr {
     id: String,
+    #[serde(deserialize_with = "crate::oid::required")]
     head_ref_oid: String,
     viewer_latest_review: Option<Review>,
     commits: Nodes<CommitNode>,
@@ -65,6 +66,7 @@ struct Review {
 
 #[derive(Debug, Deserialize)]
 struct Oid {
+    #[serde(deserialize_with = "crate::oid::required")]
     oid: String,
 }
 

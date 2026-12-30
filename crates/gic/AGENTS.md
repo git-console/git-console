@@ -248,3 +248,11 @@ actionable.
   script's own. A nightly on a schedule and a job that may fail are not in
   GitHub's rollup. `GIC_LOG=info,gic_core=debug` gives the time of each
   repo's read.
+
+- Hostile text (#1025): `fixture::hostile` poisons each text column of a
+  filled cache. A new read command or view gets a line in
+  `no_command_prints_a_hostile_character` (`cli.rs`) or
+  `no_view_draws_a_hostile_character` (`terminal.rs`). ratatui drops a
+  lone control or zero-width character by itself: to probe the view
+  test, let U+200D or a Tag (U+E0041) through `text::clean`, since those
+  join the character before them.

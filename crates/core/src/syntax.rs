@@ -14,6 +14,7 @@
 //! colours the roles, as the palette's 16 colours cannot tell a type from
 //! a string once green is gone.
 
+use std::cell::Cell;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
@@ -198,13 +199,30 @@ pub(crate) fn colour_file_while(
     new: Option<&str>,
     wanted: &dyn Fn() -> bool,
 ) -> Result<Option<Vec<LineColours>>, String> {
-    colour_hunks(path, hunks, new, &timed(wanted, COLOUR_MAX))
+    colour_hunks(path, hunks, new, &timed(path, wanted, COLOUR_MAX))
 }
 
-/// `wanted`, for at most `most` from now.
-fn timed<'a>(wanted: &'a dyn Fn() -> bool, most: Duration) -> impl Fn() -> bool + 'a {
+/// `wanted`, for at most `most` from now. When the time ends, the log has
+/// the syntax, so a slow one can be found (#1027); never the file's name,
+/// which is host text.
+fn timed<'a>(
+    path: &'a str,
+    wanted: &'a dyn Fn() -> bool,
+    most: Duration,
+) -> impl Fn() -> bool + 'a {
     let until = Instant::now() + most;
-    move || wanted() && Instant::now() < until
+    let said = Cell::new(false);
+    move || {
+        if !wanted() {
+            return false;
+        }
+        let in_time = Instant::now() < until;
+        if !in_time && !said.replace(true) {
+            let syntax = language(path, None).map_or("found by the first line", |s| &s.name);
+            tracing::warn!("a file stays plain: its colours took over {most:?} ({syntax})");
+        }
+        in_time
+    }
 }
 
 /// `colour_file_while` with no limit but `wanted`.
@@ -273,7 +291,7 @@ pub(crate) fn colour_text_upto_while(
     upto: usize,
     wanted: &dyn Fn() -> bool,
 ) -> Option<Vec<LineColours>> {
-    colour_start(path, lines, upto, &timed(wanted, COLOUR_MAX))
+    colour_start(path, lines, upto, &timed(path, wanted, COLOUR_MAX))
 }
 
 /// `colour_text_upto_while` with no limit but `wanted`.
@@ -400,8 +418,9 @@ mod tests {
     fn a_slow_file_stays_plain() {
         let hunks = parse_patch("@@ -1 +1 @@\n-fn a() {}\n+fn b() {}").unwrap();
         let new = Some("fn b() {}\n");
-        let file = |most| colour_hunks("a.rs", &hunks, new, &timed(&|| true, most)).unwrap();
-        let text = |most| colour_start("a.rs", &["fn b() {}"], 1, &timed(&|| true, most));
+        let file =
+            |most| colour_hunks("a.rs", &hunks, new, &timed("a.rs", &|| true, most)).unwrap();
+        let text = |most| colour_start("a.rs", &["fn b() {}"], 1, &timed("a.rs", &|| true, most));
         assert!(file(COLOUR_MAX).is_some() && text(COLOUR_MAX).is_some());
         assert!(file(Duration::ZERO).is_none() && text(Duration::ZERO).is_none());
 

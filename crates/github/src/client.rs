@@ -1676,6 +1676,14 @@ fn is_loopback_http(endpoint: &str) -> bool {
 /// length, and only the tag is used.
 const RELEASE_CAP: usize = 1024 * 1024;
 
+/// A repo's latest release.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LatestRelease {
+    pub tag: String,
+    /// `owner/name` of the repo now.
+    pub repo: String,
+}
+
 /// Reads gic's latest release (NEX-191) with no token, no cookie and no
 /// other header than the user agent. GitHub never gives a draft or a
 /// pre-release as the latest. No redirect is followed and nothing is
@@ -1713,18 +1721,19 @@ impl Releases {
         })
     }
 
-    /// The tag of `repo`'s latest release. `None`: the repo has no
-    /// release, or cannot be seen without a token (404).
-    pub async fn latest_tag(&self, repo: &str) -> Result<Option<String>> {
-        latest_release_tag(&self.http, &self.api, repo).await
+    /// The latest release of the repo with this numeric ID, which survives
+    /// a rename, where a name can go to another person. `None`: the repo
+    /// has no release, or cannot be seen without a token (404).
+    pub async fn latest(&self, repo_id: u64) -> Result<Option<LatestRelease>> {
+        latest_release(&self.http, &self.api, repo_id).await
     }
 }
 
-async fn latest_release_tag(
+async fn latest_release(
     http: &reqwest::Client,
     api: &str,
-    repo: &str,
-) -> Result<Option<String>> {
+    repo_id: u64,
+) -> Result<Option<LatestRelease>> {
     let network = |what: &str| Error::Network {
         host: "api.github.com".into(),
         message: what.into(),
@@ -1739,7 +1748,7 @@ async fn latest_release_tag(
         })
     };
     let resp = http
-        .get(format!("{api}/repos/{repo}/releases/latest"))
+        .get(format!("{api}/repositories/{repo_id}/releases/latest"))
         .header(ACCEPT, "application/vnd.github+json")
         .header(USER_AGENT, concat!("gic/", env!("CARGO_PKG_VERSION")))
         .send()
@@ -1764,10 +1773,18 @@ async fn latest_release_tag(
     #[derive(serde::Deserialize)]
     struct Release {
         tag_name: String,
+        html_url: String,
     }
     serde_json::from_slice::<Release>(&bytes)
-        .map(|r| Some(r.tag_name))
-        .map_err(|_| Error::Host {
+        .ok()
+        .and_then(|r| {
+            Some(LatestRelease {
+                repo: gic_core::update::repo_of_release(&r.html_url)?,
+                tag: r.tag_name,
+            })
+        })
+        .map(Some)
+        .ok_or_else(|| Error::Host {
             host: "api.github.com".into(),
             message: "the release answer is not the expected JSON".into(),
         })

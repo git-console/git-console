@@ -266,6 +266,23 @@ pub async fn send_all<P: Provider>(
     (out, stopped.map(|(_, code)| code))
 }
 
+/// What is known of a plan's re-runs as one send (#1021): `None` when
+/// GitHub took none of them, so the plan can go again.
+pub fn known<'a>(
+    outcomes: impl IntoIterator<Item = &'a RerunOutcome>,
+) -> Option<crate::sent_plans::Known> {
+    use crate::sent_plans::Known;
+    let mut known = None;
+    for outcome in outcomes {
+        match outcome {
+            RerunOutcome::Unknown(_) => return Some(Known::Unknown),
+            RerunOutcome::Started { .. } | RerunOutcome::Accepted => known = Some(Known::Sent),
+            RerunOutcome::Failed(_) | RerunOutcome::NotSent(_) => {}
+        }
+    }
+    known
+}
+
 /// `send`, and the error when every next request would fail too.
 async fn send_one<P: Provider>(
     provider: &P,

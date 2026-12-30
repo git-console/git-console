@@ -298,6 +298,7 @@ pub struct WaitingData {
 #[serde(rename_all = "camelCase")]
 struct WaitingPr {
     id: String,
+    #[serde(deserialize_with = "crate::oid::required")]
     head_ref_oid: String,
     commits: CommitNodes,
 }
@@ -315,6 +316,7 @@ struct CommitNode {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct WaitingCommit {
+    #[serde(deserialize_with = "crate::oid::required")]
     oid: String,
     status_check_rollup: Option<StateOnly>,
     check_suites: Option<Suites>,

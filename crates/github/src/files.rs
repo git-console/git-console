@@ -35,7 +35,9 @@ struct HeadRepo {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Head {
+    #[serde(deserialize_with = "crate::oid::required")]
     head_ref_oid: String,
+    #[serde(deserialize_with = "crate::oid::required")]
     base_ref_oid: String,
     base_ref_name: String,
     changed_files: u64,
@@ -123,7 +125,7 @@ pub async fn pr_diff(
                 // Only a checked oid reaches the cache and a query (NEX-72).
                 blob_oid: f
                     .sha
-                    .filter(|sha| f.status != "removed" && crate::since::is_oid(sha))
+                    .filter(|sha| f.status != "removed" && gic_proto::is_oid(sha))
                     .map(|sha| sha.to_ascii_lowercase()),
             }
         }));

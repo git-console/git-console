@@ -167,8 +167,10 @@ impl From<ByNumberData> for DetailData {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Extra {
+    #[serde(default, deserialize_with = "crate::oid::optional")]
     head_ref_oid: Option<String>,
     /// NEX-382. Missing: not asked (an answer shape from before).
+    #[serde(default, deserialize_with = "crate::oid::optional")]
     base_ref_oid: Option<String>,
     merge_commit: Option<MergeCommit>,
     merge_state_status: Option<String>,
@@ -447,12 +449,14 @@ struct GqlCommitNode {
 
 #[derive(Debug, Deserialize)]
 struct GqlCommitMessage {
+    #[serde(deserialize_with = "crate::oid::required")]
     oid: String,
     message: String,
 }
 
 #[derive(Debug, Deserialize)]
 struct MergeCommit {
+    #[serde(deserialize_with = "crate::oid::required")]
     oid: String,
 }
 
@@ -761,6 +765,7 @@ struct CommitNode {
 
 #[derive(Debug, Deserialize)]
 struct Commit {
+    #[serde(deserialize_with = "crate::oid::required")]
     oid: String,
     #[serde(flatten)]
     ci: HeadCi,
@@ -867,6 +872,7 @@ struct GqlComment {
 
 #[derive(Debug, Deserialize)]
 struct GqlOid {
+    #[serde(deserialize_with = "crate::oid::required")]
     oid: String,
 }
 
@@ -919,19 +925,7 @@ pub fn to_record(host: &Host, data: DetailData) -> Result<(PrDetailRecord, Left)
         .ok_or_else(|| bad("review requests"))?;
     let threads = extra.review_threads.ok_or_else(|| bad("review threads"))?;
     let merge_oid = extra.merge_commit.map(|m| m.oid);
-    if merge_oid
-        .as_deref()
-        .is_some_and(|o| !crate::since::is_oid(o))
-    {
-        return Err(bad("merge commit"));
-    }
     let base_oid = extra.base_ref_oid;
-    if base_oid
-        .as_deref()
-        .is_some_and(|o| !crate::since::is_oid(o))
-    {
-        return Err(bad("base commit"));
-    }
     // Layers only for a stack the PR is in; a layer gic cannot read is
     // left out, so the layers below it count as unknown.
     let in_stack = pr.details.as_ref().and_then(|d| d.stack.clone()).flatten();
@@ -1019,29 +1013,18 @@ pub fn to_record(host: &Host, data: DetailData) -> Result<(PrDetailRecord, Left)
         thread_commits: Default::default(),
         threads_total: threads.total_count,
         // Not asked (an answer shape from before): keep what is stored.
-        commits: extra
-            .all_commits
-            .map(|page| {
-                let messages = page
-                    .nodes
-                    .into_iter()
-                    .flatten()
-                    .map(|n| {
-                        crate::since::is_oid(&n.commit.oid)
-                            .then_some(gic_core::cache::CommitMessage {
-                                oid: n.commit.oid,
-                                message: n.commit.message,
-                            })
-                            .ok_or("commit oid")
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
-                Ok(gic_core::cache::PrCommits {
-                    messages,
-                    total: page.total_count,
+        commits: extra.all_commits.map(|page| gic_core::cache::PrCommits {
+            messages: page
+                .nodes
+                .into_iter()
+                .flatten()
+                .map(|n| gic_core::cache::CommitMessage {
+                    oid: n.commit.oid,
+                    message: n.commit.message,
                 })
-            })
-            .transpose()
-            .map_err(|what: &str| bad(what))?,
+                .collect(),
+            total: page.total_count,
+        }),
     };
     let mut record = record;
     let after = add_threads(&mut record, threads).map_err(|what| bad(&what))?;
@@ -1157,15 +1140,10 @@ fn thread(t: GqlThread) -> Result<(ThreadRecord, Option<Option<String>>), String
     if t.id.is_empty() {
         return Err("thread ID".into());
     }
-    let commit = match t.comments.nodes.iter().flatten().next() {
-        Some(first) => match &first.original_commit {
-            None => None,
-            Some(None) => Some(None),
-            Some(Some(c)) if crate::since::is_oid(&c.oid) => Some(Some(c.oid.to_ascii_lowercase())),
-            Some(Some(_)) => return Err("thread commit".into()),
-        },
-        None => None,
-    };
+    let first = t.comments.nodes.iter().flatten().next();
+    let commit = first
+        .and_then(|c| c.original_commit.as_ref())
+        .map(|c| c.as_ref().map(|c| c.oid.clone()));
     // The first comment's range is the thread's (NEX-388): GitHub's
     // thread `startLine` is slow and keeps an old start.
     let start_line = t
@@ -1634,7 +1612,12 @@ mod tests {
     fn a_bad_merge_commit_fails_the_fetch() {
         let mut data = fixture("cli_14318");
         data["node"]["mergeCommit"]["oid"] = "main".into();
-        assert!(map(data).unwrap_err().to_string().contains("merge commit"));
+        assert!(
+            map(data)
+                .unwrap_err()
+                .to_string()
+                .contains("invalid detail")
+        );
         let mut data = fixture("cli_13788");
         data["node"]["mergeCommit"] = serde_json::Value::Null;
         assert_eq!(map(data).unwrap().merge_oid, None);
@@ -1822,7 +1805,7 @@ mod merge_tests {
         assert!(
             c.messages
                 .iter()
-                .all(|m| crate::since::is_oid(&m.oid) && !m.message.is_empty())
+                .all(|m| gic_proto::is_oid(&m.oid) && !m.message.is_empty())
         );
         let text = include_str!("../tests/fixtures/merge_draft_cli_13894.json");
         let mut v: serde_json::Value = serde_json::from_str(text).unwrap();

@@ -22,8 +22,8 @@ use gic_core::{Error, Result};
 use serde::Deserialize;
 
 use crate::client::{Client, Conditional};
-use crate::since::is_oid;
 use crate::time::{format_ms, parse_ms};
+use gic_proto::is_oid;
 
 /// 1 point per page. The bodies are for revert links (NEX-69): same cost,
 /// about 5 times the bytes (59 KB for 100 cli/cli commits). The commit
@@ -352,6 +352,7 @@ struct History {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct HistoryCommit {
+    #[serde(deserialize_with = "crate::oid::required")]
     oid: String,
     committed_date: Option<String>,
     message_headline: String,
@@ -363,6 +364,7 @@ struct HistoryCommit {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Parent {
+    #[serde(deserialize_with = "crate::oid::required")]
     oid: String,
     message_body: String,
 }
@@ -440,6 +442,7 @@ struct Nodes<T> {
 
 #[derive(Debug, Deserialize)]
 struct Oid {
+    #[serde(deserialize_with = "crate::oid::required")]
     oid: String,
 }
 
@@ -1452,7 +1455,7 @@ fn pr_read(
     };
     Ok(PrRead {
         number,
-        head_oid: head.to_ascii_lowercase(),
+        head_oid: head.to_owned(),
         size,
     })
 }

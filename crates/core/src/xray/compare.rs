@@ -911,10 +911,7 @@ pub fn failure_text(e: &Error) -> String {
     }
 }
 
-/// A 40- or 64-character lower-case hex object ID.
-pub fn is_oid(s: &str) -> bool {
-    matches!(s.len(), 40 | 64) && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-}
+pub use gic_proto::is_oid;
 
 /// Compare versions `a` (older) and `b` of PR `id` on the host and store
 /// the result. A failed read stores nothing. Returns whether it was

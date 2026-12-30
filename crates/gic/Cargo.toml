@@ -43,6 +43,7 @@ futures-core.workspace = true
 insta.workspace = true
 jiff.workspace = true
 ratatui.workspace = true
+rusqlite.workspace = true
 secrecy.workspace = true
 vt100.workspace = true
 httpmock.workspace = true

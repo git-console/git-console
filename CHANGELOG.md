@@ -3083,6 +3083,12 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- `--account me@api.github.com` is github.com, as in `GH_HOST`. A search
+  with more than 200 qualifiers is a usage error, not a cache error
+  (#1022).
+- gic opens in the terminal of an editor that has Claude Code's extension.
+  The extension sets `CLAUDECODE` there, so gic took the person for an
+  agent and printed an error.
 - A comment that is one very long word no longer freezes the TUI:
   65,536 Chinese characters took 3 s to wrap.
 - A file built to be slow to colour shows plain after 10 s. A line of
@@ -4931,6 +4937,30 @@ tool copies the matching section into the GitHub release notes.
   the end of the content.
 
 ### Security
+- An event kind that is new to gic is cleaned like all other GitHub text
+  in `gic activity` and `gic landed` (#1025). A test now puts hostile
+  text into each text column of the cache and reads the output of the
+  read commands and of the main views.
+- A confirmed plan goes out once (#1021). The same `--confirm <plan_id>`
+  again, also after a lost answer, sends nothing (exit 11): a retry could
+  post a comment twice. A new dry run of a write that gic sent before
+  says so, in `lines` and in `meta.sent_before`.
+- The update notice asks for gic's repo by its ID, not by its name, so
+  nobody who takes an old name can offer an update.
+- gic writes nothing to a config, cache or state folder that another
+  user owns, and `gic doctor` warns when others can write to one (check
+  `folders`, #1022).
+- An answer with a commit ID that is no object ID fails the read, and the
+  stored rows stay. A file path with thousands of folders no longer ends
+  gic (#1027).
+- No command prints a control character or a bidi control, also not in
+  JSON and in errors: JSON has them as `\uXXXX`.
+- Agent mode knows Grok, OpenClaw, Pi, Kiro, Junie, Amp, Amazon Q, Warp's
+  cloud agents, the Roo CLI and VS Code's Copilot (#1023), and any name in
+  `AI_AGENT`, such as `devin@1`.
+- `gic mcp` says that a read-only tool can update the local cache. A call
+  refused because eight run has the error code `-31000`: `-32000` belongs
+  to the protocol (#1024).
 - A description or comment with thousands of nested quotes or lists shows
   as plain text. Reading its markdown held up gic for most of a second.
 - All dependencies are up to date. A new version of a crate now waits 7

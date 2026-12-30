@@ -144,6 +144,7 @@ pub struct Node {
     labels: Option<Labels>,
     comments: Option<Count>,
     review_decision: Option<String>,
+    #[serde(default, deserialize_with = "crate::oid::optional")]
     head_ref_oid: Option<String>,
     /// NEX-170. Missing: not asked for.
     head_ref_name: Option<String>,
@@ -256,6 +257,7 @@ struct GqlReview {
 
 #[derive(Debug, Deserialize)]
 struct GqlOid {
+    #[serde(deserialize_with = "crate::oid::required")]
     oid: String,
 }
 
@@ -319,6 +321,7 @@ struct CommitNode {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Commit {
+    #[serde(deserialize_with = "crate::oid::required")]
     oid: String,
     /// For "CI history may have expired" (NEX-75).
     committed_date: Option<String>,

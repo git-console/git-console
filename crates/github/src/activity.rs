@@ -14,7 +14,9 @@ use crate::time::parse_ms;
 #[derive(Debug, Deserialize)]
 struct Activity {
     id: u64,
+    #[serde(default, deserialize_with = "crate::oid::optional")]
     before: Option<String>,
+    #[serde(default, deserialize_with = "crate::oid::optional")]
     after: Option<String>,
     #[serde(rename = "ref")]
     git_ref: String,

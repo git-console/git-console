@@ -315,7 +315,7 @@ pub fn rollups_from(
         // The commit the rollup is of (#766); one gic cannot read is none.
         let head = head
             .and_then(|c| c.commit.oid)
-            .filter(|o| crate::issues::is_oid(o));
+            .filter(|o| gic_proto::is_oid(o));
         out.push((pr.id, ci, head));
     }
     Ok(out)

@@ -13,6 +13,7 @@ use gic_proto::{AccountId, IssueId, IssueState};
 use crate::cache::Cache;
 use crate::grammar::IssueTarget;
 use crate::provider::Provider;
+use crate::sent_plans::{self, Before, Known, SentPlans};
 use crate::{Error, Result};
 
 /// A kind of issue write, as the grammar names it.
@@ -338,6 +339,8 @@ pub struct Report {
     pub state: IssueState,
     pub planned: Planned,
     pub plan_id: String,
+    /// The last time a command sent this same write (#1021).
+    pub sent_before: Option<Before>,
     /// Each step with its outcome; `None`: a dry run.
     pub outcomes: Vec<Option<Outcome>>,
     /// The code of the failure that stopped the steps after one was sent:
@@ -927,6 +930,23 @@ pub fn plan_id(account: &AccountId, ctx: &Context, planned: &Planned) -> String 
     )
 }
 
+/// The names gic remembers a sent write by. A comment is known by its
+/// text too: it moves the issue's update time, and so its own plan.
+fn key(account: &AccountId, ctx: &Context, planned: &Planned) -> sent_plans::Key {
+    let text = planned.body.as_deref().map(|body| {
+        sent_plans::text_key(&[
+            &crate::plan::account(account),
+            planned.kind.command(),
+            &ctx.issue.node_id,
+            body,
+        ])
+    });
+    sent_plans::Key {
+        plan: plan_id(account, ctx, planned),
+        text,
+    }
+}
+
 /// `Ok` when `given` is the plan the write would send now; else
 /// `plan_stale`, saying whether the issue changed or the write did.
 pub fn check(given: &str, now: &str) -> Result<()> {
@@ -987,10 +1007,13 @@ pub async fn locate(cache: &Cache, target: &IssueTarget) -> Result<(String, u64)
 /// Read the issue and what the write names, plan the write, and with
 /// `confirm` send its steps once each, one at a time, if the plan is
 /// still the dry run's. The issue is read again after a send, whatever
-/// happened, so the cache shows it.
+/// happened, so the cache shows it. `sent` holds the plans sent before:
+/// none goes out twice (#1021), also while GitHub still shows the issue
+/// as it was.
 pub async fn run<P: Provider>(
     provider: &P,
     cache: &Cache,
+    sent: &SentPlans,
     target: &IssueTarget,
     req: &Request,
     confirm: Option<&str>,
@@ -1012,8 +1035,14 @@ pub async fn run<P: Provider>(
             ctx.issue.number
         )));
     }
-    let planned = build(req, &ctx)?;
-    let plan_id = plan_id(cache.account(), &ctx, &planned);
+    let mut planned = build(req, &ctx)?;
+    let key = key(cache.account(), &ctx, &planned);
+    let earlier = sent.before(&key).await?;
+    let before = earlier.send();
+    let plan_id = sent_plans::id(&key.plan, earlier.plan.as_ref());
+    if let (Some(before), None) = (&before, confirm) {
+        planned.lines.push(before.line(clock()));
+    }
     let issue_id = IssueId {
         host: cache.account().host.clone(),
         repo_db_id: ctx.repo.db_id,
@@ -1032,13 +1061,16 @@ pub async fn run<P: Provider>(
         outcomes: vec![None; planned.steps.len()],
         planned,
         plan_id,
+        sent_before: before,
         stopped: None,
         moved_to: None,
     };
     let Some(given) = confirm else {
         return Ok(report);
     };
-    check(given, &report.plan_id)?;
+    let ticket = sent
+        .begin(given, &key, earlier.plan, check, clock())
+        .await?;
     let (outcomes, failed) = send_steps(
         provider,
         &ctx.issue.node_id,
@@ -1046,6 +1078,15 @@ pub async fn run<P: Provider>(
         report.planned.kind.command(),
     )
     .await;
+    let known = if outcomes.iter().any(|o| matches!(o, Outcome::Unknown(_))) {
+        Some(Known::Unknown)
+    } else {
+        outcomes
+            .iter()
+            .any(|o| matches!(o, Outcome::Sent))
+            .then_some(Known::Sent)
+    };
+    sent.end(ticket, known).await;
     if let Some(e) = failed {
         // Nothing applied yet: the error is the command's.
         if matches!(outcomes.first(), Some(Outcome::Failed(_))) {
@@ -1270,6 +1311,30 @@ mod tests {
             host: gic_proto::Host::parse(host).unwrap(),
             user_db_id,
         }
+    }
+
+    /// #1021: a comment moves the issue's update time, so its next dry
+    /// run has another plan. gic still knows it by its text.
+    #[test]
+    fn a_comment_is_known_by_its_text_after_the_issue_moved() {
+        let me = account("github.com", 7);
+        let key_of = |ctx: &Context, kind, body: Option<&str>| {
+            let req = Request {
+                body: body.map(str::to_owned),
+                ..req(kind)
+            };
+            key(&me, ctx, &build(&req, ctx).unwrap())
+        };
+        let mut later = ctx();
+        later.issue.updated_at = "2026-11-16T11:00:00Z".into();
+        let first = key_of(&ctx(), Kind::Comment, Some("hi"));
+        let again = key_of(&later, Kind::Comment, Some("hi"));
+        assert_ne!(first.plan, again.plan);
+        assert!(first.text.is_some() && first.text == again.text);
+        let other = key_of(&ctx(), Kind::Comment, Some("ho"));
+        assert_ne!(first.text, other.text);
+        // A second close posts nothing twice.
+        assert_eq!(key_of(&ctx(), Kind::Close, None).text, None);
     }
 
     fn plan_of(ctx: &Context, planned: &Planned) -> String {

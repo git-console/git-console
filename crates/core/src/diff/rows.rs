@@ -476,6 +476,11 @@ struct Dir<'a> {
     files: Vec<(&'a str, usize)>,
 }
 
+/// The most folders of a path that get a level of their own. `put` and
+/// the drop of a `Dir` go one call deeper per level: 50,000 levels ended
+/// gic with a full stack (#1027). git's own paths stay under 4,096 bytes.
+const MAX_LEVELS: usize = 256;
+
 /// The file tree of `files` (NEX-156); the generated ones in their group
 /// at the end (NEX-258).
 fn tree(files: &[FileDiff], generated: &[bool]) -> Vec<TreeRow> {
@@ -486,7 +491,8 @@ fn tree(files: &[FileDiff], generated: &[bool]) -> Vec<TreeRow> {
         }
         let (folders, name) = f.path.rsplit_once('/').unwrap_or(("", &f.path));
         let mut dir = &mut root;
-        for part in folders.split('/').filter(|p| !p.is_empty()) {
+        // The last part holds what is deeper, as one folder's name.
+        for part in folders.splitn(MAX_LEVELS, '/').filter(|p| !p.is_empty()) {
             dir = dir.dirs.entry(part).or_default();
         }
         dir.files.push((name, i));
@@ -1048,6 +1054,29 @@ mod tests {
                 "generated 1",
                 "  Cargo.lock #5",
             ]
+        );
+    }
+
+    /// #1027: 50,000 levels ended gic with a full stack.
+    #[test]
+    fn a_path_with_thousands_of_folders_makes_a_tree() {
+        let deep = format!("{}z.rs", "a/".repeat(60_000));
+        let files = vec![file(&deep, None), file("a/b.rs", None)];
+        let rows = tree(&files, &[]);
+        let names: Vec<(usize, &str)> = rows
+            .iter()
+            .map(|r| match &r.node {
+                TreeNode::Folder { name, .. } | TreeNode::File { name, .. } => {
+                    (r.depth, name.as_str())
+                }
+                _ => panic!("no other row"),
+            })
+            .collect();
+        // `a` holds both; the rest of the deep path is one row, whole.
+        let rest = ["a"; 59_999].join("/");
+        assert_eq!(
+            names,
+            [(0, "a"), (1, rest.as_str()), (2, "z.rs"), (1, "b.rs")]
         );
     }
 }

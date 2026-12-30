@@ -19,6 +19,14 @@ use crate::name::{COMMAND, PACKAGE, installer_var};
 /// The repository whose releases are gic's. Renamed with the name (NEX-7).
 pub const RELEASES_REPO: &str = "git-console/git-console";
 
+/// That repository's numeric ID on GitHub. The check asks by this ID and
+/// not by the name: after a rename, GitHub sends the old name to whoever
+/// takes it, and their release would then get gic's update command
+/// (GHSA-q2rq-2r2v-2jm5 was this in `gh skill`). A new repository has a
+/// new ID; `the_releases_repo_id_is_the_repos` fails in its CI until this
+/// is it. Read it with `gh api repos/<owner>/<name> --jq .id`.
+pub const RELEASES_REPO_ID: u64 = 1518239607;
+
 /// At most one check a day.
 pub const CHECK_EVERY_MS: i64 = 24 * 60 * 60 * 1000;
 
@@ -46,6 +54,10 @@ pub struct Checked {
     /// The newest release seen, as `major.minor.patch`; none if GitHub
     /// had none or the check failed every time so far.
     pub latest: Option<String>,
+    /// The repo's name in that answer, when it is not `RELEASES_REPO`:
+    /// the repo was renamed after this gic was built.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moved_to: Option<String>,
 }
 
 /// Whether a check is due at `now_ms`. A stored time far ahead of now is
@@ -320,12 +332,35 @@ fn installed_by(file: &Path, exe: &Path, version: &str, now: &Path) -> bool {
         && canonical(&receipt.install_prefix).is_some_and(|p| Some(p) == canonical(now))
 }
 
+/// The repo of a release page, `https://github.com/<owner>/<name>/releases/…`,
+/// as GitHub's answer names it (`html_url`).
+pub fn repo_of_release(html_url: &str) -> Option<String> {
+    let path = html_url.strip_prefix("https://github.com/")?;
+    let (repo, _) = path.split_once("/releases/")?;
+    is_repo_name(repo).then(|| repo.to_owned())
+}
+
+/// `owner/name` in GitHub's characters: safe in a URL and on a terminal.
+fn is_repo_name(text: &str) -> bool {
+    let part = |p: &str| {
+        !p.is_empty()
+            && p.len() <= 100
+            && !p.starts_with('.')
+            && p.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    };
+    text.split_once('/')
+        .is_some_and(|(owner, name)| part(owner) && part(name))
+}
+
 /// A newer release than the one running.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Notice {
     pub latest: Version,
     pub current: String,
     pub channel: Channel,
+    /// `owner/name` of the repo that the links name.
+    repo: String,
 }
 
 impl Notice {
@@ -338,22 +373,34 @@ impl Notice {
             latest,
             current: running.to_string() + if running.pre { " pre-release" } else { "" },
             channel,
+            repo: RELEASES_REPO.to_owned(),
         })
+    }
+
+    /// The notice after the repo was renamed: a link to the release under
+    /// its name now, and no command. The commands name the old repo, tap
+    /// or program, which may be another person's now.
+    pub fn moved_to(mut self, repo: Option<&str>) -> Self {
+        if let Some(repo) = repo.filter(|r| *r != RELEASES_REPO && is_repo_name(r)) {
+            repo.clone_into(&mut self.repo);
+            self.channel = Channel::Release;
+        }
+        self
     }
 
     /// The release page, built from fixed parts and the parsed version.
     pub fn url(&self) -> String {
         format!(
-            "https://github.com/{RELEASES_REPO}/releases/tag/v{}",
-            self.latest
+            "https://github.com/{}/releases/tag/v{}",
+            self.repo, self.latest
         )
     }
 
     /// The new version's installer script, as dist names it.
     fn installer(&self, extension: &str) -> String {
         format!(
-            "https://github.com/{RELEASES_REPO}/releases/download/v{}/{PACKAGE}-installer.{extension}",
-            self.latest
+            "https://github.com/{}/releases/download/v{}/{PACKAGE}-installer.{extension}",
+            self.repo, self.latest
         )
     }
 
@@ -445,6 +492,7 @@ mod tests {
         let at = |ms| Checked {
             checked_at_ms: ms,
             latest: None,
+            moved_to: None,
         };
         assert!(due(None, 0));
         assert!(!due(Some(&at(1_000)), 1_000 + DAY - 1));
@@ -519,6 +567,58 @@ mod tests {
             "gic 0.4.0 is out (you have 0.4.0 pre-release). Get it from \
              https://github.com/git-console/git-console/releases/tag/v0.4.0"
         );
+    }
+
+    /// The check reads `RELEASES_REPO_ID`. In CI, GitHub says the ID of
+    /// the repo that runs it: a new public repo with this name must have
+    /// its own ID here. A fork has another name, so it is not asked.
+    #[test]
+    fn the_releases_repo_id_is_the_repos() {
+        let env = |k: &str| std::env::var(k).unwrap_or_default();
+        if env("GITHUB_REPOSITORY") == RELEASES_REPO {
+            assert_eq!(
+                env("GITHUB_REPOSITORY_ID"),
+                RELEASES_REPO_ID.to_string(),
+                "set RELEASES_REPO_ID to this repo's ID"
+            );
+        }
+    }
+
+    /// After a rename the notice links to the new name and gives no
+    /// command: the old name may be another person's.
+    #[test]
+    fn a_renamed_repo_gives_its_link_and_no_command() {
+        let page = "https://github.com/new-owner/new.name/releases/tag/v0.4.0";
+        let repo = repo_of_release(page).unwrap();
+        for channel in [Channel::Homebrew, Channel::ShellInstaller, Channel::Release] {
+            let n = Notice::new("0.4.0", "0.3.1", channel)
+                .unwrap()
+                .moved_to(Some(&repo));
+            assert_eq!(
+                n.after_quit(),
+                format!("gic 0.4.0 is out (you have 0.3.1). Get it from {page}")
+            );
+            assert_eq!(n.header(), "gic 0.4.0 is out; quit to see the link");
+        }
+        for same in [
+            None,
+            Some(RELEASES_REPO),
+            Some("a/b/c"),
+            Some("a/b\u{1b}[m"),
+        ] {
+            let n = Notice::new("0.4.0", "0.3.1", Channel::Homebrew).unwrap();
+            assert_eq!(n.clone().moved_to(same), n, "{same:?}");
+        }
+        for bad in [
+            "https://github.com.evil.example/a/b/releases/tag/v1",
+            "https://github.com/a/releases/tag/v1",
+            "https://github.com/a/b;x/releases/tag/v1",
+            "http://github.com/a/b/releases/tag/v1",
+            "https://github.com/a/../releases/tag/v1",
+            "",
+        ] {
+            assert_eq!(repo_of_release(bad), None, "{bad}");
+        }
     }
 
     /// NEX-432: each installer gets the one-line command dist prints in
@@ -715,6 +815,7 @@ mod tests {
         let c = Checked {
             checked_at_ms: 5,
             latest: Some("0.4.0".into()),
+            moved_to: Some("o/r".into()),
         };
         save(&dir, &c).unwrap();
         assert_eq!(load(&dir), Some(c));

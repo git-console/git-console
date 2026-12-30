@@ -444,10 +444,17 @@ pub fn fit_fact(s: &str, max: usize, ellipsis: &str) -> String {
     if width(&s) <= max {
         return s;
     }
+    // Only a cut in the first `max` cells can fit. To try each cut of the
+    // whole text took 97 s for 64 KB (#1027).
+    let (start, _) = prefix(&s, max);
     for sep in [", ", " "] {
-        let parts: Vec<&str> = s.split(sep).collect();
-        for k in (1..parts.len()).rev() {
-            let head = format!("{}{ellipsis}", parts[..k].join(sep));
+        let cuts: Vec<usize> = s
+            .match_indices(sep)
+            .map(|(at, _)| at)
+            .take_while(|at| *at <= start.len())
+            .collect();
+        for at in cuts.into_iter().rev() {
+            let head = format!("{}{ellipsis}", &s[..at]);
             if width(&head) <= max {
                 return head;
             }
@@ -981,6 +988,46 @@ pub(crate) const HOSTILE: &[&str] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #1027: the cut is the one that each cut of the whole text gives,
+    /// and 64 KB takes no 97 s.
+    #[test]
+    fn a_fact_is_cut_between_parts_in_one_look() {
+        let measured = |s: &str, max: usize| {
+            let s = clean(s);
+            if width(&s) <= max {
+                return s;
+            }
+            for sep in [", ", " "] {
+                let parts: Vec<&str> = s.split(sep).collect();
+                for k in (1..parts.len()).rev() {
+                    let head = format!("{}…", parts[..k].join(sep));
+                    if width(&head) <= max {
+                        return head;
+                    }
+                }
+            }
+            fit_middle(&s, max, "…")
+        };
+        let facts = [
+            "build, test, lint, and 12 more",
+            "one two three, four",
+            ", , ,,  a",
+            "averylongwordwithnospace",
+            "漢字 漢字, 漢字 e\u{301}e\u{301}, 👩\u{200d}👩\u{200d}👧 x",
+            " lead, tail ",
+        ];
+        for s in facts.iter().chain(HOSTILE) {
+            for max in 0..=width(s) + 1 {
+                assert_eq!(fit_fact(s, max, "…"), measured(s, max), "{s:?} in {max}");
+            }
+        }
+        let long = "ab, ".repeat(16 * 1024);
+        let start = std::time::Instant::now();
+        assert_eq!(fit_fact(&long, 11, "…"), "ab, ab, ab…");
+        let took = start.elapsed();
+        assert!(took < std::time::Duration::from_secs(2), "{took:?}");
+    }
 
     /// NEX-441: one form for who wrote something. The viewer is `you`,
     /// whatever the case of the login; a bot of their name is not. A

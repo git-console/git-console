@@ -229,9 +229,35 @@ impl fmt::Display for PrRef {
 /// does not say which one it is.
 pub type IssueRef = PrRef;
 
+/// A git object ID as a host writes it: 40 (SHA-1) or 64 (SHA-256)
+/// lower-case hex digits. The one check for an ID of a commit, a tree or
+/// a blob: only such text is stored, sent in a query or put in a URL.
+pub fn is_oid(text: &str) -> bool {
+    matches!(text.len(), 40 | 64) && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_object_id_is_40_or_64_lower_case_hex_digits() {
+        assert!(is_oid(&"a".repeat(40)));
+        assert!(is_oid(&"0".repeat(64)));
+        for bad in [
+            String::new(),
+            "abc".into(),
+            "a".repeat(39),
+            "a".repeat(41),
+            "A".repeat(40),
+            "g".repeat(40),
+            // 40 bytes, but not 40 digits.
+            "é".repeat(20),
+            format!("{}\") {{", "a".repeat(36)),
+        ] {
+            assert!(!is_oid(&bad), "{bad}");
+        }
+    }
 
     fn id(host: &str, repo: u64, number: u64) -> PrId {
         PrId {

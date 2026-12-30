@@ -2422,6 +2422,26 @@ pub enum RerunRecord {
     End(RerunEnd),
 }
 
+/// An earlier send of the write that a dry run plans (#1021).
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct SentBefore {
+    /// How many times gic sent it.
+    pub times: u32,
+    pub at_ms: i64,
+    /// `sent`, or `unknown`: no answer came, so it may have happened.
+    pub outcome: &'static str,
+}
+
+impl From<crate::sent_plans::Before> for SentBefore {
+    fn from(b: crate::sent_plans::Before) -> Self {
+        Self {
+            times: b.times,
+            at_ms: b.at_ms,
+            outcome: b.outcome.as_str(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct RerunMeta {
     pub schema: u32,
@@ -2443,6 +2463,11 @@ pub struct RerunMeta {
     pub confirm: bool,
     /// Pass it to `--confirm` to send what this dry run names (NEX-45).
     pub plan_id: String,
+    /// The last time gic sent this same write, in the last 30 days
+    /// (#1021). Left out, never `null`, when it did not.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "SentBefore")]
+    pub sent_before: Option<SentBefore>,
     pub untrusted_fields: Untrusted,
     pub trust: Trust,
 }
@@ -2501,6 +2526,11 @@ pub struct WriteMeta {
     pub confirm: bool,
     /// Pass it to `--confirm` to send what this dry run names.
     pub plan_id: String,
+    /// The last time gic sent this same write, in the last 30 days
+    /// (#1021). Left out, never `null`, when it did not.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "SentBefore")]
+    pub sent_before: Option<SentBefore>,
     pub untrusted_fields: Untrusted,
     pub trust: Trust,
 }
@@ -5334,6 +5364,11 @@ pub struct IssueWriteMeta {
     pub confirm: bool,
     /// Pass it to `--confirm` to send what this dry run names.
     pub plan_id: String,
+    /// The last time gic sent this same write, in the last 30 days
+    /// (#1021). Left out, never `null`, when it did not.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "SentBefore")]
+    pub sent_before: Option<SentBefore>,
     pub untrusted_fields: Untrusted,
     pub trust: Trust,
 }

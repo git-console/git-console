@@ -33,7 +33,8 @@ use gic_core::{Error, Result};
 use serde::Deserialize;
 
 use crate::client::Client;
-use crate::since::{TreeChange, is_oid, walk};
+use crate::since::{TreeChange, walk};
+use gic_proto::is_oid;
 
 /// About 1 point.
 pub const START: &str = "query ($pr: ID!, $a: GitObjectID!, $b: GitObjectID!) {

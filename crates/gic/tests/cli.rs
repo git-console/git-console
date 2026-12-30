@@ -1028,6 +1028,57 @@ fn doctor_reports_a_cached_account_and_never_prints_the_token() {
     );
 }
 
+/// #1022: doctor names a folder that is not safe also when the log
+/// cannot start because of it. Each other command stops there.
+#[cfg(unix)]
+#[test]
+fn doctor_runs_when_it_cannot_write_its_log() {
+    use std::os::unix::fs::PermissionsExt;
+    let sb = Sandbox::new("doctor-no-log");
+    let state = sb.root.join("state");
+    let _ = std::fs::remove_dir_all(&state);
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(state.join("logs"), "in the way").unwrap();
+    let mode = |m| std::fs::set_permissions(&state, std::fs::Permissions::from_mode(m)).unwrap();
+    mode(0o777);
+    let out = sb.run(&["doctor", "--json"], &[]);
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let checks = v["checks"].as_array().unwrap();
+    assert!(checks.iter().any(|c| c["id"] == "folders"), "{v}");
+    assert_eq!(sb.run(&["ci", "--json"], &[]).status.code(), Some(1));
+    // With no such cause, doctor does not hide the error either.
+    mode(0o700);
+    let out = sb.run(&["doctor", "--json"], &[]);
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("logs"),
+        "{out:?}"
+    );
+}
+
+/// #1022: a user who can write to gic's folder can replace its files.
+#[cfg(unix)]
+#[test]
+fn doctor_warns_about_a_folder_others_can_write_to() {
+    use std::os::unix::fs::PermissionsExt;
+    let sb = Sandbox::new("doctor-folders");
+    let config = sb.root.join("config");
+    std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o757)).unwrap();
+    let out = sb.run(&["doctor"], &[("GH_TOKEN", "x")]);
+    assert_eq!(out.status.code(), Some(0), "a warning: {out:?}");
+    let v = doctor_json(&sb, &out);
+    let folders = v["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == "folders")
+        .expect("a folders check");
+    assert_eq!(folders["status"], "warn");
+    assert_eq!(
+        folders["message"],
+        "gic's folders are not safe: [root]/config: other users can write to it"
+    );
+}
+
 /// NEX-92: `--verify` with no token says why, and reaches no network.
 #[test]
 fn doctor_verify_without_a_token_says_why() {
@@ -5511,6 +5562,115 @@ mod mcp {
         assert_eq!(status, Some(0), "{stderr}");
     }
 
+    /// #1024: what a client of revision 2026-07-28 does first, as its
+    /// spec says: discover, then list and call. An unknown version is
+    /// refused with the versions gic speaks, and the session goes on. A
+    /// client that then falls back to `initialize` is served too.
+    #[test]
+    fn a_new_client_discovers_the_server_and_can_fall_back() {
+        let sb = Sandbox::new("mcp-discover");
+        fixture::write(&sb.root.join("cache"), &sb.root.join("state"), 3);
+        let mut c = Client::start(&sb, &[], &[]);
+        let meta = |version: &str| {
+            serde_json::json!({
+                "io.modelcontextprotocol/protocolVersion": version,
+                "io.modelcontextprotocol/clientCapabilities": {}
+            })
+        };
+        let odd = c.request(
+            "server/discover",
+            serde_json::json!({ "_meta": meta("1900-01-01") }),
+        );
+        assert_eq!(odd["error"]["code"], -32022, "{odd}");
+        assert!(
+            odd["error"]["data"].to_string().contains("2026-07-28"),
+            "{odd}"
+        );
+
+        let now = meta("2026-07-28");
+        let found = c.request("server/discover", serde_json::json!({ "_meta": now }));
+        let r = &found["result"];
+        assert_eq!(r["resultType"], "complete", "{found}");
+        assert!(
+            r["instructions"]
+                .as_str()
+                .unwrap()
+                .contains("untrusted_fields")
+        );
+        assert!(r.to_string().contains("\"name\":\"gic\""), "{found}");
+        let list = c.request("tools/list", serde_json::json!({ "_meta": now }));
+        for r in [r, &list["result"]] {
+            assert_eq!(r["resultType"], "complete", "{r}");
+            // 0: a client never keeps the tool list of an older gic.
+            assert_eq!(r["ttlMs"], 0, "{r}");
+            assert_eq!(r["cacheScope"], "private", "{r}");
+        }
+
+        let (status, _, stderr) = c.finish();
+        assert_eq!(status, Some(0), "{stderr}");
+
+        let mut c = Client::start(&sb, &[], &[]);
+        let odd = c.request(
+            "server/discover",
+            serde_json::json!({ "_meta": meta("1900-01-01") }),
+        );
+        assert_eq!(odd["error"]["code"], -32022, "{odd}");
+        c.initialize();
+        let next = c.call("next", serde_json::json!({}));
+        assert_eq!(next["isError"], false, "{next}");
+        let (status, _, stderr) = c.finish();
+        assert_eq!(status, Some(0), "{stderr}");
+    }
+
+    /// #1024: a client of an older revision gets its own version back and
+    /// none of the fields that came later.
+    #[test]
+    fn an_old_client_gets_its_own_revision() {
+        let sb = Sandbox::new("mcp-old");
+        fixture::write(&sb.root.join("cache"), &sb.root.join("state"), 3);
+        for version in ["2024-11-05", "2025-11-25"] {
+            let mut c = Client::start(&sb, &[], &[]);
+            let init = c.request(
+                "initialize",
+                serde_json::json!({
+                    "protocolVersion": version, "capabilities": {},
+                    "clientInfo": { "name": "gic-test", "version": "0" }
+                }),
+            );
+            assert_eq!(init["result"]["protocolVersion"], version, "{init}");
+            c.send(serde_json::json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
+            let list = c.request("tools/list", serde_json::json!({}))["result"].clone();
+            let next = c.call("next", serde_json::json!({}));
+            assert_eq!(next["isError"], false, "{next}");
+            for r in [&init["result"], &list, &next] {
+                for new in ["resultType", "ttlMs", "cacheScope"] {
+                    assert!(r.get(new).is_none(), "{version}: {new} in {r}");
+                }
+            }
+            let (status, _, stderr) = c.finish();
+            assert_eq!(status, Some(0), "{stderr}");
+        }
+    }
+
+    /// A line over 16 MiB is refused and not kept; the session goes on.
+    #[test]
+    fn a_line_that_is_too_long_ends_nothing() {
+        let sb = Sandbox::new("mcp-long-line");
+        fixture::write(&sb.root.join("cache"), &sb.root.join("state"), 3);
+        let mut c = Client::start(&sb, &[], &[]);
+        c.initialize();
+        c.send(serde_json::json!({
+            "jsonrpc": "2.0", "id": 900, "method": "tools/call",
+            "params": { "name": "next", "arguments": { "x": "y".repeat(17 * 1024 * 1024) } }
+        }));
+        let next = c.call("next", serde_json::json!({}));
+        assert_eq!(next["isError"], false, "{next}");
+        let (status, seen, stderr) = c.finish();
+        assert_eq!(status, Some(0), "{stderr}");
+        let refused = seen.iter().filter(|l| l.contains("-32600")).count();
+        assert_eq!(refused, 1, "{seen:?}");
+    }
+
     /// `mcp` takes no output flags, and the TUI's bar does not run it.
     #[test]
     fn mcp_refuses_output_flags() {
@@ -8027,6 +8187,15 @@ if [ -e "{called}" ]; then echo "{later}"; else : > "{called}"; echo "{first}"; 
         let plan_id = plan["meta"]["plan_id"].as_str().unwrap().to_owned();
         let mut confirmed = args.to_vec();
         confirmed.extend(["--confirm", plan_id.as_str()]);
+        // Each send is a write of its own: its text says which.
+        let send = |body: &str, env: &[(&str, String)]| {
+            let args = ["pr", "comment", PR, "--body", body];
+            let dry = run(&args, &agent);
+            let plan: serde_json::Value = serde_json::from_slice(&dry.stdout).unwrap();
+            let mut confirmed = args.to_vec();
+            confirmed.extend(["--confirm", plan["meta"]["plan_id"].as_str().unwrap()]);
+            run(&confirmed, env)
+        };
 
         let asked = gh.requests().len();
         for env in [
@@ -8055,12 +8224,12 @@ if [ -e "{called}" ]; then echo "{later}"; else : > "{called}"; echo "{first}"; 
             "[safety]\nagent_writes = true\n",
         )
         .unwrap();
-        let sent = run(&confirmed, &agent);
+        let sent = send("Two.", &agent);
         assert_eq!(sent.status.code(), Some(0), "{sent:?}");
         // A person in a terminal is not asked.
         std::fs::remove_file(sb.root.join("config/config.toml")).unwrap();
-        let sent = run(
-            &confirmed,
+        let sent = send(
+            "Three.",
             &base
                 .iter()
                 .map(|(k, v)| (*k, v.clone()))
@@ -8068,6 +8237,66 @@ if [ -e "{called}" ]; then echo "{later}"; else : > "{called}"; echo "{first}"; 
         );
         assert_eq!(sent.status.code(), Some(0), "{sent:?}");
         assert_eq!(gh.mutations().len(), 3);
+    }
+
+    /// #1021: a comment does not move the PR's head, so the host would
+    /// take the same plan again. gic sends a plan once, whoever confirms
+    /// it (here a second command, then `gic mcp`), and never after a lost
+    /// answer. A new dry run says that the write was sent before.
+    #[test]
+    fn a_confirmed_plan_goes_out_once() {
+        let sb = Sandbox::new("cli-plan-once");
+        let gh = FakeGitHub::start();
+        let env = gh.env();
+        let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let args = ["--json", "pr", "comment", PR, "--body", "Hi."];
+        let plan = || {
+            let dry = sb.run(&args, &env);
+            assert_eq!(dry.status.code(), Some(6), "{dry:?}");
+            let plan: serde_json::Value = serde_json::from_slice(&dry.stdout).unwrap();
+            let id = plan["meta"]["plan_id"].as_str().unwrap().to_owned();
+            (id, plan)
+        };
+        let confirm = |id: &str| {
+            let mut line = args.to_vec();
+            line.extend(["--confirm", id]);
+            sb.run(&line, &env)
+        };
+        let (first, dry) = plan();
+        assert!(dry["meta"]["sent_before"].is_null(), "{dry}");
+        assert_eq!(confirm(&first).status.code(), Some(0));
+        let out = confirm(&first);
+        assert_eq!(out.status.code(), Some(11), "{out:?}");
+        let e = json_error(&out);
+        assert_eq!(e["error"]["code"], "plan_stale", "{e}");
+        let said = e["error"]["message"].as_str().unwrap();
+        assert!(said.contains("sent already"), "{said}");
+        let mut c = Client::start(&sb, &["--allow-writes"], &env);
+        c.initialize();
+        let e = error_line(&c.call(
+            "pr_write_send",
+            serde_json::json!({ "kind": "comment", "pr": PR, "body": "Hi.", "plan_id": first }),
+        ));
+        assert_eq!(e["error"]["code"], "plan_stale", "{e}");
+        let (status, _, stderr) = c.finish();
+        assert_eq!(status, Some(0), "{stderr}");
+        assert_eq!(gh.mutations().len(), 1, "sent twice");
+
+        // On purpose, with a new dry run; its answer gets lost.
+        let (second, dry) = plan();
+        assert_ne!(second, first);
+        assert_eq!(dry["meta"]["sent_before"]["times"], 1, "{dry}");
+        assert_eq!(dry["meta"]["sent_before"]["outcome"], "sent", "{dry}");
+        gh.fail_next("mutation", 502, None, serde_json::json!({}));
+        assert_eq!(confirm(&second).status.code(), Some(1));
+        let asked = gh.requests().iter().filter(|k| **k == "mutation").count();
+        let out = confirm(&second);
+        assert_eq!(out.status.code(), Some(11), "{out:?}");
+        let e = json_error(&out);
+        let said = e["error"]["message"].as_str().unwrap();
+        assert!(said.contains("may have happened"), "{said}");
+        let after = gh.requests().iter().filter(|k| **k == "mutation").count();
+        assert_eq!(after, asked, "sent after a lost answer");
     }
 
     /// NEX-230: a text with characters a person cannot see (here a word
@@ -9378,6 +9607,43 @@ fn stats_forget_previews_then_removes_every_history_file() {
     assert_eq!(golden(&out)["outcome"], "nothing");
 }
 
+/// A control character in the config or in an argument reaches the
+/// terminal in no command's output: `serde_json` writes C1 as it is, and
+/// U+009B starts an escape sequence in some terminals (gh had this:
+/// GHSA-45h6-2fh4-pr93). The JSON value stays the same.
+#[test]
+fn a_c1_control_in_the_config_does_not_reach_the_terminal() {
+    let sb = Sandbox::new("cli-c1");
+    let odd = "x\u{9b}2J\u{202e}y";
+    std::fs::create_dir_all(sb.root.join("config")).unwrap();
+    std::fs::write(
+        sb.root.join("config/config.toml"),
+        format!("[ui]\ntheme = \"{odd}\"\n"),
+    )
+    .unwrap();
+    let mut said = 0;
+    for args in [
+        &["next", "--json"][..],
+        &["doctor", "--json"],
+        &["pr", "show", odd, "--json"],
+        &["schema", odd],
+    ] {
+        let out = sb.run(args, &[]);
+        for text in [&out.stdout, &out.stderr] {
+            let text = std::str::from_utf8(text).unwrap();
+            assert!(
+                !text.contains(|c: char| matches!(c, '\u{7f}'..='\u{9f}' | '\u{202e}')),
+                "{args:?}: {text:?}"
+            );
+            said += usize::from(text.contains("\\u009b"));
+            if !text.is_empty() {
+                serde_json::from_str::<serde_json::Value>(text).unwrap();
+            }
+        }
+    }
+    assert!(said >= 2, "no error quoted the character: {said}");
+}
+
 /// #673: `config import-gh-dash` shows what it adds, writes only with
 /// `--confirm`, and names what it does not import.
 #[test]
@@ -9485,4 +9751,87 @@ fn config_import_gh_dash_reads_only_a_regular_file() {
         assert!(said.contains("not a regular file"), "{file}: {said}");
     }
     assert!(!sb.root.join("config/config.toml").exists());
+}
+
+mod hostile_text {
+    use super::*;
+    use fixture::hostile;
+
+    /// The fields of `v` that hold a bad character, also an escaped one.
+    fn bad_fields(v: &serde_json::Value, at: &str, out: &mut Vec<String>) {
+        use serde_json::Value;
+        match v {
+            Value::String(s) => {
+                let bad: String = s.chars().filter(|c| hostile::BAD.contains(c)).collect();
+                if !bad.is_empty() {
+                    out.push(format!("{at}: {}", bad.escape_unicode()));
+                }
+            }
+            Value::Array(a) => a.iter().for_each(|x| bad_fields(x, at, out)),
+            Value::Object(m) => m
+                .iter()
+                .for_each(|(k, x)| bad_fields(x, &format!("{at}.{k}"), out)),
+            _ => {}
+        }
+    }
+
+    /// #1025: whatever text GitHub gave, no command prints a character
+    /// that a terminal obeys or that a person cannot see, as text or in
+    /// JSON. The hostile text is in each text column of the cache, so a
+    /// new column is in this test by itself.
+    #[test]
+    fn no_command_prints_a_hostile_character() {
+        let sb = Sandbox::new("hostile-text");
+        let (cache, state) = (sb.root.join("cache"), sb.root.join("state"));
+        hostile::fill(&fixture::Events::new(&cache, &state));
+        let account = fixture::owner().account;
+        hostile::poison(&gic_core::cache::Cache::file_path(&cache, &account));
+        let pr = "ratatui/ratatui#1997";
+        let ci = "cli/cli#14474";
+        let issue = "org/app#101";
+        let commands: &[&[&str]] = &[
+            &["pr", "list", "--needs-review"],
+            &["pr", "list", "--mine"],
+            &["pr", "show", pr],
+            &["pr", "show", ci],
+            &["pr", "status", pr],
+            &["pr", "status", ci],
+            &["pr", "threads", pr],
+            &["pr", "overlap"],
+            &["xray", "pr", pr],
+            &["xray", "compare", pr, "v2", "v3"],
+            &["agent-context", pr],
+            &["agent-context", pr, "--include-hidden"],
+            &["ci"],
+            &["ci", ci],
+            &["activity"],
+            &["landed"],
+            &["search", "HOSTILE"],
+            &["next"],
+            &["issue", "list"],
+            &["issue", "show", issue],
+            &["issue", "status", issue],
+        ];
+        let mut found = Vec::new();
+        for command in commands {
+            for form in ["", "--json"] {
+                let mut args = command.to_vec();
+                args.extend(Some(form).filter(|f| !f.is_empty()));
+                let out = sb.run(&args, &[]);
+                let text = String::from_utf8([out.stdout.clone(), out.stderr].concat()).unwrap();
+                assert_eq!(out.status.code(), Some(0), "{args:?}: {text}");
+                assert!(text.contains("HOSTILE"), "{args:?} shows none of it");
+                let mut bad = Vec::new();
+                if let Ok(v) = serde_json::from_str(&text) {
+                    bad_fields(&v, "", &mut bad);
+                }
+                let lines = serde_json::Value::from_iter(text.lines());
+                bad_fields(&lines, "the output", &mut bad);
+                bad.sort_unstable();
+                bad.dedup();
+                found.extend(bad.into_iter().map(|b| format!("{} {b}", args.join(" "))));
+            }
+        }
+        assert!(found.is_empty(), "{}", found.join("\n"));
+    }
 }

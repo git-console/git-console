@@ -18,7 +18,7 @@ use gic_core::{Error, Result};
 use serde::Deserialize;
 
 use crate::client::Client;
-use crate::since::is_oid;
+use gic_proto::is_oid;
 
 /// Commits per state query.
 pub const STATES_PER_QUERY: usize = 100;

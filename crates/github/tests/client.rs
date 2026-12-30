@@ -11,6 +11,10 @@ use httpmock::{HttpMockRequest, HttpMockResponse, Mock, MockServer, Then, When};
 use secrecy::SecretString;
 use serde_json::{Value, json};
 
+/// Two object IDs: the provider takes no other text as one (#1027).
+const OID: &str = "abc1230000000000000000000000000000000000";
+const OID_2: &str = "def4560000000000000000000000000000000000";
+
 const TOKEN: &str = "gho_testtoken123";
 
 /// A budget for a read of push PRs that never runs out (NEX-358).
@@ -109,8 +113,8 @@ fn pr_node(number: u64, overrides: Value) -> Value {
         "labels": { "totalCount": 1, "nodes": [ { "name": "bug", "color": "d73a4a" } ] },
         "comments": { "totalCount": 3 },
         "reviewDecision": "REVIEW_REQUIRED",
-        "headRefOid": "abc123",
-        "commits": { "nodes": [ { "commit": { "oid": "abc123", "statusCheckRollup": { "state": "FAILURE" } } } ] }
+        "headRefOid": OID,
+        "commits": { "nodes": [ { "commit": { "oid": OID, "statusCheckRollup": { "state": "FAILURE" } } } ] }
     });
     if let (Some(n), Some(o)) = (node.as_object_mut(), overrides.as_object()) {
         for (k, v) in o {
@@ -136,7 +140,7 @@ async fn maps_a_search_answer_exactly() {
         pr_node(
             2,
             json!({ "author": null, "state": "MERGED", "reviewDecision": null,
-                           "commits": { "nodes": [ { "commit": { "oid": "abc123", "statusCheckRollup": null } } ] } }),
+                           "commits": { "nodes": [ { "commit": { "oid": OID, "statusCheckRollup": null } } ] } }),
         ),
         pr_node(
             3,
@@ -180,7 +184,7 @@ async fn maps_a_search_answer_exactly() {
     let d = p.details.as_ref().unwrap();
     assert_eq!(d.review_decision, Some(ReviewDecision::ReviewRequired));
     assert_eq!(d.ci_state, Some(CiState::Failure));
-    assert_eq!(d.head_sha.as_deref(), Some("abc123"));
+    assert_eq!(d.head_sha.as_deref(), Some(OID));
 
     // Deleted author, merged, no review policy, no checks: real answers, not unknown.
     let p = &r.prs[1];
@@ -282,7 +286,7 @@ async fn unknown_enum_values_leave_only_that_field_unknown() {
         pr_node(
             2,
             json!({
-                "commits": { "nodes": [ { "commit": { "oid": "abc123", "statusCheckRollup": { "state": "SOMETHING_NEW" } } } ] },
+                "commits": { "nodes": [ { "commit": { "oid": OID, "statusCheckRollup": { "state": "SOMETHING_NEW" } } } ] },
                 "viewerLatestReview": null
             }),
         ),
@@ -323,13 +327,13 @@ async fn ci_of_the_head_is_dated_and_unknown_when_not_the_head() {
         pr_node(
             1,
             json!({ "commits": { "nodes": [ { "commit": {
-                "oid": "abc123", "committedDate": "2026-06-01T00:00:00Z", "statusCheckRollup": null
+                "oid": OID, "committedDate": "2026-06-01T00:00:00Z", "statusCheckRollup": null
             } } ] } }),
         ),
         pr_node(
             2,
             json!({ "commits": { "nodes": [ { "commit": {
-                "oid": "other", "committedDate": "2026-06-01T00:00:00Z",
+                "oid": OID_2, "committedDate": "2026-06-01T00:00:00Z",
                 "statusCheckRollup": { "state": "SUCCESS" }
             } } ] } }),
         ),
@@ -1439,8 +1443,8 @@ async fn ci_of_a_commit_other_than_the_head_is_unknown() {
     let nodes = vec![pr_node(
         1,
         json!({
-            "headRefOid": "new-head",
-            "commits": { "nodes": [ { "commit": { "oid": "old-commit", "statusCheckRollup": { "state": "SUCCESS" } } } ] }
+            "headRefOid": OID,
+            "commits": { "nodes": [ { "commit": { "oid": OID_2, "statusCheckRollup": { "state": "SUCCESS" } } } ] }
         }),
     )];
     server
@@ -1454,7 +1458,7 @@ async fn ci_of_a_commit_other_than_the_head_is_unknown() {
         .clone()
         .unwrap();
     assert_eq!(d.ci_state, None, "CI of another commit is not the head's");
-    assert_eq!(d.head_sha.as_deref(), Some("new-head"));
+    assert_eq!(d.head_sha.as_deref(), Some(OID));
 }
 
 #[tokio::test]
@@ -1821,7 +1825,7 @@ mod writes {
             },
             kind,
             context: WriteContext {
-                head_oid: "abc123".into(),
+                head_oid: OID.into(),
                 viewer_is_author: false,
                 is_draft: false,
                 pending,
@@ -1849,9 +1853,9 @@ mod writes {
                 then.status(200).json_body(json!({ "data": {
                     "viewer": { "login": "me" },
                     "node": {
-                        "__typename": "PullRequest", "headRefOid": "abc123", "isDraft": false,
+                        "__typename": "PullRequest", "headRefOid": OID, "isDraft": false,
                         "viewerDidAuthor": false, "author": { "login": "octocat" },
-                        "reviews": { "nodes": [ { "id": "PRR_9", "viewerDidAuthor": true, "comments": { "totalCount": 2 }, "commit": { "oid": "def456" } } ] },
+                        "reviews": { "nodes": [ { "id": "PRR_9", "viewerDidAuthor": true, "comments": { "totalCount": 2 }, "commit": { "oid": OID_2 } } ] },
                         "latestReviews": { "nodes": [
                             { "author": { "__typename": "User", "login": "lena", "id": "U_1" } },
                             { "author": { "__typename": "User", "login": "me", "id": "U_me" } },
@@ -1876,14 +1880,14 @@ mod writes {
             })
             .await;
         let ctx = gh.write_context("PR_1", None).await.unwrap();
-        assert_eq!(ctx.head_oid, "abc123");
+        assert_eq!(ctx.head_oid, OID);
         assert_eq!(ctx.merge.as_ref().unwrap().base, "trunk");
         assert_eq!(
             ctx.pending,
             Some(PendingReview {
                 id: "PRR_9".into(),
                 comments: 2,
-                commit_oid: Some("def456".into()),
+                commit_oid: Some(OID_2.into()),
             })
         );
         assert_eq!(
@@ -1912,7 +1916,7 @@ mod writes {
         let (server, gh) = setup().await;
         let mock1 = server
             .mock_async(|when, then| {
-                when.method("POST").json_body_includes(json!({ "variables": { "id": "PR_1", "event": "APPROVE", "commit": "abc123" } }).to_string());
+                when.method("POST").json_body_includes(json!({ "variables": { "id": "PR_1", "event": "APPROVE", "commit": OID } }).to_string());
                 then.status(200).json_body(json!({ "data": { "addPullRequestReview": { "pullRequestReview": { "id": "PRR_2" } } } }));
             })
             .await;
@@ -1983,7 +1987,7 @@ mod writes {
             ..MergeContext::default()
         });
         w.context.line = Some(MergeLine {
-            head: Some("abc123".into()),
+            head: Some(OID.into()),
             verdict,
             blockers,
             sees_all: true,
@@ -2040,21 +2044,21 @@ mod writes {
                 when.method("POST")
                     .body_includes("mergePullRequest(")
                     .json_body_includes(
-                    json!({ "variables": { "id": "PR_1", "head": "abc123", "method": "SQUASH" } })
-                        .to_string(),
-                );
+                        json!({ "variables": { "id": "PR_1", "head": OID, "method": "SQUASH" } })
+                            .to_string(),
+                    );
                 then.status(200).json_body(sandbox("merge_ok"));
             })
             .await;
         let mock2 = server
             .mock_async(|when, then| {
-                when.method("POST").body_includes("enqueuePullRequest(").json_body_includes(json!({ "variables": { "id": "PR_1", "head": "abc123" } }).to_string());
+                when.method("POST").body_includes("enqueuePullRequest(").json_body_includes(json!({ "variables": { "id": "PR_1", "head": OID } }).to_string());
                 then.status(200).json_body(json!({ "data": { "enqueuePullRequest": { "mergeQueueEntry": { "id": "MQE_1" } } } }));
             })
             .await;
         let mock3 = server
             .mock_async(|when, then| {
-                when.method("POST").body_includes("enablePullRequestAutoMerge(").json_body_includes(json!({ "variables": { "id": "PR_1", "head": "abc123", "method": "SQUASH" } }).to_string());
+                when.method("POST").body_includes("enablePullRequestAutoMerge(").json_body_includes(json!({ "variables": { "id": "PR_1", "head": OID, "method": "SQUASH" } }).to_string());
                 then.status(200).json_body(json!({ "data": { "enablePullRequestAutoMerge": { "pullRequest": { "id": "PR_1" } } } }));
             })
             .await;
@@ -7561,7 +7565,7 @@ mod actions {
                 }));
                 then.status(200).json_body(json!({
                     "data": {
-                        "f0": { "pullRequest": { "headRefOid": "AB".repeat(20) } },
+                        "f0": { "pullRequest": { "headRefOid": "ab".repeat(20) } },
                         "f1": null,
                         "f2": null
                     },
@@ -8350,14 +8354,14 @@ mod actions {
 /// a release or one that needs a token.
 mod latest_release {
     use super::*;
-    use gic_github::client::Releases;
+    use gic_github::client::{LatestRelease, Releases};
 
-    async fn latest_release_tag(
+    async fn latest(
         api: &str,
-        repo: &str,
+        repo_id: u64,
         pacing: &Pacing,
-    ) -> gic_core::Result<Option<String>> {
-        Releases::new(api, pacing)?.latest_tag(repo).await
+    ) -> gic_core::Result<Option<LatestRelease>> {
+        Releases::new(api, pacing)?.latest(repo_id).await
     }
 
     #[tokio::test]
@@ -8366,21 +8370,26 @@ mod latest_release {
         let mock = server
             .mock_async(|when, then| {
                 when.method("GET")
-                    .path("/repos/o/r/releases/latest")
+                    .path("/repositories/7/releases/latest")
                     .header_missing("authorization")
                     .header_missing("cookie")
                     .header_missing("x-github-next-global-id")
                     .header_matches("user-agent", "^gic/");
                 then.status(200).json_body(json!({
-                    "tag_name": "v0.4.0", "draft": false, "prerelease": false,
+                    "tag_name": "v0.4.0", "draft": false,
+                    "html_url": "https://github.com/o/r/releases/tag/v0.4.0", "prerelease": false,
                     "body": "Notes are host text and are never read."
                 }));
             })
             .await;
-        let tag = latest_release_tag(&server.base_url(), "o/r", &fast())
-            .await
-            .unwrap();
-        assert_eq!(tag.as_deref(), Some("v0.4.0"));
+        let release = latest(&server.base_url(), 7, &fast()).await.unwrap();
+        assert_eq!(
+            release,
+            Some(LatestRelease {
+                tag: "v0.4.0".into(),
+                repo: "o/r".into(),
+            })
+        );
         // No token, no cookie, no GraphQL header, our own user agent: the
         // request matched.
         mock.assert_async().await;
@@ -8392,24 +8401,33 @@ mod latest_release {
         let mut mocks = Vec::new();
         for (path, send) in [
             (
-                "/repos/o/none/releases/latest",
+                "/repositories/1/releases/latest",
                 answer(|then| then.status(404)),
             ),
             (
-                "/repos/o/down/releases/latest",
+                "/repositories/2/releases/latest",
                 answer(|then| then.status(503)),
             ),
             (
-                "/repos/o/moved/releases/latest",
+                "/repositories/3/releases/latest",
                 answer(|then| then.status(301).header("location", "https://example.com/x")),
             ),
             (
-                "/repos/o/odd/releases/latest",
+                "/repositories/4/releases/latest",
                 answer(|then| then.status(200).body("{\"name\": 1}")),
             ),
             (
-                "/repos/o/huge/releases/latest",
+                "/repositories/5/releases/latest",
                 answer(|then| then.status(200).body("x".repeat(2 * 1024 * 1024))),
+            ),
+            (
+                "/repositories/6/releases/latest",
+                answer(|then| {
+                    then.status(200).json_body(json!({
+                        "tag_name": "v9.0.0",
+                        "html_url": "https://evil.example/o/r/releases/tag/v9.0.0"
+                    }))
+                }),
             ),
         ] {
             mocks.push(
@@ -8421,12 +8439,12 @@ mod latest_release {
                     .await,
             );
         }
-        let read = |repo: &'static str| {
+        let read = |repo: u64| {
             let uri = server.base_url();
-            async move { latest_release_tag(&uri, repo, &fast()).await }
+            async move { latest(&uri, repo, &fast()).await }
         };
-        assert_eq!(read("o/none").await.unwrap(), None);
-        for repo in ["o/down", "o/moved", "o/odd", "o/huge"] {
+        assert_eq!(read(1).await.unwrap(), None);
+        for repo in [2, 3, 4, 5, 6] {
             assert!(read(repo).await.is_err(), "{repo}");
         }
         // Each asked once: nothing is retried, no redirect followed.
@@ -8442,10 +8460,7 @@ mod latest_release {
             "https://evil.example",
             "http://localhost:1@evil.example",
         ] {
-            assert!(
-                latest_release_tag(api, "o/r", &fast()).await.is_err(),
-                "{api}"
-            );
+            assert!(latest(api, 7, &fast()).await.is_err(), "{api}");
         }
     }
 }
@@ -16222,5 +16237,44 @@ mod review_waits {
         );
         drop(cache);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// #1027: a text that is no object ID fails the read of a PR list and of
+/// an activity page, so it never reaches the cache, a URL or a query. The
+/// error does not quote it.
+#[tokio::test]
+async fn a_text_that_is_no_object_id_fails_the_read() {
+    const BAD: &str = "--upload-pack=x";
+    let (server, gh) = setup().await;
+    let mut event = serde_json::from_str::<Value>(include_str!("fixtures/activity_cli_3.json"))
+        .unwrap()[0]
+        .clone();
+    event["after"] = BAD.into();
+    let commit = json!({ "nodes": [ { "commit": { "oid": BAD, "statusCheckRollup": null } } ] });
+    let node = pr_node(1, json!({ "headRefOid": BAD, "commits": commit }));
+    server
+        .mock_async(|when, then| {
+            when.method("POST");
+            then.status(200).json_body(page(1, vec![node], None));
+        })
+        .await;
+    server
+        .mock_async(|when, then| {
+            when.method("GET").path("/repositories/1/activity");
+            then.status(200).json_body(json!([event]));
+        })
+        .await;
+    let list = match gh.search_prs("q").await {
+        Err(e) => e,
+        Ok(_) => panic!("the list has a bad ID"),
+    };
+    let events = match gh.repo_activity(1, None, None).await {
+        Err(e) => e,
+        Ok(_) => panic!("the page has a bad ID"),
+    };
+    for e in [list, events] {
+        assert_eq!(e.code(), ErrorCode::Host, "{e}");
+        assert!(!e.to_string().contains(BAD), "{e}");
     }
 }

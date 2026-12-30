@@ -92,9 +92,19 @@ impl Query {
     pub fn parse(input: &str, now_ms: i64) -> Result<Self, String> {
         let mut rest = Vec::new();
         let mut qualifiers = Vec::new();
+        let mut choices = 0;
         for word in input.split_whitespace() {
             match qualifier(word, now_ms)? {
-                Some(q) => qualifiers.push(q),
+                Some(q) => {
+                    choices += q.test.choices();
+                    if choices > MAX_CHOICES {
+                        return Err(format!(
+                            "too many qualifiers: a search takes {MAX_CHOICES} at most, \
+                             and each value between `|` counts"
+                        ));
+                    }
+                    qualifiers.push(q);
+                }
                 None => rest.push(word),
             }
         }
@@ -183,8 +193,23 @@ fn qualifier(word: &str, now_ms: i64) -> Result<Option<Qualifier>, String> {
     Ok(Some(Qualifier { test, negate }))
 }
 
+impl Test {
+    /// How many values it holds.
+    fn choices(&self) -> usize {
+        match self {
+            Self::Author(v) | Self::Repo(v) | Self::Org(v) => v.len(),
+            Self::Is(v) => v.len(),
+            Self::Number(_) | Self::Since(_) => 1,
+        }
+    }
+}
+
 /// The most hits a search returns; `Found::total` counts them all.
 pub const LIMIT: usize = 200;
+
+/// The most qualifiers, with each value between `|` as one. Each becomes
+/// a part of the SQL, which SQLite refuses past 1,000 levels (#1022).
+pub const MAX_CHOICES: usize = 200;
 
 /// At most this many terms count; the rest of the input is ignored.
 pub const MAX_TERMS: usize = 16;
@@ -614,6 +639,22 @@ mod tests {
         );
         assert!(Query::parse("since:last", 0).is_err());
         assert!(Query::parse("author:lena", 0).unwrap().terms.is_empty());
+    }
+
+    /// #1022: 40,000 values ended as a cache error with wrong advice.
+    #[test]
+    fn too_many_qualifiers_are_a_clear_error() {
+        let values = |n: usize| format!("repo:{}", vec!["a"; n].join("|"));
+        assert!(Query::parse(&values(MAX_CHOICES), 0).is_ok());
+        assert!(Query::parse(&"#1 ".repeat(MAX_CHOICES), 0).is_ok());
+        for bad in [
+            values(MAX_CHOICES + 1),
+            "#1 ".repeat(MAX_CHOICES + 1),
+            format!("{} author:x", values(MAX_CHOICES)),
+        ] {
+            let e = Query::parse(&bad, 0).unwrap_err();
+            assert!(e.starts_with("too many qualifiers"), "{e}");
+        }
     }
 
     #[test]

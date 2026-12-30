@@ -343,7 +343,7 @@ pub fn event(row: &FeedRow, vis: &Visibility) -> Value {
         id: e.key.clone(),
         seq: row.seq,
         repo: clean(&row.repo),
-        kind: e.kind.clone(),
+        kind: clean(&e.kind),
         git_ref: clean(&e.git_ref),
         before: e.before_oid.clone(),
         after: e.after_oid.clone(),
@@ -548,7 +548,7 @@ pub fn landed(row: &LandedRow, now_ms: i64, vis: &Visibility) -> Value {
         headline: clean(&row.headline),
         author: opt(row.author_login.as_deref()),
         landed_at_ms: row.landed_at_ms,
-        kind: row.kind.clone(),
+        kind: clean(&row.kind),
         actor: opt(row.actor_login.as_deref()),
         position: row.position,
         pr: pr(row.pr),
@@ -3367,6 +3367,8 @@ pub struct RerunReport {
     pub confirm: bool,
     /// What the dry run names; `--confirm` needs it (NEX-45).
     pub plan_id: String,
+    /// The last time a command sent these same re-runs (#1021).
+    pub sent_before: Option<crate::sent_plans::Before>,
     pub runs: Vec<(crate::rerun::RerunPlan, Option<crate::rerun::RerunOutcome>)>,
     /// The code of the failure that stopped the sends (a rate limit, a
     /// refused token, NEX-127): it sets the exit status, as in `sync`.
@@ -3419,6 +3421,7 @@ pub fn rerun_records(
         head: report.head.clone(),
         confirm: report.confirm,
         plan_id: report.plan_id.clone(),
+        sent_before: report.sent_before.map(Into::into),
         untrusted_fields: UNTRUSTED_RERUN,
         // The meta names the PR: its repo counts even with no run.
         trust: Trust::strictest(
@@ -3509,6 +3512,7 @@ pub fn write_records(
             head: report.head.clone(),
             confirm: report.outcome.is_some(),
             plan_id: report.plan_id.clone(),
+            sent_before: report.sent_before.map(Into::into),
             untrusted_fields: UNTRUSTED_WRITE,
             trust,
         }),
@@ -5985,6 +5989,7 @@ mod rerun_tests {
             head: "a".repeat(40),
             confirm,
             plan_id: "p1.aaaaaaaaaaaa.0123456789abcdef".into(),
+            sent_before: None,
             runs: outcomes
                 .iter()
                 .enumerate()
@@ -9207,6 +9212,7 @@ mod golden {
                     head: "a".repeat(40),
                     confirm,
                     plan_id: "p1.aaaaaaaaaaaa.0123456789abcdef".into(),
+                    sent_before: None,
                     runs: outcomes
                         .into_iter()
                         .enumerate()
@@ -9278,6 +9284,7 @@ mod golden {
                         "head commit aaaaaaaaaaaa".into(),
                     ],
                     plan_id: "p1.aaaaaaaaaaaa.0123456789abcdef".into(),
+                    sent_before: None,
                     outcome,
                 },
                 10,

@@ -7,6 +7,7 @@ use crate::cache::Cache;
 use crate::grammar::PrTarget;
 use crate::provider::Provider;
 use crate::review::{self, Write, WriteContext, WriteKind, WriteTarget};
+use crate::sent_plans::{self, Before, Known, SentPlans};
 use crate::{Error, Result};
 use gic_proto::{AccountId, PrRef};
 
@@ -86,6 +87,8 @@ pub struct Report {
     /// The confirmation's lines (`review::describe`).
     pub lines: Vec<String>,
     pub plan_id: String,
+    /// The last time a command sent this same write (#1021).
+    pub sent_before: Option<Before>,
     /// `None`: a dry run, nothing was sent.
     pub outcome: Option<Outcome>,
 }
@@ -166,6 +169,25 @@ pub fn plan_id(account: &AccountId, w: &Write) -> String {
     crate::plan::id(&w.context.head_oid, &parts)
 }
 
+/// The names gic remembers a sent write by. A comment or a review with a
+/// text is known by that text too: with a pending review, sending it
+/// changes the plan.
+fn key(account: &AccountId, w: &Write) -> sent_plans::Key {
+    let text = w.body.as_deref().map(|body| {
+        sent_plans::text_key(&[
+            &crate::plan::account(account),
+            command(w.kind),
+            &w.target.pr.to_string(),
+            w.target.thread.as_deref().unwrap_or(""),
+            body,
+        ])
+    });
+    sent_plans::Key {
+        plan: plan_id(account, w),
+        text,
+    }
+}
+
 /// The write the request names, or why it cannot go ahead. Nothing is
 /// sent. A refusal is a usage error: the command asks for something the
 /// PR does not allow now.
@@ -224,9 +246,11 @@ pub fn build(target: WriteTarget, req: &Request, context: WriteContext) -> Resul
 /// Read the PR and what the write depends on, plan the write, and with
 /// `confirm` send it once, if the plan is still the dry run's. The PR is
 /// read again after a send, whatever happened, so the cache shows it.
+/// `sent` holds the plans sent before: none goes out twice (#1021).
 pub async fn run<P: Provider>(
     provider: &P,
     cache: &Cache,
+    sent: &SentPlans,
     target: &PrTarget,
     req: &Request,
     confirm: Option<&str>,
@@ -282,22 +306,32 @@ pub async fn run<P: Provider>(
         req,
         context,
     )?;
-    let plan_id = plan_id(cache.account(), &write);
+    let key = key(cache.account(), &write);
+    let earlier = sent.before(&key).await?;
+    let before = earlier.send();
+    let plan_id = sent_plans::id(&key.plan, earlier.plan.as_ref());
     let outcome = match confirm {
         None => None,
         Some(given) => {
-            crate::plan::check(given, &plan_id)?;
-            let sent = provider.write(&write).await;
+            let ticket = sent
+                .begin(given, &key, earlier.plan, crate::plan::check, clock())
+                .await?;
+            let answer = provider.write(&write).await;
+            let known = match &answer {
+                Ok(()) => Some(Known::Sent),
+                Err(e) => e.may_have_applied().then_some(Known::Unknown),
+            };
+            sent.end(ticket, known).await;
             tracing::info!(
                 kind = command(write.kind),
-                ok = sent.is_ok(),
+                ok = answer.is_ok(),
                 "review write sent for a command"
             );
             // Show the PR as it is now; a failed read keeps the old rows.
             if let Err(e) = crate::agent::fetch_pr(provider, cache, target, clock).await {
                 tracing::warn!(error = %e.log_text(), "reading the PR after a write failed");
             }
-            Some(match sent {
+            Some(match answer {
                 Ok(()) => Outcome::Sent,
                 Err(e) if e.may_have_applied() => Outcome::Unknown(format!(
                     "the answer was lost ({e}); the write may have happened: read the PR \
@@ -325,9 +359,13 @@ pub async fn run<P: Provider>(
             if let Some(place) = place {
                 lines.insert(1, format!("thread at {place}"));
             }
+            if let (Some(before), None) = (&before, &outcome) {
+                lines.push(before.line(clock()));
+            }
             lines
         },
         plan_id,
+        sent_before: before,
         outcome,
     })
 }
@@ -379,6 +417,29 @@ mod tests {
 
     fn plan_of(w: &Write) -> String {
         plan_id(&account("github.com", 7), w)
+    }
+
+    /// #1021: with a pending review, a reply changes its own plan. gic
+    /// still knows it by its text.
+    #[test]
+    fn a_text_is_known_after_the_pending_review_grew() {
+        let me = account("github.com", 7);
+        let with = |comments| WriteContext {
+            pending: Some(PendingReview {
+                id: "PRR_1".into(),
+                comments,
+                commit_oid: None,
+            }),
+            ..context()
+        };
+        let key_of = |body, comments| {
+            let w = build(target(None), &req(WriteKind::Comment, body), with(comments));
+            key(&me, &w.unwrap())
+        };
+        let (first, again) = (key_of(Some("hi"), 1), key_of(Some("hi"), 2));
+        assert_ne!(first.plan, again.plan);
+        assert!(first.text.is_some() && first.text == again.text);
+        assert_ne!(first.text, key_of(Some("ho"), 1).text);
     }
 
     /// #645: a dry run as one account is no plan of another: another user

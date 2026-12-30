@@ -27,8 +27,8 @@ use gic_core::{Error, Result};
 use serde::Deserialize;
 
 use crate::client::Client;
-use crate::since::is_oid;
 use crate::time::parse_ms;
+use gic_proto::is_oid;
 
 pub const QUERY: &str = include_str!("commits.graphql");
 
@@ -184,10 +184,10 @@ fn bad(client_host: &str, what: &str) -> Error {
     }
 }
 
-/// An oid GitHub gave, checked and in lower case.
+/// An oid GitHub gave, checked.
 fn oid(host: &str, oid: &str, what: &str) -> Result<String> {
     if is_oid(oid) {
-        Ok(oid.to_ascii_lowercase())
+        Ok(oid.to_owned())
     } else {
         Err(bad(host, what))
     }
@@ -341,7 +341,7 @@ fn read_page(host: &str, data: Data, first: bool) -> Result<Read> {
             None => None,
         };
         commits.push(Commit {
-            oid: c.oid.to_ascii_lowercase(),
+            oid: c.oid,
             headline: c.message_headline,
             author_name: name,
             author_login,

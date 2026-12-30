@@ -21,8 +21,8 @@ use gic_core::{Error, Result};
 use serde::Deserialize;
 
 use crate::client::Client;
-use crate::since::is_oid;
 use crate::time::{format_ms, parse_ms};
+use gic_proto::is_oid;
 
 /// 1 point. The three places in GitHub's order; `$path` is
 /// `HEAD:<path>`.

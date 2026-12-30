@@ -15,7 +15,9 @@ pub struct Selector {
 }
 
 impl Selector {
-    /// Parse `login@host`. Both parts must be non-empty; the host is lower-cased.
+    /// Parse `login@host`. Both parts must be non-empty; the host is
+    /// lower-cased, and a subdomain of github.com is github.com, as gh has
+    /// it and as `GH_HOST` does ([`gh_host`]).
     pub fn parse(text: &str) -> Result<Self> {
         let bad = || {
             Error::Usage(format!(
@@ -31,9 +33,13 @@ impl Selector {
         if !valid_login || !valid_host {
             return Err(bad());
         }
+        let mut host = host.to_ascii_lowercase();
+        if host.ends_with(".github.com") {
+            host = "github.com".into();
+        }
         Ok(Self {
             login: login.to_owned(),
-            host: host.to_ascii_lowercase(),
+            host,
         })
     }
 
@@ -85,6 +91,14 @@ mod tests {
             ("octocat", "github.com")
         );
         assert_eq!(s.to_string(), "octocat@github.com");
+        // As gh does, and never another domain (#1022).
+        for (text, host) in [
+            ("me@api.GitHub.com", "github.com"),
+            ("me@mygithub.com", "mygithub.com"),
+            ("me@github.com.example.com", "github.com.example.com"),
+        ] {
+            assert_eq!(Selector::parse(text).unwrap().host, host);
+        }
         // GitHub Enterprise with a port.
         assert!(Selector::parse("me@ghe.corp:8443").is_ok());
     }

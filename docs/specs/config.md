@@ -714,7 +714,8 @@ How the terminal is told is in `docs/specs/terminals.md`.
 ## Update notice (no key)
 
 Once a day, the TUI asks GitHub whether a newer Git Console was released: one GET of
-`https://api.github.com/repos/git-console/git-console/releases/latest`,
+`https://api.github.com/repositories/1518239607/releases/latest` (the ID of
+Git Console's repo, which a rename keeps),
 with no token, no cookie and no identifiers. The result and its time are
 in `<state dir>/update-check.json`; a start within 24 hours sends nothing.
 A failed check also waits a day.
@@ -730,6 +731,7 @@ installed:
 | Shell installer (macOS, Linux) | the installer's receipt | `curl --proto '=https' --tlsv1.2 -LsSf https://github.com/git-console/git-console/releases/download/v<new>/git-console-installer.sh \| sh` |
 | An installer on Windows | the installer's receipt | `powershell -ExecutionPolicy Bypass -c "irm https://github.com/git-console/git-console/releases/download/v<new>/git-console-installer.ps1 \| iex"` |
 | Anything else, or Git Console cannot tell | | the release page |
+| Any, when Git Console's repo has another name now | GitHub's answer | the release page under the new name |
 
 These are the commands that the release notes give. The header says
 "quit to see the update command" for an installer, as the command does

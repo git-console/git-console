@@ -178,7 +178,7 @@ pub async fn runs_for_head(
     head_sha: &str,
 ) -> Result<Vec<RunInfo>> {
     let name = checked_name(full_name)?;
-    if !crate::since::is_oid(head_sha) {
+    if !gic_proto::is_oid(head_sha) {
         return Err(Error::Internal(format!("`{head_sha}` is not a commit")));
     }
     let mut out = Vec::new();

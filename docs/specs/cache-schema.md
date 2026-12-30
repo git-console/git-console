@@ -76,6 +76,7 @@ state directory, one per account.
 | `prefs/` | Per choice: a change sets one choice (one section's order, one switch). Choices another window set stay. |
 | `history/` | Per line: an added line goes to the end of the file as it is now. |
 | `looked/`, `looked-landed/` | Per repo: a save moves only the marks of its repos, and a mark with a lower cursor of the same cache does not replace a later one. A look in another cache (a rebuild) replaces every mark. A file that cannot be read stops the save; a broken one reads as no marks and is replaced. |
+| `sent-plans/` | Per plan: a send stores its plan ID before it goes out, and how it went after. A plan another process stored in between stops the send. It holds plan IDs, times and outcomes, no text; 30 days, at most 1,000. |
 | `config.toml` | Per key: `:theme` writes only the `[ui]` keys it changed (ADR 0031), under `<file>.lock` beside the file a symlink resolves to, so a link and its target share one lock. A read-only file or folder is refused before the lock. |
 
   `last_account`, `update-check.json` and `last-run.json` hold one value

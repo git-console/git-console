@@ -11,7 +11,7 @@ use gic_core::{Error, Result};
 use serde::Deserialize;
 
 use crate::client::Client;
-use crate::since::is_oid;
+use gic_proto::is_oid;
 
 pub const QUERY: &str = include_str!("file_lists.graphql");
 
@@ -137,7 +137,7 @@ fn lists_from(data: Data, started_ms: i64) -> Result<Vec<(String, FileList)>> {
         out.push((
             id,
             FileList {
-                head_oid: head.to_ascii_lowercase(),
+                head_oid: head,
                 base_ref: base,
                 files: listed,
                 total,

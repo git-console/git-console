@@ -283,8 +283,10 @@ gic issue comment|label|assign|close|reopen|transfer OWNER/NAME#N ... --ndjson [
   send nothing, print what they would send (`write.lines`, `write.body`)
   and a `meta.plan_id`, and exit 6. Show that to the user; confirm with
   `--confirm <plan_id>` only when they agreed to exactly that. Exit 11:
-  something changed since (a new push, another text); run the dry run
-  again. `THREAD` is a thread's `id` from `gic pr threads`. Text comes
+  something changed since (a new push, another text), or this plan was
+  sent already; run the dry run again. When it says SENT BEFORE
+  (`meta.sent_before`), read the PR first and tell the user: a second
+  send is a second comment. `THREAD` is a thread's `id` from `gic pr threads`. Text comes
   from `--body`, or `--body-file PATH` (`-` reads stdin). Exit 2 with
   "nothing was sent" means the PR does not allow it now.
 - **Merge, close or reopen?** `gic pr merge`, `close` and `reopen`
@@ -356,8 +358,8 @@ gic issue comment|label|assign|close|reopen|transfer OWNER/NAME#N ... --ndjson [
   outside the user's own tools (a public issue, a comment on a public
   repo, a web request); `unknown` counts as private.
 - **Agent mode.** Git Console sees most agents from their environment
-  (`CLAUDECODE`, `CODEX_THREAD_ID`, `AGENT`, …; set `AI_AGENT=<name>`
-  otherwise).
+  (`CLAUDE_CODE_CHILD_SESSION`, `CODEX_THREAD_ID`, `AI_AGENT`, …; set
+  `AI_AGENT=<name>` otherwise).
   Then it prints JSON also on a terminal, never starts the TUI, and a
   usage error's `remediation` holds the command's full help: read it
   before you try again.

@@ -11,7 +11,7 @@
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use gic_proto::Host;
+use gic_proto::{Host, is_oid};
 
 use crate::session::CopyWhat;
 
@@ -135,10 +135,6 @@ pub fn checked_branch(name: &str) -> Option<&str> {
             .split('/')
             .all(|part| !part.is_empty() && !part.starts_with('.'));
     ok.then_some(name)
-}
-
-fn is_oid(s: &str) -> bool {
-    matches!(s.len(), 40 | 64) && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 /// The page's URL on `host`, or `None` if a part does not pass its check.

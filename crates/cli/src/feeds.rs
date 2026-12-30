@@ -2610,6 +2610,7 @@ pub fn rerun(
                     report.head.chars().take(12).collect::<String>()
                 ));
             } else if !report.confirm {
+                lines.extend(report.sent_before.map(|b| b.line(now_ms)));
                 lines.push(format!(
                     "nothing was sent; to send these re-runs: --confirm {}",
                     report.plan_id
@@ -4038,6 +4039,7 @@ mod tests {
             head: "a".repeat(40),
             confirm,
             plan_id: "p1.aaaaaaaaaaaa.0123456789abcdef".into(),
+            sent_before: None,
             runs: vec![
                 (plan(11, "Lint", &["lint", "vet"]), outcomes[0].clone()),
                 (plan(12, "Tests", &["test (linux)"]), outcomes[1].clone()),

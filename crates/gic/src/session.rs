@@ -5,6 +5,7 @@ use gic_core::account::Selector;
 use gic_core::cache::{Cache, Owner, Rebuild};
 use gic_core::paths::Dirs;
 use gic_core::provider::Guarded;
+use gic_core::sent_plans::SentPlans;
 use gic_core::session::{self, Command, Connected, Section, Update};
 use gic_core::{Error, Result, accounts};
 use gic_github::{Client, GitHub, auth};
@@ -213,7 +214,9 @@ pub async fn source(
                 );
             }
             gic_cli::Fetch::Rerun { target, confirm } => {
-                rerun = Some(rerun_pr(&c.provider, &c.cache, target, confirm.as_deref()).await?);
+                let sent = SentPlans::new(&state_dir, c.cache.account());
+                rerun =
+                    Some(rerun_pr(&c.provider, &c.cache, &sent, target, confirm.as_deref()).await?);
             }
             gic_cli::Fetch::Write { target, call } => {
                 let req = gic_core::writes::Request {
@@ -226,6 +229,7 @@ pub async fn source(
                     gic_core::writes::run(
                         &c.provider,
                         &c.cache,
+                        &SentPlans::new(&state_dir, c.cache.account()),
                         target,
                         &req,
                         call.confirm.as_deref(),
@@ -243,6 +247,7 @@ pub async fn source(
                     gic_core::issue_writes::run(
                         &c.provider,
                         &c.cache,
+                        &SentPlans::new(&state_dir, c.cache.account()),
                         target,
                         &req,
                         call.confirm.as_deref(),
@@ -839,6 +844,7 @@ async fn next_sync<P: gic_core::provider::Provider>(
 async fn rerun_pr<P: gic_core::provider::Provider>(
     provider: &P,
     cache: &Cache,
+    sent_plans: &SentPlans,
     target: &gic_core::grammar::PrTarget,
     confirm: Option<&str>,
 ) -> Result<gic_core::agent::RerunReport> {
@@ -855,12 +861,21 @@ async fn rerun_pr<P: gic_core::provider::Provider>(
     let plans = gic_core::rerun::plans(provider, &pr.summary.id, &pr.summary.pr_ref, &head).await?;
     // Only the plan the dry run showed is sent (NEX-45): nothing goes out
     // when the head or the runs changed since.
-    let plan_id = gic_core::rerun::plan_id(cache.account(), &pr.summary.id, &head, &plans);
-    if let Some(given) = confirm {
-        gic_core::plan::check(given, &plan_id)?;
-    }
-    let (runs, stopped) = if confirm.is_some() {
+    let key = gic_core::sent_plans::Key {
+        plan: gic_core::rerun::plan_id(cache.account(), &pr.summary.id, &head, &plans),
+        text: None,
+    };
+    let before = sent_plans.before(&key).await?.plan;
+    let plan_id = gic_core::sent_plans::id(&key.plan, before.as_ref());
+    let (runs, stopped) = if let Some(given) = confirm {
+        let now = gic_core::time::now_ms();
+        let ticket = sent_plans
+            .begin(given, &key, before, gic_core::plan::check, now)
+            .await?;
         let (sent, stopped) = gic_core::rerun::send_all(provider, plans).await;
+        sent_plans
+            .end(ticket, gic_core::rerun::known(sent.iter().map(|(_, o)| o)))
+            .await;
         let runs = sent.into_iter().map(|(plan, o)| (plan, Some(o))).collect();
         (runs, stopped)
     } else {
@@ -872,6 +887,7 @@ async fn rerun_pr<P: gic_core::provider::Provider>(
         head,
         confirm: confirm.is_some(),
         plan_id,
+        sent_before: before,
         runs,
         stopped,
     })
@@ -1057,30 +1073,36 @@ pub async fn check_for_update(
         return;
     };
     let asked = match releases {
-        Ok(r) => r.latest_tag(update::RELEASES_REPO).await,
+        Ok(r) => r.latest(update::RELEASES_REPO_ID).await,
         Err(e) => Err(e),
     };
-    let latest = match asked {
-        Ok(tag) => tag
-            .as_deref()
-            .and_then(Version::parse)
-            .filter(|v| !v.pre)
-            .map(|v| v.to_string()),
+    let (latest, moved_to) = match asked {
+        Ok(release) => release
+            .and_then(|r| {
+                let version = Version::parse(&r.tag).filter(|v| !v.pre)?;
+                let moved_to = (r.repo != update::RELEASES_REPO).then_some(r.repo);
+                Some((Some(version.to_string()), moved_to))
+            })
+            .unwrap_or_default(),
         Err(e) => {
             tracing::warn!("cannot check for a new gic: {}", e.log_text());
-            last.and_then(|c| c.latest)
+            last.map(|c| (c.latest, c.moved_to)).unwrap_or_default()
         }
     };
     // A failed check counts too: at most one request a day.
     let checked = Checked {
         checked_at_ms: now,
         latest: latest.clone(),
+        moved_to: moved_to.clone(),
     };
     let save = tokio::task::spawn_blocking(move || update::save(&state_dir, &checked));
     if let Ok(Err(e)) = save.await {
         tracing::warn!("cannot store the update check: {}", e.log_text());
     }
-    if let Some(n) = latest.and_then(|l| Notice::new(&l, env!("CARGO_PKG_VERSION"), channel)) {
+    if let Some(n) = latest
+        .and_then(|l| Notice::new(&l, env!("CARGO_PKG_VERSION"), channel))
+        .map(|n| n.moved_to(moved_to.as_deref()))
+    {
         tracing::info!(latest = %n.latest, "a newer gic was released");
         let text = n.header();
         let _ = notice.set(n);
@@ -1089,7 +1111,7 @@ pub async fn check_for_update(
 }
 
 /// Development-only: the release check asks a fake on a loopback address
-/// (NEX-191). `latest_release_tag` refuses any other address; a release
+/// (NEX-191). `Releases::new` refuses any other address; a release
 /// build ignores the variable.
 fn debug_releases_url() -> Option<String> {
     #[cfg(debug_assertions)]
