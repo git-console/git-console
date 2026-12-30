@@ -39,7 +39,7 @@ jobs:
       # EmbarkStudios' release binary; install-action checks its sha-256.
       # The version in scripts/notices.sh and ci.yml. A new version can
       # change the file: update all three, and the file, in one PR.
-      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-about@0.9.3
       - name: Check THIRD-PARTY-NOTICES.md
