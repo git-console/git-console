@@ -241,8 +241,8 @@ nearest one.
   ubuntu.com, as `speed.yml` does. Test a workflow step in a temporary
   workflow that runs on a push to your branch, before the PR: a probe
   job bills about 2 minutes, a speed run 8 or more.
-  A CI run bills about 21 minutes, and the project spent its monthly
-  cap in 11 days (NEX-357). CI and Audit no longer run on pushes to
+  A CI run bills about 21 minutes, and the budget is small
+  (NEX-357). CI and Audit no longer run on pushes to
   `main`; they run daily there, and skip a commit whose last run passed,
   except on Mondays (job `changed`). Push a PR only when it is ready: each
   push runs CI again, and a cancelled run still bills its minutes.
@@ -621,7 +621,6 @@ accepted issue are closed by default.
   body had `Refs #670` but no `Refs NEX-438`. A PR of an issue that
   takes many PRs puts `Refs NEX-n` in its body (a word that does not
   close). Read the issue's status after each merge.
-
 - Run Cargo checks locally when possible. On the Mac, use
   `~/.local/bin/disk-safe-run` with the managed mbx cache for disk-heavy checks.
   If a check cannot run locally, a builder can push a `probe/<topic>` branch

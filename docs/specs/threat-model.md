@@ -1332,6 +1332,10 @@ Limits, and work at open-sourcing (ADR 0009):
   (`security.yml`) start once the repository is public.
 - `release.yml` installs dist with `curl … | sh`, pinned by version, not
   by hash; the releases of dist are immutable.
+- The shell installer and the Homebrew formula check the sha-256 of the
+  archive. The PowerShell installer checks none (dist 0.33): on Windows,
+  trust in the download is trust in HTTPS and GitHub's releases.
+  `scripts/test-install.sh` tests the shell installer.
 
 ## T9. Demo mode (`gic demo`, ADR 0038)
 

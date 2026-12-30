@@ -49,6 +49,14 @@ const KEYS: usize = 60;
 const KEY_BUDGET: Duration = Duration::from_millis(if cfg!(debug_assertions) { 50 } else { 16 });
 /// The cold start budget (brief): the median of 30 starts must keep it.
 const MEDIAN_BUDGET: Duration = Duration::from_millis(100);
+/// The queue comes after two reads, and a debug build is slow at both: on
+/// CI its median was 103 ms, against 30 ms in release (#1074). In debug the
+/// gate is coarse, so a slower queue shows only in the speed job.
+const QUEUE_MEDIAN_BUDGET: Duration = if cfg!(debug_assertions) {
+    Duration::from_millis(200)
+} else {
+    MEDIAN_BUDGET
+};
 /// A coarse gate against stalls, not the budget (NEX-74). Of 30 starts
 /// the p95 is the second slowest, and one hiccup of a shared runner sets
 /// it: CI saw 172 to 256 ms with a median of 24 to 35 ms and no change
@@ -396,22 +404,23 @@ fn shows_the_queue(screen: &vt100::Screen) -> bool {
 #[test]
 fn cold_start_paints_the_cached_list_within_budget() {
     let _one_at_a_time = serial();
-    cold_start("the list", &Sandbox::new("cold"), shows_the_list);
+    let sb = Sandbox::new("cold");
+    cold_start("the list", &sb, shows_the_list, MEDIAN_BUDGET);
 }
 
-/// NEX-453: gic starts on the queue, and its rows come within the same
-/// budget.
+/// NEX-453: gic starts on the queue, and in release its rows come within
+/// the same budget.
 #[test]
 fn cold_start_paints_the_queue_within_budget() {
     let _one_at_a_time = serial();
     let sb = Sandbox::new("cold-queue").starts_on_the_queue();
-    cold_start("the queue", &sb, shows_the_queue);
+    cold_start("the queue", &sb, shows_the_queue, QUEUE_MEDIAN_BUDGET);
 }
 
 /// `RUNS` starts of gic in `sb`, from the command to a screen that
-/// `shows` its rows.
+/// `shows` its rows: the median must be under `budget`.
 #[allow(clippy::print_stderr)]
-fn cold_start(what: &str, sb: &Sandbox, shows: fn(&vt100::Screen) -> bool) {
+fn cold_start(what: &str, sb: &Sandbox, shows: fn(&vt100::Screen) -> bool, budget: Duration) {
     // One warm-up run: the first launch of a new binary is slow on macOS.
     let mut times = Vec::with_capacity(RUNS);
     for run in 0..=RUNS {
@@ -447,10 +456,7 @@ fn cold_start(what: &str, sb: &Sandbox, shows: fn(&vt100::Screen) -> bool) {
         "cold start to {what}: median {median:?}, p95 {p95:?}, max {:?}",
         times[RUNS - 1]
     );
-    assert!(
-        median < MEDIAN_BUDGET,
-        "median {median:?} ≥ {MEDIAN_BUDGET:?}"
-    );
+    assert!(median < budget, "median {median:?} ≥ {budget:?}");
     assert!(p95 < P95_BUDGET, "p95 {p95:?} ≥ {P95_BUDGET:?}");
 }
 

@@ -18,7 +18,10 @@ the build provenance and publishes the archives, the installers and the notes.
 5. On `main`: `git tag v0.2.0 && git push origin v0.2.0`.
    Push the tag soon after the merge: until then the plugin names a tag that
    does not exist, and a new install of it fails.
-6. When the workflow is green, install from each channel on a machine that is
+6. When the workflow is green, download the files of the release and run
+   `scripts/test-install.sh <folder> <version>`, then again with `docker`: the
+   shell installer must check its checksum and refuse a changed archive.
+   Then install from each channel on a machine that is
    not yours, and run `gic --version` and `gic demo`:
    the shell installer, Homebrew, PowerShell. Then check one archive:
    the `gh attestation verify` command of the README, with the tag. It names

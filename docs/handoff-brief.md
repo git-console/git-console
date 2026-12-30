@@ -1,6 +1,6 @@
 # Git Console — Build Handoff Brief
 
-2026-09-20 · @Someone · decisions and roadmap current to 2026-11-30
+2026-09-20 · decisions and roadmap current to 2026-11-30
 
 ## The product in one page
 

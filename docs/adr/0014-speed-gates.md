@@ -55,7 +55,9 @@ The `speed gates` CI job runs on `ubuntu-24.04`, not `ubuntu-latest`.
   `--exit-after-first-frame` flag and hyperfine: no hidden flag in the
   product, and no extra tool.
 - Debug stays within about 25 % of release on the cold path (SQLite is always
-  optimized), so the gate runs in the normal debug `cargo test` too. Key to
+  optimized), so the gate runs in the normal debug `cargo test` too. The
+  start on the queue is not (NEX-453: 103 ms in debug, 30 ms in release on
+  CI), so its debug gate is 200 ms; release keeps 100 ms (#1074). Key to
   frame is not: a regression between 16 and 50 ms passed the debug run, so
   the speed job runs this file in release, in one `cargo test` call with
   `frame_budget` (NEX-147).

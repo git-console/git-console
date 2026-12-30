@@ -58,7 +58,8 @@ about 8 a week (2x rate); the fixture contract about 4 (a build
 without a cache). macOS stays off CI: its minutes cost 10x, and
 local builds run on macOS.
 
-Amended 2026-11-11 (NEX-357): CI used more minutes than its budget. A CI run then billed about 21 minutes (check 9, speed gates 12).
+Amended 2026-11-11 (NEX-357): CI used more minutes than its budget.
+A CI run then billed about 21 minutes (check 9, speed gates 12).
 Of the first 1,000 runs, CI ran 220 times on PRs and 100 times on
 pushes to `main`; each push to `main` is a squash merge of a PR whose
 checks passed, so CI and Audit no longer run on it. CI runs daily on

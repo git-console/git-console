@@ -29,7 +29,7 @@ var FILMS = {
     take: "hero",
     poster: "next",
     beats: [
-      { at: "next", hold: 4.2, cap: "<em>gic</em>  what waits on you, and why  ·  <em>b</em> marks a bot" },
+      { at: "next", hold: 4.2, cap: "<em>gic</em>  what waits on you, and why" },
       { at: "pr", hold: 3.0, cap: "One PR: checks, reviews, threads, what is new" },
       { at: "diff", hold: 3.0, cap: "The diff, with each thread under its line" },
       { at: "landed", hold: 3.4, cap: "<em>:landed</em>  what merged on main, its CI and release" },
@@ -45,7 +45,7 @@ var FILMS = {
     take: "next",
     poster: "next",
     beats: [
-      { at: "next", hold: 4.0, cap: "<em>gic</em>  every PR that needs you, with the reason  ·  <em>b</em> marks a bot" },
+      { at: "next", hold: 4.0, cap: "<em>gic</em>  every PR that needs you, with the reason" },
       { at: "pr", hold: 3.0, cap: "Open one: CI, reviews, threads, what is new since you looked" },
       { at: "xray", hold: 2.2, cap: "<em>T</em>  the x-ray: every version of the PR" },
       { at: "xray2", hold: 3.2, cap: "<em>T</em>  the x-ray: every version of the PR" },

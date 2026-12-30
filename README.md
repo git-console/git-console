@@ -36,8 +36,8 @@ never guesses.
   Old data says how old it is.
 
 > [!NOTE]
-> Git Console is pre-alpha. It works for daily use
-> on github.com. Names, keys and JSON output can change before 1.0.
+> This is an early release (0.1). It works for daily use on github.com.
+> Names, keys and JSON output can change before 1.0.
 > GitHub Enterprise Server is not yet tested on a live server.
 
 ## Quick start
