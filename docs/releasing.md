@@ -10,8 +10,9 @@ the build provenance and publishes the archives, the installers and the notes.
 2. On a branch, run `scripts/release.sh 0.2.0`. It sets the version, points the
    Claude Code plugin at the new tag, and gives the changelog's `Unreleased` part
    its heading. It stops when the notes are
-   missing or too long for GitHub, or when the update check would ask another
-   repository.
+   missing or too long for GitHub, when the update check would ask another
+   repository, or when git's `user.email` is not a GitHub noreply address: a
+   pushed commit shows its author's address for ever.
 3. Edit the notes. They are for users: what they can do now, what changed for
    them, what was fixed. No internal numbers.
 4. Merge it as `chore(release): 0.2.0`.

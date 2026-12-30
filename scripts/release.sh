@@ -16,6 +16,8 @@ die() { echo "release: $*" >&2; exit 1; }
 
 if ! $check_only; then
   [ -z "$(git status --porcelain)" ] || die "the tree has changes: commit them first"
+  # A pushed commit shows its author's address for ever.
+  [[ "$(git config user.email)" == *@users.noreply.github.com ]] || die "git's user.email is not a GitHub noreply address: set it in this clone (github.com/settings/emails shows yours)"
   ! grep -q "^## $version\b" CHANGELOG.md || die "CHANGELOG.md already has $version"
   python3 - "$version" "$(date -u +%F)" <<'PY'
 import re, sys
