@@ -85,7 +85,7 @@ in under a second in a debug build
   defaults; a new limit is on by default.
 - The threat model lists the gh-dash file as untrusted input to a
   parser, and the config write.
-- The MSRV is 1.89; ngt's toolchain is 1.100.
+- The MSRV is 1.89; `gic`'s toolchain is 1.101 (2026-12-30).
 
 ## Amended 2026-12-30: serde-saphyr 3
 The manifest names major 3 (3.1.0 in the lock). The parser's budget has

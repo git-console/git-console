@@ -291,11 +291,11 @@ actionable.
 - Never use SQLite `rowid` as a cursor: it restarts in a rebuilt cache and
   can be reused after a delete. Events have `seq` and the cache has
   `cache_id` (NEX-66).
-- rusqlite 0.43 refuses SQL that is empty or only a comment in
+- rusqlite (0.43 and later) refuses SQL that is empty or only a comment in
   `prepare`, `prepare_cached`, `execute` and `query_row`
   (`Error::Empty`); `execute_batch` still skips it (#811). Never build a
   statement whose text can come out empty.
-- SQLite 3.53.0 (we bundle 3.54.1, rusqlite 0.43) adds `ALTER TABLE … ADD CONSTRAINT …
+- SQLite 3.53.0 (we bundle 3.55.0, rusqlite 0.44) adds `ALTER TABLE … ADD CONSTRAINT …
   CHECK (…)` and `DROP CONSTRAINT`; the ADD fails if a stored row breaks
   the rule. Use it for new rules; schema step 10 used triggers with
   `RAISE(ABORT, …)` because older SQLite could not (doc 25).

@@ -5,7 +5,7 @@ Status: Accepted 2026-09-24. One binary by the founder (NEX-16); dependencies
 after vetting (`docs/research/engineering/13-dependency-vetting.md`).
 Amended 2026-10-26: versions name the major only, see the note at the end.
 Amended 2026-11-08 (#419): the test server is httpmock, not wiremock (ADR 0032).
-Amended 2026-11-27 (#811): rusqlite 0.43, which bundles SQLite 3.54.1; see the
+Amended 2026-12-30 (#1036): rusqlite 0.44, which bundles SQLite 3.55.0; see the
 note at the end.
 
 ## Context
@@ -61,7 +61,7 @@ crossterm = { version = "0.29.0", features = ["event-stream"] }
 tokio = { version = "1.53", features = ["rt", "rt-multi-thread", "macros", "sync", "time", "signal"] }
 
 # Storage (ADR 0002, 0010)
-rusqlite = { version = "0.43", features = ["bundled"] }  # 0.43.0 vetted 2026-11-27 (#811); bundles SQLite 3.54.1
+rusqlite = { version = "0.44", features = ["bundled"] }  # 0.44.0 vetted 2026-12-30 (#1036); bundles SQLite 3.55.0
 
 # GitHub client (ADR 0008)
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "http2", "gzip", "json", "system-proxy"] }
@@ -135,6 +135,21 @@ that does nothing. ngt never sends such SQL, and `execute_batch` still
 skips it. When a bump changes the bundled SQLite, check the SQLite release
 log for planner, JSON, FTS5 and WAL changes, and run the plan tests and
 `an_old_busy_cache_reads_fast` before and after.
+
+## Amended 2026-12-30 (#1036): rusqlite 0.44
+rusqlite 0.44.0 moves the bundled SQLite from 3.54.1 to 3.55.0. The
+features do not change. The release logs name no wrong result and no
+corruption in 3.54.1 or 3.55.0. What `gic` could see:
+- FTS5 refuses `secure-delete` on a contentless-delete table. Schema step 22
+  sets it on `pr_fts`, which has external content, so old caches still
+  move up.
+- The planner reads a partial index as a covering index and has faster
+  `LIKE` and materialized CTEs. The plan tests guard our queries.
+- A read with STAT4 samples can be prepared again on its first run too,
+  not only on later ones. Seven kinds of read, by key, range and JSON
+  list, took the same time in both versions (40 rounds each).
+- rusqlite's `ffi::Error::extended_code` is a `NonZero<i32>`: only a test
+  builds one.
 
 ## Amended 2026-12-30: a new crate version waits 7 days
 `.cargo/config.toml` sets `registry.global-min-publish-age = "7 days"`

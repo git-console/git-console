@@ -5003,9 +5003,6 @@ tool copies the matching section into the GitHub release notes.
 - `agent-context`, `shipped`, `xray path`, `next --following` and `watch
   mine` name all their fields with host text in `meta.untrusted_fields`.
 - Agent mode knows Cline, Roo Code, Qwen Code, Goose and Devin.
-- All dependencies are up to date. A new version of a crate now waits 7
-  days before gic's builds take it, so a hijacked release has time to be
-  found.
 - Text from the host is harder to take for gic's own words: a
   description and a title's later rows start deeper than the heads and
   labels, a title's `[approved]` differs from the tag also without

@@ -24114,12 +24114,13 @@ mod flow_rows {
             })
             .await
             .unwrap();
-        // Each run after the first. A precondition on SQLite itself (its
-        // STAT4 re-prepares, #963), not on gic: if a newer SQLite fails
-        // it, check #963 and drop this line; the two below still hold.
-        assert_eq!(
-            by_key, 2,
-            "precondition: this SQLite no longer prepares the plain read again; check #963"
+        // Each run after the first, and since SQLite 3.55 the first too. A
+        // precondition on SQLite itself (its STAT4 re-prepares, #963), not
+        // on gic: if a newer SQLite fails it, check #963 and drop this
+        // line; the two below still hold.
+        assert!(
+            by_key >= 2,
+            "precondition: this SQLite no longer prepares the plain read again ({by_key}); check #963"
         );
         assert_eq!(runs, 1, "one statement for {ROWS} rows");
         assert!(prepared <= 1, "never prepared again per row: {prepared}");

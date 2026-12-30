@@ -520,7 +520,7 @@ fn only_damage_says_rebuild() {
             rusqlite::Error::SqliteFailure(
                 rusqlite::ffi::Error {
                     code,
-                    extended_code: 0,
+                    extended_code: std::num::NonZero::new(1).unwrap(),
                 },
                 None,
             ),

@@ -1658,7 +1658,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-- uuid 1.29.3
+- uuid 1.30.0
 
 ````text
 Copyright (c) 2014 The Rust Project Developers
@@ -1692,8 +1692,8 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-- libsqlite3-sys 0.40.0
-- rusqlite 0.43.0
+- libsqlite3-sys 0.41.0
+- rusqlite 0.44.0
 
 ````text
 Copyright (c) 2014 The rusqlite developers
@@ -4113,8 +4113,8 @@ SOFTWARE.
 - serde_json 1.0.157
 - syn 2.0.119
 - syn 3.0.10
-- thiserror-impl 2.0.21
-- thiserror 2.0.21
+- thiserror-impl 2.0.24
+- thiserror 2.0.24
 - unicode-ident 1.0.27
 - zmij 1.0.23
 
