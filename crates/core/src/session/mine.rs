@@ -50,6 +50,9 @@ const SEARCH_PAGE: u64 = 25;
 const PAGE: usize = crate::agent::DEFAULT_LIMIT;
 /// How long the end waits to give a claim back, as the TUI's quit.
 const GIVE_BACK: Duration = Duration::from_millis(500);
+/// How long the end waits for room for the `end` record: a reader that
+/// stopped reading must not hold the process.
+pub const LAST_RECORD: Duration = Duration::from_secs(1);
 
 /// The loop's settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -404,6 +407,8 @@ struct Loop<P, C> {
 /// Run the loop until `--timeout`, `stop` (a signal, or nobody reads) or
 /// an error. `emit` prints one record and says whether someone still
 /// reads: `meta`, then each event and each change of state, then `end`.
+/// It may wait for a slow reader: the end time and `stop` cut that wait,
+/// and the record it held is not counted as printed.
 /// The claim of a read that is cut short is given back.
 pub async fn run<P, C, F>(
     connected: Connected<P>,
@@ -412,7 +417,7 @@ pub async fn run<P, C, F>(
     plan: Plan,
     clock: Clock,
     stop: impl Future<Output = Ended>,
-    mut emit: impl FnMut(Value) -> bool,
+    mut emit: impl AsyncFnMut(Value) -> bool,
 ) -> Result<Ended>
 where
     P: Provider,
@@ -489,11 +494,9 @@ where
     if tokio::time::timeout(GIVE_BACK, give_back).await.is_err() {
         tracing::warn!("the sync claim was not given back in time; it runs out");
     }
-    match &ended {
-        Ok(Ended::Closed) => {}
-        Ok(why) => {
-            emit(crate::agent::watch_mine_end(&watch.summary(why.as_str())));
-        }
+    let end = match &ended {
+        Ok(Ended::Closed) => None,
+        Ok(why) => Some(watch.summary(why.as_str())),
         // The error follows on stderr. The reader goes on from `next`, also
         // after an error of the cache: what it did not print comes then.
         Err(e) => {
@@ -501,8 +504,12 @@ where
             if e.code() == ErrorCode::CursorGone {
                 end.next = None;
             }
-            emit(crate::agent::watch_mine_end(&end));
+            Some(end)
         }
+    };
+    if let Some(end) = end {
+        let last = emit(crate::agent::watch_mine_end(&end));
+        let _ = tokio::time::timeout(LAST_RECORD, last).await;
     }
     ended
 }
@@ -532,7 +539,11 @@ where
 
     /// Find where to start, then print `meta`. A cursor that is gone ends
     /// the command before it prints anything, as in `next --following`.
-    async fn begin(&mut self, plan: &Plan, emit: &mut impl FnMut(Value) -> bool) -> Result<bool> {
+    async fn begin(
+        &mut self,
+        plan: &Plan,
+        emit: &mut impl AsyncFnMut(Value) -> bool,
+    ) -> Result<bool> {
         self.read_choices().await;
         let newest = |cache: &Cache| {
             let cache = cache.clone();
@@ -604,7 +615,7 @@ where
             follows_error: self.follows_error.as_deref(),
             trust: crate::records::Trust::strictest(labels),
         });
-        Ok(emit(meta))
+        Ok(emit(meta).await)
     }
 
     /// The follow file, read again each round: `*` in the TUI counts at
@@ -639,7 +650,7 @@ where
 
     /// Read what is due, run the log's pass, print what is new, then wait
     /// for the next look. `false`: nobody reads the output.
-    async fn round(&mut self, emit: &mut impl FnMut(Value) -> bool) -> Result<bool> {
+    async fn round(&mut self, emit: &mut impl AsyncFnMut(Value) -> bool) -> Result<bool> {
         self.read_choices().await;
         if !self.sync(emit).await? {
             return Ok(false);
@@ -684,7 +695,7 @@ where
     /// Read the two slots, each when it is due and its claim is won. A
     /// rate limit, this process's or another's, holds both. `false`:
     /// nobody reads the output.
-    async fn sync(&mut self, emit: &mut impl FnMut(Value) -> bool) -> Result<bool> {
+    async fn sync(&mut self, emit: &mut impl AsyncFnMut(Value) -> bool) -> Result<bool> {
         if self.limited().await? {
             return Ok(true);
         }
@@ -855,7 +866,7 @@ where
     async fn read_world(
         &mut self,
         again: bool,
-        emit: &mut impl FnMut(Value) -> bool,
+        emit: &mut impl AsyncFnMut(Value) -> bool,
     ) -> Result<Step> {
         let now = (self.clock)();
         let stored = self.world_attempt(now).await?;
@@ -932,7 +943,7 @@ where
     /// news and the state. `false`: nobody reads the output. A refused
     /// token waits for the end of that read (`refused`): the connect swaps
     /// the provider and the cache. The stored refusal is no `state` then.
-    async fn beside(&mut self, emit: &mut impl FnMut(Value) -> bool) -> Result<bool> {
+    async fn beside(&mut self, emit: &mut impl AsyncFnMut(Value) -> bool) -> Result<bool> {
         if self.refused.is_none()
             && !self.limited().await?
             && let Step::Refused(e) = self.read_prs(false).await?
@@ -1006,7 +1017,7 @@ where
     /// read something since the last one: `gic sync` runs none. With a
     /// follow file that cannot be read, no pass: it would find every
     /// chosen change gone.
-    async fn news(&mut self, emit: &mut impl FnMut(Value) -> bool) -> Result<bool> {
+    async fn news(&mut self, emit: &mut impl AsyncFnMut(Value) -> bool) -> Result<bool> {
         let mut page = self.page().await?;
         if self.synced || self.attempt_ms > page.passed_ms {
             // Again: a sync can take minutes, and a pass with old choices
@@ -1021,7 +1032,7 @@ where
             if !page.rows.is_empty() {
                 let vis = self.cache.visibility().await?;
                 for row in &page.rows {
-                    if !emit(crate::agent::following_change(row, &vis)) {
+                    if !emit(crate::agent::following_change(row, &vis)).await {
                         return Ok(false);
                     }
                     self.seq = row.seq;
@@ -1086,7 +1097,7 @@ where
 
     /// Print the state if its kind changed, never once per round. A rate
     /// limit that now ends later is said again: it is another one.
-    async fn say(&mut self, emit: &mut impl FnMut(Value) -> bool) -> Result<bool> {
+    async fn say(&mut self, emit: &mut impl AsyncFnMut(Value) -> bool) -> Result<bool> {
         let (state, ages) = self.state().await?;
         let known = match (self.said, state) {
             // The stored wait is read in whole seconds.
@@ -1100,9 +1111,7 @@ where
         self.said = Some(state);
         let now = (self.clock)();
         let problem = self.follows_error.as_deref();
-        Ok(emit(crate::agent::watch_mine_state(
-            state, ages, problem, now,
-        )))
+        Ok(emit(crate::agent::watch_mine_state(state, ages, problem, now)).await)
     }
 }
 

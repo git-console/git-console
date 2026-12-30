@@ -282,7 +282,8 @@ pub struct Plan {
 }
 
 /// Read the PR every interval; `emit` the `meta` record, a `state` record
-/// each time the state changes, and the `end` record. A rate limit stops
+/// each time the state changes, and the `end` record. `emit` may wait for
+/// a slow reader, but not past the timeout. A rate limit stops
 /// the watch with its error (no `end`: the stream was cut); a network or
 /// host failure is ridden out, up to `TRANSIENT_FAILURES` in a row.
 ///
@@ -297,7 +298,7 @@ pub async fn run<P, C, F>(
     target: &crate::grammar::PrTarget,
     plan: Plan,
     clock: crate::session::Clock,
-    mut emit: impl FnMut(Value),
+    mut emit: impl AsyncFnMut(Value),
 ) -> Result<Outcome>
 where
     P: crate::provider::Provider,
@@ -319,6 +320,10 @@ where
     let mut failures = 0u32;
     // The token was read again since the last good read.
     let mut token_reread = false;
+    let left = || {
+        let spent = u64::try_from(clock() - start).unwrap_or(0);
+        Duration::from_millis(plan.timeout_ms.saturating_sub(spent))
+    };
     let outcome = loop {
         match crate::agent::read_pr(&provider, &cache, &full_name, number, clock).await {
             Ok(pr) => {
@@ -329,11 +334,17 @@ where
                 if first.is_none() {
                     let vis = cache.visibility().await?;
                     trust = crate::records::Trust::host_text(vis.of_id(pr.summary.id.repo_db_id));
-                    emit(crate::agent::watch_meta(&account, &pr, plan, clock(), &vis));
+                    let meta = emit(crate::agent::watch_meta(&account, &pr, plan, clock(), &vis));
+                    if tokio::time::timeout(left(), meta).await.is_err() {
+                        break Outcome::Timeout;
+                    }
                     first = Some(state.clone());
                 }
                 if last.as_ref() != Some(&state) {
-                    emit(crate::agent::watch_state(&state, clock(), trust));
+                    let said = emit(crate::agent::watch_state(&state, clock(), trust));
+                    if tokio::time::timeout(left(), said).await.is_err() {
+                        break Outcome::Timeout;
+                    }
                 }
                 let end = ends(plan.until, first.as_ref().expect("set above"), &state);
                 last = Some(state);
@@ -354,10 +365,7 @@ where
                 token_reread = true;
                 tracing::info!("watch: the token was refused; reading it again");
                 // The timeout covers this connect too, as the first one.
-                let left = plan
-                    .timeout_ms
-                    .saturating_sub(u64::try_from(clock() - start).unwrap_or(0));
-                let again = tokio::time::timeout(Duration::from_millis(left), reconnect()).await;
+                let again = tokio::time::timeout(left(), reconnect()).await;
                 match again {
                     Ok(Ok(c)) if c.same_account(&cache) => {
                         // The connect's own handle: it may have rebuilt
@@ -389,7 +397,8 @@ where
         tokio::time::sleep(Duration::from_millis(plan.interval_ms)).await;
     };
     let elapsed = u64::try_from(clock() - start).unwrap_or(0);
-    emit(crate::agent::watch_end(plan.until, outcome, polls, elapsed));
+    let end = emit(crate::agent::watch_end(plan.until, outcome, polls, elapsed));
+    let _ = tokio::time::timeout(crate::session::mine::LAST_RECORD, end).await;
     Ok(outcome)
 }
 

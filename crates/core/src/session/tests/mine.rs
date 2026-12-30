@@ -68,7 +68,7 @@ async fn run(
         ..Default::default()
     };
     let out = out.clone();
-    let emit = move |r: Value| {
+    let emit = async move |r: Value| {
         out.lock().unwrap().push(r);
         true
     };
@@ -467,6 +467,74 @@ async fn a_signal_gives_the_claim_back() {
     let end = of(&out, "end").pop().unwrap();
     assert_eq!(end["outcome"], "interrupted");
     assert_eq!(end["next"], of(&out, "meta")[0]["cursor"]);
+}
+
+/// #1006: a reader that stops reading holds the record, not the end. The
+/// signal and the end time cut the wait, and what was not printed comes
+/// after the cursor.
+#[tokio::test(start_paused = true)]
+async fn a_reader_that_stops_reading_does_not_hold_the_end() {
+    fresh_clock();
+    for (name, signal, ended) in [
+        ("mine-stuck-signal", 5 * MIN, Ended::Signal(2)),
+        ("mine-stuck-timeout", 60 * MIN, Ended::Timeout),
+    ] {
+        let dir = Dir::new(name);
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let state = host(vec![my_pr(1, ReviewDecision::ReviewRequired)]);
+        let stop = async {
+            tokio::time::sleep(MIN).await;
+            *state.fallback.lock().unwrap() =
+                Some(vec![my_pr(1, ReviewDecision::ChangesRequested)]);
+            tokio::time::sleep(signal).await;
+            Ended::Signal(2)
+        };
+        let (connect, _) = connects(vec![]);
+        let connected = Connected {
+            provider: Fake(state.clone()),
+            cache: cache.clone(),
+            label: "me@github.com".into(),
+        };
+        let setup = mine::Setup {
+            state_dir: dir.0.clone(),
+            ..Default::default()
+        };
+        let out = Records::default();
+        // It reads `meta` and the first `state`, then no more.
+        let emit = async |r: Value| {
+            let more = r["type"] != "change" && of(&out, "stuck").is_empty();
+            out.lock().unwrap().push(if more {
+                r
+            } else {
+                serde_json::json!({ "type": "stuck", "of": r })
+            });
+            more || pending().await
+        };
+        let began = tokio::time::Instant::now();
+        let plan = plan(20 * MIN);
+        let got = mine::run(connected, connect, setup, plan, clock, stop, emit).await;
+        assert_eq!(got.unwrap(), ended, "{name}");
+        let most = if ended == Ended::Timeout {
+            20 * MIN
+        } else {
+            6 * MIN
+        };
+        assert!(began.elapsed() <= most + 5 * SEC, "{:?}", began.elapsed());
+        let stuck = of(&out, "stuck");
+        assert_eq!(stuck[0]["of"]["type"], "change", "{stuck:?}");
+        let end = &stuck.last().unwrap()["of"];
+        assert_eq!((stuck.len(), &end["type"]), (2, &"end".into()));
+        assert_eq!(end["count"], 0, "a record that waits is not printed");
+        // The next run prints it.
+        let later = Records::default();
+        let at = (&state, &cache, &dir);
+        let after = Plan {
+            after: Some(crate::agent::Cursor::parse(end["next"].as_str().unwrap()).unwrap()),
+            ..self::plan(MIN)
+        };
+        run(at, vec![], after, pending(), &later).await.unwrap();
+        assert_eq!(changes(&later), ["changes_requested"], "{name}");
+    }
 }
 
 /// The Follow soak, 2026-12-11: the first read of 21 repos took 26

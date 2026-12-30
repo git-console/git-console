@@ -4,6 +4,7 @@ mod doctor;
 mod log;
 mod mode;
 mod panic;
+mod printer;
 mod session;
 
 use std::ffi::OsString;
@@ -316,13 +317,14 @@ fn run(
             gic_cli::watch_flags(cli)?;
             let plan = args.plan()?;
             let target = grammar::PrTarget::parse(&args.pr)?;
-            let emit = |mut record: serde_json::Value| {
+            let printer = printer::Printer::start(out)?;
+            let emit = async |mut record: serde_json::Value| {
                 if record["type"] == "meta" {
                     gic_cli::feeds::note_repo_from(&mut record, cli.repo_from.as_deref());
                 }
                 if let Some(line) = gic_cli::watch_line(&record, out) {
                     // A closed pipe is not an error; the watch goes on.
-                    let _ = output::print(&line, out);
+                    let _ = printer.print(line).await;
                 }
             };
             let outcome = block_on(session::watch_pr(
@@ -333,20 +335,22 @@ fn run(
                 target,
                 plan,
                 emit,
-            ))??;
-            Ok(outcome.exit_status())
+            ));
+            printer.finish();
+            Ok(outcome??.exit_status())
         }
         // `watch mine` streams too, for hours: it ends also when nobody
         // reads its output any more.
         (Mode::Cli, Some(grammar::Command::Watch(grammar::WatchCommand::Mine(args)))) => {
             gic_cli::watch_mine_flags(cli)?;
             let plan = args.plan(cli.feed.after.as_deref())?;
-            let emit = |record: serde_json::Value| {
+            let printer = printer::Printer::start(out)?;
+            let emit = async |record: serde_json::Value| {
                 let now = gic_core::time::now_ms();
                 let Some(line) = gic_cli::watch_mine_line(&record, out, now) else {
                     return true;
                 };
-                output::print(&line, out).is_ok()
+                printer.print(line).await
             };
             let setup = gic_core::session::mine::Setup {
                 state_dir: dirs.state.clone(),
@@ -361,8 +365,9 @@ fn run(
                 setup,
                 plan,
                 emit,
-            ))??;
-            Ok(ended.exit_status())
+            ));
+            printer.finish();
+            Ok(ended??.exit_status())
         }
         (Mode::Cli, Some(_)) => {
             // NEX-230 (founder, 2026-10-24): in agent mode a confirmed

@@ -591,7 +591,7 @@ pub async fn watch_pr(
     read_only: bool,
     target: gic_core::grammar::PrTarget,
     plan: gic_core::watch::Plan,
-    mut emit: impl FnMut(serde_json::Value),
+    mut emit: impl AsyncFnMut(serde_json::Value),
 ) -> Result<gic_core::watch::Outcome> {
     let start = std::time::Instant::now();
     let last = {
@@ -621,7 +621,8 @@ pub async fn watch_pr(
         tracing::warn!("watch: could not connect within the timeout");
         let outcome = gic_core::watch::Outcome::Timeout;
         let elapsed = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
-        emit(gic_core::agent::watch_end(plan.until, outcome, 0, elapsed));
+        // The first record: it never waits for room.
+        emit(gic_core::agent::watch_end(plan.until, outcome, 0, elapsed)).await;
         return Ok(outcome);
     };
     let c = c?;
@@ -647,7 +648,7 @@ pub async fn watch_mine(
     issue_tabs: Vec<String>,
     setup: session::mine::Setup,
     plan: session::mine::Plan,
-    mut emit: impl FnMut(serde_json::Value) -> bool,
+    mut emit: impl AsyncFnMut(serde_json::Value) -> bool,
 ) -> Result<session::mine::Ended> {
     use session::mine::{Ended, Summary};
     let start = std::time::Instant::now();
@@ -702,7 +703,7 @@ pub async fn watch_mine(
         );
         if said.replace(state.as_str()) != Some(state.as_str()) {
             let ages = session::mine::Ages::default();
-            if !emit(gic_core::agent::watch_mine_state(state, ages, None, now)) {
+            if !emit(gic_core::agent::watch_mine_state(state, ages, None, now)).await {
                 return Ok(Ended::Closed);
             }
         }
@@ -723,7 +724,8 @@ pub async fn watch_mine(
                 syncs: 0,
                 elapsed_ms: i64::try_from(start.elapsed().as_millis()).unwrap_or(i64::MAX),
                 next: plan.after.as_ref().map(gic_core::agent::Cursor::encode),
-            }));
+            }))
+            .await;
             return Ok(why);
         }
     };

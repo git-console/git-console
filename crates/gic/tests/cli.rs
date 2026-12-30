@@ -6975,6 +6975,76 @@ if [ -e "{called}" ]; then echo "{later}"; else : > "{called}"; echo "{first}"; 
         assert!(seq(&next) <= seq(&log_next), "{next} is past {log_next}");
     }
 
+    /// #1006: the reader keeps the pipe open and does not read. Ctrl-C and
+    /// `--timeout` still end both watches, with their own exit status.
+    #[cfg(unix)]
+    #[test]
+    fn a_watch_ends_when_its_reader_stops_reading() {
+        let sb = Sandbox::new("watch-stuck-reader");
+        let gh = FakeGitHub::start();
+        gh.set_review("REVIEW_REQUIRED");
+        let env = gh.env();
+        let mut env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        env.push(FAST);
+        let mine = &["watch", "mine"][..];
+        for (args, interrupt, status) in [
+            (mine, true, 130),
+            (&["watch", "mine", "--timeout", "3"], false, 10),
+            (
+                &[
+                    "watch",
+                    "pr",
+                    PR,
+                    "--until",
+                    "merged",
+                    "--interval",
+                    "10",
+                    "--timeout",
+                    "12",
+                ],
+                false,
+                10,
+            ),
+        ] {
+            // A full pipe: the first record waits for ever.
+            let (reader, mut writer) = std::io::pipe().unwrap();
+            rustix::io::ioctl_fionbio(&writer, true).unwrap();
+            while writer.write(b" ").is_ok() {}
+            rustix::io::ioctl_fionbio(&writer, false).unwrap();
+            let asked = gh.searches();
+            let mut child = (sb.command(&sb.root, args, &env))
+                .stdout(writer)
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap();
+            let long = std::time::Duration::from_secs(30);
+            let began = std::time::Instant::now();
+            let short = std::time::Duration::from_millis(50);
+            if interrupt {
+                // It reads GitHub although nobody reads its records.
+                while gh.searches() == asked && began.elapsed() < long {
+                    std::thread::sleep(short);
+                }
+                assert!(gh.searches() > asked, "{args:?}: no search");
+                let pid = rustix::process::Pid::from_child(&child);
+                rustix::process::kill_process(pid, rustix::process::Signal::INT).unwrap();
+            }
+            let ended = loop {
+                match child.try_wait().unwrap() {
+                    Some(status) => break status.code(),
+                    None if began.elapsed() > long => {
+                        child.kill().unwrap();
+                        child.wait().unwrap();
+                        break None;
+                    }
+                    None => std::thread::sleep(short),
+                }
+            };
+            assert_eq!(ended, Some(status), "{args:?}");
+            drop(reader);
+        }
+    }
+
     /// A 429 and a 502 in the middle: one `state` record each, no search
     /// while the wait holds, the stored PR stays, and the loop goes on to
     /// its end time.

@@ -3089,6 +3089,9 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- `gic watch mine` and `gic watch pr` end at `--timeout`, and `watch mine` at
+  Ctrl-C, also when the program that reads their output keeps the pipe open
+  but stopped reading (#1006).
 - `--account me@api.github.com` is github.com, as in `GH_HOST`. A search
   with more than 200 qualifiers is a usage error, not a cache error
   (#1022).

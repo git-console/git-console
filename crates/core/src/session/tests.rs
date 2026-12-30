@@ -4012,7 +4012,7 @@ mod expiring_token {
             &target,
             watch_plan(),
             clock,
-            |v| lines.push(v),
+            async |v| lines.push(v),
         )
         .await;
         assert_eq!(outcome.unwrap(), crate::watch::Outcome::Reached);
@@ -4056,7 +4056,7 @@ mod expiring_token {
                 &target,
                 watch_plan(),
                 clock,
-                |v| lines.push(v),
+                async |v| lines.push(v),
             )
             .await;
             let e = outcome.unwrap_err();
@@ -4078,7 +4078,7 @@ mod expiring_token {
             &target,
             watch_plan(),
             clock,
-            |v| lines.push(v),
+            async |v| lines.push(v),
         )
         .await;
         assert_eq!(outcome.unwrap(), crate::watch::Outcome::Timeout);
@@ -26117,7 +26117,7 @@ async fn watch_checks_go_on_until_nothing_is_left_to_run() {
         &target,
         plan,
         clock,
-        |v| lines.push(v),
+        async |v| lines.push(v),
     )
     .await;
     assert_eq!(outcome.unwrap(), Outcome::Reached);
@@ -26204,7 +26204,7 @@ async fn watch_checks_wait_while_only_queued_checks_are_left() {
         &target,
         plan,
         clock,
-        |v| lines.push(v),
+        async |v| lines.push(v),
     )
     .await;
     assert_eq!(outcome.unwrap(), Outcome::Reached);
@@ -26273,7 +26273,7 @@ async fn watch_prints_changes_and_ends_when_its_state_comes() {
                 target,
                 plan(until),
                 clock,
-                |v| lines.push(v),
+                async |v| lines.push(v),
             )
             .await;
             (r, lines)

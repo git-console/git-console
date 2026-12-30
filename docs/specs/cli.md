@@ -1703,7 +1703,13 @@ it can be. A token that GitHub refuses is read again once (as `watch pr`,
 **End.** `--timeout` (default 28800 s, 8 hours, as the alerts): exit 10.
 Ctrl-C, SIGTERM or SIGHUP: 130, 143 or 129; the claim of a read that was
 cut goes back. Nobody reads the output: exit 0 within a second, also while
-nothing is printed (on Windows: at the next record). An error: the `end`
+nothing is printed (on Windows: at the next record). A reader that keeps the
+pipe open but stops reading holds the news: once the pipe is full, 16 more
+records wait, and then the loop waits too. It holds neither the end time nor a
+signal: the process ends within a few seconds with its own status. The
+records still waiting, `end` too, are then not printed; `--after` with the
+last cursor you have prints the events again. `watch pr` ends at its
+`--timeout` in the same way. An error: the `end`
 record, then the error line on stderr with its status. `--fields`,
 `--limit` and `--sync` are usage errors. Human output: one line per
 record.

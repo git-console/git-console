@@ -34,8 +34,9 @@ pub const LINE_MAX: usize = 400;
 /// syntaxes are regular expressions that can go back over a line, and a
 /// file is host text: one line of 400 chars built for it took 0.8 s
 /// (SystemVerilog, release build), and a file can have 1,300 of them. A
-/// file of 512 KB takes about 2 s.
-pub const COLOUR_MAX: Duration = Duration::from_secs(10);
+/// file of 512 KB takes about 2 s. A debug build colours many times slower:
+/// with the same limit, a test on a busy machine lost its colours (#1030).
+pub const COLOUR_MAX: Duration = Duration::from_secs(if cfg!(debug_assertions) { 300 } else { 10 });
 
 /// Palette indexes code never takes (NEX-155): red and green (normal and
 /// bright) mark removed and added lines, cyan the hunk header.
