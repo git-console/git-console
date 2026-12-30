@@ -135,6 +135,10 @@ actionable.
   measure with `cache::tests::a_search_waits_behind_cache_work`. A PTY harness
   in Python must not busy-wait its writer: it starves the reader thread
   (GIL), and gic's frames then wait on the PTY write.
+- In `terminal.rs`, `row(screen, n)` builds every line above `n` too. A
+  timed test that calls it for each line of the screen gets slower as the
+  cursor moves down: 3 to 8 ms at p95 with no change in gic. Walk
+  `screen.rows` once (`selected_in_the_queue`).
 - Slow frames and keys in live runs come from outside gic (NEX-116,
   2026-09-30). Slow frames spend their time writing to the pty (15 to
   31 ms for 4.5 to 9 KB into tmux), never drawing (under 6 ms). Three

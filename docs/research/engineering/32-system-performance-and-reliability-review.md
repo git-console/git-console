@@ -477,6 +477,19 @@ In all 11 samples the median was 26.6 to 69.6 ms for the queue and 15.8
 to 45.4 ms for the list. The queue takes longer because the session reads
 the stored list first, then the queue.
 
+Both views again later that day, at a load of 3 to 6, on `184c3ffa6`:
+
+| Measurement | Runs | Median | p95 |
+|---|---|---|---|
+| Start to the queue, 30 starts a run | 5 | 22.0 to 22.3 ms | 22.5 to 23.8 ms |
+| Start to the PR list, 30 starts a run | 13 | 12.6 to 13.6 ms | 12.9 to 15.9 ms |
+| `j` in the queue, 60 keys a run | 6 | 2.9 to 3.3 ms | 4.0 to 4.3 ms |
+| `j` in the PR list, 60 keys a run | 6 | 2.2 to 3.3 ms | 3.9 to 4.2 ms |
+
+A key is timed to the frame that selects the next row
+(`a_key_moves_the_queue_within_budget`,
+`a_key_reaches_the_screen_within_budget`).
+
 The release run passed 31 frame-budget cases and 17 terminal cases;
 four terminal cases were correctly ignored because they require debug
 hooks. tmux smoke ran. These results do not include Linux instruction counts.

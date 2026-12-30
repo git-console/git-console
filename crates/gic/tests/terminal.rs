@@ -707,6 +707,64 @@ fn a_key_reaches_the_screen_within_budget() {
     assert!(p95 < KEY_BUDGET, "p95 {p95:?} ≥ {KEY_BUDGET:?}");
 }
 
+/// The number of the queue's selected PR: its mark is the row's first
+/// cell. One pass over the screen: `row` builds every line above its own,
+/// and a call for each line made a key low on the screen look 4 ms slower.
+fn selected_in_the_queue(screen: &vt100::Screen) -> Option<u64> {
+    let line = screen.rows(0, COLS).find(|r| r.starts_with('›'))?;
+    let digits = line.split('#').nth(1)?;
+    let end = digits.find(|c: char| !c.is_ascii_digit())?;
+    digits[..end].parse().ok()
+}
+
+/// The same for the queue, the view gic starts on (NEX-453). A first walk
+/// learns the order of its rows; then each key must select the next one.
+#[test]
+fn a_key_moves_the_queue_within_budget() {
+    let _one_at_a_time = serial();
+    let sb = Sandbox::new("queue-keys").starts_on_the_queue();
+    let mut pty = Pty::spawn(&sb);
+    assert!(pty.until(Duration::from_secs(5), shows_the_queue));
+    pty.until(Duration::from_millis(500), |_| false);
+    let mut order = vec![selected_in_the_queue(pty.screen.screen()).expect("a selected PR")];
+    while order.len() <= KEYS {
+        pty.master.write_all(b"j").unwrap();
+        let last = order.last().copied();
+        assert!(
+            pty.until(Duration::from_secs(2), |s| {
+                let now = selected_in_the_queue(s);
+                now.is_some() && now != last
+            }),
+            "`j` stays on {last:?}"
+        );
+        order.extend(selected_in_the_queue(pty.screen.screen()));
+    }
+    pty.master.write_all(b"g").unwrap();
+    let top = |s: &vt100::Screen| selected_in_the_queue(s) == Some(order[0]);
+    assert!(pty.until(Duration::from_secs(2), top));
+    let mut times = Vec::with_capacity(KEYS);
+    for &next in &order[1..] {
+        pty.until(Duration::from_millis(20), |_| false);
+        let start = Instant::now();
+        pty.master.write_all(b"j").unwrap();
+        let there = |s: &vt100::Screen| selected_in_the_queue(s) == Some(next);
+        assert!(
+            pty.until(Duration::from_secs(2), there),
+            "#{next} not selected:\n{}",
+            pty.screen.screen().contents()
+        );
+        times.push(start.elapsed());
+    }
+    assert_eq!(pty.quit().0, Some(0));
+    times.sort();
+    let (median, p95) = (times[KEYS / 2], times[KEYS * 95 / 100]);
+    eprintln!(
+        "key to frame in the queue: median {median:?}, p95 {p95:?}, max {:?}",
+        times[KEYS - 1]
+    );
+    assert!(p95 < KEY_BUDGET, "p95 {p95:?} ≥ {KEY_BUDGET:?}");
+}
+
 /// The number of the selected PR on screen.
 fn selected_number(screen: &vt100::Screen) -> Option<u64> {
     let text = row(screen, selected_row(screen)?);
