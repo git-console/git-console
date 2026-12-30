@@ -3853,8 +3853,8 @@ pub(super) fn record_run_jobs(
 }
 
 /// Store one repo's event sync in one transaction: new events (stored
-/// once; a known key changes nothing), where the history stands, and the
-/// removal of events older than the retention limit.
+/// once; a known key changes nothing) and where the history stands. A
+/// daily prune removes the old ones (`prune_events`).
 ///
 /// A sync that started before the stored success (`older`; another
 /// process's manual sync may finish first, #417) adds its events but
@@ -3865,7 +3865,6 @@ pub(super) fn record_repo_events(
     conn: &mut Connection,
     r: &crate::events::RepoEvents,
     started_ms: i64,
-    now_ms: i64,
 ) -> Result<usize> {
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -3918,50 +3917,7 @@ pub(super) fn record_repo_events(
         )
         .map_err(|e| Error::cache("store event sync", e))?;
     }
-    let oldest = now_ms - crate::events::RETENTION.as_millis() as i64;
-    // An agent's cursor below the highest sequence removed may miss
-    // events: it is gone (NEX-62).
-    tx.execute(
-        "INSERT INTO meta (key, value)
-           SELECT 'events_gone_seq', CAST(max(seq) AS TEXT) FROM events
-           WHERE occurred_at_ms < ?1 HAVING max(seq) IS NOT NULL
-         ON CONFLICT (key) DO UPDATE SET value =
-           CAST(max(CAST(meta.value AS INTEGER), CAST(excluded.value AS INTEGER)) AS TEXT)",
-        [oldest],
-    )
-    .map_err(|e| Error::cache("record removed events", e))?;
-    let removed = tx
-        .execute("DELETE FROM events WHERE occurred_at_ms < ?1", [oldest])
-        .map_err(|e| Error::cache("remove old events", e))?;
-    // The store no longer holds what it removed: a repo's history is
-    // whole only from the limit on (NEX-233 reads it for push
-    // boundaries).
-    tx.execute(
-        "UPDATE event_sync SET complete_since_ms = ?1 WHERE complete_since_ms < ?1",
-        [oldest],
-    )
-    .map_err(|e| Error::cache("move history starts", e))?;
-    if removed > 0 {
-        // Their landed commits went with them (ON DELETE CASCADE): their
-        // headlines leave the search indexes too (NEX-83, NEX-32).
-        rewrite_indexes(&tx, &["landed_fts", "landed_trigram"])?;
-        // And the closing links and strikes of PRs no landed commit names
-        // now (#613).
-        for table in ["landed_pr_closes", "landed_pr_closes_failed"] {
-            tx.execute(
-                &format!(
-                    "DELETE FROM {table} WHERE (repo_db_id, pr_number) NOT IN
-                       (SELECT repo_db_id, pr_number FROM landed_commits
-                        WHERE pr_number IS NOT NULL)"
-                ),
-                [],
-            )
-            .map_err(|e| Error::cache("prune landed PR closing links", e))?;
-        }
-    }
     tx.commit().map_err(|e| Error::cache("commit events", e))?;
-    // The WAL still holds the removed rows' old pages (NEX-83).
-    after_prune(conn, removed);
     Ok(added)
 }
 
@@ -5076,15 +5032,17 @@ pub(super) fn empty_wal(conn: &mut Connection) {
     }
 }
 
-/// Run `prune` if no process ran it in the last day (NEX-53). The time of
-/// the last run is in `meta`, so every process on this cache shares it.
-/// Returns the PRs deleted, or `None` when it was not due.
-/// `prune_if_due` would prune now: no prune in the last day.
-pub(super) fn prune_due(conn: &Connection, now_ms: i64) -> Result<bool> {
+/// When the cache was last pruned whole, and its old events alone: keys of
+/// `meta`, so every process on this cache shares them.
+pub(super) const LAST_PRUNE: &str = "last_prune_ms";
+pub(super) const LAST_EVENT_PRUNE: &str = "last_event_prune_ms";
+
+/// The prune that `key` names is due: none in the last day.
+pub(super) fn prune_due(conn: &Connection, key: &str, now_ms: i64) -> Result<bool> {
     let last: Option<i64> = conn
         .query_row(
-            "SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'last_prune_ms'",
-            [],
+            "SELECT CAST(value AS INTEGER) FROM meta WHERE key = ?1",
+            [key],
             |r| r.get(0),
         )
         .optional()
@@ -5092,9 +5050,44 @@ pub(super) fn prune_due(conn: &Connection, now_ms: i64) -> Result<bool> {
     Ok(!last.is_some_and(|at| now_ms - at < PRUNE_EVERY_MS))
 }
 
+fn pruned_at(tx: &Connection, key: &str, now_ms: i64) -> Result<()> {
+    tx.execute(
+        "INSERT INTO meta (key, value) VALUES (?1, CAST(?2 AS TEXT))
+         ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        params![key, now_ms],
+    )
+    .map_err(|e| Error::cache("store the last prune", e))?;
+    Ok(())
+}
+
 /// How often `prune_if_due` prunes.
 const PRUNE_EVERY_MS: i64 = 24 * 60 * 60 * 1000;
 
+/// Remove the old events if no process did in the last day: for a run that
+/// syncs no section (`ngt activity --sync`), which `prune_if_due` never
+/// follows (#1017). Returns the events removed, or `None` when not due.
+pub(super) fn prune_events_if_due(conn: &mut Connection, now_ms: i64) -> Result<Option<usize>> {
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| Error::cache("begin prune", e))?;
+    if !prune_due(&tx, LAST_EVENT_PRUNE, now_ms)? {
+        return Ok(None);
+    }
+    let removed = prune_events(&tx, now_ms)?;
+    if removed > 0 {
+        rewrite_indexes(&tx, &["landed_fts", "landed_trigram"])?;
+    }
+    pruned_at(&tx, LAST_EVENT_PRUNE, now_ms)?;
+    tx.commit().map_err(|e| Error::cache("commit prune", e))?;
+    after_prune(conn, removed);
+    if removed > 0 {
+        merge_after_prune(conn);
+    }
+    Ok(Some(removed))
+}
+
+/// Run `prune` if no process ran it in the last day (NEX-53). Returns the
+/// PRs deleted, or `None` when it was not due.
 pub(super) fn prune_if_due(
     conn: &mut Connection,
     now_ms: i64,
@@ -5104,16 +5097,12 @@ pub(super) fn prune_if_due(
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| Error::cache("begin prune", e))?;
-    if !prune_due(&tx, now_ms)? {
+    if !prune_due(&tx, LAST_PRUNE, now_ms)? {
         return Ok(None);
     }
     let (deleted, others) = prune_in(&tx, now_ms, sections, tabs)?;
-    tx.execute(
-        "INSERT INTO meta (key, value) VALUES ('last_prune_ms', CAST(?1 AS TEXT))
-         ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-        [now_ms],
-    )
-    .map_err(|e| Error::cache("store the last prune", e))?;
+    pruned_at(&tx, LAST_PRUNE, now_ms)?;
+    pruned_at(&tx, LAST_EVENT_PRUNE, now_ms)?;
     tx.commit().map_err(|e| Error::cache("commit prune", e))?;
     after_prune(conn, deleted + others);
     if deleted == 0 {
@@ -5152,8 +5141,59 @@ fn followed_rows(tx: &Connection) -> Result<(String, String)> {
     Ok((json(prs), json(issues)))
 }
 
+/// Remove the events older than `events::RETENTION`, with what hangs on
+/// them; how many. A daily prune does it, never a repo's sync: once
+/// a cache is 90 days old some event ages out at nearly each sync, and each
+/// time the search indexes were written again (96 to 190 ms and 12 to
+/// 20 MB of WAL under the write lock, #1017). So an event goes up to a day
+/// late. The caller rewrites the landed search indexes: the headlines of
+/// the removed landings leave them too (NEX-83, NEX-32).
+fn prune_events(tx: &Connection, now_ms: i64) -> Result<usize> {
+    let oldest = now_ms - crate::events::RETENTION.as_millis() as i64;
+    // An agent's cursor below the highest sequence removed may miss
+    // events: it is gone (NEX-62).
+    tx.execute(
+        "INSERT INTO meta (key, value)
+           SELECT 'events_gone_seq', CAST(max(seq) AS TEXT) FROM events
+           WHERE occurred_at_ms < ?1 HAVING max(seq) IS NOT NULL
+         ON CONFLICT (key) DO UPDATE SET value =
+           CAST(max(CAST(meta.value AS INTEGER), CAST(excluded.value AS INTEGER)) AS TEXT)",
+        [oldest],
+    )
+    .map_err(|e| Error::cache("record removed events", e))?;
+    let removed = tx
+        .execute("DELETE FROM events WHERE occurred_at_ms < ?1", [oldest])
+        .map_err(|e| Error::cache("remove old events", e))?;
+    // The store no longer holds what it removed: a repo's history is
+    // whole only from the limit on (NEX-233 reads it for push
+    // boundaries).
+    tx.execute(
+        "UPDATE event_sync SET complete_since_ms = ?1 WHERE complete_since_ms < ?1",
+        [oldest],
+    )
+    .map_err(|e| Error::cache("move history starts", e))?;
+    if removed > 0 {
+        // Their landed commits went with them (ON DELETE CASCADE), and the
+        // closing links and strikes of PRs no landed commit
+        // names now (#613).
+        for table in ["landed_pr_closes", "landed_pr_closes_failed"] {
+            tx.execute(
+                &format!(
+                    "DELETE FROM {table} WHERE (repo_db_id, pr_number) NOT IN
+                       (SELECT repo_db_id, pr_number FROM landed_commits
+                        WHERE pr_number IS NOT NULL)"
+                ),
+                [],
+            )
+            .map_err(|e| Error::cache("prune landed PR closing links", e))?;
+        }
+    }
+    Ok(removed)
+}
+
 /// Returns the PRs deleted, and the other rows with host text deleted
-/// (commit files, NEX-33): either makes the WAL hold pruned text.
+/// (commit files, NEX-33, and old events): either makes the WAL hold
+/// pruned text.
 fn prune_in(
     tx: &rusqlite::Transaction<'_>,
     now_ms: i64,
@@ -5301,6 +5341,8 @@ fn prune_in(
             .execute(sql, [wait_cutoff])
             .map_err(|e| Error::cache("prune review waits", e))?;
     }
+    // Before the repos: one stays while it has an event.
+    let events = prune_events(tx, now_ms)?;
     tx.execute(
         "DELETE FROM repos WHERE repo_db_id NOT IN (SELECT repo_db_id FROM pull_requests)
            AND repo_db_id NOT IN (SELECT repo_db_id FROM events)
@@ -5318,8 +5360,10 @@ fn prune_in(
         // `secure_delete` then zeroes the freed pages (NEX-83, NEX-32).
         // About 1 s at 10,000 PRs, at most once a day in the session.
         rewrite_indexes(tx, super::schema::SEARCH_INDEXES)?;
+    } else if events > 0 {
+        rewrite_indexes(tx, &["landed_fts", "landed_trigram"])?;
     }
-    Ok((deleted, commit_files + path_rows))
+    Ok((deleted, commit_files + path_rows + events))
 }
 
 /// A landed PR's closing links as `landed_pr_closes.issues_json` stores

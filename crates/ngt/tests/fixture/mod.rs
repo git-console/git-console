@@ -185,7 +185,6 @@ pub fn write_force_push(cache_dir: &Path, state_dir: &Path) -> (String, String) 
             older_cursor: None,
         },
         now_ms,
-        now_ms,
     ))
     .unwrap();
     (before, after)
@@ -231,7 +230,7 @@ impl Events {
     }
 
     /// Store pushes to main by activity ID and host time (ms before `now_ms`),
-    /// as one sync at `now_ms` would. The retention runs too.
+    /// as one sync at `now_ms` would.
     pub fn store(&self, events: &[(u64, i64)], now_ms: i64) {
         let records = events
             .iter()
@@ -252,6 +251,11 @@ impl Events {
         self.store_events(records, now_ms);
     }
 
+    /// The daily prune at `now_ms`, with the events' retention.
+    pub fn prune(&self, now_ms: i64) {
+        self.rt.block_on(self.cache.prune(now_ms, vec![])).unwrap();
+    }
+
     /// Store `events` of `org/app`, as one sync at `now_ms` would.
     pub fn store_events(&self, events: Vec<ngt_core::events::EventRecord>, now_ms: i64) {
         self.rt
@@ -264,7 +268,6 @@ impl Events {
                     not_modified: false,
                     older_cursor: None,
                 },
-                now_ms,
                 now_ms,
             ))
             .unwrap();
@@ -1018,7 +1021,6 @@ impl Events {
                         not_modified: false,
                         older_cursor: None,
                     },
-                    now_ms,
                     now_ms,
                 ))
                 .unwrap();

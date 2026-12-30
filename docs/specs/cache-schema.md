@@ -271,7 +271,7 @@ code wins and this file must be fixed in the same change.
 
 ```sql
 CREATE TABLE meta (
-  key   TEXT PRIMARY KEY,           -- host, user_db_id, login, scopes, cache_version, event_seq, events_gone_seq, cache_id, change_log_id, change_log_passed_ms, change_log_alerted_seq, change_events_gone_seq, last_prune_ms, optimized_at_ms, optimized_pages, optimized_rowid_<table>
+  key   TEXT PRIMARY KEY,           -- host, user_db_id, login, scopes, cache_version, event_seq, events_gone_seq, cache_id, change_log_id, change_log_passed_ms, change_log_alerted_seq, change_events_gone_seq, last_prune_ms, last_event_prune_ms, optimized_at_ms, optimized_pages, optimized_rowid_<table>
   value TEXT NOT NULL
 ) STRICT, WITHOUT ROWID;
 
@@ -883,8 +883,11 @@ only when the stored field of its own direction is 0.
    and the PRs its events are about; #867), and `world` rows
    older than 14 days. Then delete blobs no stored diff names (NEX-107),
    commits' files that no stored commit list of their repo names (NEX-33),
-   and repos that no PR, event or `world` row references. A prune that
-   deleted PRs or commit files empties the WAL, so their text leaves the
+   events older than 90 days, and repos that no PR, event or `world` row
+   references. A world sync also removes the old events, once a day
+   (`meta.last_event_prune_ms`, #1017): `ngt activity --sync` syncs no
+   section. An event so goes up to a day late. A prune that
+   deleted PRs, events or commit files empties the WAL, so their text leaves the
    file. A failed prune keeps every row and does not fail the sync.
 8. A PR shown outside any section shows its fetch age and refreshes on open.
 9. The stable ID `pr:gh:<repo_db_id>:<number>` and the `ref` are built in `proto`
@@ -1011,10 +1014,12 @@ only when the stored field of its own direction is 0.
     feed: `events` (key `activity:<host id>`; kind, ref and times verbatim;
     stored once, never changed) and `event_sync` (the first page's ETag,
     the newest event of the last whole sync, and `complete_since_ms`: from
-    then on the store holds every event). One repo's sync is one transaction, which
-    also removes events older than 90 days (founder) and moves an older
-    `complete_since_ms` up to that limit (NEX-233): the store no longer
-    holds what it removed. A sync reads 10
+    then on the store holds every event). One repo's sync is one transaction.
+    The daily prune removes events older than 90 days (founder) and moves an
+    older `complete_since_ms` up to that limit (NEX-233): the store no longer
+    holds what it removed. A sync did that before #1017: in a cache 90 days
+    old each sync removed an event and wrote the landed search indexes again
+    (12 to 20 MB). A sync reads 10
     minutes past the newest event of the last whole sync, because the host
     can list an event late (NEX-60); stored events are skipped. A newer
     event that a sync stored before it failed or stopped (its first page
@@ -4117,6 +4122,16 @@ No CLI or MCP command starts this optional work.
     back 90 days, the mapped landings 30), to a minute
     before the older of the two last good reads (events, landings)
     (`PrLanding::covers`). Else it is `not_landed`, not known. No column.
+112. The force pushes (schema step 111, #1017).
+    ```sql
+    CREATE INDEX events_force_pushes ON events (repo_db_id, git_ref, occurred_at_ms)
+      WHERE kind = 'force_push';
+    ```
+    - `REWRITES_SQL` (when each default branch was last rewritten, #902)
+      reads this index alone. By `events_landings` it read each push of 90
+      days: 10 to 20 ms, for each repo of a round and each landed read.
+    - `ALL_REVERTS_SQL` starts from the revert targets (`CROSS JOIN`). SQLite
+      keeps no statistics of an empty table, and started from every event.
 
 ## Tests the implementation must have
 

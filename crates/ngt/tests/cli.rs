@@ -1223,11 +1223,11 @@ mod agent {
                 .contains("--after")
         );
 
-        // Events 2 and 3 are stored; a sync 100 days later removes all
+        // Events 2 and 3 are stored; the prune 100 days later removes all
         // three by the retention: the cursor after event 1 is gone.
         store.store(&[(2, HOUR), (3, HOUR)], now);
         let late = now + 100 * 24 * HOUR;
-        store.store(&[], late);
+        store.prune(late);
         let out = sb.run(&["activity", "--ndjson", "--after", &cursor], &[]);
         assert_eq!(
             out.status.code(),
@@ -2251,7 +2251,7 @@ mod agent {
             older_cursor: None,
         };
         store
-            .rt_block(store.cache.record_repo_events(events, now, now))
+            .rt_block(store.cache.record_repo_events(events, now))
             .unwrap();
     }
 

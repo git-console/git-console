@@ -1466,9 +1466,8 @@ impl Cache {
         &self,
         events: crate::events::RepoEvents,
         started_ms: i64,
-        now_ms: i64,
     ) -> Result<usize> {
-        self.call(move |conn| write::record_repo_events(conn, &events, started_ms, now_ms))
+        self.call(move |conn| write::record_repo_events(conn, &events, started_ms))
             .await
     }
 
@@ -2726,11 +2725,29 @@ impl Cache {
     /// 0037): the prune deletes landings older than the cache keeps. Its
     /// failure is logged and does not stop the prune.
     pub async fn prune_if_due(&self, now_ms: i64, sections: Vec<String>) -> Result<Option<usize>> {
-        if let Some(history) = self.history.get()
-            && self
-                .read(move |conn| write::prune_due(conn, now_ms))
-                .await?
-        {
+        if !self.before_prune(write::LAST_PRUNE, now_ms).await? {
+            return Ok(None);
+        }
+        let tabs = self.kept_tabs.get().cloned().unwrap_or_default();
+        self.call(move |conn| write::prune_if_due(conn, now_ms, &sections, &tabs))
+            .await
+    }
+
+    /// Remove the old events at most once a day, after a world sync: a run
+    /// that syncs no section prunes nothing else (#1017).
+    pub async fn prune_events_if_due(&self, now_ms: i64) -> Result<Option<usize>> {
+        if !self.before_prune(write::LAST_EVENT_PRUNE, now_ms).await? {
+            return Ok(None);
+        }
+        self.call(move |conn| write::prune_events_if_due(conn, now_ms))
+            .await
+    }
+
+    /// Whether the prune `key` names is due. If so, the history file, when
+    /// kept, is written first.
+    async fn before_prune(&self, key: &'static str, now_ms: i64) -> Result<bool> {
+        let due = (self.read(move |conn| write::prune_due(conn, key, now_ms))).await?;
+        if due && let Some(history) = self.history.get() {
             match history.write_all(now_ms).await {
                 Ok(rows) => tracing::info!(rows, "wrote the history file before the prune"),
                 Err(e) => tracing::warn!(
@@ -2739,9 +2756,7 @@ impl Cache {
                 ),
             }
         }
-        let tabs = self.kept_tabs.get().cloned().unwrap_or_default();
-        self.call(move |conn| write::prune_if_due(conn, now_ms, &sections, &tabs))
-            .await
+        Ok(due)
     }
 }
 

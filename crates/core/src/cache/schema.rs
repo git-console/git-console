@@ -3026,6 +3026,12 @@ ALTER TABLE landed_sync ADD COLUMN bare_tag_oid TEXT
 ALTER TABLE landed_sync ADD COLUMN bare_tag_ms INTEGER
   CHECK ((bare_tag_ms IS NULL) = (bare_tag IS NULL));
 "#,
+    // Step 111 (#1017): the force pushes alone, for `REWRITES_SQL`. A
+    // busy repo has thousands of pushes in 90 days and few of these.
+    r#"
+CREATE INDEX IF NOT EXISTS events_force_pushes ON events (repo_db_id, git_ref, occurred_at_ms)
+  WHERE kind = 'force_push';
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

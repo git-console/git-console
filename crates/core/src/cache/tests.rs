@@ -36,7 +36,7 @@ fn newer_than_any_step() -> i64 {
     i64::try_from(schema::STEPS.len()).unwrap() + 1
 }
 
-/// Undoes steps 110 (#1016), 109 (#879), 108 (#931), 107 (#900), 106 (#928), 105 (#908), 104
+/// Undoes steps 111 (#1017), 110 (#1016), 109 (#879), 108 (#931), 107 (#900), 106 (#928), 105 (#908), 104
 /// (#905), 103 (#904: its column; step 103 makes `change_events` again
 /// from its rows, so the table may stay) and 102 (#891): no whole flag of
 /// labels or read time of Viewed marks, no claim of a followed issue's
@@ -54,7 +54,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -76,7 +76,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -101,7 +101,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -128,7 +128,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -157,7 +157,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -187,7 +187,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -218,7 +218,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -251,7 +251,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -285,7 +285,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -321,7 +321,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -358,7 +358,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -399,7 +399,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -441,7 +441,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -488,7 +488,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -532,7 +532,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -578,7 +578,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -626,7 +626,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -675,7 +675,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -724,7 +724,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -775,7 +775,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -827,7 +827,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -883,7 +883,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -967,7 +967,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -1058,7 +1058,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -7304,7 +7304,7 @@ async fn events_stored_before_the_step_have_no_actor_kind() {
     new.actor_login = Some("dependabot[bot]".into());
     new.actor_kind = AuthorKind::Bot;
     cache
-        .record_repo_events(events::run(vec![new], "E", None), 3, 3)
+        .record_repo_events(events::run(vec![new], "E", None), 3)
         .await
         .unwrap();
     let page = cache
@@ -8845,7 +8845,7 @@ mod events {
             .collect();
         // Stored in order: `seq` follows the list.
         cache
-            .record_repo_events(run(events, "E", None), NOW, NOW)
+            .record_repo_events(run(events, "E", None), NOW)
             .await
             .unwrap();
         let mut found: Vec<u64> = Vec::new();
@@ -8935,7 +8935,7 @@ mod events {
             .rev()
             .collect();
         cache
-            .record_repo_events(run(events, "E", Some(0)), NOW, NOW)
+            .record_repo_events(run(events, "E", Some(0)), NOW)
             .await
             .unwrap();
         let read = async |people: Option<&str>| {
@@ -9062,7 +9062,7 @@ mod events {
             by(5, NOW - 40 * 86_400_000, "max", "push"),
         ] {
             cache
-                .record_repo_events(run(vec![e], "E", Some(0)), NOW, NOW)
+                .record_repo_events(run(vec![e], "E", Some(0)), NOW)
                 .await
                 .unwrap();
         }
@@ -9176,7 +9176,6 @@ mod events {
             .record_repo_events(
                 run(vec![nobody, unknown, person, bot], "E", Some(NOW - 100)),
                 NOW,
-                NOW,
             )
             .await
             .unwrap();
@@ -9254,13 +9253,13 @@ mod events {
             .await
             .unwrap();
         cache
-            .record_repo_events(run(vec![ev(1, NOW - 10)], "E", Some(NOW - 100)), NOW, NOW)
+            .record_repo_events(run(vec![ev(1, NOW - 10)], "E", Some(NOW - 100)), NOW)
             .await
             .unwrap();
         let mut gone = run(vec![ev(2, NOW - 5)], "E2", Some(NOW - 100));
         gone.repo_db_id = 2;
         gone.events[0].repo_db_id = 2;
-        cache.record_repo_events(gone, NOW, NOW).await.unwrap();
+        cache.record_repo_events(gone, NOW).await.unwrap();
         let window = Window {
             since_ms: Some(NOW - 1_000),
             after: None,
@@ -9311,7 +9310,7 @@ mod events {
             ev(5, at(HEAT_DAYS * 24 + 3, 1)),
         ];
         cache
-            .record_repo_events(run(events, "E", Some(at(10, 0))), NOW, NOW)
+            .record_repo_events(run(events, "E", Some(at(10, 0))), NOW)
             .await
             .unwrap();
         // A repo that left my world keeps its stored events, but its
@@ -9331,7 +9330,7 @@ mod events {
         let mut gone = run(vec![ev(6, at(2, 30))], "E2", Some(at(10, 0)));
         gone.repo_db_id = 2;
         gone.events[0].repo_db_id = 2;
-        cache.record_repo_events(gone, NOW, NOW).await.unwrap();
+        cache.record_repo_events(gone, NOW).await.unwrap();
         let window = Window {
             // The feed shows one hour; the heat is four weeks anyway.
             since_ms: Some(NOW - HOUR_MS),
@@ -9386,7 +9385,7 @@ mod events {
             .map(|i| ev(i as u64 + 1, NOW - i as i64))
             .collect();
         cache
-            .record_repo_events(run(events, "E", Some(NOW - count as i64)), NOW, NOW)
+            .record_repo_events(run(events, "E", Some(NOW - count as i64)), NOW)
             .await
             .unwrap();
         let window = Window {
@@ -9456,7 +9455,6 @@ mod events {
         cache
             .record_repo_events(
                 run((1..=50).map(|i| ev(i, NOW - i as i64)).collect(), "e", None),
-                NOW,
                 NOW,
             )
             .await
@@ -9611,7 +9609,7 @@ mod events {
         let mut old = ev(3, NOW - 31 * crate::ci::DAY_MS);
         old.actor_login = Some("ghost".into());
         cache
-            .record_repo_events(run(vec![late, early, old], "E", None), 50, NOW)
+            .record_repo_events(run(vec![late, early, old], "E", None), 50)
             .await
             .unwrap();
         cache
@@ -9661,7 +9659,6 @@ mod events {
                     None,
                 ),
                 50,
-                NOW,
             )
             .await
             .unwrap();
@@ -9673,11 +9670,7 @@ mod events {
             .await
             .unwrap();
         fresh
-            .record_repo_events(
-                run(vec![ev(4, NOW - 2), ev(5, NOW - 1)], "E2", None),
-                60,
-                NOW,
-            )
+            .record_repo_events(run(vec![ev(4, NOW - 2), ev(5, NOW - 1)], "E2", None), 60)
             .await
             .unwrap();
         let fresh_path = fresh.path().to_owned();
@@ -9746,7 +9739,7 @@ mod events {
             .unwrap();
         let mut capped = run(vec![ev(1, NOW - 50)], "E1", Some(NOW - 50));
         capped.older_cursor = Some(Some("c2".into()));
-        cache.record_repo_events(capped, 50, NOW).await.unwrap();
+        cache.record_repo_events(capped, 50).await.unwrap();
         let older = |from: Option<&str>, at: i64, cursor: Option<&str>| OlderEvents {
             repo_db_id: 1,
             events: vec![ev(2, at)],
@@ -9802,7 +9795,7 @@ mod events {
             .await
             .unwrap();
         cache
-            .record_repo_events(run(vec![ev(1, NOW - 50)], "E1", Some(NOW - 90)), 50, NOW)
+            .record_repo_events(run(vec![ev(1, NOW - 50)], "E1", Some(NOW - 90)), 50)
             .await
             .unwrap();
         let before = cache.event_state(1).await.unwrap();
@@ -9810,7 +9803,7 @@ mod events {
         let mut foreign = ev(3, NOW - 10);
         foreign.repo_db_id = 2;
         let bad = run(vec![ev(2, NOW - 20), foreign], "E2", Some(NOW - 30));
-        assert!(cache.record_repo_events(bad, 60, NOW).await.is_err());
+        assert!(cache.record_repo_events(bad, 60).await.is_err());
         assert_eq!(
             keys(&cache).await,
             ["activity:1"],
@@ -9819,7 +9812,7 @@ mod events {
         assert_eq!(cache.event_state(1).await.unwrap(), before);
 
         cache
-            .record_repo_events(run(vec![ev(4, NOW - 5)], "E3", Some(NOW - 40)), 70, NOW)
+            .record_repo_events(run(vec![ev(4, NOW - 5)], "E3", Some(NOW - 40)), 70)
             .await
             .unwrap();
         assert_eq!(
@@ -9891,7 +9884,7 @@ mod events {
             run(vec![ev(2, NOW - 2)], "new", Some(NOW - 40)),
             "new-cursor",
         );
-        cache.record_repo_events(newer, 200, NOW).await.unwrap();
+        cache.record_repo_events(newer, 200).await.unwrap();
         let stored = sync_row(&cache);
         assert_eq!(
             stored,
@@ -9910,7 +9903,7 @@ mod events {
             run(vec![ev(1, NOW - 9)], "old", Some(NOW - 90)),
             "old-cursor",
         );
-        cache.record_repo_events(older, 100, NOW).await.unwrap();
+        cache.record_repo_events(older, 100).await.unwrap();
         assert_eq!(sync_row(&cache), stored, "the newer read's state stays");
         assert_eq!(
             keys(&cache).await,
@@ -9922,7 +9915,7 @@ mod events {
             not_modified: true,
             ..run(vec![], "old", None)
         };
-        cache.record_repo_events(unchanged, 150, NOW).await.unwrap();
+        cache.record_repo_events(unchanged, 150).await.unwrap();
         assert_eq!(sync_row(&cache), stored, "an older 304 changes nothing");
 
         cache
@@ -9939,7 +9932,7 @@ mod events {
     async fn a_late_event_sync_keeps_a_newer_failure() {
         let (_dir, cache) = events_cache("events-late-failure").await;
         cache
-            .record_repo_events(run(vec![ev(1, NOW - 9)], "first", Some(NOW - 90)), 50, NOW)
+            .record_repo_events(run(vec![ev(1, NOW - 9)], "first", Some(NOW - 90)), 50)
             .await
             .unwrap();
         cache
@@ -9960,7 +9953,7 @@ mod events {
             run(vec![ev(2, NOW - 2)], "old", Some(NOW - 40)),
             "old-cursor",
         );
-        cache.record_repo_events(older, 100, NOW).await.unwrap();
+        cache.record_repo_events(older, 100).await.unwrap();
         assert_eq!(
             sync_row(&cache),
             (
@@ -9985,11 +9978,7 @@ mod events {
         let (_dir, cache) = events_cache("events-clock").await;
         let ahead = 10 * CLOCK_STEP_MS;
         cache
-            .record_repo_events(
-                run(vec![ev(1, NOW - 9)], "ahead", Some(NOW - 90)),
-                ahead,
-                NOW,
-            )
+            .record_repo_events(run(vec![ev(1, NOW - 9)], "ahead", Some(NOW - 90)), ahead)
             .await
             .unwrap();
         let stepped = ahead - CLOCK_STEP_MS - 1;
@@ -10003,11 +9992,7 @@ mod events {
             (ahead, Some(ahead), Some("after the step"))
         );
         cache
-            .record_repo_events(
-                run(vec![ev(2, NOW - 2)], "now", Some(NOW - 40)),
-                stepped,
-                NOW,
-            )
+            .record_repo_events(run(vec![ev(2, NOW - 2)], "now", Some(NOW - 40)), stepped)
             .await
             .unwrap();
         let (etag, newest, .., success, error) = sync_row(&cache);
@@ -10017,13 +10002,13 @@ mod events {
         );
         // Inside the step: older news.
         cache
-            .record_repo_events(run(vec![], "inside", None), stepped - 1, NOW)
+            .record_repo_events(run(vec![], "inside", None), stepped - 1)
             .await
             .unwrap();
         assert_eq!(sync_row(&cache).0.as_deref(), Some("now"));
 
         cache
-            .record_repo_events(run(vec![], "twin", None), stepped, NOW)
+            .record_repo_events(run(vec![], "twin", None), stepped)
             .await
             .unwrap();
         assert_eq!(sync_row(&cache).0.as_deref(), Some("twin"));
@@ -10039,11 +10024,11 @@ mod events {
         assert!(a.claim_events(100, 10_000, false).await.unwrap());
         assert!(!b.claim_events(150, 10_000, false).await.unwrap());
         assert!(b.claim_events(150, 10_000, true).await.unwrap(), "manual");
-        b.record_repo_events(run(vec![ev(2, NOW - 2)], "B", Some(NOW - 40)), 150, NOW)
+        b.record_repo_events(run(vec![ev(2, NOW - 2)], "B", Some(NOW - 40)), 150)
             .await
             .unwrap();
         let stored = sync_row(&b);
-        a.record_repo_events(run(vec![ev(1, NOW - 9)], "A", Some(NOW - 90)), 100, NOW)
+        a.record_repo_events(run(vec![ev(1, NOW - 9)], "A", Some(NOW - 90)), 100)
             .await
             .unwrap();
         assert_eq!(sync_row(&a), stored);
@@ -10063,7 +10048,6 @@ mod events {
             .record_repo_events(
                 with_cursor(run(vec![ev(3, NOW - 30)], "E1", Some(NOW - 50)), "c1"),
                 50,
-                NOW,
             )
             .await
             .unwrap();
@@ -10087,7 +10071,7 @@ mod events {
         );
         // It reached the known part: the history is unchanged.
         cache
-            .record_repo_events(run(vec![ev(4, NOW - 1)], "E2", None), 70, NOW)
+            .record_repo_events(run(vec![ev(4, NOW - 1)], "E2", None), 70)
             .await
             .unwrap();
         let (etag, newest, since, cursor, ..) = sync_row(&cache);
@@ -10115,20 +10099,25 @@ mod events {
             .record_repo_events(
                 run(vec![ev(2, NOW - 5), ev(1, old)], "E1", Some(NOW - 9)),
                 50,
-                NOW - 10,
             )
             .await
             .unwrap();
         let mut again = ev(2, NOW - 5);
         again.kind = "force_push".into();
         cache
-            .record_repo_events(run(vec![ev(3, NOW - 1), again], "E2", None), 60, NOW)
+            .record_repo_events(run(vec![ev(3, NOW - 1), again], "E2", None), 60)
             .await
             .unwrap();
         assert_eq!(
             keys(&cache).await,
+            ["activity:3", "activity:2", "activity:1"],
+            "a sync removes nothing (#1017)"
+        );
+        cache.prune(NOW, vec!["s".into()]).await.unwrap();
+        assert_eq!(
+            keys(&cache).await,
             ["activity:3", "activity:2"],
-            "the old event is gone"
+            "the prune removes the old event"
         );
         let state = cache.event_state(1).await.unwrap();
         assert_eq!(state.etag.as_deref(), Some("E2"));
@@ -10144,7 +10133,7 @@ mod events {
             etag: None,
             ..run(vec![], "x", None)
         };
-        cache.record_repo_events(unchanged, 70, NOW).await.unwrap();
+        cache.record_repo_events(unchanged, 70).await.unwrap();
         cache
             .record_events_failure(1, 80, "timed out".into())
             .await
@@ -10187,11 +10176,7 @@ mod events {
             .unwrap();
         let limit = NOW - RETENTION.as_millis() as i64;
         cache
-            .record_repo_events(
-                run(vec![ev(1, NOW - 5)], "E1", Some(limit - 9)),
-                50,
-                NOW - 10,
-            )
+            .record_repo_events(run(vec![ev(1, NOW - 5)], "E1", Some(limit - 9)), 50)
             .await
             .unwrap();
         let state = cache.event_state(1).await.unwrap();
@@ -10201,9 +10186,10 @@ mod events {
             "inside the limit then"
         );
         cache
-            .record_repo_events(run(vec![], "E2", None), 60, NOW)
+            .record_repo_events(run(vec![], "E2", None), 60)
             .await
             .unwrap();
+        cache.prune(NOW, vec!["s".into()]).await.unwrap();
         let state = cache.event_state(1).await.unwrap();
         assert_eq!(state.complete_since_ms, Some(limit));
     }
@@ -10223,7 +10209,7 @@ mod events {
         cache.record_repo(repo(1), 10).await.unwrap();
         cache.record_repo(repo(2), 10).await.unwrap();
         cache
-            .record_repo_events(run(vec![ev(5, NOW - 5)], "E", None), 20, NOW)
+            .record_repo_events(run(vec![ev(5, NOW - 5)], "E", None), 20)
             .await
             .unwrap();
         cache.prune(NOW, vec!["s".into()]).await.unwrap();
@@ -10294,7 +10280,7 @@ mod events {
         for (repo, events) in [(1, r1), (2, r2)] {
             let mut r = run(events, "E", Some(NOW - 100_000));
             r.repo_db_id = repo;
-            cache.record_repo_events(r, NOW - 5, NOW).await.unwrap();
+            cache.record_repo_events(r, NOW - 5).await.unwrap();
         }
         let feed = |f: Filter, since: i64| {
             let cache = cache.clone();
@@ -10424,7 +10410,7 @@ mod events {
             .await
             .unwrap();
         cache
-            .record_repo_events(run(vec![ev(1, NOW - 5)], "E", Some(NOW - 9)), NOW - 5, NOW)
+            .record_repo_events(run(vec![ev(1, NOW - 5)], "E", Some(NOW - 9)), NOW - 5)
             .await
             .unwrap();
         cache
@@ -13933,7 +13919,6 @@ async fn the_ci_board_reads_my_prs_and_my_worlds_branches() {
                 older_cursor: None,
             },
             at,
-            at,
         )
         .await
         .unwrap();
@@ -14421,7 +14406,6 @@ mod search_more {
                     not_modified: false,
                     older_cursor: None,
                 },
-                now,
                 now,
             )
             .await
@@ -14975,7 +14959,13 @@ mod search_more {
                 .commits_total,
             1
         );
-        // A later sync, past the events' retention.
+        let found = async || {
+            let hits = cache.search("zqxheadlineword".into(), 10).await.unwrap();
+            hits.commits_total
+        };
+        // #1017: a later sync, past the events' retention, removes nothing:
+        // else each sync of an old cache wrote the search indexes again.
+        // The daily prune does.
         let later = now + crate::events::RETENTION.as_millis() as i64 + day;
         cache
             .record_repo_events(
@@ -14983,23 +14973,17 @@ mod search_more {
                     repo_db_id: 1,
                     events: vec![],
                     etag: None,
-                    complete_since_ms: None,
+                    complete_since_ms: Some(now - day),
                     not_modified: false,
                     older_cursor: None,
                 },
                 later,
-                later,
             )
             .await
             .unwrap();
-        assert_eq!(
-            cache
-                .search("zqxheadlineword".into(), 10)
-                .await
-                .unwrap()
-                .commits_total,
-            0
-        );
+        assert_eq!(found().await, 1);
+        cache.prune_if_due(later, vec![]).await.unwrap();
+        assert_eq!(found().await, 0);
         let bytes = file_bytes(&cache);
         assert!(
             !holds(&bytes, "zqxheadlineword"),
@@ -17548,7 +17532,6 @@ async fn a_search_waits_behind_cache_work() {
                                     older_cursor: None,
                                 },
                                 NOW,
-                                NOW,
                             )
                             .await
                             .map(|_| ()),
@@ -17647,7 +17630,6 @@ async fn an_old_busy_cache_reads_fast() {
                     not_modified: false,
                     older_cursor: None,
                 },
-                NOW,
                 NOW,
             )
             .await
@@ -19050,7 +19032,6 @@ mod flow_rows {
                     not_modified: false,
                     older_cursor: None,
                 },
-                T,
                 T,
             )
             .await
@@ -20681,10 +20662,7 @@ mod flow_rows {
             not_modified: false,
             older_cursor: None,
         };
-        cache
-            .record_repo_events(topics, T + 1, T + 1)
-            .await
-            .unwrap();
+        cache.record_repo_events(topics, T + 1).await.unwrap();
         let (found, after, _) = read().await.unwrap();
         assert_eq!((found, after), ((None, T), steps));
     }
@@ -20850,16 +20828,8 @@ mod flow_rows {
             assert!(refused.is_err(), "accepted");
         }
         // The landings leave after the retention, and their links too.
-        let quiet = crate::events::RepoEvents {
-            repo_db_id: 1,
-            events: vec![],
-            etag: None,
-            complete_since_ms: None,
-            not_modified: true,
-            older_cursor: None,
-        };
         let later = T + 91 * 86_400_000;
-        cache.record_repo_events(quiet, later, later).await.unwrap();
+        cache.prune(later, vec![]).await.unwrap();
         let left: i64 = cache
             .call(|c| {
                 c.query_row("SELECT count(*) FROM landed_pr_closes", [], |r| r.get(0))
@@ -21681,6 +21651,67 @@ mod flow_rows {
                 (32, Ship::Reverted, Some(0)),
             ]
         );
+    }
+
+    /// #1017: with the statistics of a busy cache and no squash of reverts
+    /// stored, the read of every revert starts from its small tables, never
+    /// from the events; and the rewrites come from the index of the force
+    /// pushes alone.
+    #[tokio::test]
+    async fn the_reverts_and_rewrites_never_walk_the_events() {
+        let (_dir, cache) = setup("landed-revert-plans", vec![]).await;
+        let plans = || {
+            // The connection that takes the statistics below: another one
+            // keeps those it read when it was opened.
+            cache.call(|conn| {
+                let plan = |sql: &str| -> Vec<String> {
+                    conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+                        .unwrap()
+                        .query_map([], |r| r.get(3))
+                        .unwrap()
+                        .map(Result::unwrap)
+                        .collect()
+                };
+                Ok((plan(read::ALL_REVERTS_SQL), plan(read::REWRITES_SQL)))
+            })
+        };
+        let check = |(reverts, rewrites): (Vec<String>, Vec<String>)| {
+            for plan in [&reverts, &rewrites] {
+                assert!(!plan.iter().any(|l| l.starts_with("SCAN e")), "{plan:?}");
+                assert!(!plan.iter().any(|l| l.starts_with("SCAN f")), "{plan:?}");
+            }
+            assert_eq!(
+                reverts.iter().filter(|l| *l == "SCAN t").count(),
+                2,
+                "{reverts:?}"
+            );
+            assert!(
+                rewrites.iter().any(|l| l
+                    == "SEARCH f USING INDEX events_force_pushes (repo_db_id=? AND git_ref=?)"),
+                "{rewrites:?}"
+            );
+        };
+        check(plans().await.unwrap());
+        // `ANALYZE` writes no row for an empty table, as these two are.
+        cache
+            .call(|conn| {
+                conn.execute_batch(
+                    "ANALYZE;
+                     DELETE FROM sqlite_stat1 WHERE tbl IN ('events', 'landed_commits', 'main_chain');
+                     INSERT INTO sqlite_stat1 VALUES
+                       ('events', 'events_time', '108000 30'),
+                       ('events', 'events_landings', '27000 900 900 1'),
+                       ('events', 'sqlite_autoindex_events_1', '108000 1'),
+                       ('landed_commits', 'landed_by_event', '27000 1'),
+                       ('landed_commits', 'sqlite_autoindex_landed_commits_1', '27000 900 1'),
+                       ('main_chain', 'sqlite_autoindex_main_chain_1', '27000 900 1');
+                     ANALYZE sqlite_schema;",
+                )
+                .map_err(|e| crate::Error::cache("fake statistics", e))
+            })
+            .await
+            .unwrap();
+        check(plans().await.unwrap());
     }
 
     /// #1016: a plain tag beside the releases is stored with the read of
@@ -26026,7 +26057,6 @@ mod flow_rows {
                     older_cursor: None,
                 },
                 T,
-                T,
             )
             .await
             .unwrap();
@@ -26192,7 +26222,6 @@ mod flow_rows {
                     not_modified: true,
                     older_cursor: None,
                 },
-                T - 3 * HOUR_MS,
                 T - 3 * HOUR_MS,
             )
             .await
@@ -27049,10 +27078,7 @@ mod flow_rows {
             not_modified: false,
             older_cursor: None,
         };
-        cache
-            .record_repo_events(read, synced, synced)
-            .await
-            .unwrap();
+        cache.record_repo_events(read, synced).await.unwrap();
         let in_two = |id: u64, c: char, at: u32| LandedCommit {
             event_key: format!("activity:{}", 900_000 + id),
             ..commit(id, c, at, PrLink::None, None)
@@ -28183,7 +28209,6 @@ mod flow_rows {
                     older_cursor: None,
                 },
                 T,
-                T,
             )
             .await
             .unwrap();
@@ -28448,7 +28473,6 @@ mod flow_rows {
                     not_modified: false,
                     older_cursor: None,
                 },
-                synced,
                 synced,
             )
             .await
@@ -29311,7 +29335,7 @@ mod flow_rows {
             not_modified: false,
             older_cursor: None,
         };
-        cache.record_repo_events(events, T, T).await.unwrap();
+        cache.record_repo_events(events, T).await.unwrap();
         let commits = vec![
             commit(20, 'a', 0, PrLink::Pr(42), None),
             commit(23, 'c', 0, PrLink::Pr(60), None),
@@ -32528,7 +32552,6 @@ mod flow_rows {
                     older_cursor: None,
                 },
                 at + 1,
-                at + 1,
             )
             .await
             .unwrap();
@@ -32902,16 +32925,8 @@ mod flow_rows {
                 .unwrap()
         };
         let path = cache.path().to_owned();
-        let quiet = RepoEvents {
-            repo_db_id: 1,
-            events: vec![],
-            etag: None,
-            complete_since_ms: None,
-            not_modified: true,
-            older_cursor: None,
-        };
         let later = T + 91 * 24 * HOUR;
-        cache.record_repo_events(quiet, later, later).await.unwrap();
+        cache.prune(later, vec![]).await.unwrap();
         drop(cache);
         assert_eq!(stored(&path), keys(&[2]), "event 1 is past the retention");
         drop(dir);
@@ -35226,7 +35241,7 @@ mod xray {
             not_modified: false,
             older_cursor: None,
         };
-        cache.record_repo_events(run, 2_200, 2_200).await.unwrap();
+        cache.record_repo_events(run, 2_200).await.unwrap();
         let mut l = with_facts(list(&['a', 'b', 'c'], 3, 3_000), 0);
         if let Some(v) = l.versions.as_mut() {
             v.events.clear();
@@ -36002,7 +36017,6 @@ mod landed_new {
                     not_modified: false,
                     older_cursor: None,
                 },
-                NOW,
                 NOW,
             )
             .await
@@ -43240,7 +43254,7 @@ fn step_103_keeps_the_change_log_and_its_sequence() {
          ALTER TABLE pull_requests DROP COLUMN auto_merge;
          ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
          ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-         ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+         DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
          ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
          ALTER TABLE landed_sync DROP COLUMN bare_tag;
          ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;

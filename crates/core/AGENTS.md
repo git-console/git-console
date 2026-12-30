@@ -356,6 +356,12 @@ actionable.
   big-table statistics the planner read every event and sorted it
   (#258 review). Test plans on a fresh cache and on one with statistics
   (fake `sqlite_stat1` rows, then `ANALYZE sqlite_schema`).
+  An empty table has no statistics row, and SQLite then takes it for a
+  big one: a join that starts from a table that is empty in most caches
+  needs `CROSS JOIN` (#1017: `all_reverts` walked 108,000 events, 58 ms in
+  each landed read, for no row). Leave that table empty in the plan test.
+- A sync never removes old rows (#1017): once a cache is as old as the
+  limit, each sync finds one more to remove. Put it in the daily prune.
 - STAT4 samples (`PRAGMA optimize` stores them) make SQLite prepare a
   statement again on every run after the first (rusqlite binds anew
   each run) when its plan used a sample for a bound value: `p.repo_db_id = ?1 AND p.number = ?2` joined with

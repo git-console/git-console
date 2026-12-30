@@ -781,7 +781,7 @@ mod tests {
                 not_modified: false,
                 older_cursor: None,
             };
-            cache.record_repo_events(run, now, now).await.unwrap();
+            cache.record_repo_events(run, now).await.unwrap();
         }
         let list = from_answer(commits, now).unwrap();
         assert!(cache.record_pr_commits(id.clone(), list).await.unwrap());

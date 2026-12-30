@@ -9718,12 +9718,14 @@ GROUP BY c.repo_db_id";
 /// chain, read after it, holds its new tip and not its old one: a push
 /// that only adds commits keeps the old tip below the new one (rule 90
 /// keeps the chain from the oldest landing in reach). A commit that
-/// landed before it and is not on the chain is one the branch lost.
+/// landed before it and is not on the chain is one the branch lost. Its
+/// own index holds only the force pushes (step 111): by `events_landings`
+/// it read each push to the branch, 90 days of them, once per repo and
+/// round (#1017).
 pub(super) const REWRITES_SQL: &str = "
-SELECT f.repo_db_id, max(f.occurred_at_ms) FROM events f
-JOIN landed_sync s ON s.repo_db_id = f.repo_db_id
-WHERE f.kind IN ('push', 'pr_merge', 'merge_queue_merge', 'force_push')
-  AND f.kind = 'force_push' AND f.git_ref = 'refs/heads/' || s.branch
+SELECT f.repo_db_id, max(f.occurred_at_ms) FROM landed_sync s
+CROSS JOIN events f INDEXED BY events_force_pushes ON f.repo_db_id = s.repo_db_id
+WHERE f.kind = 'force_push' AND f.git_ref = 'refs/heads/' || s.branch
   AND f.before_oid GLOB '*[^0]*'
   AND EXISTS (SELECT 1 FROM main_chain a
               WHERE a.repo_db_id = f.repo_db_id AND a.oid = f.after_oid)
@@ -10726,6 +10728,41 @@ fn several_reverted(conn: &Connection) -> Result<SeveralReverted> {
     Ok(out)
 }
 
+/// The statement of `all_reverts`. Newest landing first; then the chain
+/// commits no event landed. `CROSS JOIN`: start from the targets. A cache
+/// with no squash of reverts has no row there, and SQLite keeps no
+/// statistics of an empty table: it then started from every stored event,
+/// 58 ms at 108,000 events in each landed read, for nothing (#1017).
+pub(super) const ALL_REVERTS_SQL: &str =
+    "SELECT r.repo_db_id, r.reverts_oid, r.oid, m.seq, r.pr_state, r.pr_number,
+       e.occurred_at_ms AS at
+FROM landed_commits r INDEXED BY landed_reverts
+CROSS JOIN events e ON e.event_key = r.event_key
+LEFT JOIN main_chain m ON m.repo_db_id = r.repo_db_id AND m.oid = r.oid
+WHERE r.reverts_oid IS NOT NULL
+UNION ALL
+SELECT m.repo_db_id, m.reverts_oid, m.oid, m.seq, NULL, NULL, NULL
+FROM main_chain m INDEXED BY main_chain_reverts
+WHERE m.reverts_oid IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM landed_commits c
+                  WHERE c.repo_db_id = m.repo_db_id AND c.oid = m.oid
+                    AND c.reverts_oid IS NOT NULL)
+-- #831: each commit of a squash of several reverts.
+UNION ALL
+SELECT r.repo_db_id, t.target_oid, r.oid, m.seq, r.pr_state, r.pr_number,
+       e.occurred_at_ms
+FROM landed_revert_targets t
+CROSS JOIN landed_commits r ON r.repo_db_id = t.repo_db_id AND r.oid = t.oid
+CROSS JOIN events e ON e.event_key = r.event_key
+LEFT JOIN main_chain m ON m.repo_db_id = r.repo_db_id AND m.oid = r.oid
+UNION ALL
+SELECT m.repo_db_id, t.target_oid, m.oid, m.seq, NULL, NULL, NULL
+FROM chain_revert_targets t
+CROSS JOIN main_chain m ON m.repo_db_id = t.repo_db_id AND m.oid = t.oid
+WHERE NOT EXISTS (SELECT 1 FROM landed_revert_targets c
+                  WHERE c.repo_db_id = t.repo_db_id AND c.oid = t.oid)
+ORDER BY at DESC NULLS LAST, 4 DESC, 3";
+
 /// Each repo's reverts (#662): every stored landing and chain commit that
 /// reverts a commit, and the chain commits whose message was not read. The
 /// one read of both for `RepoReverts::state`. Each part comes from a
@@ -10747,36 +10784,7 @@ pub(super) fn all_reverts(conn: &Connection) -> Result<crate::landed::AllReverts
     // Newest landing first; then the chain commits no event landed. A
     // landing on the chain has its chain row's number.
     let rows: Vec<Row> = conn
-        .prepare_cached(
-            "SELECT r.repo_db_id, r.reverts_oid, r.oid, m.seq, r.pr_state, r.pr_number,
-                    e.occurred_at_ms AS at
-             FROM landed_commits r INDEXED BY landed_reverts
-             JOIN events e ON e.event_key = r.event_key
-             LEFT JOIN main_chain m ON m.repo_db_id = r.repo_db_id AND m.oid = r.oid
-             WHERE r.reverts_oid IS NOT NULL
-             UNION ALL
-             SELECT m.repo_db_id, m.reverts_oid, m.oid, m.seq, NULL, NULL, NULL
-             FROM main_chain m INDEXED BY main_chain_reverts
-             WHERE m.reverts_oid IS NOT NULL
-               AND NOT EXISTS (SELECT 1 FROM landed_commits c
-                               WHERE c.repo_db_id = m.repo_db_id AND c.oid = m.oid
-                                 AND c.reverts_oid IS NOT NULL)
-             -- #831: each commit of a squash of several reverts.
-             UNION ALL
-             SELECT r.repo_db_id, t.target_oid, r.oid, m.seq, r.pr_state, r.pr_number,
-                    e.occurred_at_ms
-             FROM landed_revert_targets t
-             JOIN landed_commits r ON r.repo_db_id = t.repo_db_id AND r.oid = t.oid
-             JOIN events e ON e.event_key = r.event_key
-             LEFT JOIN main_chain m ON m.repo_db_id = r.repo_db_id AND m.oid = r.oid
-             UNION ALL
-             SELECT m.repo_db_id, t.target_oid, m.oid, m.seq, NULL, NULL, NULL
-             FROM chain_revert_targets t
-             JOIN main_chain m ON m.repo_db_id = t.repo_db_id AND m.oid = t.oid
-             WHERE NOT EXISTS (SELECT 1 FROM landed_revert_targets c
-                               WHERE c.repo_db_id = t.repo_db_id AND c.oid = t.oid)
-             ORDER BY at DESC NULLS LAST, 4 DESC, 3",
-        )
+        .prepare_cached(ALL_REVERTS_SQL)
         .and_then(|mut s| {
             s.query_map([], |r| {
                 Ok((

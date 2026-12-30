@@ -501,7 +501,7 @@ async fn land(cache: &Cache, oid: &str, link: crate::landed::PrLink, now: i64) {
         not_modified: false,
         older_cursor: None,
     };
-    cache.record_repo_events(events, now, now).await.unwrap();
+    cache.record_repo_events(events, now).await.unwrap();
     let landed = RepoLanded {
         repo_db_id: 7,
         branch: Some("main".into()),

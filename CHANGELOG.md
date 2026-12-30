@@ -1905,6 +1905,10 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- A large cache reads faster (#1017): Landed, the CI board, `:next` and a
+  PR's path no longer walk every stored event, and a sync of a cache older
+  than 90 days no longer writes its search indexes again. Old events now go
+  once a day.
 - `ngt schema` no longer names our issue numbers in the field descriptions
   (NEX-226).
 - The PR view and the preview say each fact once, and what blocks the

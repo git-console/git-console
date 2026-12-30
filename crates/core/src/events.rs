@@ -878,7 +878,7 @@ async fn world<P: crate::provider::Provider>(
                 t.events_ms = repo_began.elapsed().as_millis() as u64;
                 match got {
                     Ok(Some(r)) => {
-                        store_new(cache, r, &t, clock, &mut out, &mut untold).await?;
+                        store_new(cache, r, &t, &mut out, &mut untold).await?;
                         tell(&mut untold);
                     }
                     Ok(None) => t.walk = Some(walk),
@@ -903,7 +903,7 @@ async fn world<P: crate::provider::Provider>(
                         });
                     match got {
                         Ok(r) => {
-                            store_new(cache, r, &t, clock, &mut out, &mut untold).await?;
+                            store_new(cache, r, &t, &mut out, &mut untold).await?;
                             tell(&mut untold);
                         }
                         Err(e) => {
@@ -1010,6 +1010,11 @@ async fn world<P: crate::provider::Provider>(
     // Followed issues (#900): their closing PRs again, so a fix PR that
     // came after the last read shows. A few per sync and per hour.
     let issues = follow_issues(provider, cache, follows, clock).await?;
+    // Retention of the events, once a day (#1017). A failure keeps the
+    // rows, and does not fail the sync.
+    if let Err(e) = cache.prune_events_if_due(clock()).await {
+        tracing::warn!("cannot remove old events: {}", e.log_text());
+    }
     tracing::debug!(
         new_ms,
         push_ms,
@@ -1290,12 +1295,11 @@ async fn store_new(
     cache: &crate::cache::Cache,
     r: RepoEvents,
     t: &Rest,
-    clock: crate::session::Clock,
     out: &mut WorldSync,
     untold: &mut bool,
 ) -> crate::Result<()> {
     let quiet = r.not_modified;
-    let added = cache.record_repo_events(r, t.started, clock()).await?;
+    let added = cache.record_repo_events(r, t.started).await?;
     out.new_events += added + t.early_added;
     *untold |= !quiet || added > 0 || t.first;
     Ok(())
@@ -1487,7 +1491,7 @@ pub async fn resync_repo<P: crate::provider::Provider>(
             provider.repo_activity(repo_db_id, after, etag)
         })
         .await?;
-        scratch.record_repo_events(read, started, clock()).await?;
+        scratch.record_repo_events(read, started).await?;
         let started = clock();
         let landed = crate::landed::sync_repo(provider, &scratch, repo_db_id, started).await?;
         scratch.record_landed(landed, started, clock()).await?;

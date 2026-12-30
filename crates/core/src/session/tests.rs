@@ -1477,8 +1477,15 @@ impl Provider for Fake {
 struct Dir(PathBuf);
 
 impl Dir {
+    /// A path of its own each time, also for one name in a loop: Windows
+    /// cannot delete the first pass's cache while its threads still close
+    /// it, and the second pass then started on the first pass's rows
+    /// (NEX-165; two tests failed there on 2026-12-28).
     fn new(name: &str) -> Self {
-        let p = std::env::temp_dir().join(format!("ngt-session-{name}-{}", std::process::id()));
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let nth = NEXT.fetch_add(1, Ordering::Relaxed);
+        let of = format!("ngt-session-{name}-{}-{nth}", std::process::id());
+        let p = std::env::temp_dir().join(of);
         let _ = std::fs::remove_dir_all(&p);
         Self(p)
     }
@@ -11623,7 +11630,6 @@ mod events {
                     older_cursor: Some(None),
                 },
                 clock(),
-                clock(),
             )
             .await
             .unwrap();
@@ -11765,7 +11771,6 @@ mod events {
                     not_modified: false,
                     older_cursor: None,
                 },
-                clock(),
                 clock(),
             )
             .await
@@ -13407,7 +13412,6 @@ mod activity {
                     older_cursor: None,
                 },
                 clock(),
-                clock(),
             )
             .await
             .unwrap();
@@ -14041,7 +14045,6 @@ mod landed {
                     not_modified: false,
                     older_cursor: None,
                 },
-                clock(),
                 clock(),
             )
             .await
@@ -16349,7 +16352,6 @@ mod landed {
                     older_cursor: None,
                 },
                 at,
-                at,
             )
             .await
             .unwrap();
@@ -16827,7 +16829,6 @@ mod landed {
                     not_modified: false,
                     older_cursor: None,
                 },
-                at,
                 at,
             )
             .await
@@ -18030,7 +18031,6 @@ mod landed {
                     older_cursor: None,
                 },
                 clock(),
-                clock(),
             )
             .await
             .unwrap();
@@ -18163,7 +18163,6 @@ mod landed {
                     not_modified: false,
                     older_cursor: None,
                 },
-                clock(),
                 clock(),
             )
             .await
@@ -19573,6 +19572,50 @@ mod landed {
         }));
         sync().await;
         assert_eq!(stored().await, (want, Some(start)));
+    }
+
+    /// #1017: a run that syncs no section (`ngt activity --sync`) removes
+    /// the events that got older than ngt keeps them, once a day.
+    #[tokio::test(start_paused = true)]
+    async fn a_world_sync_alone_removes_old_events() {
+        fresh_clock();
+        let (_dir, cache, state) = setup("landed-world-prunes").await;
+        first_sync(&state);
+        let sync = || {
+            let (fake, cache) = (Fake(state.clone()), cache.clone());
+            async move {
+                let no = crate::follows::Choices::new();
+                crate::events::sync_world(&fake, &cache, &[], &no, clock)
+                    .await
+                    .unwrap();
+                rusqlite::Connection::open(cache.path())
+                    .unwrap()
+                    .query_row("SELECT count(*) FROM events", [], |r| r.get::<_, i64>(0))
+                    .unwrap()
+            }
+        };
+        assert_eq!(sync().await, 3);
+        tokio::time::sleep(crate::events::RETENTION - 100 * MIN).await;
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Ok(ActivityPage::NotModified));
+        assert_eq!(sync().await, 2, "one is 90 days old");
+        tokio::time::sleep(60 * MIN).await;
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Ok(ActivityPage::NotModified));
+        assert_eq!(sync().await, 2, "once a day");
+        tokio::time::sleep(24 * 60 * MIN).await;
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Ok(ActivityPage::NotModified));
+        assert_eq!(sync().await, 0);
     }
 
     /// #1016: a plain tag that may hold a change stays with a read of the
@@ -22234,7 +22277,6 @@ mod landing_runs {
                     not_modified: false,
                     older_cursor: None,
                 },
-                clock(),
                 clock(),
             )
             .await
