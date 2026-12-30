@@ -857,8 +857,8 @@ fn every_row_that_waits_on_me_says_since_when() {
 
 /// NEX-438: what the demo follows and left its path is in YOUR MOVE, by
 /// the real rule: #4790 turned main red, and #4809 (mine) failed on a red
-/// main. Muted with `*`, #4809 leaves the queue at once. The film's shell
-/// (`docs/demo/films.js`) prints these rows.
+/// main. Muted with `*`, #4809 leaves the queue at once. The films
+/// (`docs/demo/films.js`) tell the same story.
 #[test]
 fn the_queue_holds_what_is_followed_off_track() {
     use crate::next::{Lane, Reason};

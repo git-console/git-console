@@ -1038,6 +1038,41 @@ fn sync_without_a_token_is_an_auth_error() {
     assert_eq!(out.status.code(), Some(2), "{out:?}");
 }
 
+/// The main thread has 8 MiB: the systems' default on macOS and Linux,
+/// `build.rs` on Windows. Each command must fit in half of it, so that a
+/// future that grows fails here and not on a user's machine. On Windows
+/// the default of 1 MiB once stopped every command (2026-12-28).
+#[cfg(unix)]
+#[test]
+fn every_command_fits_in_half_the_main_stack() {
+    let sb = Sandbox::new("main-stack");
+    let calls: &[(&str, i32)] = &[
+        ("next --json", 3),
+        ("landed --json", 3),
+        ("activity --json", 3),
+        ("search x --json", 3),
+        ("pr list --needs-review --json", 3),
+        ("pr show o/r#1 --json", 3),
+        ("watch pr o/r#1 --until merged", 3),
+        ("sync --json", 3),
+        ("schema", 0),
+        ("--help", 0),
+    ];
+    for (args, code) in calls {
+        let ngt = sb.command(&sb.root, &[], &[]);
+        let env = ngt.get_envs().filter_map(|(k, v)| Some((k, v?)));
+        let out = Command::new("/bin/sh")
+            .args(["-c", &format!("ulimit -s 4096 && exec \"$0\" {args}")])
+            .arg(ngt.get_program())
+            .env_clear()
+            .envs(env)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(*code), "{args}: {out:?}");
+    }
+}
+
 /// NEX-398: with no cache and no token, a read says the token is
 /// missing (auth, 3), as `doctor` does, not "no local cache" with a
 /// `--sync` that would fail too. Nothing is sent to GitHub.

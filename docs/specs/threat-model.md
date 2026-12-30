@@ -817,7 +817,7 @@ Controls:
   write refused for want of permission stops the rest of its repo, and
   another refused write only its issue. Each decision is claimed in the
   cache before its first write (one `UPDATE` on its place and time), so
-  two ngt on one cache never both send it; a send that stops between a
+  two ngt windows on one cache never both send it; a send that stops between a
   write and its end leaves the claim, which shows as "may have gone
   out" and is never sent again without a new decision. New steps: set the type
   (`updateIssueIssueType`), hide a comment (`minimizeComment`; GitHub

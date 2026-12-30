@@ -18,6 +18,7 @@ use std::time::Duration;
 use ngt_proto::PrRef;
 
 use crate::followed::{FollowedRow, FollowedView, What};
+use crate::name::BRAND;
 use crate::standing::{Off, Stage, Standing, Track};
 
 /// What can alert. An alert names its first item in this order.
@@ -446,7 +447,7 @@ pub fn text(items: &[(Kind, String)]) -> Option<String> {
         0 => String::new(),
         n => format!(", and {n} more"),
     };
-    let text = format!("ngt: {}{more}", kind.say(&crate::text::clean(name)));
+    let text = format!("{BRAND}: {}{more}", kind.say(&crate::text::clean(name)));
     // Plain ASCII only: the terminal gets it inside an escape sequence.
     Some(
         text.chars()

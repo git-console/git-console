@@ -232,11 +232,11 @@ A feature is done when it passes every gate below, not when it works on the auth
 
 ## Open questions and research backlog
 
-Two questions block the launch or P1 priorities; the rest can wait for P1. The licence is decided (ADR 0035).
+One question blocks P1 priorities; the rest can wait for P1. The licence is
+decided (ADR 0035), and so is the name (ADR 0043).
 
 | Question | Blocks | Owner | Notes |
 | --- | --- | --- | --- |
-| Name | Launch, crate and org names | Founder | Short, lowercase, typo-proof, non-host-specific; check crates.io, GitHub org, Homebrew formula and a .dev or .sh domain together |
 | Is multi-host a core wedge or a later delighter? | P1 priority | Team | All demand evidence is GitHub-first; validate with interviews or launch feedback before building GitLab |
 | Exact SQLite schema and ID scheme across hosts | Done | Engineering | ADR 0006, ADR 0010, `docs/specs/cache-schema.md` |
 | GraphQL point budget for the initial hydrate of large orgs | P0 | Engineering | Load-test against an org with hundreds of repos |

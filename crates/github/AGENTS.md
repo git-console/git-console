@@ -523,7 +523,7 @@ actionable.
   appears checks it; a version range such as `server-from-3_22`
   includes it with no change. A 404 for any other host or version, or a
   document that goes only to versions with no schema, still fails.
-  The warning opens no Linear issue: read it in the run's annotations.
+  The warning opens no issue: read it in the run's annotations.
 - `timelineItems(itemTypes: [...])` (NEX-384, live 2026-11-14):
   `totalCount` counts the whole timeline (600 on kubernetes#137050 for
   0 asked events); `filteredCount` counts the asked types. Compare the

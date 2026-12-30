@@ -18,8 +18,8 @@ prints the path.
   keeps its defaults true.
 - An unknown key is a warning, never an error, so an older ngt accepts a
   newer file. The log and `ngt doctor` name it. A command on a terminal
-  also prints one line on stderr (`warning: config: unknown key
-  \`ui.icon\` is ignored; see \`ngt doctor\``), and the TUI's header
+  also prints one line on stderr (``warning: config: unknown key
+  `ui.icon` is ignored; see `ngt doctor` ``), and the TUI's header
   says it at start, until a key (NEX-245). An agent, a pipe and `ngt mcp` get no such
   line: their stderr holds only the JSON error.
 - A bad value is a config error: every command but `ngt doctor` stops, with
@@ -675,9 +675,9 @@ error.
 
 The four of a change you follow come from the log of what you follow
 (`follow.md`, section 3), not from what one ngt remembers: a restart
-neither repeats nor loses one. Two ngt on one account share that log: each
+neither repeats nor loses one. Two ngt windows on one account share that log: each
 event goes to one of them, which judges it by its own scope, its own `on`
-and whether you are at its terminal. So with two ngt that have different
+and whether you are at its terminal. So with two windows that have different
 scopes, an alert can be lost: the one that takes the event stays quiet,
 and the other never sees it. What
 came while ngt was closed is one alert at most, which names the first

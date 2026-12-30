@@ -5,7 +5,10 @@
 //   node record.mjs --serve                  watch the studio live
 //   node record.mjs hero next --gif          GIFs for the README
 //   node record.mjs film --mp4 --mode dark   the launch film
-//   --publish copies the GIFs to media/, which the README shows.
+//   node record.mjs follow --stills          one picture per beat, on one
+//                                            sheet: a look in seconds
+//   node record.mjs preview --png            the social preview
+//   --publish copies the GIFs and the picture to media/.
 //
 // Needs Google Chrome (or CHROME=<path>), ffmpeg and gifski.
 
@@ -64,7 +67,7 @@ async function record(page, base, film, mode, fps, extra) {
   const url = `${base}/studio/index.html?film=${film}&mode=${mode}${extra ? "&" + extra : ""}`;
   await page.goto(url);
   await page.waitForFunction(() => window.studio && (window.studio.ready || window.studio.error), null, { timeout: 30000 });
-  const info = await page.evaluate(() => (window.studio.error ? { error: window.studio.error } : { total: window.studio.total, size: window.studio.size, poster: window.studio.poster }));
+  const info = await page.evaluate(() => (window.studio.error ? { error: window.studio.error } : { total: window.studio.total, size: window.studio.size, poster: window.studio.poster, stills: window.studio.stills }));
   if (info.error) throw new Error(info.error);
   await page.setViewportSize({ width: info.size.w, height: info.size.h });
   // Let Chrome draw at the new size: the first picture after a resize
@@ -75,6 +78,25 @@ async function record(page, base, film, mode, fps, extra) {
   const dir = join(OUT, "frames", tag);
   await rm(dir, { recursive: true, force: true });
   await mkdir(dir, { recursive: true });
+  if (flag("png")) {
+    const out = join(OUT, "media", `${film}.png`);
+    await page.evaluate(() => window.studio.renderAt(0.5));
+    await page.screenshot({ path: out, clip: { x: 0, y: 0, width: info.size.w, height: info.size.h } });
+    if (flag("publish")) await copyFile(out, join(HERE, "media", `${film}.png`));
+    console.log(`${film}: ${out}`);
+    return null;
+  }
+  if (flag("stills")) {
+    for (const [i, t] of info.stills.entries()) {
+      await page.evaluate((t) => window.studio.renderAt(t), t);
+      await page.screenshot({ path: join(dir, `${String(i).padStart(5, "0")}.png`), clip: { x: 0, y: 0, width: info.size.w, height: info.size.h } });
+    }
+    await mkdir(join(OUT, "media"), { recursive: true });
+    const sheet = join(OUT, "media", `${tag}-sheet.png`);
+    run("ffmpeg", ["-y", "-loglevel", "error", "-framerate", "1", "-i", join(dir, "%05d.png"), "-vf", `scale=960:-1,tile=2x${Math.ceil(info.stills.length / 2)}:padding=12`, "-frames:v", "1", "-update", "1", sheet]);
+    console.log(`${tag}: ${info.stills.length} beats, ${info.total.toFixed(1)} s, ${sheet}`);
+    return null;
+  }
   const n = Math.round(info.total * fps);
   let last = null;
   let shots = 0;
@@ -94,7 +116,7 @@ async function record(page, base, film, mode, fps, extra) {
 }
 
 // Frames must never show a real account or repo. Every `owner/repo` is
-// in the demo org, every short `repo#N` names a demo repo, no text
+// in the demo org, every `repo#N` names a repo of the demo world, no text
 // holds a github.com path, and no text holds a name from NGT_DEMO_DENY
 // (comma-separated, for example your login), this checkout's git user
 // or the fixtures' viewer. Checks the takes and the words in films.js.
@@ -118,14 +140,18 @@ async function check() {
     const take = JSON.parse(await readFile(join(dir, f), "utf8"));
     texts.push([f, take.frames.flatMap((fr) => fr.rows.map((r) => r.map((x) => x[1]).join(""))).join("\n")]);
   }
-  const repos = new Set();
-  for (const [, text] of texts) for (const m of text.matchAll(new RegExp(`\\b${ORG}/([\\w.-]+)`, "g"))) repos.add(m[1]);
+  const world = await readFile(join(HERE, "..", "..", "crates", "core", "src", "demo", "world.rs"), "utf8");
+  const list = world.match(/const REPOS: \[&str; \d+\] = \[([^\]]+)\]/);
+  if (!list) throw new Error("no list REPOS in the demo world (crates/core/src/demo/world.rs)");
+  const repos = new Set([...list[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]));
   const bad = [];
   for (const [f, text] of texts) {
     const low = text.toLowerCase();
     for (const d of names) if (low.includes(d)) bad.push(`${f}: "${d}"`);
     for (const m of text.matchAll(/github\.com\/[\w.-]+/gi)) bad.push(`${f}: ${m[0]}`);
     for (const m of text.matchAll(/\b([\w.-]+)\/([\w.-]+)(?=\s*#\d|@[0-9a-f]{7}|\s+[0-9a-f]{7}\b)/g)) if (m[1] !== ORG) bad.push(`${f}: ${m[0]}`);
+    // A name cut at the end of a row is the start of a demo repo's name.
+    for (const m of text.matchAll(new RegExp(`\\b${ORG}/([\\w-]+)`, "g"))) if (![...repos].some((r) => r.startsWith(m[1]))) bad.push(`${f}: ${m[0]}`);
     // A name cut at the start of a row is the end of a demo repo's name.
     for (const m of text.matchAll(/(?<![\w./-])([a-z][\w.-]*)#\d+/gi)) if (![...repos].some((r) => r.endsWith(m[1]))) bad.push(`${f}: ${m[0]}`);
   }
@@ -188,7 +214,9 @@ async function main() {
   try {
     for (const film of films.length ? films : ["hero"]) {
       for (const mode of modes) {
-        const { dir, tag, width, first } = await record(page, base, film, mode, fps, extra);
+        const done = await record(page, base, film, mode, fps, extra);
+        if (!done) continue;
+        const { dir, tag, width, first } = done;
         const all = (await readdir(dir)).filter((f) => f.endsWith(".png")).sort().map((f) => join(dir, f));
         if (flag("gif")) {
           // A GIF loops, so it can start anywhere: at the film's poster.

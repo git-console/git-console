@@ -9,7 +9,7 @@ diffs have their own file: THIRD-PARTY-NOTICES-SYNTAXES.md.
 
 ## Theme palettes
 
-ngt's built-in themes (`crates/tui/src/themes.rs`, NEX-256) use colour
+ngt's built-in themes (`crates/tui/src/themes.rs`) use colour
 values from the projects below. Each is under the MIT licence, whose
 text follows the list.
 

@@ -5,7 +5,7 @@
 //! `errors[].type`. Values differ from week to week and are never
 //! compared or printed.
 //!
-//! `scheduled.yml` runs it weekly and opens a Linear issue from the
+//! `scheduled.yml` runs it weekly and opens a GitHub issue from the
 //! report; it never runs in PR CI. By hand (the token comes from `GH_TOKEN`,
 //! `GITHUB_TOKEN` or gh):
 //! `cargo test -p ngt-github --lib -- --ignored --exact contract::tests::fixtures_match_github`
@@ -1891,7 +1891,7 @@ mod tests {
 
     /// The weekly job. It fails only when it cannot run; differences go to
     /// the report (`NGT_CONTRACT_REPORT`), which the workflow turns into a
-    /// Linear issue.
+    /// GitHub issue.
     #[tokio::test]
     #[ignore = "asks GitHub; run weekly by scheduled.yml"]
     async fn fixtures_match_github() {

@@ -14,9 +14,8 @@ use std::time::{Duration, Instant};
 
 use ngt_proto::{AccountId, Host};
 
+use crate::name::COMMAND as APP;
 use crate::{Error, Result};
-
-pub(crate) const APP: &str = "ngt";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dirs {

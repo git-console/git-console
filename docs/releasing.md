@@ -1,0 +1,51 @@
+# Releasing
+
+For maintainers. A release is a tag: `release.yml` (made by
+[dist](https://axodotdev.github.io/cargo-dist/) and
+`scripts/dist-generate.sh`) builds every target, signs
+the build provenance and publishes the archives, the installers and the notes.
+
+1. `main` is green: CI, the speed gates, and the last weekly Windows run
+   (`gh workflow run Scheduled` starts one).
+2. On a branch, run `scripts/release.sh 0.2.0`. It sets the version, points the
+   Claude Code plugin at the new tag, and gives the changelog's `Unreleased` part
+   its heading. It stops when the notes are
+   missing or too long for GitHub, or when the update check would ask another
+   repository.
+3. Edit the notes. They are for users: what they can do now, what changed for
+   them, what was fixed. No internal numbers.
+4. Merge it as `chore(release): 0.2.0`.
+5. On `main`: `git tag v0.2.0 && git push origin v0.2.0`.
+   Push the tag soon after the merge: until then the plugin names a tag that
+   does not exist, and a new install of it fails.
+6. When the workflow is green, install from each channel on a machine that is
+   not yours, and run `ngt --version` and `ngt demo`:
+   the shell installer, Homebrew, PowerShell. Then check one archive:
+   the `gh attestation verify` command of the README, with the tag. It names
+   the workflow and the tag: with `--repo` alone, each workflow of the
+   repository passes. Use gh 2.102.0 or later: older versions compare both
+   values too loosely. Then one installer:
+   `gh release verify-asset <tag> <file> --repo <owner>/<repo>`.
+
+A tag with a suffix, such as `v0.2.0-rc.1`, makes a pre-release: it does not
+go to Homebrew, and ngt does not announce it. Use one to test the pipeline
+before the first release, and after a change to `dist-workspace.toml`.
+
+GitHub retires its runners. `[dist.github-custom-runners]` names ours: one
+target without a runner stops the whole release.
+
+Releases are immutable: you cannot change a published one. To fix a bad
+release, publish the next patch version.
+
+## Homebrew
+
+`publish-homebrew.yml` writes dist's formula to the tap, with the shell
+completions, which dist leaves out. It needs the secret `HOMEBREW_TAP_TOKEN`:
+a fine-grained token for the tap only, with "Contents: read and write".
+Without it the job says so and passes, and the release is still complete. The
+token expires: put a date in your calendar.
+
+Homebrew loads a formula of another tap only when the user trusts it.
+`brew install <owner>/<tap>/<formula>` gives that trust, for the formula's own
+name only. So every text that tells users to install shows this full line,
+never an alias, and never `brew tap` with a short name after it.

@@ -252,7 +252,7 @@ Design rules that keep the later step open:
   owner's cache. The TUI session then connects again and shows the new
   cache, opened as it is (`Rebuild::Refused`, NEX-129): when it does not
   fit this ngt (other token scopes, another version), the session stops
-  with a `cache` error and does not rebuild it back, or two ngts would
+  with a `cache` error and does not rebuild it back, or two ngt windows would
   delete each other's rows in turn; `r` rebuilds it for this ngt. A CLI
   command fails and is run again. A resync renews
   `cache_id` but is not a rebuild: other handles go on working. The
@@ -3075,7 +3075,7 @@ only when the stored field of its own direction is 0.
       ID, so a decision outlives a prune of the row. Step 78 builds the
       table again with a third kind, `sending` (review of #610): a send
       claims a staged decision before its first write (one `UPDATE`
-      matched on `seq` and `decided_at_ms`, so of two ngt on one cache
+      matched on `seq` and `decided_at_ms`, so of two ngt windows on one cache
       only one gets it), deletes it when a write went out (or may have),
       and stages it again when none did. One left after a crash or a
       quit shows as "may have gone out"; no batch takes it, and only a

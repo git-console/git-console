@@ -229,6 +229,12 @@ actionable.
   checkout's `HEAD` or `logs/HEAD` changes, so the commit is never an
   older one; `version_names_the_commit_and_the_target` compares it with
   `git rev-parse HEAD`. Uncommitted changes are not seen.
+- The main stack: a CLI command's future lives on the main thread and
+  takes 2 to 3 MiB in a debug build. Windows gives 1 MiB, so each
+  command overflowed there (2026-12-28). `build.rs` links 8 MiB for
+  Windows; `every_command_fits_in_half_the_main_stack` runs the commands
+  under `ulimit -s 4096` on macOS and Linux. When it fails, box the
+  future that grew (`Box::pin`), do not raise the limit.
 - `ngt completions` (ADR 0040): clap_complete offers hidden flags and
   commands, so `visible` in `main.rs` copies the built grammar without
   them. A new hidden flag or command needs nothing more; the bash check

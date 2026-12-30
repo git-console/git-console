@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::paths::APP;
+use crate::name::{COMMAND, PACKAGE, installer_var};
 
 /// The repository whose releases are ngt's. Renamed with the name (NEX-7).
 pub const RELEASES_REPO: &str = "torbenlabs97/next-gen-tui";
@@ -186,10 +186,10 @@ impl Channel {
         let Some(now) = installer_prefix(&env, windows) else {
             return Self::Release;
         };
-        let file = format!("{APP}-receipt.json");
+        let file = format!("{PACKAGE}-receipt.json");
         let installed = receipt_dirs(&env, windows)
             .into_iter()
-            .any(|dir| installed_by(&dir.join(APP).join(&file), exe, version, &now));
+            .any(|dir| installed_by(&dir.join(PACKAGE).join(&file), exe, version, &now));
         match (installed, windows) {
             (false, _) => Self::Release,
             (true, false) => Self::ShellInstaller,
@@ -227,10 +227,10 @@ fn receipt_dirs(env: &impl Fn(&str) -> Option<OsString>, windows: bool) -> Vec<P
 /// receipt, and a relative folder depends on where the command runs.
 fn installer_prefix(env: &impl Fn(&str) -> Option<OsString>, windows: bool) -> Option<PathBuf> {
     let set = |key: &str| env(key).filter(|v| !v.is_empty()).map(PathBuf::from);
-    if set("NGT_UNMANAGED_INSTALL").is_some() {
+    if set(&installer_var("UNMANAGED_INSTALL")).is_some() {
         return None;
     }
-    let dir = match set("NGT_INSTALL_DIR")
+    let dir = match set(&installer_var("INSTALL_DIR"))
         .or_else(|| set("CARGO_DIST_FORCE_INSTALL_DIR"))
         .or_else(|| set("CARGO_HOME"))
     {
@@ -307,7 +307,7 @@ fn installed_by(file: &Path, exe: &Path, version: &str, now: &Path) -> bool {
     };
     let ours = receipt.provider.source == "cargo-dist"
         && receipt.source.release_type == "github"
-        && receipt.source.app_name == APP
+        && receipt.source.app_name == PACKAGE
         && format!("{}/{}", receipt.source.owner, receipt.source.name) == RELEASES_REPO
         && receipt.version == version
         // `NGT_INSTALL_DIR` and the default both give this layout; an
@@ -352,7 +352,7 @@ impl Notice {
     /// The new version's installer script, as dist names it.
     fn installer(&self, extension: &str) -> String {
         format!(
-            "https://github.com/{RELEASES_REPO}/releases/download/v{}/{APP}-installer.{extension}",
+            "https://github.com/{RELEASES_REPO}/releases/download/v{}/{PACKAGE}-installer.{extension}",
             self.latest
         )
     }
@@ -361,7 +361,9 @@ impl Notice {
     /// or the installer's command comes in the lines after quit.
     pub fn header(&self) -> String {
         match self.channel {
-            Channel::Homebrew => format!("ngt {} is out: brew upgrade ngt", self.latest),
+            Channel::Homebrew => {
+                format!("{COMMAND} {} is out: brew upgrade {PACKAGE}", self.latest)
+            }
             Channel::ShellInstaller | Channel::PowerShellInstaller => {
                 format!("ngt {} is out; quit to see the update command", self.latest)
             }
@@ -384,7 +386,7 @@ impl Notice {
         };
         match self.channel {
             Channel::Homebrew => format!(
-                "ngt {} is out (you have {}). Update: brew upgrade ngt\nRelease notes: {}",
+                "{COMMAND} {} is out (you have {}). Update: brew upgrade {PACKAGE}\nRelease notes: {}",
                 self.latest,
                 self.current,
                 self.url()
@@ -554,10 +556,10 @@ mod tests {
     fn receipt(prefix: &Path, version: &str) -> serde_json::Value {
         let (owner, name) = RELEASES_REPO.split_once('/').unwrap();
         serde_json::json!({
-            "binaries": [APP], "binary_aliases": {}, "cdylibs": [], "cstaticlibs": [],
+            "binaries": [COMMAND], "binary_aliases": {}, "cdylibs": [], "cstaticlibs": [],
             "install_layout": "cargo-home", "install_prefix": prefix, "modify_path": true,
             "provider": {"source": "cargo-dist", "version": "0.33.0"},
-            "source": {"app_name": APP, "name": name, "owner": owner, "release_type": "github"},
+            "source": {"app_name": PACKAGE, "name": name, "owner": owner, "release_type": "github"},
             "version": version,
         })
     }
@@ -575,13 +577,13 @@ mod tests {
         let cargo = home.join(".cargo");
         let installed = |prefix: &Path| {
             std::fs::create_dir_all(prefix.join("bin")).unwrap();
-            std::fs::write(prefix.join("bin").join(APP), "").unwrap();
-            std::fs::canonicalize(prefix.join("bin").join(APP)).unwrap()
+            std::fs::write(prefix.join("bin").join(COMMAND), "").unwrap();
+            std::fs::canonicalize(prefix.join("bin").join(COMMAND)).unwrap()
         };
         let exe = installed(&cargo);
-        let config = home.join(".config").join(APP);
+        let config = home.join(".config").join(PACKAGE);
         std::fs::create_dir_all(&config).unwrap();
-        let file = config.join(format!("{APP}-receipt.json"));
+        let file = config.join(format!("{PACKAGE}-receipt.json"));
         let write = |v: &serde_json::Value| std::fs::write(&file, v.to_string()).unwrap();
         let home_os = home.clone().into_os_string();
         let unix = |k: &str| (k == "HOME").then(|| home_os.clone());
@@ -623,7 +625,7 @@ mod tests {
             Channel::Release
         );
         // Homebrew's path wins over a receipt.
-        let brew = root.join("Cellar").join(APP);
+        let brew = root.join("Cellar").join(PACKAGE);
         assert_eq!(find(&brew), Channel::Homebrew);
         // Another binary in a place the receipt does not name.
         assert_eq!(find(&installed(&root.join("other"))), Channel::Release);

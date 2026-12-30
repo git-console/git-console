@@ -46,6 +46,7 @@ pub mod local_repo;
 pub mod main_ci_time;
 pub mod markdown;
 pub mod merge;
+pub mod name;
 pub mod next;
 pub mod origin;
 pub mod overlap;

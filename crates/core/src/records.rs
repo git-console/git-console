@@ -1158,7 +1158,7 @@ pub struct Standing {
     /// way), `landed` (merged, CI settled, and the repo makes no releases),
     /// `released` (a stable release holds it; in a repo that has only ever
     /// published prereleases, its first prerelease does, #949: released,
-    /// marked by `prerelease.only_prereleases`; before #949 that was
+    /// marked by `prerelease.only_prereleases`; early versions said
     /// `prereleased`), `closed` or `merged_elsewhere`.
     pub stage: &'static str,
     /// `on` its path, `off` it, or `unknown`.
@@ -1570,11 +1570,12 @@ pub struct FollowingStanding {
     /// or the prerelease of a repo of prereleases only (#949). `null`: none.
     pub release: Option<String>,
     /// The first prerelease that holds it (#904; a tag: host text).
-    /// `null`: none, or the log stored the standing before #904.
+    /// `null`: none, or the log stored the standing before ngt read it (#904).
     pub prerelease: Option<String>,
     /// The repo has only ever published prereleases (#949): with stage
     /// `released`, `release` is that prerelease, released, marked (pre).
-    /// `false`: not so, or the log stored the standing before #949.
+    /// `false`: not so, or the log stored the standing before ngt read it
+    /// (#949).
     pub only_prereleases: bool,
     /// GitHub's review decision as the log last knew it: `approved`,
     /// `changes_requested` or `neither`. `null`: not known.
@@ -3708,9 +3709,8 @@ pub struct WatchChecks {
     pub passed: usize,
     pub failed: usize,
     pub cancelled: usize,
-    /// Check runs in progress (`IN_PROGRESS`), and only them (#881). Up
-    /// to #876 it counted every check that had not finished: use
-    /// `not_finished` for that.
+    /// Check runs in progress (`IN_PROGRESS`), and only them (#876, #881).
+    /// `not_finished` counts every check that has not finished.
     pub running: usize,
     /// Check runs that wait to start: `QUEUED`, `WAITING`, `REQUESTED` or
     /// `PENDING` (#881). Not `waiting`: that counts workflows that wait
@@ -3924,10 +3924,11 @@ pub struct PrShowMeta {
     /// When the PR's detail (body, reviews, comments) was read.
     pub synced_at_ms: Option<i64>,
     /// The reviews GitHub counts: each writer's latest approval or change
-    /// request. `unknown`: not read (a detail stored before NEX-151).
+    /// request. `unknown`: not read (a detail stored before ngt read
+    /// them, NEX-151).
     pub reviews_total: OrUnknown<u64>,
     /// The conversation comments GitHub counts. `unknown`: not read (a
-    /// detail stored before NEX-161).
+    /// detail stored before ngt read them, NEX-161).
     pub comments_total: OrUnknown<u64>,
     /// The comments the cache holds: GitHub's last 50.
     pub comments_stored: usize,
@@ -5478,14 +5479,81 @@ pub struct ErrorBody {
     pub untrusted_fields: Option<Vec<String>>,
 }
 
+/// Makes the schemas from the records' doc comments, without the issue
+/// and ADR numbers in them: those are for us, and no reader of `ngt
+/// schema` can open them.
+fn generator() -> schemars::SchemaGenerator {
+    let plain = |schema: &mut schemars::Schema| {
+        if let Some(serde_json::Value::String(text)) = schema.get_mut("description") {
+            *text = without_ids(text);
+        }
+    };
+    schemars::generate::SchemaSettings::draft2020_12()
+        .for_serialize()
+        .with_transform(schemars::transform::RecursiveTransform(plain))
+        .into_generator()
+}
+
+/// The length of the issue or ADR number `text` starts with (`NEX-92`,
+/// `#669`, `ADR 0024`), if it does.
+fn id_len(text: &str) -> Option<usize> {
+    let tag = ["NEX-", "#", "ADR "]
+        .into_iter()
+        .find(|tag| text.starts_with(tag))?;
+    let digits = text[tag.len()..].bytes().take_while(u8::is_ascii_digit);
+    Some(digits.count())
+        .filter(|n| *n > 0)
+        .map(|n| tag.len() + n)
+}
+
+/// `text` without the numbers in its brackets: `(NEX-92)` goes whole, and
+/// `(#669, the usual time)`, `(an hour, #669)` and `is one, #669: so`
+/// keep their words.
+fn without_ids(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        let after = &rest[c.len_utf8()..];
+        if !matches!(c, '(' | ',' | ';') {
+            out.push(c);
+            rest = after;
+            continue;
+        }
+        // The numbers right after this mark, and what stands behind them.
+        let mut tail = after.trim_start();
+        let mut stop = tail;
+        let mut end = None;
+        while let Some(n) = id_len(tail) {
+            tail = &tail[n..];
+            stop = tail;
+            end = tail.chars().next();
+            if !matches!(end, Some(',' | ';' | ':')) {
+                break;
+            }
+            tail = tail[1..].trim_start();
+        }
+        match (c, end) {
+            ('(', Some(')')) => {
+                out.truncate(out.trim_end().len());
+                rest = &tail[1..];
+            }
+            ('(', Some(',' | ';' | ':')) => {
+                out.push('(');
+                rest = tail;
+            }
+            (',' | ';', Some(')' | ',' | ';' | ':')) => rest = stop,
+            _ => {
+                out.push(c);
+                rest = after;
+            }
+        }
+    }
+    out
+}
+
 /// The JSON Schema (2020-12) of the records a command prints, as the
 /// output is: every field is present, `null` where the type allows it.
 pub fn schema_of(command: &str) -> Option<schemars::Schema> {
-    let generator = || {
-        schemars::generate::SchemaSettings::draft2020_12()
-            .for_serialize()
-            .into_generator()
-    };
     Some(match command {
         "activity" => generator().into_root_schema_for::<ActivityRecord>(),
         "landed" => generator().into_root_schema_for::<LandedRecord>(),
@@ -5546,10 +5614,7 @@ pub fn document(command: Option<&str>) -> crate::Result<serde_json::Value> {
         let schema = schema_of(name).expect("every listed command has a schema");
         commands.insert(name.to_owned(), schema.to_value());
     }
-    let error = schemars::generate::SchemaSettings::draft2020_12()
-        .for_serialize()
-        .into_generator()
-        .into_root_schema_for::<ErrorLine>();
+    let error = generator().into_root_schema_for::<ErrorLine>();
     let exit_statuses: serde_json::Map<String, serde_json::Value> = crate::ErrorCode::ALL
         .iter()
         .map(|c| (c.as_str().to_owned(), c.exit_status().into()))
@@ -5763,6 +5828,56 @@ mod tests {
 
     fn committed() -> std::path::PathBuf {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/specs/schema.json")
+    }
+
+    #[test]
+    fn the_numbers_in_brackets_go_and_their_words_stay() {
+        for (from, to) in [
+            ("that was (NEX-312). ngt", "that was. ngt"),
+            (
+                "usually end (#669,\n`checks_end`): the",
+                "usually end (`checks_end`): the",
+            ),
+            ("on the host\n(#637, NEX-396). Two", "on the host. Two"),
+            ("not known (#904: a prerelease)", "not known (a prerelease)"),
+            ("a wait (an hour, #669)", "a wait (an hour)"),
+            ("one (a write; NEX-1, ADR 0024), two", "one (a write), two"),
+            ("one, #949: two", "one: two"),
+            ("one; #676; and two, #927, #928, or", "one; and two, or"),
+            (
+                "in PR #4812, (1, 2) and (a, b)",
+                "in PR #4812, (1, 2) and (a, b)",
+            ),
+            ("(#fff) and (NEX-)", "(#fff) and (NEX-)"),
+        ] {
+            assert_eq!(without_ids(from), to);
+        }
+    }
+
+    /// `ngt schema` is for users and agents: no field's text names an
+    /// issue or an ADR, which only we can open.
+    #[test]
+    fn no_schema_text_names_an_issue_or_an_adr() {
+        fn walk(v: &serde_json::Value, texts: &mut Vec<String>) {
+            match v {
+                serde_json::Value::Object(map) => {
+                    if let Some(serde_json::Value::String(t)) = map.get("description") {
+                        texts.push(t.clone());
+                    }
+                    map.values().for_each(|v| walk(v, texts));
+                }
+                serde_json::Value::Array(list) => list.iter().for_each(|v| walk(v, texts)),
+                _ => {}
+            }
+        }
+        let mut texts = Vec::new();
+        walk(&document(None).unwrap(), &mut texts);
+        assert!(texts.len() > 500, "{}", texts.len());
+        let bad: std::collections::BTreeSet<_> = texts
+            .iter()
+            .filter(|t| t.char_indices().any(|(at, _)| id_len(&t[at..]).is_some()))
+            .collect();
+        assert!(bad.is_empty(), "{bad:#?}");
     }
 
     /// The drift gate (NEX-82): `docs/specs/schema.json` is what

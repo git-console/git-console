@@ -7,6 +7,10 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- A Claude Code plugin: `claude plugin marketplace add
+  torbenlabs97/next-gen-tui`, then `claude plugin install ngt@ngt`, adds the
+  skill and the read-only MCP server. The skill is the one of the release,
+  not of `main` (NEX-227).
 - `ngt demo` has issues (NEX-448): rows in the Assigned, Reported and
   Mentioned tabs, each with its preview and its view, the issue that a PR
   fixes, and a Triage tab whose decisions stay for the run. One issue shows
@@ -1901,6 +1905,8 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- `ngt schema` no longer names our issue numbers in the field descriptions
+  (NEX-226).
 - The PR view and the preview say each fact once, and what blocks the
   merge comes first (NEX-449). A fact says its age only when it is not
   the view's age; an older one always does, also while a read runs. `b`
@@ -3048,6 +3054,10 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- Windows: every command ended with "overflowed its stack" in a debug
+  build. The main thread there has 1 MiB, and the commands need 2 to
+  3 MiB. The Windows binary now has 8 MiB, as macOS and Linux give
+  (NEX-225).
 - `ngt demo` says the same of a PR on every view (NEX-448): #318 is in the
   merge queue everywhere, #4812 and #4815 both name the file they share, a
   PR with commits since your review shows them and does not load for ever,

@@ -57,3 +57,4 @@ holds the amendments.
 | [0040](0040-clap-complete-shell-completions.md) | clap_complete for shell completions | Accepted 2026-12-05 |
 | [0041](0041-cargo-nextest.md) | cargo-nextest for the CI tests: keep cargo test | Accepted 2026-12-10 |
 | [0042](0042-cargo-about-third-party-notices.md) | cargo-about for the third-party notices | Accepted 2026-11-24 |
+| [0043](0043-git-console.md) | The name: Git Console, command `gic`, package `git-console` | Accepted 2026-12-30 |

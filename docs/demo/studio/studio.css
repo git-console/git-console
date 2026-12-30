@@ -75,6 +75,24 @@ html, body {
   overflow: hidden;
 }
 
+.view {
+  position: relative;
+  overflow: hidden;
+}
+
+.stage {
+  position: relative;
+  transform-origin: 0 0;
+}
+
+/* The lit part: the shadow around it dims the rest. */
+.spot {
+  position: absolute;
+  opacity: 0;
+  border-radius: 5px;
+  box-shadow: 0 0 0 4000px var(--dim);
+}
+
 .screen pre {
   margin: 0;
   transform-origin: 0 0;
@@ -163,14 +181,8 @@ html, body {
   color: var(--accent);
 }
 
-.card .word {
-  font-family: var(--mono);
-  font-weight: 700;
-  letter-spacing: -.04em;
-  line-height: 1;
-}
-
-.card .word b { color: var(--accent); }
+.card .word { font-weight: 700; letter-spacing: -.035em; line-height: 1; white-space: nowrap; }
+.card .word .mark { height: .95em; margin-bottom: .34em; }
 
 .card .sub {
   margin-top: .9em;
@@ -190,6 +202,22 @@ html, body {
 }
 
 .card .cmd b { color: var(--accent); font-weight: 500; }
+
+/* The words of a picture (the social preview). */
+.words {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  color: var(--cap);
+}
+
+.words .mark { width: 88px; height: 82px; margin-bottom: 26px; }
+.words .name { font-weight: 700; letter-spacing: -.035em; line-height: 1; white-space: nowrap; }
+.words .line { margin-top: 26px; font-weight: 600; letter-spacing: -.012em; line-height: 1.28; }
+.words .small { margin-top: 22px; color: var(--muted); font-weight: 500; line-height: 1.4; }
 
 /* Live preview controls (with &play only). */
 #controls[hidden] { display: none; }

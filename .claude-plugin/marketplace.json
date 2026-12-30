@@ -1,0 +1,22 @@
+{
+  "name": "ngt",
+  "owner": { "name": "ngt", "url": "https://github.com/torbenlabs97/next-gen-tui" },
+  "description": "Pull requests, CI and releases across all your GitHub repos, for Claude Code",
+  "plugins": [
+    {
+      "name": "ngt",
+      "description": "The ngt skill and its read-only MCP server: what waits on you, why a pull request cannot merge, what broke main, and which release holds a change. Needs ngt on your PATH.",
+      "homepage": "https://github.com/torbenlabs97/next-gen-tui",
+      "license": "MIT OR Apache-2.0",
+      "category": "development",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/torbenlabs97/next-gen-tui.git",
+        "path": "skills/ngt",
+        "ref": "v0.1.0"
+      },
+      "skills": ["./"],
+      "mcpServers": { "ngt": { "command": "ngt", "args": ["mcp"] } }
+    }
+  ]
+}

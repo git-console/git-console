@@ -2,7 +2,9 @@
 
 <h1>ngt</h1>
 
-**A terminal UI and CLI for your GitHub pull requests.<br>What waits on you, what is red, and what landed, across all your repos.**
+**Follow every change, from review to release, for you and your agents.**
+
+A terminal UI, a CLI and an MCP server for GitHub pull requests, CI and releases, across all your repos.
 
 [Quick start](#quick-start) · [What it does](#what-waits-on-you) · [For agents](#ask-from-your-agent) · [How it compares](#how-ngt-compares) · [Changelog](CHANGELOG.md)
 
@@ -12,11 +14,12 @@
 
 </div>
 
-ngt shows the part of code review that happens on GitHub: the PRs that
-wait on you and why, the CI that is red, and what merged on the default
-branches. It draws each view from a local cache, so a view opens in
-milliseconds and keeps working while GitHub is slow or down. When ngt does not know something,
-it says "unknown". It never guesses.
+A pull request is not done when it merges. Its CI on main can fail, and
+it can wait for a release. ngt shows where each change is: which PRs wait
+on you and why, what merged, what broke main, and what reached a
+release. Each view comes from a local cache, so it opens in milliseconds
+and keeps working while GitHub is slow or down. What it does not know, it
+calls "unknown". It never guesses.
 
 - **One queue, with reasons.** Every PR that needs you, across all
   your repos, with the reason: a review request, a reply in your thread,
@@ -38,32 +41,61 @@ it says "unknown". It never guesses.
 
 ## Quick start
 
-Until the first release, build from source. You need
-[rustup](https://rustup.rs/) (it gets the Rust version that
-`rust-toolchain.toml` pins; open a new terminal after you install it),
-a C compiler (on macOS: `xcode-select --install`) and the
-[GitHub CLI](https://cli.github.com/). The first build takes
-several minutes.
+```sh
+# macOS and Linux, with Homebrew
+brew install torbenlabs97/ngt/ngt
+
+# macOS and Linux, without it
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/torbenlabs97/next-gen-tui/releases/latest/download/ngt-installer.sh | sh
+
+# Windows
+powershell -ExecutionPolicy Bypass -c "irm https://github.com/torbenlabs97/next-gen-tui/releases/latest/download/ngt-installer.ps1 | iex"
+```
+
+Look around first: `ngt demo` opens the app on demo data. It reads no
+token, opens no connection and leaves no file behind. Then sign in once
+with the [GitHub CLI](https://cli.github.com/), and start:
+
+```sh
+gh auth login   # ngt takes the token from gh
+ngt
+```
+
+<details>
+<summary>Build from source, check a download, shell completion</summary>
+
+**From source.** You need [rustup](https://rustup.rs/) (it gets the Rust
+version that `rust-toolchain.toml` pins; open a new terminal after you
+install it) and a C compiler (on macOS: `xcode-select --install`). The
+first build takes several minutes.
 
 ```sh
 git clone https://github.com/torbenlabs97/next-gen-tui && cd next-gen-tui
 cargo install --locked --path crates/ngt
-gh auth login   # once: ngt takes the token from gh
-ngt
 ```
 
-Try it without a token: `ngt demo` opens the app on demo data. It
-reads no token, opens no connection and leaves no file behind.
+To run a checkout without installing it, see
+[Test a checkout](docs/test-a-checkout.md).
 
-Shell completion: `ngt completions zsh` (or bash, fish, powershell,
-elvish) prints the script; `ngt completions --help` says where to save
-it.
+**Check a download.** Each [release](https://github.com/torbenlabs97/next-gen-tui/releases)
+has archives with checksums and a signed build provenance. With `gh`
+2.102.0 or later, this passes only for an archive that our release
+workflow built from that tag:
 
-From the first release on: a shell installer, and binaries with
-checksums for macOS, Linux and Windows. Each archive has a signed
-build provenance: `gh attestation verify <archive> --repo
-torbenlabs97/next-gen-tui` shows the workflow run that built it. To
-run a checkout without installing it, see [Test a checkout](CONTRIBUTING.md#test-a-checkout).
+```sh
+gh attestation verify <archive> --repo torbenlabs97/next-gen-tui \
+  --signer-workflow torbenlabs97/next-gen-tui/.github/workflows/release.yml \
+  --source-ref refs/tags/<tag>
+```
+
+`gh release verify-asset <tag> <file> --repo torbenlabs97/next-gen-tui`
+checks any file of a release, the installers too.
+
+**Shell completion.** Homebrew installs it. Else `ngt completions zsh`
+(or bash, fish, powershell, elvish) prints the script, and
+`ngt completions --help` says where to save it.
+
+</details>
 
 `ngt` opens your PR sections: GitHub searches such as "Needs my
 review" and "My PRs". `:next` is the queue of what waits on you. `?`
@@ -96,6 +128,27 @@ the PR and where each thread was written.
 
 <img alt="The :next queue in lanes with a reason per PR, then one PR, then its versions in the x-ray" src="docs/demo/media/next-dark.gif" width="900">
 
+## Review without the browser
+
+The diff shows word changes and syntax colour, and each review thread
+under its line. `n` and `N` go to the open threads. From 160 columns the
+diff is side by side. You can approve, comment, reply, resolve, merge
+and re-run. ngt shows each write and sends it only after you confirm.
+
+<img alt="A PR's diff with threads under their lines, then the approve dialog that shows what will be sent" src="docs/demo/media/review-dark.gif" width="900">
+
+## Follow a change after the merge
+
+Your own PRs are followed by themselves. `*` follows another change, or
+mutes one of yours. `F` opens Following, tab 3 of `:next`: each followed
+change is off track, on the way or arrived. Four cells show where it is
+on its path: the PR (its review and CI), merge, CI on main and release.
+The PR view shows the same path in one line. While you are away, ngt
+tells you when main is red since your change landed, and when a change
+left the merge queue, was reverted or was released. `ngt shipped --json`
+counts the PRs you opened in a window: merged, released, reverted, closed
+and still open. A count that ngt cannot prove says so.
+
 ## What landed, and when main turned red
 
 `:landed` (`L`) lists the landings: the commits that landed on the
@@ -110,27 +163,6 @@ Enter opens the failed job's log at its first error. `:ci` (`M`)
 shows everything that is red in your work.
 
 <img alt="The landed feed with a red main branch, the runs of the first red landing, and the failed job's log at its first error" src="docs/demo/media/landed-dark.gif" width="900">
-
-## Follow a change after the merge
-
-Your own PRs are followed by themselves. `*` follows another change, or
-mutes one of yours. `F` opens Following, tab 3 of `:next`: each followed
-change is off track, on the way or arrived. Four cells show where it is
-on its path: the PR (its review and CI), merge, CI on main and release.
-The PR view shows the same path in one line. While you are away, ngt
-tells you when main is red since your change landed, and when a change
-left the merge queue, was reverted or was released. `ngt shipped --json`
-counts the PRs you opened in a window: merged, released, reverted, closed
-and still open. A count that ngt cannot prove says so.
-
-## Review without the browser
-
-The diff shows word changes and syntax colour, and each review thread
-under its line. `n` and `N` go to the open threads. From 160 columns the
-diff is side by side. You can approve, comment, reply, resolve, merge
-and re-run. ngt shows each write and sends it only after you confirm.
-
-<img alt="A PR's diff with threads under their lines, then the approve dialog that shows what will be sent" src="docs/demo/media/review-dark.gif" width="900">
 
 ## Ask from your agent
 
@@ -151,8 +183,12 @@ ngt next | jq -r '.items[] | select(.snoozed|not) | "\(.repo)#\(.number)  \(.lan
 # What landed in the last day, with its CI (red streaks in meta.red_streaks)
 ngt landed
 
-# Add the MCP server to Claude Code (read-only), or the skill to your agents.
-# -e PATH gives the server your PATH, so ngt finds gh.
+# Claude Code: the skill and the read-only MCP server, as one plugin.
+claude plugin marketplace add torbenlabs97/next-gen-tui
+claude plugin install ngt@ngt
+
+# Or one by one: the MCP server (-e PATH gives it your PATH, so it finds gh),
+# and the skill for each agent you have.
 claude mcp add --transport stdio --scope user -e PATH="$PATH" ngt -- "$(command -v ngt)" mcp
 ngt skill install
 ```
@@ -215,8 +251,7 @@ what happens to every change you follow, for 8 hours at most. See
 | Notifications inbox | – | ✓ | ✓ on github.com | ✓ |
 | Nothing to install | – | – | ✓ | ✓ hosted |
 
-Checked against each tool's documentation on 2026-11-14 (ngt's rows on
-2026-11-24). Use gh-dash for a notifications view with GitHub's reason
+Checked against each tool's documentation on 2026-12-30. Use gh-dash for a notifications view with GitHub's reason
 filter.
 
 [gh-dash]: https://www.gh-dash.dev/
@@ -274,3 +309,7 @@ carries both: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for the
 Rust crates used to build ngt and the theme palettes, and
 [THIRD-PARTY-NOTICES-SYNTAXES.md](THIRD-PARTY-NOTICES-SYNTAXES.md) for
 the syntax definitions and themes that colour code in diffs.
+
+ngt is an independent project. GitHub, Inc. and the Git project do not
+make, sponsor or endorse it. GitHub is a trademark of GitHub, Inc. Git is
+a trademark of Software Freedom Conservancy, Inc.

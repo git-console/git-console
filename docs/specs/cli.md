@@ -170,7 +170,7 @@ Help and usage errors (NEX-153):
   `missing argument: <PR>; usage: ngt pr show <PR>` (in the TUI without
   `ngt`).
 - A person's usage error names the help of the command it is about:
-  `Run \`ngt pr approve --help\` for usage.` (`ngt --help` when the words
+  ``Run `ngt pr approve --help` for usage.`` (`ngt --help` when the words
   name no command; NEX-245). An agent's holds that help whole.
 - `ngt <command> --help` ends with 1 to 3 examples (NEX-245), as gh's
   help does: a comment line, then the command line. A review write and

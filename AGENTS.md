@@ -268,7 +268,10 @@ nearest one.
   `docs/specs/schema.json` and `THIRD-PARTY-NOTICES-SYNTAXES.md`: the
   binary builds the skill in, and tests read the other two (NEX-204,
   ADR 0042). A new file under `docs/` or a new markdown file that a
-  build or test reads goes into its `paths` too.
+  build or test reads goes into the filter of its job `changed` too, and
+  into `paths` in `speed.yml`. `ci-ok` is the one required check: it
+  always reports, also for docs (#718). A `paths` filter on a required
+  workflow makes a docs PR wait for ever.
 - A test that feeds a fixture's fixed times to code that reads the real
   clock fails one day by itself (3 days, 30 days or 90 days later), and
   no CI run on an old commit shows it. Move the fixture's times with now
@@ -334,11 +337,12 @@ nearest one.
   and a worktree) gave the same `ngt` binary: cargo found the other
   checkout's build fresh. Build a before/after pair in separate target
   dirs and compare their checksums.
-- The rename of `ngt` is rehearsed (doc 29): `scripts/rename/rename.py`
-  renames the checkout mechanically, and the suite passes after it. Keep
-  it so: never hardcode the placeholder's length (`"ngt ".len()`, not 4)
-  or its sort order against other names in a test. A name of 4 letters or
-  more changes the header layout (doc 29).
+- `scripts/rename/rename.py` changes the product's name in the whole
+  checkout (ADR 0043). Keep that mechanical: never hardcode the name's
+  length (`"ngt ".len()`, not 4) or its sort order against other names in
+  a test. A command of 4 letters or more changes the header layout (doc
+  29). In Markdown, put a command in backticks: the script reads the name
+  outside them as the product. Write "two ngt windows", not "two ngt".
 - Windows (NEX-165): the tests run only in the `Scheduled` workflow
   (weekly, or `gh workflow run Scheduled --ref <branch>`; about 25 min,
   2x minutes). `/home/u` is not absolute there (no drive): path tests
@@ -441,10 +445,12 @@ outside author references the GitHub issue, such as `(#775)`.
 - The toolchain is pinned in `rust-toolchain.toml`. Keep `rust-version` in
   `Cargo.toml` equal to it.
 - Every action in `.github/workflows` is pinned by commit SHA. `release.yml`
-  is generated: edit `dist-workspace.toml`, then run `dist generate`.
+  is generated: edit `dist-workspace.toml`, then run
+  `scripts/dist-generate.sh`, never `dist generate` alone: the script
+  changes one step (its header says why).
   Dependabot bumps the SHAs in `release.yml` itself: put the same SHAs in
-  `[dist.github-action-commits]` on its PR, then check that `dist generate`
-  changes nothing.
+  `[dist.github-action-commits]` on its PR, then run
+  `scripts/dist-generate.sh --check`.
 
 ## Git safety
 Never lose committed work. Do not force-push, hard-reset or overwrite shared

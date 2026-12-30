@@ -1,7 +1,10 @@
 name: Feature request
 description: Propose a change. Check the non-goals in the README first.
-labels: [enhancement]
+labels: [enhancement, needs-triage]
 body:
+  - type: markdown
+    attributes:
+      value: A maintainer reads each issue and sets `accepted` when a pull request is welcome.
   - type: textarea
     id: problem
     attributes:

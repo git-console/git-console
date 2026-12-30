@@ -112,7 +112,7 @@ jobs:
   # answer on public repos and compare the shapes. The schema check
   # (NEX-193): validate every GraphQL document ngt sends against the
   # schemas of github.com, GHE.com and each supported GitHub Enterprise
-  # Server. A difference opens one NEX issue in Linear for each check.
+  # Server. A difference opens one GitHub issue for each check.
   # The job fails only when a check cannot run. No rust-cache: a cache
   # unused for 7 days is gone, so weekly runs miss it.
   contract:
@@ -121,6 +121,9 @@ jobs:
     runs-on: ubuntu-latest
     # About 4 minutes in its passing runs (2026-10-20 to 11-09).
     timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -150,45 +153,27 @@ jobs:
             --require-hashes --only-binary :all: --no-deps -r scripts/requirements-graphql.txt
           PYTHONDONTWRITEBYTECODE=1 "$VENV/bin/python" -m unittest discover -s scripts -p "test_*.py"
           "$VENV/bin/python" -I scripts/check_graphql_schemas.py "$QUERIES" "$REPORT"
-      - name: Open a Linear issue for a difference
+      - name: Open an issue for a difference
         if: ${{ !cancelled() }}
         env:
-          # A Linear key limited to Read and Create issues (NEX-92).
-          LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           CONTRACT_REPORT: ${{ runner.temp }}/contract.md
           SCHEMA_REPORT: ${{ runner.temp }}/schemas.md
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
-          linear() {
-            curl -sS --fail-with-body https://api.linear.app/graphql \
-              -H "Authorization: $LINEAR_API_KEY" -H "Content-Type: application/json" -d @-
-          }
-          # One open issue per check: a report while its issue is open adds none.
+          # One open issue per check: a report while its issue is open adds
+          # none. Only the workflow's own issues count: anyone can open an
+          # issue with the same title.
           report_issue() {
-            local report=$1 title=$2
+            local report=$1 title=$2 open
             if [ ! -f "$report" ]; then echo "No report, no issue: $title"; return 0; fi
-            if [ -z "$LINEAR_API_KEY" ]; then
-              echo "::error::The secret LINEAR_API_KEY is not set. The report is in the steps above."
-              return 1
-            fi
-            local open existing
-            open=$(jq -n --arg t "$title" '{
-              query: "query($t: String!) { issues(filter: { team: { key: { eq: \"NEX\" } }, title: { eq: $t }, state: { type: { nin: [\"completed\", \"canceled\"] } } }) { nodes { identifier } } }",
-              variables: { t: $t }
-            }' | linear)
-            echo "$open" | jq -e '.data.issues' > /dev/null
-            existing=$(echo "$open" | jq -r '.data.issues.nodes[0].identifier // empty')
-            if [ -n "$existing" ]; then echo "$existing is still open: no new issue."; return 0; fi
-            jq -n --arg t "$title" --rawfile report "$report" --arg run "$RUN_URL" '{
-              query: "mutation($i: IssueCreateInput!) { issueCreate(input: $i) { success issue { identifier } } }",
-              variables: { i: {
-                teamId: "10c94d73-e4e5-40f9-bdc0-211785aa405d",
-                projectId: "5931367d-dcd9-4a1e-9f97-7cf500c0eaa5",
-                title: $t,
-                description: ($report + "\nRun: " + $run + "\n")
-              } }
-            }' | linear | jq -e -r '.data.issueCreate.issue.identifier'
+            open=$(gh issue list --state open --app github-actions --limit 100 --json number,title \
+              | jq -r --arg t "$title" 'map(select(.title == $t)) | .[0].number // empty')
+            if [ -n "$open" ]; then echo "#$open is still open: no new issue."; return 0; fi
+            # An issue holds 65,536 characters at most.
+            { head -c 60000 "$report"; printf '\n\nRun: %s\n' "$RUN_URL"; } | gh issue create --title "$title" --body-file -
           }
           report_issue "$CONTRACT_REPORT" "Fixture contract: GitHub's answers differ from the fixtures"
           report_issue "$SCHEMA_REPORT" "GraphQL schemas: a query ngt sends is not valid on a GitHub host"

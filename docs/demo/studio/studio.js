@@ -10,28 +10,41 @@ const TYPE_STEP = 0.075;
 const KEY_STEP = 0.34;
 const FADE = 0.2;
 
-// The camera: a beat's `focus` ([row0, row1, col0, col1], in cells) fills
-// the screen after the whole view has shown for a moment. Going to
-// another frame zooms out first. The text is drawn again at each scale,
-// so it stays sharp.
+// The camera: a beat's `focus` fills the screen after the whole view has
+// shown for a moment. Going to another frame zooms out first. The text
+// is drawn again at each scale, so it stays sharp.
 const LOOK = 0.7;
 const ZOOM_IN = 0.75;
 const ZOOM_OUT = 0.3;
-const MAX_ZOOM = 1.9;
+const MAX_ZOOM = 2.6;
+// An area is { from, to, less, more, cols }: the rows from the first one
+// that holds the text `from` to the next one that holds `to`, `less` rows
+// before and `more` after, in the columns `cols` (searched there only). Words, not numbers: a
+// view whose rows move keeps its close-up, and one that lost the words
+// stops the recording. [row0, row1, col0, col1] works too.
+// A beat's `spot` (an area, as `focus`) stays bright and the rest of the
+// screen dims, once the camera is there. `close: true` opens a beat on
+// its focus, with no look at the whole view first: for a view the film
+// has shown before. A film's `view: { cols, rows, top }` gives its window
+// one shape for every take: `rows` for a take `cols` wide, fewer for a
+// narrower one, whose text is larger. The first `top` rows (a tall
+// header) never show.
+const DIM_IN = 0.45;
+const DIM_OUT = 0.2;
 
 // Colours around the frames, per theme and mode. The frames bring their
 // own colours. Text on the backdrop has a contrast of 4.5:1 or more.
 const LOOKS = {
   "cendre-dark": {
     backdrop: "radial-gradient(130% 100% at 12% 0%, #5c2f1d 0%, #2b1812 46%, #120d0b 100%)",
-    bar: "#221a17", barText: "#a09384", barEdge: "rgba(255,255,255,.06)", winEdge: "rgba(255,240,230,.10)",
+    dim: "rgba(18,13,11,.52)", bar: "#221a17", barText: "#a09384", barEdge: "rgba(255,255,255,.06)", winEdge: "rgba(255,240,230,.10)",
     cap: "#f1e4d6", muted: "#b3a493", accent: "#ef9d78",
     keyBg: "rgba(255,240,230,.07)", keyEdge: "rgba(255,240,230,.16)", keyText: "#f1e4d6",
     roles: { fg: "#e6d5c2", muted: "#a09384", faint: "#76695e", accent: "#ea9875", good: "#43b16a", alert: "#d7688d", warn: "#f4a21c" },
   },
   "cendre-light": {
     backdrop: "radial-gradient(130% 100% at 12% 0%, #f6d3bf 0%, #efe1d7 48%, #e3d4ca 100%)",
-    bar: "#f1e7e1", barText: "#6c5d52", barEdge: "rgba(60,30,20,.08)", winEdge: "rgba(60,30,20,.14)",
+    dim: "rgba(250,244,241,.56)", bar: "#f1e7e1", barText: "#6c5d52", barEdge: "rgba(60,30,20,.08)", winEdge: "rgba(60,30,20,.14)",
     cap: "#2b201c", muted: "#625348", accent: "#8f3b12",
     keyBg: "rgba(255,255,255,.55)", keyEdge: "rgba(60,30,20,.18)", keyText: "#2b201c",
     roles: { fg: "#2b201c", muted: "#685b51", faint: "#908277", accent: "#9b4318", good: "#08723a", alert: "#ba2462", warn: "#8a5906" },
@@ -44,9 +57,13 @@ const LOOKS = {
 // 200 px at the top and 420 px at the bottom hold their buttons).
 const FORMATS = {
   readme: { w: 1200, h: 760, pad: 34, band: 58, gap: 12, bar: 30, inner: 12, cap: 21, key: 15 },
-  film: { w: 1920, h: 1080, pad: 40, band: 92, gap: 14, bar: 40, inner: 18, cap: 36, key: 24, card: 76, word: 168 },
-  square: { w: 1080, h: 1080, pad: 44, band: 250, gap: 22, bar: 34, inner: 14, cap: 46, key: 26, stack: true, card: 74, word: 150 },
-  vertical: { w: 1080, h: 1920, pad: 44, band: 520, gap: 30, bar: 34, inner: 14, cap: 58, key: 30, stack: true, card: 86, word: 170, top: 370 },
+  film: { w: 1920, h: 1080, pad: 40, band: 110, gap: 18, bar: 40, inner: 18, cap: 46, key: 28, card: 76, word: 128 },
+  square: { w: 1080, h: 1080, pad: 44, band: 250, gap: 22, bar: 34, inner: 14, cap: 46, key: 26, stack: true, card: 74, word: 124 },
+  vertical: { w: 1080, h: 1920, pad: 44, band: 520, gap: 30, bar: 34, inner: 14, cap: 58, key: 30, stack: true, card: 86, word: 138, top: 370 },
+  // One picture: GitHub's social preview, which also shows where someone
+  // posts the link. Words on the left, and a window that runs out of the
+  // picture on the right. `font` is the size of its text.
+  preview: { w: 1280, h: 640, pad: 64, bar: 36, inner: 16, cap: 30, word: 84, window: { x: 548, y: 84, font: 16.5 } },
 };
 
 const params = new URLSearchParams(location.search);
@@ -56,6 +73,10 @@ const THEME = params.get("theme") || "cendre";
 const TAKES_DIR = params.get("takes") || "../out/takes";
 const NO_CAPTIONS = params.has("nocaptions");
 const NO_KEYS = params.has("nokeys");
+
+// The mark: a prompt, then the place a change is at. mark.svg is the same
+// drawing on a dark square, for the organization's picture.
+const MARK = `<svg class="mark" viewBox="105 119 295 274"><path d="M132 146 L242 256 L132 366" fill="none" stroke="currentColor" stroke-width="54" stroke-linecap="round" stroke-linejoin="round"/><circle cx="348" cy="256" r="52" fill="#4fc1b8"/></svg>`;
 
 const looks = LOOKS[`${THEME}-${MODE}`];
 
@@ -113,6 +134,7 @@ function prepare(raw) {
   style.textContent = css;
   const frames = raw.frames.map((f) => ({
     ...f,
+    text: f.rows.map((row) => row.map(([, text]) => text).join("")),
     html: f.rows.map((row) => row.map(([s, text]) => `<span class="s${s}">${cells(text)}</span>`).join("")).join("\n"),
   }));
   // The text colour most cells on the main background use.
@@ -144,7 +166,7 @@ function handTake(name, lines, cols, rows) {
     const line = lines[i] || [];
     html.push(line.map(([role, text]) => `<span style="color:${r[role] || r.fg}">${esc(text)}</span>`).join(""));
   }
-  const take = { id: `h_${name}`, cols, rows, bg: TAKES_BG(), frames: [{ label: "start", kind: "key", keys: [], html: html.join("\n") }] };
+  const take = { id: `h_${name}`, hand: true, cols, rows, bg: TAKES_BG(), frames: [{ label: "start", kind: "key", keys: [], text: lines.map((l) => l.map(([, text]) => text).join("")), html: html.join("\n") }] };
   TAKES[`hand:${name}`] = take;
   return take;
 }
@@ -164,6 +186,21 @@ function addKeys(tokens, frame) {
     else if (last && !last.word && last.key === k) last.times = (last.times || 1) + 1;
     else tokens.push({ text: k, key: k, special: k.length > 1 || k === "⏎" });
   }
+}
+
+// An area of a beat as cells of the frame it stops on.
+function area(a, take, idx) {
+  if (!a || Array.isArray(a)) return a;
+  const cols = a.cols || [0, take.cols];
+  const rows = take.frames[idx].text.map((row) => [...row].slice(...cols).join(""));
+  const find = (words, from) => {
+    const i = rows.findIndex((row, n) => n >= from && row.includes(words));
+    if (i < 0) throw new Error(`no row with "${words}" in the frame ${take.frames[idx].label}`);
+    return i;
+  };
+  const first = find(a.from, 0);
+  const last = a.to ? find(a.to, first) : first;
+  return [Math.max(0, first - (a.less || 0)), Math.min(take.rows, last + 1 + (a.more || 0)), ...cols];
 }
 
 function compile(film) {
@@ -186,10 +223,14 @@ function compile(film) {
       from = take.frames.findIndex((f) => f.label === b.from) + 1;
       if (from === 0) throw new Error(`no frame ${b.from} in ${b.take || film.take}`);
     }
+    b.focusAt = area(b.focus, take, idx);
+    b.spotAt = area(b.spot, take, idx);
     const tokens = [];
+    // A second beat on the same frame has no key of its own.
+    const again = !b.from && prev && prev.take === take && prev.idx === idx;
     for (let i = from; i <= idx; i++) {
       const f = take.frames[i];
-      addKeys(tokens, f);
+      if (!again) addKeys(tokens, f);
       const d = i === idx ? b.hold : b.step || (f.kind === "type" ? TYPE_STEP : KEY_STEP);
       segs.push({ t0: t, t1: t + d, kind: "frame", take, frame: i, tokens: tokens.map((x) => ({ ...x })), beat: b, start, final: i === idx });
       t += d;
@@ -217,7 +258,7 @@ function build() {
     "--cap": looks.cap, "--muted": looks.muted, "--accent": looks.accent,
     "--key-bg": looks.keyBg, "--key-edge": looks.keyEdge, "--key-text": looks.keyText,
     "--bar-bg": looks.bar, "--bar-text": looks.barText, "--bar-edge": looks.barEdge,
-    "--win-edge": looks.winEdge,
+    "--win-edge": looks.winEdge, "--dim": looks.dim,
   };
   for (const [k, v] of Object.entries(vars)) root.setProperty(k, v);
   dom.backdrop = el("div", "backdrop", canvas);
@@ -226,16 +267,57 @@ function build() {
   dom.bar = el("div", "bar", dom.win);
   dom.bar.innerHTML = `<span class="lights"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i></span><span class="title"></span>`;
   dom.screen = el("div", "screen", dom.win);
-  dom.pre = el("pre", null, dom.screen);
+  // The view cuts at whole rows; the stage inside it moves and scales.
+  dom.view = el("div", "view", dom.screen);
+  dom.stage = el("div", "stage", dom.view);
+  dom.pre = el("pre", null, dom.stage);
+  dom.spot = el("div", "spot", dom.stage);
   dom.band = el("div", "band", canvas);
   dom.caption = el("div", "caption", dom.band);
   dom.keys = el("div", "keys", dom.band);
+  const words = F.window && FILMS[FILM].words;
+  if (words) {
+    dom.band.style.display = "none";
+    dom.words = el("div", "words", canvas);
+    Object.assign(dom.words.style, { left: F.pad + "px", width: F.window.x - F.pad - 36 + "px" });
+    dom.words.innerHTML = `${MARK}<div class="name" style="font-size:${F.word}px">ngt</div>
+      <div class="line" style="font-size:${F.cap}px">${words.line}</div>
+      <div class="small" style="font-size:${F.cap * 0.68}px">${words.small}</div>`;
+  }
   dom.card = el("div", "card", canvas);
   dom.card.style.background = looks.backdrop;
 }
 
+// The rows of a take that the window shows at once. A hand screen has no
+// header, and shows whole.
+function viewRows(take) {
+  if (!film.view) return take.rows;
+  return Math.min(take.rows - topRow(take), Math.round((take.cols * film.view.rows) / film.view.cols));
+}
+
+function topRow(take) {
+  return film.view && !take.hand ? film.view.top : 0;
+}
+
+// The window of a picture has one place and size, whatever the take.
+function layoutPicture(take) {
+  const { x, y, font } = F.window;
+  const line = Math.round(font * 1.3);
+  Object.assign(dom.win.style, { left: x + "px", top: y + "px", width: F.w - x + 40 + "px", height: F.h - y + 40 + "px", background: take.bg });
+  dom.bar.style.height = F.bar + "px";
+  dom.bar.style.justifyContent = "flex-start";
+  dom.bar.querySelector(".title").style.marginLeft = "86px";
+  Object.assign(dom.screen.style, { padding: F.inner + "px", background: take.bg });
+  dom.view.style.height = F.h - y + "px";
+  current.cell = { w: CHAR_W * font, h: line };
+  Object.assign(dom.pre.style, { fontSize: font + "px", lineHeight: line + "px", color: take.fg });
+}
+
 // Font size and window place for a take's size.
 function layout(take) {
+  dom.bar.querySelector(".title").textContent = "ngt";
+  if (F.window) return layoutPicture(take);
+  const rows = viewRows(take);
   const key = `${take.cols}x${take.rows}`;
   if (current.layout === key) return;
   current.layout = key;
@@ -243,17 +325,18 @@ function layout(take) {
   const top = F.top || F.pad;
   const availW = F.w - 2 * F.pad;
   const availH = F.h - top - F.pad - F.band - F.gap;
-  let fs = Math.min((availW - 2 * F.inner) / (take.cols * cw), (availH - F.bar - 2 * F.inner) / (take.rows * lh));
+  let fs = Math.min((availW - 2 * F.inner) / (take.cols * cw), (availH - F.bar - 2 * F.inner) / (rows * lh));
   fs = Math.floor(fs * 4) / 4;
   const line = Math.round(fs * lh);
   const w = Math.ceil(take.cols * cw * fs + 2 * F.inner);
-  const h = F.bar + take.rows * line + 2 * F.inner;
+  const h = F.bar + rows * line + 2 * F.inner;
   const x = Math.round((F.w - w) / 2);
   const y = F.stack ? top : Math.round(top + (availH - h) / 2);
   Object.assign(dom.win.style, { left: x + "px", top: y + "px", width: w + "px", height: h + "px", background: take.bg });
   dom.bar.style.height = F.bar + "px";
-  dom.bar.querySelector(".title").textContent = "ngt";
   Object.assign(dom.screen.style, { padding: F.inner + "px", background: take.bg });
+  dom.view.style.height = rows * line + "px";
+  current.cell = { w: cw * fs, h: line };
   Object.assign(dom.pre.style, { fontSize: fs + "px", lineHeight: line + "px", color: take.fg });
   const bandTop = y + h + F.gap;
   if (F.stack) {
@@ -267,7 +350,10 @@ function layout(take) {
 
 // ---- camera ----
 
-const WHOLE = { s: 1, x: 0, y: 0 };
+// The whole view of a take, from the first row the film shows.
+function whole(take) {
+  return { s: 1, x: 0, y: take ? topRow(take) / take.rows : 0 };
+}
 
 function ease(p) {
   p = Math.max(0, Math.min(1, p));
@@ -275,17 +361,20 @@ function ease(p) {
 }
 
 // The scale and place that show a beat's focus, in shares of the text's
-// own size. It never shows a part outside the frame.
+// own size. It never shows a part outside the frame, and it shows whole
+// rows: half a row at the edge reads as a fault.
 function target(beat, take) {
-  if (!beat || !beat.focus) return WHOLE;
-  const [r0, r1, c0, c1] = beat.focus;
-  const s = Math.min(MAX_ZOOM, take.rows / (r1 - r0), take.cols / (c1 - c0));
-  if (s <= 1) return WHOLE;
-  const clamp = (v) => Math.max(0, Math.min(1 - 1 / s, v));
+  if (!beat || !beat.focusAt) return whole(take);
+  const [r0, r1, c0, c1] = beat.focusAt;
+  const view = viewRows(take);
+  const fit = Math.max(1, Math.min(MAX_ZOOM, view / (r1 - r0), take.cols / (c1 - c0)));
+  const rows = Math.ceil(view / fit - 1e-6);
+  const s = view / rows;
+  const clamp = (v, size, min) => Math.max(min, Math.min(1 - size, v));
   return {
     s,
-    x: clamp((c0 + c1) / 2 / take.cols - 0.5 / s),
-    y: clamp((r0 + r1) / 2 / take.rows - 0.5 / s),
+    x: clamp((c0 + c1) / 2 / take.cols - 0.5 / s, 1 / s, 0),
+    y: clamp(Math.floor((r0 + r1 - rows) / 2) / take.rows, rows / take.rows, topRow(take) / take.rows),
   };
 }
 
@@ -296,17 +385,31 @@ function between(a, b, p) {
 
 function camera(segs, i, t) {
   const seg = segs[i];
-  if (seg.kind !== "frame") return WHOLE;
+  if (seg.kind !== "frame") return whole(null);
+  const WHOLE = whole(seg.take);
   const before = segs.slice(0, i).reverse().find((x) => x.beat !== seg.beat);
-  const was = before && before.kind === "frame" ? target(before.beat, before.take) : WHOLE;
+  // Another take is a cut: the camera does not carry over.
+  const was = before && before.kind === "frame" && before.take === seg.take ? target(before.beat, before.take) : WHOLE;
   const last = segs.filter((x) => x.beat === seg.beat).at(-1);
   const goal = target(seg.beat, seg.take);
   // The same frame again (a second focus on it): straight from one to the other.
   const same = before && before.kind === "frame" && before.take === seg.take && before.frame === last.frame;
   if (same) return between(was, goal, ease((t - seg.start) / ZOOM_IN));
+  if (seg.beat.close) {
+    const cut = !before || before.kind !== "frame" || before.take !== seg.take;
+    return cut ? goal : between(was, goal, ease((t - seg.start) / ZOOM_IN));
+  }
   const out = between(was, WHOLE, ease((t - seg.start) / ZOOM_OUT));
-  if (goal === WHOLE || t < last.t0 + LOOK) return out;
+  if (!seg.beat.focusAt || t < last.t0 + LOOK) return out;
   return between(WHOLE, goal, ease((t - last.t0 - LOOK) / ZOOM_IN));
+}
+
+// How bright the spot is at t: 0 is off.
+function spotAt(segs, seg, t) {
+  if (seg.kind !== "frame" || !seg.beat.spotAt) return 0;
+  const last = segs.filter((x) => x.beat === seg.beat).at(-1);
+  const wait = seg.beat.close ? 0.35 : seg.beat.focusAt ? LOOK + ZOOM_IN * 0.5 : LOOK;
+  return Math.max(0, Math.min(1, (t - last.t0 - wait) / DIM_IN, (seg.end - t) / DIM_OUT));
 }
 
 function keysHtml(tokens) {
@@ -322,7 +425,7 @@ function keysHtml(tokens) {
 
 function cardHtml(b) {
   if (b.end) {
-    return `<div class="word" style="font-size:${F.word}px">ngt<b>.</b></div>
+    return `<div class="word" style="font-size:${F.word}px">${MARK}<div>ngt</div></div>
       <div class="sub" style="font-size:${F.cap * 0.95}px">${b.sub || ""}</div>
       ${b.cmd ? `<div class="cmd" style="font-size:${F.cap * 0.8}px"><b>$</b> ${esc(b.cmd)}</div>` : ""}`;
   }
@@ -361,10 +464,21 @@ function renderAt(t) {
     current.frame = fseg.frame;
   }
 
-  // The camera moves the text inside the window; the window stays.
-  const cam = camera(segs, i === -1 ? segs.length - 1 : i, t);
-  const move = cam.s === 1 ? "none" : `scale(${cam.s.toFixed(4)}) translate(${(-cam.x * 100).toFixed(3)}%, ${(-cam.y * 100).toFixed(3)}%)`;
-  if (dom.pre.style.transform !== move) dom.pre.style.transform = move;
+  // The camera moves the text inside the window; the window stays. A
+  // picture starts at the first cell of its focus, at the same size.
+  const cam = F.window
+    ? { s: 1, x: b.focusAt[2] / fseg.take.cols, y: b.focusAt[0] / fseg.take.rows }
+    : camera(segs, i === -1 ? segs.length - 1 : i, t);
+  const move = cam.s === 1 && !cam.x && !cam.y ? "none" : `scale(${cam.s.toFixed(4)}) translate(${(-cam.x * 100).toFixed(3)}%, ${(-cam.y * 100).toFixed(3)}%)`;
+  if (dom.stage.style.transform !== move) dom.stage.style.transform = move;
+
+  const spotOp = spotAt(segs, seg, t);
+  if (spotOp > 0) {
+    const [r0, r1, c0, c1] = b.spotAt;
+    const { w, h } = current.cell;
+    Object.assign(dom.spot.style, { left: (c0 - 0.6) * w + "px", top: r0 * h - 2 + "px", width: (c1 - c0 + 1.2) * w + "px", height: (r1 - r0) * h + 4 + "px" });
+  }
+  dom.spot.style.opacity = spotOp.toFixed(3);
 
   // Caption: from the start of the beat, kept across beats with the same words.
   let capOp = 0;
@@ -398,7 +512,7 @@ function renderAt(t) {
   dom.keys.style.opacity = Math.max(0, keyOp).toFixed(3);
 
   const q = (x) => Math.round(Math.max(0, x) * 24);
-  return [fseg ? fseg.take.id : "", current.frame, move, q(cardOp), cardOp ? dom.card.dataset.beat : "", q(capOp), capText, q(keyOp), keys].join("|");
+  return [fseg ? fseg.take.id : "", current.frame, move, spotOp ? b.spotAt.join() : "", q(spotOp), q(cardOp), cardOp ? dom.card.dataset.beat : "", q(capOp), capText, q(keyOp), keys].join("|");
 }
 
 // ---- start ----
@@ -436,6 +550,8 @@ async function start() {
   window.studio = {
     total: timeline.total,
     poster,
+    // One time per beat, with its close-up, spot and caption on the screen.
+    stills: film.beats.map((b) => timeline.segs.filter((x) => x.beat === b).at(-1).t1 - 0.4),
     size: { w: F.w, h: F.h },
     renderAt,
     ready: true,

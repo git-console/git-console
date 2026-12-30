@@ -1,6 +1,6 @@
 # The stored body in a long session
 
-Date: 2026-11-26. Issue #788, from [report 74](74-gh-dash-benchmark.md).
+Date: 2026-11-26. Issue #788, from a benchmark against gh-dash.
 
 ## Result
 

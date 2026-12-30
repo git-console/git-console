@@ -1,6 +1,6 @@
 [package]
 name = "ngt"
-description = "One binary: the TUI with no subcommand on a terminal, the headless CLI otherwise"
+description = "Follow every change on GitHub, from review to release, in your terminal"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

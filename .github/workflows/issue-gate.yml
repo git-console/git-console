@@ -1,0 +1,77 @@
+name: Issue gate
+
+# Closes outside pull requests that link no accepted issue (NEX-226,
+# CONTRIBUTING.md). It runs on a timer, never on a pull request event: no
+# code of a fork runs, and no title, body or branch name enters the shell.
+# It reads the `accepted` label, which only maintainers can set. A failed
+# read closes nothing. Skipped while the repository is private.
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Name the pull requests, close none
+        type: boolean
+        default: true
+
+permissions: {}
+
+concurrency:
+  group: issue-gate
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    name: outside pull requests need an accepted issue
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write # comment, label, close
+      issues: write # the comment and the label of a pull request
+    steps:
+      - name: Close pull requests without an accepted issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          GH_TELEMETRY: "0"
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC2016 # GraphQL variables
+          answer=$(gh api graphql -F owner="${GH_REPO%/*}" -F name="${GH_REPO#*/}" -f query='
+            query($owner: String!, $name: String!) {
+              repository(owner: $owner, name: $name) {
+                pullRequests(states: OPEN, first: 100, orderBy: {field: CREATED_AT, direction: DESC}) {
+                  nodes {
+                    number authorAssociation author { __typename }
+                    labels(first: 50) { nodes { name } }
+                    closingIssuesReferences(first: 10) {
+                      nodes { repository { nameWithOwner } labels(first: 50) { nodes { name } } }
+                    }
+                  }
+                }
+              }
+            }')
+          numbers=$(jq -r --arg repo "$GH_REPO" '
+            .data.repository.pullRequests.nodes[]
+            | select(.authorAssociation | IN("OWNER", "MEMBER", "COLLABORATOR") | not)
+            | select(.author.__typename != "Bot")
+            | select(any(.labels.nodes[]; .name == "no-issue-needed") | not)
+            | select(any(.closingIssuesReferences.nodes[]
+                | select(.repository.nameWithOwner == $repo)
+                | .labels.nodes[]; .name == "accepted") | not)
+            | .number' <<< "$answer")
+          failed=0
+          for pr in $numbers; do
+            echo "#$pr links no accepted issue"
+            [ "$DRY_RUN" = true ] && continue
+            # A pull request that fails does not stop the ones after it.
+            # shellcheck disable=SC2016 # Markdown
+            gh pr close "$pr" --comment 'Thank you for the pull request. This project takes a pull request only for an issue with the `accepted` label, linked with `Fixes #<issue>` in the description. Please find or open the issue first ([CONTRIBUTING.md](https://github.com/'"$GH_REPO"'/blob/main/CONTRIBUTING.md)). When the issue is accepted, comment here and a maintainer opens this pull request again. This is not a judgement of your work.' \
+              || { echo "::error::#$pr is not closed"; failed=1; continue; }
+            gh pr edit "$pr" --add-label needs-accepted-issue \
+              || { echo "::error::#$pr is closed, but has no label"; failed=1; }
+          done
+          exit "$failed"

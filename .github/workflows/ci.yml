@@ -1,16 +1,15 @@
 name: CI
 
 # Code checks. A change to docs only skips them; audit.yml still runs.
-# The skill's files are built into the binary, and tests compare the
-# records schema and the syntaxes' notices with the code: a change to
-# them runs the checks (NEX-204, ADR 0042). A later pattern wins, so the
-# last three include those files again.
+# The job `changed` decides, not a `paths` filter: a workflow that a filter
+# skips reports nothing, and a required check then waits for ever. The job
+# `ci-ok` always reports, so it is the one check the ruleset of `main`
+# requires (#718).
 # No run on a push to main (NEX-357): each push there is a squash merge
 # of a PR whose checks passed, and the second run doubled the minutes.
 # A daily run on main finds two PRs that pass apart and fail together.
 on:
   pull_request:
-    paths: ["**", "!docs/**", "!**.md", "skills/**", "docs/specs/schema.json", "THIRD-PARTY-NOTICES-SYNTAXES.md"]
   schedule:
     - cron: "41 4 * * *" # daily, on main, when it changed (see `changed`)
   workflow_dispatch:
@@ -29,22 +28,44 @@ env:
   RUSTFLAGS: -D warnings
 
 jobs:
+  # On a pull request: does it change more than docs? The skill's files are
+  # built into the binary, and tests compare the records schema and the
+  # syntaxes' notices with the code (NEX-204, ADR 0042): those files count
+  # as code.
   # The daily run on a `main` that did not change repeats a result we have
   # (founder's cap: 20 USD a month). It runs when main moved, when the last
   # run of this commit did not pass, and each Monday: a test that depends
   # on the date, or a moved runner image, still shows within a week.
   # When this job fails, the run goes on.
   changed:
-    name: did main change
-    if: github.event_name == 'schedule'
+    name: what changed
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       actions: read # the last runs of this workflow
+      pull-requests: read # the files of the pull request
     outputs:
-      run: ${{ steps.last.outputs.run }}
+      run: ${{ steps.pr.outputs.run || steps.last.outputs.run }}
     steps:
+      - id: pr
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.number }}
+        run: |
+          set -euo pipefail
+          # A rename counts under both names. The API lists 3,000 files.
+          code=$(gh api --paginate "repos/$GH_REPO/pulls/$PR/files?per_page=100" --jq '
+            .[] | .filename, (.previous_filename // empty)
+            | select((test("^docs/|[.]md$") | not)
+              or test("^skills/|^docs/specs/schema[.]json$|^THIRD-PARTY-NOTICES-SYNTAXES[.]md$"))' | wc -l)
+          echo "files that are not docs: $code"
+          if [ "$code" -gt 0 ]; then run=true; else run=false; fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
       - id: last
+        if: github.event_name == 'schedule'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -115,3 +136,19 @@ jobs:
       - name: Third-party notices are current
         if: github.event_name != 'pull_request'
         run: scripts/notices.sh --check
+
+  # The one required check. It passes when the checks passed, or when
+  # `changed` said that nothing needs them.
+  ci-ok:
+    name: ci-ok
+    if: ${{ always() }}
+    needs: [changed, check]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      CHECK: ${{ needs.check.result }}
+      RUN: ${{ needs.changed.outputs.run }}
+    steps:
+      - run: |
+          echo "check: $CHECK, needed: ${RUN:-true}"
+          [ "$CHECK" = success ] || { [ "$CHECK" = skipped ] && [ "$RUN" = false ]; }

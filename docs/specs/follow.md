@@ -609,7 +609,7 @@ process remembers, so a restart neither repeats an alert nor loses one.
   process with none of the four kinds on takes nothing. One that dies
   after it took an event and before it rings loses that alert: never
   twice.
-- **Two ngt on one account share the mark, and not what they want.** One
+- **Two ngt windows on one account share the mark, and not what they want.** One
   takes each event and judges it by its own scope, its own `on` and
   whether its own user is there. So an alert can be lost: ngt A, with
   `scope work`, takes the event of a change outside it and stays quiet,

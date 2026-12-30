@@ -290,7 +290,7 @@ on 2026-11-14 logged 0 `not found` lines, against 13 before.)
 
 ## The PR view's body (#787, 2026-11-25)
 
-[Report 74](74-gh-dash-benchmark.md) found the same wait on Enter: the
+A benchmark against gh-dash found the same wait on Enter: the
 stored body showed 11.6 to 12.0 ms after the key. `App` now keeps the PR
 that a key opened (`opening`); its first stored answer, with its view on
 top, draws at once. A later answer (the read from GitHub), and one for a

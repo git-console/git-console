@@ -5,11 +5,20 @@
 // between the previous beat's frame (or `from`) and this one play
 // first, one key at a time, and their keys show as key caps. A beat on
 // another take than the one before cuts to its frame. `cap` is the
-// caption, `focus` ([row0, row1, col0, col1], in cells) marks a part of
-// the screen. `card` and `end` beats are title and end cards; `hand`
-// beats draw a screen from HANDS below.
+// caption, `focus` is the part of the screen the camera goes to, and
+// `spot` the part that stays bright (areas: see studio.js). Name areas
+// by the words in their rows, so a moved row does not break a film.
+// `card` and `end` beats are title and end cards; `hand` beats draw a
+// screen from HANDS below.
+//
+// One film tells one story. Each beat makes one point, and its spot shows
+// where to look.
 //
 // The words are drafts: the founder writes the final ones.
+
+// The rows of the Following tab, and of a wide take without its header.
+var FOLLOWING = { from: "OFF TRACK", to: "ARRIVED", less: 1, more: 3, cols: [0, 94] };
+var WIDE = { cols: 156, rows: 28, top: 7 };
 
 var FILMS = {
   // README hero: a loop of the main jobs. It opens on the PR sections
@@ -74,32 +83,24 @@ var FILMS = {
     ],
   },
 
-  // The launch film: for the release post, YouTube and X. Problem, the
-  // queue, the flow after the merge, agents, trust.
+  // The launch film: for the release post, YouTube and X. One change:
+  // review it, merge it, learn that it did not ship, and why. Then agents
+  // and trust.
   film: {
     format: "film",
+    view: WIDE,
     beats: [
-      { card: ["Agents open more pull requests", "than people can <em>review</em>."], hold: 2.8 },
-      { card: ["<em>Follow</em> a change,", "from review to release."], hold: 2.6 },
-      { take: "hero_wide", at: "start", hold: 3.2, cap: "Your PR sections, drawn in milliseconds from a local cache  ·  <em>b</em> marks a bot" },
-      { take: "hero_wide", at: "next", hold: 3.6, focus: [9, 29, 0, 94], cap: "<em>:next</em>  what waits on you, and why" },
-      { take: "hero_wide", at: "pr", hold: 3.2, focus: [8, 25, 0, 124], cap: "Checks, reviews, threads, and what is new since you looked" },
-      { take: "next_wide", from: "pr", at: "xray2", hold: 3.2, focus: [8, 24, 0, 124], cap: "<em>T</em>  the author force pushed: the versions of the PR" },
-      { take: "review_wide", at: "diff", hold: 3.0, focus: [8, 30, 36, 156], cap: "<em>d</em>  word changes, and threads under their lines" },
-      { take: "review_wide", at: "approve", hold: 3.0, focus: [10, 28, 30, 130], cap: "<em>v</em>  ngt shows what it sends, and asks first" },
-      { take: "tour_wide", at: "activity", hold: 3.0, cap: "<em>A</em>  what happened in your repos since you looked" },
-      { take: "landed_wide", at: "landed", hold: 3.4, focus: [8, 28, 0, 94], cap: "<em>L</em>  merged: its CI, and the release that holds it" },
-      { take: "follow_wide", from: "start", at: "chosen", hold: 3.2, focus: [9, 26, 0, 94], cap: "<em>F</em>  what you follow, off track first" },
-      { take: "follow_wide", at: "pr", hold: 3.2, focus: [8, 31, 0, 106], cap: "Reviewed and merged. Its CI on main failed." },
-      { take: "landed_wide", at: "red", hold: 2.4, focus: [11, 26, 0, 94], cap: "<em>n</em>  the first landing that failed after the last green run" },
-      { take: "landed_wide", at: "log", hold: 3.2, focus: [8, 26, 0, 92], cap: "The failed job, opened at its first error" },
-      { take: "hero_wide", at: "ci", hold: 3.0, focus: [8, 26, 0, 94], cap: "<em>:ci</em>  what is red in your work, and since when" },
-      { take: "hero_wide", at: "search", hold: 3.0, focus: [8, 26, 0, 94], cap: "<em>:search</em>  PRs, comments and commits in the cache, offline" },
-      { take: "tour_wide", at: "theme", hold: 2.6, cap: "Your terminal's colours, or a built-in theme" },
-      { hand: "shell", at: "start", hold: 4.2, cap: "The same data for your scripts" },
-      { hand: "agent", at: "start", hold: 4.6, cap: "<em>ngt mcp</em>  and for your agents" },
-      { card: ["No telemetry. No config.", "Writes ask first."], hold: 3.0 },
-      { end: true, sub: "Follow a change, from review to release. For you and your agents.", cmd: "gh auth login && ngt", hold: 3.6 },
+      { card: ["Agents open more pull requests", "than people can <em>review</em>."], hold: 2.6 },
+      { take: "hero_wide", from: "start", at: "next", hold: 4.6, focus: { from: "WAITING ON ME  6", to: "READY TO MERGE", less: 1, more: 1, cols: [0, 94] }, spot: { from: "WHY IT IS HERE", more: 7, cols: [66, 94] }, cap: "What waits on you, and <em>why</em>" },
+      { take: "review_wide", at: "diff", hold: 3.6, focus: { from: "refresh.acquire()", less: 9, more: 6, cols: [48, 146] }, spot: { from: "refresh.acquire()", more: 1, cols: [50, 142] }, cap: "The diff, with each thread under its line" },
+      { take: "review_wide", at: "approve", hold: 3.6, focus: { from: "confirm · nothing", to: "y send", less: 5, more: 5, cols: [36, 124] }, spot: { from: "confirm · nothing", to: "y send", cols: [43, 115] }, cap: "Approve: it shows what it sends, and asks first" },
+      { card: ["It merged.", "<em>Did it ship?</em>"], hold: 1.8 },
+      { take: "follow_wide", from: "start", at: "following", hold: 4.0, focus: FOLLOWING, spot: { from: "OFF TRACK", to: "web-app#9935", cols: [0, 94] }, cap: "Every change you follow, off track first" },
+      { take: "follow_wide", at: "log", close: true, hold: 4.0, focus: { from: "test (linux) ochre", to: "RUST_BACKTRACE", cols: [0, 98] }, spot: { from: "✗ thread", to: "right: Ok", cols: [0, 92] }, cap: "The failed job, opened at its first error" },
+      { take: "follow", from: "back", at: "shipped", hold: 4.2, spot: { from: "released in v2.14.0", to: "billing#1207", cols: [0, 120] }, cap: "What reached a release, and what did not" },
+      { hand: "agent", at: "start", hold: 5.6, spot: { from: "Not yet", to: "not in a release", cols: [0, 90] }, cap: "The same answers for your agents, over MCP" },
+      { card: ["No config. No telemetry.", "<em>Writes ask first.</em>"], hold: 2.4 },
+      { end: true, sub: "Follow every change, from review to release.", cmd: "brew install torbenlabs97/ngt/ngt", hold: 3.4 },
     ],
   },
 
@@ -107,45 +108,43 @@ var FILMS = {
   red: {
     format: "film",
     take: "landed_wide",
+    view: WIDE,
     beats: [
-      { at: "start", hold: 1.6, cap: "Main is red. Which landing broke it?" },
-      { at: "landed", hold: 4.0, focus: [8, 28, 0, 94], cap: "<em>L</em>  what landed on main, with its CI" },
-      { at: "red", hold: 4.2, focus: [11, 26, 0, 94], cap: "<em>n</em>  the first landing that failed after the last green run" },
-      { at: "runs", hold: 2.6, focus: [8, 20, 0, 80], cap: "<em>C</em>  its workflow runs" },
-      { at: "log", hold: 4.6, focus: [8, 26, 0, 92], cap: "<em>⏎</em>  the failed job, opened at its first error" },
-      { end: true, sub: "From a red main to the first error. Six keys.", hold: 2.6 },
+      { card: ["Main is red.", "<em>Which change broke it?</em>"], hold: 1.8 },
+      { at: "landed", from: "start", hold: 4.2, focus: { from: "Landed ·", to: "#9910", cols: [0, 94] }, spot: { from: "main red in", cols: [0, 92] }, cap: "What landed on main, with its CI" },
+      { at: "red", close: true, hold: 4.2, focus: { from: "Landed ·", to: "#9910", cols: [0, 94] }, spot: { from: "10:08", to: "09:47", cols: [0, 92] }, cap: "The first failure after the last green run" },
+      { at: "log", close: true, hold: 4.6, focus: { from: "test (linux) ochre", to: "RUST_BACKTRACE", cols: [0, 98] }, spot: { from: "✗ thread", to: "right: Ok", cols: [0, 92] }, cap: "The failed job, opened at its first error" },
+      { end: true, sub: "From a red main to the first error. Six keys.", hold: 2.8 },
     ],
   },
   fresh: {
     format: "film",
     take: "next_wide",
+    view: WIDE,
     beats: [
-      { at: "start", hold: 1.6, cap: "The author force pushed. What happened to your review?" },
-      { at: "next", hold: 4.2, focus: [9, 29, 0, 94], cap: "<em>:next</em>  what waits on you, and why" },
-      { at: "pr", hold: 3.0, cap: "<em>⏎</em>  one PR: checks, reviews, threads" },
-      { at: "xray", hold: 2.4, cap: "<em>T</em>  every version of the PR" },
-      { at: "xray2", hold: 4.6, focus: [8, 24, 0, 120], cap: "Your thread, on the version you read" },
-      { end: true, sub: "A force push does not lose your review.", hold: 2.6 },
+      { card: ["The author force pushed.", "<em>What happened to your review?</em>"], hold: 2.4 },
+      { from: "start", at: "next", hold: 3.8, focus: { from: "WAITING ON ME  6", to: "READY TO MERGE", less: 1, more: 1, cols: [0, 94] }, spot: { from: "re-review asked", more: 1, cols: [0, 94] }, cap: "What waits on you, and why" },
+      { at: "xray2", hold: 5.0, focus: { from: "#4812 · 4 commits", to: "4 46ac200", more: 1, cols: [0, 118] }, spot: { from: "▾ v1 291f83f", more: 4, cols: [0, 116] }, cap: "Your thread, on the version you read" },
+      { end: true, sub: "A force push does not lose your review.", hold: 2.8 },
     ],
   },
-  // One change after its merge: Following, its path, the failed run on
-  // main, its log, and Shipped.
+  // The lead film: one change after its merge. It did not ship; the film
+  // finds out why, to the line of the log.
   follow: {
     format: "film",
     take: "follow_wide",
+    view: WIDE,
     beats: [
-      { card: ["It merged.", "<em>Did it ship?</em>"], hold: 1.7 },
-      { at: "start", hold: 2.6, cap: "Your review queue holds only open PRs" },
-      { at: "chosen", hold: 4.0, focus: [9, 26, 0, 94], cap: "<em>F</em>  what you follow, off track first" },
-      { at: "pr", hold: 4.0, focus: [8, 31, 0, 106], cap: "Reviewed and merged. Its CI on main failed." },
-      { at: "runs", hold: 2.6, focus: [8, 20, 0, 80], cap: "<em>.</em>  go to its CI runs on main" },
-      { at: "log", hold: 3.6, focus: [8, 26, 0, 92], cap: "<em>⏎</em>  the failed job, at its first error" },
+      { card: ["It merged.", "<em>Did it ship?</em>"], hold: 1.8 },
+      { from: "start", at: "following", hold: 3.8, focus: FOLLOWING, spot: { from: "OFF TRACK", to: "web-app#9935", cols: [0, 94] }, cap: "Every change you follow, off track first" },
+      { at: "chosen", close: true, hold: 2.8, focus: FOLLOWING, spot: { from: "api-gateway#4809", cols: [0, 94] }, cap: "This one merged. It did not ship." },
+      { at: "pr", hold: 4.0, focus: { from: "Tighten CORS", to: "DESCRIPTION", cols: [0, 114] }, spot: { from: "Path  ", more: 1, cols: [0, 108] }, cap: "Review, merge, main CI, release: it stopped here" },
+      { at: "log", close: true, hold: 4.2, focus: { from: "test (linux) ochre", to: "RUST_BACKTRACE", cols: [0, 98] }, spot: { from: "✗ thread", to: "right: Ok", cols: [0, 92] }, cap: "The failed job, opened at its first error" },
       // Past the steps back: the PR view marks its review new there,
       // since the world's times moved with the take's clock.
-      { from: "back", at: "shipped", hold: 3.4, cap: "<em>4</em>  Shipped: what is released, what is not" },
-      // No close-up: the outcome, at the right, is what the words say.
-      { at: "mine", hold: 3.2, cap: "This change is not in a release yet" },
-      { end: true, sub: "Follow a change, from review to release.", hold: 2.6 },
+      { take: "follow", from: "back", at: "shipped", hold: 4.0, spot: { from: "released in v2.14.0", to: "billing#1207", cols: [0, 120] }, cap: "What reached a release, and what did not" },
+      { hand: "agent", at: "start", hold: 5.4, spot: { from: "Not yet", to: "not in a release", cols: [0, 90] }, cap: "The same answers for your agents, over MCP" },
+      { end: true, sub: "Follow every change, from review to release.", hold: 2.8 },
     ],
   },
   // How it feels. Plays the keys at a steady pace; it measures nothing.
@@ -159,6 +158,14 @@ var FILMS = {
       { at: "next", step: 0.12, hold: 2.4, cap: "A key is on the screen in under 5 ms (p95, release build)" },
       { end: true, sub: "Your pull requests, as fast as your keys.", hold: 2.4 },
     ],
+  },
+
+  // One picture, not a film: the repository's social preview.
+  preview: {
+    format: "preview",
+    take: "follow_wide",
+    words: { line: "Follow every change, from&nbsp;review to&nbsp;release.", small: "For you and your agents: a terminal UI, a&nbsp;CLI and an MCP&nbsp;server for GitHub." },
+    beats: [{ at: "following", hold: 1, focus: { from: "OFF TRACK", less: 1, cols: [0, 94] } }],
   },
 
   // The social cut: 15 s, square or vertical (format=vertical).
@@ -175,53 +182,29 @@ var FILMS = {
   },
 };
 
-// Screens drawn by hand for the film: the CLI and an agent. They show
+// Screens drawn by hand for the films: an agent. They show
 // only what the demo world (`crates/core/src/demo/world.rs`) holds: change one, and
 // change the other.
 var HANDS = {
-  shell: {
-    cols: 120,
-    rows: 35,
-    // The demo world's queue, exactly as this jq prints it (field names
-    // as in `ngt schema next`). The snoozed PR is left out, as in the tab.
-    lines: [
-      [["muted", "$ "], ["fg", "ngt next | jq -r '.items[] | select(.snoozed|not) | \"\\(.repo)#\\(.number)  \\(.lane)  \\(.reasons|map(.code)|join(\",\"))\"'"]],
-      [["fg", "ochre-labs/api-gateway#4812  "], ["warn", "waiting_on_me  "], ["muted", "review_requested,re_review,threads_wait_on_me"]],
-      [["fg", "ochre-labs/billing#1204  "], ["warn", "waiting_on_me  "], ["muted", "review_requested,re_review"]],
-      [["fg", "ochre-labs/infra#311  "], ["warn", "waiting_on_me  "], ["muted", "review_requested"]],
-      [["fg", "ochre-labs/api-gateway#4807  "], ["warn", "waiting_on_me  "], ["muted", "review_requested"]],
-      [["fg", "ochre-labs/mobile-ios#2210  "], ["warn", "waiting_on_me  "], ["muted", "review_requested"]],
-      [["fg", "ochre-labs/web-app#9921  "], ["warn", "waiting_on_me  "], ["muted", "review_requested"]],
-      [["fg", "ochre-labs/web-app#9935  "], ["alert", "your_move  "], ["muted", "changes_requested_on_mine"]],
-      [["fg", "ochre-labs/api-gateway#4790  "], ["alert", "your_move  "], ["muted", "main_red_since"]],
-      [["fg", "ochre-labs/api-gateway#4809  "], ["alert", "your_move  "], ["muted", "main_failing"]],
-      [["fg", "ochre-labs/infra#318  "], ["accent", "merging  "], ["muted", "in_merge_queue"]],
-      [["fg", "ochre-labs/billing#1212  "], ["good", "ready_to_merge  "], ["muted", "ready_to_merge"]],
-      [],
-      [["faint", "# The grammar of the : bar. JSON when piped, stable IDs, host text tagged untrusted."]],
-      [],
-      [["muted", "$ "], ["fg", "█"]],
-    ],
-  },
+  // Wide text on few rows: a film shows it whole.
   agent: {
-    cols: 120,
-    rows: 35,
+    cols: 90,
+    rows: 18,
     lines: [
-      [["faint", "── agent session ─────────────────────────────────────────────────────────────────────────────────────────────────────"]],
+      [["faint", "── agent session ─────────────────────────────────────────────────────────────────────────"]],
       [],
-      [["accent", "> "], ["fg", "What broke main in api-gateway today, and is anything waiting on me?"]],
+      [["accent", "> "], ["fg", "Did my CORS change ship?"]],
       [],
-      [["muted", "  tool  "], ["accent", "landed"], ["faint", "  { repo: \"ochre-labs/api-gateway\", since: \"1d\" }"]],
-      [["muted", "  tool  "], ["accent", "next"], ["faint", "    { limit: 10 }"]],
+      [["muted", "  tool  "], ["accent", "pr_status"], ["faint", "  { pr: \"ochre-labs/api-gateway#4809\" }"]],
+      [["muted", "  tool  "], ["accent", "landed"], ["faint", "     { repo: \"ochre-labs/api-gateway\" }"]],
       [],
-      [["fg", "  Main has been red for 2 h. "], ["alert", "Tests"], ["fg", " first failed at the landing of "], ["accent", "#4790"], ["fg", " \"Bump the TLS crate to 0.24\"."]],
-      [["fg", "  It is the only change between the last green commit, ae3511d, and the first red run."]],
+      [["alert", "  Not yet."], ["fg", " It merged as ae19e1d, but "], ["alert", "Tests"], ["fg", " fails on main."]],
+      [["fg", "  It is not in a release."]],
       [],
-      [["fg", "  6 PRs wait on your review. Two have news since you looked:"]],
-      [["fg", "   • "], ["accent", "api-gateway#4812"], ["fg", "  re-review asked · 1 thread waits on you · CI fails on test (linux)"]],
-      [["fg", "   • "], ["accent", "billing#1204"], ["fg", "      re-review asked · 3 commits since your review"]],
+      [["fg", "  Main has been red since "], ["accent", "#4790"], ["fg", " \"Bump the TLS crate to 0.24\" landed,"]],
+      [["fg", "  2 h ago. Your change landed after that."]],
       [],
-      [["faint", "  ngt mcp is read-only. Writes need --allow-writes and a plan you confirm."]],
+      [["faint", "  Read-only. Writes need --allow-writes and a plan you confirm."]],
       [],
       [["accent", "> "], ["fg", "█"]],
     ],
