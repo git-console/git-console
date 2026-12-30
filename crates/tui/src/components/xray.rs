@@ -29,6 +29,7 @@ use std::sync::Arc;
 use crossterm::event::KeyCode;
 use gic_core::cache::{PrSummary, ThreadRecord};
 use gic_core::filter::{Query, Shown};
+use gic_core::markdown::BodiesCode;
 use gic_core::session::{Command, Update};
 use gic_core::web::Page;
 use gic_core::xray::compare::Step;
@@ -242,6 +243,8 @@ pub struct XrayView {
     me: Option<String>,
     /// From the PR's detail: its threads and the commit of each.
     threads: Vec<ThreadRecord>,
+    /// Their code blocks with hidden characters, for the diff.
+    code: Arc<BodiesCode>,
     thread_commits: BTreeMap<String, Option<String>>,
     threads_total: u64,
     detail_at_ms: Option<i64>,
@@ -472,12 +475,16 @@ fn author_of(first: Option<&gic_core::cache::CommentRecord>, me: Option<&str>) -
 impl XrayView {
     /// `threads`: the PR's detail, when the opener has it; the session
     /// sends it again on open.
-    pub fn new(pr: PrSummary, detail: Option<&gic_core::cache::PrDetailView>) -> Self {
+    pub fn new(
+        pr: PrSummary,
+        detail: Option<(&gic_core::cache::PrDetailView, &Arc<BodiesCode>)>,
+    ) -> Self {
         let head = pr.details.as_ref().and_then(|d| d.head_sha.clone());
         let mut v = Self {
             pr,
             me: None,
             threads: Vec::new(),
+            code: Arc::default(),
             thread_commits: BTreeMap::new(),
             threads_total: 0,
             detail_at_ms: None,
@@ -516,8 +523,8 @@ impl XrayView {
             unsearched: 0,
             searched: None,
         };
-        if let Some(d) = detail {
-            v.take_detail(d);
+        if let Some((d, code)) = detail {
+            v.take_detail(d, code);
         }
         v.build();
         v
@@ -580,8 +587,9 @@ impl XrayView {
         self
     }
 
-    fn take_detail(&mut self, d: &gic_core::cache::PrDetailView) {
+    fn take_detail(&mut self, d: &gic_core::cache::PrDetailView, code: &Arc<BodiesCode>) {
         self.threads = d.threads.clone();
+        self.code = code.clone();
         self.thread_commits = d.thread_commits.clone();
         self.threads_total = d.threads_total;
         self.detail_at_ms = Some(d.fetched_at_ms);
@@ -1310,7 +1318,7 @@ impl XrayView {
     /// The diff of the PR, with its threads and, once known, its host
     /// ID, so its writes are offered at once.
     fn diff(&self) -> super::diff::DiffView {
-        super::diff::DiffView::new(self.pr.clone(), &self.threads)
+        super::diff::DiffView::new(self.pr.clone(), &self.threads, self.code.clone())
             .with_node_id(self.node_id.clone())
     }
 
@@ -2695,7 +2703,7 @@ impl Component for XrayView {
                     self.head = Some(h);
                 }
                 if let Some(d) = &pr.detail {
-                    self.take_detail(d);
+                    self.take_detail(d, &pr.code);
                 }
                 self.detail_error = None;
                 self.rebuild(before);

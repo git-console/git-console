@@ -120,6 +120,20 @@ opt-level = 1
 [profile.dev.package.lru]
 opt-level = 1
 
+# Syntax colour has 10 s per file (`syntax::COLOUR_MAX`). Unoptimized, a
+# test's one file took 7.8 s while the other tests ran (#1030).
+[profile.dev.package.syntect]
+opt-level = 1
+
+[profile.dev.package.fancy-regex]
+opt-level = 1
+
+[profile.dev.package.regex-automata]
+opt-level = 1
+
+[profile.dev.package.regex-syntax]
+opt-level = 1
+
 # gungraun finds the measured functions by their symbols. The release
 # profile strips them, and bench inherits release. No debug info: the
 # speed job's wall-time tests use this profile too, and debug info made

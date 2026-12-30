@@ -3361,7 +3361,8 @@ impl PrDetailView {
     /// node ID for the writes the diff offers (NEX-231).
     fn diff(&self) -> super::diff::DiffView {
         let threads = self.detail.as_ref().map_or(&[][..], |d| &d.threads[..]);
-        super::diff::DiffView::new(self.pr.clone(), threads).with_node_id(self.node_id.clone())
+        super::diff::DiffView::new(self.pr.clone(), threads, self.code.clone())
+            .with_node_id(self.node_id.clone())
     }
 
     /// One thread: open ones in full with their code, resolved ones in a
@@ -4406,8 +4407,11 @@ impl Component for PrDetailView {
             CI => return Action::Ci(Box::new(self.pr.clone())),
             TREE => {
                 return Action::Push(Box::new(
-                    super::xray::XrayView::new(self.pr.clone(), self.detail.as_ref())
-                        .with_node_id(self.node_id.clone()),
+                    super::xray::XrayView::new(
+                        self.pr.clone(),
+                        self.detail.as_ref().map(|d| (d, &self.code)),
+                    )
+                    .with_node_id(self.node_id.clone()),
                 ));
             }
             DIFF => return Action::Push(Box::new(self.diff())),

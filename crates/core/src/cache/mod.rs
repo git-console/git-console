@@ -27,12 +27,12 @@ pub use issues::{
 };
 pub use issues::{SaidNow, StateRead};
 pub use read::Window;
-pub use read::bodies_code;
 pub use read::{
     CheckMedian, DriftKind, MEDIAN_FROM, PrDetailView, PrDetailsView, PrHandle, PrPreview,
     PrSummary, PrView, PrefetchPlan, PrefetchRead, PrefetchWant, ScheduleState, SectionSize,
     SectionView, SyncError, SyncStatus, WithSummary,
 };
+pub use read::{bodies_code, threads_code};
 pub use triage::{Looked, QueueAsk, repo_key as triage_key};
 pub use write::{
     CHECK_HISTORY_DAYS, CheckKind, CheckRecord, CommentRecord, CommitMessage, Conversation,

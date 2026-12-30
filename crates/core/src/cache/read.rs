@@ -347,6 +347,17 @@ impl From<PrView> for PrPreview {
     }
 }
 
+/// The threads' part of `bodies_code`.
+pub fn threads_code(
+    threads: &[ThreadRecord],
+) -> std::collections::HashMap<u64, Vec<crate::markdown::HiddenCode>> {
+    let comments = threads.iter().flat_map(|t| &t.comments);
+    comments
+        .map(|c| (c.db_id, crate::markdown::hidden_code(&c.body)))
+        .filter(|(_, blocks)| !blocks.is_empty())
+        .collect()
+}
+
 /// The code blocks with hidden characters in a detail's comments and
 /// reviews (NEX-243): `PrView::code`.
 pub fn bodies_code(detail: Option<&PrDetailView>) -> crate::markdown::BodiesCode {
@@ -355,12 +366,7 @@ pub fn bodies_code(detail: Option<&PrDetailView>) -> crate::markdown::BodiesCode
     let Some(d) = detail else {
         return out;
     };
-    for c in d.threads.iter().flat_map(|t| &t.comments) {
-        let blocks = hidden_code(&c.body);
-        if !blocks.is_empty() {
-            out.thread_comments.insert(c.db_id, blocks);
-        }
-    }
+    out.thread_comments = threads_code(&d.threads);
     for c in d.conversation.iter().flat_map(|c| &c.comments) {
         let blocks = hidden_code(&c.body);
         if !blocks.is_empty() {

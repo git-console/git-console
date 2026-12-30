@@ -69,6 +69,7 @@ use gic_core::diff::rows::{DiffRows, Inner, Layout as Rows, Row, TreeNode};
 use gic_core::diff::{
     FileDiff, FileStatus, FileText, LineKind, Span as HunkSpan, Viewed, ViewedFiles,
 };
+use gic_core::markdown::{BodiesCode, HiddenCode};
 use gic_core::review::{self, WriteKind};
 use gic_core::session::{Command, Update};
 use gic_core::syntax::{Colour, LineColours, paint};
@@ -1195,6 +1196,8 @@ pub struct DiffView {
     threads: HashSet<usize>,
     /// The PR's review threads, as its detail last brought them.
     list: Vec<ThreadRecord>,
+    /// Their code blocks with hidden characters, from the same detail.
+    code: Arc<BodiesCode>,
     /// The threads after each row with a thread on its line, by row.
     after_row: HashMap<usize, Vec<usize>>,
     /// Per file: the threads on its lines, and those whose line is not in
@@ -1386,9 +1389,11 @@ fn comment_author(c: &gic_core::cache::CommentRecord, me: Option<&str>) -> Strin
 }
 
 impl DiffView {
-    /// `threads`: the PR's review threads, to mark their lines. The PR's
-    /// detail can bring them later (NEX-158: `d` in the list).
-    pub fn new(pr: PrSummary, threads: &[ThreadRecord]) -> Self {
+    /// `threads`: the PR's review threads, to mark their lines, and
+    /// `code`: their code blocks with hidden characters, as the cache
+    /// found them (`PrView::code`). The PR's detail can bring both later
+    /// (NEX-158: `d` in the list).
+    pub fn new(pr: PrSummary, threads: &[ThreadRecord], code: Arc<BodiesCode>) -> Self {
         Self {
             pr,
             versions: None,
@@ -1402,6 +1407,7 @@ impl DiffView {
             wait: super::status::Wait::default(),
             threads: HashSet::new(),
             list: threads.to_vec(),
+            code,
             wrapped: RefCell::default(),
             wrap_left: Cell::new(WRAP_SHARE),
             wrap_share: WRAP_SHARE,
@@ -1496,7 +1502,7 @@ impl DiffView {
             left_at,
             goal: Some(goal),
             resume: false,
-            ..Self::new(pr, &[])
+            ..Self::new(pr, &[], Arc::default())
         }
     }
 
@@ -2541,7 +2547,7 @@ impl DiffView {
         let (start, steps) = (w.next, steps(th));
         let mut more = Vec::new();
         while w.next < steps && (left.get() > 0 || (must && !w.shows && w.next == start)) {
-            let bytes = text_step(th, w.next, room, &mut more);
+            let bytes = text_step(th, w.next, &self.code, room, &mut more);
             left.set(left.get().saturating_sub(bytes));
             w.next += 1;
         }
@@ -7081,12 +7087,21 @@ fn starts(text: &str, room: usize) -> Vec<(usize, usize)> {
 /// many. The steps `0..steps(th)` in order are the thread's lines. Gives
 /// the bytes it counts toward a frame's share: the comment's, and 64 for
 /// the lines it has with no text.
-fn text_step(th: &ThreadRecord, i: usize, room: usize, out: &mut Vec<TextLine>) -> usize {
+fn text_step(
+    th: &ThreadRecord,
+    i: usize,
+    code: &BodiesCode,
+    room: usize,
+    out: &mut Vec<TextLine>,
+) -> usize {
     let room = room.max(10);
     let bytes = th.comments.get(i).map_or(0, |c| c.body.len()) + 64;
     match th.comments.get(i) {
         Some(comment) if comment.minimized == Some(true) => out.push(TextLine::Hidden(i)),
-        Some(comment) => comment_lines(comment, i, room, out),
+        Some(comment) => {
+            let blocks = code.thread_comments.get(&comment.db_id);
+            comment_lines(comment, i, blocks.map_or(&[], Vec::as_slice), room, out);
+        }
         None => {}
     }
     let read = th.comments.len() as u64;
@@ -7109,10 +7124,16 @@ fn steps(th: &ThreadRecord) -> usize {
 }
 
 /// Comment `c`'s lines: who wrote it, then its text wrapped to `room`.
-fn comment_lines(comment: &CommentRecord, c: usize, room: usize, out: &mut Vec<TextLine>) {
+/// The code blocks that hold hidden characters say so (NEX-243): `blocks`
+/// are found off the UI loop, as to find them can parse the whole text.
+fn comment_lines(
+    comment: &CommentRecord,
+    c: usize,
+    blocks: &[HiddenCode],
+    room: usize,
+    out: &mut Vec<TextLine>,
+) {
     out.push(TextLine::Author(c));
-    // NEX-243: code blocks that hold hidden characters say so.
-    let blocks = gic_core::markdown::hidden_code(&comment.body);
     let mut next = 0;
     for (i, line) in comment.body.trim_end().lines().enumerate() {
         while let Some(b) = blocks.get(next).filter(|b| b.start <= i) {
@@ -8041,6 +8062,7 @@ impl Component for DiffView {
                 self.thread_commits.clone_from(&detail.thread_commits);
                 if detail.threads != self.list {
                     self.list.clone_from(&detail.threads);
+                    self.code = view.code.clone();
                     self.wrapped.borrow_mut().clear();
                     if let Some(diff) = self.diff.clone() {
                         self.mark_rows(&diff);
@@ -8290,6 +8312,15 @@ mod tests {
     use gic_core::diff::{FileStatus, PrDiff};
     use gic_proto::{Host, PrRef, PrState};
 
+    /// A view with `threads` and the blocks the cache finds in them.
+    fn view_with(threads: &[ThreadRecord]) -> DiffView {
+        let code = BodiesCode {
+            thread_comments: gic_core::cache::threads_code(threads),
+            ..BodiesCode::default()
+        };
+        DiffView::new(pr(), threads, Arc::new(code))
+    }
+
     fn pr() -> PrSummary {
         PrSummary {
             id: PrId {
@@ -8336,7 +8367,7 @@ mod tests {
     }
 
     fn view() -> DiffView {
-        let mut v = DiffView::new(pr(), &[]);
+        let mut v = DiffView::new(pr(), &[], Arc::default());
         v.set_diff(
             rows(PrDiff {
                 head_oid: "a".repeat(40),
@@ -8394,7 +8425,7 @@ mod tests {
         let line = "let total = compute_the_total();";
         let mut old = file("new\u{202e}.rs", &format!("@@ -1,2 +1 @@\n x\n-{line}"));
         old.previous_path = Some("old\u{202e}\u{1b}[31m.rs".into());
-        let mut v = DiffView::new(pr(), &[]);
+        let mut v = DiffView::new(pr(), &[], Arc::default());
         v.set_diff(
             rows(PrDiff {
                 head_oid: "a".repeat(40),
@@ -8542,7 +8573,7 @@ mod tests {
                 },
             }])
         };
-        let mut v = DiffView::new(pr(), &[]);
+        let mut v = DiffView::new(pr(), &[], Arc::default());
         v.set_diff(ordered(Order::Path), false);
         v.error = Some("rate limited".into());
         v.set_colours("c.rs", &[run(), run()]);
@@ -8614,7 +8645,7 @@ mod tests {
         assert_eq!((v.top.get(), said(&v)), (0, Some("this is the first hunk")));
 
         // Two hunks in one file: from inside the first, to the second.
-        let mut v = DiffView::new(pr(), &[]);
+        let mut v = DiffView::new(pr(), &[], Arc::default());
         v.set_diff(
             rows(PrDiff {
                 files: vec![file("a.rs", "@@ -1 +1 @@\n-a\n+b\n@@ -10 +10 @@\n-c\n+d")],
@@ -8788,7 +8819,7 @@ mod tests {
             }
         };
         let long: String = (1..=30).map(|n| format!("\n+l{n}")).collect();
-        let mut v = DiffView::new(pr(), &[]);
+        let mut v = DiffView::new(pr(), &[], Arc::default());
         v.set_diff(
             rows(PrDiff {
                 head_oid: "a".repeat(40),
@@ -8889,7 +8920,7 @@ mod tests {
     fn the_pane_shows_every_row_far_down_the_list() {
         use ratatui::Terminal;
         use ratatui::backend::TestBackend;
-        let mut v = DiffView::new(pr(), &[]);
+        let mut v = DiffView::new(pr(), &[], Arc::default());
         let files: Vec<FileDiff> = (0..40)
             .map(|i| file(&format!("f{i:02}.rs"), "@@ -1 +1 @@\n-a\n+b"))
             .collect();
@@ -8980,7 +9011,7 @@ mod tests {
             viewer_can_unresolve: None,
         };
         let marked = |threads: &[ThreadRecord]| {
-            let mut v = DiffView::new(pr(), threads);
+            let mut v = view_with(threads);
             v.set_diff(view().diff.unwrap(), true);
             let lines: Vec<(LineKind, bool)> = v
                 .diff
@@ -9050,7 +9081,7 @@ mod tests {
     }
 
     fn with_threads(threads: &[ThreadRecord]) -> DiffView {
-        let mut v = DiffView::new(pr(), threads);
+        let mut v = view_with(threads);
         v.set_diff(view().diff.unwrap(), true);
         v
     }
@@ -9127,10 +9158,7 @@ mod tests {
     /// folding never hides a thread.
     #[test]
     fn a_folded_file_keeps_its_threads_in_view() {
-        let mut v = DiffView::new(
-            pr(),
-            &[thread_on("T", "Cargo.lock", Some(1), false, &["Pin it."])],
-        );
+        let mut v = view_with(&[thread_on("T", "Cargo.lock", Some(1), false, &["Pin it."])]);
         v.set_diff(
             rows(PrDiff {
                 head_oid: "a".repeat(40),
@@ -9219,7 +9247,7 @@ mod tests {
 
     /// A view of one file with a 150-char added line, at `cols` columns.
     fn long_view(cols: usize) -> DiffView {
-        let mut v = DiffView::new(pr(), &[]);
+        let mut v = DiffView::new(pr(), &[], Arc::default());
         v.cols.set(cols);
         let long = format!("+let x = \"{}\";", "y".repeat(140));
         v.set_diff(
@@ -9313,7 +9341,7 @@ mod tests {
     #[test]
     fn a_line_past_the_row_limit_ends_in_the_cut_mark() {
         for lead in ["", "✓"] {
-            let mut v = DiffView::new(pr(), &[]);
+            let mut v = DiffView::new(pr(), &[], Arc::default());
             v.cols.set(60);
             let long = format!("+{lead}{}", "y".repeat(53 * (WRAP_ROWS + 3)));
             v.set_diff(
@@ -9375,7 +9403,7 @@ mod tests {
     /// adds stays unified. `s` cycles auto, unified and split.
     #[test]
     fn wide_diffs_split_and_s_cycles_the_layout() {
-        let mut v = DiffView::new(pr(), &[]);
+        let mut v = DiffView::new(pr(), &[], Arc::default());
         v.cols.set(SPLIT_FROM);
         v.set_diff(
             rows(PrDiff {
@@ -9420,7 +9448,7 @@ mod tests {
     /// rows above it.
     #[test]
     fn the_line_on_top_stays_on_top_when_the_width_changes() {
-        let mut v = DiffView::new(pr(), &[]);
+        let mut v = DiffView::new(pr(), &[], Arc::default());
         v.cols.set(60);
         // Three long lines, the line `z`, then twenty short ones.
         let long = format!("+let x = \"{}\";", "y".repeat(140));
@@ -9474,7 +9502,7 @@ mod tests {
     /// and kept in the rows; a frame only reads them.
     #[test]
     fn changed_words_are_found_when_the_diff_arrives() {
-        let mut v = DiffView::new(pr(), &[]);
+        let mut v = DiffView::new(pr(), &[], Arc::default());
         v.set_diff(
             rows(PrDiff {
                 head_oid: "a".repeat(40),
@@ -9596,7 +9624,7 @@ mod tests {
     /// row on top, or the header of a file that folds away.
     #[test]
     fn z_shows_and_folds_generated_files() {
-        let mut v = DiffView::new(pr(), &[]);
+        let mut v = DiffView::new(pr(), &[], Arc::default());
         v.set_diff(
             rows(PrDiff {
                 files: vec![
@@ -9630,7 +9658,7 @@ mod tests {
     /// again in view only if its colour has not come.
     #[test]
     fn colour_is_asked_for_the_view_and_two_files_ahead() {
-        let mut v = DiffView::new(pr(), &[]);
+        let mut v = DiffView::new(pr(), &[], Arc::default());
         v.set_diff(
             rows(PrDiff {
                 files: (0..6)
@@ -9660,7 +9688,7 @@ mod tests {
     /// came (the session may have dropped them); not for those that did.
     #[test]
     fn colours_that_never_came_are_asked_again_on_return() {
-        let mut v = DiffView::new(pr(), &[]);
+        let mut v = DiffView::new(pr(), &[], Arc::default());
         v.set_diff(
             rows(PrDiff {
                 files: (0..3)
@@ -9702,7 +9730,7 @@ mod tests {
             viewer_can_resolve: Some(true),
             viewer_can_unresolve: Some(false),
         };
-        let mut v = DiffView::new(pr(), &[thread("A", "a.rs"), thread("B", "c.rs")])
+        let mut v = view_with(&[thread("A", "a.rs"), thread("B", "c.rs")])
             .with_node_id(Some("PR_1".into()));
         v.set_diff(view().diff.unwrap(), true);
         let open_on = |v: &mut DiffView, id: &str| {
@@ -9742,7 +9770,7 @@ mod tests {
             viewer_can_resolve: None,
             viewer_can_unresolve: None,
         };
-        let mut v = DiffView::new(pr(), &[thread("src/a/x.rs"), thread("src/b.rs")]);
+        let mut v = view_with(&[thread("src/a/x.rs"), thread("src/b.rs")]);
         v.set_diff(
             rows(PrDiff {
                 files: ["src/a/x.rs", "src/b.rs", "z.rs"]
@@ -9768,7 +9796,7 @@ mod tests {
     }
 
     fn gapped(cols: usize) -> DiffView {
-        let mut v = DiffView::new(pr(), &[]);
+        let mut v = DiffView::new(pr(), &[], Arc::default());
         v.cols.set(cols);
         v.set_diff(
             rows(PrDiff {
@@ -9931,7 +9959,7 @@ mod tests {
 
         // 41 hidden lines are too many, 40 are not.
         for (from, left) in [(42, Some(21)), (41, Some(0))] {
-            let mut v = DiffView::new(pr(), &[]);
+            let mut v = DiffView::new(pr(), &[], Arc::default());
             v.set_diff(
                 rows(PrDiff {
                     head_oid: "a".repeat(40),
@@ -10114,7 +10142,7 @@ mod tests {
     /// 15 the second head, 16 and 17 its lines.
     fn two_hunks(threads: &[ThreadRecord]) -> DiffView {
         let added: String = (1..=12).map(|n| format!("\n+n{n}")).collect();
-        let mut v = DiffView::new(pr(), threads);
+        let mut v = view_with(threads);
         v.set_diff(
             rows(PrDiff {
                 head_oid: "a".repeat(40),
@@ -10225,7 +10253,7 @@ mod tests {
         let files: Vec<FileDiff> = (0..8)
             .map(|k| file(&format!("f{k}.rs"), "@@ -1 +1 @@\n-a\n+b"))
             .collect();
-        let mut v = DiffView::new(pr(), &[]);
+        let mut v = DiffView::new(pr(), &[], Arc::default());
         v.set_diff(
             rows(PrDiff {
                 head_oid: "a".repeat(40),
@@ -10292,7 +10320,7 @@ mod tests {
         assert_eq!(said(&v), Some("resumed at hunk 2/3 · g top"));
 
         // The marks first, then the diff.
-        let mut v = DiffView::new(pr(), &[]);
+        let mut v = DiffView::new(pr(), &[], Arc::default());
         seen(&mut v, vec![a, b]);
         v.set_diff(view().diff.unwrap(), true);
         assert_eq!(v.top.get(), 9, "c.rs's head on the second row");
@@ -10305,7 +10333,7 @@ mod tests {
         }
 
         // A thread's line wins.
-        let mut v = DiffView::new(pr(), &[]).at_line("a.rs", true, Some(2));
+        let mut v = DiffView::new(pr(), &[], Arc::default()).at_line("a.rs", true, Some(2));
         v.set_diff(view().diff.unwrap(), true);
         let goal = v.top.get();
         seen(&mut v, vec![a]);
@@ -10319,7 +10347,7 @@ mod tests {
 
     /// One file of one hunk with `body` (patch lines after the head).
     fn one_hunk(head: &str, body: &str) -> DiffView {
-        let mut v = DiffView::new(pr(), &[]);
+        let mut v = DiffView::new(pr(), &[], Arc::default());
         v.set_diff(
             rows(PrDiff {
                 head_oid: "a".repeat(40),
@@ -10454,7 +10482,7 @@ mod tests {
     fn rows_count_from_a_rebuild_and_from_coming_back() {
         let saved = |v: &DiffView| matches!(v.saves(), Some(Command::SeenHunks { hunks, .. }) if !hunks.is_empty());
         // A new head with other rows at the same places.
-        let mut v = DiffView::new(pr(), &[]);
+        let mut v = DiffView::new(pr(), &[], Arc::default());
         v.set_diff(view().diff.unwrap(), true);
         let _ = frame_at(&v, 60, 6, 0, IconSet::Unicode);
         let _ = v.saves();
@@ -10556,7 +10584,7 @@ mod tests {
     /// head, 2 to 4 its lines, 5 the second head, 6 to 8 its lines; 9
     /// `b.rs`, 10 its head, 11 and 12; 13 `lock.rs`, 14 its head, 15, 16.
     fn search_view(threads: &[ThreadRecord]) -> DiffView {
-        let mut v = DiffView::new(pr(), threads);
+        let mut v = view_with(threads);
         v.set_diff(rows(search_diff("a")), true);
         v
     }
@@ -10975,7 +11003,7 @@ mod tests {
     /// the gap's first line goes on top, and no other place.
     #[test]
     fn esc_on_a_folded_head_goes_to_its_first_line() {
-        let mut v = DiffView::new(pr(), &[]);
+        let mut v = DiffView::new(pr(), &[], Arc::default());
         let mut d = search_diff("a");
         d.files = vec![file(
             "a.rs",
@@ -11031,7 +11059,7 @@ mod tests {
         let mut d = search_diff("a");
         d.files.push(big);
         d.files_total = 4;
-        let mut v = DiffView::new(pr(), &[]);
+        let mut v = DiffView::new(pr(), &[], Arc::default());
         v.set_diff(rows(d), true);
         search_for(&mut v, "guard");
         assert_eq!(items(&v).last(), Some(&Item::NoMatch(2, 1)));
@@ -11208,7 +11236,7 @@ mod tests {
                 })
             })
             .collect();
-        let mut v = DiffView::new(pr(), &threads);
+        let mut v = view_with(&threads);
         v.wrap_share = share;
         v.wrap_left.set(share);
         v.set_diff(
@@ -11358,6 +11386,7 @@ mod tests {
             }
             out.push(TextLine::Author(c));
             // NEX-243: code blocks that hold hidden characters say so.
+            #[allow(clippy::disallowed_methods)] // The lines a view must show.
             let blocks = gic_core::markdown::hidden_code(&comment.body);
             let mut next = 0;
             for (i, line) in comment.body.trim_end().lines().enumerate() {
@@ -11400,7 +11429,7 @@ mod tests {
     /// rest.
     fn wrap_view(threads: &[ThreadRecord], far: usize, near: usize) -> DiffView {
         let lines: String = (1..=30).map(|n| format!("\n+line {n}")).collect();
-        let mut v = DiffView::new(pr(), threads);
+        let mut v = view_with(threads);
         v.wrap_share = far;
         v.near_share = near;
         v.wrap_left.set(far);
@@ -11467,7 +11496,7 @@ mod tests {
                 let want = thread_text(th, room);
                 for share in [1, 300, 5_000, usize::MAX] {
                     for must in [true, false] {
-                        let v = DiffView::new(pr(), std::slice::from_ref(th));
+                        let v = view_with(std::slice::from_ref(th));
                         v.wrap_left.set(share);
                         v.near_left.set(share);
                         let mut frames = 0;

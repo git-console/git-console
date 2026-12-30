@@ -4360,7 +4360,8 @@ impl App {
                 self.swap = false;
                 self.clear_forward();
                 self.send(Command::Open(pr.id.clone()));
-                let mut view = crate::components::diff::DiffView::new(*pr, &[]);
+                let mut view =
+                    crate::components::diff::DiffView::new(*pr, &[], std::sync::Arc::default());
                 if let Some(cmd) = view.reopen() {
                     self.send(cmd);
                 }
@@ -7264,7 +7265,8 @@ mod tests {
     fn diff_view(loaded: bool) -> crate::components::diff::DiffView {
         use gic_core::diff::{FileDiff, FileStatus, PrDiff};
         let pr = fixture_pr();
-        let mut view = crate::components::diff::DiffView::new(pr.clone(), &[]);
+        let mut view =
+            crate::components::diff::DiffView::new(pr.clone(), &[], std::sync::Arc::default());
         if loaded {
             view.update(&Update::Diff {
                 id: pr.id,

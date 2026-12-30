@@ -8130,7 +8130,8 @@ fn viewed_marks_at_the_limit_repaint_within_budget() {
     use gic_tui::components::diff::DiffView;
     let (mut app, mut term, mut commands) = queue::app_with_full_list_and_commands();
     let pr = queue::pr(0);
-    let view = DiffView::new(pr.clone(), &[]).with_node_id(Some("PR_1".into()));
+    let view =
+        DiffView::new(pr.clone(), &[], std::sync::Arc::default()).with_node_id(Some("PR_1".into()));
     app.handle_action(Action::Push(Box::new(view)));
     let files: Vec<FileDiff> = (0..3_000)
         .map(|i| FileDiff {

@@ -358,8 +358,14 @@ fn colour_lines(
         }
         // The syntaxes expect each line with its end.
         let with_end = format!("{line}\n");
-        let Ok(parts) = h.highlight_line(&with_end, &SYNTAXES) else {
-            break;
+        let parts = match h.highlight_line(&with_end, &SYNTAXES) {
+            Ok(parts) => parts,
+            // The error is about the syntax's own rules (#1030); it holds
+            // no text of the file.
+            Err(e) => {
+                tracing::warn!("a file stays plain: {e} ({})", syntax.name);
+                break;
+            }
         };
         let mut runs: Vec<Run> = Vec::new();
         let mut at = 0u32;

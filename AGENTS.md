@@ -544,7 +544,9 @@ accepted issue are closed by default.
   reviews shown line by line take their blocks from `PrView::code`
   (`cache::bodies_code`, built on the cache thread); the PR view builds
   its review and conversation rows every second, and a no-break space
-  makes `markdown::hidden_code` parse the whole body. A test that
+  makes `markdown::hidden_code` parse the whole body. The diff takes
+  them too (`DiffView::new`), and `crates/tui/clippy.toml` bans the call
+  (#1027). A test that
   changes a comment's body builds `code` again, as with `doc`.
 
 - Line diffs between two blobs (NEX-233): `similar`'s Myers breaks

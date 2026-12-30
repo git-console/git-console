@@ -10471,8 +10471,12 @@ mod diff_view {
             let mut other = with_detail(MIN).summary;
             other.id.number = 7;
             other.pr_ref.number = 7;
-            let view = gic_tui::components::diff::DiffView::new(other.clone(), &[])
-                .with_node_id(Some("PR_7".into()));
+            let view = gic_tui::components::diff::DiffView::new(
+                other.clone(),
+                &[],
+                std::sync::Arc::default(),
+            )
+            .with_node_id(Some("PR_7".into()));
             h.app
                 .handle_action(gic_tui::action::Action::Push(Box::new(view)));
             h.app.update(&Update::Diff {
@@ -10657,8 +10661,16 @@ mod diff_view {
         h.press(KeyCode::Enter);
         h.app.update(&Update::Pr(Box::new(with_suggestion())));
         let _ = commands_of(&mut h);
+        diff_comes(&mut h);
+        h.press(KeyCode::Char('n'));
+        h.press(KeyCode::Enter);
+        h
+    }
+
+    /// `d`, and the session's answer.
+    fn diff_comes(h: &mut Harness) {
         h.press(KeyCode::Char('d'));
-        let id = commands_of(&mut h)
+        let id = commands_of(h)
             .into_iter()
             .find_map(|c| match c {
                 Command::OpenDiff(id) => Some(id),
@@ -10670,9 +10682,23 @@ mod diff_view {
             diff: std::sync::Arc::new(gic_core::diff::rows::DiffRows::new(sample())),
             current: true,
         });
+    }
+
+    /// The diff never looks for hidden characters itself (#1027): it takes
+    /// what the cache found. From the list, the PR's detail comes after
+    /// the diff.
+    #[test]
+    fn a_diff_from_the_list_counts_a_threads_hidden_characters() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        diff_comes(&mut h);
+        h.app.update(&Update::Pr(Box::new(with_suggestion())));
         h.press(KeyCode::Char('n'));
         h.press(KeyCode::Enter);
-        h
+        let screen = h.screen(80, 24);
+        assert!(
+            screen.contains("◌ suggestion holds 4 hidden characters"),
+            "{screen}"
+        );
     }
 
     /// NEX-243: the unfolded thread says what the suggestion holds and
@@ -35304,6 +35330,49 @@ mod xray_view {
         assert_eq!(h.app.view_name(), "Diff");
     }
 
+    /// The tree passes the hidden characters the cache found on to the
+    /// diff (#1027), with the detail of the PR view it opens from and with
+    /// one that comes later.
+    #[test]
+    fn a_diff_from_the_tree_counts_a_threads_hidden_characters() {
+        let mut v = pr();
+        v.detail.as_mut().unwrap().threads[0].comments[0].body = SUGGESTION.into();
+        let detail = Update::Pr(Box::new(coded(v)));
+        for late in [false, true] {
+            let mut h = Harness::new(IconSet::Unicode).with(normal());
+            if !late {
+                h.press(KeyCode::Enter);
+                h.app.update(&detail);
+            }
+            h.press(KeyCode::Char('T'));
+            h.app.update(&Update::Xray {
+                id: pr().summary.id,
+                stored: std::sync::Arc::new(stored()),
+                reading: false,
+                files_of: None,
+            });
+            if late {
+                h.app.update(&detail);
+            }
+            // Commit b unfolds; its file, the thread.
+            for k in "jljj".chars() {
+                h.press(KeyCode::Char(k));
+            }
+            h.press(KeyCode::Enter);
+            assert_eq!(h.app.view_name(), "Diff", "late: {late}");
+            h.app.update(&Update::Diff {
+                id: pr().summary.id,
+                diff: std::sync::Arc::new(gic_core::diff::rows::DiffRows::new(diff_view::sample())),
+                current: true,
+            });
+            let screen = h.screen(120, 30);
+            assert!(
+                screen.contains("◌ suggestion holds 4 hidden characters"),
+                "late: {late}: {screen}"
+            );
+        }
+    }
+
     /// A diff opened from the tree offers the review writes at once: the
     /// tree passes the PR's host ID on (review of PR #274).
     #[test]
@@ -37542,7 +37611,8 @@ mod xray_view {
                 assert!(!view.available(i), "{label} is offered");
             }
             // The PR's diff with the same host ID offers them.
-            let plain = DiffView::new(pr.summary.clone(), &[]).with_node_id(Some(pr.node_id));
+            let plain = DiffView::new(pr.summary.clone(), &[], std::sync::Arc::default())
+                .with_node_id(Some(pr.node_id));
             let i = keys.iter().position(|e| e.label == "comment").unwrap();
             assert!(plain.available(i));
         }

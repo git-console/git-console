@@ -789,8 +789,12 @@ impl ColourJob {
         };
         let hunks = crate::diff::parse_patch(&patch).unwrap_or_default();
         let painted = crate::syntax::colour_file_while(&self.path, &hunks, new.as_deref(), wanted)
-            .ok()
-            .flatten()
+            .unwrap_or_else(|_| {
+                // Fixed words, as for the PR's diff: the message can quote
+                // the file (NEX-212, #1030).
+                tracing::warn!("no syntax colour for a file of a version diff");
+                None
+            })
             .and_then(|colours| paint_rows(&self.rows, &colours));
         let text = new.as_deref().filter(|_| wanted()).and_then(|new| {
             let t = FileText::new_while(&self.path, new, true, wanted);
