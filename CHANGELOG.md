@@ -1909,6 +1909,12 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- `ngt pr status --sync` no longer waits up to 90 s in a very busy repo
+  (#1054). After 10 s it starts no new part of the PRs merged since the
+  merge base, says that they are not all read, and the next call goes on
+  from there. On an llvm PR that took 86 to 90 s, a call takes 21 to 30 s.
+  A long read, also of `ngt xray path --sync`, now keeps each part it
+  read, and a new part never replaces the longer one stored before.
 - The queue lists a piece of work once (NEX-458): an issue whose fix has
   its own row takes no second row, and the PR's preview names the issue. An
   issue where someone asked you keeps its row. `ngt next` JSON keeps every

@@ -31225,7 +31225,7 @@ async fn pr_status_sync_reads_the_own_files_under_a_fresh_drift_read() {
     state.drift_bases.lock().unwrap().push_back(Ok(Some(base)));
     let pr = cache.get_pr(pr_id(1)).await.unwrap().unwrap();
     let drift_target = crate::drift::Target::of(&pr.summary).unwrap();
-    crate::drift::read(&Fake(state.clone()), &cache, &drift_target, clock)
+    crate::drift::read(&Fake(state.clone()), &cache, &drift_target, clock, None)
         .await
         .unwrap();
     assert_eq!(asked(), 1);

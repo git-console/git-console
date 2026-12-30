@@ -985,6 +985,11 @@ pub async fn fetch_pr_status<P: crate::provider::Provider>(
     read_drift(provider, cache, &pr, clock).await
 }
 
+/// A command starts no new slice of the PRs merged since the merge base
+/// after this long. In a busy repo the whole read took up to 90 s, and an agent
+/// often stops a command before that (#1054).
+const DRIFT_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// Read an open PR's base drift (NEX-387): its whole file list for its
 /// head when the cache holds none or a cut one (the PR view's rule,
 /// NEX-410), then the merge base and the PRs merged since. Not the
@@ -1052,7 +1057,7 @@ pub async fn read_drift<P: crate::provider::Provider>(
         tracing::info!("base drift: the stored read is fresh; read the PR's files only");
         return Ok(());
     }
-    let out = crate::drift::read(provider, cache, &target, clock).await?;
+    let out = crate::drift::read(provider, cache, &target, clock, Some(DRIFT_LIMIT)).await?;
     if let Some(secs) = out.retry_after_secs {
         let limit = crate::Error::RateLimited {
             host: cache.account().host.to_string(),

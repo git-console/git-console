@@ -436,12 +436,15 @@ pub struct Outcome {
 /// branch, at most `xray::path::PAGE_BUDGET` search pages (1 point each).
 /// A host error is stored with the PR (the facts read before stay) and
 /// given in `Outcome::error`; only a cache error is an `Err`. The PRs
-/// are read only while the GraphQL budget allows background reads.
+/// are read only while the GraphQL budget allows background reads. No
+/// slice of them starts after `limit`: what is not read then stays not
+/// known, and the next read goes on from the stored slices (#1054).
 pub async fn read<P: crate::provider::Provider>(
     provider: &P,
     cache: &crate::cache::Cache,
     target: &Target,
     clock: crate::session::Clock,
+    limit: Option<std::time::Duration>,
 ) -> Result<Outcome> {
     let started = clock();
     let mut out = Outcome {
@@ -498,8 +501,8 @@ pub async fn read<P: crate::provider::Provider>(
         repo,
         &target.full_name,
         &branch,
-        from,
-        started,
+        from..started,
+        limit,
     )
     .await
     {

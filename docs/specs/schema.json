@@ -21049,7 +21049,7 @@
               ]
             },
             "covered_from_ms": {
-              "description": "merged_prs: the merge times stored whole (later than `from_ms`\nwhen `partial`), and PRs whose cut file list does not name the\npath.",
+              "description": "merged_prs: the merge times stored whole (`partial`: from later\nthan `from_ms`, or to before `read_at_ms`), and PRs whose cut file list does not name the\npath.",
               "format": "int64",
               "type": [
                 "integer",

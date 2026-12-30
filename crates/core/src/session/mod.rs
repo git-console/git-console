@@ -7831,7 +7831,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         }
         let clock = self.clock;
         Some(Box::pin(async move {
-            let result = crate::drift::read(&*provider, &cache, &target, clock).await;
+            let result = crate::drift::read(&*provider, &cache, &target, clock, None).await;
             Done::DriftRead(id, cache.path().to_owned(), result)
         }))
     }

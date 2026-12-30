@@ -37,10 +37,13 @@ pub const MAX_SINCE_MS: i64 = 90 * DAY_MS;
 /// Search pages one read takes at most (50 PRs each): about 3 s each.
 /// Beyond it the window is read from its newest end and stops there.
 pub const PAGE_BUDGET: usize = 20;
-/// GitHub's search lists at most 1,000 results of a query: a window that
-/// holds more is read in halves.
+/// GitHub's search lists at most 1,000 results of a query.
 pub const SEARCH_CAP: u64 = 1_000;
 pub const PAGE_SIZE: u64 = 50;
+/// A window of more than `SLICE_PAGES + 1` pages is read in slices of
+/// about `SLICE_PAGES`, each stored on its own: a read that stops early
+/// keeps what it read, and the next one goes on from there (#1054).
+const SLICE_PAGES: u64 = 3;
 /// A merged PR's files ngt reads, and its reviews (each person's last).
 pub const FILES_LISTED: u64 = 100;
 pub const REVIEWS_LISTED: u64 = 20;
@@ -327,8 +330,9 @@ pub struct StoredFacts {
 pub enum State {
     /// Every item ngt looked at is known.
     Complete,
-    /// Known only from a later time than asked (`covered_from_ms`), or
-    /// some items are not known.
+    /// Known only from a later time than asked (`covered_from_ms`), or to
+    /// an earlier one than the last read (`covered_to_ms`), or some items
+    /// are not known.
     Partial,
     /// Whole in time, but some PRs' file lists are cut.
     Cut,
@@ -394,8 +398,8 @@ pub struct Merged {
     /// The default branch the PRs were merged into.
     pub branch: Option<String>,
     pub read_at_ms: Option<i64>,
-    /// The merge times shown are whole from here (later than the start
-    /// asked for when `Partial`) to `covered_to_ms`.
+    /// The merge times shown are whole from here to `covered_to_ms`.
+    /// `Partial`: from later than asked, or to before `read_at_ms`.
     pub covered_from_ms: Option<i64>,
     pub covered_to_ms: Option<i64>,
     /// Newest merge first.
@@ -688,7 +692,8 @@ fn merged(path: &str, stored: &Stored, from_ms: i64, facts: Option<&StoredFacts>
         })
         .collect();
     let cut: Vec<MergedPr> = stored.merged_cut.iter().filter(shown).cloned().collect();
-    let state = if w.from_ms > from_ms {
+    // A read that ended early stored no window up to its own time.
+    let state = if w.from_ms > from_ms || w.to_ms < w.fetched_at_ms {
         State::Partial
     } else if !cut.is_empty() {
         State::Cut
@@ -903,26 +908,31 @@ pub async fn read<P: crate::provider::Provider>(
         repo_id,
         &full_name,
         &branch,
-        started - ask.since_ms,
-        started,
+        started - ask.since_ms..started,
+        None,
     )
     .await
 }
 
-/// Read the merged PRs of a repo's default branch `branch` from
-/// `want_from` to `started` that the cache does not hold yet, newest
-/// first, at most `PAGE_BUDGET` pages, and store each slice read whole
-/// (NEX-234; base drift reads its PRs here too, NEX-387). The store
+/// Read the PRs merged into a repo's default branch `branch` in `want`
+/// that the cache does not hold yet, newest first, at most `PAGE_BUDGET`
+/// pages, and store each slice read whole (NEX-234; base drift reads its
+/// PRs here too, NEX-387). `want` ends when this read started. The store
 /// drops a slice of another branch than the stored path facts'.
+/// What is newer than the stored window comes oldest first: each slice
+/// then meets the window, and a read that stops early never replaces a
+/// long window with a short one. `limit`: start no slice after this long,
+/// but store at least one, so that repeated reads finish (#1054).
 pub async fn read_merged<P: crate::provider::Provider>(
     provider: &P,
     cache: &crate::cache::Cache,
     repo_id: u64,
     full_name: &str,
     branch: &str,
-    want_from: i64,
-    started: i64,
+    want: std::ops::Range<i64>,
+    limit: Option<std::time::Duration>,
 ) -> Result<Outcome> {
+    let (want_from, started) = (want.start, want.end);
     let stored = cache
         .merged_window(repo_id, branch.to_owned())
         .await?
@@ -936,18 +946,24 @@ pub async fn read_merged<P: crate::provider::Provider>(
         started,
         budget: PAGE_BUDGET,
         pages: 0,
+        stop_at: limit.map(|l| tokio::time::Instant::now() + l),
     };
-    let newer_from = stored.map_or(want_from, |w| want_from.max(w.to_ms - MARGIN_MS));
-    let mut complete = walk.slices(newer_from, started).await?;
+    let mut complete = match stored {
+        Some(w) => {
+            let from = want_from.max(w.to_ms - MARGIN_MS);
+            walk.slices(from, started, Order::OldestFirst).await?
+        }
+        None => walk.slices(want_from, started, Order::NewestFirst).await?,
+    };
     if complete {
-        // The window as stored now: a newer slice that did not meet the
-        // old window replaced it (the newer gap read in halves). What it
-        // lacks is read again, from the window's start back.
+        // The window as stored now. What it lacks is read from its start
+        // back.
         let now = cache.merged_window(repo_id, walk.branch.clone()).await?;
         complete = match now {
             Some(w) if w.to_ms >= started && w.from_ms <= want_from => true,
             Some(w) if w.to_ms >= started => {
-                walk.slices(want_from, w.from_ms + MARGIN_MS).await?
+                walk.slices(want_from, w.from_ms + MARGIN_MS, Order::NewestFirst)
+                    .await?
                     && cache
                         .merged_window(repo_id, walk.branch.clone())
                         .await?
@@ -971,28 +987,51 @@ struct Walk<'a, P> {
     started: i64,
     budget: usize,
     pages: usize,
+    /// No slice starts after this, once `slices` stored one.
+    stop_at: Option<tokio::time::Instant>,
+}
+
+/// Which slice of a window goes first: the one that meets the stored
+/// window, or the newest when nothing is stored.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Order {
+    OldestFirst,
+    NewestFirst,
 }
 
 impl<P: crate::provider::Provider> Walk<'_, P> {
-    /// Read `from..to` whole, newest slice first, and store each slice.
-    /// A slice that holds more than the search lists, or more pages than
-    /// are left, is read in halves. `false`: the budget ended first.
-    async fn slices(&mut self, from: i64, to: i64) -> Result<bool> {
+    /// Read `from..to` whole in slices, and store each. `false`: the
+    /// budget or the time ended first. It stores at least one slice also
+    /// when the time is over: the last hours read again would else take
+    /// all of a short read, each time.
+    async fn slices(&mut self, from: i64, to: i64, order: Order) -> Result<bool> {
         let mut todo = vec![(from, to)];
+        let mut stored_one = false;
         while let Some((a, b)) = todo.pop() {
-            if self.budget == 0 {
+            let late = self
+                .stop_at
+                .is_some_and(|at| tokio::time::Instant::now() >= at);
+            if self.budget == 0 || (late && stored_one) {
                 return Ok(false);
             }
             let first = self.page(a, b, None).await?;
-            let pages = usize::try_from(first.count.div_ceil(PAGE_SIZE)).unwrap_or(usize::MAX);
-            if first.count > SEARCH_CAP || pages > self.budget + 1 {
-                if b - a <= MIN_SLICE_MS {
-                    return Ok(false);
+            let pages = first.count.div_ceil(PAGE_SIZE);
+            let most = (b - a) / MIN_SLICE_MS;
+            if pages > SLICE_PAGES + 1 && most >= 2 {
+                let n = i64::try_from(pages.div_ceil(SLICE_PAGES))
+                    .unwrap_or(i64::MAX)
+                    .clamp(2, most);
+                let at = |i: i64| if i == n { b } else { a + (b - a) / n * i };
+                let parts = (0..n).map(|i| (at(i), at(i + 1)));
+                // The last one pushed is read first.
+                match order {
+                    Order::NewestFirst => todo.extend(parts),
+                    Order::OldestFirst => todo.extend(parts.rev()),
                 }
-                let mid = a + (b - a) / 2;
-                todo.push((a, mid));
-                todo.push((mid, b));
                 continue;
+            }
+            if first.count > SEARCH_CAP || pages > self.budget as u64 + 1 {
+                return Ok(false);
             }
             let mut prs = first.prs;
             let mut next = first.next;
@@ -1016,6 +1055,7 @@ impl<P: crate::provider::Provider> Walk<'_, P> {
                     },
                 )
                 .await?;
+            stored_one = true;
         }
         Ok(true)
     }

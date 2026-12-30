@@ -2171,15 +2171,18 @@ only when the stored field of its own direction is 0.
       facts and the path's kind. Facts read before the stored ones change
       nothing. A new default branch (or none) drops the merged PRs and the
       window of the old one.
-    - Merged PRs come from GitHub's search, in slices of merge times,
-      newest first. A slice is stored only when every page of it was
+    - Merged PRs come from GitHub's search, in slices of merge times:
+      what is newer than the window oldest first, so that each slice
+      meets it, then the rest newest first (#1054). A slice is stored only when every page of it was
       read, in one transaction with the window: a failure keeps what
       came before and stores nothing of its slice. Base drift (rule 72)
       stores slices for a repo with no path facts: its read found the
       default branch, and rows of another branch go in the same
-      transaction. A slice that holds more
-      than the search lists (1,000) is read in halves; one read takes at
-      most 20 pages. The window grows only by a slice that meets it;
+      transaction. A range of more than
+      4 pages is read in even slices of about 3; one read takes at most
+      20 pages. After a read that ended early the window's end can be
+      before its `fetched_at_ms`: the newest merges are then not known,
+      and the path says `partial`. The window grows only by a slice that meets it;
       otherwise the newer window stays. A PR read before its stored row
       changes nothing; a slice of another branch than the stored facts'
       is dropped. A new read starts an hour before the window's end:

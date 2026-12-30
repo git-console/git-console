@@ -1292,6 +1292,11 @@ fn xray_path_human(meta: &Value, rows: &[Value], now_ms: i64) -> String {
             "complete" => String::new(),
             "not_read" => " · not read: run with --sync".to_owned(),
             "partial" if r["name"] == "open_prs" => " · some files not known".to_owned(),
+            // A read that ended early: the newest merges are missing.
+            "partial" if r["covered_to_ms"].as_i64() < r["read_at_ms"].as_i64() => format!(
+                " · not read whole after {}: run with --sync",
+                ago(&r["covered_to_ms"]).unwrap_or_default()
+            ),
             "partial" => format!(
                 " · whole only from {}: run with --sync",
                 ago(&r["covered_from_ms"]).unwrap_or_default()

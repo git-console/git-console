@@ -11057,22 +11057,20 @@ mod xray_path {
         secs * 1000
     }
 
-    /// The newer gap of a later read is read in halves, and its newest
-    /// slice does not meet the stored window: it replaces it. The read
-    /// then reads the window's old part again, and says it is complete
-    /// only when the stored window covers what was asked.
+    /// The newer gap of a later read is read in slices, and so is what
+    /// the window lacks at its start. The read says it is complete only
+    /// when the stored window covers what was asked.
     #[tokio::test]
-    async fn a_newer_gap_read_in_halves_keeps_the_window_whole() {
+    async fn a_newer_gap_read_in_slices_keeps_the_window_whole() {
         let (server, gh) = setup().await;
         good(&server).await;
-        let cache = scratch("halves");
+        let cache = scratch("slices");
         let ask = Ask::new("cli/cli", "pkg/cmd/auth/refresh/refresh.go", Some("2d")).unwrap();
         ngt_core::xray::path::read(&gh, &cache, &ask, clock)
             .await
             .unwrap();
         // Four days later, ten days back: a slice longer than two days
-        // holds more than the search lists, so each is read in halves;
-        // the slices that fit hold no new merge.
+        // says it holds too much for one; the others hold no new merge.
         let later = MockServer::start_async().await;
         let facts = fixture("path_facts_cli.json");
         later
@@ -11092,7 +11090,7 @@ mod xray_path {
                     let range = q.rsplit("merged:").next().unwrap_or_default();
                     let (a, b) = range.split_once("..").unwrap();
                     let count = if ms(b) - ms(a) > 2 * 86_400_000 {
-                        5_000
+                        700
                     } else {
                         0
                     };
@@ -11134,6 +11132,161 @@ mod xray_path {
         assert_eq!(view.merged.state, State::Complete);
         // The merged PRs read before stay.
         assert_eq!(view.merged.rows.len(), 7);
+    }
+
+    /// The other way round.
+    fn iso(ms: i64) -> String {
+        let (day, start) = ngt_core::landed::utc_day(ms);
+        let s = (ms - start) / 1000;
+        format!("{day}T{:02}:{:02}:{:02}Z", s / 3600, s / 60 % 60, s % 60)
+    }
+
+    /// A repo that merges a PR every ten minutes, as the busiest do:
+    /// each search answers from its range, 50 to a page.
+    async fn busy() -> (MockServer, GitHub) {
+        const EVERY: i64 = 600_000;
+        let server = MockServer::start_async().await;
+        let node = fixture("merged_files_cli.json")["data"]["search"]["nodes"][0].clone();
+        let facts = fixture("path_facts_cli.json");
+        server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.respond_with(move |req| {
+                    let body: Value = serde_json::from_slice(req.body_ref()).unwrap();
+                    let ok = HttpMockResponse::builder().status(200);
+                    let Some(q) = body["variables"]["q"].as_str() else {
+                        return ok.body(facts.to_string()).build();
+                    };
+                    let (a, b) = q
+                        .rsplit("merged:")
+                        .next()
+                        .unwrap()
+                        .split_once("..")
+                        .unwrap();
+                    let (first, last) = ((ms(a) + EVERY - 1) / EVERY, ms(b) / EVERY);
+                    let skip = body["variables"]["after"].as_str();
+                    let skip = skip.map_or(0, |s| s.parse::<i64>().unwrap());
+                    let nodes: Vec<Value> = (first..=last)
+                        .rev()
+                        .skip(usize::try_from(skip).unwrap())
+                        .take(50)
+                        .map(|n| {
+                            let mut pr = node.clone();
+                            pr["number"] = json!(n);
+                            pr["mergedAt"] = json!(iso(n * EVERY));
+                            pr
+                        })
+                        .collect();
+                    let count = (last - first + 1).max(0);
+                    ok.body(
+                        json!({ "data": { "search": {
+                            "issueCount": count,
+                            "pageInfo": {
+                                "hasNextPage": skip + 50 < count.min(1_000),
+                                "endCursor": (skip + 50).to_string(),
+                            },
+                            "nodes": nodes } } })
+                        .to_string(),
+                    )
+                    .build()
+                });
+            })
+            .await;
+        let gh = GitHub::new(
+            Client::for_local_test(
+                &format!("{}/graphql", server.base_url()),
+                SecretString::from(TOKEN.to_owned()),
+                fast(),
+            )
+            .unwrap(),
+        );
+        (server, gh)
+    }
+
+    /// #1054: a read with no time left stores one slice, says that it is
+    /// not complete, and the next one goes on from there: the stored
+    /// window only grows. In the end it holds every PR.
+    #[tokio::test]
+    async fn short_reads_of_a_busy_repo_finish_its_window() {
+        const DAY: i64 = 86_400_000;
+        let (_server, gh) = busy().await;
+        let cache = scratch("short");
+        let ask = |days: &str| Ask::new("cli/cli", "skills", Some(days)).unwrap();
+        let window = || async {
+            let w = cache.merged_window(212_613_049, "trunk".into()).await;
+            w.unwrap().unwrap()
+        };
+        let from = NOW - 10 * DAY;
+        let read = |started: i64| {
+            ngt_core::xray::path::read_merged(
+                &gh,
+                &cache,
+                212_613_049,
+                "cli/cli",
+                "trunk",
+                from..started,
+                Some(Duration::ZERO),
+            )
+        };
+        let facts = gh.path_facts("cli/cli", "skills").await.unwrap();
+        cache
+            .record_path_facts("skills".into(), facts, NOW)
+            .await
+            .unwrap();
+        let mut held = 0;
+        let mut reads = 0;
+        loop {
+            let out = read(NOW).await.unwrap();
+            reads += 1;
+            assert!(out.pages <= 7, "{out:?}");
+            let w = window().await;
+            assert_eq!(w.to_ms, NOW);
+            assert!(w.to_ms - w.from_ms > held, "read {reads}: {w:?}");
+            held = w.to_ms - w.from_ms;
+            let view = cache.xray_path(ask("10d"), NOW).await.unwrap();
+            if out.complete {
+                assert_eq!(view.merged.state, State::Complete);
+                assert_eq!(view.merged.rows.len(), 10 * 144 + 1);
+                break;
+            }
+            assert_eq!(view.merged.state, State::Partial);
+        }
+        assert!(reads > 5, "{reads}");
+
+        // Four days later: what is new comes oldest first, so the ten
+        // days stay, and the view says that the newest are not read.
+        let later = NOW + 4 * DAY;
+        let mut to = NOW;
+        loop {
+            let out = read(later).await.unwrap();
+            let w = window().await;
+            assert_eq!(w.from_ms, from);
+            assert!(w.to_ms > to, "{w:?}");
+            to = w.to_ms;
+            let view = cache.xray_path(ask("14d"), later).await.unwrap();
+            if out.complete {
+                assert_eq!((to, view.merged.state), (later, State::Complete));
+                assert_eq!(view.merged.rows.len(), 14 * 144 + 1);
+                break;
+            }
+            assert_eq!(view.merged.state, State::Partial);
+        }
+    }
+
+    /// #1054: the page budget goes into slices that are kept, not into
+    /// looking for one that fits.
+    #[tokio::test]
+    async fn a_read_that_ends_at_its_page_budget_keeps_its_pages() {
+        let (_server, gh) = busy().await;
+        let cache = scratch("budget");
+        let ask = Ask::new("cli/cli", "skills", Some("30d")).unwrap();
+        let out = ngt_core::xray::path::read(&gh, &cache, &ask, clock)
+            .await
+            .unwrap();
+        assert_eq!((out.pages, out.complete), (20, false));
+        let view = cache.xray_path(ask, NOW).await.unwrap();
+        assert_eq!(view.merged.state, State::Partial);
+        assert!(view.merged.rows.len() >= 750, "{}", view.merged.rows.len());
     }
 
     /// A read stores the facts and the window's PRs; the view counts
@@ -13338,7 +13491,7 @@ mod drift_store {
                     .json_body(fixture("drift_merged_rust_main.json"));
             })
             .await;
-        let out = ngt_core::drift::read(&client(&server, fast()), &cache, &target, clock)
+        let out = ngt_core::drift::read(&client(&server, fast()), &cache, &target, clock, None)
             .await
             .unwrap();
         assert_eq!((out.pages, out.complete, out.error), (1, true, None));
@@ -13385,7 +13538,7 @@ mod drift_store {
                     .json_body(fixture("drift_merged_rust_main.json"));
             })
             .await;
-        ngt_core::drift::read(&client(&server, fast()), &cache, &target, clock)
+        ngt_core::drift::read(&client(&server, fast()), &cache, &target, clock, None)
             .await
             .unwrap();
         let first = read_of(moved(&cache, &target).await);
@@ -13439,9 +13592,10 @@ mod drift_store {
                     send(then);
                 })
                 .await;
-            let out = ngt_core::drift::read(&client(&server, slow.clone()), &cache, &target, later)
-                .await
-                .unwrap();
+            let out =
+                ngt_core::drift::read(&client(&server, slow.clone()), &cache, &target, later, None)
+                    .await
+                    .unwrap();
             assert_eq!(out.error, Some(*code), "{name}");
             let after = read_of(moved(&cache, &target).await);
             let failed = after.failed.clone().unwrap();
@@ -13467,9 +13621,10 @@ mod drift_store {
                     send(then);
                 })
                 .await;
-            let out = ngt_core::drift::read(&client(&server, slow.clone()), &cache, &target, later)
-                .await
-                .unwrap();
+            let out =
+                ngt_core::drift::read(&client(&server, slow.clone()), &cache, &target, later, None)
+                    .await
+                    .unwrap();
             assert_eq!(out.error, Some(*code), "{name}");
             let after = read_of(moved(&cache, &target).await);
             assert_eq!(after.prs, before.prs, "{name}");
@@ -13490,7 +13645,7 @@ mod drift_store {
                     .json_body(json!({ "message": "Not Found" }));
             })
             .await;
-        let out = ngt_core::drift::read(&client(&server, fast()), &cache, &target, later)
+        let out = ngt_core::drift::read(&client(&server, fast()), &cache, &target, later, None)
             .await
             .unwrap();
         assert_eq!(out.error, Some(ErrorCode::NotFound));

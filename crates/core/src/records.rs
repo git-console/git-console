@@ -4467,8 +4467,8 @@ pub struct XrayPathSection {
     pub looked_at: Option<usize>,
     pub not_known: Option<usize>,
     pub problems: Vec<String>,
-    /// merged_prs: the merge times stored whole (later than `from_ms`
-    /// when `partial`), and PRs whose cut file list does not name the
+    /// merged_prs: the merge times stored whole (`partial`: from later
+    /// than `from_ms`, or to before `read_at_ms`), and PRs whose cut file list does not name the
     /// path.
     pub covered_from_ms: Option<i64>,
     pub covered_to_ms: Option<i64>,
