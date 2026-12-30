@@ -3064,6 +3064,9 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- A change that landed more than a month ago keeps its release in the PR
+  view, `pr status` and the issue path (#1028). When that release got older
+  than 31 days, ngt could name the next release, or say "not released".
 - ngt goes on when gh's token expires (#1020). Since gh 2.108 a new
   sign-in's token lasts 8 hours. Every read now asks gh for the new token
   once and goes out again; before, a diff, `:landed`, Activity and the

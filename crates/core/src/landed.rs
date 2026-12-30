@@ -3464,7 +3464,7 @@ pub struct StoredTag {
     /// The chain number of the newest chain commit it holds; 0 when it
     /// holds none. `None`: not known (not tried yet, held back by
     /// `PLACES_PER_SYNC`, or not proved). A release published before the
-    /// reach holds no commit that landed in it: 0, never placed (#879).
+    /// reach (#879) keeps the place it has, and costs no compare for one.
     pub base_seq: Option<i64>,
     /// Only for a stable release in the part of the list read whole, of a
     /// repo whose lines go by branch point (#879,
@@ -3723,7 +3723,9 @@ pub fn unreleased(
     let unplaced = |after: Option<i64>| {
         tags.iter()
             .filter(|t| !t.moving && t.base_seq.is_none())
-            .filter(|t| after.is_none_or(|l| t.tag.at_ms >= l))
+            // One from before the reach holds no commit of it, and waits
+            // for no compare.
+            .filter(|t| t.tag.at_ms >= after.unwrap_or_else(|| tags_from(read_ms)))
             .max_by_key(|t| t.tag.at_ms)
             .map(|t| Unreleased::Unknown(NotKnown::Unplaced(t.tag.name.clone())))
     };
@@ -3756,16 +3758,20 @@ pub fn unreleased(
         return Unreleased::Unknown(NotKnown::Unplaced(bare.name.clone()));
     }
     // A cut list misses releases published before its end: one of them
-    // may hold a commit that landed before that end. The list also holds
-    // releases from before the reach (#879), but they are never placed
-    // (`base_seq` 0), and none can hold a waiting commit: the stored chain
-    // is pruned to the oldest landing in reach, so `commits` counts only
-    // chain commits that landed in it. A waiting commit whose landing is
+    // may hold a commit that landed before that end. A release from
+    // before the reach (#879) can have no place; the check above leaves
+    // out only those published before the oldest waiting commit landed. A
+    // waiting commit whose landing is
     // not stored (pruned, or never listed by GitHub) may be in a release
     // the list missed.
     let whole = state
         .complete_from_ms
         .is_some_and(|from| oldest_landed_ms.is_some_and(|l| from <= l));
+    // The newest release left the reach, and the commit after it is
+    // stored no more: nothing says since when the others wait (#1028).
+    if oldest_landed_ms.is_none() && newest.tag.at_ms < tags_from(read_ms) {
+        return Unreleased::Unknown(NotKnown::NoneInReach);
+    }
     if !whole {
         return Unreleased::Unknown(NotKnown::Cut);
     }
@@ -5070,15 +5076,6 @@ async fn releases<P: crate::provider::Provider>(
     let point_of = |tag: &Tag, moving: bool, points: &HashMap<String, BranchPoint>| {
         (points.get(tag.name.as_str()).copied()).filter(|_| !moving)
     };
-    // #879: the releases published before the reach stay for the release
-    // rhythm. Each holds no commit that landed in reach: it is not placed,
-    // which would cost a compare each.
-    let old_tag = |tag: Tag, moving: bool, points: &HashMap<String, BranchPoint>| StoredTag {
-        base_seq: (!moving).then_some(0),
-        branch_point: point_of(&tag, moving, points),
-        tag,
-        moving,
-    };
     // Nothing to place and nothing new read: keep the chain as it is. A
     // tag at another commit reads the chain: a rewrite can have moved it.
     if reader.is_none()
@@ -5096,11 +5093,10 @@ async fn releases<P: crate::provider::Provider>(
             .into_iter()
             .map(|tag| {
                 let moving = moved_before(&tag);
-                if tag.at_ms < from {
-                    return old_tag(tag, moving, &points);
-                }
                 StoredTag {
-                    base_seq: placed(&tag).filter(|_| !moving),
+                    base_seq: placed(&tag)
+                        .or_else(|| work.chain.get(&tag.commit_oid).copied())
+                        .filter(|_| !moving),
                     branch_point: point_of(&tag, moving, &points),
                     tag,
                     moving,
@@ -5172,10 +5168,6 @@ async fn releases<P: crate::provider::Provider>(
     .await;
     for tag in list.tags {
         let moving = moves(&tag, rewrite);
-        if tag.at_ms < from {
-            tags.push(old_tag(tag, moving, &points));
-            continue;
-        }
         // A tag at another commit is placed again: the rewrite moved it.
         let kept = placed(&tag).filter(|s| {
             !moving && !changed(&tag) && !update.reset && update.cut_above.is_none_or(|c| *s <= c)
@@ -5191,9 +5183,11 @@ async fn releases<P: crate::provider::Provider>(
             // A first parent below the stored chain: it holds no commit in
             // reach.
             Some(0)
-        } else if places == 0 {
-            // Placed by a later sync; until then, what it holds is not
-            // known.
+        } else if tag.at_ms < from || places == 0 {
+            // Published before the reach (#879), it holds no commit that
+            // landed in it: not worth a compare. Or placed by a later
+            // sync. Until then, what it holds is not known: a stored
+            // landing from before the reach may be in it.
             None
         } else {
             places -= 1;
@@ -6926,6 +6920,45 @@ mod tests {
             unreleased(&tags, &r.state, Some(40), Some((Some(40), 0)), Some(1)),
             Unreleased::Unknown(NotKnown::NoneInReach)
         );
+    }
+
+    /// #1028: the last release is from before the reach and keeps its
+    /// place. When the landing after it is stored no more, no release in
+    /// reach holds a commit: the list of releases is not the cause.
+    #[test]
+    fn an_old_release_that_kept_its_place_is_not_a_cut_list() {
+        const DAY: i64 = 86_400_000;
+        let read = 100 * DAY;
+        let of = |age: i64, landed: Option<i64>| {
+            let tag = Tag {
+                name: "v1".into(),
+                commit_oid: "a".repeat(40),
+                at_ms: read - age * DAY,
+                prerelease: false,
+                latest: true,
+            };
+            let tags = [StoredTag {
+                tag,
+                moving: false,
+                base_seq: Some(5),
+                branch_point: None,
+            }];
+            let state = TagState {
+                bare: None,
+                source: Some(TagSource::Releases),
+                synced_ms: Some(read),
+                complete_from_ms: Some(0),
+                only_prereleases: false,
+            };
+            unreleased(&tags, &state, Some(12), Some((Some(12), 0)), landed)
+        };
+        let unknown = Unreleased::Unknown;
+        assert_eq!(of(45, None), unknown(NotKnown::NoneInReach));
+        assert_eq!(of(20, None), unknown(NotKnown::Cut));
+        let Unreleased::Known(w) = of(45, Some(read - 44 * DAY)) else {
+            panic!("the landing after it is stored");
+        };
+        assert_eq!((w.tag.as_str(), w.commits), ("v1", 7));
     }
 
     /// vercel/next.js: the newest release by place is a pre-release from

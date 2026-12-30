@@ -1110,8 +1110,9 @@ only when the stored field of its own direction is 0.
     days until the list holds 6 batches of releases that can start a
     release line, at most 4 pages (#879, rule 109): the release rhythm
     needs them. Releases
-    published before the 30 days hold no commit that landed in them:
-    `base_seq` 0, never placed. `release_tags` holds the last list as a whole,
+    published before the 30 days hold no commit that landed in them: such
+    a release keeps the place it has, and costs no compare for one (rule
+    114). `release_tags` holds the last list as a whole,
     with the time each was published, from which time the list is
     complete (`landed_sync.tags_complete_from_ms`), and where it came from
     (`releases`, `tags`, or `none`: the repo has neither). A prerelease
@@ -1162,8 +1163,9 @@ only when the stored field of its own direction is 0.
     the chain (rule 39) can move the chain to the tip without a read; when
     a release with no place was published after the oldest waiting commit
     landed; when the list is complete only from after that landing, or
-    that landing is not stored (the list never holds a release from before
-    the reach); when no release in reach has a place above 0; and when
+    that landing is not stored; when no release has a
+    place above 0, or only one from before the reach and the landing after
+    it is not stored (rule 114); and when
     nothing landed in reach, since the sync then reads no releases. A
     row's time to release is its first release's `at_ms` less its landing,
     for `releases` only, and only when not negative.
@@ -1866,9 +1868,7 @@ only when the stored field of its own direction is 0.
       lowest row, if that row is still the lowest. When the numbers
       would reach 0, every row and every placed tag (`base_seq > 0`)
       moves up first, above the old top. Tags placed below the chain
-      (`base_seq = 0`) are placed again at the next read of releases,
-      but not those published before the reach (#879): they hold no
-      commit that landed in it.
+      (`base_seq = 0`) are placed again at the next read of releases.
     - What the read below finds is checked against the tip in the same
       sync: the read of releases then reads from the tip, even with no
       release to place. A sync whose read resets the chain, or cuts it
@@ -4062,9 +4062,8 @@ No CLI or MCP command starts this optional work.
       in neither. The read stops at the
       release that completes them; the list is whole from the oldest
       release it looked at (by creation), or from the oldest release
-      ever when the pages ended. Such a release has `base_seq` 0: it
-      holds no commit that landed in the reach, and a chain reset or a
-      walk below the chain never sets it to NULL. A release in the reach
+      ever when the pages ended. Such a release has a `base_seq` only as
+      rule 114 says. A release
       keeps its `base_seq` when the prune removes its chain row
       (`unreleased` counts from it). The rhythm never reads `base_seq`
       (final review of #979).
@@ -4146,6 +4145,26 @@ No CLI or MCP command starts this optional work.
     The attempt whose jobs GitHub answered with 404. It is not asked again;
     a newer attempt is. Before, 20 deleted runs cost 20 requests in each
     sync, and hid the older runs from the read.
+114. A release older than the reach keeps its place (schema step 113,
+    #1028).
+    - A release published before the reach (31 days) keeps the `base_seq`
+      it was given in it. One with none, whose commit is on the stored
+      chain, gets that commit's number. Else it stays NULL, not known, and
+      ngt pays no compare for it: it holds no commit that landed in the
+      reach, but it can hold an older stored landing. Before, each was
+      stored as 0, "holds no chain commit", and such a landing was shown
+      in the next release or as not released.
+    - `NotKnown::Unplaced` names only a release that can hold a commit of
+      the reach: one published before it does not make "what waits to
+      ship" not known.
+    - The step sets the 0s of releases from before the reach to NULL. It
+      changes data only:
+    ```sql
+    UPDATE release_tags SET base_seq = NULL
+      WHERE base_seq = 0
+        AND at_ms < (SELECT s.tags_success_ms - 2678400000 FROM landed_sync s
+                     WHERE s.repo_db_id = release_tags.repo_db_id);
+    ```
 
 ## Tests the implementation must have
 
@@ -4216,6 +4235,9 @@ No CLI or MCP command starts this optional work.
   commit it holds, and only when a compare proves it; a cache from
   before step 59 places its 0s again and keeps every other placement
   (rule 20).
+- A release keeps its place when it gets older than the reach; a cache
+  from before step 113 has no place for such a release, and keeps every
+  other one (rule 114).
 - A push's PR read is stored at the PR's head then; a push shows it
   only at its own head, else as a later size; a failed read stores no
   PR and backs off, with a strike only for a push that failed alone; a

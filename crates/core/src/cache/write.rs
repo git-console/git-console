@@ -6023,7 +6023,7 @@ pub(super) fn record_landed(
     )
     .map_err(|e| Error::cache("store landed sync", e))?;
     if let Some(c) = &l.chain {
-        record_chain(&tx, repo, c, crate::landed::tags_from(now_ms))?;
+        record_chain(&tx, repo, c)?;
     }
     match &l.releases {
         None => {}
@@ -6091,7 +6091,7 @@ pub(super) fn record_landed(
         }
     }
     if let Some(b) = &l.chain_below {
-        record_chain_below(&tx, repo, b, crate::landed::tags_from(now_ms))?;
+        record_chain_below(&tx, repo, b)?;
     }
     record_chain_reverts(&tx, repo, &l.reverts)?;
     match &l.frontier {
@@ -6197,21 +6197,18 @@ fn old_copy(
 }
 
 /// Bring the stored first-parent chain up to a read (NEX-65). Tags placed
-/// on rows that go lose their place. Not those published before `from`
-/// (the reach, #879): they hold no commit that landed in it, and are
-/// never placed (`base_seq` 0).
+/// on rows that go lose their place.
 fn record_chain(
     tx: &rusqlite::Transaction<'_>,
     repo: i64,
     c: &crate::landed::ChainUpdate,
-    from: i64,
 ) -> Result<()> {
     if c.reset {
         tx.execute("DELETE FROM main_chain WHERE repo_db_id = ?1", [repo])
             .map_err(|e| Error::cache("reset the branch chain", e))?;
         tx.execute(
-            "UPDATE release_tags SET base_seq = NULL WHERE repo_db_id = ?1 AND at_ms >= ?2",
-            params![repo, from],
+            "UPDATE release_tags SET base_seq = NULL WHERE repo_db_id = ?1",
+            [repo],
         )
         .map_err(|e| Error::cache("reset release places", e))?;
     } else if let Some(cut) = c.cut_above {
@@ -6241,13 +6238,10 @@ fn record_chain(
 /// (NEX-175), if that row is still the lowest. Numbers stay above 0: when
 /// they would not, every row and every placed tag moves up first. Tags
 /// placed below the chain may sit on the new rows: they are placed again.
-/// Not those published before `from` (the reach, #879): they hold no
-/// commit that landed in it, and are never placed.
 fn record_chain_below(
     tx: &rusqlite::Transaction<'_>,
     repo: i64,
     b: &crate::landed::ChainBelow,
-    from: i64,
 ) -> Result<()> {
     let (bottom, low, top): (Option<String>, Option<i64>, Option<i64>) = tx
         .query_row(
@@ -6291,8 +6285,8 @@ fn record_chain_below(
     }
     tx.execute(
         "UPDATE release_tags SET base_seq = NULL
-         WHERE repo_db_id = ?1 AND base_seq = 0 AND at_ms >= ?2",
-        params![repo, from],
+         WHERE repo_db_id = ?1 AND base_seq = 0",
+        [repo],
     )
     .map_err(|e| Error::cache("reset release places below the chain", e))?;
     Ok(())

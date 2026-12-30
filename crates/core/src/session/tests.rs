@@ -19514,11 +19514,11 @@ mod landed {
         let row = |name: &str, held, point| (name.to_owned(), held, point);
         let mut want = vec![
             row("nightly", None, None),
-            row("r-2025-rc1", Some(false), None),
-            row("r-2025b", Some(false), point(600, false)),
-            row("r-2026a", Some(false), point(900, true)),
-            row("v0.11.1", Some(false), point(800, true)),
-            row("v0.12.0", Some(false), point(950, true)),
+            row("r-2025-rc1", None, None),
+            row("r-2025b", None, point(600, false)),
+            row("r-2026a", None, point(900, true)),
+            row("v0.11.1", None, point(800, true)),
+            row("v0.12.0", None, point(950, true)),
             row("v1.0.0", Some(true), point(990, true)),
         ];
         assert_eq!(stored().await, (want.clone(), Some(0)));
@@ -19540,7 +19540,7 @@ mod landed {
         // A new old release needs a query, and the query fails.
         let mut more = list.clone();
         more.push(tag("r-2025a", 'j', 160 * day));
-        want.insert(2, row("r-2025a", Some(false), None));
+        want.insert(2, row("r-2025a", None, None));
         let host = || "github.com".to_owned();
         for e in [
             Error::RateLimited {
@@ -19601,10 +19601,10 @@ mod landed {
         assert_eq!(state.point_calls.lock().unwrap().len(), asked, "no query");
         let want = vec![
             row("nightly", None, None),
-            row("r-2024z", Some(false), None),
-            row("r-2025-rc1", Some(false), None),
-            row("v0.11.1", Some(false), None),
-            row("v0.12.0", Some(false), None),
+            row("r-2024z", None, None),
+            row("r-2025-rc1", None, None),
+            row("v0.11.1", None, None),
+            row("v0.12.0", None, None),
             row("v1.0.0", Some(true), None),
         ];
         assert_eq!(stored().await, (want.clone(), Some(start)));
@@ -19708,6 +19708,100 @@ mod landed {
         let (bare, second) = sync().await;
         assert!(second > first, "read again");
         assert_eq!(bare.as_deref(), Some("v1.1.0"));
+    }
+
+    /// A release keeps its place on the chain when it gets older than the
+    /// reach (#1028). It lost it, and a landing from before the reach was
+    /// then shown in the next release.
+    #[tokio::test(start_paused = true)]
+    async fn a_release_keeps_its_place_past_the_reach() {
+        use crate::landed::Release;
+        fresh_clock();
+        let (_dir, cache, state) = setup("landed-release-ages").await;
+        first_sync(&state);
+        let sync = || {
+            let (fake, cache) = (Fake(state.clone()), cache.clone());
+            async move {
+                let no = crate::follows::Choices::new();
+                let w = crate::events::sync_world(&fake, &cache, &[], &no, clock)
+                    .await
+                    .unwrap();
+                assert!(w.failed.is_empty(), "{:?}", w.failed);
+                cache.landed_work(7, 0, clock()).await.unwrap()
+            }
+        };
+        // `b` landed 120 minutes ago, `v1` holds it, `c` landed after.
+        let landed_ms = clock() - ms_of(120 * MIN);
+        let v1 = |ago| tag("v1", 'b', ago);
+        state
+            .tags
+            .lock()
+            .unwrap()
+            .push_back(releases(vec![v1(90 * MIN)]));
+        let w = sync().await;
+        let of_b = |w: &crate::landed::LandedWork, seq| {
+            let held = crate::landed::TagState {
+                source: Some(crate::landed::TagSource::Releases),
+                synced_ms: Some(clock()),
+                complete_from_ms: w.tags_complete_from_ms,
+                only_prereleases: false,
+                bare: None,
+            };
+            crate::landed::first_release(seq, landed_ms, landed_ms, &w.tags, &held)
+        };
+        let seq = w.chain.get(&o('b')).copied();
+        let v1_holds = Release::Tag {
+            name: "v1".into(),
+            prerelease: false,
+        };
+        assert_eq!(of_b(&w, seq), v1_holds);
+        // 32 days later `e` landed, and `v2` holds it.
+        let days = 32 * 24 * 60 * MIN;
+        tokio::time::sleep(days).await;
+        let landing = ev(4, "push", "refs/heads/main", 'c', 'e', 120 * MIN);
+        (state.activity.lock().unwrap()).push_back(Ok(ActivityPage::Page {
+            events: vec![landing],
+            next: None,
+            etag: Some("F".into()),
+        }));
+        state.history.lock().unwrap().push_back(Ok(MainHistory {
+            branch: "main".into(),
+            tip: o('e'),
+            commits: vec![commit('e', 'c'), commit('c', 'b'), commit('b', 'a')],
+            next: Some("older".into()),
+        }));
+        state.merged.lock().unwrap().push_back(Ok(MergedPrs {
+            prs: vec![MergedPr {
+                number: 43,
+                merge_oid: o('e'),
+                facts: crate::landed::PrFacts {
+                    title: "Fix the race".into(),
+                    author_login: Some("lena".into()),
+                    author_kind: ngt_proto::AuthorKind::User,
+                    person_reviewed: None,
+                },
+            }],
+            complete: true,
+        }));
+        (state.runs.lock().unwrap()).extend([Ok(RunsPage::NotModified), Ok(RunsPage::NotModified)]);
+        let list = vec![tag("v2", 'e', 60 * MIN), v1(days + 90 * MIN)];
+        state.tags.lock().unwrap().push_back(releases(list));
+        let w = sync().await;
+        assert_eq!(w.tags.len(), 2);
+        assert_eq!(of_b(&w, seq), v1_holds);
+        // Nor does a read with nothing new take it.
+        tokio::time::sleep(crate::landed::TAGS_EVERY).await;
+        let commits = vec![commit('e', 'c'), commit('c', 'b')];
+        quiet_sync(&state, 'e', commits);
+        let list = vec![
+            tag("v2", 'e', 75 * MIN),
+            v1(days + 105 * MIN),
+            tag("v0", 'z', days * 2),
+        ];
+        state.tags.lock().unwrap().push_back(releases(list));
+        let w = sync().await;
+        assert_eq!(w.tags.len(), 3, "read again");
+        assert_eq!(of_b(&w, seq), v1_holds);
     }
 
     /// Founder report 2026-11-06 (a private repo): each release is a merge

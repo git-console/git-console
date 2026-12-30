@@ -3038,6 +3038,15 @@ CREATE INDEX IF NOT EXISTS events_force_pushes ON events (repo_db_id, git_ref, o
 ALTER TABLE workflow_runs ADD COLUMN jobs_gone_attempt INTEGER
   CHECK (jobs_gone_attempt IS NULL OR jobs_gone_attempt >= 1);
 "#,
+    // Step 113 (#1028): a release published before the reach (31 days)
+    // lost its place and was stored as holding no chain commit. A landing
+    // from before the reach was then shown in the next release.
+    r#"
+UPDATE release_tags SET base_seq = NULL
+  WHERE base_seq = 0
+    AND at_ms < (SELECT s.tags_success_ms - 2678400000 FROM landed_sync s
+                 WHERE s.repo_db_id = release_tags.repo_db_id);
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

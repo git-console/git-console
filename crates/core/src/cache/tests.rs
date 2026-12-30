@@ -7160,6 +7160,47 @@ async fn releases_placed_below_the_chain_are_placed_again_after_the_step() {
     );
 }
 
+/// #1028: before step 113 a release from before the reach was stored as
+/// holding no chain commit. The step says "not known"; a release in the
+/// reach, and one with a place, stay.
+#[tokio::test]
+async fn releases_from_before_the_reach_lose_the_place_they_never_had() {
+    let dir = Dir::new("release-old-upgrade");
+    let path = (Cache::open(&dir.0, &owner(1, "repo")).unwrap().path()).to_owned();
+    wait_until_closed(&path);
+    let conn = Connection::open(&path).unwrap();
+    let day = 86_400_000_i64;
+    conn.execute_batch(&format!(
+        "INSERT INTO repos (repo_db_id, node_id, full_name, is_private, fetched_at_ms)
+           VALUES (7, 'R_7', 'o/r', 0, 1);
+         INSERT INTO landed_sync (repo_db_id, last_attempt_ms, tags_source, tags_attempt_ms,
+                                  tags_success_ms)
+           VALUES (7, {read}, 'releases', {read}, {read});
+         INSERT INTO release_tags (repo_db_id, name, commit_oid, at_ms, prerelease, moving, base_seq)
+           VALUES (7, 'v1', '{a}', {old}, 0, 0, 0), (7, 'v2', '{a}', {old}, 0, 0, 5),
+                  (7, 'v3', '{a}', {new}, 0, 0, 0);
+         PRAGMA user_version = 112;",
+        a = "a".repeat(40),
+        read = 100 * day,
+        old = 68 * day,
+        new = 70 * day,
+    ))
+    .unwrap();
+    drop(conn);
+    drop(Cache::open(&dir.0, &owner(1, "repo")).unwrap());
+    wait_until_closed(&path);
+    let tags: Vec<(String, Option<i64>)> = Connection::open(&path)
+        .unwrap()
+        .prepare("SELECT name, base_seq FROM release_tags ORDER BY name")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    let want = [("v1", None), ("v2", Some(5)), ("v3", Some(0))];
+    assert_eq!(tags, want.map(|(n, s)| (n.to_owned(), s)));
+}
+
 /// NEX-334: before step 63 a stacked PR's landing was stored as a direct
 /// push (`none`). The step forgets that its event was mapped, so the next
 /// sync maps it again and asks for its PR; a landing with a PR, or one
@@ -19113,12 +19154,11 @@ mod flow_rows {
         l
     }
 
-    /// #879: a chain reset takes the place of each release in the reach,
-    /// never of a release published before it: that one holds no commit
-    /// that landed in the reach and stays at 0, as a walk below the chain
-    /// keeps it (review of #979).
+    /// A chain reset takes the place of each release, also of one
+    /// published before the reach: the numbers start again, and an old one
+    /// would name another commit (#1028).
     #[tokio::test]
-    async fn a_chain_reset_keeps_old_releases_at_zero() {
+    async fn a_chain_reset_takes_every_place() {
         const DAY: i64 = 86_400_000;
         let events = vec![ev(1, "push", "refs/heads/main", 'a')];
         let (_dir, cache) = setup("landed-reset-old", events).await;
@@ -19127,7 +19167,7 @@ mod flow_rows {
             unreachable!()
         };
         let mut old = tags[0].clone();
-        (old.tag.name, old.tag.at_ms, old.base_seq) = ("v0.9".into(), T - 60 * DAY, Some(0));
+        (old.tag.name, old.tag.at_ms, old.base_seq) = ("v0.9".into(), T - 60 * DAY, Some(1));
         tags.push(old);
         cache.record_landed(first, T, T).await.unwrap();
         // A later sync resets the chain, and reads no releases.
@@ -19146,10 +19186,7 @@ mod flow_rows {
             .unwrap()
             .map(Result::unwrap)
             .collect();
-        assert_eq!(
-            places,
-            [("v0.9".to_owned(), Some(0)), ("v1".to_owned(), None)]
-        );
+        assert_eq!(places, [("v0.9".to_owned(), None), ("v1".to_owned(), None)]);
     }
 
     /// The releases `tags` of repo 1 stored by one landed sync whose chain
