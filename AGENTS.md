@@ -618,9 +618,10 @@ accepted issue are closed by default.
   takes many PRs puts `Refs NEX-n` in its body (a word that does not
   close). Read the issue's status after each merge.
 
-- No local build (2026-12-10: the founder's disk guard refuses cargo
-  under 100 GiB free): a builder pushes a `probe/<topic>` branch with one
-  workflow that runs clippy and the named tests with
+- Run Cargo checks locally when possible. On the Mac, use
+  `~/.local/bin/disk-safe-run` with the managed mbx cache for disk-heavy checks.
+  If a check cannot run locally, a builder can push a `probe/<topic>` branch
+  with one workflow that runs clippy and the named tests with
   `INSTA_UPDATE=always`, breaks each fix on purpose, and uploads
   `git diff` and the HTML of `shots::shots` as an artifact. Give each
   step its own `timeout-minutes`: a hung test once held a probe for its
