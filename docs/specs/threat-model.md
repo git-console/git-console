@@ -46,7 +46,13 @@ Controls:
   (`crates/github/src/auth.rs:46`). An explicit account takes its token
   only from gh (`auth.rs:59`). Without one, `GH_HOST` picks the host, as
   in gh (NEX-245, `account::gh_host`): the variables are still chosen by
-  that host, so a github.com token never goes to another host. Messages
+  that host, so a github.com token never goes to another host. The
+  Enterprise variables name no server, so ngt reads one only for the host
+  that `GH_HOST` names (`auth::names_this_host`): a host known only from
+  the cache or the last session gets gh's token or none, and ngt takes
+  the variables out of gh's environment, as gh would read them itself.
+  Tests `an_enterprise_token_goes_only_to_the_host_gh_host_names`,
+  `enterprise_hosts_ignore_github_com_tokens`. Messages
   name a variable that is set but not read, never its value. gh's output goes only into the value,
   capped at 64 KiB; its stderr is dropped (`auth.rs:156-175`).
 - The token is a `SecretString`. One place exposes it: the
@@ -96,9 +102,15 @@ Controls:
   `#[cfg(debug_assertions)]`, not `cfg!`, which leaves the read to the
   optimizer. Test `every_debug_variable_is_read_only_in_a_debug_build`
   reads the sources; it builds nothing.
+- A proxy that the environment names and ngt cannot use (SOCKS, a value
+  that is no URL) stops the request (`client::proxy_refusal`); reqwest
+  would go around it. The message names the variable, never its value,
+  which can hold a password. Each client checks its own host: the API's,
+  the log storage's and the update check's. Test
+  `a_proxy_ngt_cannot_use_is_an_error`.
 - Job logs: a second client reads GitHub's signed link without the token
   or GitHub headers, follows no redirect, and reads only https
-  `*.blob.core.windows.net` or the account's host (`Client::job_log`,
+  `*.blob.core.windows.net` or the account's host and port (`Client::job_log`,
   `log_host_allowed`).
   The link is never logged or put in an error (test
   `a_link_to_another_host_is_not_followed`).
@@ -107,7 +119,9 @@ Controls:
   test `logs_keep_the_status_and_drop_host_text`). A bad argument stays
   `Error::Usage`, whose words are the command's own.
 - Error lines in the log use `Error::log_text`, which keeps only the
-  host and the HTTP status of a host error (`crates/core/src/error.rs`).
+  host and the HTTP status of a host error (`crates/core/src/error.rs`),
+  and the file and position of a config error: toml quotes the line,
+  which can name a private repo.
 - GitHub's notices of API changes (the `Deprecation`, `Sunset` and
   `Warning` headers, and GraphQL `extensions.warnings` and `warnings`)
   are the one host text the log holds (NEX-277, `crates/github/src/notices.rs`).
@@ -166,8 +180,10 @@ Controls:
   U+0020 (`odd_space`: U+00A0, U+1680, U+2000–200A, U+202F, U+205F,
   U+3000, and the separators U+2028 and U+2029) become U+0020 (NEX-242):
   a mix of them carries about 3.5 bits a character, and U+2028 can draw
-  zero wide. It reads the same tables (`ignorable`, `odd_space`) as the
-  check of sent text (T3). `clean_code`
+  zero wide. A character keeps at most 8 combining marks (`MARKS`), and a
+  text never starts with one: many terminals draw a tall stack over the
+  rows around it. Real scripts need 4 at most. It reads the same tables
+  (`ignorable`, `odd_space`, `combining`) as the check of sent text (T3). `clean_code`
   (`text.rs:57`) does the same for diff lines and keeps the indent; a
   file's text shown around its hunks (NEX-206) goes through the same
   `shown_code`, in the session's blocking worker. Used
@@ -176,7 +192,13 @@ Controls:
   `strip_escapes` (`crates/core/src/ci_log.rs:160`). Tests
   `hidden_tag_text_never_passes`, `hidden_carriers_never_pass`,
   `escape_sequences_in_titles_never_reach_the_terminal`,
-  `odd_spaces_show_as_plain_spaces`.
+  `odd_spaces_show_as_plain_spaces`,
+  `a_character_keeps_a_few_combining_marks`.
+- Text from the config and from arguments is not host text, but a config
+  can come from someone else. `Section::new` and the issues' `Tab::new`
+  clean a title that holds hidden characters (`text::clean_name`). Every
+  error and every `doctor` line for a person goes through
+  `text::clean_lines`. JSON keeps an error's words as they are.
 - Imitation (NEX-456): host text that writes ngt's own words. A title's
   `[approved]` has not the look of the tag (`Theme::tag`), the login
   `you` is `@you`, and a description, a comment and the later rows of a
@@ -597,18 +619,29 @@ Controls:
   `a_staged_write_to_another_repo_takes_its_label`,
   `next_rows_take_the_label_of_each_repo_they_name`.
   Comment bodies are cut at 4 KB and marked `hidden_markup` when they hold
-  HTML comments or `<details>` (`crates/core/src/threads.rs:18`, `:151`).
+  text that a reader of the page does not see (`threads::hides_markup`).
 - `pr show` and `agent-context` (NEX-236) bring PR bodies, reviews,
   conversation comments, thread comments, check names and CI logs to an
   agent in one call: a new place host text reaches agents, and the
   CamoLeak attack (CVE-2025-59145) hid its order in an HTML comment of
   a PR description. Bodies are cleaned and cut at 4 KB (a PR body at
   8 KB) and marked `hidden_markup`. Both commands leave hidden text out
-  by default and count it (`threads::strip_hidden`): HTML comments,
-  `<details>` blocks (nested or unclosed) and link-reference comments
-  (`[//]: # (…)`, `[x]: <> "…"`), in `pr show`'s body, reviews and
+  by default and count it, in `pr show`'s body, reviews and
   comments and in the pack's thread comments; `--include-hidden` keeps
-  it, still tagged. In Markdown, every heading, state, count, ID and
+  it, still tagged. `hidden_markup::strip` finds it with the Markdown
+  parser and reads raw HTML as a browser does (security audit
+  2026-12-30; before, a text search missed most forms and could take
+  visible text away, such as a warning after a `<!--` in code). It leaves
+  out HTML comments, `<?…>`, `<!…>`, tags that are not HTML's, the
+  attributes of the others but an address, closed `<details>` blocks
+  (nested or unclosed), definitions and footnotes that nothing uses, links
+  with no text, table cells with no column, a text in a `<video>`, and the
+  words after a code fence's language. A comment or a quoted value that never ends hides what
+  follows it, as in a browser. The rules were checked against
+  GitHub's own renderer. A link's or an image's title shows only under
+  the pointer: it stays and counts, as does an address with a space in
+  it. An image's alt text, a link's address
+  and layout attributes that go do not count. In Markdown, every heading, state, count, ID and
   next command is ngt's own text, and host text is only inside a fenced
   block marked `untrusted-<word>` and followed by the line
   `untrusted-<word> ends`, a random word new in each run
@@ -620,7 +653,10 @@ Controls:
   `--trusted-only` keeps only thread comments by `OWNER`, `MEMBER` or
   `COLLABORATOR`. The pack is read-only, and it never runs a write.
   Tests `agent_context_keeps_host_text_in_fences`,
-  `pr_show_leaves_hidden_text_out`, `hidden_text_is_left_out_and_counted`,
+  `pr_show_leaves_hidden_text_out`,
+  `text_that_github_never_shows_is_left_out`,
+  `text_that_github_shows_stays`, `what_stays_is_part_of_the_body`,
+  `the_pack_names_the_host_text_of_its_status`,
   `a_fence_carries_the_word_at_both_ends`,
   `a_word_the_text_holds_is_drawn_again`.
 - `issue list`, `issue show` and `issue status` and the MCP tools
@@ -690,8 +726,9 @@ defences). Fences and the per-run word stop forged structure, not a
 model that follows a fenced order. The agent-mode gate (T4) depends on how
 ngt detects agents and on what an agent with a shell leaves alone: an
 agent passes it when it sets no known variable, unsets them (`env -u
-CLAUDECODE …`), sets `NGT_ALLOW_WRITES=1` itself, or edits `[safety]
-agent_writes` in the config. The skill tells agents to do none of these;
+CLAUDECODE …`), sets `NGT_ALLOW_WRITES=1` itself, edits `[safety]
+agent_writes` in the config, or starts `ngt mcp --allow-writes` in its
+own shell and writes to it. The skill tells agents to do none of these;
 the agent's own permission rules (`babysit.md`) are the boundary. Each
 gap between two visible non-ASCII characters can still hold nothing, a
 ZWJ or a ZWNJ: about 1.58 bits, so about 200 bytes in 1,000 CJK
@@ -714,9 +751,13 @@ Controls:
   plan differs (exit 11; `crates/core/src/writes.rs:122`, `:290`;
   `crates/core/src/plan.rs`). The ID hashes the account (host and user
   ID, #645), kind, PR, head, thread, reviewer, pending review, body and
-  merge way. Tests `the_plan_id_names_the_account` (`writes.rs`,
+  merge way with its base branch. Tests `the_plan_id_names_the_account` (`writes.rs`,
   `issue_writes.rs`) and `the_plan_id_names_the_head_and_each_run_attempt`.
-- Merge only when core says "ready", with `expectedHeadOid`. Close on a
+- Merge only when core says "ready", with `expectedHeadOid`. GitHub takes
+  no expected base branch, and a PR's author can change it while the head
+  stays: the question names the base, the plan ID holds it, and the TUI
+  reads it again after `y` (`same_base` in
+  `crates/core/src/session/mod.rs`; security audit 2026-12-30). Close on a
   closed PR, reopen on an open one, and reviewers outside
   `assignableUsers` are refused before the question
   (`crates/core/src/review.rs:355`).
@@ -847,7 +888,12 @@ Controls:
 
 Limits: a plan ID is no secret and no signature (`plan.rs:1-10`). GitHub
 has no idempotency key, so a write with a lost answer may have applied.
-Read-only mode stops only ngt's own writes.
+Read-only mode stops only ngt's own writes. A base branch that changes
+in the moment between ngt's last read and GitHub's merge is not found.
+GitHub can build a merge's commit message from the PR's title and
+description; ngt shows neither in the question and does not bind them. A
+PR comment's or a reply's plan ID stays valid after it was sent, as the
+head did not move: the same `--confirm` again posts it again.
 
 ## T5. Local data exposure
 
@@ -860,7 +906,8 @@ Controls:
   (`crates/core/src/cache/mod.rs:1077-1105`). New directories are 0700
   (`crates/core/src/paths.rs:95`). Logs (`crates/ngt/src/log.rs:214`),
   state files (`write_private`, `paths.rs:279`) and the editor's file (`create_new`,
-  removed after use; `review.rs:619-640`) are created 0600.
+  removed after use, also when its first write fails; `review::edit_text`)
+  are created 0600.
 - A state file's temporary file has a name of its own (pid and a random
   number, `create_new` and 0600 in `new_temp`, `paths.rs:304-312`), so
   no other process can place or share it, and a failed write removes
@@ -943,6 +990,8 @@ Limits:
 - Modes are set when ngt creates a file or directory. A directory that
   exists already keeps its mode; only the cache files are checked again
   The files in it are 0600, so a loose directory shows only file names.
+- A `kill -9` or a crash while the editor is open leaves its file, with
+  the draft, in the temporary folder (0600).
 - Power loss: WAL with `synchronous=NORMAL` can lose the last committed
   writes but never corrupts the file. Synced data is fetched again.
   The viewer's triage decisions (staged, claimed, sent, the asks) are
@@ -1051,6 +1100,23 @@ Controls:
   file with a line over 400 characters gets no syntax colour, and such a
   line no word changes (`crates/core/src/syntax.rs:25`,
   `crates/core/src/diff.rs:295`).
+- Markdown: a line shows at most 32 levels of quotes, lists and folds
+  (`NEST_MAX`, `crates/core/src/markdown.rs`). Without the cap each line
+  held its whole indent, and 24 KB of text took 260 MB.
+- Markdown: the parser walks every open quote and list on each line, so
+  4,000 marks before 30,000 short lines took 0.7 s. A body like that is
+  not parsed (`markdown::too_deep`: more than 100 marks on one line, and
+  the marks times the lines over 1 million). The TUI shows its lines as
+  they are; for agents, it is one hidden part as a whole, never visible
+  text. Test `a_body_nested_too_deep_is_not_parsed`.
+- CODEOWNERS: the owners of a PR's files are matched on the cache's
+  read thread, in at most 200 million steps, about 2 s
+  (`OWNER_STEPS`, `crates/core/src/checked.rs`). Past them the owners
+  are unknown, never half counted.
+- Changed words: the word-level comparisons of one diff share a budget
+  of about 1 s (`WORD_DIFF_BUDGET`, `crates/core/src/diff.rs`); pairs
+  past it show no words. A hunk header whose line numbers pass `u32` is
+  no hunk.
 - Parse, clean, colour and markdown work runs in the session's blocking
   worker, not on the UI loop. Frame-budget tests run each large view at
   its limit (`crates/tui/tests/frame_budget.rs`).
@@ -1078,8 +1144,15 @@ Controls:
   `ngt sync`'s summary too (`sync_cleans_section_titles_for_a_terminal`).
   The import's errors keep the file's words out of the log.
 
-Limits: a colour or markdown job has no time limit. A costly file keeps
-that worker busy; the UI stays live.
+Limits: colour has 10 s for a file (`COLOUR_MAX`,
+`crates/core/src/syntax.rs`), checked between lines, and one line can
+take most of a second. A PR's colour job stops after a file that took
+all of it. A markdown job has no time limit, and a cache read parses the
+PR's or issue's text on the cache's read thread, so other reads wait: 64 KB
+built for it takes up to about 0.1 s, and the UI stays live. The exception
+is a review comment in the diff: its hidden characters are looked for on
+the UI loop (`comment_lines`, `crates/tui/src/components/diff.rs`), so such
+a comment can stop the UI for that time.
 
 ## T7. Child processes and opening URLs
 
@@ -1102,7 +1175,9 @@ Controls:
   Only regular files are opened (a FIFO would block). As git does, the
   search ignores a `.git` another user owns (Unix: the owner against
   `geteuid`; a `.git` planted in `/tmp` or a shared parent folder), and
-  stops at `GIT_CEILING_DIRECTORIES`. Only remotes on the account's
+  stops at `GIT_CEILING_DIRECTORIES`. A `.git` file that names a network
+  path of Windows (`\\host\share`) is not followed: only to look at one
+  can send the user's login to that host. Only remotes on the account's
   host count; a `GH_REPO` of another host is refused, never looked up
   on the account's host. The remote's name goes to agents in
   `meta.repo_from`: only names of ASCII letters, digits and `._-/`, at
@@ -1113,9 +1188,16 @@ Controls:
   uninstall refuse a link at the skill folder, `references/` or a file.
   In a project (a cloned repo is not the user's text), they also refuse
   a link at each folder from the project root down, so a committed
-  `.claude` link cannot send writes or removals elsewhere. In the home
+  `.claude` link cannot send writes or removals elsewhere. A `.git` that
+  another user owns does not make a folder the project root
+  (`skill::project_root`). In the home
   folder, links above the skill folder are the user's own and are
   followed. `ngt config example` writes nothing.
+- A program ngt starts by name comes from an absolute entry of `PATH`
+  only (`child::program`): Unix reads an empty or relative entry
+  (`/usr/bin:`, `.`) as the current folder, often someone else's
+  repository. Tests `a_program_never_comes_from_the_current_folder`,
+  `gh_never_runs_from_the_current_folder`.
 - No host text becomes an argument. The browser gets a checked URL, the
   clipboard tool its text on stdin, the editor a file with the user's own
   draft, gh the host and the login.
@@ -1149,7 +1231,8 @@ Limits: gh and openers are found on `PATH`; whoever controls `PATH`,
 controls what runs (the user's environment).
 Children inherit ngt's environment, including `GH_TOKEN` only when the user
 set it; ngt never adds the token it resolved from `gh` to a child environment.
-The editor has no time limit.
+The editor has no time limit. On Windows, ngt does not check who owns a
+`.git`.
 
 ## T8. Supply chain
 

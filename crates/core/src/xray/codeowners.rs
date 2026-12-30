@@ -23,6 +23,8 @@
 //! The matcher is a Thompson automaton over the pattern: linear in the
 //! path's length whatever the pattern holds. The file is host text, so a
 //! pattern built to make a backtracking matcher slow costs nothing here.
+//! A file of 100,000 short patterns is still 100,000 matches for each
+//! path: who matches many paths gives the matcher a budget (`Steps`).
 
 /// The places GitHub reads a CODEOWNERS file from, in its order: the
 /// first that exists is the one that applies.
@@ -38,7 +40,7 @@ pub struct Rule {
     /// The owners as written: host text. Empty: the rule leaves its
     /// files without owners.
     pub owners: Vec<String>,
-    compiled: Vec<State>,
+    compiled: Compiled,
 }
 
 /// A parsed CODEOWNERS file.
@@ -74,7 +76,35 @@ impl File {
     /// The rule that decides `path`'s owners: the last one that matches.
     /// `None`: no rule matches, so the path has no owner.
     pub fn rule_for(&self, path: &str) -> Option<&Rule> {
-        self.rules.iter().rev().find(|r| matches(&r.compiled, path))
+        self.rule_within(path, &mut Steps(usize::MAX))
+            .unwrap_or_default()
+    }
+
+    /// As `rule_for`, within a budget for all the paths of one question.
+    pub fn rule_within(&self, path: &str, left: &mut Steps) -> Result<Option<&Rule>, TooMuch> {
+        let mut work = Work::default();
+        for rule in self.rules.iter().rev() {
+            if matches(&rule.compiled, path, &mut work, left)? {
+                return Ok(Some(rule));
+            }
+        }
+        Ok(None)
+    }
+}
+
+/// How many steps the matcher may still take: one for each rule it tries
+/// and one for each state it visits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Steps(pub usize);
+
+/// The budget of steps is spent: what matches is not known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TooMuch;
+
+impl Steps {
+    fn take(&mut self) -> Result<(), TooMuch> {
+        self.0 = self.0.checked_sub(1).ok_or(TooMuch)?;
+        Ok(())
     }
 }
 
@@ -137,6 +167,17 @@ enum State {
     AnyChar(usize),
     Split(usize, usize),
     Match,
+}
+
+/// A pattern ready to match.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Compiled {
+    /// The text every match starts with. Most rules end here, and to
+    /// compare it at once is 50 times faster than a state per character.
+    head: String,
+    /// The state after `head`.
+    start: usize,
+    states: Vec<State>,
 }
 
 /// The pattern as pieces; `None` for a pattern GitHub does not take.
@@ -234,7 +275,7 @@ fn pieces(pattern: &str) -> Option<Vec<Piece>> {
 
 /// Build the automaton, from its end to its start: each piece knows
 /// what follows it.
-fn compile(pattern: &str) -> Option<Vec<State>> {
+fn compile(pattern: &str) -> Option<Compiled> {
     let pieces = pieces(pattern)?;
     let mut states = vec![State::Match];
     let mut next = 0;
@@ -293,55 +334,91 @@ fn compile(pattern: &str) -> Option<Vec<State>> {
             }
         };
     }
-    // The start goes first, so `matches` knows where to begin.
-    states.push(State::Split(next, next));
-    Some(states)
+    let mut head = String::new();
+    while let State::Lit(c, to) = states[next] {
+        head.push(c);
+        next = to;
+    }
+    Some(Compiled {
+        head,
+        start: next,
+        states,
+    })
 }
 
-/// Add `s` and every state it reaches without reading a character.
-fn close(states: &[State], s: usize, on: &mut [bool], list: &mut Vec<usize>) {
-    let mut stack = vec![s];
-    while let Some(s) = stack.pop() {
-        if on[s] {
-            continue;
-        }
-        on[s] = true;
-        #[cfg(test)]
-        tests::step();
-        match states[s] {
-            State::Split(a, b) => {
-                stack.push(b);
-                stack.push(a);
+/// The matcher's lists, kept from one rule to the next: a file can have
+/// 100,000 rules, and most match no path.
+#[derive(Default)]
+struct Work {
+    /// The round in which each state was last visited.
+    seen: Vec<usize>,
+    round: usize,
+    now: Vec<usize>,
+    next: Vec<usize>,
+    stack: Vec<usize>,
+}
+
+impl Work {
+    /// Add `s` and every state it reaches without reading a character to
+    /// `next`.
+    fn close(&mut self, states: &[State], s: usize, left: &mut Steps) -> Result<(), TooMuch> {
+        self.stack.push(s);
+        while let Some(s) = self.stack.pop() {
+            if self.seen[s] == self.round {
+                continue;
             }
-            _ => list.push(s),
+            self.seen[s] = self.round;
+            left.take()?;
+            match states[s] {
+                State::Split(a, b) => {
+                    self.stack.push(b);
+                    self.stack.push(a);
+                }
+                _ => self.next.push(s),
+            }
         }
+        Ok(())
     }
 }
 
 /// Whether the whole of `path` matches.
-fn matches(states: &[State], path: &str) -> bool {
-    let n = states.len();
-    let mut on = vec![false; n];
-    let mut now = Vec::new();
-    close(states, n - 1, &mut on, &mut now);
-    for c in path.chars() {
-        on.iter_mut().for_each(|o| *o = false);
-        let mut next = Vec::new();
-        for &s in &now {
-            let to = match states[s] {
+fn matches(
+    pattern: &Compiled,
+    path: &str,
+    work: &mut Work,
+    left: &mut Steps,
+) -> Result<bool, TooMuch> {
+    left.take()?;
+    let Some(rest) = path.strip_prefix(pattern.head.as_str()) else {
+        return Ok(false);
+    };
+    let states = pattern.states.as_slice();
+    work.stack.clear();
+    work.next.clear();
+    if work.seen.len() < states.len() {
+        work.seen.resize(states.len(), 0);
+    }
+    work.round += 1;
+    work.close(states, pattern.start, left)?;
+    std::mem::swap(&mut work.now, &mut work.next);
+    for c in rest.chars() {
+        work.round += 1;
+        work.next.clear();
+        for k in 0..work.now.len() {
+            let to = match states[work.now[k]] {
                 State::Lit(l, to) if l == c => to,
                 State::NotSlash(to) if c != '/' => to,
                 State::AnyChar(to) => to,
                 _ => continue,
             };
-            close(states, to, &mut on, &mut next);
+            work.close(states, to, left)?;
         }
-        if next.is_empty() {
-            return false;
+        if work.next.is_empty() {
+            return Ok(false);
         }
-        now = next;
+        std::mem::swap(&mut work.now, &mut work.next);
     }
-    now.iter().any(|&s| states[s] == State::Match)
+    Ok(work.now.iter().any(|&s| states[s] == State::Match))
 }
 
 #[cfg(test)]
@@ -353,7 +430,8 @@ mod tests {
     }
 
     fn m(pattern: &str, path: &str) -> bool {
-        matches(&compile(pattern).expect("a pattern"), path)
+        let states = compile(pattern).expect("a pattern");
+        matches(&states, path, &mut Work::default(), &mut Steps(usize::MAX)).unwrap()
     }
 
     /// The example file of GitHub's docs ("About code owners",
@@ -507,22 +585,6 @@ mod tests {
         assert_eq!(rule.owners[0], "@cli/package-security");
     }
 
-    std::thread_local! {
-        /// The states `close` may still visit on this thread; `None`: no
-        /// limit.
-        static STEPS: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
-    }
-
-    /// Count one state that `close` visits; panic past the budget.
-    pub(super) fn step() {
-        STEPS.with(|left| {
-            if let Some(n) = left.get() {
-                assert!(n > 0, "the matcher passed its step budget");
-                left.set(Some(n - 1));
-            }
-        });
-    }
-
     /// A pattern built to make a backtracking matcher slow: the automaton
     /// visits each state at most once per character. Counted, not timed:
     /// a time limit failed under heavy load (NEX-366).
@@ -532,10 +594,30 @@ mod tests {
         let path = "a".repeat(5_000);
         let states = compile(&pattern).expect("a pattern");
         // The start's closure, then one closure per character.
-        let linear = (path.chars().count() + 1) * states.len();
-        STEPS.with(|left| left.set(Some(linear)));
-        let matched = matches(&states, &path);
-        STEPS.with(|left| left.set(None));
-        assert!(!matched);
+        let linear = (path.chars().count() + 1) * states.states.len();
+        let matched = matches(&states, &path, &mut Work::default(), &mut Steps(linear));
+        assert_eq!(matched, Ok(false));
+    }
+
+    /// 5,000 rules of `/aaa…ab` against 3,000 paths of `aaa…` took 6 s and
+    /// a small part of the budget: the start is one comparison.
+    #[test]
+    fn the_start_of_a_pattern_is_compared_at_once() {
+        let head = |p: &str| compile(p).expect("a pattern").head;
+        assert_eq!(head("/src/a\\ b/*.rs"), "src/a b/");
+        assert_eq!(head("/docs/é"), "docs/é");
+        assert_eq!(head("docs"), "", "in any folder");
+        assert!(m("/docs/é", "docs/é/a.md") && !m("/docs/é", "docs/e"));
+    }
+
+    /// The budget is for the whole question: rules that end at their
+    /// first char cost one step each, and a spent budget is no answer.
+    #[test]
+    fn a_long_file_spends_the_budget() {
+        let file = File::parse(&"/src/x @a\n".repeat(1_000));
+        let mut left = Steps(1_500);
+        assert_eq!(file.rule_within("docs/a.md", &mut left), Ok(None));
+        assert_eq!(left, Steps(500));
+        assert_eq!(file.rule_within("docs/b.md", &mut left), Err(TooMuch));
     }
 }

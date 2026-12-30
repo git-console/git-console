@@ -75,7 +75,8 @@ Environment:
   CLAUDECODE, CODEX_THREAD_ID, AI_AGENT, AGENT and other agent variables:
                    JSON output, no TUI, full help on a usage error
   GH_TOKEN, GITHUB_TOKEN  a token instead of the gh CLI's
-                   (GH_ENTERPRISE_TOKEN for GitHub Enterprise Server)
+                   (GH_ENTERPRISE_TOKEN for the GitHub Enterprise Server
+                   that GH_HOST names)
   GH_EDITOR, GIT_EDITOR, VISUAL, EDITOR  the editor for a write's text,
                    in gh's order, after gh's editor setting";
 

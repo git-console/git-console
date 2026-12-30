@@ -7124,7 +7124,8 @@ fn comment_lines(comment: &CommentRecord, c: usize, room: usize, out: &mut Vec<T
             out.push(TextLine::Body(String::new()));
             continue;
         }
-        let marked = blocks.iter().any(|b| b.on(i) > 0);
+        // Blocks do not overlap: only the last one begun can hold it.
+        let marked = blocks[..next].last().is_some_and(|b| b.on(i) > 0);
         for (p, piece) in wrap(&line, room).into_iter().enumerate() {
             out.push(if marked && p == 0 {
                 TextLine::Marked(piece)

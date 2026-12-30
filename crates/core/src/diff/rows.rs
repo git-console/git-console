@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use super::generated::generated;
 use super::moves::{self, Moves};
 use super::order::{Order, arrange, arrange_by};
-use super::{Changed, DiffLine, FileDiff, LineKind, PrDiff, pairs, parse_patch};
+use super::{Changed, DiffLine, FileDiff, LineKind, PrDiff, WORD_DIFF_BUDGET, pairs, parse_patch};
 use crate::text::{hidden_chars, shown_code};
 
 /// One row of the scroll.
@@ -177,12 +177,13 @@ impl DiffRows {
     /// file's place on screen.
     pub fn ordered(mut diff: PrDiff, order: Order) -> Self {
         arrange(&mut diff.files, order);
+        let mut words = WORD_DIFF_BUDGET;
         let files = diff
             .files
             .iter()
             .map(|f| {
                 let mut rows = Vec::new();
-                push_file(&mut rows, f);
+                push_file(&mut rows, f, &mut words);
                 rows
             })
             .collect();
@@ -352,8 +353,9 @@ fn sign(k: LineKind) -> char {
     }
 }
 
-/// The rows of one file: its note, or its hunks and lines.
-fn push_file(rows: &mut Vec<Row>, f: &FileDiff) {
+/// The rows of one file: its note, or its hunks and lines. `words`: what
+/// is left of the diff's `WORD_DIFF_BUDGET`.
+fn push_file(rows: &mut Vec<Row>, f: &FileDiff, words: &mut usize) {
     if let Some(reason) = f.no_patch_reason() {
         rows.push(Row::Note(reason));
         return;
@@ -369,7 +371,7 @@ fn push_file(rows: &mut Vec<Row>, f: &FileDiff) {
                 // (NEX-47, NEX-155).
                 let shown: Vec<String> = h.lines.iter().map(|l| shown_code(&l.text)).collect();
                 let mut changed: Vec<Changed> = vec![Vec::new(); h.lines.len()];
-                for p in pairs(&h.lines, &shown) {
+                for p in pairs(&h.lines, &shown, words) {
                     changed[p.removed] = p.old;
                     changed[p.added] = p.new;
                 }

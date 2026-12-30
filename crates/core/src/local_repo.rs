@@ -203,7 +203,7 @@ fn is_remote_name(name: &str) -> bool {
 
 /// Whether the current user owns the file, as git asks before it trusts
 /// a checkout. Unix only: elsewhere, yes.
-fn owned_by_me(meta: &std::fs::Metadata) -> bool {
+pub(crate) fn owned_by_me(meta: &std::fs::Metadata) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
@@ -245,6 +245,9 @@ fn config_file(
         } else if dot_git.is_file() {
             let text = read_capped(&dot_git)?;
             let target = text.lines().next()?.strip_prefix("gitdir:")?.trim();
+            if is_network_path(target) {
+                return None;
+            }
             at.join(target)
         } else {
             continue;
@@ -257,12 +260,20 @@ fn config_file(
             return None;
         }
         let common = match read_capped(&git_dir.join("commondir")) {
+            Some(text) if is_network_path(text.trim()) => return None,
             Some(text) => git_dir.join(text.trim()),
             None => git_dir,
         };
         return Some(common.join("config"));
     }
     None
+}
+
+/// `\\host\share` or `\\?\…` of Windows: only to look at one can send the
+/// user's login to that host. An archive can hold a `.git` that names one.
+fn is_network_path(path: &str) -> bool {
+    let slash = |c: char| c == '\\' || c == '/';
+    path.starts_with(slash) && path[1..].starts_with(slash)
 }
 
 /// A regular file's text, at most [`CONFIG_CAP`] bytes. Never opens a
@@ -687,6 +698,31 @@ mod tests {
             (found.from.as_str(), found.full_name.as_str()),
             ("git remote origin", "o/r")
         );
+    }
+
+    /// Security audit 2026-12-30: on Windows, only to look at a network
+    /// path can send the user's login to its host.
+    #[test]
+    fn a_git_file_never_names_a_network_path() {
+        for path in [
+            r"\\host\share",
+            "//host/share",
+            r"\/host/share",
+            r"\\?\C:\x",
+        ] {
+            assert!(is_network_path(path), "{path}");
+        }
+        for path in [
+            "/home/u/r/.git",
+            r"C:\src\r\.git",
+            "../.git/modules/m",
+            r"\src",
+            "/",
+            "",
+            "é",
+        ] {
+            assert!(!is_network_path(path), "{path}");
+        }
     }
 
     #[test]

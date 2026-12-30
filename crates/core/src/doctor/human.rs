@@ -149,7 +149,8 @@ pub fn human(r: &Report, home: Option<&Path>, command: &str) -> String {
         out,
         "This output holds your login and local paths, never a token. Read it before you share it."
     );
-    out
+    // The config and the environment give some of this text.
+    crate::text::clean_lines(&out)
 }
 
 /// A check's ID in plain words: `token:github.com` is "token for

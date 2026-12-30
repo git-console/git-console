@@ -15,6 +15,7 @@
 //! a string once green is gone.
 
 use std::sync::LazyLock;
+use std::time::{Duration, Instant};
 
 use syntect::easy::HighlightLines;
 use syntect::highlighting::Theme;
@@ -27,6 +28,13 @@ use crate::diff::{Hunk, LineKind, sides};
 /// stays plain: the colour after an uncoloured line is not known (doc 18),
 /// and one file never mixes two looks (NEX-155).
 pub const LINE_MAX: usize = 400;
+
+/// The time to colour one file; past it the file stays plain. The
+/// syntaxes are regular expressions that can go back over a line, and a
+/// file is host text: one line of 400 chars built for it took 0.8 s
+/// (SystemVerilog, release build), and a file can have 1,300 of them. A
+/// file of 512 KB takes about 2 s.
+pub const COLOUR_MAX: Duration = Duration::from_secs(10);
 
 /// Palette indexes code never takes (NEX-155): red and green (normal and
 /// bright) mark removed and added lines, cyan the hunk header.
@@ -162,7 +170,11 @@ fn language(path: &str, first_line: Option<&str>) -> Option<&'static SyntaxRefer
             name.rsplit_once('.')
                 .and_then(|(_, ext)| set.find_syntax_by_extension(ext))
         })
-        .or_else(|| first_line.and_then(|l| set.find_syntax_by_first_line(l)))?;
+        // The first line of a file without a known name can be the file.
+        .or_else(|| {
+            let l = first_line?;
+            set.find_syntax_by_first_line(&l[..l.floor_char_boundary(LINE_MAX)])
+        })?;
     (found.name != set.find_syntax_plain_text().name).then_some(found)
 }
 
@@ -181,6 +193,22 @@ pub fn colour_file(
 
 /// As `colour_file`, but stop between lines when the caller has left.
 pub(crate) fn colour_file_while(
+    path: &str,
+    hunks: &[Hunk],
+    new: Option<&str>,
+    wanted: &dyn Fn() -> bool,
+) -> Result<Option<Vec<LineColours>>, String> {
+    colour_hunks(path, hunks, new, &timed(wanted, COLOUR_MAX))
+}
+
+/// `wanted`, for at most `most` from now.
+fn timed<'a>(wanted: &'a dyn Fn() -> bool, most: Duration) -> impl Fn() -> bool + 'a {
+    let until = Instant::now() + most;
+    move || wanted() && Instant::now() < until
+}
+
+/// `colour_file_while` with no limit but `wanted`.
+fn colour_hunks(
     path: &str,
     hunks: &[Hunk],
     new: Option<&str>,
@@ -237,8 +265,19 @@ pub fn colour_text_upto(path: &str, lines: &[&str], upto: usize) -> Option<Vec<L
     colour_text_upto_while(path, lines, upto, &|| true)
 }
 
-/// As `colour_text_upto`, with a check before each syntax line.
+/// As `colour_text_upto`, with a check before each syntax line, for at
+/// most `COLOUR_MAX`.
 pub(crate) fn colour_text_upto_while(
+    path: &str,
+    lines: &[&str],
+    upto: usize,
+    wanted: &dyn Fn() -> bool,
+) -> Option<Vec<LineColours>> {
+    colour_start(path, lines, upto, &timed(wanted, COLOUR_MAX))
+}
+
+/// `colour_text_upto_while` with no limit but `wanted`.
+fn colour_start(
     path: &str,
     lines: &[&str],
     upto: usize,
@@ -352,6 +391,24 @@ mod tests {
         calls.set(0);
         assert!(colour_text_upto_while("a.rs", &lines, lines.len(), &wanted).is_none());
         assert_eq!(calls.get(), 3);
+    }
+
+    /// A file that takes longer than its time stays plain (a hostile line
+    /// takes most of a second), and a long first line is not read whole to
+    /// find the language.
+    #[test]
+    fn a_slow_file_stays_plain() {
+        let hunks = parse_patch("@@ -1 +1 @@\n-fn a() {}\n+fn b() {}").unwrap();
+        let new = Some("fn b() {}\n");
+        let file = |most| colour_hunks("a.rs", &hunks, new, &timed(&|| true, most)).unwrap();
+        let text = |most| colour_start("a.rs", &["fn b() {}"], 1, &timed(&|| true, most));
+        assert!(file(COLOUR_MAX).is_some() && text(COLOUR_MAX).is_some());
+        assert!(file(Duration::ZERO).is_none() && text(Duration::ZERO).is_none());
+
+        // Cut at a char's start, before what a longer search would find.
+        let shell = |gap: usize| format!("#!{}é bash", " ".repeat(gap));
+        assert!(language("run", Some(&shell(0))).is_some());
+        assert!(language("run", Some(&shell(LINE_MAX - 3))).is_none());
     }
 
     /// The colours of `lines` coloured alone, as a hunk-only highlighter

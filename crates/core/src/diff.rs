@@ -300,6 +300,12 @@ pub fn parse_patch(patch: &str) -> Result<Vec<Hunk>, String> {
 /// comparison would cost more than it tells (doc 18).
 pub const WORD_DIFF_MAX: usize = 400;
 
+/// What the word-level comparisons of one diff may cost, as the sum of
+/// removed tokens times added tokens: about 1 s. The patch is host text:
+/// 2,500 pairs of 400 unlike signs took 10 s. Pairs past it show no
+/// changed words. 20,000 changed lines of code cost about a quarter.
+pub const WORD_DIFF_BUDGET: usize = 40_000_000;
+
 /// A removed and an added line of a hunk that pair, by index into its
 /// lines, with their changed words (`word_changes`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -319,10 +325,11 @@ pub struct Pair {
 /// line, in order, takes the first later added line that is at least half
 /// the same. That search compares at most as many line pairs as the block
 /// has lines, so a big block costs no more than one comparison per line.
-/// Lines that are not alike enough do not pair.
-pub fn pairs<S: AsRef<str>>(lines: &[DiffLine], texts: &[S]) -> Vec<Pair> {
-    let pair = |removed: usize, added: usize| {
-        let (old, new) = word_changes(texts[removed].as_ref(), texts[added].as_ref())?;
+/// Lines that are not alike enough do not pair. `left`: what is left of
+/// the diff's `WORD_DIFF_BUDGET`.
+pub fn pairs<S: AsRef<str>>(lines: &[DiffLine], texts: &[S], left: &mut usize) -> Vec<Pair> {
+    let mut pair = |removed: usize, added: usize| {
+        let (old, new) = word_changes(texts[removed].as_ref(), texts[added].as_ref(), left)?;
         Some(Pair {
             removed,
             added,
@@ -404,8 +411,9 @@ pub type Changed = Vec<std::ops::Range<usize>>;
 /// `None` when a line is longer than `WORD_DIFF_MAX`, or when less than
 /// half of the tokens are the same: then the whole line is the change.
 /// Spaces do not count as the same (NEX-155): indented lines share many,
-/// and a comment would pair with the code below it.
-pub fn word_changes(old: &str, new: &str) -> Option<(Changed, Changed)> {
+/// and a comment would pair with the code below it. The comparison is
+/// taken from `left` (`WORD_DIFF_BUDGET`); `None` also when it is spent.
+pub fn word_changes(old: &str, new: &str, left: &mut usize) -> Option<(Changed, Changed)> {
     use similar::{Algorithm, DiffOp, capture_diff_slices};
     if old.chars().count() > WORD_DIFF_MAX || new.chars().count() > WORD_DIFF_MAX {
         return None;
@@ -436,6 +444,11 @@ pub fn word_changes(old: &str, new: &str) -> Option<(Changed, Changed)> {
     if 4 * common < sa.len() + sb.len() {
         return None;
     }
+    let Some(rest) = left.checked_sub(a.len() * b.len()) else {
+        *left = 0;
+        return None;
+    };
+    *left = rest;
     let ops = capture_diff_slices(Algorithm::Myers, &a, &b);
     let same: usize = ops
         .iter()
@@ -708,10 +721,13 @@ fn hunk_range(line: &str) -> Option<((u32, u32), (u32, u32))> {
     let (ranges, _) = inner.split_once(" @@")?;
     let (old, new) = ranges.split_once(' ')?;
     let range = |s: &str| -> Option<(u32, u32)> {
-        let (start, len) = match s.split_once(',') {
+        let (start, len): (u32, u32) = match s.split_once(',') {
             Some((a, b)) => (a.parse().ok()?, b.parse().ok()?),
             None => (s.parse().ok()?, 1),
         };
+        // Its lines, and the line after the place of an empty range, have
+        // a number: the numbers are host text.
+        start.checked_add(len.max(1))?;
         Some((start, len))
     };
     Some((
@@ -729,6 +745,13 @@ mod tests {
     /// after its start line.
     #[test]
     fn a_hunk_header_gives_its_span() {
+        // The numbers are host text: none that the lines count past.
+        for header in ["@@ -4294967295 +1 @@", "@@ -1 +4294967290,6 @@"] {
+            assert_eq!(Span::of(header), None, "{header}");
+            assert!(parse_patch(&format!("{header}\n-a\n+b")).is_err());
+        }
+        let last = Span::of("@@ -4294967294 +4294967294,0 @@").unwrap();
+        assert_eq!((last.old_end(), last.new_first()), (u32::MAX - 1, u32::MAX));
         let s = Span::of("@@ -47,8 +47,11 @@ fn render(area: Rect) {").unwrap();
         assert_eq!(
             (s.old_start, s.old_len, s.new_start, s.new_len),
@@ -910,7 +933,7 @@ mod tests {
     fn paired(patch: &str) -> Vec<(usize, usize)> {
         let hunks = parse_patch(patch).unwrap();
         let texts: Vec<&str> = hunks[0].lines.iter().map(|l| l.text.as_str()).collect();
-        pairs(&hunks[0].lines, &texts)
+        pairs(&hunks[0].lines, &texts, &mut WORD_DIFF_BUDGET.clone())
             .into_iter()
             .map(|p| (p.removed, p.added))
             .collect()
@@ -935,7 +958,7 @@ mod tests {
         assert_eq!(paired(patch), [(1, 4), (2, 5)]);
         let hunks = parse_patch(patch).unwrap();
         let texts: Vec<&str> = hunks[0].lines.iter().map(|l| l.text.as_str()).collect();
-        let p = &pairs(&hunks[0].lines, &texts)[0];
+        let p = &pairs(&hunks[0].lines, &texts, &mut WORD_DIFF_BUDGET.clone())[0];
         assert_eq!((p.old.len(), p.old[0].clone()), (1, 15..17));
         assert_eq!((p.new.len(), p.new[0].clone()), (1, 15..18));
         // One removed line against two added ones.
@@ -960,6 +983,27 @@ mod tests {
         // With the far line near, it pairs.
         let near = "@@ -1,2 +1,3 @@\n-unlike anything below\n-let x = compute(1);\n+other()\n+let x = compute(2);\n+more()";
         assert_eq!(paired(near), [(1, 3)]);
+    }
+
+    fn word_changes(old: &str, new: &str) -> Option<(Changed, Changed)> {
+        super::word_changes(old, new, &mut WORD_DIFF_BUDGET.clone())
+    }
+
+    /// The patch is host text: its word-level comparisons share a budget,
+    /// and pairs past it only lose their marks.
+    #[test]
+    fn word_changes_stop_at_the_diffs_budget() {
+        let patch = format!(
+            "@@ -1,3 +1,3 @@{}{}",
+            "\n-a = 1".repeat(3),
+            "\n+a = 2".repeat(3)
+        );
+        let lines = &parse_patch(&patch).unwrap()[0].lines;
+        let texts: Vec<&str> = lines.iter().map(|l| l.text.as_str()).collect();
+        // Five tokens a line, with the spaces.
+        let mut left = 60;
+        assert_eq!(pairs(lines, &texts, &mut left).len(), 2);
+        assert_eq!(left, 0);
     }
 
     /// Only the changed tokens are marked; code splits into identifiers

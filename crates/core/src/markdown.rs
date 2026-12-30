@@ -116,9 +116,18 @@ pub struct Doc {
 
 impl Doc {
     /// Read `body` as GitHub reads a PR description: tables, task lists,
-    /// strikethrough and alerts; a line break stays a line break.
+    /// strikethrough and alerts; a line break stays a line break. A body
+    /// that is `too_deep` shows its lines as they are.
     pub fn parse(body: &str) -> Self {
         let mut w = Writer::default();
+        if too_deep(body) {
+            for line in body.lines() {
+                w.add(Mark::Plain, &shown(line));
+                w.flush();
+                w.gap = line.trim().is_empty();
+            }
+            return w.finish();
+        }
         for event in Parser::new_ext(body, options()) {
             w.event(event);
         }
@@ -138,11 +147,61 @@ impl Doc {
 
 /// How GitHub reads a body: tables, task lists, strikethrough and
 /// alerts.
-fn options() -> Options {
+pub(crate) fn options() -> Options {
     Options::ENABLE_TABLES
         | Options::ENABLE_TASKLISTS
         | Options::ENABLE_STRIKETHROUGH
         | Options::ENABLE_GFM
+}
+
+/// More quote and list marks than this on one line: nobody writes them.
+const LINE_MARKS: usize = 100;
+/// The parser's work on such a body: its marks times its lines. About
+/// 3 ms at this limit.
+const DEEP_WORK: usize = 1_000_000;
+
+/// Whether to parse `body` would take long: for each line, the parser
+/// goes through every quote and list that is open, and one line can open
+/// thousands. 64 KB took 0.7 s. Call it before every `Parser::new_ext`
+/// on host text.
+pub(crate) fn too_deep(body: &str) -> bool {
+    let mut marks = 0;
+    let mut lines = 0;
+    for line in body.lines() {
+        lines += 1;
+        let n = line_marks(line);
+        if n > LINE_MARKS {
+            marks += n;
+        }
+    }
+    marks * lines > DEEP_WORK
+}
+
+/// The quote and list marks a line starts with (`> - 1. text` has 3). A
+/// thematic break (`- - -`) has none.
+fn line_marks(line: &str) -> usize {
+    let mut rest = line.trim_start().as_bytes();
+    let rule = |mark: u8| rest.iter().all(|&b| b == mark || b.is_ascii_whitespace());
+    if rule(b'-') || rule(b'*') {
+        return 0;
+    }
+    let mut n = 0;
+    loop {
+        let digits = rest.iter().take_while(|b| b.is_ascii_digit()).count();
+        let after = match rest.get(digits) {
+            Some(b'>') if digits == 0 => &rest[1..],
+            Some(b'-' | b'*' | b'+') if digits == 0 => &rest[1..],
+            Some(b'.' | b')') if digits > 0 => &rest[digits + 1..],
+            _ => return n,
+        };
+        let quote = rest[0] == b'>';
+        let text = after.trim_ascii_start();
+        if !quote && !after.is_empty() && text.len() == after.len() {
+            return n;
+        }
+        n += 1;
+        rest = text;
+    }
 }
 
 /// A ```suggestion block: GitHub offers to commit its text as it is.
@@ -197,10 +256,25 @@ impl HiddenCode {
 /// The code blocks of a markdown body (a comment, a review) that hold
 /// hidden characters (NEX-243), read as `Doc::parse` reads a body. For a
 /// body shown line by line: a view marks each line and says each count.
-/// A body without any hidden character is not parsed.
+/// A body without any hidden character is not parsed; one that is
+/// `too_deep` counts as one block.
 pub fn hidden_code(body: &str) -> Vec<HiddenCode> {
     if hidden_chars(body, false) == 0 {
         return Vec::new();
+    }
+    if too_deep(body) {
+        let lines: Vec<(usize, usize)> = body
+            .split('\n')
+            .map(|l| hidden_chars(l, false))
+            .enumerate()
+            .filter(|(_, n)| *n > 0)
+            .collect();
+        return vec![HiddenCode {
+            start: 0,
+            chars: lines.iter().map(|(_, n)| n).sum(),
+            lines,
+            suggestion: false,
+        }];
     }
     let starts: Vec<usize> = std::iter::once(0)
         .chain(body.match_indices('\n').map(|(i, _)| i + 1))
@@ -278,6 +352,11 @@ enum Block {
     Item { bullet: String, used: bool },
 }
 
+/// The quotes, lists and folds that indent a line, at most: each line
+/// holds its indent, so 16 KB of `>` before 16 KB of short lines made
+/// 260 MB. Deeper text shows at this depth.
+const NEST_MAX: usize = 32;
+
 #[derive(Debug, Default)]
 struct Writer {
     doc: Doc,
@@ -285,6 +364,8 @@ struct Writer {
     spans: Vec<Span>,
     marks: Vec<Mark>,
     blocks: Vec<Block>,
+    /// How many of `blocks`, from the first, a line has shown.
+    begun: usize,
     /// Each open list's next number; `None`: bullets.
     lists: Vec<Option<u64>>,
     /// Open folds, outermost first: the fold, and its first line.
@@ -334,9 +415,10 @@ impl Writer {
 
     fn prefix(&mut self) -> (String, String) {
         // A fold's lines sit under its header.
-        let mut lead = "  ".repeat(self.folds.len());
+        let folds = self.folds.len().min(NEST_MAX);
+        let mut lead = "  ".repeat(folds);
         let mut hang = lead.clone();
-        for b in &mut self.blocks {
+        for b in self.blocks.iter().take(NEST_MAX - folds) {
             match b {
                 Block::Quote => {
                     lead.push_str("> ");
@@ -344,17 +426,25 @@ impl Writer {
                 }
                 Block::Item { bullet, used } => {
                     let blank = " ".repeat(bullet.len());
-                    if *used {
-                        lead.push_str(&blank);
-                    } else {
-                        lead.push_str(bullet);
-                        *used = true;
-                    }
+                    lead.push_str(if *used { &blank } else { bullet });
                     hang.push_str(&blank);
                 }
             }
         }
+        // The blocks before `begun` are used: a line in many of them does
+        // not walk them again.
+        for b in &mut self.blocks[self.begun..] {
+            if let Block::Item { used, .. } = b {
+                *used = true;
+            }
+        }
+        self.begun = self.blocks.len();
         (lead, hang)
+    }
+
+    fn end_block(&mut self) {
+        self.blocks.pop();
+        self.begun = self.begun.min(self.blocks.len());
     }
 
     fn push(&mut self, kind: Kind, spans: Vec<Span>) {
@@ -556,7 +646,7 @@ impl Writer {
             }
             TagEnd::BlockQuote(_) => {
                 self.flush();
-                self.blocks.pop();
+                self.end_block();
                 self.gap = true;
             }
             TagEnd::CodeBlock => {
@@ -597,7 +687,7 @@ impl Writer {
                 if let Some(Block::Item { used: false, .. }) = self.blocks.last() {
                     self.push(Kind::Text, Vec::new());
                 }
-                self.blocks.pop();
+                self.end_block();
             }
             TagEnd::Table => self.gap = true,
             TagEnd::TableHead => {

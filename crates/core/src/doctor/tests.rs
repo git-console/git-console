@@ -344,6 +344,20 @@ fn online_checks_judge_the_token() {
     assert!(run(r).ok);
 }
 
+/// Security audit 2026-12-30: doctor names the config's unknown keys. A
+/// terminal gets no escape sequence from them.
+#[test]
+fn doctor_for_a_person_holds_no_escape_sequence() {
+    let mut r = base();
+    r.config.unknown_keys = vec!["x\u{1b}]0;y\u{7}".into()];
+    let text = human(&run(r), None, "ngt doctor");
+    assert!(text.contains("x ]0;y"), "{text}");
+    assert!(
+        !text.chars().any(|c| c.is_control() && c != '\n'),
+        "{text:?}"
+    );
+}
+
 /// NEX-165: paths show with the system's separator only. Windows
 /// showed the log folder as `~/AppData\Local\ngt\state\logs`.
 #[test]

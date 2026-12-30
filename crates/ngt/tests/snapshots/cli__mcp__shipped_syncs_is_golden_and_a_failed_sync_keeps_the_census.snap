@@ -320,7 +320,8 @@ expression: synced
       "release",
       "filter",
       "url",
-      "prs"
+      "prs",
+      "standing"
     ]
   }
 }

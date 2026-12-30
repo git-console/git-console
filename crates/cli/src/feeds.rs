@@ -1264,7 +1264,7 @@ pub(crate) fn reverted_by(r: &Value) -> Option<String> {
     let oid = by["oid"].as_str()?;
     Some(match by["pr"].as_u64() {
         Some(n) => format!("reverted by #{n}"),
-        None => format!("reverted by {}", &oid[..oid.len().min(7)]),
+        None => format!("reverted by {}", short_head(oid)),
     })
 }
 
@@ -2253,7 +2253,7 @@ fn ci_board_human(records: &[Value], now_ms: i64, account: &str, synced: bool) -
                 if let Some(oid) = r["red_since"].as_str() {
                     let at =
                         ago(&r["red_since_ms"]).map_or(String::new(), |a| format!(", landed {a}"));
-                    facts.push(format!("red since {}{at}", &oid[..oid.len().min(7)]));
+                    facts.push(format!("red since {}{at}", short_head(oid)));
                 }
                 facts.push(
                     ago(&r["synced_at_ms"])
@@ -2263,7 +2263,7 @@ fn ci_board_human(records: &[Value], now_ms: i64, account: &str, synced: bool) -
                 lines.push(format!(
                     "{state}  {}  {} {}  [{}]",
                     text(&r["repo"]),
-                    &tip[..tip.len().min(7)],
+                    short_head(&tip),
                     text(&r["headline"]),
                     facts.join(" · ")
                 ));
@@ -3058,6 +3058,14 @@ mod tests {
             ..cut.clone()
         };
         assert!(sync_helps(&unread, 0, 0, 0));
+    }
+
+    /// A commit ID comes from the host as text: one that is no hash is
+    /// cut on a character, never inside it.
+    #[test]
+    fn a_commit_id_is_cut_on_a_character() {
+        let r = serde_json::json!({"reverted_by": {"oid": "aaaaaa\u{e9}0"}});
+        assert_eq!(reverted_by(&r).as_deref(), Some("reverted by aaaaaa\u{e9}"));
     }
 
     /// NEX-224: one line per step of `ngt sync`, the title cleaned.

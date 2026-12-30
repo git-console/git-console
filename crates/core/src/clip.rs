@@ -137,7 +137,7 @@ fn run(words: &[String], text: &str, limit: Duration) -> Result<(), String> {
     let (program, args) = words.split_first().ok_or("no command")?;
     // No output is read: the tool's own background process keeps it.
     match child::run(
-        Command::new(program).args(args),
+        Command::new(crate::child::program(program).map_err(|e| e.to_string())?).args(args),
         Some(text.as_bytes()),
         None,
         limit,

@@ -807,6 +807,61 @@ fn logging_gh(sb: &Sandbox) -> PathBuf {
     bin
 }
 
+/// Security audit 2026-12-30: an empty entry of `PATH` (`/usr/bin:`) is
+/// the current folder, often a repository of someone else. A `gh` in it
+/// never runs.
+#[cfg(unix)]
+#[test]
+fn gh_never_runs_from_the_current_folder() {
+    let sb = Sandbox::new("gh-in-the-repo");
+    let repo = logging_gh(&sb);
+    let none = sb.root.join("empty-bin");
+    for path in [
+        format!("{}:", none.display()),
+        format!(".:{}", none.display()),
+    ] {
+        let env = [("PATH", path.as_str())];
+        let out = sb.run_in(&repo, &["next", "--sync"], &env);
+        assert_eq!(out.status.code(), Some(3), "{out:?}");
+        let message = json_error(&out)["error"]["message"].to_string();
+        assert!(message.contains("gh"), "{message}");
+        sb.run_in(&repo, &["doctor", "--json"], &env);
+        assert!(
+            !repo.join("gh-args").exists(),
+            "PATH={path} ran the repo's gh"
+        );
+    }
+}
+
+/// Security audit 2026-12-30: gh gives an Enterprise token from the
+/// environment for any Enterprise host it is asked for, so ngt starts gh
+/// without the token variables.
+#[cfg(unix)]
+#[test]
+fn gh_gets_no_token_variable() {
+    let sb = Sandbox::new("gh-no-token");
+    let bin = logging_gh(&sb);
+    let gh = std::fs::read_to_string(bin.join("gh")).unwrap();
+    let vars = [
+        "GH_TOKEN",
+        "GITHUB_TOKEN",
+        "GH_ENTERPRISE_TOKEN",
+        "GITHUB_ENTERPRISE_TOKEN",
+    ];
+    let looks: String = vars.iter().map(|v| format!("${{{v}+{v}}}")).collect();
+    std::fs::write(bin.join("gh"), gh.replace("$*", &format!("[{looks}]"))).unwrap();
+    let path = bin.display().to_string();
+    let mut env = vec![("PATH", path.as_str())];
+    env.extend(vars.map(|v| (v, "ngt-test-not-a-token")));
+    let args = ["next", "--sync", "--account", "me@ghe.example.com"];
+    let out = sb.run(&args, &env);
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    assert_eq!(
+        std::fs::read_to_string(bin.join("gh-args")).unwrap(),
+        "[]\n"
+    );
+}
+
 /// NEX-245: with no account named, `GH_HOST` picks the host, as in gh:
 /// the token lookup asks gh for that host, the hint names it and its
 /// token variable, and doctor checks it. An account wins over it.

@@ -3068,6 +3068,24 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- A comment that is one very long word no longer freezes the TUI:
+  65,536 Chinese characters took 3 s to wrap.
+- A file built to be slow to colour shows plain after 10 s. A line of
+  400 characters could take 0.8 s, so the text of a file in the diff
+  could stay away for minutes.
+- A patch with thousands of long unlike lines opens in about 1 s more,
+  not 10 to 30 s: past that time its lines show no changed words. A
+  hunk header with a line number past 4,294,967,295 is refused.
+- A CODEOWNERS file built to be slow no longer stops the reads of the
+  cache: 512 KB of short patterns took 3.8 s for each file of a PR. Past
+  about 2 s for all files, the owners are `unknown`
+  (`owners_unreadable`).
+- A comment with thousands of hidden blocks (`<details>`, HTML
+  comments) no longer stalls `ngt pr threads` and `agent-context`: 262 KB
+  took 7 s.
+- A comment with thousands of nested quotes or lists no longer fills
+  memory: 24 KB of text took 260 MB, and 64 KB would take about 2 GB.
+  Text deeper than 32 levels shows at level 32.
 - A change that landed more than a month ago keeps its release in the PR
   view, `pr status` and the issue path (#1028). When that release got older
   than 31 days, ngt could name the next release, or say "not released".
@@ -4898,6 +4916,46 @@ tool copies the matching section into the GitHub release notes.
   the end of the content.
 
 ### Security
+- A description or comment with thousands of nested quotes or lists shows
+  as plain text. Reading its markdown held up ngt for most of a second.
+- All dependencies are up to date. A new version of a crate now waits 7
+  days before ngt's builds take it, so a hijacked release has time to be
+  found.
+- A character of GitHub's text keeps at most 8 combining marks, and a text
+  never starts with one. A tall stack of marks draws over the rows above
+  and below it, so a title could cover ngt's own words. Code counts the
+  marks that were left out as hidden characters.
+- Text from your config or from an argument no longer reaches the terminal
+  with escape sequences or hidden characters in it: errors, `ngt doctor`,
+  and the titles of sections and issue tabs.
+- A host that sends a commit as its own parent no longer makes ngt take
+  all memory.
+- `GH_ENTERPRISE_TOKEN` and `GITHUB_ENTERPRISE_TOKEN` go only to the host
+  that `GH_HOST` names. ngt could send the token of one GitHub Enterprise
+  server to another one that it knew from its cache or its last session.
+  If you use one of them, set `GH_HOST` too.
+- ngt never starts `gh`, an editor, a browser opener or a clipboard tool
+  from the current folder. An empty or relative entry in `PATH` made the
+  current folder a place to look.
+- A proxy that ngt cannot use (SOCKS, or a value it cannot read) is now an
+  error. ngt connected directly, without a word.
+- The log no longer holds a line of a config file with an error, or the
+  name of a repo or branch that cannot be searched.
+- `ngt skill install --scope project` does not trust a `.git` folder that
+  another user owns.
+- On Windows, the path of your editor or browser keeps its backslashes,
+  and a `.git` file cannot send ngt to a network path.
+- A merge names its base branch, in the dialog and in the dry run. If the
+  branch changes before you confirm, ngt sends nothing: the plan ID is
+  stale, and the TUI reads the branch again after `y`.
+- `pr show`, `agent-context` and `issue show` find much more of the text
+  that GitHub does not show to a reader, such as unused definitions and
+  footnotes, attributes, a tag that never ends, table cells with no
+  column and a text in a `<video>`. They leave it out and count it. Visible text after a `<!--` in
+  code now stays.
+- `agent-context`, `shipped`, `xray path`, `next --following` and `watch
+  mine` name all their fields with host text in `meta.untrusted_fields`.
+- Agent mode knows Cline, Roo Code, Qwen Code, Goose and Devin.
 - All dependencies are up to date. A new version of a crate now waits 7
   days before ngt's builds take it, so a hijacked release has time to be
   found.

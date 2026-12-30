@@ -94,7 +94,16 @@ Code, in `.claude/settings.json`:
       "Bash(ngt pr request-review:*)",
       "Bash(ngt pr merge:*)",
       "Bash(ngt pr close:*)",
-      "Bash(ngt pr reopen:*)"
+      "Bash(ngt pr reopen:*)",
+      "Bash(ngt issue comment:*)",
+      "Bash(ngt issue label:*)",
+      "Bash(ngt issue assign:*)",
+      "Bash(ngt issue close:*)",
+      "Bash(ngt issue reopen:*)",
+      "Bash(ngt issue transfer:*)"
+    ],
+    "deny": [
+      "Bash(ngt mcp:*)"
     ]
   }
 }
@@ -102,7 +111,9 @@ Code, in `.claude/settings.json`:
 
 The writes are under `ask` also without `--confirm`: a rule matches the
 start of the command, not its flags. Each write has its own command, so
-no read rule (`ngt pr threads:*`) ever allows one. In agent mode, ngt
+no read rule (`ngt pr threads:*`) ever allows one. `ngt mcp` is under
+`deny`: the client starts that server, never the agent's shell, where
+`ngt mcp --allow-writes` would send without the user. In agent mode, ngt
 itself refuses a write with `--confirm` (exit 8) until the user sets
 `NGT_ALLOW_WRITES=1` or `[safety] agent_writes = true`; the dry runs
 still work. For a run with no person watching, set `NGT_READ_ONLY=1`:

@@ -678,7 +678,7 @@ impl Demo {
                 Answer::one(Update::Prepared {
                     target,
                     kind,
-                    context: world::context(),
+                    context: Box::new(world::context()),
                 })
             }
 

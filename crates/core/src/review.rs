@@ -401,6 +401,10 @@ impl MergeMethod {
 /// How a repo lets this PR merge, read just before the write (NEX-167).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MergeContext {
+    /// The branch the merge goes into (host text). The PR's author can
+    /// change it while the head stays the same, and GitHub takes no
+    /// expected base with a merge.
+    pub base: String,
     /// The base branch has a merge queue (`isMergeQueueEnabled`).
     pub queue: bool,
     /// The PR is in the merge queue now.
@@ -924,6 +928,9 @@ pub fn describe(w: &Write) -> Vec<String> {
     if w.kind == WriteKind::Merge
         && let Ok(how) = merge_how(&w.context)
     {
+        if let Some(m) = &w.context.merge {
+            lines.push(format!("into base branch {}", crate::text::clean(&m.base)));
+        }
         lines.push(match how {
             MergeHow::Queue => {
                 "This adds it to the merge queue of its base branch; the queue merges it."
@@ -981,7 +988,7 @@ pub fn editor_command(
                 .find(set)
         })
         .unwrap_or_else(|| if cfg!(windows) { "notepad" } else { "vi" }.into());
-    match shlex::split(&raw) {
+    match crate::child::words(&raw) {
         Some(words) if !words.is_empty() => Ok(words),
         _ => Err(format!("cannot read the editor command `{raw}`")),
     }
@@ -993,7 +1000,7 @@ pub fn editor_command(
 /// Blocks: call it off the UI loop.
 pub fn gh_editor(gh: &std::ffi::OsStr) -> Option<String> {
     use crate::child::{self, Ended};
-    let mut cmd = std::process::Command::new(gh);
+    let mut cmd = std::process::Command::new(child::program(gh).ok()?);
     cmd.args(["config", "get", "editor"])
         .env("GH_TELEMETRY", "0")
         .env("DO_NOT_TRACK", "1");
@@ -1024,6 +1031,8 @@ pub fn edit_text(command: &[String], initial: &str) -> Result<String, String> {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.subsec_nanos());
+    let program_file = crate::child::program(program)
+        .map_err(|e| format!("cannot start the editor `{program}`: {e}"))?;
     let path = std::env::temp_dir().join(format!("ngt-{}-{nanos}.md", std::process::id()));
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create_new(true);
@@ -1034,9 +1043,15 @@ pub fn edit_text(command: &[String], initial: &str) -> Result<String, String> {
     }
     let cannot = |what: &str, e: std::io::Error| format!("cannot {what} {}: {e}", path.display());
     opts.open(&path)
-        .and_then(|mut f| std::io::Write::write_all(&mut f, initial.as_bytes()))
-        .map_err(|e| cannot("write", e))?;
-    let status = std::process::Command::new(program)
+        .map_err(|e| cannot("write", e))
+        .and_then(|mut f| {
+            std::io::Write::write_all(&mut f, initial.as_bytes()).map_err(|e| {
+                // Half a draft is no use to anyone.
+                let _ = std::fs::remove_file(&path);
+                cannot("write", e)
+            })
+        })?;
+    let status = std::process::Command::new(program_file)
         .args(args)
         .arg(&path)
         .status();
@@ -1306,6 +1321,7 @@ mod tests {
         WriteContext {
             state: Some(PrState::Open),
             merge: Some(MergeContext {
+                base: "trunk".into(),
                 auto_merge_allowed: true,
                 can_auto_merge: true,
                 default_method: Some(MergeMethod::Rebase),
@@ -1426,8 +1442,9 @@ mod tests {
 
         let lines = describe(&write(WriteKind::Merge, ready));
         assert_eq!(lines[0], "Merge o/r#7");
-        assert!(lines[2].contains("a rebase merge"), "{lines:?}");
-        assert!(lines[3].contains("head commit changes"), "{lines:?}");
+        assert_eq!(lines[2], "into base branch trunk");
+        assert!(lines[3].contains("a rebase merge"), "{lines:?}");
+        assert!(lines[4].contains("head commit changes"), "{lines:?}");
     }
 
     #[test]

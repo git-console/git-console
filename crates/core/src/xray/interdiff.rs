@@ -35,7 +35,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::diff::rows::{DiffRows, Inner, LineRow, Row};
-use crate::diff::{Blob, DiffLine, FileDiff, FileStatus, Hunk, LineKind, PrDiff, pairs};
+use crate::diff::{
+    Blob, DiffLine, FileDiff, FileStatus, Hunk, LineKind, PrDiff, WORD_DIFF_BUDGET, pairs,
+};
 use crate::text::{hidden_chars, shown_code};
 use crate::xray::compare::{Compare, CompareFile, Lines, Own, OwnChange, OwnFile, Size};
 use crate::xray::version_diff::{BlobAt, CONTEXT, ColourJob, Fetched, Kind, VersionDiff, compact};
@@ -279,6 +281,7 @@ fn interdiff_within(a: &[Hunk], b: &[Hunk], deadline: Option<Duration>) -> Optio
 /// line's text starts with its patch's mark.
 pub fn rows_of(d: &Interdiff) -> Vec<Row> {
     let mut rows = Vec::new();
+    let mut words = WORD_DIFF_BUDGET;
     for h in &d.hunks {
         rows.push(Row::Hunk(hunk_row(h.kept_before)));
         let raws: Vec<String> = h.lines.iter().map(|l| l.line.raw()).collect();
@@ -295,7 +298,7 @@ pub fn rows_of(d: &Interdiff) -> Vec<Row> {
             })
             .collect();
         let mut changed = vec![Vec::new(); h.lines.len()];
-        for p in pairs(&kinds, &shown) {
+        for p in pairs(&kinds, &shown, &mut words) {
             changed[p.removed] = p.old;
             changed[p.added] = p.new;
         }

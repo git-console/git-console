@@ -40,6 +40,60 @@ impl Drop for Running {
     }
 }
 
+/// The program that `name` starts. ngt runs inside repositories of other
+/// people, and Unix reads an empty or a relative entry of `PATH`
+/// (`/usr/bin:`, `.`) as the current folder: a `gh` committed there would
+/// run (security audit 2026-12-30). So a bare name is looked up in the
+/// absolute entries only. A name with a folder is the user's own choice.
+/// Windows: Rust looks a name up in `PATH` without the current folder and
+/// adds `.exe` itself, so the name stays as it is.
+pub fn program(name: impl AsRef<std::ffi::OsStr>) -> std::io::Result<std::path::PathBuf> {
+    in_path(name.as_ref(), std::env::var_os("PATH").as_deref())
+}
+
+fn in_path(
+    name: &std::ffi::OsStr,
+    path: Option<&std::ffi::OsStr>,
+) -> std::io::Result<std::path::PathBuf> {
+    let bare = std::path::Path::new(name).components().count() == 1
+        && !name.to_string_lossy().ends_with('/');
+    let Some(path) = path.filter(|_| cfg!(unix) && bare) else {
+        return Ok(name.into());
+    };
+    std::env::split_paths(path)
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join(name))
+        .find(|file| is_program(file))
+        .ok_or_else(|| std::io::ErrorKind::NotFound.into())
+}
+
+/// A file this system can start.
+fn is_program(file: &std::path::Path) -> bool {
+    std::fs::metadata(file).is_ok_and(|meta| {
+        #[cfg(unix)]
+        let runs = std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o111 != 0;
+        #[cfg(not(unix))]
+        let runs = true;
+        meta.is_file() && runs
+    })
+}
+
+/// A command line of the user's settings (`EDITOR`, `BROWSER`) as its
+/// words, split as a shell does but never run through one. On Windows a
+/// `\` is part of a path, not an escape: `C:\Windows\notepad.exe` became
+/// `C:Windowsnotepad.exe`, a file of the current folder.
+pub fn words(line: &str) -> Option<Vec<String>> {
+    split_words(line, cfg!(windows))
+}
+
+fn split_words(line: &str, windows: bool) -> Option<Vec<String>> {
+    if windows {
+        shlex::split(&line.replace('\\', r"\\"))
+    } else {
+        shlex::split(line)
+    }
+}
+
 /// How a program ended.
 #[derive(Debug)]
 pub enum Ended {
@@ -151,6 +205,54 @@ pub fn run(
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    /// Security audit 2026-12-30: an empty entry of `PATH`, such as the
+    /// end of `/usr/bin:`, is the current folder, here a repository.
+    #[cfg(unix)]
+    #[test]
+    fn a_program_never_comes_from_the_current_folder() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("ngt-child-path-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("ngt-tool");
+        std::fs::write(&file, "").unwrap();
+        // Tests run in the crate's folder, which holds `Cargo.toml`.
+        let find = |name: &str, path: &str| in_path(name.as_ref(), Some(path.as_ref()));
+        let there = format!(":.:src:{}", dir.display());
+        let refused = |e: std::io::Error| assert_eq!(e.kind(), std::io::ErrorKind::NotFound);
+        refused(find("ngt-tool", &there).expect_err("not executable"));
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(find("ngt-tool", &there).unwrap(), file);
+        let relative = pathdiff_up(&dir);
+        refused(find("ngt-tool", &format!(":.:{relative}")).expect_err("a relative entry"));
+        assert_eq!(find("./gh", "").unwrap(), std::path::Path::new("./gh"));
+        assert_eq!(
+            in_path("gh".as_ref(), None).unwrap(),
+            std::path::Path::new("gh")
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// `dir` as a path relative to the current folder.
+    #[cfg(unix)]
+    fn pathdiff_up(dir: &std::path::Path) -> String {
+        let here = std::env::current_dir().unwrap().canonicalize().unwrap();
+        let up = "../".repeat(here.components().count() - 1);
+        let dir = dir.canonicalize().unwrap();
+        format!("{up}{}", dir.strip_prefix("/").unwrap().display())
+    }
+
+    #[test]
+    fn windows_paths_keep_their_backslashes() {
+        let split = |line, windows| split_words(line, windows).unwrap();
+        let notepad = r"C:\Windows\System32\notepad.exe";
+        assert_eq!(split(notepad, true), [notepad]);
+        assert_eq!(
+            split(r#""C:\Program Files\Code\code.cmd" --wait"#, true),
+            [r"C:\Program Files\Code\code.cmd", "--wait"]
+        );
+        assert_eq!(split(r"my\ editor --wait", false), ["my editor", "--wait"]);
+    }
 
     fn sh(script: &str) -> Command {
         let mut c = Command::new("sh");

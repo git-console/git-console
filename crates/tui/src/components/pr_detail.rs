@@ -3976,7 +3976,8 @@ fn comment_rows(
     let mut out = Vec::with_capacity(lines.len());
     for (i, text) in lines {
         out.extend(count_rows(blocks, next, *i, indent, t));
-        out.push(if blocks.iter().any(|b| b.on(*i) > 0) {
+        // Blocks do not overlap: only the last one begun can hold it.
+        out.push(if blocks[..*next].last().is_some_and(|b| b.on(*i) > 0) {
             Line::from(vec![
                 Span::raw(pad.clone()),
                 Span::styled(t.icons.hidden, t.notable),

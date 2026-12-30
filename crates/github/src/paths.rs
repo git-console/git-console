@@ -277,11 +277,14 @@ pub async fn merged_with_files(
     after: Option<String>,
 ) -> Result<MergedPage> {
     if !plain(full_name) || !plain(branch) || full_name.matches('/').count() != 1 {
-        return Err(Error::Usage(format!(
-            "`{}` on `{}` cannot be searched",
-            ngt_core::text::clean(full_name),
-            ngt_core::text::clean(branch)
-        )));
+        // Names from the host: `Host` keeps them out of the log and marks
+        // the message untrusted for an agent.
+        return Err(Error::Host {
+            host: client.host().to_string(),
+            message: crate::client::host_text(&format!(
+                "`{full_name}` on `{branch}` cannot be searched"
+            )),
+        });
     }
     let q = format!(
         "repo:{full_name} is:pr is:merged base:{branch} merged:{}..{}",
@@ -354,4 +357,28 @@ pub async fn merged_with_files(
         count: page.issue_count,
         next,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Security audit 2026-12-30: the branch and the repo are host text.
+    /// As a usage error their names reached the log, with no mark.
+    #[tokio::test]
+    async fn a_branch_that_cannot_be_searched_is_host_text() {
+        let client = Client::for_local_test(
+            "http://127.0.0.1:9/graphql",
+            secrecy::SecretString::from("t".to_owned()),
+            crate::Pacing::default(),
+        )
+        .unwrap();
+        let e = merged_with_files(&client, "org/secret", "codename+falcon", 0, 1, None)
+            .await
+            .err()
+            .unwrap();
+        assert!(e.to_string().contains("codename+falcon"), "{e}");
+        assert_eq!(e.log_text(), "github.com returned an error");
+        assert_eq!(e.untrusted_fields(), ["message"]);
+    }
 }

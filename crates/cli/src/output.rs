@@ -25,12 +25,13 @@ pub enum OutputMode {
 pub fn agent(env: impl Fn(&str) -> Option<String>) -> bool {
     let set = |k: &str| env(k).is_some_and(|v| !v.is_empty());
     // `AI_AGENT` and `AGENT` count only as a name: letters, digits, `-`,
-    // `_` (gh's rule for `AI_AGENT`).
+    // `_` (gh's rule for `AI_AGENT`) and `.`: Devin's ends in its version
+    // (`devin_3000.18.13_agent`).
     let named = |k: &str| {
         env(k).is_some_and(|v| {
             !v.is_empty()
                 && v.bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
         })
     };
     named("AI_AGENT")
@@ -51,6 +52,12 @@ pub fn agent(env: impl Fn(&str) -> Option<String>) -> bool {
             "CLAUDECODE",
             "CLAUDE_CODE",
             "CURSOR_AGENT",
+            // Each from the agent's own source (2026-12-30): set only in
+            // the shell the agent runs commands in.
+            "CLINE_ACTIVE",
+            "ROO_ACTIVE",
+            "QWEN_CODE",
+            "GOOSE_TERMINAL",
         ]
         .iter()
         .any(|k| set(k))
@@ -103,10 +110,11 @@ pub fn render_error(err: &Error, mode: OutputMode, help: Option<&str>) -> String
             }
             serde_json::json!({ "error": body }).to_string()
         }
-        OutputMode::Human => match remediation {
+        // An error can quote an argument or a line of the config.
+        OutputMode::Human => ngt_core::text::clean_lines(&match remediation {
             Some(hint) => format!("error: {err}\nhint: {hint}"),
             None => format!("error: {err}"),
-        },
+        }),
     }
 }
 
@@ -134,6 +142,24 @@ mod tests {
         assert!(!sync_progress(OutputMode::Human, false));
         assert!(!sync_progress(OutputMode::Json, true));
         assert!(!sync_progress(OutputMode::Ndjson, true));
+    }
+
+    /// Security audit 2026-12-30: an error quotes the config or an
+    /// argument. A terminal gets no escape sequence from it; the lines stay.
+    #[test]
+    fn an_error_for_a_person_holds_no_escape_sequence() {
+        let err = Error::Usage("no `\u{1b}]0;x\u{7}\u{202e}y`\n  see `z`".into());
+        let text = render_error(&err, OutputMode::Human, Some("Usage:\n  ngt"));
+        assert!(
+            !text
+                .chars()
+                .any(|c| (c.is_control() && c != '\n') || c == '\u{202e}'),
+            "{text:?}"
+        );
+        assert!(
+            text.contains("\n  see `z`\nhint: Usage:\n  ngt"),
+            "{text:?}"
+        );
     }
 
     #[test]
@@ -188,6 +214,11 @@ mod tests {
             &[("AGENT", "amp")],
             &[("AGENT", "goose")],
             &[("AI_AGENT", "my-agent_2")],
+            &[("AI_AGENT", "devin_3000.18.13_agent")],
+            &[("CLINE_ACTIVE", "true")],
+            &[("ROO_ACTIVE", "true")],
+            &[("QWEN_CODE", "1")],
+            &[("GOOSE_TERMINAL", "1")],
             &[("COPILOT_AGENT_SESSION_ID", "s-1")],
             &[("CLAUDE_CODE_CHILD_SESSION", "1")],
         ] {

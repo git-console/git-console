@@ -153,6 +153,13 @@ pub fn prefix(s: &str, room: usize) -> (&str, usize) {
         let n = s.len().min(room);
         return (&s[..n], n);
     }
+    // Latin letters as ASCII (`one_cell`).
+    let drawn = |c: char| one_cell(c) || (c.is_ascii() && !c.is_ascii_control());
+    if s.chars().take(room.saturating_add(1)).all(drawn) {
+        let mut rest = s.chars();
+        let n = rest.by_ref().take(room).count();
+        return (&s[..s.len() - rest.as_str().len()], n);
+    }
     let mut end = s.len();
     let mut used = 0;
     for (at, _, cells) in units(&Span::raw(s), room) {
@@ -214,6 +221,20 @@ fn row_end(s: &str, room: usize) -> usize {
     match prefix(s, room).0.len() {
         0 => s.chars().next().map_or(0, char::len_utf8),
         n => n,
+    }
+}
+
+/// A start of `s` that has the same first row as `s`: all of it, or more
+/// cells than a row and the widest piece that is kept whole.
+fn start_of(s: &str, room: usize) -> &str {
+    let enough = room + WIDEST_PIECE;
+    let mut bytes = 4 * enough;
+    loop {
+        let start = &s[..s.floor_char_boundary(bytes)];
+        if start.len() == s.len() || width(start) > enough {
+            return start;
+        }
+        bytes *= 2;
     }
 }
 
@@ -461,11 +482,26 @@ pub fn wrap(text: &str, room: usize) -> Vec<String> {
         }
         line.push_str(word);
         used += width(word);
-        while used > room {
-            // One word longer than the row: cut it between pieces.
-            let rest = line.split_off(row_end(&line, room));
-            lines.push(std::mem::replace(&mut line, rest));
-            used = width(&line);
+        if used > room {
+            // One word longer than the row: cut it between pieces. Each
+            // row reads only the start of the rest (`start_of`): to
+            // measure the whole rest for each row took 0.4 s for a word
+            // of 64 KB, on the UI loop, and 2 s for one that is a single
+            // piece (security audit 2026-12-30).
+            let mut at = 0;
+            loop {
+                let start = start_of(&line[at..], room);
+                if at + start.len() == line.len() {
+                    used = width(start);
+                    if used <= room {
+                        break;
+                    }
+                }
+                let end = row_end(start, room);
+                lines.push(start[..end].to_owned());
+                at += end;
+            }
+            line.drain(..at);
         }
     }
     lines.push(line.trim_end().to_owned());
@@ -1176,6 +1212,21 @@ mod tests {
             }
         }
         assert!(checked > 4_000, "{checked}");
+    }
+
+    /// A comment is host text, at most 65,536 characters, and it wraps on
+    /// the UI loop: one word of that size took 3 s in a release build.
+    #[test]
+    fn a_long_word_wraps_in_one_walk() {
+        let began = std::time::Instant::now();
+        for c in ["日", "é", "a"] {
+            let rows = wrap(&c.repeat(65_536), 80);
+            assert_eq!(rows.len(), 65_536usize.div_ceil(80 / width(c)));
+        }
+        // One piece of 32,768 letters, each joined to the next.
+        let rows = wrap(&"\u{915}\u{94d}".repeat(32_768), 80);
+        assert_eq!(rows.len(), 32_768usize.div_ceil(80));
+        assert!(began.elapsed().as_secs() < 5, "{:?}", began.elapsed());
     }
 
     /// The size without a copy is the size of the rows: hostile text,

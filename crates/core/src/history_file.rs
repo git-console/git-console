@@ -1122,8 +1122,10 @@ pub fn forget_all(
             match std::fs::read_dir(&root) {
                 Ok(entries) => {
                     let mut dirs: Vec<PathBuf> = entries
-                        .filter_map(|e| e.ok().map(|e| e.path()))
-                        .filter(|p| p.is_dir())
+                        .filter_map(std::io::Result::ok)
+                        // Not through a link: its files are not ngt's.
+                        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+                        .map(|e| e.path())
                         .collect();
                     dirs.sort();
                     dirs

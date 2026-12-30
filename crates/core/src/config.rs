@@ -1669,6 +1669,19 @@ mod tests {
         }
     }
 
+    /// Security audit 2026-12-30: a config can come from someone else.
+    #[test]
+    fn titles_hold_no_escape_sequence() {
+        let title = "T\u{1b}]0;x\u{7}\u{e0041}";
+        let section = Section::new(title, "is:open").unwrap();
+        let tab = crate::issues::Tab::new(title, "is:open").unwrap();
+        assert_eq!([section.title, tab.title], ["T ]0;x", "T ]0;x"]);
+        assert!(Section::new("\u{1b}", "is:open").is_err(), "nothing shows");
+        // An emoji sequence keeps its joiner: `--section` finds it.
+        let real = "\u{1F469}\u{200D}\u{1F4BB} Mine";
+        assert_eq!(Section::new(real, "is:open").unwrap().title, real);
+    }
+
     #[test]
     fn section_titles_are_unique() {
         let err = parse(

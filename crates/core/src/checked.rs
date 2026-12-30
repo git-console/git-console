@@ -14,12 +14,13 @@
 //! `of` is a pure function; the cache read calls it, off the UI loop, with
 //! the stored commit list (`xray`) and CODEOWNERS (`xray path`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use ngt_proto::AuthorKind;
 
 use crate::cache::{PrDetailView, PrSummary, PrView, ReviewRecord};
 use crate::checks::{Outcome, newest, outcome};
+use crate::xray::codeowners::Steps;
 
 /// What the host says was checked on the head.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,7 +73,8 @@ pub enum Why {
     OwnersNotRead,
     /// The stored CODEOWNERS is of another branch than the PR's base.
     OwnersOtherBranch,
-    /// The CODEOWNERS file is too large or binary.
+    /// The CODEOWNERS file is too large or binary, or it has too many
+    /// rules for the PR's files (`OWNER_STEPS`).
     OwnersUnreadable,
     /// The CODEOWNERS file has lines ngt cannot take: GitHub may read
     /// them another way.
@@ -391,7 +393,7 @@ pub fn of(pr: &PrView, commits: Option<&HeadCommits>, owners: Option<&StoredOwne
         (Err(why), _) => Fact::NotKnown(why),
         (Ok(_), None) => Fact::NotKnown(Why::OwnersNotRead),
         (Ok(f), Some(o)) if o.branch.is_some() && o.branch.as_deref() == base_ref => {
-            owners_of(f, o, reviews.known())
+            owners_of(f, o, reviews.known(), Steps(OWNER_STEPS))
         }
         (Ok(_), Some(_)) => Fact::NotKnown(Why::OwnersOtherBranch),
     };
@@ -638,11 +640,18 @@ fn checks(d: &PrDetailView) -> Fact<Checks> {
     })
 }
 
-/// Who owns the files of `list` by a CODEOWNERS file.
+/// The matcher's budget for all files of a PR, about 2 s. The match runs
+/// on the cache's read thread, and the file is host text: 512 KB of short
+/// patterns took 3.8 s for one path, and a PR has up to 3,000.
+const OWNER_STEPS: usize = 200_000_000;
+
+/// Who owns the files of `list` by a CODEOWNERS file; not known when it
+/// takes more than `left` steps.
 fn owners_of(
     list: &crate::files::FileList,
     stored: &StoredOwners,
     reviews: Option<&Reviews>,
+    mut left: Steps,
 ) -> Fact<Owners> {
     let text = match &stored.file {
         OwnersText::None => {
@@ -666,14 +675,16 @@ fn owners_of(
     }
     // GitHub leaves out a line it reports an error on: so does ngt.
     let before = parsed.rules.len();
-    parsed
-        .rules
-        .retain(|r| !errors.iter().any(|&l| l as usize == r.line));
+    let errors: HashSet<usize> = errors.iter().map(|&l| l as usize).collect();
+    parsed.rules.retain(|r| !errors.contains(&r.line));
     let error_lines = (before - parsed.rules.len()) as u64;
     let mut counts: BTreeMap<&str, u64> = BTreeMap::new();
     let mut without_owner = 0;
     for f in &list.files {
-        match parsed.rule_for(&f.path).filter(|r| !r.owners.is_empty()) {
+        let Ok(rule) = parsed.rule_within(&f.path, &mut left) else {
+            return Fact::NotKnown(Why::OwnersUnreadable);
+        };
+        match rule.filter(|r| !r.owners.is_empty()) {
             Some(rule) => {
                 for o in &rule.owners {
                     *counts.entry(o.as_str()).or_default() += 1;
@@ -1305,6 +1316,12 @@ mod tests {
         assert_eq!(other.owners, Fact::NotKnown(Why::OwnersOtherBranch));
         let skipped = of(&v, None, Some(&owners("main", "!x @a\n")));
         assert_eq!(skipped.owners, Fact::NotKnown(Why::OwnersSkipped));
+        // A file with more rules than the budget: never half an answer.
+        let long = owners("main", &"*.rs @a\n".repeat(100));
+        let list = v.files.as_ref().expect("a file list");
+        let some = |left| owners_of(list, &long, None, Steps(left));
+        assert_eq!(some(1_000), Fact::NotKnown(Why::OwnersUnreadable));
+        assert!(some(1_000_000).known().is_some());
         assert_eq!(
             of(&v, None, None).owners,
             Fact::NotKnown(Why::OwnersNotRead)

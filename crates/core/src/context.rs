@@ -54,6 +54,15 @@ pub const UNTRUSTED: &[&str] = &[
     "conclusion",
     "base",
     "paths",
+    // The `status` record is `pr status`'s: logins, owners, check names,
+    // paths and tags in these.
+    "journey",
+    "standing",
+    "drift",
+    "checked_on_head",
+    "checks_end",
+    "release_rhythm",
+    "unreleased",
 ];
 
 /// The tie to a repo that `--trusted-only` keeps (GitHub's
@@ -352,7 +361,8 @@ fn filter_thread(t: &ShownThread, o: &Options, left: &mut Left) -> ShownThread {
     if !o.include_hidden {
         for c in &mut t.comments {
             let (visible, blocks) = threads::strip_hidden(&c.comment.body);
-            if blocks > 0 {
+            // Layout attributes go without a count.
+            if visible != c.comment.body {
                 left.hidden += blocks;
                 let (body, cut) = threads::cut(&threads::clean_lines(&visible, clean), BODY_MAX);
                 c.body = body;
@@ -1366,6 +1376,15 @@ fn render(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Security audit 2026-12-30: the pack's `status` record is `pr
+    /// status`'s, so its host text has the same names.
+    #[test]
+    fn the_pack_names_the_host_text_of_its_status() {
+        for field in crate::agent::UNTRUSTED_PR_STATUS {
+            assert!(UNTRUSTED.contains(field), "{field}");
+        }
+    }
 
     /// NEX-236: the word marks both ends of a block, the fence outgrows
     /// the text's backticks, and a text that holds the word is seen.

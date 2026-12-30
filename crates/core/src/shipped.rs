@@ -823,6 +823,8 @@ impl<'a> View<'a> {
 /// Fields of `shipped` records that hold host text.
 pub const UNTRUSTED: &[&str] = &[
     "repo", "head_ref", "base_ref", "labels", "release", "filter", "url", "prs",
+    // A prerelease's tag.
+    "standing",
 ];
 
 /// The records of `ngt shipped`: meta, each count with its rows, each PR

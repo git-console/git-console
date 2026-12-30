@@ -353,6 +353,18 @@ impl Error {
             Self::Import { .. } => {
                 "cannot import the gh-dash config; its words are not logged".into()
             }
+            // The message quotes the config's line, which can name private
+            // repos; its first words hold the position.
+            Self::Config { path, message } => {
+                let at = message
+                    .lines()
+                    .next()
+                    .and_then(|l| l.strip_prefix("TOML parse error at "))
+                    .filter(|at| at.len() < 60)
+                    .map(|at| format!(" at {at}"))
+                    .unwrap_or_default();
+                format!("invalid config file {}{at}", path.display())
+            }
             other => other.to_string(),
         }
     }
@@ -876,6 +888,21 @@ mod log_tests {
         assert_eq!(refused.to_string(), words, "the screen keeps the words");
         assert_eq!(refused.code(), ErrorCode::Usage);
         assert_eq!(refused.untrusted_fields(), ["message"]);
+        // Security audit 2026-12-30: toml quotes the config's line, which
+        // can name a private repo. The log gets the position only.
+        let config = |message: &str| {
+            let path = "/c/config.toml".into();
+            let message = message.to_owned();
+            Error::Config { path, message }.log_text()
+        };
+        assert_eq!(
+            config("TOML parse error at line 2, column 38\n  |\n2 | repos = [\"org/secret\" 5]"),
+            "invalid config file /c/config.toml at line 2, column 38"
+        );
+        assert_eq!(
+            config("`org/secret` is not a repo"),
+            "invalid config file /c/config.toml"
+        );
         // A bad startup argument is no refused write: its words stay.
         let usage = Error::Usage("unknown flag `--colour`".into());
         assert_eq!(usage.log_text(), usage.to_string());

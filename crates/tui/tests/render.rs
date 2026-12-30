@@ -7411,7 +7411,7 @@ mod writes {
         h.app.update(&Update::Prepared {
             target,
             kind,
-            context,
+            context: Box::new(context),
         });
         // `y` waits for a frame that shows the question.
         h.screen(120, 35);
@@ -7632,7 +7632,7 @@ mod writes {
         h.app.update(&Update::Prepared {
             target,
             kind: WriteKind::Approve,
-            context: context(vec![]),
+            context: Box::new(context(vec![])),
         });
         let screen = h.screen(80, 24);
         assert!(
@@ -8041,7 +8041,7 @@ mod writes {
         h.app.update(&Update::Prepared {
             target,
             kind: WriteKind::Approve,
-            context: context(vec![]),
+            context: Box::new(context(vec![])),
         });
         h.press(KeyCode::Char('y'));
         assert!(writes(&mut h).is_empty(), "no frame showed the question");
@@ -8071,7 +8071,7 @@ mod writes {
         h.app.update(&Update::Prepared {
             target: target.clone(),
             kind: WriteKind::Approve,
-            context: moved,
+            context: Box::new(moved),
         });
         let screen = h.screen(80, 24);
         assert!(
@@ -9184,7 +9184,7 @@ mod diff_view {
             h.app.update(&Update::Prepared {
                 target,
                 kind: WriteKind::Approve,
-                context,
+                context: Box::new(context),
             });
         }
 
@@ -22455,7 +22455,7 @@ fn every_key_an_overlay_takes_is_in_its_hints() {
                 h.app.update(&Update::Prepared {
                     target,
                     kind: ngt_core::review::WriteKind::Approve,
-                    context: moved,
+                    context: Box::new(moved),
                 });
                 h
             }),
@@ -33928,6 +33928,7 @@ mod merge_writes {
         WriteContext {
             state: Some(ngt_proto::PrState::Open),
             merge: Some(MergeContext {
+                base: "main".into(),
                 default_method: Some(MergeMethod::Squash),
                 allowed: vec![MergeMethod::Squash],
                 ..MergeContext::default()
@@ -38357,7 +38358,7 @@ mod diff_writes {
         h.app.update(&Update::Prepared {
             target,
             kind,
-            context: host,
+            context: Box::new(host),
         });
         let screen = h.screen(200, 50);
         assert!(screen.contains("new commits since you looked"), "{screen}");

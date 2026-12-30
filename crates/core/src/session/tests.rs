@@ -8121,6 +8121,7 @@ mod writes {
                 head_oid: "a".repeat(40),
                 state: Some(PrState::Open),
                 merge: Some(MergeContext {
+                    base: "main".into(),
                     default_method: Some(MergeMethod::Merge),
                     allowed: vec![MergeMethod::Merge],
                     ..MergeContext::default()
@@ -8154,19 +8155,39 @@ mod writes {
             "{:?}",
             kinds(&run.seen[pr..])
         );
-        answer("CLEAN");
-        run.send(prepare).await;
-        let u = run.until(is_write_answer).await;
-        match &u {
-            Update::Prepared { context, .. } => {
-                assert_eq!(
-                    crate::review::merge_how(context),
-                    Ok(crate::review::MergeHow::Now(MergeMethod::Merge))
-                );
+        // Security audit 2026-12-30: the base branch is read again after
+        // `y`. A merge into another one than the question named never goes.
+        for (base, sent) in [("release", false), ("main", true)] {
+            answer("CLEAN");
+            run.send(prepare.clone()).await;
+            let u = run.until(is_write_answer).await;
+            let context = match &u {
+                Update::Prepared { context, .. } => context.clone(),
+                other => panic!("{other:?}"),
+            };
+            assert_eq!(
+                crate::review::merge_how(&context),
+                Ok(crate::review::MergeHow::Now(MergeMethod::Merge))
+            );
+            assert!(state.writes.lock().unwrap().is_empty());
+            let mut now = context.clone();
+            now.merge.as_mut().unwrap().base = base.into();
+            state.contexts.lock().unwrap().push_back(Ok(*now));
+            let mut w = write(WriteKind::Merge);
+            w.context = *context;
+            run.send(Command::Write(w)).await;
+            match run.until(is_write_answer).await {
+                Update::Written { .. } if sent => {}
+                Update::WriteFailed { message, .. } if !sent => {
+                    assert!(
+                        message.contains("now goes into release, not main"),
+                        "{message}"
+                    );
+                }
+                other => panic!("{base}: {other:?}"),
             }
-            other => panic!("{other:?}"),
         }
-        assert!(state.writes.lock().unwrap().is_empty());
+        assert_eq!(*state.writes.lock().unwrap(), [WriteKind::Merge]);
     }
 
     /// NEX-154: every write step is a request the user waits for: the
@@ -26236,6 +26257,7 @@ async fn a_cli_merge_goes_only_when_ready_and_as_planned() {
         head_oid: head.repeat(40),
         state: Some(PrState::Open),
         merge: Some(MergeContext {
+            base: "main".into(),
             queue,
             default_method: Some(MergeMethod::Squash),
             allowed: vec![MergeMethod::Merge, MergeMethod::Squash],
@@ -26277,6 +26299,13 @@ async fn a_cli_merge_goes_only_when_ready_and_as_planned() {
 
     // The way changed (the base got a merge queue): the plan is stale.
     answer(detail("CLEAN"), context("a", true));
+    let err = run(Some(dry.plan_id.clone())).await.unwrap_err();
+    assert_eq!(err.code(), crate::ErrorCode::PlanStale);
+    // The base branch changed and the head did not (security audit
+    // 2026-12-30): the plan is stale.
+    let mut other_base = context("a", false);
+    other_base.merge.as_mut().unwrap().base = "release".into();
+    answer(detail("CLEAN"), other_base);
     let err = run(Some(dry.plan_id.clone())).await.unwrap_err();
     assert_eq!(err.code(), crate::ErrorCode::PlanStale);
     // The head moved since the PR was read: refused.

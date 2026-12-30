@@ -43,10 +43,17 @@ impl Host {
 
     pub fn parse(domain: &str) -> Result<Self, IdError> {
         let d = domain.to_ascii_lowercase();
-        let ok = !d.is_empty()
-            && !d.starts_with(['.', '-', ':'])
-            && d.chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':'));
+        // `github.com.` would be another host than github.com, with its own
+        // cache and token rules.
+        let (name, port) = d.split_once(':').unwrap_or((&d, "443"));
+        let ok = !name.is_empty()
+            && !name.starts_with(['.', '-'])
+            && !name.ends_with('.')
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-'))
+            && port.bytes().all(|b| b.is_ascii_digit())
+            && port.parse::<u16>().is_ok();
         if ok {
             Ok(Self(d))
         } else {
@@ -257,6 +264,26 @@ mod tests {
             let text = pr.to_string();
             assert_eq!(text.parse::<PrId>().unwrap(), pr, "{text}");
         }
+    }
+
+    /// Security audit 2026-12-30: `github.com.` was a host of its own,
+    /// with another cache and the Enterprise token.
+    #[test]
+    fn one_host_has_one_name() {
+        for bad in [
+            "github.com.",
+            ".github.com",
+            "-x",
+            "",
+            ":1",
+            "ghe.corp:",
+            "ghe.corp:+1",
+            "a:1:2",
+            "a:70000",
+        ] {
+            assert!(Host::parse(bad).is_err(), "{bad:?}");
+        }
+        assert!(Host::parse("ghe.corp:8443").is_ok());
     }
 
     #[test]

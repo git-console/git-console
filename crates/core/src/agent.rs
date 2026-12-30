@@ -1716,7 +1716,8 @@ pub fn next_issue(
 }
 
 /// Fields of `next --following` that hold host text.
-pub const UNTRUSTED_FOLLOWING: &[&str] = &["repo", "subject", "release"];
+/// `standing` holds a prerelease's tag.
+pub const UNTRUSTED_FOLLOWING: &[&str] = &["repo", "subject", "release", "standing"];
 
 /// The `meta` record of `next --following` (NEX-438, ADR 0036).
 pub fn following_meta(
@@ -3818,6 +3819,8 @@ pub async fn read_xray<P: crate::provider::Provider>(
 /// user's, but `T` takes it from a PR's files.
 pub const UNTRUSTED_XRAY_PATH: &[&str] = &[
     "repo", "path", "branch", "title", "author", "paths", "pattern", "owners", "login", "problems",
+    // Its tag.
+    "release",
 ];
 
 /// Read a path from the host and store it (`xray path --sync`).

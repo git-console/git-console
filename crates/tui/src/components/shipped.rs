@@ -416,7 +416,7 @@ impl Shipped {
             w.0 = w.0.max(reference);
             let words = follow::words(r.standing.as_ref(), approval(r), usize::MAX, now_ms, t);
             w.1 = w.1.max(width(&words));
-            let title = r.title.as_ref().map_or(0, |title| width(&clean(title)));
+            let title = r.title.as_deref().map_or(0, columns::cells);
             w.2 = w.2.max(title);
         }
         self.widest.set(Some(w));

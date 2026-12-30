@@ -20,7 +20,7 @@ pub const CONTEXT: &str = "query ($id: ID!, $login: String) {
   node(id: $id) {
     __typename
     ... on PullRequest {
-      headRefOid isDraft viewerDidAuthor state
+      headRefOid baseRefName isDraft viewerDidAuthor state
       author { login }
       reviews(first: 1, states: PENDING) {
         nodes { id viewerDidAuthor comments { totalCount } commit { oid } }
@@ -56,6 +56,7 @@ struct ContextNode {
     #[serde(rename = "__typename")]
     typename: String,
     head_ref_oid: Option<String>,
+    base_ref_name: Option<String>,
     is_draft: Option<bool>,
     viewer_did_author: Option<bool>,
     author: Option<Login>,
@@ -208,12 +209,13 @@ pub fn to_context(host: &Host, stacks: bool, data: ContextData) -> Result<WriteC
     });
     let merge = match (
         repo,
+        node.base_ref_name.filter(|b| !b.is_empty()),
         node.is_merge_queue_enabled,
         node.is_in_merge_queue,
         node.viewer_can_enable_auto_merge,
         node.auto_merge_request,
     ) {
-        (Some(r), Some(queue), Some(in_queue), Some(can_auto_merge), Some(auto)) => {
+        (Some(r), Some(base), Some(queue), Some(in_queue), Some(can_auto_merge), Some(auto)) => {
             let allowed = [
                 (MergeMethod::Merge, r.merge_commit_allowed),
                 (MergeMethod::Squash, r.squash_merge_allowed),
@@ -223,6 +225,7 @@ pub fn to_context(host: &Host, stacks: bool, data: ContextData) -> Result<WriteC
             .filter_map(|(m, on)| on.then_some(m))
             .collect();
             Some(MergeContext {
+                base,
                 queue,
                 in_queue,
                 auto_merge_on: auto.is_some(),

@@ -261,9 +261,12 @@ pub fn read_to_change<T: serde::de::DeserializeOwned + Default>(
     let aside = PathBuf::from(aside);
     std::fs::rename(path, &aside)
         .map_err(|e| Error::io(format!("cannot move {} aside", path.display()), e))?;
+    // Not `{e}`: it can quote a stored text, such as a repo's name.
     tracing::warn!(
-        "cannot read the {what} {} ({e}): kept as {}",
+        "cannot read the {what} {} (line {} column {}): kept as {}",
         path.display(),
+        e.line(),
+        e.column(),
         aside.display()
     );
     Ok(T::default())

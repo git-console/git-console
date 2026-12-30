@@ -306,3 +306,62 @@ fn emoji_and_joined_words_in_code_are_not_hidden() {
             .any(|l| matches!(l.kind, Kind::Hidden { .. }))
     );
 }
+
+/// Each line holds its indent, and the body is host text: 4 KB of `>`
+/// before 4,000 short lines made 32 MB. The text of every line stays.
+/// These bodies are just not `too_deep`.
+#[test]
+fn deep_nesting_does_not_multiply_the_text() {
+    let lazy = "\na".repeat(4_000);
+    for deep in [
+        ">".repeat(LINE_MARKS),
+        "- ".repeat(LINE_MARKS),
+        "1. ".repeat(LINE_MARKS),
+        "<details open>\n".repeat(300) + "\n",
+    ] {
+        let body = format!("{deep}a{lazy}");
+        let doc = Doc::parse(&body);
+        let held: usize = doc.lines.iter().map(|l| l.lead.len() + l.hang.len()).sum();
+        assert!(held < 250 * doc.lines.len(), "{} {held}", &deep[..3]);
+        let shown = doc.lines.iter().flat_map(|l| &l.spans);
+        assert_eq!(shown.filter(|s| s.text.ends_with('a')).count(), 4_001);
+    }
+    // A bullet shows once, also for the item after a deep one.
+    let doc = Doc::parse("- a\n  - b\n    c\n  - d\n- e");
+    let leads: Vec<&str> = doc.lines.iter().map(|l| l.lead.as_str()).collect();
+    assert_eq!(leads, ["- ", "  - ", "    ", "  - ", "- "]);
+}
+
+/// The parser walks every open quote and list on each line: 64 KB of
+/// this took 0.7 s. Such a body is text, not markdown, and nothing in it
+/// gets lost or passes as visible.
+#[test]
+fn a_body_nested_too_deep_is_not_parsed() {
+    for deep in [
+        ">".repeat(4_000),
+        "- ".repeat(4_000),
+        "+\t".repeat(4_000),
+        "12) ".repeat(4_000),
+        "> - ".repeat(4_000),
+    ] {
+        let body = format!("{deep}a\n\n<!-- b -->{}", "\nc\u{200B}".repeat(4_000));
+        assert!(too_deep(&body), "{}", &deep[..4]);
+        let doc = Doc::parse(&body);
+        assert_eq!((doc.lines.len(), doc.folds.len()), (4_003, 0));
+        assert!(doc.lines[1].is_blank());
+        assert_eq!(doc.lines[2].spans[0].text, "<!-- b -->");
+        assert_eq!(crate::hidden_markup::strip(&body), (String::new(), 1));
+        let code = hidden_code(&body);
+        assert_eq!((code.len(), code[0].chars), (1, 4_000));
+        assert_eq!((code[0].on(2), code[0].on(3), code[0].on(4_002)), (0, 1, 1));
+    }
+    // What people write is parsed: a long list, a rule, a log's line.
+    for real in [
+        "- a\n  1. b\n     > c\n".repeat(3_000),
+        "- ".repeat(2_000) + &"\na".repeat(4_000),
+        format!("```\n{}\n```", ">".repeat(120)) + &"\na".repeat(4_000),
+        "-1 -2 -3 ".repeat(1_000) + &"\na".repeat(4_000),
+    ] {
+        assert!(!too_deep(&real), "{}", &real[..9]);
+    }
+}

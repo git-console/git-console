@@ -499,6 +499,9 @@ impl Tab {
     /// count). A query for pull requests is refused, in a group too
     /// (`(is:pr OR …)`, `-is:issue`): a tab lists issues.
     pub fn new(title: &str, query: &str) -> Result<Self> {
+        // A config can come from someone else (dotfiles): its titles reach
+        // the terminal, the tabs and the JSON.
+        let title = crate::text::clean_name(title);
         let title = title.trim();
         let words: Vec<&str> = query.split_whitespace().collect();
         if title.is_empty() {

@@ -60,6 +60,7 @@
         "latestReviews": {
           "nodes": []
         },
+        "baseRefName": "main",
         "isMergeQueueEnabled": false,
         "isInMergeQueue": false,
         "autoMergeRequest": null,

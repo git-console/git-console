@@ -1,20 +1,39 @@
 # Security policy
 
-The project is private and pre-alpha. No version is supported yet.
+Only the newest release gets security fixes. Update before you report, if
+you can.
 
 ## Reporting a vulnerability
-Do not open a public issue. Once the repository is public, use GitHub's
-"Report a vulnerability" button (private vulnerability reporting). Until then,
-only collaborators can read this repository: send the report to the
-maintainer, @torbenlabs97 on GitHub, directly, not in a shared channel.
+Do not open a public issue. Use the "Report a vulnerability" button on the
+repository's Security tab: only the maintainers see the report. If you
+cannot see the button, write to @torbenlabs97 on GitHub and ask for a
+private way to send it.
+
+Say what an attacker controls, what they gain, and how to see it: the
+version (`ngt --version`), the system, and the steps. Use a repository of
+your own to show it. Take tokens and private text out of logs and
+screenshots.
+
+One person maintains this project. You get an answer as soon as that
+person can give one, a fix in a release, and credit in the advisory if you
+want it. There is no bounty.
 
 ## What we treat as security issues
-- Token exposure in logs, errors, config or crash reports.
-- Host content (PR titles, bodies, comments, CI logs) that the tool executes,
-  or passes to an agent without an untrusted-content tag.
-- A write to a host without explicit confirmation, or a bulk write without
-  a dry-run.
-- Requests sent with the token to a host other than the configured one.
+- A token in a log, an error, the config, the cache or a crash report.
+- A token that goes to a host it is not for.
+- Text from GitHub (titles, bodies, comments, branch names, CI logs) that
+  ngt runs, that reaches the terminal as an escape sequence, that passes
+  for ngt's own words, or that reaches an agent without the mark that says
+  it is untrusted.
+- A write to GitHub that nobody confirmed, or that does something other
+  than the dialog or the dry run said.
+- A file, a program or a config from a repository you look at that ngt
+  runs or trusts.
+- A release file that does not match its checksum or its signed
+  provenance. `gh attestation verify` checks the second.
+
+Not a security issue: what a process that already runs as you can do. It
+can read your files and your `gh` login without ngt.
 
 The threat model, with each control and its known limits, is in
 `docs/specs/threat-model.md`.

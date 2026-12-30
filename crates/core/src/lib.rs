@@ -32,8 +32,11 @@ pub mod followed;
 pub mod follows;
 pub mod gh_dash;
 pub mod grammar;
+pub mod hidden_markup;
 pub mod history;
 pub mod history_file;
+#[cfg(test)]
+mod hostile;
 pub mod issue_journey;
 pub mod issue_records;
 pub mod issue_writes;

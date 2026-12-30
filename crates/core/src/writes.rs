@@ -123,7 +123,8 @@ pub fn command(kind: WriteKind) -> &'static str {
 /// the write sends. A pending review is part of it: approving submits
 /// that review.
 /// A merge also names how it goes (NEX-167): the queue, auto-merge or a
-/// merge now, and the method; the head is its `expectedHeadOid`.
+/// merge now, the method and the base branch; the head is its
+/// `expectedHeadOid`.
 pub fn plan_id(account: &AccountId, w: &Write) -> String {
     let pr = w.target.pr.to_string();
     let pending = w
@@ -151,10 +152,11 @@ pub fn plan_id(account: &AccountId, w: &Write) -> String {
     // Only a merge adds a part: other writes keep their plan IDs.
     let how = (w.kind == WriteKind::Merge).then(|| match review::merge_how(&w.context) {
         Ok(how) => format!(
-            "merge {} {} expected head {}",
+            "merge {} {} expected head {} into {}",
             how.code(),
             how.method().map_or("queue's method", |m| m.as_str()),
-            w.context.head_oid
+            w.context.head_oid,
+            w.context.merge.as_ref().map_or("", |m| &m.base)
         ),
         Err(why) => format!("merge refused: {why}"),
     });

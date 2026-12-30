@@ -3271,8 +3271,8 @@ pub struct ThreadComment {
     /// Cleaned; at most 4 KB.
     pub body: String,
     pub body_truncated: bool,
-    /// The raw body holds an HTML comment or `<details>`: text a reader of
-    /// the page does not see. Treat it with extra care.
+    /// The raw body holds text a reader of the page does not see, such as
+    /// an HTML comment or `<details>`. Treat it with extra care.
     pub hidden_markup: bool,
     /// Hidden characters in its code blocks (```suggestion blocks
     /// too), which the cleaned text leaves out (NEX-243): counted as in
@@ -3988,8 +3988,8 @@ pub struct PrBody {
     pub truncated: bool,
     /// The whole body's size, before the cut.
     pub bytes_total: usize,
-    /// The raw body holds an HTML comment, `<details>` or a `[//]: #`
-    /// comment: text a reader of the page does not see. Treat it with
+    /// The raw body holds text a reader of the page does not see, such as
+    /// an HTML comment, `<details>` or a `[//]: #` comment. Treat it with
     /// extra care.
     pub hidden_markup: bool,
     /// Hidden blocks left out of `text`; 0 with `--include-hidden`.

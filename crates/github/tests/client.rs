@@ -1858,7 +1858,8 @@ mod writes {
                             { "author": { "__typename": "User", "login": "octocat", "id": "U_oc" } },
                             { "author": { "__typename": "Bot", "login": "copilot" } }
                         ] },
-                        "state": "OPEN", "isMergeQueueEnabled": false, "isInMergeQueue": false,
+                        "state": "OPEN", "baseRefName": "trunk",
+                        "isMergeQueueEnabled": false, "isInMergeQueue": false,
                         "viewerCanEnableAutoMerge": false, "autoMergeRequest": null,
                         "repository": {
                             "autoMergeAllowed": false, "viewerDefaultMergeMethod": "MERGE",
@@ -1876,6 +1877,7 @@ mod writes {
             .await;
         let ctx = gh.write_context("PR_1", None).await.unwrap();
         assert_eq!(ctx.head_oid, "abc123");
+        assert_eq!(ctx.merge.as_ref().unwrap().base, "trunk");
         assert_eq!(
             ctx.pending,
             Some(PendingReview {
@@ -1972,6 +1974,7 @@ mod writes {
         w.target.thread = None;
         w.context.state = Some(ngt_proto::PrState::Open);
         w.context.merge = Some(MergeContext {
+            base: "trunk".into(),
             queue,
             auto_merge_allowed: true,
             can_auto_merge: true,
@@ -2009,6 +2012,7 @@ mod writes {
         assert_eq!(
             ctx.merge,
             Some(MergeContext {
+                base: "main".into(),
                 queue: false,
                 in_queue: false,
                 auto_merge_on: false,

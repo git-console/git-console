@@ -810,7 +810,7 @@ impl Following {
             let reference = columns::cells(self.repos.shown(&r.repo)) + columns::number(r.number());
             w.0 = w.0.max(reference);
             w.1 = w.1.max(width(&words(r, usize::MAX, now_ms, t)));
-            let title = r.title().map_or(0, |title| width(&clean(title)));
+            let title = r.title().map_or(0, columns::cells);
             w.2 = w.2.max(width(kind_mark(r)) + title);
         }
         self.widest.set(Some(w));

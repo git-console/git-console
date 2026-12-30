@@ -1,9 +1,8 @@
 //! Where the token comes from (NEX-14, ADR 0010).
 //!
 //! Order: `GH_TOKEN`, then `GITHUB_TOKEN` (github.com and *.ghe.com) or
-//! `GH_ENTERPRISE_TOKEN`, then `GITHUB_ENTERPRISE_TOKEN` (other hosts);
-//! else `gh auth token`. The
-//! token lives only in a `SecretString`: it never reaches logs, errors or
+//! `GH_ENTERPRISE_TOKEN`, then `GITHUB_ENTERPRISE_TOKEN` (the other host
+//! that `GH_HOST` names); else `gh auth token`. The token lives only in a `SecretString`: it never reaches logs, errors or
 //! remediation text (Vercel CVE-2026-44479).
 
 use std::process::Output;
@@ -53,7 +52,7 @@ pub fn resolve(
     // gh treats github.com and GHE.com tenancies alike: GH_TOKEN, GITHUB_TOKEN.
     let (vars, _) = token_vars(host);
     // An explicit account must come from gh: an env token has no account name.
-    if login.is_none() {
+    if login.is_none() && names_this_host(host, &env) {
         for var in vars {
             if let Some(value) = env(var)
                 .map(|v| v.trim().to_owned())
@@ -151,6 +150,19 @@ fn logged_out(fix: &str, env: &impl Fn(&str) -> Option<String>) -> String {
     )
 }
 
+/// Whether the token variables of `host`'s kind are for this host.
+///
+/// `GH_TOKEN` is for GitHub's cloud. The Enterprise variables name no
+/// server, and ngt can know more than one: a host in the cache or in the
+/// last session's state file. Without `GH_HOST` the token of one server
+/// went to the operator of another (security audit 2026-12-30; gh had the
+/// same fault, CVE-2026-48501).
+fn names_this_host(host: &Host, env: &impl Fn(&str) -> Option<String>) -> bool {
+    token_vars(host) == CLOUD
+        || ngt_core::account::gh_host(env("GH_HOST").as_deref())
+            .is_ok_and(|named| named.as_ref() == Some(host))
+}
+
 /// The variables gh reads a token from for `host`, in its order, and
 /// the hosts they are for (go-gh `auth.tokenForHost`): github.com,
 /// GHE.com tenancies and localhost, else every other host.
@@ -189,6 +201,13 @@ fn unread_token(
              NGT_ACCOUNT) takes its token from gh only"
         ));
     }
+    if !names_this_host(host, env)
+        && let Some(var) = own.iter().find(&set)
+    {
+        return Some(format!(
+            "{var} is set, but ngt sends it only to the host that GH_HOST names"
+        ));
+    }
     let (theirs, hosts) = if own == CLOUD.0 { ENTERPRISE } else { CLOUD };
     theirs
         .iter()
@@ -214,6 +233,11 @@ fn account_fix(host: &Host, login: &str, var: &str) -> String {
 /// Context-aware hint, as gh does: Actions, other CI, or a person.
 fn remediation(host: &Host, env: &impl Fn(&str) -> Option<String>) -> String {
     let var = token_vars(host).0[0];
+    let var = if names_this_host(host, env) {
+        var.to_owned()
+    } else {
+        format!("GH_HOST={host} and {var}")
+    };
     if env("GITHUB_ACTIONS").as_deref() == Some("true") {
         format!("Set {var}: ${{{{ github.token }}}} in the workflow step's env.")
     } else if env("CI").is_some_and(|v| !v.is_empty()) {
@@ -238,12 +262,19 @@ const GH_OUTPUT_CAP: usize = 64 * 1024;
 /// into the returned value: never into an error or the log.
 pub fn run_gh(args: &[&str]) -> std::io::Result<Output> {
     use ngt_core::child::{self, Ended};
-    let mut cmd = std::process::Command::new("gh");
+    let mut cmd = std::process::Command::new(child::program("gh")?);
     cmd.args(args)
         // gh sends usage telemetry by default since v2.91; ngt sends none
         // and makes gh send none (NEX-77). `gh help environment`.
         .env("GH_TELEMETRY", "0")
         .env("DO_NOT_TRACK", "1");
+    // `resolve` reads the token variables itself. gh reads them too, and
+    // gives an Enterprise one for any Enterprise host it is asked for.
+    for (vars, _) in [CLOUD, ENTERPRISE] {
+        for var in vars {
+            cmd.env_remove(var);
+        }
+    }
     match child::run(&mut cmd, None, Some(GH_OUTPUT_CAP), gh_limit())? {
         Ended::Exited { status, stdout } => Ok(Output {
             status,
@@ -354,8 +385,49 @@ mod tests {
         let ghe = Host::parse("ghe.corp").unwrap();
         let err = resolve(&ghe, None, env(&[("GH_TOKEN", "a")]), no_gh).unwrap_err();
         assert_eq!(err.code(), ngt_core::ErrorCode::Auth);
-        let t = resolve(&ghe, None, env(&[("GH_ENTERPRISE_TOKEN", "e")]), no_gh).unwrap();
+        let named = env(&[("GH_ENTERPRISE_TOKEN", "e"), ("GH_HOST", "GHE.corp")]);
+        let t = resolve(&ghe, None, named, no_gh).unwrap();
         assert_eq!(t.source, TokenSource::Env("GH_ENTERPRISE_TOKEN"));
+    }
+
+    /// Security audit 2026-12-30: ngt knows a second Enterprise host from
+    /// its cache or its last session. The variable names no server, so it
+    /// goes only to the one that `GH_HOST` names.
+    #[cfg(unix)]
+    #[test]
+    fn an_enterprise_token_goes_only_to_the_host_gh_host_names() {
+        let token = "ngt-test-not-a-token";
+        let other = Host::parse("ghe.other").unwrap();
+        for vars in [
+            vec![("GH_ENTERPRISE_TOKEN", token)],
+            vec![("GH_ENTERPRISE_TOKEN", token), ("GH_HOST", "ghe.corp")],
+            vec![
+                ("GITHUB_ENTERPRISE_TOKEN", token),
+                ("GH_HOST", "github.com"),
+            ],
+            vec![("GH_ENTERPRISE_TOKEN", token), ("GH_HOST", "not a host")],
+        ] {
+            let t = resolve(&other, None, env(&vars), |_: &[&str]| {
+                Ok(output(0, "gho_abc\n"))
+            })
+            .unwrap();
+            assert_eq!(t.source, TokenSource::GhCli, "{:?}", vars.last());
+            assert_eq!(t.secret.expose_secret(), "gho_abc");
+        }
+        let vars = [("GH_ENTERPRISE_TOKEN", token), ("GH_HOST", "ghe.corp")];
+        let err = resolve(&other, None, env(&vars), |_: &[&str]| Ok(output(1, ""))).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "gh is not logged in to ghe.other; GH_ENTERPRISE_TOKEN is set, but ngt sends it \
+             only to the host that GH_HOST names"
+        );
+        assert!(
+            err.remediation().unwrap().starts_with(
+                "Run `gh auth login --hostname ghe.other`, or set GH_HOST=ghe.other and \
+                 GH_ENTERPRISE_TOKEN."
+            ),
+            "{err:?}"
+        );
     }
 
     #[cfg(unix)]
@@ -423,7 +495,7 @@ mod tests {
         assert_eq!(
             err.remediation().unwrap(),
             "Install gh (https://cli.github.com), then run `gh auth login --hostname \
-             ghe.acme.com`, or set GH_ENTERPRISE_TOKEN."
+             ghe.acme.com`, or set GH_HOST=ghe.acme.com and GH_ENTERPRISE_TOKEN."
         );
         let err = resolve(&host, None, env(&[]), |_: &[&str]| Ok(output(0, "  \n"))).unwrap_err();
         assert!(err.to_string().contains("no usable token"));

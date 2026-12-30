@@ -1,6 +1,10 @@
 //! Host text is untrusted data. One cleaning for every front-end, the
 //! cache and error messages (NEX-35, NEX-52).
 
+mod marks;
+
+use marks::combining;
+
 /// Host text is data. Before it reaches the screen or an agent (JSON,
 /// MCP), control characters (escape sequences, newlines, tabs) and the
 /// invisible format characters that can stand between words (bidi
@@ -12,27 +16,96 @@
 /// `clean` gives, that check passes. A subdivision flag (🏴 + tags) shows
 /// as 🏴. Other spaces (`odd_space`: no-break, em, ideographic, line
 /// separator) become plain spaces (NEX-242).
+///
+/// A character keeps at most `MARKS` combining marks, and a text never
+/// starts with one: terminals draw a tall stack of marks over the rows
+/// above and below, so host text could cover ngt's own words.
 pub fn clean(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
-    // The char before (in `s`) shows: one selector after it may stay.
-    let mut after_base = false;
-    for c in s.chars() {
-        after_base = if c.is_control() || odd_space(c) {
-            out.push(' ');
-            false
-        } else if ignorable(c) {
-            if invisible(c) {
-                out.push(' ');
-            } else if after_base && emoji_style(c) {
-                out.push(c);
-            }
-            false
-        } else {
-            out.push(c);
-            !c.is_whitespace()
-        };
+    let mut cleaner = Cleaner::default();
+    out.extend(s.chars().filter_map(|c| cleaner.step(c)));
+    out
+}
+
+/// `clean` for ngt's own output of more than one line, when parts of it
+/// come from a config or an argument: the line breaks stay.
+pub fn clean_lines(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for (i, line) in s.split('\n').enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        out.push_str(&clean(line));
     }
     out
+}
+
+/// A name that the user wrote (a section's title in the config): as it is
+/// when all of it shows, an emoji's joiners too, else `clean`.
+pub fn clean_name(s: &str) -> String {
+    if s.contains(char::is_control) || hidden_in_sent_text(s).is_some() {
+        clean(s)
+    } else {
+        s.to_owned()
+    }
+}
+
+/// The most combining marks one character keeps. Real scripts take 4 or
+/// fewer (Vietnamese 2, Hebrew with cantillation 3 to 4).
+const MARKS: usize = 8;
+
+/// `clean`, char by char: what it knows of the chars before.
+#[derive(Default)]
+struct Cleaner {
+    /// The char before (in the raw text) shows: one selector after it
+    /// may stay.
+    after_base: bool,
+    marks: Marks,
+}
+
+impl Cleaner {
+    /// What `c` shows as: itself, a space, or nothing.
+    fn step(&mut self, c: char) -> Option<char> {
+        let after_base = std::mem::take(&mut self.after_base);
+        let shown = if c.is_control() || odd_space(c) {
+            ' '
+        } else if ignorable(c) {
+            if invisible(c) {
+                ' '
+            } else {
+                // A char that is dropped does not end a stack of marks.
+                return (after_base && emoji_style(c)).then_some(c);
+            }
+        } else {
+            if !self.marks.fits(c) {
+                return None;
+            }
+            self.after_base = !c.is_whitespace();
+            return Some(c);
+        };
+        self.marks.fits(shown);
+        Some(shown)
+    }
+}
+
+/// How many more combining marks the last character takes. None at the
+/// start of a text: a mark there would sit on ngt's own character.
+#[derive(Default)]
+struct Marks {
+    left: usize,
+}
+
+impl Marks {
+    /// Whether `c`, the next char that shows, stays.
+    fn fits(&mut self, c: char) -> bool {
+        if !combining(c) {
+            self.left = MARKS;
+            return true;
+        }
+        let fits = self.left > 0;
+        self.left = self.left.saturating_sub(1);
+        fits
+    }
 }
 
 /// What every view and the CLI's text show for an author GitHub gave
@@ -76,7 +149,7 @@ pub fn hidden_chars(s: &str, first_line: bool) -> usize {
     // Only these count; a text holds one rarely, and this reads it once.
     if !s
         .chars()
-        .any(|c| c >= '\u{A0}' && (ignorable(c) || odd_space(c)))
+        .any(|c| c >= '\u{A0}' && (ignorable(c) || odd_space(c) || combining(c)))
     {
         return 0;
     }
@@ -95,11 +168,15 @@ pub fn hidden_chars(s: &str, first_line: bool) -> usize {
 pub fn clean_code_from(s: &str) -> (String, Vec<usize>) {
     let mut shown = String::with_capacity(s.len());
     let mut from = Vec::with_capacity(s.len());
-    let mut buf = [0; 4];
+    let mut cleaner = Cleaner::default();
     for (i, c) in s.chars().enumerate() {
-        for d in shown_code(c.encode_utf8(&mut buf)).chars() {
-            shown.push(d);
-            from.push(i);
+        // As `clean_code`: a tab is 4 spaces.
+        let (c, times) = if c == '\t' { (' ', 4) } else { (c, 1) };
+        for _ in 0..times {
+            if let Some(d) = cleaner.step(c).filter(|d| !resized(*d)) {
+                shown.push(d);
+                from.push(i);
+            }
         }
     }
     (shown, from)
@@ -112,9 +189,12 @@ pub fn clean_code_from(s: &str) -> (String, Vec<usize>) {
 /// is a space already. Then each code point's width is the text's width
 /// everywhere.
 pub fn same_on_every_terminal(s: &str) -> String {
-    s.chars()
-        .filter(|c| !matches!(c, '\u{1F3FB}'..='\u{1F3FF}' | '\u{FE0E}' | '\u{FE0F}'))
-        .collect()
+    s.chars().filter(|c| !resized(*c)).collect()
+}
+
+/// The characters `same_on_every_terminal` drops.
+fn resized(c: char) -> bool {
+    matches!(c, '\u{1F3FB}'..='\u{1F3FF}') || emoji_style(c)
 }
 
 /// The first character of a text the user sends (a review body, a reply)
@@ -129,7 +209,7 @@ pub fn same_on_every_terminal(s: &str) -> String {
 /// the tags of the three subdivision flags (🏴 England, Scotland, Wales).
 /// A joiner between ASCII letters, or two in a row, does not pass, nor a
 /// run of variation selectors ("emoji smuggling" hides 4 bits in each of
-/// VS1–16).
+/// VS1–16), nor a combining mark that `clean` drops.
 pub fn hidden_in_sent_text(s: &str) -> Option<(usize, char)> {
     let chars: Vec<char> = s.chars().collect();
     let mut first = None;
@@ -146,9 +226,13 @@ fn each_refused(chars: &[char], mut at: impl FnMut(usize) -> bool) {
     let bad = |c: char| c.is_control() || ignorable(c) || odd_space(c);
     let base = |c: char| !c.is_whitespace() && !bad(c);
     let shows = |c: char| !c.is_ascii() && base(c);
+    let mut marks = Marks::default();
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
+        // A mark more than `clean` keeps. An ignorable char is no base
+        // and has its own rule below.
+        let stacked = !ignorable(c) && !marks.fits(c);
         if c == '\u{1F3F4}'
             && let Some(n) = subdivision_tags(&chars[i + 1..])
         {
@@ -168,7 +252,7 @@ fn each_refused(chars: &[char], mut at: impl FnMut(usize) -> bool) {
                 };
                 before.is_some_and(shows) && chars.get(i + 1).is_some_and(|n| shows(*n))
             }
-            c => !bad(c),
+            c => !bad(c) && !stacked,
         };
         if !typed && !at(i) {
             return;
@@ -182,7 +266,8 @@ fn emoji_style(c: char) -> bool {
     matches!(c, '\u{FE0E}' | '\u{FE0F}')
 }
 
-/// Unicode's Default_Ignorable_Code_Point characters (Unicode 16) and
+/// Unicode's Default_Ignorable_Code_Point characters (Unicode 16; the same in 17
+/// and 18) and
 /// the invisible format controls: fonts draw none of them, so they can
 /// carry text a person cannot see but a model reads. The one table for
 /// both sides: `clean` drops or blanks them in host text (NEX-240), and
@@ -482,6 +567,56 @@ mod tests {
             shown_code("\tx\u{FE01}\u{FE02}\u{202E}y\u{00A0}z\r"),
             "    x y z "
         );
+    }
+
+    /// A stack of combining marks draws over the rows around it, and a
+    /// mark with no base sits on ngt's own character (security audit
+    /// 2026-12-30). Real scripts keep all of their marks.
+    #[test]
+    fn a_character_keeps_a_few_combining_marks() {
+        let tall = format!("a{}b", "\u{301}".repeat(3_000));
+        assert_eq!(clean(&tall), format!("a{}b", "\u{301}".repeat(MARKS)));
+        assert_eq!(clean("\u{301}\u{20DD}x"), "x");
+        // A dropped char between the marks starts no new stack.
+        let split = format!("a{}", "\u{301}\u{34F}".repeat(50));
+        assert_eq!(clean(&split), format!("a{}", "\u{301}".repeat(MARKS)));
+        // Code: the same text char by char, and each dropped mark counts.
+        assert_eq!(clean_code_from(&tall).0, shown_code(&tall));
+        assert_eq!(hidden_chars(&tall, false), 3_000 - MARKS);
+        assert_eq!(hidden_chars("\u{301}x", false), 1);
+        assert_eq!(hidden_in_sent_text(&clean(&tall)), None);
+        for real in [
+            "Tie\u{302}\u{301}ng Vie\u{323}\u{302}t",
+            "ש\u{5C1}\u{5B8}\u{596}ל\u{5D5}\u{5B9}ם",
+            "ท\u{E35}\u{E48}น\u{E35}\u{E48}",
+            "क\u{94D}ष\u{93F}",
+            "한국어 日本語 e\u{301}",
+        ] {
+            assert_eq!(clean(real), real);
+            assert_eq!(clean_code_from(real).0, real);
+            assert_eq!(hidden_chars(real, false), 0, "{real:?}");
+        }
+    }
+
+    #[test]
+    fn only_marks_combine() {
+        for c in [
+            '\u{300}', '\u{5B0}', '\u{E31}', '\u{20DD}', '\u{1AB0}', '\u{FE20}',
+        ] {
+            assert!(combining(c), "{c:?}");
+        }
+        for c in [
+            'a',
+            'é',
+            '中',
+            '👋',
+            '\u{E0B0}',
+            '\u{F0000}',
+            '\u{378}',
+            ' ',
+        ] {
+            assert!(!combining(c), "{c:?}");
+        }
     }
 
     #[test]

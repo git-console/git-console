@@ -275,6 +275,11 @@ impl Client {
         https_only: bool,
     ) -> Result<Self> {
         install_crypto_provider();
+        if https_only {
+            let api = reqwest::Url::parse(&endpoint).ok();
+            let api = api.as_ref().and_then(reqwest::Url::host_str);
+            check_proxy(&host.to_string(), api.unwrap_or(host.domain()))?;
+        }
         let mut headers = HeaderMap::new();
         headers.insert(
             ACCEPT,
@@ -508,8 +513,7 @@ impl Client {
     ) -> Result<serde_json::Value> {
         let body = serde_json::json!({ "query": query, "variables": variables });
         let (_, bytes) = self.send_once(&body, Refused::ReadAgain).await?;
-        serde_json::from_slice(&bytes)
-            .map_err(|e| Error::Internal(format!("unexpected answer: {e}")))
+        serde_json::from_slice(&bytes).map_err(|e| Error::Internal(unexpected(&e)))
     }
 
     /// Run one GraphQL mutation: sent once, never retried. A retry after a
@@ -633,7 +637,7 @@ impl Client {
                         .is_some_and(|l| l.contains("rel=\"next\""));
                     let data = serde_json::from_slice(&bytes).map_err(|e| Error::Host {
                         host: self.host.to_string(),
-                        message: format!("unexpected answer: {e}"),
+                        message: unexpected(&e),
                     })?;
                     return Ok((data, next));
                 }
@@ -719,7 +723,7 @@ impl Client {
         let next = header("link").and_then(|l| next_cursor(&l));
         let data = serde_json::from_slice(&bytes).map_err(|e| Error::Host {
             host: self.host.to_string(),
-            message: format!("unexpected answer: {e}"),
+            message: unexpected(&e),
         })?;
         Ok(Conditional::Page {
             data,
@@ -913,9 +917,14 @@ impl Client {
         if !self.https_only {
             return matches!(host, "127.0.0.1" | "localhost");
         }
+        // An Enterprise host can name a port.
+        let own = match link.port() {
+            Some(port) => format!("{host}:{port}"),
+            None => host.to_owned(),
+        };
         link.scheme() == "https"
             && (host.ends_with(".blob.core.windows.net")
-                || host.eq_ignore_ascii_case(self.host.domain()))
+                || own.eq_ignore_ascii_case(self.host.domain()))
     }
 
     /// Up to `len` bytes of the log from `from`, checked against what the
@@ -925,6 +934,10 @@ impl Client {
         let blob = match self.blob.get() {
             Some(client) => client,
             None => {
+                // `NO_PROXY` can name the API's host and not this one.
+                if self.https_only {
+                    check_proxy(&self.host.to_string(), link.host_str().unwrap_or_default())?;
+                }
                 let client = reqwest::Client::builder()
                     .redirect(reqwest::redirect::Policy::none())
                     .https_only(self.https_only)
@@ -1404,7 +1417,7 @@ fn decode_each(
     let env: Envelope<serde_json::Value> =
         serde_json::from_slice(bytes).map_err(|e| Error::Host {
             host: host.to_string(),
-            message: format!("unexpected answer: {e}"),
+            message: unexpected(&e),
         })?;
     crate::notices::from_graphql(host, env.extensions.as_ref(), env.warnings.as_ref());
     let error = |e: &GqlError| {
@@ -1518,7 +1531,7 @@ fn decode<T: DeserializeOwned>(
             {
                 return Err(refused);
             }
-            return Err(bad(format!("unexpected answer: {e}")));
+            return Err(bad(unexpected(&e)));
         }
     };
     crate::notices::from_graphql(host, env.extensions.as_ref(), env.warnings.as_ref());
@@ -1629,6 +1642,12 @@ pub(crate) fn host_text(text: &str) -> String {
     }
 }
 
+/// What serde says about an answer. It quotes a value of the wrong type
+/// whole, so it is host text: cleaned and cut.
+fn unexpected(e: &serde_json::Error) -> String {
+    format!("unexpected answer: {}", host_text(&e.to_string()))
+}
+
 /// `endpoint` parses as an `http` URL with no user or password, whose
 /// host is the IP 127.0.0.1 or ::1, or the name `localhost`. The host is
 /// the parser's: userinfo is split off, and an IP is in its canonical
@@ -1675,6 +1694,9 @@ impl Releases {
             return Err(Error::Internal(
                 "the release check reads only api.github.com".into(),
             ));
+        }
+        if https {
+            check_proxy("github.com", "api.github.com")?;
         }
         install_crypto_provider();
         let http = reqwest::Client::builder()
@@ -1767,6 +1789,83 @@ pub(crate) fn graphql_endpoint(host: &Host) -> String {
 /// GitHub Enterprise Cloud with data residency: `<subdomain>.ghe.com`.
 pub(crate) fn is_ghe_com(host: &Host) -> bool {
     host.domain().ends_with(".ghe.com")
+}
+
+/// An error when a request to the host name `target` cannot go through the
+/// proxy that the environment names. Call it before each client that
+/// leaves this machine; `host` is the host the user knows.
+fn check_proxy(host: &str, target: &str) -> Result<()> {
+    match proxy_refusal(target, |k| std::env::var(k).ok()) {
+        Some(message) => Err(Error::Network {
+            host: host.to_owned(),
+            message,
+        }),
+        None => Ok(()),
+    }
+}
+
+/// Why the proxy that the environment names cannot carry a request to
+/// `target`: reqwest drops a value it cannot read and connects directly,
+/// so a user behind a proxy went around it without a word (security audit
+/// 2026-12-30). The words name the variable, never its value: it can hold
+/// a password. The order is reqwest's: of two spellings the first one that
+/// is set, also when it is empty (`HTTPS_PROXY= ngt` is no proxy).
+/// `NO_PROXY` still wins.
+fn proxy_refusal(target: &str, env: impl Fn(&str) -> Option<String>) -> Option<String> {
+    let first = |names: [&'static str; 2]| {
+        names
+            .into_iter()
+            .find_map(|n| env(n).map(|v| (n, v)))
+            .filter(|(_, v)| !v.is_empty())
+    };
+    let (var, value) =
+        first(["HTTPS_PROXY", "https_proxy"]).or_else(|| first(["ALL_PROXY", "all_proxy"]))?;
+    let skipped = first(["NO_PROXY", "no_proxy"]).is_some_and(|(_, list)| {
+        list.split(',').map(str::trim).any(|entry| {
+            let entry = entry.trim_start_matches('.');
+            entry == "*"
+                || (!entry.is_empty()
+                    && (target.eq_ignore_ascii_case(entry)
+                        || target
+                            .to_ascii_lowercase()
+                            .ends_with(&format!(".{}", entry.to_ascii_lowercase()))))
+        })
+    });
+    let scheme = value.split_once("://").map_or("http", |(s, _)| s);
+    let known = ["http", "https"]
+        .iter()
+        .any(|s| scheme.eq_ignore_ascii_case(s));
+    let readable = is_proxy_address(&value);
+    if skipped || (known && readable) {
+        return None;
+    }
+    let why = if known {
+        "it is not a proxy URL"
+    } else {
+        "ngt takes http and https proxies only"
+    };
+    Some(format!(
+        "cannot use the proxy in {var}: {why}. Set HTTPS_PROXY to an http proxy, or add \
+         {target} to NO_PROXY to connect without one"
+    ))
+}
+
+/// Whether reqwest reads `value` as a proxy. It parses an `http::Uri`,
+/// which takes fewer characters than a URL and, with no scheme, no path.
+fn is_proxy_address(value: &str) -> bool {
+    let (url, rest) = match value.split_once("://") {
+        Some((_, rest)) => (value.to_owned(), rest),
+        None if value.contains(['/', '?']) => return false,
+        None => (format!("http://{value}"), value),
+    };
+    let end = rest.find(['/', '?']).unwrap_or(rest.len());
+    let (login, host) = rest[..end].split_once('@').unwrap_or(("", &rest[..end]));
+    let plain = |c: char| c.is_ascii_alphanumeric() || "-._~!$&'()*+,;=:".contains(c);
+    !host.is_empty()
+        && login.chars().all(|c| plain(c) || c == '%')
+        && host.chars().all(|c| plain(c) || "[]".contains(c))
+        && rest[end..].chars().all(|c| plain(c) || "/?%@".contains(c))
+        && reqwest::Url::parse(&url).is_ok_and(|u| u.has_host())
 }
 
 fn install_crypto_provider() {
@@ -1933,6 +2032,71 @@ mod tests {
             !allowed("https://127.0.0.1/a"),
             "loopback only for test clients"
         );
+        let ghes = Host::parse("ghe.corp:8443").unwrap();
+        let client = Client::new(ghes, SecretString::from("t".to_owned())).unwrap();
+        let allowed = |u: &str| client.log_host_allowed(&reqwest::Url::parse(u).unwrap());
+        assert!(allowed("https://ghe.corp:8443/logs"), "its own port");
+        assert!(!allowed("https://ghe.corp/logs"), "another port");
+    }
+
+    /// Security audit 2026-12-30: a value of the wrong type came back
+    /// whole in the error, however long.
+    #[test]
+    fn an_answer_of_the_wrong_type_is_cut_in_the_error() {
+        let body = format!("\"{}\"", "x".repeat(1_000_000));
+        let e = serde_json::from_str::<u32>(&body).unwrap_err();
+        let said = unexpected(&e);
+        assert!(said.chars().count() < 300, "{} chars", said.len());
+    }
+
+    /// Security audit 2026-12-30: a proxy that ngt cannot use is an error,
+    /// never a direct connection. The value can hold a password.
+    #[test]
+    fn a_proxy_ngt_cannot_use_is_an_error() {
+        let said = |pairs: &[(&str, &str)]| {
+            proxy_refusal("api.github.com", |k| {
+                pairs
+                    .iter()
+                    .find(|(n, _)| *n == k)
+                    .map(|(_, v)| (*v).to_owned())
+            })
+        };
+        let socks = ("ALL_PROXY", "socks://user:hunter2@127.0.0.1:1080");
+        let message = said(&[socks]).unwrap();
+        assert!(message.contains("ALL_PROXY"), "{message}");
+        assert!(!message.contains("hunter2"), "{message}");
+        assert!(said(&[("https_proxy", "http://u:a b@proxy:1")]).is_some());
+        assert!(said(&[("all_proxy", "socks5h://127.0.0.1:1")]).is_some());
+        assert!(said(&[socks, ("NO_PROXY", "example.com, localhost")]).is_some());
+        // reqwest reads a URL more strictly than a browser does.
+        for bad in [
+            "http://u:a^b@proxy.corp:3128",
+            "http://u:a|b@proxy.corp:3128",
+            "http://u:{ab}@proxy.corp:3128",
+            "proxy.corp:3128/",
+            "http://",
+            "http://u:p@",
+            "http://pröxy.corp",
+        ] {
+            assert!(said(&[("HTTPS_PROXY", bad)]).is_some(), "{bad}");
+        }
+        for fine in [
+            &[][..],
+            &[("HTTPS_PROXY", "")],
+            &[("HTTPS_PROXY", ""), ("https_proxy", "socks://127.0.0.1:1")],
+            &[("HTTPS_PROXY", "http://u:a%5Eb@proxy.corp:3128/")],
+            &[("HTTPS_PROXY", "http://[::1]:3128")],
+            &[("HTTPS_PROXY", "http://proxy.corp:3128/a?b")],
+            &[("HTTPS_PROXY", "proxy.corp:3128")],
+            &[("HTTPS_PROXY", "http://u:p@proxy.corp:3128")],
+            &[("HTTPS_PROXY", "HTTPS://proxy.corp")],
+            &[("HTTPS_PROXY", "http://proxy.corp"), socks],
+            &[("HTTP_PROXY", "socks://127.0.0.1:1")],
+            &[socks, ("NO_PROXY", "localhost,.github.com")],
+            &[socks, ("no_proxy", "*")],
+        ] {
+            assert_eq!(said(fine), None, "{fine:?}");
+        }
     }
 
     /// Traversal segments are refused, also encoded; a compare's three

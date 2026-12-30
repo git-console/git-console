@@ -32,6 +32,7 @@ use ngt_core::filter::{Query, Shown};
 use ngt_core::session::{Command, Update};
 use ngt_core::web::Page;
 use ngt_core::xray::compare::Step;
+use ngt_core::xray::line::short;
 use ngt_core::xray::pair::Named;
 use ngt_core::xray::versions::{
     CiState, Commits, EventKind, How, ReviewState, TimelineEvent, Version,
@@ -991,7 +992,7 @@ impl XrayView {
     fn version_texts(&self, v: usize) -> Vec<String> {
         let ver = &self.versions()[v];
         let mut out = vec![version_label(ver)];
-        out.extend(ver.head.as_deref().map(|h| h[..7.min(h.len())].to_owned()));
+        out.extend(ver.head.as_deref().map(|h| short(h).to_owned()));
         out.extend(ver.pusher.as_deref().map(clean));
         out.extend(
             ver.headline
@@ -1005,15 +1006,14 @@ impl XrayView {
     /// What `/` reads of group `g`: a commit's short ID, title and
     /// author; a gone commit's short ID.
     fn group_texts(&self, g: usize) -> Vec<String> {
-        let short = |oid: &str| oid[..7.min(oid.len())].to_owned();
         match &self.tree.groups[g].kind {
             Kind::Commit(i) => self.list().map_or_else(Vec::new, |l| {
                 let c = &l.commits[*i];
                 let (login, kind, _) = self.author(c);
                 let who = super::text::author(login, kind, None);
-                vec![short(&c.oid), clean(&c.headline), who]
+                vec![short(&c.oid).to_owned(), clean(&c.headline), who]
             }),
-            Kind::Gone(oid) => vec![short(oid)],
+            Kind::Gone(oid) => vec![short(oid).to_owned()],
             Kind::NotKnown(_) => Vec::new(),
         }
     }
@@ -1566,7 +1566,7 @@ impl XrayView {
             .iter()
             .map(|&i| {
                 let v = &versions[i];
-                let head = v.head.as_deref().map_or("", |h| &h[..7.min(h.len())]);
+                let head = v.head.as_deref().map_or("", short);
                 let mut notes: Vec<String> = Vec::new();
                 match v.how {
                     How::Opened => notes.push("opened".into()),
@@ -1989,7 +1989,7 @@ impl XrayView {
             Some(n) => {
                 lead.push(Span::styled(format!("v{n} "), t.body));
                 if let Some(h) = &ver.head {
-                    lead.push(Span::styled(format!("{} ", &h[..7.min(h.len())]), t.body));
+                    lead.push(Span::styled(format!("{} ", short(h)), t.body));
                 }
                 let how = match ver.how {
                     How::Opened => Some("opened"),
@@ -2139,10 +2139,7 @@ impl XrayView {
             Some(oids) => {
                 for (i, oid) in oids.iter().take(LEFT_SHOWN).enumerate() {
                     let gap = if i > 0 { " " } else { "" };
-                    spans.push(Span::styled(
-                        format!("{gap}{}", &oid[..7.min(oid.len())]),
-                        t.body,
-                    ));
+                    spans.push(Span::styled(format!("{gap}{}", short(oid)), t.body));
                 }
                 if oids.len() > LEFT_SHOWN {
                     let more = format!(" +{}", oids.len() - LEFT_SHOWN);
@@ -2196,7 +2193,7 @@ impl XrayView {
                         let mut lead = vec![
                             Span::raw(format!(" {pad}{mark} ")),
                             Span::styled(format!("{:>3} ", i + 1), t.muted),
-                            Span::styled(format!("{} ", &c.oid[..7.min(c.oid.len())]), t.body),
+                            Span::styled(format!("{} ", short(&c.oid)), t.body),
                         ];
                         if w.title > 0 {
                             lead.push(Span::raw(cell(&c.headline, w.title, ell)));
@@ -2220,7 +2217,7 @@ impl XrayView {
                     }
                     Kind::Gone(oid) => vec![
                         Span::raw(format!(" {pad}{mark}     ")),
-                        Span::styled(format!("{} ", &oid[..7.min(oid.len())]), t.body),
+                        Span::styled(format!("{} ", short(oid)), t.body),
                         Span::styled(
                             "no longer in the PR (force push or rebase)".to_owned(),
                             t.warn,

@@ -1437,14 +1437,16 @@ fn reverts_in(chain: &[MainCommit]) -> impl Iterator<Item = (String, RevertRead)
     chain.iter().map(|c| (c.oid.clone(), c.reverts.clone()))
 }
 
-/// The first-parent chain from `tip`, within `history`.
+/// The first-parent chain from `tip`, within `history`. Each commit comes
+/// once: git makes no commit that is its own ancestor, but a broken host
+/// or proxy can send one.
 pub fn first_parents(tip: &str, history: &[MainCommit]) -> Vec<MainCommit> {
-    let by: HashMap<&str, &MainCommit> = history.iter().map(|c| (c.oid.as_str(), c)).collect();
+    let mut by: HashMap<&str, &MainCommit> = history.iter().map(|c| (c.oid.as_str(), c)).collect();
     let mut chain = Vec::new();
     let mut at = Some(tip);
     while let Some(oid) = at {
-        let Some(c) = by.get(oid) else { break };
-        chain.push((*c).clone());
+        let Some(c) = by.remove(oid) else { break };
+        chain.push(c.clone());
         at = c.parent.as_deref();
     }
     chain
@@ -5754,6 +5756,16 @@ mod tests {
             .map(|c| c.oid)
             .collect();
         assert_eq!(oids, ["m", "b", "a"]);
+        // Security audit 2026-12-30: a host's circle of parents took all
+        // memory. Each commit comes once.
+        for circle in [
+            vec![c("m", Some("m")), c("x", None), c("y", None)],
+            vec![c("m", Some("b")), c("b", Some("m"))],
+        ] {
+            let chain = first_parents("m", &circle);
+            let oids: HashSet<&str> = chain.iter().map(|c| c.oid.as_str()).collect();
+            assert_eq!(chain.len(), oids.len(), "{oids:?}");
+        }
     }
 
     /// A push of two commits lands both; a merge lands one; a merge whose

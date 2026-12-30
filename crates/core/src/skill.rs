@@ -168,10 +168,18 @@ impl Report {
 }
 
 /// The directory a project scope writes under: the nearest directory at
-/// or above `cwd` that holds `.git`, else `cwd`.
+/// or above `cwd` that holds `.git`, else `cwd`. As git does, a `.git` or
+/// its directory that another user owns is not trusted: on a shared
+/// machine, someone can put one in `/tmp`. The search then ends at `cwd`.
 pub fn project_root(cwd: &Path) -> PathBuf {
+    project_root_owned(cwd, crate::local_repo::owned_by_me)
+}
+
+fn project_root_owned(cwd: &Path, mine: impl Fn(&std::fs::Metadata) -> bool) -> PathBuf {
+    let mine = |meta: std::io::Result<std::fs::Metadata>| meta.is_ok_and(|m| mine(&m));
     cwd.ancestors()
         .find(|d| d.join(".git").exists())
+        .filter(|d| mine(d.metadata()) && mine(d.join(".git").symlink_metadata()))
         .unwrap_or(cwd)
         .to_path_buf()
 }
@@ -286,6 +294,11 @@ fn refuse_link(path: &Path) -> Result<()> {
 /// The file's bytes; `None` when it does not exist.
 fn read(path: &Path) -> Result<Option<Vec<u8>>> {
     refuse_link(path)?;
+    // A FIFO would block for ever.
+    if std::fs::metadata(path).is_ok_and(|m| !m.is_file()) {
+        let e = std::io::Error::other("not a regular file");
+        return Err(Error::io(format!("cannot read {}", path.display()), e));
+    }
     match std::fs::read(path) {
         Ok(bytes) => Ok(Some(bytes)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -649,6 +662,11 @@ mod tests {
         // A worktree or submodule has a `.git` file.
         std::fs::write(d.0.join("repo/src/.git"), "gitdir: x").unwrap();
         assert_eq!(project_root(&deep), d.0.join("repo/src"));
+        assert_eq!(
+            project_root_owned(&deep, |_| false),
+            deep,
+            "another user's .git is not trusted"
+        );
         assert!(base(SkillScope::User, None, &deep).is_err());
         assert!(base(SkillScope::User, Some(Path::new("rel")), &deep).is_err());
     }

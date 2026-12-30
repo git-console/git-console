@@ -4,7 +4,7 @@ expression: v
 ---
 {
   "end": {
-    "bytes": 20952,
+    "bytes": 21042,
     "count": 15,
     "hidden_left_out": 0,
     "left_out": [],
@@ -780,7 +780,14 @@ expression: v
       "level",
       "conclusion",
       "base",
-      "paths"
+      "paths",
+      "journey",
+      "standing",
+      "drift",
+      "checked_on_head",
+      "checks_end",
+      "release_rhythm",
+      "unreleased"
     ]
   }
 }

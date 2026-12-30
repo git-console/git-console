@@ -711,6 +711,9 @@ actionable.
   theme when it loads; a new theme rule passes through `code_colour`.
   Changed lines are marked in their line numbers, not in the code. Word
   likeness ignores spaces: shared indent paired a comment with code.
+- pulldown-cmark's time is the open quotes and lists times the lines. Call
+  `markdown::too_deep` before each new `Parser::new_ext` on host text, and
+  choose what a body that is not parsed means there: for agents, hidden.
 - PR descriptions (NEX-161): the cache read parses the body into
   `PrView::doc` (`ngt_core::markdown`, off the UI loop). A test that
   changes `PrView::body` must set `doc` too, or the view shows the old
@@ -1799,6 +1802,12 @@ actionable.
   step of `schema.rs` (`re.findall(r'r#"\n(.*?)"#,', …)`), then the
   statement under test on rows made by hand.
 
+- `hostile.rs` runs the parsers of host text on random pieces (T6). A new
+  parser of host text goes in there. Give work that grows with host text
+  a budget the caller holds (`Steps`, `WORD_DIFF_BUDGET`), and test the
+  budget, not the time. A panic is half the check: time the input at 1x,
+  2x and 4x, since the slow cases (`strip_hidden`, nested quotes) never
+  panicked.
 - The change log's high-water mark (#670) moves also when a pass stores
   no event: SQLite raises an AUTOINCREMENT sequence for an insert that
   `ON CONFLICT` drops. So two cursors with no news between them can

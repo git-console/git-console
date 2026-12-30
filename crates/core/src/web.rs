@@ -419,7 +419,7 @@ pub fn command(
     }
     if let Some(launcher) = env.gh_browser.as_ref().or(env.browser.as_ref()) {
         let mut words =
-            shlex::split(launcher).ok_or("GH_BROWSER or BROWSER does not parse as words")?;
+            crate::child::words(launcher).ok_or("GH_BROWSER or BROWSER does not parse as words")?;
         if words.is_empty() {
             return Err("GH_BROWSER or BROWSER is empty".into());
         }
@@ -450,8 +450,7 @@ pub fn command(
 }
 
 pub(crate) fn on_path(program: &str) -> bool {
-    std::env::var_os("PATH")
-        .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(program).is_file()))
+    std::env::var_os("PATH").is_some() && crate::child::program(program).is_ok()
 }
 
 /// Open `url` in the browser. Blocking: run it in a worker. Waits up to
@@ -462,7 +461,9 @@ pub fn open(url: &str) -> Result<Opened, String> {
         return Ok(Opened::NoDisplay);
     };
     let (program, args) = words.split_first().ok_or("no browser command")?;
-    let mut child = Command::new(program)
+    let found =
+        crate::child::program(program).map_err(|e| format!("cannot start `{program}`: {e}"))?;
+    let mut child = Command::new(found)
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())

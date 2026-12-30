@@ -101,6 +101,9 @@ impl Section {
     /// does not say `is:pr` or `type:pr`. Without it the host's total would
     /// count issues too.
     pub fn new(title: &str, query: &str) -> Result<Self> {
+        // A config can come from someone else (dotfiles): its titles reach
+        // the terminal, the tabs and the JSON.
+        let title = crate::text::clean_name(title);
         let title = title.trim();
         let words: Vec<&str> = query.split_whitespace().collect();
         if title.is_empty() {
@@ -795,7 +798,7 @@ pub enum Update {
     Prepared {
         target: WriteTarget,
         kind: WriteKind,
-        context: WriteContext,
+        context: Box<WriteContext>,
     },
     /// A write went through. The PR was fetched again and `Pr` came
     /// before this, unless `refresh_failed` says why not (NEX-105): then
@@ -3161,9 +3164,12 @@ async fn colour_files<P: Provider + Send + Sync>(
     }
     let head_oid = diff.head_oid;
     let files = crate::xray::version_diff::colour_in_background(move |wanted| {
+        // One file took all its time: a PR with 100 such files must not
+        // keep the colours of the others.
+        let slow = std::cell::Cell::new(false);
         files
             .into_iter()
-            .take_while(|_| wanted())
+            .take_while(|_| wanted() && !slow.get())
             .filter_map(|(path, hunks, oid)| {
                 let text = match oid.map(|o| blobs.get(&o)) {
                     None => None,
@@ -3171,7 +3177,10 @@ async fn colour_files<P: Provider + Send + Sync>(
                     // Binary, too large, or not on the host: plain.
                     Some(_) => return None,
                 };
-                match crate::syntax::colour_file_while(&path, &hunks, text, wanted) {
+                let began = std::time::Instant::now();
+                let coloured = crate::syntax::colour_file_while(&path, &hunks, text, wanted);
+                slow.set(began.elapsed() >= crate::syntax::COLOUR_MAX);
+                match coloured {
                     Ok(colours) => colours.map(|c| (path, c)),
                     Err(_) => {
                         // Never expected: the host's text does not match
@@ -4749,7 +4758,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                     Update::Prepared {
                         target,
                         kind,
-                        context,
+                        context: Box::new(context),
                     }
                 }
             },
@@ -4790,7 +4799,10 @@ impl<P: Provider + Send + Sync> Session<P> {
         };
         let clock = self.clock;
         Ok(Box::pin(as_user(async move {
-            let result = provider.write(&w).await;
+            let result = match same_base(&*provider, &w).await {
+                Ok(()) => provider.write(&w).await,
+                Err(e) => Err(e),
+            };
             let started = clock();
             let refreshed = match provider.pr_detail(&w.target.node_id).await {
                 Ok(detail) => cache.record_pr_detail(started, detail).await,
@@ -11737,6 +11749,35 @@ impl Ticket {
     /// No read was queued after this one.
     fn is_latest(&self) -> bool {
         self.latest.load(std::sync::atomic::Ordering::Acquire) == self.n
+    }
+}
+
+/// Before a confirmed merge: the PR still goes into the base branch that
+/// the question named. The question can stay open for long, the PR's
+/// author can change the base, and GitHub takes no expected base (security
+/// audit 2026-12-30). Another write reads nothing.
+async fn same_base<P: crate::provider::Provider>(provider: &P, w: &Write) -> Result<()> {
+    let Some(asked) = w
+        .context
+        .merge
+        .as_ref()
+        .filter(|_| w.kind == WriteKind::Merge)
+    else {
+        return Ok(());
+    };
+    let refused = |why: String| Error::WriteRefused(format!("{why}; nothing was sent"));
+    let now = provider
+        .write_context(&w.target.node_id, None)
+        .await
+        .map_err(|e| refused(format!("cannot read the PR's base branch again ({e})")))?;
+    match now.merge {
+        Some(now) if now.base == asked.base => Ok(()),
+        Some(now) => Err(refused(format!(
+            "the PR now goes into {}, not {}",
+            crate::text::clean(&now.base),
+            crate::text::clean(&asked.base)
+        ))),
+        None => Err(refused("cannot read the PR's base branch again".into())),
     }
 }
 
