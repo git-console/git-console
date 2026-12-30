@@ -1905,6 +1905,8 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- A key no longer waits behind the read of the `:` bar's names after each
+  sync. A sync of your repos with no new event does not read them (#1019).
 - An open `:next` uses far less of your GitHub API budget (#1018): it
   reads a PR's details again when something changed, while checks run, and
   every 4 minutes, not all of them every 30 s. The last tenth of the budget

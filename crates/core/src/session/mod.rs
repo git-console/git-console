@@ -4033,7 +4033,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         }
         self.show_section().await
             && self.send(Update::Syncing(false)).await
-            && self.send_values().await
+            && self.send_values()
             && self.send_followed()
     }
 
@@ -4188,7 +4188,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             && self.send_history().await
             && self.send_prefs().await
             && self.show_section().await
-            && self.send_values().await
+            && self.send_values()
             && self.send_red_mains(false).await
             && self.send_accounts().await
             && self.send_followed()
@@ -4326,19 +4326,24 @@ impl<P: Provider + Send + Sync> Session<P> {
 
     /// Send what the `:` bar completes values from (NEX-159). A failed
     /// read keeps the last values: completion is a convenience, and the
-    /// log says why.
-    async fn send_values(&self) -> bool {
-        let Some((cache, _)) = &self.shown else {
+    /// log says why. Not awaited here (#1019): the read takes 25 ms in a
+    /// large cache, and a key's command waited behind it after each sync.
+    fn send_values(&mut self) -> bool {
+        let Some((cache, _)) = self.shown.clone() else {
             return true;
         };
-        match cache.completion_values((self.clock)()).await {
-            Ok(values) => self.send(Update::Values(Arc::new(values))).await,
-            Err(Error::CacheReplaced) => true,
-            Err(e) => {
-                tracing::warn!("cannot read the completion values: {}", e.log_text());
-                true
+        let now = (self.clock)();
+        self.answer_later(async move {
+            match cache.completion_values(now).await {
+                Ok(values) => vec![Update::Values(Arc::new(values))],
+                Err(Error::CacheReplaced) => vec![],
+                Err(e) => {
+                    tracing::warn!("cannot read the completion values: {}", e.log_text());
+                    vec![]
+                }
             }
-        }
+        });
+        true
     }
 
     /// My world under the scope (NEX-321): the repos it holds, and how
@@ -9414,7 +9419,7 @@ async fn run_loop<P, C, F>(
             || !s.send_history().await
             || !s.send_prefs().await
             || !s.show_section().await
-            || !s.send_values().await
+            || !s.send_values()
             || !s.send_red_mains(false).await
             || !s.send_accounts().await
             // What is followed, as stored (#899): before the first sync,
@@ -10827,6 +10832,8 @@ async fn run_loop<P, C, F>(
                         // A result for an account no longer on screen changes nothing.
                         let ours = s.shown.as_ref().is_some_and(|(c, _)| c.path() == cache);
                         let ok = result.is_ok();
+                        // An error can come after some repos were stored.
+                        let news = result.as_ref().map_or(true, |w| w.new_events > 0);
                         let (alive, history_left) = if ours {
                             let left = s.events_done(result);
                             if ok {
@@ -10840,7 +10847,7 @@ async fn run_loop<P, C, F>(
                             // New CI on main and releases reach what is
                             // followed now, not at the next section sync (#899).
                             let told = s.send(Update::EventsChanged).await
-                                && s.send_values().await
+                                && (!news || s.send_values())
                                 && s.send_red_mains(ok).await
                                 && s.send_followed();
                             (told, left)
@@ -11361,7 +11368,7 @@ async fn run_loop<P, C, F>(
                     {
                         s.resynced(result);
                         s.send(Update::EventsChanged).await
-                            && s.send_values().await
+                            && s.send_values()
                             && s.send_red_mains(false).await
                     }
                     Done::Resynced(..) => true,

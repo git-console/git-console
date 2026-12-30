@@ -1930,18 +1930,18 @@ async fn paints_from_cache_then_syncs() {
         let mut run = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
         run.sync_done().await;
         // Cached list before any network; one Account only (same account).
-        // What is followed comes off the loop, from the cache's threads,
-        // at no fixed place (#899: from the preload on).
-        let kinds: Vec<String> = (kinds(&run.seen).into_iter())
-            .filter(|k| !k.starts_with("followed"))
-            .collect();
+        // What is followed and the bar's values (#1019) come off the loop,
+        // from the cache's threads, at no fixed place (#899: from the
+        // preload on).
+        let mut kinds = kinds(&run.seen);
+        assert!(kinds.iter().any(|k| k == "values"), "{kinds:?}");
+        kinds.retain(|k| !k.starts_with("followed") && k != "values");
         assert_eq!(
             kinds,
             [
                 "account me@github.com was None",
                 "section [1]",
                 "sizes [1]",
-                "values",
                 // NEX-182: the list says it connects until it is done.
                 "connecting true",
                 "connecting false",
@@ -4270,21 +4270,22 @@ async fn a_new_account_shows_its_own_cache_before_syncing() {
             matches!((connected, followed), (Some(c), Some(f)) if f > c),
             "{seen:?}"
         );
-        seen.retain(|k| k != "followed []");
+        // The bar's values too (#1019): Bob's, after his account.
+        let values = seen.iter().rposition(|k| k == "values");
+        assert!(values > bob, "{seen:?}");
+        seen.retain(|k| k != "followed []" && k != "values");
         assert_eq!(
             seen,
             [
                 "account alice@github.com was None",
                 "section [1]",
                 "sizes [1]",
-                "values",
                 // Two accounts of the host (NEX-441).
                 "AccountsOnHost(2)",
                 "connecting true",
                 "account bob@github.com was Some(\"alice@github.com\")",
                 "section [2]",
                 "sizes [1]",
-                "values",
                 // Two accounts of the host (NEX-441).
                 "AccountsOnHost(2)",
                 "connecting false",
@@ -15952,6 +15953,43 @@ mod landed {
         let limited = landed_after_sync(&mut s).await;
         assert_eq!(*state.jobs_asked.lock().unwrap(), asked, "15 is gone");
         assert_eq!(rows(&limited), rows(&read), "the cache is unchanged");
+    }
+
+    /// #1019: a world sync with no new event brings no new name to the
+    /// `:` bar, so its values are not read again.
+    #[tokio::test(start_paused = true)]
+    async fn a_quiet_world_sync_reads_no_completion_values() {
+        fresh_clock();
+        let (_dir, cache, state) = setup("landed-quiet-values").await;
+        *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+        first_sync(&state);
+        let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+        let mut s = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+        s.sync_done().await;
+        // Each end of a section sync sends the values too.
+        let values = |s: &Run| {
+            let of = |f: fn(&Update) -> bool| s.seen.iter().filter(|u| f(u)).count() as i64;
+            of(|u| matches!(u, Update::Values(_))) - of(|u| matches!(u, Update::Syncing(false)))
+        };
+        // They come off the loop, a moment after the sync: time for the
+        // first world sync too.
+        tokio::time::sleep(SEC).await;
+        s.drain();
+        assert_eq!(values(&s), 2, "the start, and the first events");
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Ok(ActivityPage::NotModified));
+        state
+            .runs
+            .lock()
+            .unwrap()
+            .extend([Ok(RunsPage::NotModified), Ok(RunsPage::NotModified)]);
+        let _ = landed_after_sync(&mut s).await;
+        tokio::time::sleep(SEC).await;
+        s.drain();
+        assert_eq!(values(&s), 2, "nothing new");
     }
 
     /// Founder report 2026-11-06 ("Landed showed the sizes only after I
