@@ -31,6 +31,25 @@ pub const STALE_MS: i64 = 5 * 60 * 1000;
 /// Most details a `:next` sync reads: my open PRs, 1 point each.
 pub const DETAILS: usize = 30;
 
+/// Which PR details a sync of `:next` reads, after its searches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Details {
+    /// The searches alone: what alerts need (NEX-132).
+    None,
+    /// The view is open and refreshes itself: the details that can have
+    /// changed (`Cache::details_due`). It read all of them every 30 s,
+    /// 5,000 to 7,000 points an hour of the token's 5,000 (#1018).
+    Due,
+    /// The user or a command asked: every one.
+    All,
+}
+
+/// A detail with nothing new in the searches is read again after this
+/// long: a resolved thread and a base that moved do not change a PR's
+/// update time. Under `STALE_MS`, so an open view's merge facts do not
+/// become stale.
+pub const DETAIL_EVERY: std::time::Duration = std::time::Duration::from_secs(4 * 60);
+
 /// Most details of others' PRs I reviewed or commented on that a `:next`
 /// sync reads for their threads (NEX-343) and words (NEX-372), 1 point
 /// each: only PRs that changed since their last read, with a thread that
@@ -93,7 +112,7 @@ pub async fn sync<P: crate::provider::Provider>(
     cache: &crate::cache::Cache,
     configured: &[String],
     clock: crate::session::Clock,
-    details: bool,
+    details: Details,
 ) -> crate::Result<()> {
     if let Some(e) = crate::events::rate_limit_held(cache, clock).await? {
         return Err(e);
@@ -110,7 +129,7 @@ async fn searches_and_details<P: crate::provider::Provider>(
     cache: &crate::cache::Cache,
     configured: &[String],
     clock: crate::session::Clock,
-    details: bool,
+    details: Details,
 ) -> crate::Result<()> {
     for source in Source::ALL {
         let synced =
@@ -136,13 +155,32 @@ async fn searches_and_details<P: crate::provider::Provider>(
     // for each 25 review requests, changes since my review or issue links
     // due (NEX-261), at most 3 each, and one for each 10 heads due for the
     // approval check (#658), at most 30 a search.
-    if !details {
+    if details == Details::None {
+        return Ok(());
+    }
+    // An open view leaves a tenth of the token's budget for the user's
+    // own reads and the token's other tools, as prefetch does (#459).
+    if details == Details::Due
+        && provider
+            .graphql_budget()
+            .is_some_and(|b| !b.allows_background(clock()))
+    {
+        tracing::info!("next: no details read, the GraphQL budget is low");
         return Ok(());
     }
     // Only what the detail reads use (#963): the session's read after the
     // sync reads all of `:next` again, and draws it.
     let inputs = cache.next_sync_inputs(crate::session::LIST_LIMIT).await?;
-    for pr in inputs.mine.iter().take(DETAILS) {
+    let reviewed = replies_to_read(&inputs, cache.login());
+    let mut read: Vec<&PrSummary> = inputs.mine.iter().take(DETAILS).collect();
+    let mut threads: Vec<&PrSummary> = reviewed.iter().take(REVIEWED_DETAILS).copied().collect();
+    if details == Details::Due {
+        let ids = read.iter().chain(&threads).map(|p| p.id.clone()).collect();
+        let due = cache.details_due(ids, clock()).await?;
+        read.retain(|p| due.contains(&p.id));
+        threads.retain(|p| due.contains(&p.id));
+    }
+    for pr in &read {
         let target = crate::grammar::PrTarget::Id(pr.id.clone());
         match crate::agent::fetch_pr(provider, cache, &target, clock).await {
             Ok(_) => {}
@@ -156,8 +194,7 @@ async fn searches_and_details<P: crate::provider::Provider>(
     }
     // Others' PRs I reviewed or commented on: their threads, for replies
     // that wait on me (NEX-343), and their words (NEX-372).
-    let reviewed = replies_to_read(&inputs, cache.login());
-    for pr in reviewed.iter().take(REVIEWED_DETAILS) {
+    for pr in &threads {
         let read = crate::agent::read_pr(
             provider,
             cache,
@@ -192,7 +229,9 @@ async fn searches_and_details<P: crate::provider::Provider>(
     };
     tracing::info!(
         mine = inputs.mine.len(),
+        mine_read = read.len(),
         reviewed = reviewed.len(),
+        reviewed_read = threads.len(),
         issue_details,
         "next synced"
     );

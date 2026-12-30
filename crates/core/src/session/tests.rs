@@ -15625,6 +15625,21 @@ mod landed {
             Some((Ci::Fail, vec![], buildkite.clone()))
         );
         assert_eq!(failed.failing, 0, "the sync itself ended well");
+        // Under a tenth of the budget the state is still read, for no view
+        // would say that it is old. Only the names wait (#1018).
+        tokio::time::advance(Duration::from_secs(3600)).await;
+        quiet();
+        state.landed_rollups.lock().unwrap().push_back(failing());
+        *state.budget.lock().unwrap() = Some(crate::provider::Budget {
+            remaining: 499,
+            limit: 5_000,
+            reset_ms: clock() + 1_800_000,
+        });
+        let low = landed_after_sync(&mut s).await;
+        *state.budget.lock().unwrap() = None;
+        assert_eq!(ci(&low, 'b'), Some((Ci::Fail, vec![], buildkite.clone())));
+        assert_eq!(state.rollups_asked.lock().unwrap().len(), 3);
+        assert_eq!(state.contexts_asked.lock().unwrap().len(), 1);
         // Read again with the same state: CodSpeed failed since, so the
         // names are read again with it (review of #497).
         tokio::time::advance(Duration::from_secs(3600)).await;
@@ -15652,7 +15667,7 @@ mod landed {
             *state.contexts_asked.lock().unwrap(),
             [vec![o('b'), o('c')], vec![o('b'), o('c')]]
         );
-        assert_eq!(state.rollups_asked.lock().unwrap().len(), 3, "one per sync");
+        assert_eq!(state.rollups_asked.lock().unwrap().len(), 4, "one per sync");
     }
 
     /// #905: CodSpeed failed `b`'s rollup, and `c`'s rollup passed. The
@@ -15865,7 +15880,7 @@ mod landed {
 
     /// Review of #493: GitHub deleted a cancelled run, so its job count
     /// answers 404. The runs after it are still read, and the deleted one
-    /// is asked again later. A rate limit on the read keeps the cache as
+    /// is asked once (#1018). A rate limit on the read keeps the cache as
     /// it was.
     #[tokio::test(start_paused = true)]
     async fn a_deleted_cancelled_run_does_not_stop_the_job_counts() {
@@ -15876,13 +15891,14 @@ mod landed {
         if let Some(Ok(RunsPage::Page { runs, .. })) = state.runs.lock().unwrap().front_mut() {
             runs.push(run(14, 2, 'b', "cancelled", 110 * MIN));
             runs.push(run(15, 3, 'c', "cancelled", 40 * MIN));
+            runs.push(run(16, 4, 'c', "cancelled", 115 * MIN));
         }
         let gone = || Err(Error::NotFound { what: "run".into() });
-        state
-            .attempt_jobs
-            .lock()
-            .unwrap()
-            .extend([gone(), Ok(0), gone()]);
+        state.attempt_jobs.lock().unwrap().extend([
+            gone(),
+            Ok(0),
+            Err(Error::Internal("no".into())),
+        ]);
         let quiet = || {
             state
                 .activity
@@ -15916,12 +15932,8 @@ mod landed {
             Some((Ci::Pass, vec![])),
             "read past the 404"
         );
-        quiet();
-        let again = landed_after_sync(&mut s).await;
-        assert_eq!(
-            *state.jobs_asked.lock().unwrap(),
-            [(15, 1), (14, 1), (15, 1)]
-        );
+        let asked = [(15, 1), (14, 1), (16, 1), (16, 1)];
+        assert_eq!(*state.jobs_asked.lock().unwrap(), asked[..3]);
         let rows = |feed: &crate::landed::Feed| {
             feed.rows
                 .iter()
@@ -15938,8 +15950,8 @@ mod landed {
             }));
         quiet();
         let limited = landed_after_sync(&mut s).await;
-        assert_eq!(state.jobs_asked.lock().unwrap().len(), 4);
-        assert_eq!(rows(&limited), rows(&again), "the cache is unchanged");
+        assert_eq!(*state.jobs_asked.lock().unwrap(), asked, "15 is gone");
+        assert_eq!(rows(&limited), rows(&read), "the cache is unchanged");
     }
 
     /// Founder report 2026-11-06 ("Landed showed the sizes only after I
@@ -24161,7 +24173,14 @@ async fn a_waiting_failure_stops_the_next_sources() {
         *state.fallback.lock().unwrap() = Some(vec![p]);
         let expected = error.code();
         state.waiting.lock().unwrap().push_back(Err(error));
-        let result = crate::next::sync(&Fake(state.clone()), &cache, &[], clock, false).await;
+        let result = crate::next::sync(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            clock,
+            crate::next::Details::None,
+        )
+        .await;
         assert_eq!(state.waiting_calls.lock().unwrap().len(), 1);
         assert_eq!(
             state.queries.lock().unwrap().len(),
@@ -24200,7 +24219,14 @@ async fn a_failed_issue_search_keeps_the_next_sync_good() {
         }),
         Ok(issues_found(vec![])),
     ]);
-    let result = crate::next::sync(&Fake(state.clone()), &cache, &[], clock, true).await;
+    let result = crate::next::sync(
+        &Fake(state.clone()),
+        &cache,
+        &[],
+        clock,
+        crate::next::Details::All,
+    )
+    .await;
     assert!(result.is_ok(), "{result:?}");
     let inputs = cache.next_inputs(10).await.unwrap();
     assert!(
@@ -24249,7 +24275,14 @@ async fn a_refused_reviewed_search_keeps_the_next_sync_going() {
         .lock()
         .unwrap()
         .extend([found(vec![]), found(vec![pr(1)]), refused()]);
-    let result = crate::next::sync(&Fake(state.clone()), &cache, &[], clock, true).await;
+    let result = crate::next::sync(
+        &Fake(state.clone()),
+        &cache,
+        &[],
+        clock,
+        crate::next::Details::All,
+    )
+    .await;
     assert!(result.is_ok(), "{result:?}");
     assert_eq!(
         state.by_number_calls.lock().unwrap().len(),
@@ -24283,7 +24316,14 @@ async fn a_refused_reviewed_search_keeps_the_next_sync_going() {
         .lock()
         .unwrap()
         .extend([found(vec![]), refused()]);
-    let result = crate::next::sync(&Fake(state.clone()), &cache, &[], clock, true).await;
+    let result = crate::next::sync(
+        &Fake(state.clone()),
+        &cache,
+        &[],
+        clock,
+        crate::next::Details::All,
+    )
+    .await;
     assert!(result.is_err(), "{result:?}");
 }
 
@@ -24295,16 +24335,21 @@ async fn a_refused_reviewed_search_keeps_the_next_sync_going() {
 async fn the_next_sync_reads_reviewed_prs_for_their_threads() {
     fresh_clock();
     for (name, details, first, calls) in [
-        ("next-reviewed-searches", false, None, 0),
+        (
+            "next-reviewed-searches",
+            crate::next::Details::None,
+            None,
+            0,
+        ),
         (
             "next-reviewed-failed",
-            true,
+            crate::next::Details::Due,
             Some(Error::Internal("no".into())),
             2,
         ),
         (
             "next-reviewed-limit",
-            true,
+            crate::next::Details::All,
             Some(Error::RateLimited {
                 host: "github.com".into(),
                 retry_after_secs: 60,
@@ -24334,6 +24379,84 @@ async fn the_next_sync_reads_reviewed_prs_for_their_threads() {
     }
 }
 
+/// #1018: an open `:next` read up to 60 details every 30 s, changed or
+/// not: more points an hour than the token has. Its rounds read what can
+/// have changed; `r` and the shell read all.
+#[tokio::test(start_paused = true)]
+async fn an_open_next_view_reads_only_details_that_can_have_changed() {
+    use crate::next::{DETAIL_EVERY, Details};
+    fresh_clock();
+    let dir = Dir::new("next-details-due");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let state = Arc::new(State::default());
+    let row = |updated_ms: i64, ci: CiState| {
+        let mut p = waiting_pr(1);
+        p.updated_at_ms = updated_ms;
+        p.details.as_mut().unwrap().ci_state = Some(ci);
+        p
+    };
+    let runs = std::cell::Cell::new(false);
+    // One round over my PR `mine`: how many details it read.
+    let round = async |details: Details, mine: &PrRecord| {
+        for prs in [vec![], vec![mine.clone()], vec![]] {
+            state.answers.lock().unwrap().push_back(found(prs));
+        }
+        let mut detail = watched(detail_of(1, "SUCCESS"));
+        detail.pr = mine.clone();
+        if runs.get() {
+            let mut other = detail.checks[0].clone();
+            (other.key, other.name) = ("run:2".into(), "slow".into());
+            (other.status, other.conclusion) = (Some("IN_PROGRESS".into()), None);
+            detail.checks.push(other);
+            detail.checks_total = 2;
+        }
+        state.by_number.lock().unwrap().push_back(Ok(detail));
+        let before = state.by_number_calls.lock().unwrap().len();
+        crate::next::sync(&Fake(state.clone()), &cache, &[], clock, details)
+            .await
+            .unwrap();
+        state.by_number.lock().unwrap().clear();
+        // The next round is a later one.
+        tokio::time::sleep(SEC).await;
+        state.by_number_calls.lock().unwrap().len() - before
+    };
+    let passed = row(10, CiState::Success);
+    assert_eq!(round(Details::Due, &passed).await, 1, "never read");
+    assert_eq!(round(Details::Due, &passed).await, 0, "nothing new");
+    assert_eq!(round(Details::All, &passed).await, 1, "asked");
+    let updated = row(20, CiState::Success);
+    assert_eq!(round(Details::Due, &updated).await, 1, "a new comment");
+    let running = row(20, CiState::Pending);
+    assert_eq!(round(Details::Due, &running).await, 1, "another CI state");
+    assert_eq!(round(Details::Due, &running).await, 1, "checks that run");
+    assert_eq!(round(Details::Due, &updated).await, 1, "they ended");
+    assert_eq!(round(Details::Due, &updated).await, 0);
+    // GitHub's rollup fails with the first check, while others still run.
+    runs.set(true);
+    let failing = row(20, CiState::Failure);
+    assert_eq!(round(Details::Due, &failing).await, 1, "another CI state");
+    runs.set(false);
+    assert_eq!(round(Details::Due, &failing).await, 1, "one still ran");
+    assert_eq!(round(Details::Due, &failing).await, 0, "all ended");
+    assert_eq!(round(Details::Due, &updated).await, 1);
+    tokio::time::sleep(DETAIL_EVERY).await;
+    // Under a tenth of the budget, only what the user asks is read.
+    *state.budget.lock().unwrap() = Some(crate::provider::Budget {
+        remaining: 499,
+        limit: 5_000,
+        reset_ms: clock() + 600_000,
+    });
+    assert_eq!(round(Details::Due, &updated).await, 0, "a low budget");
+    assert_eq!(
+        round(Details::All, &updated).await,
+        1,
+        "asked, on a low one"
+    );
+    tokio::time::sleep(DETAIL_EVERY).await;
+    *state.budget.lock().unwrap() = None;
+    assert_eq!(round(Details::Due, &updated).await, 1, "old");
+}
+
 /// #963: a full `:next` sync reads only what its detail reads use: of
 /// the stored details, only those of others' PRs I reviewed. It read
 /// all of `:next` twice before (for my PRs and for the issues), each
@@ -24350,7 +24473,14 @@ async fn a_next_sync_reads_the_whole_inputs_only_to_draw() {
         state.answers.lock().unwrap().push_back(found(prs));
     }
     let before = cache.next_detail_reads().await.unwrap();
-    let result = crate::next::sync(&Fake(state.clone()), &cache, &[], clock, true).await;
+    let result = crate::next::sync(
+        &Fake(state.clone()),
+        &cache,
+        &[],
+        clock,
+        crate::next::Details::All,
+    )
+    .await;
     assert!(result.is_ok(), "{result:?}");
     let synced = cache.next_detail_reads().await.unwrap();
     assert_eq!(synced - before, 1, "only the reviewed PR's stored detail");
@@ -24423,7 +24553,14 @@ async fn a_rate_limit_in_the_next_details_holds_the_next_sync() {
             host: "github.com".into(),
             retry_after_secs: 600,
         }));
-    let result = crate::next::sync(&Fake(state.clone()), &cache, &[], clock, true).await;
+    let result = crate::next::sync(
+        &Fake(state.clone()),
+        &cache,
+        &[],
+        clock,
+        crate::next::Details::All,
+    )
+    .await;
     assert_eq!(result.unwrap_err().code(), ErrorCode::RateLimited);
     assert!(
         cache
@@ -24435,7 +24572,14 @@ async fn a_rate_limit_in_the_next_details_holds_the_next_sync() {
     );
     let other = Cache::open(&dir.0, &owner()).unwrap();
     let asked = state.queries.lock().unwrap().len();
-    let result = crate::next::sync(&Fake(state.clone()), &other, &[], clock, true).await;
+    let result = crate::next::sync(
+        &Fake(state.clone()),
+        &other,
+        &[],
+        clock,
+        crate::next::Details::All,
+    )
+    .await;
     assert_eq!(result.unwrap_err().code(), ErrorCode::RateLimited);
     assert_eq!(state.queries.lock().unwrap().len(), asked, "no search");
     assert_eq!(state.by_number_calls.lock().unwrap().len(), 1, "no detail");
@@ -30609,9 +30753,15 @@ async fn only_pr_status_sync_reads_base_drift() {
         state.answers.lock().unwrap().push_back(found(prs));
     }
     state.by_number.lock().unwrap().push_back(detail());
-    crate::next::sync(&Fake(state.clone()), &cache, &[], clock, true)
-        .await
-        .unwrap();
+    crate::next::sync(
+        &Fake(state.clone()),
+        &cache,
+        &[],
+        clock,
+        crate::next::Details::All,
+    )
+    .await
+    .unwrap();
     assert_eq!(state.by_number_calls.lock().unwrap().len(), 1);
     assert_eq!(asked(), 0, ":next's sync reads no drift");
     // A review write's dry run reads the PR, and no drift.

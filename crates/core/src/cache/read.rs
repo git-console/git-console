@@ -3519,6 +3519,58 @@ pub(super) fn prefetch_plan(
     Ok(plan)
 }
 
+/// Those of `ids` whose detail can differ from the host's now (#1018): not
+/// read yet, older than the PR's last update, for another head or CI
+/// state than the row shows, with checks that run, or read more than
+/// `next::DETAIL_EVERY` ago. A time far ahead is from before a clock
+/// step. A PR the cache does not hold is due too.
+pub(super) fn details_due(
+    conn: &Connection,
+    host: &Host,
+    ids: Vec<PrId>,
+    now_ms: i64,
+) -> Result<std::collections::HashSet<PrId>> {
+    let err = |e| Error::cache("read which details are due", e);
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT d.pr_updated_at_ms >= p.updated_at_ms
+                AND d.head_oid IS p.head_sha
+                AND (d.ci_state IS NULL OR d.ci_state = coalesce(p.ci_state, ''))
+                AND coalesce(p.ci_state, '') NOT IN ('pending', 'expected')
+                AND NOT EXISTS (SELECT 1 FROM pr_checks c WHERE c.pr_pk = p.pk
+                  AND CASE c.kind WHEN 'run' THEN c.status <> 'COMPLETED'
+                      ELSE c.conclusion IN ('PENDING', 'EXPECTED') END)
+                AND d.fetched_at_ms > ?3 - ?4 AND d.fetched_at_ms <= ?3 + ?5
+             FROM pull_requests p JOIN pr_detail_state d ON d.pr_pk = p.pk
+             WHERE p.repo_db_id = ?1 AND p.number = ?2",
+        )
+        .map_err(err)?;
+    let mut due = std::collections::HashSet::new();
+    for id in ids {
+        if &id.host != host {
+            continue;
+        }
+        let fresh = stmt
+            .query_row(
+                params![
+                    to_i64(id.repo_db_id, "repo ID")?,
+                    to_i64(id.number, "PR number")?,
+                    now_ms,
+                    crate::next::DETAIL_EVERY.as_millis() as i64,
+                    crate::time::CLOCK_STEP_MS
+                ],
+                |r| r.get::<_, Option<bool>>(0),
+            )
+            .optional()
+            .map_err(err)?
+            .flatten();
+        if fresh != Some(true) {
+            due.insert(id);
+        }
+    }
+    Ok(due)
+}
+
 #[cfg(test)]
 thread_local! {
     /// How many times each PR read ran on this thread, by name: the
@@ -9437,6 +9489,7 @@ pub(super) fn landed_work(
             "SELECT run_id, attempt FROM workflow_runs
              WHERE repo_db_id = ?1 AND created_at_ms >= ?2
                AND status = 'completed' AND conclusion = 'cancelled' AND jobs IS NULL
+               AND jobs_gone_attempt IS NOT attempt
              ORDER BY created_at_ms DESC, run_id DESC
              LIMIT ?3",
         )
@@ -9456,8 +9509,11 @@ pub(super) fn landed_work(
             ))
         })
         .collect::<Result<Vec<(u64, u32)>>>()?;
-    // NEX-333: landings whose rollup is due. Every sync in the first hour
-    // after the landing, as checks start; then only a rollup that did not
+    // NEX-333: landings whose rollup is due. In the first hour after the
+    // landing every sync while checks run, else after a quarter of its age
+    // at the last read, as checks can still start (#1018: each landing of
+    // a busy hour was asked every 30 s); a run that changed asks at once
+    // (`landed::rollups`). Then only a rollup that did not
     // pass, after `RERUN_EVERY` or a quarter of its age at the last read
     // (`ROLLUP_SETTLE`). NEX-356: a commit GitHub said it does not have
     // waits as long after that answer: GitHub can still find it later.
@@ -9471,7 +9527,11 @@ pub(super) fn landed_work(
                      AND (c.rollup_missing_ms IS NULL
                           OR c.rollup_missing_ms
                                <= ?3 - max(?5, (c.rollup_missing_ms - e.occurred_at_ms) / 4)))
-                    OR e.occurred_at_ms > ?3 - ?4
+                    OR (e.occurred_at_ms > ?3 - ?4
+                        AND (c.rollup_read_ms IS NULL
+                             OR c.rollup_state IN ('PENDING', 'EXPECTED')
+                             OR c.rollup_read_ms
+                                  <= ?3 - (c.rollup_read_ms - e.occurred_at_ms) / 4))
                     OR (c.rollup_read_ms
                           <= ?3 - max(?5, (c.rollup_read_ms - e.occurred_at_ms) / 4)
                         AND NOT ((c.rollup_state IS NULL OR c.rollup_state = 'SUCCESS')

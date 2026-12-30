@@ -2680,6 +2680,18 @@ impl Cache {
             .await
     }
 
+    /// Those of `ids` whose detail `:next` reads again now (#1018): see
+    /// [`read::details_due`].
+    pub async fn details_due(
+        &self,
+        ids: Vec<PrId>,
+        now_ms: i64,
+    ) -> Result<std::collections::HashSet<PrId>> {
+        let host = self.account.host.clone();
+        self.read(move |conn| read::details_due(conn, &host, ids, now_ms))
+            .await
+    }
+
     /// A cached PR's stable ID by `owner/repo` and number.
     pub async fn find_pr(&self, full_name: String, number: u64) -> Result<Option<PrId>> {
         let host = self.account.host.clone();

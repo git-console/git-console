@@ -744,6 +744,8 @@ impl RunState {
 pub struct RunFacts {
     pub earlier: Vec<EarlierAttempt>,
     pub jobs: Vec<AttemptJobs>,
+    /// Cancelled runs (ID, attempt) GitHub no longer has: asked once.
+    pub jobs_gone: Vec<(u64, u32)>,
     /// Which runs list answered: with pages, or that it did not change
     /// (304). A list that did not change is the list as of this read.
     pub push_answered: bool,
@@ -4615,7 +4617,7 @@ async fn sync_repo_steps<P: crate::provider::Provider>(
         ..run_facts(provider, repo_db_id, &work).await?
     };
     steps.mark("facts");
-    out.rollups = rollups(provider, repo_db_id, &work, &out.commits, &out.runs).await?;
+    out.rollups = rollups(provider, repo_db_id, &work, &out.commits, &out.runs, now_ms).await?;
     steps.mark("rollups");
     Ok(out)
 }
@@ -4689,6 +4691,7 @@ async fn rollups<P: crate::provider::Provider>(
     work: &LandedWork,
     new: &[LandedCommit],
     runs: &[WorkflowRun],
+    now_ms: i64,
 ) -> crate::Result<RollupsRead> {
     let mut out = RollupsRead::default();
     let landed: HashSet<&str> = work.landed_oids.iter().map(String::as_str).collect();
@@ -4736,7 +4739,13 @@ async fn rollups<P: crate::provider::Provider>(
         .take(CHECKS_PER_SYNC)
         .map(str::to_owned)
         .collect();
-    if !failing.is_empty() {
+    // The names wait while the budget is low: up to 20 points a sync. Not
+    // the states above, 1 point for 100 commits: no view would say that
+    // they are old (#1018).
+    let low = (provider.graphql_budget()).is_some_and(|b| !b.allows_background(now_ms));
+    if low && !failing.is_empty() {
+        tracing::info!("failed checks of repo {repo_db_id} not read: the GraphQL budget is low");
+    } else if !failing.is_empty() {
         match provider.rollup_contexts(&work.node_id, &failing).await {
             Ok(found) => {
                 out.checks = found
@@ -4795,8 +4804,12 @@ async fn run_facts<P: crate::provider::Provider>(
                 jobs,
             }),
             // GitHub deleted the run: its count stays unknown, and the
-            // runs after it are still read (review of #493).
-            Err(e) if e.code() == crate::ErrorCode::NotFound => continue,
+            // runs after it are still read (review of #493). Not asked
+            // again (#1018): a repo that deletes its runs cost 20 requests
+            // a round, and older runs were never asked.
+            Err(e) if e.code() == crate::ErrorCode::NotFound => {
+                facts.jobs_gone.push((run_id, attempt));
+            }
             Err(e) if e.stops_all() => return Err(e),
             // The run stays cancelled, as stored; a later sync asks again.
             Err(e) => {

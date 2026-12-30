@@ -2605,7 +2605,8 @@ only when the stored field of its own direction is 0.
       run whose failed jobs are stored (rule 89) and of a
       cancelled run, read once (`attempts/{n}/jobs?per_page=1`, about
       2 KB), at most 20 a repo a sync. A run GitHub deleted (404) keeps
-      NULL, and the runs after it are still read. A new attempt sets it
+      NULL, and the runs after it are still read; `jobs_gone_attempt`
+      (rule 113) stops the next asks. A new attempt sets it
       to NULL. A
       run with no job (a newer push cancelled a helper workflow before it
       started) is no run: GitHub's rollup lists no check for it (uv
@@ -2627,12 +2628,14 @@ only when the stored field of its own direction is 0.
     - `landed_commits.rollup_state` is `statusCheckRollup { state }`
       asked alone (the merge box's answer: the newest run of each check),
       verbatim; NULL with `rollup_read_ms` set: no check and no status.
-      `rollup_read_ms` is the start of the sync that read it.
+      `rollup_read_ms` is the start of the sync that read it. The state
+      is read also while the GraphQL budget is low (#1018); the names of
+      the failed checks then wait for a later sync.
     - A landed sync reads the state of 100 commits for 1 point, at most
       300 a repo: new landings, then landings whose stored runs changed
       in this sync (so the rollup agrees with the runs read with it),
       then the due ones, newest first. Due: never read; landed less than
-      `ROLLUP_SETTLE` (1 h) ago, every sync, as checks start; a state
+      `ROLLUP_SETTLE` (1 h) ago, as rule 66 says; a state
       that is not `SUCCESS` and not "no checks", or one read in the first
       hour, again after `RERUN_EVERY` (15 min) or a quarter of its age at
       the last read, if longer (a red landing 8 days old: every 2 days).
@@ -2681,7 +2684,10 @@ only when the stored field of its own direction is 0.
       it). Only while no rollup is read; a later answer clears it. Such
       a commit stays "not known" and is due again after `RERUN_EVERY`
       or a quarter of its age at that answer, if longer, not in every
-      sync; in its first hour, every sync. A run of it read in a sync
+      sync; in its first hour, every sync. A rollup read in the landing's
+      first hour is due again in every sync while it is `PENDING` or
+      `EXPECTED`, else after a quarter of the landing's age at the read
+      (#1018). A run of it read in a sync
       still asks for it at once.
     - "Red since" for a check the runs do not hold (Buildkite,
       CodSpeed): on the tip's own row, each name of `failed_checks`
@@ -4132,6 +4138,14 @@ No CLI or MCP command starts this optional work.
       days: 10 to 20 ms, for each repo of a round and each landed read.
     - `ALL_REVERTS_SQL` starts from the revert targets (`CROSS JOIN`). SQLite
       keeps no statistics of an empty table, and started from every event.
+113. Deleted runs (schema step 112, #1018).
+    ```sql
+    ALTER TABLE workflow_runs ADD COLUMN jobs_gone_attempt INTEGER
+      CHECK (jobs_gone_attempt IS NULL OR jobs_gone_attempt >= 1);
+    ```
+    The attempt whose jobs GitHub answered with 404. It is not asked again;
+    a newer attempt is. Before, 20 deleted runs cost 20 requests in each
+    sync, and hid the older runs from the read.
 
 ## Tests the implementation must have
 

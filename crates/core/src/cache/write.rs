@@ -5841,6 +5841,17 @@ pub(super) fn record_landed(
                  WHERE run_id = ?1 AND repo_db_id = ?2 AND attempt = ?3 AND jobs IS NOT ?4",
             )
             .map_err(|e| Error::cache("prepare job counts", e))?;
+        // A deleted run (#1018): no row shows anything new.
+        let mut gone = tx
+            .prepare_cached(
+                "UPDATE workflow_runs SET jobs_gone_attempt = ?3
+                 WHERE run_id = ?1 AND repo_db_id = ?2 AND attempt = ?3",
+            )
+            .map_err(|e| Error::cache("prepare deleted runs", e))?;
+        for j in &l.run_facts.jobs_gone {
+            gone.execute(params![to_i64(j.0, "run ID")?, repo, i64::from(j.1)])
+                .map_err(|e| Error::cache(format!("store the deleted run {}", j.0), e))?;
+        }
         for j in &l.run_facts.jobs {
             added += jobs
                 .execute(params![

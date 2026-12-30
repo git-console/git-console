@@ -54,7 +54,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -76,7 +76,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -101,7 +101,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -128,7 +128,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -157,7 +157,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -187,7 +187,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -218,7 +218,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -251,7 +251,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -285,7 +285,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -321,7 +321,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -358,7 +358,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -399,7 +399,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -441,7 +441,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -488,7 +488,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -532,7 +532,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -578,7 +578,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -626,7 +626,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -675,7 +675,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -724,7 +724,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -775,7 +775,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -827,7 +827,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -883,7 +883,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -967,7 +967,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -1058,7 +1058,7 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
 ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
 ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
@@ -31321,8 +31321,9 @@ mod flow_rows {
         );
     }
 
-    /// NEX-333: a rollup is read in every sync in the first hour after its
-    /// landing, as checks start; then a pass or "no checks" is final, and
+    /// NEX-333: a rollup is read again in the first hour after its landing,
+    /// as checks start: in every sync while they run, else after a quarter
+    /// of its age at the read (#1018); then a pass or "no checks" is final, and
     /// a failure is read again after `RERUN_EVERY`, or a quarter of its
     /// age. A failure's names go with the read that brought them: a read
     /// that says it failed and brings no names leaves an older read that
@@ -31356,11 +31357,26 @@ mod flow_rows {
                 .unwrap();
             (w.rollup_due, w.checks_due)
         };
-        // In the first hour, every one; f was never read.
+        // d is one minute old, e two: they are due after a quarter of
+        // that. f was never read.
         assert_eq!(
             due(cache.clone(), T).await,
-            (vec![oid('d'), oid('e'), oid('f')], vec![oid('d')])
+            (vec![oid('f')], vec![oid('d')])
         );
+        assert_eq!(due(cache.clone(), T + 14_999).await.0, [oid('f')]);
+        assert_eq!(due(cache.clone(), T + 15_000).await.0, [oid('d'), oid('f')]);
+        assert_eq!(
+            due(cache.clone(), T + 30_000).await.0,
+            [oid('d'), oid('e'), oid('f')]
+        );
+        // Checks that run: every sync.
+        let mut l = landed(vec![], &[], vec![]);
+        l.rollups.states = vec![rollup('e', Some("PENDING"))];
+        cache.record_landed(l, T + 1, T + 1).await.unwrap();
+        assert_eq!(due(cache.clone(), T + 1).await.0, [oid('e'), oid('f')]);
+        let mut l = landed(vec![], &[], vec![]);
+        l.rollups.states = vec![rollup('e', Some("SUCCESS"))];
+        cache.record_landed(l, T + 2, T + 2).await.unwrap();
         // Later, a pass read in its first hour is read once more.
         let later = T + 2 * settle;
         assert_eq!(
@@ -43254,7 +43270,7 @@ fn step_103_keeps_the_change_log_and_its_sequence() {
          ALTER TABLE pull_requests DROP COLUMN auto_merge;
          ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
          ALTER TABLE landed_commits DROP COLUMN rollup_passed;
-         DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+         ALTER TABLE workflow_runs DROP COLUMN jobs_gone_attempt; DROP INDEX events_force_pushes; ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
          ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
          ALTER TABLE landed_sync DROP COLUMN bare_tag;
          ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;

@@ -1905,6 +1905,10 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- An open `:next` uses far less of your GitHub API budget (#1018): it
+  reads a PR's details again when something changed, while checks run, and
+  every 4 minutes, not all of them every 30 s. The last tenth of the budget
+  stays for what you open yourself. `r` still reads all.
 - A large cache reads faster (#1017): Landed, the CI board, `:next` and a
   PR's path no longer walk every stored event, and a sync of a cache older
   than 90 days no longer writes its search indexes again. Old events now go

@@ -705,8 +705,9 @@ on new PRs, and a PR one read left out does not alert again when it is
 back. A search that read every page and missed only the PRs that an
 organization hides (SAML SSO, OAuth-app rules) counts as complete here:
 a PR asked again after it left alerts (NEX-140). `r` in `:next` while such a round runs syncs with details right
-after it, and an open `:next` refreshes its searches and details at the focused
-30-second target. Each round keeps the existing cap of 30 PR details. `main_red` reads what the red-main badge and
+after it, and an open `:next` refreshes its searches at the focused
+30-second target, with the details that can have changed (#1018, ADR 0015).
+Each round keeps the existing cap of 30 PR details. `main_red` reads what the red-main badge and
 `:ci` read, by their rule (#662): the newest landed commit with settled CI
 among each repo's newest 20 of the last 30 days (200 when all 20 still
 run), so a quiet repo's first red alerts too. A commit that is red again

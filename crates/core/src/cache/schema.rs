@@ -3032,6 +3032,12 @@ ALTER TABLE landed_sync ADD COLUMN bare_tag_ms INTEGER
 CREATE INDEX IF NOT EXISTS events_force_pushes ON events (repo_db_id, git_ref, occurred_at_ms)
   WHERE kind = 'force_push';
 "#,
+    // Step 112 (#1018): the attempt of a cancelled run whose jobs GitHub
+    // answered with 404: the run is deleted, and is not asked again.
+    r#"
+ALTER TABLE workflow_runs ADD COLUMN jobs_gone_attempt INTEGER
+  CHECK (jobs_gone_attempt IS NULL OR jobs_gone_attempt >= 1);
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

@@ -31,6 +31,15 @@ and open PR detail target 15 s. Sections and `:next` retain 30 s to bound
 GraphQL cost. A running feed sync keeps a lease of at least 30 s, longer
 than the renewal window; completion restores its 15 s polling deadline.
 
+Amended 2026-12-30 (#1018): an open `:next` read up to 30 of my PRs and 20
+others every 30 s, changed or not. That is up to 6,000 GraphQL points an
+hour (an estimate from the code) of the token's 5,000. Its searches keep
+30 s. A detail is read again when the search shows a newer PR, head or CI
+state, while checks run, and after 4 minutes (`next::DETAIL_EVERY`), under
+the 5 minutes after which a merge fact is marked old. Its details, and the
+CI rollups of what landed, wait while less than a tenth of the token's
+budget is left (#459). `r` and `ngt next --sync` read every detail.
+
 Amended 2026-11-25 (#760): a good sync of a section, by any process, that
 started after this process's sync failed ends this one's backoff for that
 section. The wait of a rate limit stays. After a failure, and while a wait

@@ -3563,7 +3563,7 @@ struct Session<P> {
     /// When `:next`'s last sync with details started, and whether one is
     /// wanted after the alert sync that runs (NEX-134).
     next_full_ms: Option<i64>,
-    next_full_wanted: bool,
+    next_full_wanted: Option<crate::next::Details>,
     /// Until when a rate limit holds `:next`'s sync, as the last asked
     /// sync learned (NEX-350). `r` and a stale view ask the host for
     /// nothing meanwhile; the sync runs when it ends.
@@ -6587,11 +6587,12 @@ impl<P: Provider + Send + Sync> Session<P> {
 
     /// `:next`'s sync: the three built-in searches, then my PRs' details
     /// (at most `next::DETAILS`), in the background.
-    fn start_next_sync<'a>(&mut self, details: bool) -> Option<Pending<'a, P>>
+    fn start_next_sync<'a>(&mut self, details: crate::next::Details) -> Option<Pending<'a, P>>
     where
         P: 'a,
     {
-        if details {
+        let with_details = details != crate::next::Details::None;
+        if with_details {
             self.next_full_ms = Some((self.clock)());
         }
         let Some(provider) = self.provider.clone() else {
@@ -6603,7 +6604,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         let configured: Vec<String> = self.sections.iter().map(|s| s.key.clone()).collect();
         Some(Box::pin(async move {
             let result = crate::next::sync(&*provider, &cache, &configured, clock, details).await;
-            Done::NextSynced(cache.path().to_owned(), details, result)
+            Done::NextSynced(cache.path().to_owned(), with_details, result)
         }))
     }
 
@@ -9315,7 +9316,7 @@ async fn run_loop<P, C, F>(
         mains: crate::ci::Mains::default(),
         next_full_ms: None,
         next_held_ms: None,
-        next_full_wanted: false,
+        next_full_wanted: None,
         events_next_ms: None,
         events_last_ms: None,
         events_ended_ms: None,
@@ -10179,14 +10180,23 @@ async fn run_loop<P, C, F>(
                     // and the view says why (NEX-350).
                     let held = s.next_held_ms.is_some_and(|h| h > (s.clock)());
                     if (sync || stale) && !held && s.reads_host() {
+                        // An open view that is stale reads what can have
+                        // changed (#1018); `r` reads all.
+                        let details = if sync {
+                            crate::next::Details::All
+                        } else {
+                            crate::next::Details::Due
+                        };
                         if next_pending.is_none() {
-                            next_pending = s.start_next_sync(true);
+                            next_pending = s.start_next_sync(details);
                             // Syncing, or why it cannot.
                             s.send_next(next_pending.is_some(), false).await;
                         } else {
                             // The alert sync reads no details: one with
                             // them follows it (NEX-134).
-                            s.next_full_wanted = true;
+                            if sync || s.next_full_wanted.is_none() {
+                                s.next_full_wanted = Some(details);
+                            }
                         }
                     }
                     true
@@ -10878,8 +10888,8 @@ async fn run_loop<P, C, F>(
                         if ok && events_pending.is_none() {
                             s.events_followup(false).await;
                         }
-                        if std::mem::take(&mut s.next_full_wanted) {
-                            next_pending = s.start_next_sync(true);
+                        if let Some(details) = s.next_full_wanted.take() {
+                            next_pending = s.start_next_sync(details);
                             s.send_next(next_pending.is_some(), false).await;
                         }
                         alive
@@ -11510,7 +11520,7 @@ async fn run_loop<P, C, F>(
                     // A sync asked during a rate limit, now that it ended
                     // (NEX-350). A limit stored since stops it again.
                     s.next_held_ms = None;
-                    next_pending = s.start_next_sync(true);
+                    next_pending = s.start_next_sync(crate::next::Details::Due);
                     s.send_next(next_pending.is_some(), false).await;
                 } else if next_wake.is_some_and(|w| w <= now) {
                     // A rate-limit hold or this process's backoff waits
@@ -11525,7 +11535,7 @@ async fn run_loop<P, C, F>(
                         // Only the searches (NEX-132).
                         let every = schedule::jitter(crate::alert::EVERY, s.jitter_unit);
                         s.next_auto_ms = Some(now + ms(every));
-                        next_pending = s.start_next_sync(false);
+                        next_pending = s.start_next_sync(crate::next::Details::None);
                     }
                 }
                 let manual = manual_ms.is_some_and(|m| m <= now);

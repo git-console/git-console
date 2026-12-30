@@ -824,7 +824,14 @@ async fn next_sync<P: ngt_core::provider::Provider>(
     sections: &[Section],
 ) -> Result<()> {
     let configured: Vec<String> = sections.iter().map(|s| s.key.clone()).collect();
-    ngt_core::next::sync(provider, cache, &configured, ngt_core::time::now_ms, true).await
+    ngt_core::next::sync(
+        provider,
+        cache,
+        &configured,
+        ngt_core::time::now_ms,
+        ngt_core::next::Details::All,
+    )
+    .await
 }
 
 /// `ngt ci rerun` (NEX-31, ADR 0024): read the PR fresh, list the failed
