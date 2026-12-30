@@ -135,3 +135,18 @@ that does nothing. ngt never sends such SQL, and `execute_batch` still
 skips it. When a bump changes the bundled SQLite, check the SQLite release
 log for planner, JSON, FTS5 and WAL changes, and run the plan tests and
 `an_old_busy_cache_reads_fast` before and after.
+
+## Amended 2026-12-30: a new crate version waits 7 days
+`.cargo/config.toml` sets `registry.global-min-publish-age = "7 days"`
+(stable since cargo 1.100). Cargo then picks no version that is younger,
+unless `Cargo.lock` names it already. This covers `cargo update`,
+`cargo add` and every tool that runs cargo here.
+
+Why: most hijacked releases are found within hours. The bad versions of
+`arrayref`, `internment` and `append-only-vec` of 2026-08-20 were on
+crates.io for less than two hours. Dependabot's own cooldown holds only
+the crates it names: the lock of #1015 had rmcp 3.17.0, two days old,
+while its text said 3.15.0.
+
+A security fix that cannot wait gets an exception on one command:
+`CARGO_REGISTRY_GLOBAL_MIN_PUBLISH_AGE=0 cargo update -p <crate> --precise <version>`.

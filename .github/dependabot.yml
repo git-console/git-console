@@ -23,6 +23,14 @@ updates:
       # Move to it on purpose, with a check against git's output.
       - dependency-name: similar
         update-types: ["version-update:semver-major"]
+      # unicode-width 0.2.3 counts a halfwidth sound mark (U+FF9E) as one
+      # cell, and ratatui-core 0.1.2 still adds one for it: a row shifts.
+      # tui-input 0.15.6 needs 0.2.3. Take both when ratatui follows:
+      # `width_is_the_cells_ratatui_draws` then passes.
+      - dependency-name: unicode-width
+        versions: [">=0.2.3"]
+      - dependency-name: tui-input
+        versions: [">=0.15.6"]
   - package-ecosystem: rust-toolchain
     directory: /
     schedule:

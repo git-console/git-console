@@ -1145,6 +1145,9 @@ Controls:
   and advisories daily (`scheduled.yml`): advisories, licences, bans and
   sources (`unknown-registry`, `unknown-git` deny; `deny.toml`).
   `cargo shear` on every PR. A new dependency needs an ADR.
+  `[bans.build]` names every crate that may run a build script: a new
+  one stops in `cargo deny`, before CI compiles anything. Proc macros
+  are not covered.
   The YAML parser (ADR 0039) was chosen for no unsafe code and a
   budget against hostile input; serde_yaml and its forks with C ports
   were left out (RUSTSEC-2024-0449, -2025-0067, -2025-0068).
@@ -1152,7 +1155,9 @@ Controls:
   `audit.yml` runs gitleaks and zizmor; accepted zizmor findings and their
   reasons are in `.github/zizmor.yml`.
 - Dependabot: actions, cargo and toolchain, weekly, 7-day cooldown
-  (`.github/dependabot.yml`).
+  (`.github/dependabot.yml`). That cooldown holds only the crates that a
+  PR names, so cargo has its own: `.cargo/config.toml` lets no command
+  pick a version younger than 7 days (ADR 0011).
 - The weekly GraphQL schema check (NEX-193) installs graphql-core from
   PyPI, pinned by version and hash, wheels only
   (`scripts/requirements-graphql.txt`). It never reaches users. It reads
@@ -1176,13 +1181,17 @@ Controls:
   binary. The toolchain is pinned (`rust-toolchain.toml`).
 
 Limits, and work at open-sourcing (ADR 0009, NEX-19):
-- No build provenance yet: add artifact attestations to the release
-  archives. Turn on immutable releases, so a published release's assets
-  and tag cannot change. Add a ruleset on `main`, secret scanning, push
-  protection and private vulnerability reporting. CodeQL and Scorecard
+- Release archives have a build attestation (`github-attestations` in
+  `dist-workspace.toml`). It proves which workflow run built a file, not
+  that each dependency is clean: build scripts run in the same job. The
+  installers, the formula and the source archive have none: immutable
+  releases cover every file. Turn them on before the first tag.
+- Add a tag ruleset (`release.yml` starts on any version tag, on any
+  commit), a ruleset on `main`, secret scanning, push protection and
+  private vulnerability reporting. CodeQL and Scorecard
   (`security.yml`) start once the repository is public.
-- `release.yml` installs dist and rustup with `curl … | sh`, pinned by
-  version, not by hash (`.github/workflows/release.yml:66`, `:126`).
+- `release.yml` installs dist with `curl … | sh`, pinned by version, not
+  by hash; the releases of dist are immutable.
 
 ## T9. Demo mode (`ngt demo`, #673, ADR 0038)
 

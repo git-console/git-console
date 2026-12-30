@@ -86,3 +86,10 @@ in under a second in a debug build
 - The threat model lists the gh-dash file as untrusted input to a
   parser, and the config write.
 - The MSRV is 1.89; ngt's toolchain is 1.100.
+
+## Amended 2026-12-30: serde-saphyr 3
+The manifest names major 3 (3.1.0 in the lock). The parser's budget has
+the same fields, and the crate and granit-parser 3.1.1 still hold no
+unsafe code. `arraydeque`, with 72 `unsafe` lines, left the lock. The
+breaking changes of 3.0 are about typed targets; ngt reads into
+`serde_json::Value`. The tests that feed hostile YAML pass unchanged.

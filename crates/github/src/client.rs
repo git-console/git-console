@@ -1592,13 +1592,56 @@ fn install_crypto_provider() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
         // Fails only if another provider was installed first; that one is used.
-        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        let _ = crypto_provider().install_default();
     });
+}
+
+/// aws-lc-rs with X25519 as the first classical group.
+///
+/// A TLS 1.3 client sends key shares for its first post-quantum and its
+/// first classical group. rustls 0.23.48 made P-384 the first classical
+/// one, and GitHub takes X25519 and P-256 only (checked 2026-12-30): each
+/// new connection then needed a second round trip (`HelloRetryRequest`).
+fn crypto_provider() -> rustls::crypto::CryptoProvider {
+    use rustls::crypto::aws_lc_rs::{self, kx_group};
+    rustls::crypto::CryptoProvider {
+        kx_groups: vec![
+            kx_group::X25519MLKEM768,
+            kx_group::X25519,
+            kx_group::SECP256R1,
+            kx_group::SECP384R1,
+        ],
+        ..aws_lc_rs::default_provider()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// GitHub takes X25519 and no post-quantum group: a first
+    /// ClientHello with no X25519 share costs every new connection a
+    /// second round trip.
+    #[test]
+    fn the_first_hello_has_an_x25519_key_share() {
+        let config = rustls::ClientConfig::builder_with_provider(crypto_provider().into())
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(rustls::RootCertStore::empty())
+            .with_no_client_auth();
+        let name = "api.github.com".try_into().unwrap();
+        let mut tls = rustls::ClientConnection::new(config.into(), name).unwrap();
+        let mut hello = Vec::new();
+        tls.write_tls(&mut hello).unwrap();
+        // A key share entry: the group (2 bytes), the length (2), the key.
+        let share = |entry: [u8; 4]| hello.windows(4).any(|w| w == entry);
+        assert!(share([0x00, 0x1d, 0x00, 0x20]), "X25519, 32 bytes");
+        assert!(
+            share([0x11, 0xec, 0x04, 0xc0]),
+            "X25519MLKEM768, 1216 bytes"
+        );
+        assert!(!share([0x00, 0x18, 0x00, 0x61]), "P-384, 97 bytes");
+    }
 
     /// #459: an answer names the GraphQL budget in its `x-ratelimit-*`
     /// headers. REST (`core`) and search answers name other budgets; a

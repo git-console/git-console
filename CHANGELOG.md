@@ -4806,6 +4806,9 @@ tool copies the matching section into the GitHub release notes.
   the end of the content.
 
 ### Security
+- All dependencies are up to date. A new version of a crate now waits 7
+  days before ngt's builds take it, so a hijacked release has time to be
+  found.
 - `ngt shipped` builds each PR's link from the account's host, the
   repo and the number, also in its JSON and human output; a host's own
   URL never reaches the terminal. In `--format md` a release name is a

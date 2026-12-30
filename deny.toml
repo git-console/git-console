@@ -45,6 +45,31 @@ deny = [
     { crate = "rusqlite_migration", reason = "ADR 0011: user_version migrations, no rusqlite pin" },
 ]
 
+# A build script runs on the machine that builds. `cargo deny` runs before
+# anything compiles in CI, so a new crate with one stops here first: this is
+# how the stolen crates of 2026-08-20 ran their code (RUSTSEC-2026-0260).
+# Read a crate's build.rs before you add its name. Proc macros are not
+# covered.
+[bans.build]
+executables = "deny"
+allow-build-scripts = [
+    "aws-lc-rs", "aws-lc-sys", "bincode-next", "cpufeatures", "crc32fast",
+    "encoding_rs", "getrandom", "gungraun", "gungraun-common",
+    "gungraun-macros", "httparse", "icu_normalizer_data",
+    "icu_properties_data", "jni", "jni-macros", "libc", "libm",
+    "libsqlite3-sys", "nix", "num-traits", "parking_lot_core",
+    "portable-atomic", "portable-atomic-util", "proc-macro2",
+    "pulldown-cmark", "quote", "ref-cast", "ring", "rmcp", "rustix",
+    "rustls", "rustversion", "serde", "serde_core", "serde_json",
+    "signal-hook", "sqlite-wasm-rs", "system-configuration-sys",
+    "thiserror", "unicode-general-category", "wasm-bindgen",
+    "wasm-bindgen-shared", "winapi", "winapi-i686-pc-windows-gnu",
+    "winapi-x86_64-pc-windows-gnu", "windows_aarch64_gnullvm",
+    "windows_aarch64_msvc", "windows_i686_gnu", "windows_i686_gnullvm",
+    "windows_i686_msvc", "windows_x86_64_gnu", "windows_x86_64_gnullvm",
+    "windows_x86_64_msvc", "zmij",
+]
+
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"

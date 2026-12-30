@@ -619,9 +619,17 @@ accepted issue are closed by default.
   step its own `timeout-minutes`: a hung test once held a probe for its
   whole 40 minutes. Build workspace-wide (`--workspace`), or the cache of
   `main` does not fit. Delete the branch after.
-- A Dependabot cargo PR can lock newer versions than its text names:
-  `cargo update` ignores the 7 day cooldown. Compare `Cargo.lock` with
-  the PR's text, and pin with `cargo update -p <crate> --precise <v>`.
+- `.cargo/config.toml` holds every new crate version back for 7 days
+  (ADR 0011). A security fix that cannot wait:
+  `CARGO_REGISTRY_GLOBAL_MIN_PUBLISH_AGE=0 cargo update -p <crate>
+  --precise <v>`. Dependabot's own cooldown holds only the crates its PR
+  names: compare `Cargo.lock` with the PR's text (#1015).
+- A new crate with a build script fails `cargo deny` until its name is in
+  `[bans.build]` in `deny.toml`. Read its `build.rs` first.
+- unicode-width stays at 0.2.2 and tui-input at 0.15.5 until ratatui
+  counts halfwidth sound marks as unicode-width 0.2.3 does
+  (`.github/dependabot.yml`). A plain `cargo update` moves them: two
+  width tests in `ngt-tui` then fail.
   `scripts/notices.sh` needs no build of cargo-about: its GitHub release
   has binaries with checksums.
 - A yanked crate fails `cargo deny` on every Rust PR and on `main`.
