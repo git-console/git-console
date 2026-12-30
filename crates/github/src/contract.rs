@@ -114,6 +114,10 @@ const SKIPPED: &[(&str, &str)] = &[
         "cut to the journey's fields (NEX-384); their shape is replayed by pr_detail_rust_158734_journey.json",
     ),
     (
+        "pr_detail_meshmc_9_ghost_author.json",
+        "Project-Tick/MeshMC turned its pull requests off (#1053), so GitHub says NOT_FOUND; its shape is replayed by pr_detail_kyverno_18298_bot_approval.json",
+    ),
+    (
         "write_sandbox_answers.json",
         "mutation answers: a write is never replayed (NEX-167)",
     ),
@@ -367,18 +371,14 @@ fn cases() -> Vec<Case> {
             fixtures: &["pr_detail_hol_guard_3537_no_decision.json"],
             replay: by_number("hashgraph-online", "hol-guard", 3537),
         },
-        // NEX-237: a Copilot approval alone (a bot), a deleted author
-        // (GitHub's `ghost` user), and an app's PR (Dependabot).
+        // NEX-237: a Copilot approval alone (a bot), and an app's PR
+        // (Dependabot).
         Case {
             fixtures: &[
                 "pr_detail_kyverno_18298_bot_approval.json",
                 "pr_detail_kyverno_18298_life.json",
             ],
             replay: by_number("kyverno", "kyverno", 18298),
-        },
-        Case {
-            fixtures: &["pr_detail_meshmc_9_ghost_author.json"],
-            replay: by_number("Project-Tick", "MeshMC", 9),
         },
         Case {
             fixtures: &["pr_detail_cli_14766_app_author.json"],
