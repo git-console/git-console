@@ -18,6 +18,7 @@ use ngt_core::xray::path::{Ask, PathKind, State, Verdict, View};
 use ngt_proto::{AuthorKind, Mergeable};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
@@ -25,7 +26,7 @@ use super::filter_line::{self, FilterLine};
 use super::landed::{TITLE_MIN, share_title};
 use super::rows::{Gone, Kind, Rows};
 use super::status::{Fresh, Message, NOT_KNOWN, count as plural};
-use super::text::{clean, filled, fit, fit_middle, width, wrap_line};
+use super::text::{clean, filled, fit, fit_middle, tagged, width, wrap_line};
 use super::{Component, Ctx, Fact};
 use crate::action::{Action, Goal};
 use crate::event::AppEvent;
@@ -800,8 +801,9 @@ impl PathView {
         &self,
         mark: Span<'static>,
         number: u64,
-        title: &str,
-        facts: (String, ratatui::style::Style),
+        // ngt's own tag, and the title.
+        (tag, title): (&str, &str),
+        facts: (String, Style),
         author: (Option<&str>, AuthorKind),
         age: String,
         cols: usize,
@@ -819,9 +821,11 @@ impl PathView {
             Span::raw(" "),
             Span::styled(fit(&format!("#{number}"), w.number, ell), t.body),
             Span::raw("  "),
-            Span::raw(fit(title, title_w, ell)),
-            Span::styled(format!("  {}", fit(&facts.0, facts_w, ell)), facts.1),
         ];
+        let title = fit(&format!("{tag}{title}"), title_w, ell);
+        spans.extend(tagged(&title, tag, t.tag(t.muted), Style::default()));
+        let said = format!("  {}", fit(&facts.0, facts_w, ell));
+        spans.push(Span::styled(said, facts.1));
         if c.author > 0 {
             spans.push(Span::raw("  "));
             let (login, kind) = author;
@@ -849,7 +853,7 @@ impl PathView {
         self.pr_row(
             Span::styled(mark, style),
             pr.pr_ref.number,
-            &format!("{draft}{}", clean(&pr.title)),
+            (draft, &clean(&pr.title)),
             (facts, t.muted),
             (pr.author_login.as_deref(), pr.author_kind),
             ago(ctx.now_ms, pr.updated_at_ms),
@@ -962,7 +966,7 @@ impl PathView {
                 self.pr_row(
                     Span::raw(" "),
                     r.pr.number,
-                    &clean(&r.pr.title),
+                    ("", &clean(&r.pr.title)),
                     (facts, if reverted { t.warn } else { t.muted }),
                     // As the list shows it (NEX-259, NEX-311).
                     (r.pr.author.as_deref(), r.pr.author_kind),

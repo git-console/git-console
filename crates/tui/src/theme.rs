@@ -677,6 +677,23 @@ impl Theme {
         self.color
     }
 
+    /// The style of ngt's own tag before or after a title, in `tone`.
+    /// Without colour it is bold: a title that says `[approved]` itself
+    /// must not look like one (NEX-456).
+    pub fn tag(&self, tone: Style) -> Style {
+        if self.color {
+            tone
+        } else {
+            tone.add_modifier(Modifier::BOLD)
+        }
+    }
+
+    /// `tag` beside a title that is muted too (a draft's, a dim row's):
+    /// only the weight tells them apart.
+    pub fn muted_tag(&self) -> Style {
+        self.muted.add_modifier(Modifier::BOLD)
+    }
+
     /// The tones come from the terminal's colours (the full tier).
     pub fn toned(&self) -> bool {
         self.tones().is_some()

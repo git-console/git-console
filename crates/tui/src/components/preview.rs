@@ -47,7 +47,7 @@ use super::Ctx;
 use super::checks;
 use super::pr_detail::{by_kind, no_decision, review_word, row_ci_word};
 use super::status::{Wait, count};
-use super::text::{GLUE, clean, line_width, wrap_fact, wrap_line_to};
+use super::text::{GLUE, clean, line_width, title_rows, wrap_fact, wrap_line_to};
 use crate::event::AppEvent;
 use crate::format::{ago, duration};
 use crate::theme::Theme;
@@ -987,7 +987,7 @@ impl Preview {
     ) -> Vec<Line<'static>> {
         let t = ctx.theme;
         let mut lines = match Self::title_of(&mut top, read) {
-            Some(title) => padded(&Line::styled(clean(&title.text), t.title), cols),
+            Some(title) => title_rows(&title.text, cols, t.title),
             None => vec![Line::raw("")],
         };
         let size = Self::top_size(&top, read, cols, t);
@@ -1728,8 +1728,7 @@ fn head(row: &PrSummary, ctx: &Ctx<'_>, cols: usize) -> Vec<Line<'static>> {
     let t = ctx.theme;
     let mut out = Vec::new();
     // The title is the one element in focus (NEX-252).
-    let title = Line::styled(clean(&row.title), t.title);
-    out.extend(padded(&title, cols));
+    out.extend(title_rows(&row.title, cols, t.title));
     out.extend(ref_line(row, ctx, cols));
     out.push(Line::raw(""));
     out
@@ -1880,7 +1879,7 @@ fn title_row(
         return refs;
     };
     let text = clean(&title.text);
-    let whole = padded(&Line::styled(text.clone(), t.title), cols);
+    let whole = title_rows(&title.text, cols, t.title);
     let Some((r, rest)) = refs.split_first() else {
         return if title.late { refs } else { whole };
     };

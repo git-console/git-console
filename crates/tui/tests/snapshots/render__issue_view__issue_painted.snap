@@ -27,18 +27,18 @@ ccccc
  Updated 12m ago · 7 comments · 4 +1 · data from 1m ago
  ──────────────────────────────────────────────────────────────────────────────────────────────────
  DESCRIPTION
- Under load, about 1 in 200 requests gets a 401 right after the access token is refreshed. Two
- requests refresh at once, and the second one stores the old token.
+  Under load, about 1 in 200 requests gets a 401 right after the access token is refreshed. Two
+  requests refresh at once, and the second one stores the old token.
 
- ▸ steps to reproduce (3 lines)
+  ▸ steps to reproduce (3 lines)
  ⋯ b shows all
 
  CONVERSATION 7 comments · 2 new since you looked · n next
 ........................ccccccccccccccccccccccccc
  lena-ochre member · 5d ago
-   Reproduced with the load script. The refresh is not guarded.
+    Reproduced with the load script. The refresh is not guarded.
    ╌ lena-ochre labelled bug · 5d ago
    ╌ lena-ochre assigned max-ochre · 4d ago
  max-ochre member · 3d ago
-   Fix in #4812. It holds a lock around the refresh.
+    Fix in #4812. It holds a lock around the refresh.
  enter fix PR · : command · j/k scroll · Q queue · r sync · s sub-issues · esc back · ? all keys

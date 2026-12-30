@@ -17,6 +17,7 @@ use ngt_core::web::Page;
 use ngt_proto::Mergeable;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
@@ -26,7 +27,7 @@ use super::form;
 use super::landed::{ROOMY, TITLE_CAP, title_before_note};
 use super::rows::{Gone, Kind, Rows};
 use super::status::{Fresh, NOT_KNOWN, count as plural};
-use super::text::{clean, filled, fit, fit_middle, width, wrap_indented};
+use super::text::{clean, filled, fit, fit_middle, tagged, width, wrap_indented};
 use super::{Component, Ctx, Fact};
 use crate::action::{Action, Goal};
 use crate::event::AppEvent;
@@ -723,14 +724,15 @@ impl OverlapView {
             Span::styled(mark, style),
             Span::raw(" "),
             Span::styled(format!("{number:<w$}", w = c.number), t.body),
-            Span::raw(title_before_note(
-                &format!("{draft}{}", clean(&pr.title)),
-                c.cols,
-                title_w,
-                t.icons.ellipsis,
-            )),
-            Span::styled(note, t.warn),
         ];
+        let title = title_before_note(
+            &format!("{draft}{}", clean(&pr.title)),
+            c.cols,
+            title_w,
+            t.icons.ellipsis,
+        );
+        spans.extend(tagged(&title, draft, t.tag(t.muted), Style::default()));
+        spans.push(Span::styled(note, t.warn));
         if c.author > 0 {
             spans.push(Span::raw("  "));
             spans.extend(super::text::author_cell(

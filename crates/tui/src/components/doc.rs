@@ -43,7 +43,9 @@ fn clip(text: &str, room: usize, t: &Theme) -> (String, bool) {
 }
 
 /// The rows of `doc` at `cols`, at most `max` rows (`None`: all). Folded
-/// (`full` false), a closed fold shows its header only.
+/// (`full` false), a closed fold shows its header only. Each row starts
+/// one cell deeper than ngt's section heads: a body cannot draw a head
+/// (NEX-456).
 pub fn rows(doc: &Doc, cols: usize, full: bool, max: Option<usize>, t: &Theme) -> Shown {
     let mut out: Vec<Line<'static>> = Vec::new();
     let skip = repeated_label(doc);
@@ -64,8 +66,8 @@ pub fn rows(doc: &Doc, cols: usize, full: bool, max: Option<usize>, t: &Theme) -
         };
         // Code lines after a `Kind::Hidden` line are its block's.
         flagged &= l.kind == Kind::Code;
-        let lead = format!(" {}", l.lead);
-        let hang = format!(" {}", l.hang);
+        let lead = format!("  {}", l.lead);
+        let hang = format!("  {}", l.hang);
         let room = cols.saturating_sub(width(&lead)).max(1);
         let text: Line<'static> = match l.kind {
             Kind::Code => {

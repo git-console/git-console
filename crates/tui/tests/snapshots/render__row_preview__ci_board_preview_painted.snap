@@ -45,9 +45,9 @@ yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
 .r..............................................................rrrrrrrrrrrrrrrrrrrrrr
       failing: Lint, Tests                                                                     │ ── DESCRIPTION ────────────────────────────────────────────────
 rrrrrrrrrrrrrrrrrrrrrrrrrr
- ✗ api-g⋯teway bbbbbbb  Bump the TLS crate                      red since 3h ago at ⋯ 2h ago   │ The refresh held the lock across the await, so a second refresh
+ ✗ api-g⋯teway bbbbbbb  Bump the TLS crate                      red since 3h ago at ⋯ 2h ago   │  The refresh held the lock across the await, so a second
 .r..............................................................rrrrrrrrrrrrrrrrrrrrrr
-      failing: Lint, Tests                                                                     │ waited for the first.
+      failing: Lint, Tests                                                                     │  refresh waited for the first.
 rrrrrrrrrrrrrrrrrrrrrrrrrr
       1 landing after it, CI not settled yet                                                   │
  ✓ cli/cli     aaaaaaa  Fix the lock in refresh                 passed on retry       20m ago  │

@@ -19,7 +19,7 @@ use ngt_proto::AuthorKind;
 use ratatui::text::Span;
 
 use super::landed::{TITLE_CAP, share_over};
-use super::text::{BOT, YOU, clean, is_me, right, width};
+use super::text::{BOT, NOT_YOU, YOU, clean, is_me, right, width};
 use crate::theme::Theme;
 use cuts::Place;
 
@@ -395,6 +395,7 @@ pub(crate) fn author_width(login: Option<&str>, kind: AuthorKind, me: Option<&st
         (None, _) => UNKNOWN_AUTHOR.len(),
         _ if is_me(login, kind, me) => YOU.len(),
         (Some(a), AuthorKind::Bot) => cells(a) + BOT.len(),
+        (Some(a), _) if a.eq_ignore_ascii_case(YOU) => NOT_YOU.len(),
         (Some(a), _) => cells(a),
     }
 }

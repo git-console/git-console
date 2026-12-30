@@ -652,16 +652,20 @@ is the form for a column or a cut line; wide is the form for text.
   an author GitHub gave no account for (`(unknown)`, in every view and
   the CLI's text; never `ghost`, GitHub's real user for a deleted
   account; NEX-311) faint and italic; a tag on the title (`draft`, `merged`,
-  `re-review`, `new activity`) in its own tone, in brackets without
-  colour; a draft's
-  title muted. Tags and chips lose their brackets only with the
+  `re-review`, `new activity`) in its own tone, in brackets and
+  bold without colour (`Theme::tag`; on a title as muted as the tag, bold
+  wherever it has brackets); a draft's title muted. A title that writes
+  `[approved]` itself so never looks like a tag. A description's rows
+  start one cell deeper than a section head, and the later rows of a
+  long title deeper than the fact labels (NEX-456). Tags and chips lose their brackets only with the
   terminal's tones (in the basic tier `faint` and `muted` are both
   `DIM`), and a row the last sync did not see keeps them. The selected
   row: the cursor `›` in the accent on the selection tone (`▌` is East
   Asian Ambiguous, ADR 0005). Column heads and rules faint.
 - Who wrote something reads one way in every view (NEX-441, doc 73):
   the viewer is `you` (whatever the case of the login; never a bot of
-  that name), a bot is `renovate (bot)` in a line of text and `renovate b`
+  that name; the login `you` of somebody else is `@you`, NEX-456), a bot
+  is `renovate (bot)` in a line of text and `renovate b`
   in a column; a name that is cut keeps its
   mark, or goes with it, so a bot never reads as a person. A git name is
   never `you`. Columns are measured

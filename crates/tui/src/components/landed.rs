@@ -2535,7 +2535,7 @@ impl LandedView {
                     spans.push(Span::styled(w.clone(), *style));
                 }
             } else {
-                spans.push(Span::styled(tag_text.clone(), t.notable));
+                spans.push(Span::styled(tag_text.clone(), t.tag(t.notable)));
             }
             let used = width(&text) + width(&tag_text);
             spans.push(Span::raw(" ".repeat(c.title.saturating_sub(used))));

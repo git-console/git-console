@@ -2436,7 +2436,15 @@ fn row(
         };
         let start = title.chars().count();
         title.push_str(&text);
-        ranges.push((start, start + text.chars().count() - 1, *style));
+        // Beside a title as muted as the tag, only the weight tells them
+        // apart where the tag has brackets (NEX-456).
+        let quiet = stale || (pr.is_draft && *style == t.muted);
+        let look = if quiet && !bare {
+            t.muted_tag()
+        } else {
+            t.tag(*style)
+        };
+        ranges.push((start, start + text.chars().count() - 1, look));
     }
     title.push_str(&pr.title);
     // NEX-438: followed, as the set says; muted or not followed, its blank.
@@ -2529,9 +2537,11 @@ fn row(
     text.push_str(&right(&age(ctx.now_ms, pr.updated_at_ms), c.updated, ell));
     spans.push(Span::styled(text, t.muted));
     if stale {
-        // Dim as a whole: its marks may be old too.
+        // Dim as a whole: its marks may be old too. A tag stays a tag.
         for s in &mut spans {
-            s.style = t.muted;
+            if s.style != t.muted_tag() {
+                s.style = t.muted;
+            }
         }
     }
     Line::from(spans).style(Style::new())

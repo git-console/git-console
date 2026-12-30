@@ -40,8 +40,8 @@ c.g........................................................mmmmmmmmmmm..........
                                                                                                │ from 1m ago
                                                                                                │
                                                                                                │ ── DESCRIPTION ────────────────────────────────────────────────
-                                                                                               │ The refresh held the lock across the await, so a second refresh
-                                                                                               │ waited for the first.
+                                                                                               │  The refresh held the lock across the await, so a second
+                                                                                               │  refresh waited for the first.
                                                                                                │
                                                                                                │
                                                                                                │

@@ -225,6 +225,8 @@ pub fn clean(s: &str) -> String {
 
 /// The viewer, wherever a list or a line names them (NEX-441).
 pub const YOU: &str = "you";
+/// The login `you` of somebody else, which must not read as the viewer.
+pub(super) const NOT_YOU: &str = "@you";
 
 /// A bot's mark after its name, in a column (NEX-441): muted, never cut.
 pub const BOT: &str = " b";
@@ -256,6 +258,7 @@ pub fn author(login: Option<&str>, kind: AuthorKind, me: Option<&str>) -> String
         (None, _) => UNKNOWN_AUTHOR.to_owned(),
         _ if is_me(login, kind, me) => YOU.to_owned(),
         (Some(a), AuthorKind::Bot) => format!("{}{IN_TEXT}", clean(a)),
+        (Some(a), _) if a.eq_ignore_ascii_case(YOU) => NOT_YOU.to_owned(),
         (Some(a), _) => clean(a),
     }
 }
@@ -526,6 +529,44 @@ fn wrap_as_measured(text: &str, room: usize) -> Vec<String> {
     }
     lines.push(line.trim_end().to_owned());
     lines
+}
+
+/// Cells before the rows of a wrapped title after its first.
+const TITLE_HANG: usize = 4;
+
+/// A host's title as a view's head, one cell in. The rows after the first
+/// stand deeper than the fact labels under it: a long title cannot draw a
+/// fact of its own (NEX-456).
+pub fn title_rows(title: &str, cols: usize, look: Style) -> Vec<Line<'static>> {
+    let line = Line::styled(clean(title), look);
+    let lead = |n: usize| Span::raw(" ".repeat(n));
+    let mut rows = wrap_line(&line, cols.saturating_sub(1));
+    if rows.len() > 1 && cols > TITLE_HANG * 2 {
+        rows = wrap_line(&line, cols - TITLE_HANG);
+    }
+    let hang = if cols > TITLE_HANG * 2 { TITLE_HANG } else { 1 };
+    for (i, row) in rows.iter_mut().enumerate() {
+        row.spans.insert(0, lead(if i == 0 { 1 } else { hang }));
+    }
+    rows
+}
+
+/// `text`, a title that starts with ngt's own `tag` (or with what a cut
+/// left of it): the tag in its own look, so that a title that writes the
+/// same words does not look like it (NEX-456).
+pub fn tagged(text: &str, tag: &str, own: Style, look: Style) -> Vec<Span<'static>> {
+    let same = |(a, b): &(char, char)| a == b;
+    let at: usize = (text.chars().zip(tag.chars()))
+        .take_while(same)
+        .map(|(c, _)| c.len_utf8())
+        .sum();
+    let (own_part, rest) = text.split_at(at);
+    let mut out = Vec::new();
+    if at > 0 {
+        out.push(Span::styled(own_part.to_owned(), own));
+    }
+    out.push(Span::styled(rest.to_owned(), look));
+    out
 }
 
 /// `wrap_line`, with the line's leading spaces as a hanging indent: the
@@ -914,8 +955,15 @@ mod tests {
             (Some("torben"), Bot, "torben (bot)"),
             (Some("lena"), User, "lena"),
             (None, Unknown, "(unknown)"),
+            // The login `you` is not the viewer.
+            (Some("you"), User, "@you"),
+            (Some("You"), Unknown, "@you"),
         ] {
             assert_eq!(author(login, kind, me), text);
+            let cells = super::super::columns::author_width(login, kind, me);
+            if kind != Bot {
+                assert_eq!(cells, width(text), "{text}");
+            }
         }
         assert_eq!(author(Some("torben"), User, None), "torben");
         assert_eq!(login_of("torben@ghe.example.com"), "torben");
@@ -967,6 +1015,40 @@ mod tests {
         assert_eq!(fit("lena mentioned you", 8, "⋯"), "lena me⋯");
         assert_eq!(fit("山田太郎 (bot) x", 12, "⋯").trim_end(), "山田⋯ (bot)");
         assert_eq!(fit("a (bot)", 3, "⋯"), "⋯  ");
+    }
+
+    /// NEX-456: a cut keeps what is left of the tag in its look, and the
+    /// same words in the title stay the title's.
+    #[test]
+    fn a_tag_ends_where_the_title_starts() {
+        let (own, look) = (Style::new().add_modifier(Modifier::BOLD), Style::new());
+        for (text, says) in [
+            ("[draft] [draft] Fix", vec!["[draft] ", "[draft] Fix"]),
+            ("[dra\u{2026}", vec!["[dra", "\u{2026}"]),
+        ] {
+            let spans = tagged(text, "[draft] ", own, look);
+            let parts: Vec<&str> = spans.iter().map(|s| s.content.as_ref()).collect();
+            assert_eq!(parts, says);
+            assert_eq!(spans[0].style, own);
+        }
+        assert_eq!(tagged("Fix", "", own, look), [Span::styled("Fix", look)]);
+    }
+
+    /// NEX-456: no row of a title passes the width; the rows after the
+    /// first stand deeper.
+    #[test]
+    fn a_titles_later_rows_stand_deeper() {
+        for cols in 10..90 {
+            let rows = title_rows(&"one two three ".repeat(9), cols, Style::new());
+            assert!(rows.len() > 1, "{cols}");
+            for (i, row) in rows.iter().enumerate() {
+                let text: String = row.spans.iter().map(|s| s.content.as_ref()).collect();
+                let lead = text.len() - text.trim_start().len();
+                assert_eq!(lead, if i == 0 { 1 } else { 4 }, "{cols}: {text:?}");
+                assert!(width(&text) <= cols, "{cols}: {text:?}");
+            }
+        }
+        assert_eq!(title_rows("One", 40, Style::new()).len(), 1);
     }
 
     /// NEX-262: a wrapped line keeps its margin: the rows after the first

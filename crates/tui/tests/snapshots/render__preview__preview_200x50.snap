@@ -25,7 +25,7 @@ expression: screen
 "                                                                                                                       │ updated 12m ago · 3 comments · data from 2m ago · detail from 1m ago           "
 "                                                                                                                       │                                                                                "
 "                                                                                                                       │ ── DESCRIPTION ────────────────────────────────────────────────────────────────"
-"                                                                                                                       │ Adds a mutex around the refresh.                                               "
+"                                                                                                                       │  Adds a mutex around the refresh.                                              "
 "                                                                                                                       │                                                                                "
 "                                                                                                                       │                                                                                "
 "                                                                                                                       │                                                                                "

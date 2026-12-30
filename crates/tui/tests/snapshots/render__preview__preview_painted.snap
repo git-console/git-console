@@ -34,7 +34,7 @@ cr
                                                                                                │ from 1m ago
                                                                                                │
                                                                                                │ ── DESCRIPTION ────────────────────────────────────────────────
-                                                                                               │ Adds a mutex around the refresh.
+                                                                                               │  Adds a mutex around the refresh.
                                                                                                │
                                                                                                │
                                                                                                │

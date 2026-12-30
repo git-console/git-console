@@ -1443,7 +1443,7 @@ fn row(i: &StoredIssue, c: &Columns, repos: &Repos, cols: usize, ctx: &Ctx<'_>) 
     ));
     for ((_, style), text) in tags.iter().zip(&tag_text).take(keep) {
         spans.push(Span::raw(" "));
-        spans.push(Span::styled(text.clone(), *style));
+        spans.push(Span::styled(text.clone(), t.tag(*style)));
     }
     spans.push(Span::raw(" "));
     spans.push(Span::styled(

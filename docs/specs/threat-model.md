@@ -171,6 +171,15 @@ Controls:
   `hidden_tag_text_never_passes`, `hidden_carriers_never_pass`,
   `escape_sequences_in_titles_never_reach_the_terminal`,
   `odd_spaces_show_as_plain_spaces`.
+- Imitation (NEX-456): host text that writes ngt's own words. A title's
+  `[approved]` has not the look of the tag (`Theme::tag`), the login
+  `you` is `@you`, and a description, a comment and the later rows of a
+  long title start deeper than section heads and fact labels
+  (`doc::rows`, `text::title_rows`). Tests: `host_text` in
+  `crates/tui/tests/render.rs`. Known limit: under its own head, a
+  description can still write rows that read as a review or a check.
+  No write rests on it: the confirm dialog puts a bar before host text,
+  and shows the state that ngt read.
 - Width (#688): text that ngt measures narrower than the screen draws it
   loses its end at the row's edge with no mark, so a PR could hide the
   end of a diff line, and a path could push ngt's own words

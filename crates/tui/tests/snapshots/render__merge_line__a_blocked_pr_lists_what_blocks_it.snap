@@ -14,7 +14,7 @@ expression: screen
 " org/api-gateway#4812 · open · by mkoenig · head abc                                                                                                                                                    "
 "                                                                                                                                                                                                        "
 " Size    ? not known (not read for this head yet)                       │ DESCRIPTION                                                                                                                   "
-" Areas   ? not known (files not read for this head yet)                 │ Adds a mutex around the refresh.                                                                                              "
+" Areas   ? not known (files not read for this head yet)                 │  Adds a mutex around the refresh.                                                                                             "
 "                                                                        │                                                                                                                               "
 " Merge   ✗ blocked: 1 required check failing (test (linux)), 1 required │ THREADS 1 open · 0 waiting on you · 1 resolved · 1 outdated                                                                   "
 "         check not reported yet (e2e), 1 required check running (test   │›  ◉ src/session.rs:84                                                                                                         "

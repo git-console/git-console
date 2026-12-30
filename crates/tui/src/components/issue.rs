@@ -654,10 +654,7 @@ impl IssueView {
             .as_deref()
             .map(|p| issue_journey::of_page(p, ctx.now_ms));
         let title_cols = if c.two() { c.both() } else { width };
-        let mut over = wrap_line(
-            &Line::styled(format!(" {}", clean(&issue.record.title)), t.title),
-            title_cols,
-        );
+        let mut over = super::text::title_rows(&issue.record.title, title_cols, t.title);
         over.extend(wrap_line(&self.ref_line(issue, ctx), title_cols));
         let facts: Vec<Line<'static>> = self
             .fact_lines(issue, journey.as_ref(), ctx, c.fact_cols())
@@ -1793,7 +1790,7 @@ fn issue_ref(link: &ngt_core::issues::IssueLink, own: &ngt_core::issues::IssueRe
     }
 }
 
-/// One comment's text rows, three cells in: its first `COMMENT_ROWS`
+/// One comment's text rows, four cells in: its first `COMMENT_ROWS`
 /// rows with closed folds, or all with `full`.
 fn comment_text(
     doc: Option<&ngt_core::markdown::Doc>,

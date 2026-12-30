@@ -1598,7 +1598,7 @@ impl PrDetailView {
         // Messages and how fresh the detail is are in the app's header
         // (NEX-157): nothing above the title comes and goes.
         let title_cols = if c.two() { c.both() } else { width };
-        let mut title = vec![Line::styled(format!(" {}", clean(&p.title)), t.title)];
+        let mut title = super::text::title_rows(&p.title, title_cols, t.title);
         // The head the user sees, as the write confirmation names it
         // (NEX-55, ADR 0019). Muted, as the preview's (NEX-286).
         let mut pr_line = Line::styled(

@@ -18,7 +18,7 @@ expression: screen
 "         first review +4d (bot +9h) · no GitHub approval · not queued · last commit 2m ago                              "
 " ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── "
 " DESCRIPTION                                                                                                            "
-" Adds a mutex around the refresh.                                                                                       "
+"  Adds a mutex around the refresh.                                                                                      "
 "                                                                                                                        "
 " CHECKS 1 passed · 1 skipped · 1 replaced run not counted · 10 workflows wait for approval · as of 1m ago               "
 "   ◦ 10 workflows wait for approval by a maintainer                                                                     "

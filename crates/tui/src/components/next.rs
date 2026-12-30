@@ -1885,8 +1885,14 @@ impl NextView {
                     .map(|s| Span::styled(s.content, dim(s.style))),
             );
         }
+        // Quieter than the title, which can say the same words; a dim row's
+        // title is as quiet.
+        let tag_look = match row.not_seen_since_ms {
+            Some(_) => t.muted_tag(),
+            None => t.tag(t.muted),
+        };
         spans.extend([
-            Span::styled(tag, dim(t.body)),
+            Span::styled(tag, tag_look),
             Span::styled(title, dim(Style::default())),
             Span::raw(if c.why > 0 { "  " } else { "" }),
         ]);
@@ -2156,9 +2162,14 @@ impl NextView {
                     Span::raw("  "),
                     Span::styled(fit(r, ref_w, ell), t.muted),
                     Span::raw("  "),
-                    Span::styled(title, if this { t.muted } else { Style::default() }),
-                    Span::raw("  "),
                 ];
+                let (own, look) = if this {
+                    (t.muted_tag(), t.muted)
+                } else {
+                    (t.tag(t.muted), Style::default())
+                };
+                spans.extend(super::text::tagged(&title, &tag, own, look));
+                spans.push(Span::raw("  "));
                 let (login, kind) = (pr.author.as_deref(), pr.author_kind);
                 spans.extend(super::text::author_cell(login, kind, ctx.me, who_w, t));
                 spans.push(Span::styled(format!("  {age:>age_w$}"), t.muted));

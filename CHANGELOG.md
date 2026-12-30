@@ -4830,6 +4830,10 @@ tool copies the matching section into the GitHub release notes.
 - All dependencies are up to date. A new version of a crate now waits 7
   days before ngt's builds take it, so a hijacked release has time to be
   found.
+- Text from the host is harder to take for ngt's own words: a
+  description and a title's later rows start deeper than the heads and
+  labels, a title's `[approved]` differs from the tag also without
+  colour, and the login `you` is `@you` (NEX-456).
 - `ngt shipped` builds each PR's link from the account's host, the
   repo and the number, also in its JSON and human output; a host's own
   URL never reaches the terminal. In `--format md` a release name is a

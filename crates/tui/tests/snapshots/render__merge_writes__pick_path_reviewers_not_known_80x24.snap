@@ -19,7 +19,7 @@ expression: screen
 "    │ octo                                                                 │    "
 " ───└ j/k move · g/G ends · enter pick · esc/q cancel ─────────────────────┘─── "
 " DESCRIPTION                                                                    "
-" Adds a mutex around the refresh.                                               "
+"  Adds a mutex around the refresh.                                              "
 "                                                                                "
 " CHECKS 1 failed, 1 running, 1 not known · 1 passed · 1 skipped · as of 1m ago  "
 "   ✗ test (linux)    failing    CI  2m ago                                      "

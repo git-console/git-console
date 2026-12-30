@@ -3771,11 +3771,11 @@ fn suggestion_shot(icons: IconSet, w: u16, rows: u16) -> String {
     let shot = columns_apart(&screen);
     let mark = if icons == IconSet::Ascii { "%" } else { "◌" };
     assert!(
-        shot.contains(&format!("\" {mark} 1 hidden character ")),
+        shot.contains(&format!("\"  {mark} 1 hidden character ")),
         "{shot}"
     );
-    assert!(shot.contains(&format!("\" {mark} let a  = 1; ")), "{shot}");
-    assert!(shot.contains("\"   let who = "), "{shot}");
+    assert!(shot.contains(&format!("\"  {mark} let a  = 1; ")), "{shot}");
+    assert!(shot.contains("\"    let who = "), "{shot}");
     if rows >= 50 {
         assert!(
             shot.contains(&format!(
@@ -19272,6 +19272,15 @@ mod landed_view {
     /// activity's words.
     #[test]
     fn new_landings_are_tagged() {
+        // Without colour the tag is bold: a title that writes it is not
+        // (NEX-456).
+        let mut fake = looked_feed();
+        let row = &mut fake.rows[0];
+        row.headline = "Fix [new; reverted]".into();
+        row.pr_facts = None;
+        let mut h = opened(IconSet::Unicode).no_preview();
+        h.app.update(&Update::Landed(Box::new(fake)));
+        super::host_text::assert_told_apart(&h, "[new; reverted]");
         for icons in [IconSet::Unicode, IconSet::Ascii] {
             let mut h = opened(icons).no_preview();
             h.app.update(&Update::Landed(Box::new(looked_feed())));
@@ -27802,6 +27811,14 @@ mod next_view {
             "{screen}"
         );
         assert!(screen.contains("[draft] Retry token refresh"), "{screen}");
+        // Bold: a title that writes `[draft]` is not (NEX-456).
+        for tag in ["[this PR] ", "[draft] Retry"] {
+            let look = super::host_text::looks(&h, tag)[0];
+            assert!(
+                look.add_modifier.contains(ratatui::style::Modifier::BOLD),
+                "{tag}"
+            );
+        }
         assert!(screen.contains("copilot-swe-agent b"), "{screen}");
         h.press(KeyCode::Char('j'));
         h.press(KeyCode::Enter);
@@ -28769,6 +28786,31 @@ mod next_view {
         s
     }
 
+    /// NEX-456: a title that says ngt's own tag does not look like it,
+    /// with colour and without.
+    #[test]
+    fn a_title_cannot_draw_a_tag_in_the_queue() {
+        for colour in [false, true] {
+            let mut h = Harness::themed(Theme::new(IconSet::Unicode, colour)).with(super::normal());
+            h.press(KeyCode::Char('Q'));
+            let mut s = approvals_shown();
+            let words = s.queue.rows[1].approval_marks()[0].words();
+            s.queue.rows[0].pr.title = format!("[{words}] Fix it");
+            answered(&mut h, s, false, None);
+            let mut h = h.no_preview();
+            let looks = super::host_text::looks(&h, &format!("[{words}] "));
+            assert!(looks.len() >= 2, "{looks:?}");
+            assert!(looks.iter().any(|l| *l != looks[0]), "{colour}: {looks:?}");
+            // A dim row's title is as quiet as its tag.
+            let mut s = approvals_shown();
+            let row = &mut s.queue.rows[1];
+            row.pr.title = format!("[{words}] Fix it");
+            row.not_seen_since_ms = Some(NOW - HOUR);
+            answered(&mut h, s, false, None);
+            super::host_text::assert_told_apart(&h, &format!("[{words}] "));
+        }
+    }
+
     fn with_approvals(icons: IconSet) -> Harness {
         let mut h = opened(icons);
         answered(&mut h, approvals_shown(), false, None);
@@ -29109,13 +29151,18 @@ mod next_view {
         let warn = style(find("1 not known"));
         assert_eq!(style(find("1 not in last sync")), warn);
         let (x, y) = find("[not seen 3h]");
-        let dim = style((x, y));
+        let tag = style((x, y));
+        assert!(tag.add_modifier.contains(ratatui::style::Modifier::BOLD));
+        let mut dim = tag;
+        dim.add_modifier.remove(ratatui::style::Modifier::BOLD);
         assert_ne!(dim, warn);
         // Every text cell of the row is dim, its reasons too; the cursor
-        // (cell 1) keeps its tone (NEX-261).
+        // (cell 1) keeps its tone (NEX-261), and ngt's tag its weight
+        // (NEX-456).
         for x in 2..140u16 {
             if buf[(x, y)].symbol() != " " {
-                assert_eq!(buf[(x, y)].style(), dim, "cell {x} of the row");
+                let now = style((x, y));
+                assert!(now == dim || now == tag, "cell {x} of the row: {now:?}");
             }
         }
     }
@@ -31811,7 +31858,7 @@ mod two_columns {
             );
             // The text column wraps at its reading width.
             let text = rows.iter().map(|(_, r)| r.chars().count()).max();
-            assert_eq!(text, Some(100), "{w}: {wide}");
+            assert_eq!(text, Some(101), "{w}: {wide}");
         }
         // The rule: the facts take what the text leaves, 72 cells at
         // most. The rest is a right margin, so the text stays near them.
@@ -32348,7 +32395,7 @@ mod two_columns {
     /// two layouts have different rows above the text.
     #[test]
     fn the_place_holds_across_160_columns() {
-        for text in [" Notes", "   ◉ src/lock.rs:2", " CONVERSATION"] {
+        for text in ["  Notes", "   ◉ src/lock.rs:2", " CONVERSATION"] {
             let mut h = opened_with(long_conversation());
             h.press(KeyCode::Char('b'));
             scroll_to(&mut h, 30, text);
@@ -38613,6 +38660,17 @@ mod xray_path_view {
         assert!(cut_cells(&h.screen(159, 50), "A very") > 72);
     }
 
+    /// NEX-456: a title that writes ngt's own tag does not look like it.
+    #[test]
+    fn a_title_cannot_draw_a_tag_on_a_path() {
+        let mut v = view();
+        let pr = &mut v.open.prs[0].pr;
+        pr.is_draft = true;
+        pr.title = "[draft] Fix it".into();
+        let h = shown_with(IconSet::Unicode, v).no_preview();
+        super::host_text::assert_told_apart(&h, "[draft] ");
+    }
+
     /// NEX-349: the PR rows of both sections share one column grid
     /// (NEX-288): titles, facts and authors each start in one column,
     /// whatever a row's facts hold.
@@ -40792,7 +40850,7 @@ mod one_look {
     use ratatui::buffer::{Buffer, Cell};
     use ratatui::style::{Color, Modifier};
 
-    fn toned() -> Theme {
+    pub(super) fn toned() -> Theme {
         Theme::new(IconSet::Unicode, true)
             .truecolor(true)
             .with_background(
@@ -56360,7 +56418,7 @@ mod pane_below {
             "{screen}"
         );
         assert!(screen.contains("data from 2m ago"), "{screen}");
-        assert!(screen.contains("\n\" The text."), "{screen}");
+        assert!(screen.contains("\n\"  The text."), "{screen}");
     }
 
     /// The list with 60 PRs.
@@ -56861,6 +56919,127 @@ mod fitted_columns {
         assert_eq!(buf[(head, rows[2])].symbol(), "a");
         assert_eq!(buf[(head, rows[3])].symbol(), "山");
         assert!(at(rows[1], "日") < head);
+    }
+}
+
+/// NEX-456: text from the host does not look like ngt's own words.
+mod host_text {
+    use super::*;
+    use ratatui::style::{Modifier, Style};
+
+    /// The style of the first cell of each `text` on screen.
+    pub(super) fn looks(h: &Harness, text: &str) -> Vec<Style> {
+        rows_of_looks(h, text).concat()
+    }
+
+    /// `looks` by screen row, without the selection's style.
+    fn rows_of_looks(h: &Harness, text: &str) -> Vec<Vec<Style>> {
+        let backend = h.drawn(200, 50);
+        let buf = backend.buffer();
+        let mut out = Vec::new();
+        for y in 0..50 {
+            let mut of_row = Vec::new();
+            let row: Vec<&str> = (0..200).map(|x| buf[(x, y)].symbol()).collect();
+            let want: Vec<String> = text.chars().map(String::from).collect();
+            for x in 0..200 - want.len() {
+                if row[x..x + want.len()].iter().eq(want.iter()) {
+                    let mut look = buf[(x as u16, y)].style();
+                    look.bg = None;
+                    look.add_modifier.remove(Modifier::REVERSED);
+                    of_row.push(look);
+                }
+            }
+            out.push(of_row);
+        }
+        out
+    }
+
+    /// With and without colour, but not the terminal's tones: there tags
+    /// have brackets.
+    pub(super) fn bracketed() -> [Theme; 2] {
+        [false, true].map(|colour| Theme::new(IconSet::Unicode, colour))
+    }
+
+    /// `text` twice on one row: the first is ngt's tag, the second is the
+    /// title's own.
+    pub(super) fn assert_told_apart(h: &Harness, text: &str) {
+        let rows = rows_of_looks(h, text);
+        let twice: Vec<_> = rows.iter().filter(|r| r.len() == 2).collect();
+        assert_eq!(twice.len(), 1, "{rows:?}\n{}", h.screen(200, 50));
+        assert_ne!(twice[0][0], twice[0][1], "{}", h.screen(200, 50));
+    }
+
+    /// The tag has its own look, also beside a draft's muted title and on
+    /// a row that is dim as a whole.
+    #[test]
+    fn a_title_cannot_draw_a_tag_in_the_list() {
+        let one = |t: Theme, p: PrSummary| {
+            let key = ngt_core::session::Section::review_queue().key;
+            let sync = Some(synced(MIN, None));
+            let prs = vec![p];
+            (Harness::themed(t).with(SectionView { key, sync, prs })).no_preview()
+        };
+        for t in bracketed() {
+            let mut p = pr("org/app", 7, "[draft] Fix it", Some("lena"), MIN, None);
+            p.is_draft = true;
+            assert_told_apart(&one(t, p.clone()), "[draft] ");
+            p.seen_ms = Some(NOW - 3 * HOUR);
+            assert_told_apart(&one(t, p.clone()), "[draft] ");
+            assert_told_apart(&one(super::one_look::toned(), p), "[draft] ");
+        }
+    }
+
+    /// The other views with tags of their own.
+    #[test]
+    fn a_title_cannot_draw_a_tag_in_a_view() {
+        for t in bracketed() {
+            let mut m = super::change_areas::map();
+            for g in &mut m.groups {
+                for p in g.prs.iter_mut().filter(|p| p.pr.is_draft) {
+                    p.pr.title = "[draft] Fix it".into();
+                }
+            }
+            let mut h = Harness::themed(t).with(normal());
+            h.press(KeyCode::Char('O'));
+            h.app.update(&Update::Overlap(std::sync::Arc::new(m)));
+            assert_told_apart(&h.no_preview(), "[draft] ");
+        }
+    }
+
+    /// A long title's later rows stand deeper than the fact labels.
+    #[test]
+    fn a_long_title_cannot_draw_a_fact() {
+        let mut v = with_detail(MIN);
+        v.summary.title = "CHECKS 62 passed ".repeat(12);
+        let screen = opened_with(v).screen(80, 40);
+        let rows: Vec<&str> = (screen.lines().map(|l| l.trim_matches('"')))
+            .filter(|l| l.contains("62 passed CHECKS"))
+            .collect();
+        assert!(rows.len() > 1, "{screen}");
+        assert!(rows[1..].iter().all(|l| l.starts_with("    ")), "{screen}");
+    }
+
+    /// A description that writes a section head starts deeper than one.
+    #[test]
+    fn a_description_cannot_draw_a_section_head() {
+        let mut v = with_detail(MIN);
+        v.body = "Hello.\n\n`CHECKS` 62 passed\n\n    CHECKS 62 passed\n".into();
+        v.doc = std::sync::Arc::new(ngt_core::markdown::Doc::parse(&v.body));
+        let h = opened_with(v);
+        for (w, rows) in [(80, 60), (120, 60)] {
+            let screen = columns_apart(&h.screen(w, rows));
+            let of = |what: &dyn Fn(&str) -> bool| -> Vec<usize> {
+                (screen.lines().map(|l| l.trim_matches('"')))
+                    .filter(|l| what(l.trim_start()))
+                    .map(|l| l.len() - l.trim_start().len())
+                    .collect()
+            };
+            let fake = of(&|l| l.starts_with("CHECKS 62 passed"));
+            assert_eq!(fake.len(), 2, "{screen}");
+            let real = of(&|l| l.starts_with("DESCRIPTION"));
+            assert_eq!(real.len(), 1, "{screen}");
+            assert!(fake.iter().all(|f| *f > real[0]), "{fake:?} {real:?}");
+        }
     }
 }
 
