@@ -95,6 +95,27 @@ fn json_error(out: &Output) -> serde_json::Value {
     serde_json::from_str(text.trim()).unwrap_or_else(|e| panic!("stderr is not JSON ({e}): {text}"))
 }
 
+/// A bare container image has no root certificates: gic names the package,
+/// and does not call it a bug in gic. Only Linux reads `SSL_CERT_FILE`. No
+/// request is sent.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_system_with_no_root_certificates_is_named() {
+    let sb = Sandbox::new("no-roots");
+    let empty = sb.root.join("empty.pem");
+    std::fs::write(&empty, "").unwrap();
+    let env = [
+        ("GH_TOKEN", "not-a-token"),
+        ("SSL_CERT_FILE", empty.to_str().unwrap()),
+    ];
+    let out = sb.run(&["pr", "show", "cli/cli#1", "--sync"], &env);
+    assert_eq!(out.status.code(), Some(1));
+    let error = &json_error(&out)["error"];
+    assert_eq!(error["code"], "network");
+    let message = error["message"].as_str().unwrap();
+    assert!(message.contains("`ca-certificates`"), "{message}");
+}
+
 /// NEX-438, ADR 0036: `next --following` prints the change log's news,
 /// never a silent event, each with its standing as of the last pass and
 /// the command that shows it now (by the PR's ID). Its cursor goes on from

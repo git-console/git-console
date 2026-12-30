@@ -753,3 +753,10 @@ actionable.
   token of the same user ID and scopes, and asks at most once per
   `Pacing::renew_gap`. A new write function sends `Refused::Says`: a
   write is never sent again. Only a client from `renewed_by` asks.
+- A TLS error sits in two `io::Error`s, and `io::Error::source` skips the
+  error it wraps: walk it with `client::tls_error`. Check a change here
+  live, on Linux too: `cargo zigbuild --release -p git-console --target
+  aarch64-unknown-linux-musl` runs on this Mac in 6 minutes, and the
+  binary starts in any arm64 container. `debian:stable-slim` has no root
+  certificates; `SSL_CERT_FILE` with another certificate gives an
+  untrusted one. A unit test alone passed the wrong chain here.

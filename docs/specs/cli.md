@@ -106,6 +106,12 @@ additive-only after 1.0.
   Without "Commit statuses" the state is refused too: the read fails with
   `host` (1), and the message names the permission. A token from
   `gh auth login` with the `repo` scope reads all of it.
+- **Certificates.** Git Console trusts what the system trusts. On Linux it reads
+  the root certificates of the `ca-certificates` package, or the PEM file
+  that `SSL_CERT_FILE` names. A bare container image has none: each read
+  from GitHub then fails with `network` (1), and the message names the
+  package. A certificate that the system does not trust has its own
+  message too.
 
 ## The repo of a bare PR number
 

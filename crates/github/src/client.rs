@@ -307,7 +307,7 @@ impl Client {
             .read_timeout(pacing.read_timeout)
             .timeout(pacing.request_timeout)
             .build()
-            .map_err(|e| Error::Internal(format!("cannot build HTTP client: {e}")))?;
+            .map_err(|e| cannot_build(&host.to_string(), &e))?;
         let rest_base = endpoint
             .strip_suffix("/graphql")
             .map(|base| {
@@ -972,7 +972,7 @@ impl Client {
                     .read_timeout(self.pacing.read_timeout)
                     .timeout(self.pacing.request_timeout)
                     .build()
-                    .map_err(|e| Error::Internal(format!("cannot build HTTP client: {e}")))?;
+                    .map_err(|e| cannot_build(&self.host.to_string(), &e))?;
                 self.blob.get_or_init(|| client)
             }
         };
@@ -1041,16 +1041,9 @@ impl Client {
     }
 
     fn network(&self, e: &reqwest::Error) -> Error {
-        let what = if e.is_timeout() {
-            "timed out"
-        } else if e.is_connect() {
-            "connection failed"
-        } else {
-            "request failed"
-        };
         Error::Network {
             host: self.host.to_string(),
-            message: what.into(),
+            message: why(e).into(),
         }
     }
 }
@@ -1783,7 +1776,7 @@ impl Releases {
             .read_timeout(pacing.read_timeout)
             .timeout(pacing.request_timeout)
             .build()
-            .map_err(|e| Error::Internal(format!("cannot build HTTP client: {e}")))?;
+            .map_err(|e| cannot_build("github.com", &e))?;
         Ok(Self {
             http,
             api: api.to_owned(),
@@ -1807,15 +1800,7 @@ async fn latest_release(
         host: "api.github.com".into(),
         message: what.into(),
     };
-    let send_error = |e: reqwest::Error| {
-        network(if e.is_timeout() {
-            "timed out"
-        } else if e.is_connect() {
-            "connection failed"
-        } else {
-            "request failed"
-        })
-    };
+    let send_error = |e: reqwest::Error| network(why(&e));
     let resp = http
         .get(format!("{api}/repositories/{repo_id}/releases/latest"))
         .header(ACCEPT, "application/vnd.github+json")
@@ -1875,6 +1860,51 @@ pub(crate) fn graphql_endpoint(host: &Host) -> String {
 /// GitHub Enterprise Cloud with data residency: `<subdomain>.ghe.com`.
 pub(crate) fn is_ghe_com(host: &Host) -> bool {
     host.domain().ends_with(".ghe.com")
+}
+
+/// On Linux, a system with no root certificates: a bare container image.
+const NO_ROOTS: &str = "this system has no root certificates. Install its \
+     `ca-certificates` package, or set SSL_CERT_FILE to a PEM file with them";
+
+/// A proxy that reads HTTPS, a wrong clock, or an attacker.
+const UNTRUSTED: &str = "this system does not trust the certificate it got. \
+     Behind a proxy that reads HTTPS, install the proxy's root certificate; \
+     else check the clock";
+
+/// Why a request failed. Never the error's own text: it can hold the link.
+fn why(e: &reqwest::Error) -> &'static str {
+    if e.is_timeout() {
+        "timed out"
+    } else if matches!(tls_error(e), Some(rustls::Error::InvalidCertificate(_))) {
+        UNTRUSTED
+    } else if e.is_connect() {
+        "connection failed"
+    } else {
+        "request failed"
+    }
+}
+
+/// Why reqwest could not build a client. The one cause outside gic is a
+/// system with no root certificates, which is no bug of gic.
+fn cannot_build(host: &str, e: &(dyn std::error::Error + 'static)) -> Error {
+    match tls_error(e) {
+        Some(rustls::Error::General(m)) if m.contains("No CA certificates") => Error::Network {
+            host: host.to_owned(),
+            message: NO_ROOTS.into(),
+        },
+        Some(tls) => Error::Internal(format!("cannot build HTTP client: {tls}")),
+        None => Error::Internal(format!("cannot build HTTP client: {e}")),
+    }
+}
+
+/// The TLS error under `e`. The `source` of an `io::Error` skips the error
+/// it wraps, and TLS errors come wrapped in two of them.
+fn tls_error<'a>(e: &'a (dyn std::error::Error + 'static)) -> Option<&'a rustls::Error> {
+    std::iter::successors(Some(e), |e| match e.downcast_ref::<std::io::Error>() {
+        Some(io) => io.get_ref().map(|e| e as _),
+        None => e.source(),
+    })
+    .find_map(|e| e.downcast_ref())
 }
 
 /// An error when a request to the host name `target` cannot go through the
@@ -1984,6 +2014,16 @@ fn crypto_provider() -> rustls::crypto::CryptoProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// reqwest gives the TLS error inside an `io::Error`, whose `source`
+    /// skips it: an untrusted certificate read as "connection failed".
+    #[test]
+    fn a_tls_error_is_found_in_an_io_error() {
+        let untrusted = rustls::Error::InvalidCertificate(rustls::CertificateError::UnknownIssuer);
+        let wrapped = std::io::Error::other(std::io::Error::other(untrusted.clone()));
+        assert_eq!(tls_error(&wrapped), Some(&untrusted));
+        assert_eq!(tls_error(&std::io::Error::other("reset")), None);
+    }
 
     /// GitHub takes X25519 and no post-quantum group: a first
     /// ClientHello with no X25519 share costs every new connection a
