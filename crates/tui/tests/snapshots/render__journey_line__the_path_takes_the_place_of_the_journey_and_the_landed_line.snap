@@ -3,80 +3,80 @@ source: crates/tui/tests/render.rs
 expression: out
 ---
 queued 80 Unicode
- Path    ✓ review ─ ◉ merge ─ ◦ main CI ─ ◦ release
+ Path    ✓ PR ─ ◉ merge ─ ◦ main CI ─ ◦ release
          in the merge queue · 14m ago
          ready +5h · first review +2d (bot +9h) · approved +1d · queued +20m
          · in queue 18m · last commit 2m ago
 
 queued 200 Unicode
- Path    ✓ review ─ ◉ merge ─ ◦ main CI ─ ◦ release
+ Path    ✓ PR ─ ◉ merge ─ ◦ main CI ─ ◦ release
          in the merge queue · 14m ago
          ready +5h · first review +2d (bot +9h) · approved +1d
          · queued +20m · in queue 18m · last commit 2m ago
 
 queued 80 Ascii
- Path    + review - * merge - o main CI - o release
+ Path    + PR - * merge - o main CI - o release
          in the merge queue · 14m ago
          ready +5h · first review +2d (bot +9h) · approved +1d · queued +20m
          · in queue 18m · last commit 2m ago
 
 red 80 Unicode
- Path    ✓ review ─ ✓ merge ─ ✗ main CI ─ ◦ release
+ Path    ✓ PR ─ ✓ merge ─ ✗ main CI ─ ◦ release
          main is red since it landed · 14m ago · landed as bbbbbbb
          · failing: Lint
          first review +1d · approved +3h · merged +10m by lena-s
          · CI on main ✗ · Actions +22m · not released yet
 
 red 200 Unicode
- Path    ✓ review ─ ✓ merge ─ ✗ main CI ─ ◦ release
+ Path    ✓ PR ─ ✓ merge ─ ✗ main CI ─ ◦ release
          main is red since it landed · 14m ago · landed as bbbbbbb
          · failing: Lint
          first review +1d · approved +3h · merged +10m by lena-s
          · CI on main ✗ · Actions +22m · not released yet
 
 red 80 Ascii
- Path    + review - + merge - x main CI - o release
+ Path    + PR - + merge - x main CI - o release
          main is red since it landed · 14m ago · landed as bbbbbbb
          · failing: Lint
          first review +1d · approved +3h · merged +10m by lena-s
          · CI on main failed · Actions +22m · not released yet
 
 released 80 Unicode
- Path    ✓ review ─ ✓ merge ─ ✓ main CI ─ ✓ release
+ Path    ✓ PR ─ ✓ merge ─ ✓ main CI ─ ✓ release
          released in v2.102.0 · 14m ago · landed as aaaaaaa
          ready +5h · first review +2d (bot +9h) · approved +1d · queued +20m
          · merged +42m by alice · CI on main ✓ · Actions +18m · v2.102.0 +3d
 
 released 200 Unicode
- Path    ✓ review ─ ✓ merge ─ ✓ main CI ─ ✓ release
+ Path    ✓ PR ─ ✓ merge ─ ✓ main CI ─ ✓ release
          released in v2.102.0 · 14m ago · landed as aaaaaaa
          ready +5h · first review +2d (bot +9h) · approved +1d
          · queued +20m · merged +42m by alice
          · CI on main ✓ · Actions +18m · v2.102.0 +3d
 
 released 80 Ascii
- Path    + review - + merge - + main CI - + release
+ Path    + PR - + merge - + main CI - + release
          released in v2.102.0 · 14m ago · landed as aaaaaaa
          ready +5h · first review +2d (bot +9h) · approved +1d · queued +20m
          · merged +42m by alice · CI on main passed · Actions +18m
          · v2.102.0 +3d
 
 not known 80 Unicode
- Path    ✓ review ─ ✓ merge ─ ? main CI ─ ? release
+ Path    ✓ PR ─ ✓ merge ─ ? main CI ─ ? release
          its default branch is not synced · 14m ago · landed as bbbbbbb
          · failing: Lint
          first review +1d · approved +3h · merged +10m by lena-s
          · CI on main ✗ · Actions +22m · not released yet
 
 not known 200 Unicode
- Path    ✓ review ─ ✓ merge ─ ? main CI ─ ? release
+ Path    ✓ PR ─ ✓ merge ─ ? main CI ─ ? release
          its default branch is not synced · 14m ago · landed as bbbbbbb
          · failing: Lint
          first review +1d · approved +3h · merged +10m by lena-s
          · CI on main ✗ · Actions +22m · not released yet
 
 not known 80 Ascii
- Path    + review - + merge - ? main CI - ? release
+ Path    + PR - + merge - ? main CI - ? release
          its default branch is not synced · 14m ago · landed as bbbbbbb
          · failing: Lint
          first review +1d · approved +3h · merged +10m by lena-s

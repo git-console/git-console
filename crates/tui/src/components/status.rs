@@ -12,6 +12,7 @@ use ratatui::text::{Line, Span};
 use super::Ctx;
 use super::text::{clean, fit, line_width, span_width, width};
 use crate::format::{age, ago, duration};
+use crate::theme::Theme;
 
 /// The words for a failed read in the freshness line: one list, so every
 /// view says the same (NEX-231). The view says why.
@@ -300,12 +301,16 @@ impl Fresh<'_> {
     /// Data whose age reads "just now" is never STALE (NEX-338): the
     /// words would contradict each other, and ages repaint by the minute.
     pub fn stale(&self, now_ms: i64) -> bool {
-        !self.reading
-            && !self.connecting
-            && self
-                .ended_ms
-                .max(self.at_ms)
-                .is_some_and(|at| now_ms.saturating_sub(at) > self.stale_after_ms)
+        !self.reading && !self.connecting && self.past_due(now_ms)
+    }
+
+    /// The data is older than its limit, also while a read runs: the
+    /// facts are as old as before until the read ends. Each of them then
+    /// says its age (`ViewAge::each`).
+    pub fn past_due(&self, now_ms: i64) -> bool {
+        self.ended_ms
+            .max(self.at_ms)
+            .is_some_and(|at| now_ms.saturating_sub(at) > self.stale_after_ms)
             && self
                 .at_ms
                 .is_none_or(|at| now_ms.saturating_sub(at) >= ngt_core::time::NOW_MS)
@@ -369,6 +374,58 @@ impl Fresh<'_> {
 
     pub fn line(&self, ctx: &Ctx<'_>) -> Line<'static> {
         Line::from(self.spans(ctx))
+    }
+}
+
+/// The age of a view's data, which the view says once (NEX-449): the PR
+/// view in its header, the preview in its foot. A fact says its own age
+/// only when that is another one, as `ago` rounds it, so an older fact
+/// always says it. The one rule for both views.
+#[derive(Debug, Clone, Copy)]
+pub struct ViewAge {
+    now_ms: i64,
+    at_ms: i64,
+    /// The view's data is past due (also while a read runs), or its last
+    /// read failed: each fact says its age.
+    each: bool,
+}
+
+impl ViewAge {
+    pub fn new(now_ms: i64, at_ms: i64) -> Self {
+        Self {
+            now_ms,
+            at_ms,
+            each: false,
+        }
+    }
+
+    /// Each fact says its age when `each`.
+    pub fn each(self, each: bool) -> Self {
+        Self { each, ..self }
+    }
+
+    /// How old a fact read at `at_ms` is, when that is more than `most_ms`.
+    pub fn past(&self, at_ms: i64, most_ms: i64) -> Option<String> {
+        let old = self.now_ms.saturating_sub(at_ms) > most_ms;
+        old.then(|| crate::format::age(self.now_ms, at_ms))
+    }
+
+    /// `as of 3m ago` for a fact read at `at_ms`; `None`: the view says it.
+    pub fn of(&self, at_ms: i64) -> Option<String> {
+        let own = ago(self.now_ms, at_ms);
+        (self.each || own != ago(self.now_ms, self.at_ms)).then(|| format!("as of {own}"))
+    }
+
+    /// ` · as of 3m ago`, muted, after a fact.
+    pub fn after(&self, at_ms: i64, t: &Theme) -> Option<Span<'static>> {
+        let own = self.of(at_ms)?;
+        Some(Span::styled(format!(" \u{b7} {own}"), t.muted))
+    }
+
+    /// ` (as of 3m ago)`, muted: for one part of a row of parts.
+    pub fn within(&self, at_ms: i64, t: &Theme) -> Option<Span<'static>> {
+        let own = self.of(at_ms)?;
+        Some(Span::styled(format!(" ({own})"), t.muted))
     }
 }
 

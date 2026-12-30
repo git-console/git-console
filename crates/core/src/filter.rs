@@ -3728,6 +3728,7 @@ mod tests {
                     prerelease: None,
                 }),
                 waits: None,
+                fix_row: None,
             }
         };
         let red = || Track::Off(Off::MainRedSince);

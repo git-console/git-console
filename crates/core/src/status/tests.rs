@@ -42,6 +42,7 @@ fn followed(number: u64, follow: Follow, standing: Option<Standing>) -> Followed
         standing,
         title: None,
         waits: None,
+        fix_row: None,
     }
 }
 
@@ -82,6 +83,7 @@ fn census_row(number: u64, state: PrState, listed: Listed, standing: Option<Stan
         standing,
         release_unknown: false,
         title: None,
+        open_row: None,
     }
 }
 

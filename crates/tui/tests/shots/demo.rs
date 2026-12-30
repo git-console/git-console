@@ -397,7 +397,7 @@ fn takes_at(p: &'static Palette, w: u16, end: &str, dir: Option<&str>) {
         "pr",
         &[
             "› #4809 ",
-            "✓ review ─ ✓ merge ─ ✗ main CI ─ ◦ release",
+            "✓ PR ─ ✓ merge ─ ✗ main CI ─ ◦ release",
             "its CI on main fails",
             "failing: Tests",
         ],
@@ -576,6 +576,28 @@ impl Live {
             self.press(Char(c));
         }
         self.press(Enter)
+    }
+}
+
+/// NEX-449: Following and Shipped say the same of one open PR. Shipped
+/// said "in review" of an approved one.
+#[test]
+fn the_demo_s_open_prs_stand_the_same_on_both_tabs() {
+    let row = |screen: &str, pr: &str| {
+        let line = (screen.lines().find(|l| l.contains(pr)))
+            .unwrap_or_else(|| panic!("no {pr}: {screen}"));
+        line.to_owned()
+    };
+    let mut l = Live::new(IconSet::Unicode, 200, 50);
+    let following = l.press(Char('F'));
+    let shipped = l.press(Char('4'));
+    for (pr, says) in [
+        ("billing#1212", "approved, not merged yet"),
+        ("api-gateway#4815", "in review"),
+    ] {
+        for screen in [&following, &shipped] {
+            assert!(row(screen, pr).contains(says), "{pr}: {screen}");
+        }
     }
 }
 

@@ -165,6 +165,7 @@ fn row(pr: CensusPr, listed: Listed, standing: Option<Standing>) -> Row {
         standing,
         release_unknown: false,
         title: None,
+        open_row: None,
     }
 }
 

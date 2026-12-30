@@ -302,6 +302,10 @@ pub struct Row {
     /// The title of the PR ngt holds, for the Shipped tab (host text).
     /// `None`: ngt holds no row of it; the census does not read titles.
     pub title: Option<String>,
+    /// The stored row of an open PR, which `standing` rests on: its review
+    /// says whether it is approved, as Following says it. `None`: merged,
+    /// closed, or ngt holds no open row of it.
+    pub open_row: Option<Box<crate::cache::PrSummary>>,
 }
 
 /// Whether a merged PR's landing leaves its release not known: its tip's

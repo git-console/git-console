@@ -3,13 +3,14 @@ source: crates/tui/tests/render.rs
 expression: "base(&view(Drift::Read(Box::new(moved()))))"
 ---
 80x24:
- Base    ✓ no conflicts with main (as of 1m ago) · moved 12 PRs
+ Base    ✓ no conflicts with main (as of 1m ago) · moved 12 PRs (as of 1m ago)
          · 2 touch your files, 1 not sure · 3 not checked yet · B
 
 200x50:
- Base    ✓ no conflicts with main (as of 1m ago) · moved 12 PRs
-         · 2 touch your files, 1 not sure · 3 not checked yet · B
+ Base    ✓ no conflicts with main (as of 1m ago)
+         · moved 12 PRs (as of 1m ago) · 2 touch your files, 1 not sure
+         · 3 not checked yet · B
 
 ascii 80x24:
- Base    + no conflicts with main (as of 1m ago) · moved 12 PRs
+ Base    + no conflicts with main (as of 1m ago) · moved 12 PRs (as of 1m ago)
          · 2 touch your files, 1 not sure · 3 not checked yet · B

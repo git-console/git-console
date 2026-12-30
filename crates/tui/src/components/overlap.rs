@@ -26,7 +26,7 @@ use super::filter_line::{self, FilterLine};
 use super::form;
 use super::landed::{ROOMY, TITLE_CAP, title_before_note};
 use super::rows::{Gone, Kind, Rows};
-use super::status::{Fresh, NOT_KNOWN, count as plural};
+use super::status::{Fresh, NOT_KNOWN, ViewAge, count as plural};
 use super::text::{clean, filled, fit, fit_middle, tagged, width, wrap_indented};
 use super::{Component, Ctx, Fact};
 use crate::action::{Action, Goal};
@@ -401,9 +401,9 @@ impl OverlapView {
             }
         };
         let mut value = vec![Span::styled(glyph, style), Span::raw(format!(" {words}"))];
-        if let Some((_, at)) = mergeable {
-            value.push(Span::styled(format!(" · {}", ago(ctx.now_ms, at)), t.muted));
-        }
+        // The pane's last row says the row's age (NEX-449).
+        let age = ViewAge::new(ctx.now_ms, pr.fetched_at_ms);
+        value.extend(mergeable.and_then(|(_, at)| age.after(at, t)));
         lines.extend(fact("Base", value, cols, t));
         match row {
             Row::Member(g, _) => {

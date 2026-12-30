@@ -276,6 +276,9 @@ pub struct Base {
     /// PRs that landed since and change the PR's files. `None`: the PR's
     /// own files are not read.
     pub touching: Option<u64>,
+    /// PRs that landed since and may change them: a file list is cut.
+    /// `None` as `touching`.
+    pub may_touch: Option<u64>,
     /// Every PR that landed since was read with its files: else
     /// `touching` counts only those read.
     pub all_read: bool,
@@ -400,6 +403,7 @@ pub fn of(pr: &PrView, commits: Option<&HeadCommits>, owners: Option<&StoredOwne
             first_parent: m.first_parent,
             read_at_ms: m.read_at_ms,
             touching: (m.prs.own_files).then(|| m.prs.touching().count() as u64),
+            may_touch: (m.prs.own_files).then(|| m.prs.may_touch().count() as u64),
             all_read: m.prs.complete,
         }),
         _ => Fact::NotKnown(Why::BaseNotRead),

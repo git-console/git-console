@@ -1811,6 +1811,7 @@ pub fn followed(now: Time, choices: &crate::follows::Choices) -> crate::followed
                 standing: view.standing,
                 title: None,
                 waits: None,
+                fix_row: None,
             })
         })
         .collect();
@@ -1893,8 +1894,9 @@ pub fn census(now: Time, days: u32) -> crate::shipped::Stored {
                 },
                 standing: view.standing,
                 release_unknown: view.landing.as_ref().is_some_and(release_unknown),
-                title: Some(s.title),
-                id: s.id,
+                title: Some(s.title.clone()),
+                id: s.id.clone(),
+                open_row: (s.state == PrState::Open).then(|| Box::new(s)),
             }
         })
         .filter(|r| r.listed != Listed::default())

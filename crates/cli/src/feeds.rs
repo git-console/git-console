@@ -667,10 +667,10 @@ pub async fn following(
                     Some(repo) => format!("{}#{}", clean(repo), row.pr.number),
                     None => format!("{} (repo not stored)", row.pr),
                 };
-                let stands = row
-                    .standing
-                    .as_ref()
-                    .map_or(String::new(), |s| format!("  ({} · {})", s.stage, s.track));
+                let stands = row.standing.as_ref().map_or(String::new(), |s| {
+                    let stage = ngt_core::standing::stage_word(&s.stage);
+                    format!("  ({stage} · {})", s.track)
+                });
                 format!(
                     "{at}  {}  {place}  {}{stands}",
                     row.kind.as_str(),

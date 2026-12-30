@@ -642,7 +642,7 @@ process remembers, so a restart neither repeats an alert nor loses one.
 
 ## 4. Where it shows
 
-The star, the four cells (review, merge, main CI, release) and the words
+The star, the four cells (PR, merge, main CI, release) and the words
 come from one function at two widths. Places and keys: doc 69, section 7;
 `*` follows or mutes, `F` opens the Following tab. Colour is never the
 only sign.
@@ -719,8 +719,12 @@ known yet. The Stack line counts layers;
 it has no row to mark.
 
 The cells
+- The first cell is the PR's own part: its review and its CI. Its name
+  is "PR", as a failing check marks it too (NEX-449). The stage's code
+  stays `review` in every JSON record; the human output of `ngt watch`
+  and of the follow log says `PR` (`standing::stage_word`).
 - Before the stage: done. At it: now. After it: later.
-- Off is at the cell of its reason: review (`checks_fail`,
+- Off is at the cell of its reason: PR (`checks_fail`,
   `changes_requested`, `conflict`, `blocked`: not mergeable yet, also with
   auto-merge on), merge (`left_queue`), main CI (`main_red_since`,
   `main_failing`), or where it stands (`reverted`; the release of a
@@ -746,7 +750,22 @@ The cells
 The words are those of section 1; on its path a change says `draft`, `in
 review`, `in the merge queue`, `CI on main runs`, `not released`,
 `released in <tag>`, `closed without a merge`, `merged into another
-branch`. A prerelease (#904): `in v4.2.0-rc.1 (pre) · no stable yet`,
+branch`. A PR in review that GitHub calls approved says `approved, not
+merged yet`, short `approved` (NEX-449, `follow::approval`), and
+`approved by bots only`, short `approved by bots`, when every approval is
+a bot's. The standing has no stage of its own for it, so the PR view and
+Following take it from the PR's stored row, which the standing rests on;
+for an issue, from the row of its fix (`FollowedRow::fix_row`), never from
+the read of its closing PRs, which is from another time. Whether GitHub
+can merge it is in the PR's detail, which Following does not read: only
+the PR view says `ready to merge`. While auto-merge is on, the PR view's
+words start with `auto-merge on`, also off the path (`auto-merge on · 1
+check fails`). `since` is then left out, and SINCE says `?`: the
+standing says only when the PR came to review, not when it was approved;
+Following's preview says `in review since 3d ago`. Shipped
+says the same words, from the stored row of an open PR
+(`shipped::Row::open_row`). A
+prerelease (#904): `in v4.2.0-rc.1 (pre) · no stable yet`,
 short `in rc.1 (pre)` (its pre-release part, else the whole tag); in a
 repo of prereleases only, released, marked (pre) (#949): `released in
 v0.1.0-beta.2 (pre) · this repo publishes only prereleases`, short `in
@@ -866,13 +885,15 @@ name, then the stage times of the Journey. It takes the place of the
 Journey's track and of the Landed line. With `standing: None` (not known;
 no read gives one yet) the Journey and the Landed line stay as they are.
 ```
- Path    ✓ review ─ ✓ merge ─ ✗ main CI ─ ◦ release
+ Path    ✓ PR ─ ✓ merge ─ ✗ main CI ─ ◦ release
          main is red since it landed · 14m ago · landed as 0d2a7b3
          · failing: e2e
          first review +1d · approved +3h · merged +10m by lena-s
          · CI on main ✗ +22m · not released yet
 ```
-Under 42 cells the cells stand alone (doc 69's mockup has the names after
+An open PR shows the cells alone, and the words where they add to Merge,
+CI and Review; `b` shows all of it (NEX-449, `design.md`).
+Under 38 cells the cells stand alone (doc 69's mockup has the names after
 the cells; here the eye need not count). "Not released" is said once, with
 how many commits wait since the last release where that is known (NEX-407):
 `not released (3 commits since v2.101.4)`. Old facts say so last:

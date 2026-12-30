@@ -463,7 +463,11 @@ pub fn watch_mine_line(record: &serde_json::Value, out: OutputMode, now_ms: i64)
             };
             let stands = match &record["standing"] {
                 serde_json::Value::Null => String::new(),
-                s => format!("  ({} · {})", text(&s["stage"]), text(&s["track"])),
+                s => format!(
+                    "  ({} · {})",
+                    ngt_core::standing::stage_word(&text(&s["stage"])),
+                    text(&s["track"])
+                ),
             };
             Some(format!(
                 "{at}  {}  {place}  {subject}{stands}",
@@ -1382,6 +1386,21 @@ fn world(sync: bool) -> Fetch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// NEX-449: the line for a person names the path's first stage "PR",
+    /// as the TUI does; the record keeps the code.
+    #[test]
+    fn a_followed_change_names_the_first_stage_pr() {
+        let record = serde_json::json!({
+            "type": "change", "at_ms": 0, "repo": "o/r", "number": 7,
+            "kind": "ci_failed", "subject": "test",
+            "standing": { "stage": "review", "track": "off" }
+        });
+        let line = watch_mine_line(&record, OutputMode::Human, 0).unwrap();
+        assert!(line.ends_with("  (PR · off)"), "{line}");
+        let json = watch_mine_line(&record, OutputMode::Json, 0).unwrap();
+        assert!(json.contains(r#""stage":"review""#), "{json}");
+    }
 
     /// #692: a `state` line for people says why the checks are not
     /// finished when none runs; `running` is in the counts already.

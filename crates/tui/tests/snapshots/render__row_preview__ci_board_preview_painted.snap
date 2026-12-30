@@ -31,10 +31,11 @@ cr..............................................................rrrrrrrrrrrrrrrr
 .c..............................................................cccccccccccccccccccccc
       ✗ test (linux) · CI failing 2m ago                                                       │
 ......r
-      ◉ test (macos) · CI running, started 2m ago                                              │ CI      ✗ failing · 2m ago
-......c..................................................................................................r
-      ? deploy-preview · CI not known (COMPLETED/SOMETHING_NEW) 1m ago                         │ Review  ◦ review required · asked: org/platform
-      these checks are for an older commit; C reads them again                                 │ Merge   ? not known (not read for this head yet)
+      ◉ test (macos) · CI running, started 2m ago                                              │ Merge   ? not known (not read for this head yet)
+......c
+      ? deploy-preview · CI not known (COMPLETED/SOMETHING_NEW) 1m ago                         │ CI      ✗ failing
+.........................................................................................................r
+      these checks are for an older commit; C reads them again                                 │ Review  ◦ review required · asked: org/platform
 yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
  ◦ infra⋯dules #311     Bump aws provider to 6.14               waiting               5h ago   │ Size    not known (not read for this head yet) · 1 open thread
 .c..............................................................cccccccccccccccccccccc

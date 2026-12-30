@@ -6446,6 +6446,7 @@ mod golden {
                 },
                 failed: None,
                 prs_failed: None,
+                base_is_default: true,
             }))),
             summary: summary(8, true),
             body: String::new(),
@@ -8890,6 +8891,7 @@ mod golden {
                     at_ms: 10,
                 }),
                 prs_failed: None,
+                base_is_default: true,
             })));
             out.push(pr_status(&drift, 10, &vis));
             // Review of #579: a first read failed (the base branch is

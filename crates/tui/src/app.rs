@@ -614,7 +614,7 @@ fn symbols(t: &Theme) -> Vec<(String, &'static str)> {
             "Journey: merged, release not yet",
         ),
         // NEX-438, NEX-251: the four cells of a change's path in a list.
-        ("PATH".into(), "review, merge, CI on main, release"),
+        ("PATH".into(), "PR, merge, CI on main, release"),
         (
             {
                 let p = i.path();
@@ -7555,6 +7555,7 @@ mod tests {
                     standing: None,
                     title: None,
                     waits: None,
+                    fix_row: None,
                 })
                 .into_iter()
                 .collect();

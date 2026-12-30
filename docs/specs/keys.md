@@ -184,7 +184,7 @@ each one.
 | Key | View | Meaning |
 | --- | --- | --- |
 | `a` | diff | menu on the thread here (the chosen one, else the first below the sticky rows, in the current hunk first): reply, resolve or unresolve |
-| `b` | PR | all text, or folded |
+| `b` | PR | show all, or folded (NEX-449): every fact whole (the base and what moved it, the path's words and stage times, areas, shared files, the whole Checked block, the head commit, the number of comments) and all text |
 | `b` | issue | all text, or folded |
 | `b` | checks | every check, or the checks of a group that passed as one row (founder, 2026-12-10). While a check needs a look they start folded; the choice stays while the view is open. Offered when a group has two or more; `/` with a text looks into the folds, so it is not offered then |
 | `b` | diff | all thread text, or folded (NEX-301): the text of every thread the diff shows, resolved ones too; again, none of it |

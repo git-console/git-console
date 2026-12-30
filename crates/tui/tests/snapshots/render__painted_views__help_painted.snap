@@ -32,8 +32,9 @@ cr
 ──────────────────────────────│   /          filter                                      │──────────────────────────────
  Fix token refresh race in ses│   ctrl-d     hide/show drafts                            │ened 5d ago
  Merge   ? reading the cache  │   f          filter by value                             │
- Size    not known (not read f│   s          sort                                        │
-                              │   p          preview                                     │
+ CI      ✗ failing            │   s          sort                                        │
+.........r
+ Size    not known (not read f│   p          preview                                     │
                               │                                                          │
                               │ PR LIST · GO TO                                          │
                               └ type to filter · enter run · esc clear, then close ──────┘

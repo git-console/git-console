@@ -13309,6 +13309,11 @@ mod drift_store {
         assert!(m.prs.checked.iter().all(|p| p.number != 165_856));
         // The tip's own PR, merged hours after bors made its commit.
         assert!(m.prs.checked.iter().any(|p| p.number == 165_917));
+        // The Checked facts count the one that may touch them (NEX-449).
+        let pr = cache.get_pr(target.id.clone()).await.unwrap().unwrap();
+        let checked = pr.checked.unwrap();
+        let base = checked.base.known().unwrap();
+        assert_eq!((base.touching, base.may_touch), (Some(4), Some(1)));
     }
 
     /// A failed compare or repo read keeps the facts and PRs read

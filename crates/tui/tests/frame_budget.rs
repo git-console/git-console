@@ -3943,6 +3943,7 @@ fn a_keystroke_in_a_full_base_moved_list_repaints_within_budget() {
         },
         failed: None,
         prs_failed: None,
+        base_is_default: true,
     })));
     let arrive = ngt_core::session::Update::Pr(Box::new(pr));
     app.update(&arrive);
@@ -4285,7 +4286,9 @@ fn a_pr_view_with_fading_facts_repaints_within_budget() {
     let buf = shown.backend().buffer();
     let tinted = (0..50).any(|y| {
         let row: String = (0..200).map(|x| buf[(x, y)].symbol()).collect();
-        row.contains("failing (as of") && buf[(2, y)].bg != ratatui::style::Color::Reset
+        row.starts_with(" CI ")
+            && row.contains(" failing")
+            && buf[(2, y)].bg != ratatui::style::Color::Reset
     });
     assert!(tinted, "the CI line is tinted");
     fading("pr view: fading facts", &mut app, &mut term);
@@ -5241,6 +5244,7 @@ fn a_keystroke_in_a_full_following_tab_repaints_within_budget() {
                     prerelease: None,
                 }),
                 waits: None,
+                fix_row: None,
             }
         })
         .collect();
@@ -5328,6 +5332,7 @@ fn a_keystroke_in_next_full_of_changes_off_track_repaints_within_budget() {
                     prerelease: None,
                 }),
                 waits: None,
+                fix_row: None,
             }
         })
         .collect();
@@ -5481,6 +5486,8 @@ fn a_keystroke_in_a_full_shipped_tab_repaints_within_budget() {
                 release_unknown: false,
                 title: (i % 9 != 0)
                     .then(|| "Retry token refresh on 401 with a backoff that grows ".repeat(5)),
+                // An approved PR: its row draws the approval mark too.
+                open_row: (state == PrState::Open).then(|| Box::new(queue::pr(i * 20 + 1))),
             }
         })
         .collect();
@@ -5702,6 +5709,7 @@ fn a_following_tab_with_the_numbers_that_wait_repaints_within_budget() {
                     prerelease: None,
                 }),
                 waits: Some(waits),
+                fix_row: None,
             }
         })
         .collect();
@@ -5908,6 +5916,7 @@ fn a_keystroke_in_next_with_every_rows_path_repaints_within_budget() {
             standing: Some(standing(i as u64 + 1)),
             title: None,
             waits: None,
+            fix_row: None,
         })
         .collect();
     rows.extend(
@@ -5921,6 +5930,7 @@ fn a_keystroke_in_next_with_every_rows_path_repaints_within_budget() {
                 standing: Some(standing(i as u64 + 2)),
                 title: None,
                 waits: None,
+                fix_row: None,
             }),
     );
     app.update(&ngt_core::session::Update::Followed(std::sync::Arc::new(

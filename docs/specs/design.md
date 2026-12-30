@@ -249,7 +249,19 @@ is the form for a column or a cut line; wide is the form for text.
 | You | `you` | `you` |
 | New since your visit, or changed by a read | `new` | `✦` (ascii `$`), in every view |
 | Hidden by a filter, by the scope | `12 of 40`, `3 outside scope` | same |
+| First stage of a path (NEX-449) | `PR` (JSON keeps `review`) | same |
+| Approved, its merge waits (NEX-449) | `approved, not merged yet`; `ready to merge` when GitHub says it can merge (the PR view alone reads that) | `approved` |
+| Approved by bots alone, its merge waits (NEX-449) | `approved by bots only`, also when GitHub says it can merge | `approved by bots` |
 
+- One age, said once (NEX-449, `status::ViewAge`). A view says the age
+  of its data one time: the PR view in its header, the preview in its
+  last row (`data from`). A fact says its own age (`as of 2m ago`) only
+  when that is another one, as `ago` rounds it. So an older fact always
+  says it. When the PR view's data is past its limit (`STALE`), or its
+  last read failed, each fact of it says its age, also while a new read
+  runs and the header says `updating`: until the read ends no fact is
+  newer (`Fresh::past_due`). A fact ngt does not know says so and why.
+  The CI fact is as old as the older of its state and its counts.
 - AGE is always the time since the PR or issue was opened.
 - `:next` shows WAIT: since your review was asked, or since the reply.
   `?` when GitHub gave no time. One cause with no known time gives `?`,
@@ -752,7 +764,7 @@ is the form for a column or a cut line; wide is the form for text.
   ```
   ────────────────────────────────────────────────────────────────────
    Fix token refresh race   org/api-gateway#4812 · mkoenig · open · …
-   Why     re-review asked · 1 thread     CI      ✗ failing · 1 failing
+   Why     re-review asked · 1 thread     CI      ✗ 1 failing · 4 passing
    Merge   ✗ blocked: 1 approval                  ✗ test (linux)
    Size    +74 −16 · 5 files              Review  ◦ review required
    Two requests that see an expired token at once both call the IdP.
@@ -764,12 +776,14 @@ is the form for a column or a cut line; wide is the form for text.
   (Landed with all its notes), and at 28 Landed keeps 8. The title and
   the ref line share a row when both fit. The facts take two columns: at
   the left what the row says, at the right CI, the checks that need a
-  look in one line, and Review, so CI has one place in every view; then
-  Merge, and then Size and Labels, each under the shorter column, so a
-  long block of the row's own (the CI board) does not put Merge under
-  the last row. A merge state that would make the facts higher takes the
-  whole width under them. Until a title is known the ref has its
-  row, and one that comes with the read takes the room beside the ref,
+  look in one line, Merge and Review, so CI has one place in every view;
+  then Size and Labels under the shorter column. A long merge state that
+  would make the facts higher comes first, at the whole width under the
+  title, so no block puts it under the last row. A row with no facts of
+  its own (the PR list's) always has Merge there, then CI with its
+  checks at the left, Review, Size and Labels at the right (NEX-449):
+  what blocks the merge comes first. Until a title is known the ref has
+  its row, and one that comes with the read takes the room beside the ref,
   cut: no fact moves. Activity's title is the row's stored one. `:next` leaves Lane out here: the lane's
   head is in the list above, and WAIT says how long my review waits;
   a reply's and a word's wait stay, as Waits. A block with no PR below
@@ -792,9 +806,10 @@ is the form for a column or a cut line; wide is the form for text.
 - Preview pane on the PR list from 120 columns and 30 rows: the
   selected PR beside the list or below it, as in gh-dash. The
   title in bold, then the ref, author, state and age (muted); facts
-  with faint labels: CI with its counts and the failing, running, not
-  known and cancelled checks by name (three, then a count), review, merge (open
-  PRs), size and open threads, labels, and how old the data is; then
+  with faint labels: merge (open PRs), CI with its counts, under it the
+  failing, running, not known and cancelled checks by name (three, then
+  a count), review, size and open threads, labels, and how old the data
+  is; then
   the description, folded as in the PR view. The facts come from the
   list's row, so pane and row agree; the description, checks and merge
   state come from one cache read, never from the host. Check counts
@@ -834,7 +849,7 @@ is the form for a column or a cut line; wide is the form for text.
   │ Release not yet
   │ Reverted by #14462
   │
-  │ PR CI   ✓ passing · 2m ago
+  │ PR CI   ✓ 5 passing
   │ Review  ✓ approved
   │ Size    +120 −30 · 4 files
   │ Labels  bug · auth
@@ -845,9 +860,9 @@ is the form for a column or a cut line; wide is the form for text.
   ```
   The top block comes from the row and shows at once: the title in
   bold, a muted ref line, then facts with faint labels. Below it, the
-  row's PR as the list's preview shows it (CI, labelled `PR CI` as it is
-  the PR head's checks, not the row's (NEX-340), review, merge for open
-  PRs, size, labels, age, the description). The PR is read from the
+  row's PR as the list's preview shows it (merge for open PRs, CI,
+  labelled `PR CI` as it is the PR head's checks, not the row's
+  (NEX-340), review, size, labels, age, the description). The PR is read from the
   cache by repo and number. A PR the cache does not hold is read from
   GitHub once the row stayed selected for 300 ms, when the wait label
   shows (`Reading the PR⋯`): in the user's lane, through the same fetch
@@ -921,9 +936,10 @@ is the form for a column or a cut line; wide is the form for text.
   │ Lane    waiting on me · your review asked 17h ago
   │ New     activity you have not read
   │
-  │ CI      ✗ failing · 2m ago
-  │ Review  ◦ review required
   │ Merge   ✗ blocked: …
+  │ CI      ✗ 1 failing · 4 passing
+  │         ✗ test (linux)
+  │ Review  ◦ review required
   │ Size    +120 −30 · 4 files · 1 open thread
   │ updated 12m ago · 3 comments · data from 2m ago
   │
@@ -1605,8 +1621,8 @@ is the form for a column or a cut line; wide is the form for text.
   rows have no heads (the tree mixes kinds of rows): title, author,
   age, size and files, then the thread counts at the right end.
 - The PR view and the path view (NEX-259, part 4): the PR view's fact
-  labels (Size, Areas, Merge, Base, Shared, Review, CI, Stack, Labels,
-  Updated, Looked, Journey, Landed) are faint, as the preview's; the size line
+  labels (Merge, Base, CI, Review, Stack, Path or Journey, Fixes, Size,
+  Areas, Shared, Labels, Head, Looked, Landed) are faint, as the preview's; the size line
   has its label too. A value
   ngt does not know says "not known", with why in brackets, in every
   fact, also the preview's and the Merge line's (`not known (not read
@@ -1615,8 +1631,76 @@ is the form for a column or a cut line; wide is the form for text.
   view's columns. The path view's CI says the PR view's words, never GitHub's
   (`CI passing`, not `CI success`), also for merged PRs (landed's
   words: `CI failing`, not `CI fail`).
-- The PR view's Checked block (#672, doc 68 bet 3) follows the Path
-  in the facts: the faint head `CHECKED ON <head>`, then Review (one row
+- The PR view's facts (NEX-449): each fact once, in the order to act
+  on it. What blocks the merge is the first line.
+  ```
+   Fix token refresh race in session middleware
+   org/api-gateway#4812 · open · by mkoenig · opened 2d ago, updated 16m ago · ✶ following
+
+   Merge   ✗ blocked: 1 required check failing (test (linux)), review required (1 approval)
+   CI      ✗ 1 failing · 4 passing
+   Review  ◦ review required
+   Path    ✗ PR ─ ◦ merge ─ ◦ main CI ─ ◦ release
+   Size    +74 −16 in 5 files · src/ 3 · tests 1 · 1 file shared with #4815
+  ```
+  The order: Merge, Base, CI, Review, Stack, Path, Fixes, Size, Labels,
+  Looked, then Checked. A merged or closed PR has no Merge
+  line: its Path comes first, with its words and stage times. A fact
+  that has nothing to say has no line.
+  - The PR's line names the branch it merges into, `open · into
+    release/2 · by mkoenig`, when that is not the repo's default branch,
+    or when ngt does not know the default yet (the drift read of an open
+    PR and Landed's read of a merged one give it). It says how old the PR
+    is and when it changed last, with
+    `(as of 3h ago)` when the PR's row was read at another time than the
+    view's data. A push that comes while the view is open adds the new
+    head (`· head 46ac2005182e`) to the marked line.
+  - CI is its state and its counts in one text. The count of the state
+    comes first and says it (`✗ 1 failing · 4 passing`); when no count
+    has the state's word, the word is first (`✗ failing · 2 cancelled`).
+    Without counts of this head and state it is the word alone. The same
+    text is in the preview (`checks::ci_spans`).
+  - Review has the glyphs of people and bots in its row when they fit.
+  - Base shows when GitHub says the PR conflicts, when it has not said
+    yet or ngt has not read it, when the merge waits for an update
+    from the base, when a PR that landed since touches the PR's files or
+    may (a file list is cut), and when a read of what landed failed
+    (`drift::matters`).
+  - Path is the track. For an open PR its words show only when they add
+    to Merge, CI and Review: auto-merge is on, it left the queue, a
+    track not known, or old facts with their age. While auto-merge is on
+    they always show and start with it, also off its path (`auto-merge
+    on · 1 check fails`): an approval can then merge the PR.
+  - Size has the areas and the files shared with other open PRs. No file
+    in common is not said. What was not read or compared always is: `?
+    areas, shared files not known (not read for this head yet)`, `only
+    the first 100 of 300 files read`, `files of 2 open PRs not known`.
+  - Checked has what the Checked block (below) adds to the facts above
+    it, under one label, and no line when it adds nothing: each approval
+    or change request that is not on the head or is by an account without
+    write access, and then who approved the head; a required check that
+    never reported when Merge does not name it; `e2e failed, then passed
+    on attempt 2`; `no test file changed` (Size counts the ones that
+    did); the code owners (how many files have none is in the fold). What ngt does not know, and no other fact
+    says, is one muted row with why: `? not known: required checks (the
+    base's rules not read whole) · what landed since (not read for this
+    head)`. A CODEOWNERS that was never read is on most PRs: only the
+    fold says it.
+    So is `what landed in the last 3h`, when the base was read more than
+    an hour ago and the Base line does not show: no Base line then does
+    not mean that nothing landed on the PR's files. Facts read for
+    another head show nothing here: Merge and Size say that they are not
+    read for this one, and CI shows its state with no counts.
+  - The fold, `b` ("show all"), says every fact whole: the Checked block,
+    Base with its drift, the Path's words, its usual wait and its stage times, Size,
+    Areas and Shared each on its line, and Head: the head commit, the
+    number of comments, and when the PR's row was read. `b` also unfolds
+    the texts, as before. `B` lists the PRs that moved the base, also
+    while Base is folded. The conversation's head counts the comments.
+    The write confirmation names the head (ADR 0019), and `T` lists the
+    commits.
+- The PR view's Checked block (#672, doc 68 bet 3) is in the fold (`b`,
+  NEX-449), after the other facts: the faint head `CHECKED ON <head>`, then Review (one row
   per reviewer: who, state, the commit (`head`, or a short ID in the
   notable tone) and what came since, `no write access` for an account
   GitHub does not count; then who approved the head, people apart from
@@ -1627,7 +1711,9 @@ is the form for a column or a cut line; wide is the form for text.
   Tests, Owners (with the CODEOWNERS read's age, and the lines GitHub
   reports errors on left out, as GitHub does) and Base (in the Base
   line's words: `merged branches' commits too` for GitHub's count, and
-  the read's age). Facts only, no score. A fact ngt did not read says
+  the read's age; `no PR that landed since changed its files` only when
+  each of their file lists is whole, else `1 PR that landed since may
+  have changed its files`). Facts only, no score. A fact ngt did not read says
   `not known (why)`; facts read for an older head say only that. The
   Review facts need the detail read at or after the PR's last update
   (#856): a newer review can be missing from an older read, so they say
@@ -1638,24 +1724,24 @@ is the form for a column or a cut line; wide is the form for text.
   at most 100 latest reviews, and ngt keeps no count of them, so a
   reviewer past 100 is not flagged.
 - The PR view's layout (NEX-294, founder 2026-11-03: facts left, text
-  right). Every fact label takes 9 cells (` Updated `, the longest), as
+  right). Every fact label takes 9 cells (` Journey `, the longest), as
   in the preview, so each value starts in one column; a fact too long
   for its row wraps under its value, not under its label. From 160
   columns the view has two columns:
   ```
    Fix token refresh race in session middleware
-   org/api-gateway#4812 · open · by mkoenig · head abc
+   org/api-gateway#4812 · open · by mkoenig · opened 5d ago, updated 2m ago
 
-   Size    +12 −3 in 1 file              │ DESCRIPTION
-   Review  ◦ review required             │ Adds a mutex around the refresh.
-   CI      ✗ failing (as of 2m ago)      │
+   Merge   ✗ blocked: 1 required check … │ DESCRIPTION
+   CI      ✗ 1 failing · 1 passing       │ Adds a mutex around the refresh.
+   Review  ◦ review required             │
    CHECKS 1 failed · 1 passed            │ THREADS 1 open · 0 waiting on you
      ✗ test (linux)  failing  CI  2m ago │ › ◉ src/session.rs:84
    REVIEWS                               │     lena-s · 1h ago: This lock ⋯
      ✗ lena-s  changes requested  1h ago │
   ```
   The title and the PR's line stay over both columns and do not
-  scroll. The left column holds the facts (Size to Journey), then CHECKS
+  scroll. The left column holds the facts (Merge to Checked), then CHECKS
   and REVIEWS. The right column holds the description, SINCE YOUR
   REVIEW, THREADS and the conversation, in the order one column shows
   them. The right column is 100 cells and its lead space. The left
@@ -1932,9 +2018,9 @@ is the form for a column or a cut line; wide is the form for text.
   no threads.
 - Since you looked in the PR view (NEX-315): the view marks what came
   since the user last left this PR's view, in the `new` tone and in
-  words, so it reads without colour and in ascii. The fact `Looked`,
-  under Updated, counts it in Activity's words: `4 new since you looked
-  40m ago`, `· the head changed` when the head on the PR's line is not
+  words, so it reads without colour and in ascii. The fact `Looked`
+  counts it in Activity's words: `4 new since you looked
+  40m ago`, `· the head changed` when the PR's head is not
   the one shown then, `the head changed since you looked 40m ago` with
   nothing else new, and `nothing new since you looked 40m ago` (muted).
   With nothing new shown while GitHub cut the conversation, the
@@ -1953,7 +2039,6 @@ is the form for a column or a cut line; wide is the form for text.
   there (`✓ src/client.rs:12 resolved · 1 new`): the marks add up to the
   count. The open thread's `◉` is not a new mark: the mark is a word.
   ```
-   Updated 12m ago · opened 5d ago · 3 comments · data from 2m ago
    Looked  4 new since you looked 40m ago · the head changed
    ...
      ✓ jdoe          approved           20m ago · new
@@ -2008,7 +2093,8 @@ is the form for a column or a cut line; wide is the form for text.
   - Not `:next`'s rule: `:next`'s `changed since you looked` compares
     with the head of the diff the user last opened (NEX-261).
 - The PR view's Review line (NEX-263, part 1, founder 2026-11-01): GitHub's
-  decision, then under it each reviewer's latest opinion as a glyph
+  decision, then in its row, or under it when they do not fit
+  (NEX-449), each reviewer's latest opinion as a glyph
   (`✓` approved in good, `✗` changes requested in alert), people and
   bots apart (`people ✓ ✓ ✗  bots ✓`), at most 8 per group and then
   `+N`, and the counts in words for screen readers and no colour. No
@@ -2016,7 +2102,8 @@ is the form for a column or a cut line; wide is the form for text.
   known: a guess would split them wrong.
 - The PR view's Journey line (NEX-385; founder 2026-11-14: layout A of
   doc 59's mockup, `docs/research/engineering/59-mockups/journey.html`).
-  It took the place of the life line (NEX-263), under the Updated line:
+  It took the place of the life line (NEX-263); for an open PR that has
+  a Path, the stages in words are in the fold (`b`, NEX-449):
   `Journey`, then a faint track from when the PR opened to when it
   ended or now, and under it the stages in words. The stages and their
   waits are core's (`journey::of`), the same as `pr status`'s
@@ -2051,7 +2138,7 @@ is the form for a column or a cut line; wide is the form for text.
   queue 18m` (pending) while it is in
   the merge queue (the current entry's time; `pr status` gives the sum
   of every entry), then `last commit 2m ago` from the stored head
-  commit's date, left out when that is not known; the Updated line says
+  commit's date, left out when that is not known; the PR's line says
   when it opened (founder 2026-11-14). The founder asked for the last
   push; GitHub's search answer gives the commit's date, which can be
   days before its push, so the words say "commit" (review of #577). A merged PR with no GitHub approval says
@@ -2091,7 +2178,9 @@ is the form for a column or a cut line; wide is the form for text.
   branch dropped, and a repo with no releases keep their own words.
 - The PR view's Path block takes the place of the Journey's track and of
   the Landed line where the PR's standing is known (NEX-438, `follow.md`,
-  section 4). Under its words, the number of the stage that waits, on
+  section 4). An open PR shows the track alone, and its words where they
+  add to the facts above it; the rest is in the fold (`b`, NEX-449).
+  Under its words, the number of the stage that waits, on
   its own muted row (#669, doc 69's "Stats in place"): in `review`, how
   long the repo's merged PRs waited for a first review (#891); at
   `main_ci` when CI on main is usually done, while `unreleased` how
@@ -2105,9 +2194,11 @@ is the form for a column or a cut line; wide is the form for text.
   one line: founder 2026-11-15, NEX-411): what landed on the base since
   the PR's merge base, after the conflicts part, in the same line.
   ```
-   Base    ✓ no conflicts with main (as of 2m ago) · moved 12 PRs
-           · 2 touch your files, 1 not sure · 3 not checked yet · B
+   Base    ✓ no conflicts with main · moved 12 PRs · 2 touch your files,
+           1 not sure · 3 not checked yet · B
   ```
+  With no conflict, nothing that blocks, no PR that touches the files or
+  may, and no failed read, the line is in the fold (`b`, NEX-449).
   When the base did not move, the line shows nothing more. The line
   breaks between parts, as the Journey line: the next row starts with
   the dot. `moved 12 PRs` counts the PRs merged since the merge base;
@@ -2129,8 +2220,7 @@ is the form for a column or a cut line; wide is the form for text.
   did not move: `not moved since your merge base`); `PRs: last read
   failed 1m ago (rate limited)` when only the read of the merged PRs
   failed after fresh commit facts (NEX-410). The moved part says its
-  age (`moved 9 PRs (as of 3h ago)`) when it is older than the
-  conflicts part's by more than a minute. `B` shows when there are PRs
+  age (`moved 9 PRs (as of 3h ago)`) when it is not the view's. `B` shows when there are PRs
   to list. `B` opens them in a box over the dimmed view. Its title puts
   the counts first, so they show at 80 columns: `12 PRs · 2 touch your
   files · 34 commits (GitHub: 197) · since 3f2a91c, 4d ago` for first
@@ -2508,7 +2598,7 @@ is the form for a column or a cut line; wide is the form for text.
   default branch is usually done, beside the thing that waits, with its
   count, window and source: a muted row under the Path's words.
   ```
-   Path    ✓ review ─ ✓ merge ─ ◉ main CI ─ ◦ release
+   Path    ✓ PR ─ ✓ merge ─ ◉ main CI ─ ◦ release
            CI on main runs · 14m ago · landed as bbbbbbb
            CI on main usually done by 12:23 (20 landings, 10 days, Actions first attempts)
   ```
@@ -2623,7 +2713,7 @@ is the form for a column or a cut line; wide is the form for text.
   on a muted row under the Path's words, only while the stage is
   `unreleased`:
   ```
-   Path    ✓ review ─ ✓ merge ─ ✓ main CI ─ ◉ release
+   Path    ✓ PR ─ ✓ merge ─ ✓ main CI ─ ◉ release
            not released · 14m ago · landed as bbbbbbb
            new release lines about every 7d · last one 2d before the read (4 gaps, 31 days, GitHub Releases)
   ```
@@ -2639,7 +2729,7 @@ is the form for a column or a cut line; wide is the form for text.
   pending): beside a PR that waits for review, how long the repo's
   merged PRs waited for a first review, with the spread:
   ```
-   Path    ◉ review ─ ◦ merge ─ ◦ main CI ─ ◦ release
+   Path    ◉ PR ─ ◦ merge ─ ◦ main CI ─ ◦ release
            in review · 14m ago
            merged PRs here: half within 6h, 1 in 4 over 9h (93 of 101, 8 had no person review, 30 d, merged PRs here)
   ```

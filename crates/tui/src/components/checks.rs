@@ -10,7 +10,7 @@ use ngt_core::run_again::{Fit, ForCheck, RunAgain, for_check};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
-use super::text::{clean, fit, fit_middle, line_width, width};
+use super::text::{GLUE, clean, fit, fit_middle, line_width, width};
 use crate::format::ago;
 use crate::theme::Theme;
 
@@ -91,6 +91,7 @@ fn counted(o: Outcome) -> &'static str {
 /// ` CHECKS 2 failed (1 required), 1 running · 14 passed · … · as of 3m
 /// ago`: first the checks that need a look (`Outcome::needs_look`), each
 /// count in its tone, then the rest, muted.
+/// `age` is when they were read, for a view that does not say it.
 /// `required` is `required()` of `checks`. The failed count says how
 /// many of them block the merge (#676) only when ngt knows it: for each
 /// failed check, or for at least one that is required.
@@ -98,8 +99,8 @@ pub(crate) fn summary_line(
     checks: &[(Outcome, &CheckRecord)],
     required: &[Option<bool>],
     replaced: usize,
-    d: &Detail,
     row: Option<&PrDetailsView>,
+    age: Option<String>,
     now: i64,
     t: &Theme,
 ) -> Line<'static> {
@@ -174,11 +175,63 @@ pub(crate) fn summary_line(
             .flatten()
             .map(|n| Span::raw(format!(" · {n}"))),
     );
-    spans.push(Span::styled(
-        format!(" · as of {}", ago(now, d.checks_at_ms)),
-        t.muted,
-    ));
+    spans.extend(age.map(|own| Span::styled(format!(" · {own}"), t.muted)));
     Line::from(spans)
+}
+
+/// A PR's known CI in one fact (NEX-449), as the PR view and the preview
+/// say it: `✗ 1 failing · 4 passing`. The counts of `outcomes` (the checks
+/// of `detail`, for this state) say the state when they hold its word;
+/// else the word comes first: `✗ failing · 2 cancelled`. A list the host
+/// cut says so. With when it was seen: the older of the state's read and
+/// the counts'.
+pub(crate) fn ci_spans(
+    state: Option<ngt_proto::CiState>,
+    row: &PrDetailsView,
+    detail: Option<&Detail>,
+    outcomes: &[Outcome],
+    t: &Theme,
+) -> (Vec<Span<'static>>, i64) {
+    let (glyph, style) = t.ci(Some(state));
+    let word = super::pr_detail::row_ci_word(state, row.runs);
+    let mut said: Vec<(&str, String)> = [
+        Outcome::Failed,
+        Outcome::Running,
+        Outcome::Waiting,
+        Outcome::Pending,
+        Outcome::Unknown,
+        Outcome::Cancelled,
+        Outcome::Passed,
+        Outcome::Skipped,
+    ]
+    .into_iter()
+    .filter_map(|o| {
+        let n = outcomes.iter().filter(|x| **x == o).count();
+        (n > 0).then(|| (o.word(), format!("{n} {}", o.word())))
+    })
+    .collect();
+    // The state first, so the row reads the same without colour.
+    let first = match said.iter().position(|(w, _)| *w == word) {
+        Some(at) => said.remove(at).1,
+        None => word.to_owned(),
+    };
+    let mut spans = vec![Span::styled(glyph, style), Span::raw(format!(" {first}"))];
+    // A row breaks between counts, and the next starts with the dot.
+    let part = |text: String| format!(" ·{GLUE}{}", text.replace(' ', GLUE));
+    let rest = said.into_iter().map(|(_, text)| part(text));
+    spans.extend(rest.map(|text| Span::styled(text, t.muted)));
+    let Some(d) = detail else {
+        return (spans, row.ci_at_ms);
+    };
+    if d.checks_total > d.checks.len() as u64 {
+        let cut = format!("showing {} of {}", d.checks.len(), d.checks_total);
+        spans.push(Span::styled(part(cut), t.warn));
+    }
+    let at_ms = match outcomes.is_empty() {
+        true => row.ci_at_ms,
+        false => row.ci_at_ms.min(d.checks_at_ms),
+    };
+    (spans, at_ms)
 }
 
 /// ` (1 required)` after the failed count (#676). `(none required)` only

@@ -4,9 +4,11 @@
 
 use std::collections::HashMap;
 
+use ngt_core::cache::PrSummary;
 use ngt_core::journey;
+use ngt_core::merge::Verdict;
 use ngt_core::standing::{Follow, MainCi, Off, Stage, Standing, Track, Unknown, Via};
-use ngt_proto::{IssueId, PrId};
+use ngt_proto::{IssueId, PrId, ReviewDecision};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
@@ -25,7 +27,7 @@ pub enum Cell {
     Unknown,
 }
 
-/// Cells of a path: review, merge, CI on main, release.
+/// Cells of a path: PR (its review and its CI), merge, CI on main, release.
 pub const CELLS: usize = 4;
 
 /// Cells a star takes in a row: its glyph and a space.
@@ -107,6 +109,50 @@ pub fn path(standing: Option<&Standing>, now_ms: i64, t: &Theme) -> [Span<'stati
     })
 }
 
+/// Whether an open PR that is on its path waits only to be merged
+/// (NEX-449). Its standing has no such stage: it stays in review until it
+/// merges. The views say it from the PR's row and detail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Approval {
+    /// Not approved, or not known.
+    None,
+    /// GitHub's decision is approved.
+    Approved,
+    /// GitHub's decision is approved, and every approval is a bot's
+    /// (NEX-248).
+    Bots,
+    /// GitHub says it can merge, with an approval or with none asked.
+    Ready,
+}
+
+/// The approval of the open PR `row`; `merge` is what GitHub says of its
+/// merge (`merge::of`), where the view has read the detail that says it.
+/// An approval by bots alone is said also when it can merge: no person
+/// looked at it.
+pub fn approval(row: &PrSummary, merge: Option<&Verdict>) -> Approval {
+    use ngt_core::review::ReviewNow;
+    if (row.details.as_ref()).is_some_and(|d| d.approved_by_bots_alone()) {
+        return Approval::Bots;
+    }
+    if merge == Some(&Verdict::Ready) {
+        return Approval::Ready;
+    }
+    match row.details.as_ref().map(|d| d.review_now()) {
+        Some(ReviewNow::Decision(ReviewDecision::Approved)) => Approval::Approved,
+        _ => Approval::None,
+    }
+}
+
+/// `approval`, where it changes what a view says at `now_ms`: a change in
+/// review that is on its path. `since_ms` is then when it came to review,
+/// not when it was approved. Old facts stay as they were read.
+pub fn approved_now(standing: Option<&Standing>, approval: Approval, now_ms: i64) -> bool {
+    approval != Approval::None
+        && standing.is_some_and(|s| {
+            s.stage == Stage::Review && s.track == Track::On && s.old_at(now_ms).is_none()
+        })
+}
+
 /// The tone of a change's words.
 pub fn tone(standing: Option<&Standing>, t: &Theme) -> Style {
     match standing.map(|s| &s.track) {
@@ -119,11 +165,17 @@ pub fn tone(standing: Option<&Standing>, t: &Theme) -> Style {
 /// Where a change stands, in the long words when `cols` holds them, else
 /// in the short ones, cut. Old facts say their age, which is cut last.
 /// Host texts are cleaned.
-pub fn words(standing: Option<&Standing>, cols: usize, now_ms: i64, t: &Theme) -> String {
+pub fn words(
+    standing: Option<&Standing>,
+    approval: Approval,
+    cols: usize,
+    now_ms: i64,
+    t: &Theme,
+) -> String {
     let Some(at) = standing.and_then(|s| s.old_at(now_ms)) else {
-        return plain(standing, cols, t);
+        return plain(standing, approval, cols, t);
     };
-    let (long, short) = both(standing);
+    let (long, short) = both(standing, Approval::None);
     aged(&long, &short, at, cols, now_ms, t)
 }
 
@@ -147,12 +199,12 @@ pub fn aged(long: &str, short: &str, at: i64, cols: usize, now_ms: i64, t: &Them
 /// Where a change stands, in the long words, without the age of old
 /// facts: WHY of a `:next` row, whose WAIT says that age.
 pub fn long(standing: &Standing) -> String {
-    both(Some(standing)).0
+    both(Some(standing), Approval::None).0
 }
 
 /// The words without the age of old facts.
-fn plain(standing: Option<&Standing>, cols: usize, t: &Theme) -> String {
-    let (long, short) = both(standing);
+fn plain(standing: Option<&Standing>, approval: Approval, cols: usize, t: &Theme) -> String {
+    let (long, short) = both(standing, approval);
     if width(&long) <= cols {
         return long;
     }
@@ -164,7 +216,7 @@ fn plain(standing: Option<&Standing>, cols: usize, t: &Theme) -> String {
 pub const NOT_RELEASED: &str = "not released";
 
 /// The long words and the short ones, of any age.
-fn both(standing: Option<&Standing>) -> (String, String) {
+fn both(standing: Option<&Standing>, approval: Approval) -> (String, String) {
     let same = |s: &str| (s.to_owned(), s.to_owned());
     let pair = |long: &str, short: &str| (long.to_owned(), short.to_owned());
     let Some(s) = standing else {
@@ -172,7 +224,13 @@ fn both(standing: Option<&Standing>) -> (String, String) {
     };
     let stage = || match (s.stage, &s.release) {
         (Stage::Draft, _) => same("draft"),
-        (Stage::Review, _) => same("in review"),
+        (Stage::Review, _) => match approval {
+            Approval::None => same("in review"),
+            Approval::Approved => pair("approved, not merged yet", "approved"),
+            // The words of `:next`'s gate.
+            Approval::Bots => pair("approved by bots only", "approved by bots"),
+            Approval::Ready => same("ready to merge"),
+        },
         // A repo with auto-merge can have no merge queue (#758).
         (Stage::Queue, _) if s.via == Some(Via::AutoMerge) => pair("auto-merge on", "auto-merge"),
         (Stage::Queue, _) => pair("in the merge queue", "in queue"),
@@ -322,8 +380,9 @@ fn off(why: &Off, s: &Standing, stage: (String, String)) -> (String, String) {
 /// The short words fit in this.
 const SHORT: usize = 18;
 
-/// The names of the cells, in order.
-const NAMES: [&str; CELLS] = ["review", "merge", "main CI", "release"];
+/// The names of the cells, in order. The first holds the review and the
+/// PR's own CI, so it is not "review" (NEX-449).
+const NAMES: [&str; CELLS] = ["PR", "merge", "main CI", "release"];
 
 /// The path with each name at its cell, else the cells alone.
 pub fn track(standing: Option<&Standing>, room: usize, now_ms: i64, t: &Theme) -> Line<'static> {
@@ -343,35 +402,58 @@ pub fn track(standing: Option<&Standing>, room: usize, now_ms: i64, t: &Theme) -
     Line::from(spans)
 }
 
+/// Auto-merge is on (#758): an approval can merge the PR.
+const AUTO_MERGE: &str = "auto-merge on";
+
 /// The Path block of the PR view, the issue view and the preview: the
 /// track, then where it stands and since when. The caller adds the stage
-/// times. One row each.
+/// times. One row each. While auto-merge is on, the words start with it,
+/// also when the PR is off its path (review of NEX-449).
 pub fn block(
     standing: Option<&Standing>,
+    approval: Approval,
     now_ms: i64,
     room: usize,
     t: &Theme,
 ) -> [Line<'static>; 2] {
+    let whole = room;
     let time = |at: Option<i64>, what: &str| {
         at.map_or(String::new(), |at| format!(" · {what}{}", ago(now_ms, at)))
     };
     // The times stay, the age of old facts last; the words are cut.
     let old = standing.and_then(|s| s.old_at(now_ms));
-    let since = time(standing.and_then(|s| s.since_ms), "");
-    let both = format!("{since}{}", time(old, "as of "));
-    let (said, since) = if old.is_some() && room < width(&both) + SHORT {
-        // Too narrow for both times: the age of old facts.
-        (words(standing, room, now_ms, t), String::new())
-    } else {
-        (plain(standing, room.saturating_sub(width(&both)), t), both)
+    let since = match approved_now(standing, approval, now_ms) {
+        true => String::new(),
+        false => time(standing.and_then(|s| s.since_ms), ""),
     };
-    [
-        track(standing, room, now_ms, t),
-        Line::from(vec![
-            Span::styled(said, tone(standing, t)),
-            Span::styled(since, t.muted),
-        ]),
-    ]
+    let times = format!("{since}{}", time(old, "as of "));
+    let auto = (standing.is_some_and(|s| s.via == Some(Via::AutoMerge)))
+        .then(|| format!("{AUTO_MERGE} · "))
+        .filter(|_| !both(standing, approval).0.starts_with(AUTO_MERGE))
+        // A room too narrow for both keeps the words and the times.
+        .filter(|auto| width(auto) + SHORT + width(&times) <= whole)
+        .unwrap_or_default();
+    let room = room.saturating_sub(width(&auto));
+    let (said, since) = if old.is_some() && room < width(&times) + SHORT {
+        // Too narrow for both times: the age of old facts.
+        (words(standing, approval, room, now_ms, t), String::new())
+    } else {
+        let approval = if old.is_some() {
+            Approval::None
+        } else {
+            approval
+        };
+        let room = room.saturating_sub(width(&times));
+        (plain(standing, approval, room, t), times)
+    };
+    let mut words = vec![
+        Span::styled(said, tone(standing, t)),
+        Span::styled(since, t.muted),
+    ];
+    if !auto.is_empty() {
+        words.insert(0, Span::styled(auto, t.body));
+    }
+    [track(standing, whole, now_ms, t), Line::from(words)]
 }
 
 /// A followed change.
@@ -591,7 +673,7 @@ mod tests {
         assert!(only.ended());
         assert_eq!(cells(Some(&only)), [Cell::Done; CELLS]);
         assert_eq!(
-            both(Some(&only)),
+            both(Some(&only), Approval::None),
             (
                 "released in v6.14.0-rc.1 (pre) · this repo publishes only prereleases".to_owned(),
                 "in rc.1 (pre)".to_owned()
@@ -603,7 +685,7 @@ mod tests {
             ..only
         };
         assert_eq!(
-            both(Some(&reverted)).0,
+            both(Some(&reverted), Approval::None).0,
             "released in v6.14.0-rc.1 (pre) · this repo publishes only prereleases · reverted by #4830"
         );
     }
@@ -616,7 +698,7 @@ mod tests {
             via: Some(via),
             ..at(Stage::Queue, Track::On)
         };
-        let words = |s: &Standing| both(Some(s));
+        let words = |s: &Standing| both(Some(s), Approval::None);
         assert_eq!(
             words(&via(Via::AutoMerge)),
             ("auto-merge on".to_owned(), "auto-merge".to_owned())
@@ -625,6 +707,64 @@ mod tests {
             words(&via(Via::MergeQueue)),
             ("in the merge queue".to_owned(), "in queue".to_owned())
         );
+    }
+
+    /// Review of NEX-449: a PR that auto-merge can merge and that is off
+    /// its path says auto-merge first, whole, and what fails after it, in
+    /// the room.
+    #[test]
+    fn auto_merge_comes_first_also_off_the_path() {
+        let t = Theme::new(IconSet::Unicode, false);
+        let said = |s: &Standing, room| {
+            let [_, words] = block(Some(s), Approval::None, NOW, room, &t);
+            words.spans.iter().map(|s| &*s.content).collect::<String>()
+        };
+        let auto = |track| Standing {
+            via: Some(Via::AutoMerge),
+            ..at(Stage::Queue, track)
+        };
+        assert_eq!(said(&auto(Track::On), 60), "auto-merge on");
+        let fails = auto(Track::Off(Off::ChecksFail(Some(2))));
+        assert_eq!(said(&fails, 60), "auto-merge on · 2 checks fail");
+        assert_eq!(said(&fails, 28), "2 checks fail");
+        for room in 13..60 {
+            assert!(width(&said(&fails, room)) <= room, "{room}");
+        }
+    }
+
+    /// NEX-449: approved is no stage of the standing. Its words say it for
+    /// a change in review that is on its path, never for one that is off
+    /// it, elsewhere or old.
+    #[test]
+    fn an_approved_change_waits_for_its_merge() {
+        let t = Theme::new(IconSet::Unicode, false);
+        let said = |s: &Standing, a, cols| words(Some(s), a, cols, NOW, &t);
+        let review = at(Stage::Review, Track::On);
+        assert_eq!(said(&review, Approval::None, 60), "in review");
+        assert_eq!(
+            said(&review, Approval::Approved, 60),
+            "approved, not merged yet"
+        );
+        assert_eq!(said(&review, Approval::Approved, SHORT), "approved");
+        assert_eq!(said(&review, Approval::Ready, SHORT), "ready to merge");
+        assert_eq!(said(&review, Approval::Bots, 60), "approved by bots only");
+        assert_eq!(said(&review, Approval::Bots, SHORT), "approved by bots");
+        let mut old = review.clone();
+        old.old_ms = Some(NOW - 2 * 3_600_000);
+        for s in [
+            old,
+            at(Stage::Review, Track::Off(Off::ChecksFail(Some(1)))),
+            at(Stage::Queue, Track::On),
+            at(Stage::Unreleased, Track::On),
+        ] {
+            assert!(!approved_now(Some(&s), Approval::Ready, NOW), "{s:?}");
+            assert_eq!(
+                said(&s, Approval::Ready, 60),
+                said(&s, Approval::None, 60),
+                "{s:?}"
+            );
+        }
+        assert!(approved_now(Some(&review), Approval::Approved, NOW));
     }
 
     /// Each stage on its path, each reason off it and each one not known.
@@ -757,8 +897,8 @@ mod tests {
             );
             format!(
                 "{name:<36}{cells}  {:<42}{}\n",
-                words(s, 60, NOW, &t),
-                words(s, SHORT, NOW, &t)
+                words(s, Approval::None, 60, NOW, &t),
+                words(s, Approval::None, SHORT, NOW, &t)
             )
         };
         every()
@@ -776,7 +916,7 @@ mod tests {
         for mut s in every() {
             s.old_ms = Some(NOW - 2 * 3_600_000);
             for cols in 12..60 {
-                let said = words(Some(&s), cols, NOW, &t);
+                let said = words(Some(&s), Approval::None, cols, NOW, &t);
                 assert!(width(&said) <= cols, "{cols}: {said}");
                 let age = said.ends_with("(2h ago)") || said.ends_with("as of 2h ago");
                 assert!(age, "{cols}: {said}");
@@ -800,7 +940,7 @@ mod tests {
     fn the_short_words_fit_a_narrow_column() {
         let t = Theme::new(IconSet::Unicode, false);
         for s in every() {
-            let w = words(Some(&s), SHORT, NOW, &t);
+            let w = words(Some(&s), Approval::None, SHORT, NOW, &t);
             assert!(!w.contains(t.icons.ellipsis), "{s:?}: {w:?}");
         }
     }
@@ -880,7 +1020,7 @@ mod tests {
         let mut out = String::new();
         for room in [71, 49, 30] {
             for s in [Some(&red), Some(&on), None] {
-                for line in block(s, NOW, room, &t) {
+                for line in block(s, Approval::None, NOW, room, &t) {
                     let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
                     out.push_str(&format!("{room:>2} |{text}\n"));
                 }
@@ -898,20 +1038,20 @@ mod tests {
             for mut s in every() {
                 s.since_ms = Some(NOW - 90 * 86_400_000);
                 for room in CELLS..80 {
-                    for line in block(Some(&s), NOW, room, &t) {
+                    for line in block(Some(&s), Approval::None, NOW, room, &t) {
                         // The age alone can be wider than a tiny room.
                         let w = super::super::text::line_width(&line);
                         assert!(w <= room.max(12), "{room}: {line:?}");
                     }
                     // Old facts say so in each room that holds it.
-                    let [_, said] = block(Some(&s), NOW, room, &t);
+                    let [_, said] = block(Some(&s), Approval::None, NOW, room, &t);
                     let said: String = (said.spans.iter()).map(|s| s.content.as_ref()).collect();
                     let old = s.old_ms.is_some() && room >= 14;
                     assert!(!old || said.contains("2h ago"), "{room}: {said}");
                     let track = track(Some(&s), room, NOW, &t);
                     // One shape at every width that holds it.
                     let named = track.spans.iter().any(|s| s.content == "main CI");
-                    assert_eq!(named, room >= 42, "{room}");
+                    assert_eq!(named, room >= 38, "{room}");
                     let of = |c: &Span<'_>| {
                         path(Some(&s), NOW, &t)
                             .iter()
@@ -977,10 +1117,10 @@ mod tests {
         tag.release = Some("v1\u{202e}\u{1b}]0;x".into());
         all.push(tag);
         for s in &all {
-            let long = words(Some(s), 1_000, NOW, &t);
+            let long = words(Some(s), Approval::None, 1_000, NOW, &t);
             assert!(!long.contains(['\u{202e}', '\u{1b}']), "{long:?}");
             for cols in 0..60 {
-                let w = words(Some(s), cols, NOW, &t);
+                let w = words(Some(s), Approval::None, cols, NOW, &t);
                 assert!(width(&w) <= cols, "{cols}: {w:?}");
                 assert!(cols < width(&long) || w == long, "{cols}: {w:?}");
             }
@@ -1036,6 +1176,7 @@ mod follows_tests {
             title: None,
             past_end: false,
             waits: None,
+            fix_row: None,
         }
     }
 
@@ -1177,16 +1318,19 @@ mod follows_tests {
         let at = NOW + HOUR;
         assert!(!muted(&path(Some(&s), at, &t)));
         assert!(!muted(&mark(Some(&followed), at, &t)[1..CELLS + 1]));
-        assert_eq!(words(Some(&s), 60, at, &t), "in the merge queue");
+        assert_eq!(
+            words(Some(&s), Approval::None, 60, at, &t),
+            "in the merge queue"
+        );
         // Past it, with no new read.
         let at = NOW + 2 * HOUR;
         assert!(muted(&path(Some(&s), at, &t)));
         assert!(muted(&mark(Some(&followed), at, &t)[1..CELLS + 1]));
         assert_eq!(
-            words(Some(&s), 60, at, &t),
+            words(Some(&s), Approval::None, 60, at, &t),
             "in the merge queue · as of 2h ago"
         );
-        let [track, said] = block(Some(&s), at, 80, &t);
+        let [track, said] = block(Some(&s), Approval::None, at, 80, &t);
         assert_eq!(track.spans[0].style, t.muted);
         let said: String = said.spans.iter().map(|c| c.content.as_ref()).collect();
         assert!(said.ends_with("as of 2h ago"), "{said}");

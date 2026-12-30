@@ -5,32 +5,33 @@ expression: "super::diff_view::painted(&h, 100, 24)"
  ngt · Needs my review › #4812                                                       STALE · 1m ago
 ccccc...............................................................................yyyyyyyyyyyyyyy
  Fix token refresh race in session middleware
- org/api-gateway#4812 · open · by mkoenig · head abc
- Size    ? not known (not read for this head yet)
- Areas   ? not known (files not read for this head yet)
+ org/api-gateway#4812 · open · by mkoenig · opened 5d ago, updated 12m ago (as of 2m ago)
 
- Merge   ? not┌ go to ───────────────────────────────────────────────────────────────┐
- Base    ? not│ .                                                                    │
- Shared  ? not│                                                                      │
- Review  ◦ rev│› l  landed row     bbbbbbb Bump the TLS crate                        │
-...............c
- CI      ✗ fai│  c  CI runs        on bbbbbbb                                        │
+ Merge   ? not known (not read for this head yet)
+ Base    ? not known (not read for this head yet)
+ CI      ✗ fai┌ go to ───────────────────────────────────────────────────────────────┐
 .........r
- Updated 12m a│  k  checks         #4812                                             │
- Journey ◦────│  v  reverts        #4700 in 9999999                                  │
-         first│  i  issue it fixes #4402                                as of 2h ago │ ago
+ Review  ◦ rev│ .                                                                    │
+ Journey ◦────│                                                                      │
+         first│› l  landed row     bbbbbbb Bump the TLS crate                        │ ago
+...............c
+ Size    ? lin│  c  CI runs        on bbbbbbb                                        │
+ ─────────────│  k  checks         #4812                                             │─────────────
+ DESCRIPTION  │  v  reverts        #4700 in 9999999                                  │
+  Adds a mutex│  i  issue it fixes #4402                                as of 2h ago │
 ......................................................................yyyyyyyyyyyyyy
- ─────────────│  s  stack layer    #4800 1 of 2                               merged │─────────────
+              │  s  stack layer    #4800 1 of 2                               merged │
 ............................................................................gggggggg
- DESCRIPTION  │  a  by             mkoenig: their PRs in the cache                   │
-  Adds a mutex└ type to find · enter open · esc close ───────────────────────────────┘
-
- CHECKS 1 failed, 1 running, 1 not known · 1 passed · 1 skipped · as of 1m ago
-........rrrrrrrr..ccccccccc
-   ✗ test (linux)    failing    CI  2m ago
-...r.................rrrrrrrrr
+ CHECKS 1 fail│  a  by             mkoenig: their PRs in the cache                   │
+........rrrrrr
+   ✗ test (lin└ type to find · enter open · esc close ───────────────────────────────┘
+...r
    ◉ test (macos)    running    CI  started 2m ago
 ...c.................ccccccccc
    ? deploy-preview  not known  CI  1m ago          (COMPLETED/SOMETHING_NEW)
  Landed  into main 2h ago as bbbbbbb · CI ✗ failing (Lint, Tests) · release gateway@v3.0.0-rc.1ᵖ
 ..........................................rrrrrrrrrrrrrrrrrrrrrrr...gggggggggggggggggggggggggggg
+
+ REVIEWS
+   ✗ lena-s        changes requested  1h ago
+...r...............rrrrrrrrrrrrrrrrr

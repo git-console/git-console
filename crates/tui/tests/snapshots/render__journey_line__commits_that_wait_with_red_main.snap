@@ -3,14 +3,14 @@ source: crates/tui/tests/render.rs
 expression: "format!(\"80:\\n{}\\n\\n200:\\n{}\\n\", red(80), red(200))"
 ---
 80:
- Path    ✓ review ─ ✓ merge ─ ✗ main CI ─ ◦ release
+ Path    ✓ PR ─ ✓ merge ─ ✗ main CI ─ ◦ release
          main is red since it landed · 14m ago · landed as bbbbbbb
          · failing: Lint
          first review +1d · approved +3h · merged +10m by lena-s
          · CI on main ✗ · Actions +22m · not released (3 commits since v2.101.4)
 
 200:
- Path    ✓ review ─ ✓ merge ─ ✗ main CI ─ ◦ release
+ Path    ✓ PR ─ ✓ merge ─ ✗ main CI ─ ◦ release
          main is red since it landed · 14m ago · landed as bbbbbbb
          · failing: Lint
          first review +1d · approved +3h · merged +10m by lena-s

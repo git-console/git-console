@@ -30,7 +30,7 @@ c.g........................................................mmmmmmmmmmm..........
 ..c.........................mmmmmmmm.............................................................mmmmmmmmmmmmmmmmmm
   ?        org/web-app      ? PR    Prepare the hotfix [reverts]                              ?│
 ......................................................mmmmmmmmmm
-  Yesterday                                                                                    │ PR CI   ✓ passing · 2m ago
+  Yesterday                                                                                    │ PR CI   ✓ passing
 .........................................................................................................g
   - 20:11  org/infra        no PR   Rewrite the deploy script [force push]                    -│ Review  ✓ approved · asked: org/platform
 ............................mmmmmmmm.........................mmmmmmmmmmmmm...............................g

@@ -4475,12 +4475,14 @@ fn followed_rows(
                     standing,
                     title,
                     waits: None,
+                    fix_row: None,
                 }
             }
             Key::Issue(id) => {
                 let issue = super::issues::issue(tx, host, &id)?;
                 let fix = issue.as_ref().and_then(|i| fix_pr(host, i));
                 let mut logged = false;
+                let mut fix_row = None;
                 let (standing, past_end) = match fix {
                     Some(pr) if !muted => {
                         let f = followed_pr(tx, host, &pr, now_ms, true, &mut row_facts)?;
@@ -4496,6 +4498,7 @@ fn followed_rows(
                                     need.0.insert(Key::Issue(id.clone()), need.1);
                                 }
                                 let past_end = f.past_end(now_ms);
+                                fix_row = Some(Box::new(f.pr));
                                 (f.standing, past_end)
                             }
                             // A fix that is not stored: what Landed knows.
@@ -4526,6 +4529,7 @@ fn followed_rows(
                     standing,
                     title: None,
                     waits: None,
+                    fix_row,
                 };
                 let ended = row.ended();
                 row.standing = issue_standing(row.standing.take(), fixes_at_ms, ended, now_ms);
@@ -4763,6 +4767,7 @@ fn issue_probe(
         standing: None,
         title: None,
         waits: None,
+        fix_row: None,
     };
     let (stage, past_end) = match probe.fix_pr() {
         Some(fix) => {
@@ -5196,6 +5201,7 @@ pub(super) fn followed_repos(
             standing: None,
             title: None,
             waits: None,
+            fix_row: None,
         };
         let (row, stage) = match key {
             Key::Pr(id) => match pr_state(&tx, &id)? {

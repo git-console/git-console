@@ -12,29 +12,24 @@ ccccc...........................................................................
   updated  12m ago                      esc back                                        ctrl-e header           ? all keys              T x-ray
 
  Fix token refresh race in session middleware
- org/api-gateway#4812 · open · by mkoenig · head abc
+ org/api-gateway#4812 · open · by mkoenig · opened 5d ago, updated 12m ago (as of 2m ago)
 
- Size    ? not known (not read for this head yet)         │ DESCRIPTION
- Areas   ? not known (files not read for this head yet)   │  Adds a mutex around the refresh.
-                                                          │
- Merge   ? not known (not read for this head yet)         │ THREADS 1 open · 0 waiting on you · 1 resolved · 1 outdated
- Base    ? not known (not read for this head yet)         │›  ◉ src/session.rs:84
-..............................................................c
- Shared  ? not known (files not read for this head yet)   │          let token = cache.get();
- Review  ◦ review required (as of 2m ago)                 │     +    let _guard = lock.lock();
- CI      ✗ failing (as of 2m ago)                         │     +    if token.expired() {
+ Merge   ? not known (not read for this head yet)         │ DESCRIPTION
+ Base    ? not known (not read for this head yet)         │  Adds a mutex around the refresh.
+ CI      ✗ failing · as of 2m ago                         │
 .........r
- Updated 12m ago · opened 5d ago · 3 comments · data      │     lena-s · 1h ago: This lock is held across the await.
-         from 2m ago                                      │     mkoenig · 30m ago: Good catch, moving it.
- Journey ◦─────────────────────────────────────────────◉  │   ✓ src/client.rs:12 (outdated) resolved
-.......................................................c
-         first review +4d (bot +9h) · no GitHub approval  │ ───────────────────────────────────────────────────────────────────────────────────────────────────
-         · not queued · last commit 2m ago                │ CONVERSATION not read yet
-                                                          │
- CHECKS 1 failed, 1 running, 1 not known · 1 passed · 1   │
+ Review  ◦ review required · as of 2m ago                 │ THREADS 1 open · 0 waiting on you · 1 resolved · 1 outdated
+ Journey ◦─────────────────────────────────────────────◉  │›  ◉ src/session.rs:84
+.......................................................c......c
+         first review +4d (bot +9h) · no GitHub approval  │          let token = cache.get();
+         · not queued · last commit 2m ago                │     +    let _guard = lock.lock();
+ Size    ? lines, areas, shared files not known (not read │     +    if token.expired() {
+         for this head yet)                               │     lena-s · 1h ago: This lock is held across the await.
+                                                          │     mkoenig · 30m ago: Good catch, moving it.
+ CHECKS 1 failed, 1 running, 1 not known · 1 passed · 1   │   ✓ src/client.rs:12 (outdated) resolved
 ........rrrrrrrr..ccccccccc
-        skipped · as of 1m ago                            │
-   ✗ test (linux)    failing    CI  2m ago                │
+        skipped · as of 1m ago                            │ ───────────────────────────────────────────────────────────────────────────────────────────────────
+   ✗ test (linux)    failing    CI  2m ago                │ CONVERSATION not read yet
 ...r.................rrrrrrrrr
    ◉ test (macos)    running    CI  started 2m ago        │
 ...c.................ccccccccc
@@ -52,3 +47,7 @@ ccccc...........................................................................
    - coderabbitai (bot)  commented          1h ago        │
    - akira               dismissed          1h ago        │
    ◦ org/platform        requested                        │
+                                                          │
+                                                          │
+                                                          │
+                                                          │

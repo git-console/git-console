@@ -168,6 +168,10 @@ pub struct FollowedRow {
     /// #903), as the read measured its repo. `None`: it waits on no review,
     /// main CI or release, it is muted, or its path ended.
     pub waits: Option<Waits>,
+    /// An issue whose fix is stored: the fix's own row, which its
+    /// standing rests on. The closing PRs' read has a review decision
+    /// too, from another time (NEX-449). `None` for a PR's row.
+    pub fix_row: Option<Box<PrSummary>>,
 }
 
 /// How long the thing a followed change waits on usually takes (#669,
@@ -427,6 +431,7 @@ pub(crate) mod tests {
             }),
             title: None,
             waits: None,
+            fix_row: None,
         }
     }
 

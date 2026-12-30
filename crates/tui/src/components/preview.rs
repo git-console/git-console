@@ -45,8 +45,8 @@ use std::sync::Arc;
 
 use super::Ctx;
 use super::checks;
-use super::pr_detail::{by_kind, no_decision, review_word, row_ci_word};
-use super::status::{Wait, count};
+use super::pr_detail::{by_kind, no_decision, review_word};
+use super::status::{ViewAge, Wait, count};
 use super::text::{GLUE, clean, line_width, title_rows, wrap_fact, wrap_line_to};
 use crate::event::AppEvent;
 use crate::format::{ago, duration};
@@ -317,10 +317,19 @@ struct PrFacts {
     /// The checks that need a look.
     checks: Vec<Line<'static>>,
     review: Vec<Line<'static>>,
-    /// Open PRs only.
-    merge: Vec<Line<'static>>,
+    /// Open PRs only, else empty. Not wrapped: a layout can give it the
+    /// whole width (`merge_rows`).
+    merge: Vec<Span<'static>>,
     /// The size and the labels.
     size: Vec<Line<'static>>,
+}
+
+/// The Merge fact in rows of `cols` cells; none for a PR that is not open.
+fn merge_rows(merge: Vec<Span<'static>>, cols: usize, t: &Theme) -> Vec<Line<'static>> {
+    match merge.is_empty() {
+        true => Vec::new(),
+        false => fact("Merge", merge, cols, t),
+    }
 }
 
 /// The pane's lines as a frame builds them: lines, and rows shared with
@@ -1176,11 +1185,12 @@ impl Preview {
     }
 
     /// The top block and PR `row` below the rows (#642): what the row
-    /// says at the left, CI and review at the right, so CI has one place
-    /// in every view; the merge state, then the size and the labels where
-    /// the column is shorter. A long merge state takes the whole width
-    /// under them. Then the description; how old the data is stays in the
-    /// last row.
+    /// says at the left, CI, the checks to look at, the merge state and
+    /// review at the right, so CI has one place in every view; the size
+    /// and the labels where the column is shorter. A long merge state, and
+    /// each one for a row that says nothing of its own (the list's), comes
+    /// first, at the whole width (NEX-449). Then the description; how old
+    /// the data is stays in the last row.
     #[allow(clippy::too_many_arguments)]
     fn pr_below(
         &self,
@@ -1203,27 +1213,34 @@ impl Preview {
             merge,
             size,
         } = self.pr_facts(row, read, ctx, cols, ci_label);
-        // The checks by name last: Merge names what blocks it.
-        right.extend(review);
-        // Merge on the shorter side, so no long block of the row's own
-        // puts it under the last row; at the whole width when its column
-        // would make the facts higher.
-        let shorter = left.len().min(right.len());
-        let wide = if merge.len() > 1 && shorter + merge.len() > left.len().max(right.len()) {
-            let whole = Cols {
-                fact: cols.whole,
-                ..cols
-            };
-            self.pr_facts(row, read, ctx, whole, ci_label).merge
-        } else {
-            add_to_shorter(&mut left, &mut right, merge);
-            Vec::new()
-        };
-        right.extend(checks);
-        add_to_shorter(&mut left, &mut right, size);
+        let in_column = merge_rows(merge.clone(), cols.fact, t);
         out.extend(title_row(title, refs, cols.whole, t));
+        right.extend(checks);
+        // Merge above Review; at the whole width under the title, before
+        // every fact, when its column would make the facts higher, and
+        // for the list's rows, which say nothing at the left: no long
+        // block puts it under the last row (NEX-449).
+        let high = left.len().max(right.len() + review.len());
+        let own = !left.is_empty();
+        if !own || (in_column.len() > 1 && right.len() + in_column.len() + review.len() > high) {
+            out.extend(merge_rows(merge, cols.whole, t));
+        } else {
+            right.extend(in_column);
+        }
+        if own {
+            right.extend(review);
+        } else {
+            left = std::mem::take(&mut right);
+            // Review beside CI; under it when that takes fewer rows.
+            let beside = left.len().max(review.len() + size.len());
+            if (left.len() + review.len()).max(size.len()) < beside {
+                left.extend(review);
+            } else {
+                right = review;
+            }
+        }
+        add_to_shorter(&mut left, &mut right, size);
         out.extend(columns(left, right, cols.fact));
-        out.extend(wide);
         let (more, text) = self.description(row, read, key, ctx, cols.whole);
         out.foot(&age_words(row, read, ctx.now_ms), &more, cols.whole, t);
         out.text();
@@ -1346,9 +1363,9 @@ impl Preview {
         out
     }
 
-    /// The PR's own part, as the list's preview shows it: CI (under
-    /// `ci_label`), review, merge (open PRs), size, labels, how old,
-    /// then the description.
+    /// The PR's own part, as the list's preview shows it: merge (open
+    /// PRs), CI (under `ci_label`) with the checks to look at, review,
+    /// size, labels, how old, then the description.
     #[allow(clippy::too_many_arguments)]
     fn pr_part(
         &self,
@@ -1363,10 +1380,10 @@ impl Preview {
         let t = ctx.theme;
         let cols = widths.whole;
         let facts = self.pr_facts(row, read, ctx, widths, ci_label);
+        out.extend(merge_rows(facts.merge, widths.fact, t));
         out.extend(facts.ci);
         out.extend(facts.checks);
         out.extend(facts.review);
-        out.extend(facts.merge);
         out.extend(facts.size);
         let age = age_words(row, read, ctx.now_ms);
         out.extend(padded(&Line::styled(age, t.faint), cols));
@@ -1390,14 +1407,16 @@ impl Preview {
         // The rows of a pane below the list are few (#642).
         let (cols, in_rows) = (widths.fact, !widths.two());
         let detail = detail_in(read);
+        // The foot says the row's age (`age_words`).
+        let age = ViewAge::new(ctx.now_ms, row.fetched_at_ms);
         let checks_now = current(row, detail);
         let sorted = checks_now.map(|d| (d, self.check_rows(d)));
         let sorted = sorted.as_ref().map(|(d, c)| (*d, c.as_slice()));
-        let ci = fact(ci_label, self.ci(row, sorted, ctx), cols, t);
+        let ci = fact(ci_label, self.ci(row, sorted, &age, ctx), cols, t);
         let checks = sorted.map_or_else(Vec::new, |(_, checks)| failing(checks, cols, in_rows, t));
-        let review = fact("Review", review(row, detail, ctx), cols, t);
+        let review = fact("Review", review(row, detail, &age, ctx), cols, t);
         let merge = if row.state == PrState::Open {
-            fact("Merge", merge(row, detail, read.is_some(), ctx), cols, t)
+            merge(row, detail, read.is_some(), &age, ctx)
         } else {
             Vec::new()
         };
@@ -1420,17 +1439,16 @@ impl Preview {
         }
     }
 
-    /// The CI line: the row's state, as the list shows it, and when it
-    /// was seen; then the counts of `checks`, a detail for that state.
-    /// A list the host cut says so.
+    /// The CI line: the row's state, as the list shows it, with the
+    /// counts of `checks`, a detail for that state (`checks::ci_spans`).
     fn ci(
         &self,
         row: &PrSummary,
         detail: Option<(&Detail, &[(Outcome, String)])>,
+        age: &ViewAge,
         ctx: &Ctx<'_>,
     ) -> Vec<Span<'static>> {
         let t = ctx.theme;
-        let now = ctx.now_ms;
         let Some(d) = &row.details else {
             let (g, s) = t.ci(None);
             return vec![
@@ -1440,42 +1458,22 @@ impl Preview {
                 Span::styled(" (not read yet)", t.muted),
             ];
         };
-        let (glyph, words) = match d.ci(now) {
-            CiNow::Known(state) => (t.ci(Some(state)), row_ci_word(state, d.runs).to_owned()),
-            CiNow::Unknown(why) => (t.ci(None), format!("not known ({})", why.words())),
+        let state = match d.ci(ctx.now_ms) {
+            CiNow::Known(state) => state,
+            CiNow::Unknown(why) => {
+                let (glyph, style) = t.ci(None);
+                let mut spans = vec![
+                    Span::styled(glyph, style),
+                    Span::raw(format!(" not known ({})", why.words())),
+                ];
+                spans.extend(age.after(d.ci_at_ms, t));
+                return spans;
+            }
         };
-        let mut spans = vec![
-            Span::styled(glyph.0, glyph.1),
-            Span::raw(format!(" {words}")),
-        ];
-        if let Some((det, checks)) = detail {
-            let counts: Vec<String> = [
-                Outcome::Failed,
-                Outcome::Running,
-                Outcome::Waiting,
-                Outcome::Pending,
-                Outcome::Unknown,
-                Outcome::Cancelled,
-                Outcome::Passed,
-                Outcome::Skipped,
-            ]
-            .into_iter()
-            .filter_map(|o| {
-                let n = checks.iter().filter(|(x, _)| *x == o).count();
-                (n > 0).then(|| format!("{n} {}", o.word()))
-            })
-            .collect();
-            if !counts.is_empty() {
-                spans.push(Span::styled(format!(" · {}", counts.join(", ")), t.muted));
-            }
-            if det.checks_total > det.checks.len() as u64 {
-                spans.push(Span::styled(
-                    format!(" · showing {} of {}", det.checks.len(), det.checks_total),
-                    t.warn,
-                ));
-            }
-        }
-        spans.push(Span::styled(when(now, d.ci_at_ms), t.muted));
+        let outcomes: Vec<Outcome> =
+            detail.map_or_else(Vec::new, |(_, c)| c.iter().map(|(o, _)| *o).collect());
+        let (mut spans, at_ms) = checks::ci_spans(state, d, detail.map(|(d, _)| d), &outcomes, t);
+        spans.extend(age.after(at_ms, t));
         spans
     }
 
@@ -1962,12 +1960,6 @@ pub(crate) fn padded_to(line: &Line<'_>, cols: usize, most: usize) -> (Vec<Line<
     (rows, more)
 }
 
-/// ` · ` and a time, "just now" or "12m ago". The wrap keeps it with the
-/// word before it (`wrap_fact`).
-fn when(now_ms: i64, then_ms: i64) -> String {
-    format!(" · {}", ago(now_ms, then_ms))
-}
-
 /// `parts` joined with ` · ` as one `fact`'s value (#983): each part after
 /// the first stays on one row up to its brackets, and the separator moves
 /// with it, as the PR view's rows break.
@@ -2097,7 +2089,12 @@ fn failing(
 }
 
 /// The review line, in the PR view's words.
-fn review(row: &PrSummary, detail: Option<&Detail>, ctx: &Ctx<'_>) -> Vec<Span<'static>> {
+fn review(
+    row: &PrSummary,
+    detail: Option<&Detail>,
+    age: &ViewAge,
+    ctx: &Ctx<'_>,
+) -> Vec<Span<'static>> {
     let t = ctx.theme;
     let now_review = row
         .details
@@ -2115,6 +2112,10 @@ fn review(row: &PrSummary, detail: Option<&Detail>, ctx: &Ctx<'_>) -> Vec<Span<'
         ReviewNow::Unknown => "not known (not read yet)".to_owned(),
     };
     let mut spans = vec![Span::styled(g, s), Span::raw(format!(" {words}"))];
+    // The decision's own read, as the PR view's Review line.
+    if let (true, Some(d)) = (now_review != ReviewNow::Unknown, &row.details) {
+        spans.extend(age.after(d.fetched_at_ms, t));
+    }
     if let Some(d) = detail.filter(|d| !d.requested_reviewers.is_empty()) {
         let names: Vec<String> = (d.requested_reviewers.iter())
             .map(|n| super::text::author(Some(n), ngt_proto::AuthorKind::Unknown, ctx.me))
@@ -2132,6 +2133,7 @@ fn merge(
     row: &PrSummary,
     detail: Option<&Detail>,
     answered: bool,
+    age: &ViewAge,
     ctx: &Ctx<'_>,
 ) -> Vec<Span<'static>> {
     let t = ctx.theme;
@@ -2156,7 +2158,7 @@ fn merge(
         )),
     ];
     if let (false, Some(d)) = (matches!(verdict, Verdict::NotRead), detail) {
-        spans.push(Span::styled(when(ctx.now_ms, d.fetched_at_ms), t.muted));
+        spans.extend(age.after(d.fetched_at_ms, t));
     }
     spans
 }

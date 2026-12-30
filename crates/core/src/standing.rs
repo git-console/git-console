@@ -55,6 +55,17 @@ pub struct Standing {
     pub via: Option<Via>,
 }
 
+/// The word a person reads for a stage's code (`Stage::as_str`): the code
+/// is a contract, the word is not. The first stage holds the review and
+/// the PR's own CI, so its word is "PR" (NEX-449).
+pub fn stage_word(code: &str) -> &str {
+    if code == Stage::Review.as_str() {
+        "PR"
+    } else {
+        code
+    }
+}
+
 impl Standing {
     /// `old_ms` as of `now_ms` (#899): a view that draws after the read
     /// asks this, so facts that passed their limit since look old with
@@ -1073,6 +1084,16 @@ mod tests {
     fn items(v: &mut PrView) -> &mut Vec<Item> {
         let life = v.detail.as_mut().unwrap().life.as_mut().unwrap();
         &mut life.journey.as_mut().unwrap().items
+    }
+
+    /// NEX-449: only the first stage has another word than its code, and
+    /// the code stays: it is in every JSON record.
+    #[test]
+    fn the_first_stage_reads_pr_and_its_code_stays() {
+        assert_eq!(Stage::Review.as_str(), "review");
+        assert_eq!(stage_word("review"), "PR");
+        assert_eq!(stage_word("main_ci"), "main_ci");
+        assert_eq!(stage_word("released"), "released");
     }
 
     /// Each stage and each reason, as `docs/specs/follow.md` section 1 says,

@@ -9,7 +9,7 @@ use ngt_core::changes::{self, Change, PrRead};
 use ngt_core::checks::Outcome;
 use ngt_core::landed::{BranchUnreleased, PrLanding, Unreleased};
 use ngt_core::markdown::{BodiesCode, HiddenCode};
-use ngt_core::merge::Verdict;
+use ngt_core::merge::{Blocker, Verdict};
 use ngt_core::review::{FileChangeKind, Opinions, ReviewNow, SinceReview, WriteKind, WriteTarget};
 use ngt_core::seen::{News, Opened};
 use ngt_core::session::{Command, Update};
@@ -23,9 +23,10 @@ use ratatui::widgets::Paragraph;
 use super::checks;
 use super::landed::{ci_label, placement_facts, release_words};
 use super::popup::{Choice, Filter, Look, Memory, Step};
-use super::status::{Fresh, NOT_KNOWN};
+use super::status::{Fresh, NOT_KNOWN, ViewAge};
 use super::text::{
-    clean, filled, fit, fit_middle, line_width, mark_lead, span_width, width, wrap_fact, wrap_line,
+    GLUE, clean, filled, fit, fit_middle, line_width, mark_lead, span_width, width, wrap_fact,
+    wrap_line,
 };
 use super::{Component, Ctx, Fact};
 use crate::action::Action;
@@ -165,7 +166,7 @@ const KEYS: &[Entry] = &[
     Entry {
         keys: &[Key::char('b')],
         hint: "b",
-        label: "all text / folded",
+        label: "show all / folded",
         priority: 6,
         group: Group::View,
         short: "fold",
@@ -1561,6 +1562,31 @@ impl PrDetailView {
         Shown { parts, thread_row }
     }
 
+    /// How fresh the checks and reviews are (`status`).
+    fn fresh(&self) -> Fresh<'static> {
+        Fresh {
+            at_ms: Some(self.read_at_ms()),
+            reading: self.reading,
+            connecting: false,
+            failed: self
+                .detail_error
+                .as_ref()
+                .map(|_| super::status::SYNC_FAILED),
+            stale_after_ms: 2 * ngt_core::session::schedule::DETAIL_FOCUSED.as_millis() as i64,
+            ended_ms: None,
+            no_age: None,
+            no_age_short: None,
+        }
+    }
+
+    /// When the view's data was read. Before the detail comes, the list's
+    /// summary is on screen with its age, so "no data yet" was not true
+    /// (NEX-194). A detail read stores the summary too, so then the
+    /// detail's age is the oldest.
+    fn read_at_ms(&self) -> i64 {
+        (self.detail.as_ref()).map_or(self.pr.fetched_at_ms, |d| d.fetched_at_ms)
+    }
+
     /// The viewer's unsent review (#676), under the Review line: GitHub
     /// shows a pending review to its writer alone, and people forget
     /// it. No line when there is none, or when ngt does not know (a
@@ -1592,6 +1618,8 @@ impl PrDetailView {
         let t = ctx.theme;
         let now = ctx.now_ms;
         let p = &self.pr;
+        let known = self.known(ctx);
+        let age = known.age;
         let state = state_words(p);
         let author =
             super::text::author(p.author_login.as_deref(), p.author_kind, self.me.as_deref());
@@ -1599,23 +1627,27 @@ impl PrDetailView {
         // (NEX-157): nothing above the title comes and goes.
         let title_cols = if c.two() { c.both() } else { width };
         let mut title = super::text::title_rows(&p.title, title_cols, t.title);
-        // The head the user sees, as the write confirmation names it
-        // (NEX-55, ADR 0019). Muted, as the preview's (NEX-286).
+        // Muted, as the preview's (NEX-286). The head is in the fold
+        // (`head_line`); the write confirmation names it (ADR 0019).
         let mut pr_line = Line::styled(
             format!(
-                " {} · {state} · by {}{}",
+                " {} · {state}{} · by {author} · opened {}, updated {}",
                 p.pr_ref,
-                author,
-                p.details
-                    .as_ref()
-                    .and_then(|d| d.head_sha.as_deref())
-                    .map_or(String::new(), |h| format!(
-                        " · head {}",
-                        h.chars().take(12).collect::<String>()
-                    ))
+                self.other_base(),
+                ago(now, p.created_at_ms).replace(' ', GLUE),
+                ago(now, p.updated_at_ms).replace(' ', GLUE),
             ),
             t.muted,
         );
+        pr_line.spans.extend(age.of(p.fetched_at_ms).map(|own| {
+            let own = own.replace(' ', GLUE);
+            Span::styled(format!(" ({own})"), t.muted)
+        }));
+        // The mark of a push while the view is open names the new head.
+        if self.came(&changes::Fact::Head) {
+            let head = format!(" · head {}", self.short_head());
+            pr_line.spans.push(Span::styled(head, t.muted));
+        }
         // NEX-438 (doc 69 mockup): followed, as the set says; a muted PR
         // of yours, or one not followed, says nothing.
         if let Some(f) = ctx.follows.and_then(|f| f.pr(&p.id)) {
@@ -1631,145 +1663,11 @@ impl PrDetailView {
         title.extend(self.tinted(
             &changes::Fact::Head,
             // The rows after the first keep its margin (review of #863).
-            super::text::wrap_indented(&pr_line, title_cols),
+            super::text::plain_spaces(super::text::wrap_indented(&pr_line, title_cols)),
             title_cols,
             ctx,
         ));
-        // NEX-422: the issues it closes, first in the facts.
-        let mut lines = self.fixes_lines(ctx);
-        lines.extend([self.size_line(ctx), self.areas_line(ctx), Line::raw("")]);
-        // Why it waits (NEX-79): open PRs only.
-        if p.state == PrState::Open {
-            lines.extend(self.tinted(&changes::Fact::Merge, self.merge_line(ctx, cols), cols, ctx));
-            lines.extend(self.tinted(&changes::Fact::Base, self.base_rows(ctx, cols), cols, ctx));
-            lines.extend(self.shared_line(ctx, cols));
-        }
-        match &p.details {
-            None => {
-                let (g, s) = t.review(ReviewNow::Unknown);
-                lines.push(Line::from(vec![
-                    label("Review", t),
-                    Span::styled(g, s),
-                    Span::raw(" not known"),
-                ]));
-                let (g, s) = t.ci(None);
-                lines.push(Line::from(vec![
-                    label("CI", t),
-                    Span::styled(g, s),
-                    Span::raw(" not known"),
-                ]));
-            }
-            Some(d) => {
-                let when = format!(" (as of {})", ago(now, d.fetched_at_ms));
-                let (g, s) = t.review(d.review_now());
-                // NEX-263: who said what, people and bots apart, on its
-                // own line under GitHub's decision.
-                let split = |o: Option<Opinions>| split_line(o, t);
-                let (words, split) = match d.review_now() {
-                    ReviewNow::Decision(decision) => (
-                        format!(" {}{when}", review_word(decision)),
-                        split(d.opinions),
-                    ),
-                    ReviewNow::NoDecision(o) => {
-                        (format!(" {}{when}", self.no_decision(o)), split(Some(o)))
-                    }
-                    // NEX-90: a decision ngt could not read. NEX-151: with
-                    // no decision, what reviewers said is not read yet.
-                    ReviewNow::Unknown => (
-                        format!(" not known ({})", ngt_core::ci::Why::NotRead.words()),
-                        None,
-                    ),
-                };
-                let mut review = hang(
-                    Line::from(vec![
-                        label("Review", t),
-                        Span::styled(g, s),
-                        Span::raw(words),
-                    ]),
-                    cols,
-                );
-                review.extend(split.into_iter().flat_map(|l| hang(l, cols)));
-                lines.extend(self.tinted(&changes::Fact::Review, review, cols, ctx));
-                lines.extend(self.pending_line(ctx));
-                // A kept state shows when it was seen (NEX-75). Where
-                // waiting workflows make it differ from GitHub's rollup,
-                // say what GitHub says (NEX-89).
-                let host = d.host_differs().map_or(String::new(), |h| {
-                    format!("; GitHub's rollup says {}", ci_word(h))
-                });
-                let (glyph, words) = match d.ci(now) {
-                    ngt_core::ci::CiNow::Known(state) => (
-                        t.ci(Some(state)),
-                        format!(
-                            " {} (as of {}{host})",
-                            row_ci_word(state, d.runs),
-                            ago(now, d.ci_at_ms)
-                        ),
-                    ),
-                    // NEX-231: "checking" only while a read runs. A walk
-                    // or a read that failed left them unread.
-                    ngt_core::ci::CiNow::Unknown(ngt_core::ci::Why::NotChecked)
-                        if self.detail_error.is_some() =>
-                    {
-                        let words = " not known (workflows that wait for approval not read: \
-                                     the last sync failed)";
-                        (t.ci(None), words.to_owned())
-                    }
-                    ngt_core::ci::CiNow::Unknown(ngt_core::ci::Why::NotChecked) if self.reading => {
-                        let words = " not known (checking for workflows that wait for approval)";
-                        (t.ci(None), words.to_owned())
-                    }
-                    ngt_core::ci::CiNow::Unknown(why) => {
-                        (t.ci(None), format!(" not known ({})", why.words()))
-                    }
-                };
-                let ci = Line::from(vec![
-                    label("CI", t),
-                    Span::styled(glyph.0, glyph.1),
-                    Span::raw(words),
-                ]);
-                lines.extend(self.tinted(&changes::Fact::Ci, hang(ci, cols), cols, ctx));
-                lines.extend(self.stack_line(d, ctx));
-            }
-        }
-        if !p.labels.is_empty() {
-            let names: Vec<String> = p.labels.iter().map(|l| clean(&l.name)).collect();
-            lines.push(Line::from(vec![
-                label("Labels", t),
-                Span::raw(names.join(", ")),
-            ]));
-        }
-        lines.push(Line::from(vec![
-            label("Updated", t),
-            Span::styled(
-                format!(
-                    "{} · opened {} · {} · data from {}",
-                    ago(now, p.updated_at_ms),
-                    ago(now, p.created_at_ms),
-                    super::status::count(p.comments_count, "comment", "comments"),
-                    ago(now, p.fetched_at_ms)
-                ),
-                t.muted,
-            ),
-        ]));
-        // NEX-315: what is new since the last visit, under its age.
-        lines.extend(self.looked_line(ctx));
-        // NEX-385 (founder 2026-11-14, layout A): the PR's journey, under
-        // its facts, where the Life line was (NEX-263).
-        let journey = self.journey_lines(ctx, cols);
-        let journey = journey.into_iter().flat_map(|l| hang(l, cols)).collect();
-        lines.extend(self.tinted(&changes::Fact::Journey, journey, cols, ctx));
-        // #672: what was checked on the head, under where it stands.
-        let head = p.details.as_ref().and_then(|d| d.head_sha.as_deref());
-        lines.extend(super::checked::block(
-            self.checked.as_ref(),
-            head,
-            self.me.as_deref(),
-            now,
-            t,
-        ));
-        // Each fact wraps under its text, not under its label.
-        let lines: Vec<Line<'static>> = lines.into_iter().flat_map(|l| hang(l, cols)).collect();
+        let lines = self.fact_rows(&known, ctx, cols);
         let rule = Line::styled(
             format!(" {}", t.icons.rule.repeat(c.text.saturating_sub(2))),
             t.rule,
@@ -1810,7 +1708,7 @@ impl PrDetailView {
             middle.extend(since);
             middle.push(Line::raw(""));
         }
-        let (detail, threads) = self.detail_lines(ctx, c);
+        let (detail, threads) = self.detail_lines(&known, ctx, c);
         // The threads go between `middle` and `tail`.
         let mut tail: Vec<Line<'static>> = self
             .detail
@@ -1832,9 +1730,8 @@ impl PrDetailView {
         // are wrapped already (`hang`): they are moved, not wrapped again.
         let wrapped = |lines: &[Line<'_>], cols| std::rc::Rc::new(wrap_all(lines, cols));
         let mut head_of_threads = Vec::new();
-        if c.two() {
-            title.push(Line::raw(""));
-        } else if threads.is_some() {
+        title.push(Line::raw(""));
+        if !c.two() && threads.is_some() {
             head_of_threads.push(Line::raw(""));
         }
         head_of_threads.extend(threads.into_iter().flat_map(|l| {
@@ -1850,6 +1747,312 @@ impl PrDetailView {
             threads: wrapped(&head_of_threads, c.text),
             tail: std::rc::Rc::new(tail),
         }
+    }
+
+    /// The PR's facts, each said once, in the order to act on them
+    /// (NEX-449): what blocks the merge, then CI, review and the path; an
+    /// ended PR's path first. What a reader seldom needs is in the fold
+    /// (`b`), which says every fact whole. Each fact wraps under its text,
+    /// not under its label.
+    fn fact_rows(&self, known: &Known<'_>, ctx: &Ctx<'_>, cols: usize) -> Vec<Line<'static>> {
+        let t = ctx.theme;
+        let age = &known.age;
+        let p = &self.pr;
+        let open = p.state == PrState::Open;
+        // NEX-385: the PR's journey; NEX-438: its Path.
+        let journey = || {
+            let rows = self.journey_lines(known, ctx, cols);
+            let rows = rows.into_iter().flat_map(|l| hang(l, cols)).collect();
+            self.tinted(&changes::Fact::Journey, rows, cols, ctx)
+        };
+        let mut lines = Vec::new();
+        let base_shows = open && (self.full || self.base_matters(known));
+        // Why it waits (NEX-79): open PRs only.
+        if open {
+            let merge = self.merge_line(known, ctx, cols);
+            lines.extend(self.tinted(&changes::Fact::Merge, merge, cols, ctx));
+            if base_shows {
+                let base = self.base_rows(age, ctx, cols);
+                lines.extend(self.tinted(&changes::Fact::Base, base, cols, ctx));
+            }
+        } else {
+            lines.extend(journey());
+        }
+        let ci = hang(self.ci_line(known, ctx), cols);
+        lines.extend(self.tinted(&changes::Fact::Ci, ci, cols, ctx));
+        let review = self.review_rows(age, ctx, cols);
+        lines.extend(self.tinted(&changes::Fact::Review, review, cols, ctx));
+        lines.extend(self.pending_line(ctx));
+        lines.extend((p.details.as_ref()).and_then(|d| self.stack_line(d, age, ctx)));
+        if open {
+            lines.extend(journey());
+        }
+        // NEX-422: the issues it closes.
+        lines.extend(self.fixes_lines(ctx));
+        if self.full {
+            lines.extend([self.size_line(ctx), self.areas_line(ctx)]);
+            if open {
+                lines.extend(self.shared_line(ctx, cols));
+            }
+        } else {
+            lines.extend(self.size_rows(ctx, cols));
+        }
+        if !p.labels.is_empty() {
+            let names: Vec<String> = p.labels.iter().map(|l| clean(&l.name)).collect();
+            lines.push(Line::from(vec![
+                label("Labels", t),
+                Span::raw(names.join(", ")),
+            ]));
+        }
+        if self.full {
+            lines.push(self.head_line(ctx));
+        }
+        // NEX-315: what is new since the last visit.
+        lines.extend(self.looked_line(ctx));
+        // #672: what was checked on the head, under where it stands: the
+        // whole block in the fold, else what it adds to the facts above.
+        let head = p.details.as_ref().and_then(|d| d.head_sha.as_deref());
+        let (checked, me) = (self.checked.as_ref(), self.me.as_deref());
+        lines.extend(if self.full {
+            super::checked::block(checked, head, me, age, t)
+        } else {
+            let said = super::checked::Said {
+                // Only an open PR has the Merge line that says it.
+                missing: open
+                    && (known.blockers.iter())
+                        .any(|b| matches!(b, Blocker::RequiredChecksMissing(_))),
+                base: base_shows,
+            };
+            super::checked::adds(checked, head, me, said, age, t)
+        });
+        lines.into_iter().flat_map(|l| hang(l, cols)).collect()
+    }
+
+    /// What several facts rest on, computed once for one build.
+    fn known(&self, ctx: &Ctx<'_>) -> Known<'_> {
+        let (verdict, blockers) = ngt_core::merge::of(&self.pr, self.detail.as_ref());
+        Known {
+            age: self.view_age(ctx),
+            verdict,
+            blockers,
+            checks: self.detail.as_ref().map(checks::newest_sorted),
+        }
+    }
+
+    /// ` · into release/2`: the branch the PR merges into, when it is not
+    /// the repo's default branch, or when ngt does not know the default.
+    /// Nothing for the default, or while the base is not known.
+    fn other_base(&self) -> String {
+        use ngt_core::drift::Drift;
+        let base = (self.pr.details.as_ref()).and_then(|d| d.base_ref.as_deref());
+        let Some(base) = base else {
+            return String::new();
+        };
+        let landed = self.landing.as_ref().and_then(|l| l.branch.as_deref());
+        let default = match (landed, &self.drift) {
+            (Some(branch), _) => branch == base,
+            (None, Some(Drift::Read(m))) => m.base == base && m.base_is_default,
+            _ => false,
+        };
+        if default {
+            return String::new();
+        }
+        format!(" · into{GLUE}{}", clean(base))
+    }
+
+    /// The view's age, which its header says, for the facts under it.
+    /// Each fact says its own when the data is past due, also while a read
+    /// runs: the header then says "updating", and the facts are as old as
+    /// before. So it does when the last read failed.
+    fn view_age(&self, ctx: &Ctx<'_>) -> ViewAge {
+        let fresh = self.fresh();
+        let old = fresh.past_due(ctx.now_ms) || fresh.failed.is_some() || ctx.blocked.is_some();
+        ViewAge::new(ctx.now_ms, self.read_at_ms()).each(old)
+    }
+
+    /// The Base line shows (NEX-449): GitHub says it conflicts, or has not
+    /// said, the merge waits for an update from the base, or what landed
+    /// since touches the PR's files, may touch them, or was not read
+    /// (`drift::matters`). Else it is in the fold.
+    fn base_matters(&self, known: &Known<'_>) -> bool {
+        let mergeable = ngt_core::merge::mergeable(&self.pr, self.detail.as_ref());
+        !matches!(mergeable, Some((Mergeable::Mergeable, _)))
+            || known.blockers.contains(&Blocker::BehindBase)
+            || self.drift.as_ref().is_some_and(super::drift::matters)
+    }
+
+    /// The Review line: GitHub's decision, then who said what, people and
+    /// bots apart (NEX-263), in its row when it fits.
+    fn review_rows(&self, age: &ViewAge, ctx: &Ctx<'_>, cols: usize) -> Vec<Line<'static>> {
+        let t = ctx.theme;
+        let details = self.pr.details.as_ref();
+        let review = details.map_or(ReviewNow::Unknown, |d| d.review_now());
+        let (words, opinions) = match review {
+            ReviewNow::Decision(decision) => (
+                review_word(decision).to_owned(),
+                details.and_then(|d| d.opinions),
+            ),
+            ReviewNow::NoDecision(o) => (self.no_decision(o), Some(o)),
+            // NEX-90: a decision ngt could not read. NEX-151: with no
+            // decision, what reviewers said is not read yet.
+            ReviewNow::Unknown => (
+                match details {
+                    Some(_) => format!("not known ({})", ngt_core::ci::Why::NotRead.words()),
+                    None => "not known".to_owned(),
+                },
+                None,
+            ),
+        };
+        let (glyph, style) = t.review(review);
+        let mut line = Line::from(vec![
+            label("Review", t),
+            Span::styled(glyph, style),
+            Span::raw(format!(" {words}")),
+        ]);
+        if let (true, Some(d)) = (review != ReviewNow::Unknown, details) {
+            line.spans.extend(age.after(d.fetched_at_ms, t));
+        }
+        let Some(mut split) = split_line(opinions, t) else {
+            return hang(line, cols);
+        };
+        let lead = split.spans.remove(0);
+        if line_width(&line) + line_width(&split) <= cols {
+            line.spans.extend(split.spans);
+            return vec![line];
+        }
+        split.spans.insert(0, lead);
+        let mut rows = hang(line, cols);
+        rows.extend(hang(split, cols));
+        rows
+    }
+
+    /// The CI line: the state and how many checks are in each, or why it
+    /// is not known.
+    fn ci_line(&self, known: &Known<'_>, ctx: &Ctx<'_>) -> Line<'static> {
+        let t = ctx.theme;
+        let mut spans = vec![label("CI", t)];
+        let unknown = |mut spans: Vec<Span<'static>>, why: String| {
+            let (glyph, style) = t.ci(None);
+            spans.extend([Span::styled(glyph, style), Span::raw(why)]);
+            Line::from(spans)
+        };
+        let Some(d) = &self.pr.details else {
+            return unknown(spans, " not known".into());
+        };
+        match d.ci(ctx.now_ms) {
+            ngt_core::ci::CiNow::Known(state) => {
+                let detail = super::preview::current(&self.pr, self.detail.as_ref());
+                let sorted = known.checks.as_ref().filter(|_| detail.is_some());
+                let outcomes: Vec<Outcome> = sorted.map_or_else(Vec::new, |(checks, _)| {
+                    checks.iter().map(|(o, _)| *o).collect()
+                });
+                let (ci, at_ms) = checks::ci_spans(state, d, detail, &outcomes, t);
+                spans.extend(ci);
+                // Where waiting workflows make it differ from GitHub's
+                // rollup, say what GitHub says (NEX-89).
+                spans.extend(
+                    d.host_differs()
+                        .map(|h| Span::raw(format!(" · GitHub's rollup says {}", ci_word(h)))),
+                );
+                // A kept state shows when it was seen (NEX-75).
+                spans.extend(known.age.after(at_ms, t));
+                Line::from(spans)
+            }
+            // NEX-231: "checking" only while a read runs. A walk or a
+            // read that failed left them unread.
+            ngt_core::ci::CiNow::Unknown(ngt_core::ci::Why::NotChecked)
+                if self.detail_error.is_some() =>
+            {
+                let why = " not known (workflows that wait for approval not read: \
+                           the last sync failed)";
+                unknown(spans, why.into())
+            }
+            ngt_core::ci::CiNow::Unknown(ngt_core::ci::Why::NotChecked) if self.reading => {
+                let why = " not known (checking for workflows that wait for approval)";
+                unknown(spans, why.into())
+            }
+            ngt_core::ci::CiNow::Unknown(why) => {
+                unknown(spans, format!(" not known ({})", why.words()))
+            }
+        }
+    }
+
+    fn short_head(&self) -> String {
+        (self.pr.details.as_ref())
+            .and_then(|d| d.head_sha.as_deref())
+            .map_or("not known".to_owned(), |h| h.chars().take(12).collect())
+    }
+
+    /// In the fold: the head commit, the comments, and when the PR's row
+    /// was read.
+    fn head_line(&self, ctx: &Ctx<'_>) -> Line<'static> {
+        let t = ctx.theme;
+        let p = &self.pr;
+        Line::from(vec![
+            label("Head", t),
+            Span::raw(self.short_head()),
+            Span::styled(
+                format!(
+                    " · {} · data from {}",
+                    super::status::count(p.comments_count, "comment", "comments"),
+                    ago(ctx.now_ms, p.fetched_at_ms)
+                ),
+                t.muted,
+            ),
+        ])
+    }
+
+    /// Size, areas and shared files in one fact (NEX-449). It names no
+    /// file in common only by its absence, so what was not read or
+    /// compared always says so; the fold has the sentences.
+    fn size_rows(&self, ctx: &Ctx<'_>, cols: usize) -> Vec<Line<'static>> {
+        let t = ctx.theme;
+        let details = self.pr.details.as_ref();
+        let areas = details.and_then(|d| d.areas.as_ref());
+        let overlap = (self.overlap.as_ref()).filter(|_| self.pr.state == PrState::Open);
+        let mut parts: Vec<Vec<Span<'static>>> = Vec::new();
+        let mut unknown = Vec::new();
+        match details.and_then(|d| d.size) {
+            Some(s) => parts.push(size_spans(s, t)),
+            None => unknown.push("lines"),
+        }
+        if let Some(e) = &self.files_error {
+            let words = format!("{} files not read: {}", t.icons.bad, clean(e));
+            parts.push(vec![Span::styled(words, t.alert)]);
+        } else if let Some(a) = areas {
+            let shown = a.areas.iter().take(AREAS_SHOWN);
+            parts.extend(
+                shown.map(|(area, n)| vec![Span::raw(clean(&format!("{} {n}", area.label())))]),
+            );
+            let more = a.areas.len().saturating_sub(AREAS_SHOWN);
+            if more > 0 {
+                parts.push(vec![Span::raw(format!("+{more} more"))]);
+            }
+            if !a.complete() {
+                let words = format!("only the first {} of {} files read", a.listed, a.total);
+                parts.push(vec![Span::styled(words, t.warn)]);
+            }
+        } else {
+            unknown.push("areas");
+        }
+        match overlap {
+            Some(o) => parts.extend(shared_parts(o, areas.is_some_and(|a| !a.complete()), t)),
+            None if self.pr.state == PrState::Open && self.files_error.is_none() => {
+                unknown.push("shared files");
+            }
+            None => {}
+        }
+        if !unknown.is_empty() {
+            parts.push(vec![Span::styled(
+                format!(
+                    "{} {} not known (not read for this head yet)",
+                    t.icons.unknown,
+                    unknown.join(", ")
+                ),
+                t.muted,
+            )]);
+        }
+        labelled_rows(label("Size", t), parts, cols)
     }
 
     /// The Fixes line (NEX-422): each issue the PR closes, as stored,
@@ -1964,6 +2167,7 @@ impl PrDetailView {
     fn stack_line(
         &self,
         d: &ngt_core::cache::PrDetailsView,
+        age: &ViewAge,
         ctx: &Ctx<'_>,
     ) -> Option<Line<'static>> {
         let t = ctx.theme;
@@ -1982,11 +2186,9 @@ impl PrDetailView {
                             .stack_layers
                             .as_ref()?
                             .below(place, self.pr.pr_ref.number)?;
-                        Some(format!(
-                            "{} (as of {})",
-                            b.words(),
-                            ago(ctx.now_ms, x.fetched_at_ms)
-                        ))
+                        let own = age.of(x.fetched_at_ms);
+                        let own = own.map_or(String::new(), |own| format!(" ({own})"));
+                        Some(format!("{}{own}", b.words()))
                     })
                     .unwrap_or_else(|| "layers below not known".to_owned());
                 format!(
@@ -2016,7 +2218,7 @@ impl PrDetailView {
     ///
     /// Where the PR stands is known: its Path in the place of the track
     /// (NEX-438), and the stages under it.
-    fn journey_lines(&self, ctx: &Ctx<'_>, cols: usize) -> Vec<Line<'static>> {
+    fn journey_lines(&self, known: &Known<'_>, ctx: &Ctx<'_>, cols: usize) -> Vec<Line<'static>> {
         use ngt_core::journey::{self, Kind, State, Why};
         use ngt_core::landed::{Ci, Release};
         use ngt_core::standing::{Stage, Track};
@@ -2027,7 +2229,7 @@ impl PrDetailView {
             return match &self.standing {
                 Some(s) => {
                     let words = Span::styled(" stage times not read yet", t.muted);
-                    self.path_lines(s, vec![vec![unread, words]], ctx, cols)
+                    self.path_lines(s, vec![vec![unread, words]], known, ctx, cols)
                 }
                 None => {
                     let words = Span::styled(" not read yet", t.muted);
@@ -2361,7 +2563,7 @@ impl PrDetailView {
 
         // An open PR: how long its current entry is in the queue (not the
         // sum, which `pr status` gives), then its last commit (founder
-        // 2026-11-14). The Updated line says when it opened. The stored
+        // 2026-11-14). The PR's own line says when it opened. The stored
         // head time is the commit's date, not a push: the words say so
         // (review of #577). None stored: none said.
         if open {
@@ -2393,7 +2595,7 @@ impl PrDetailView {
             })
             .collect();
         if let Some(s) = &self.standing {
-            return self.path_lines(s, parts, ctx, cols);
+            return self.path_lines(s, parts, known, ctx, cols);
         }
         let mut out = vec![track];
         out.extend(labelled_rows(Span::raw(" ".repeat(LABEL_W)), parts, cols));
@@ -2406,16 +2608,27 @@ impl PrDetailView {
         &self,
         standing: &ngt_core::standing::Standing,
         stages: Vec<Vec<Span<'static>>>,
+        known: &Known<'_>,
         ctx: &Ctx<'_>,
         cols: usize,
     ) -> Vec<Line<'static>> {
         let t = ctx.theme;
         let room = cols.saturating_sub(LABEL_W).max(10);
-        let [track, words] = super::follow::block(Some(standing), ctx.now_ms, room, t);
+        let approval = super::follow::approval(&self.pr, Some(&known.verdict));
+        let [track, words] = super::follow::block(Some(standing), approval, ctx.now_ms, room, t);
         let said: String = words.spans.iter().map(|s| s.content.as_ref()).collect();
         let mut first = vec![label("Path", t)];
         first.extend(track.spans);
         let pad = || Span::raw(" ".repeat(LABEL_W));
+        // An open PR waits on Merge, CI and Review, which say it. The
+        // words show when they add to that; the fold has them all.
+        if self.pr.state == PrState::Open && !self.full {
+            let mut out = vec![Line::from(first)];
+            if self.path_adds(standing, &known.verdict, ctx.now_ms) {
+                out.extend(labelled_rows(pad(), vec![words.spans], cols));
+            }
+            return out;
+        }
         let mut words = words.spans;
         // How many commits wait, beside "not released" (NEX-407).
         let waiting = (self.waiting())
@@ -2447,6 +2660,26 @@ impl PrDetailView {
         }
         out.extend(labelled_rows(pad(), stages, cols));
         out
+    }
+
+    /// Whether an open PR's Path words say what no other line does
+    /// (NEX-449): auto-merge (on its path or off it: an approval can merge
+    /// the PR), that it left the queue, a track that is not known, the age
+    /// of old facts, or a block the Merge line does not know.
+    fn path_adds(&self, s: &ngt_core::standing::Standing, verdict: &Verdict, now_ms: i64) -> bool {
+        use ngt_core::standing::{Off, Stage, Track, Via};
+        if s.via == Some(Via::AutoMerge) {
+            return true;
+        }
+        let said = match (&s.track, s.stage) {
+            // CI and Review say them.
+            (Track::Off(Off::ChecksFail(_) | Off::ChangesRequested), _) => true,
+            (Track::Off(Off::Conflict | Off::Blocked(_)), _) => *verdict == Verdict::Blocked,
+            (Track::On, Stage::Draft | Stage::Review) => true,
+            (Track::On, Stage::Queue) => matches!(verdict, Verdict::InQueue(_)),
+            _ => false,
+        };
+        !said || s.old_at(now_ms).is_some()
     }
 
     /// What waits to ship beside the PR while no release holds it
@@ -2524,17 +2757,11 @@ impl PrDetailView {
                 Span::styled(t.icons.unknown, t.muted),
                 Span::styled(" not known (not read for this head yet)", t.muted),
             ]),
-            Some(s) => Line::from(vec![
-                label("Size", t),
-                Span::styled(format!("+{}", s.additions), t.added),
-                Span::raw(" "),
-                Span::styled(format!("{}{}", t.icons.minus, s.deletions), t.removed),
-                Span::raw(format!(
-                    " in {} file{}",
-                    s.changed_files,
-                    if s.changed_files == 1 { "" } else { "s" }
-                )),
-            ]),
+            Some(s) => {
+                let mut spans = vec![label("Size", t)];
+                spans.extend(size_spans(s, t));
+                Line::from(spans)
+            }
         }
     }
 
@@ -2669,7 +2896,7 @@ impl PrDetailView {
     /// answer for this head; still checking or not read is unknown.
     /// Base drift follows in the same row (NEX-387, NEX-411: founder
     /// 2026-11-15), only when the base moved or its state is not known.
-    fn base_rows(&self, ctx: &Ctx<'_>, cols: usize) -> Vec<Line<'static>> {
+    fn base_rows(&self, age: &ViewAge, ctx: &Ctx<'_>, cols: usize) -> Vec<Line<'static>> {
         let t = ctx.theme;
         let base = self
             .pr
@@ -2698,14 +2925,11 @@ impl PrDetailView {
         };
         let mut first = vec![Span::styled(glyph, style), Span::raw(format!(" {words}"))];
         if let Some((_, at)) = mergeable {
-            first.push(Span::styled(
-                format!(" (as of {})", ago(ctx.now_ms, at)),
-                t.muted,
-            ));
+            first.extend(age.within(at, t));
         }
         let mut parts = vec![first];
         if let Some(drift) = &self.drift {
-            parts.extend(super::drift::parts(drift, mergeable.map(|(_, at)| at), ctx));
+            parts.extend(super::drift::parts(drift, age, ctx));
         }
         labelled_rows(label("Base", t), parts, cols)
     }
@@ -2762,13 +2986,13 @@ impl PrDetailView {
 
     /// The Merge line (NEX-79): GitHub's merge state, and for a blocked
     /// PR what blocks it, in the order to act on it.
-    fn merge_line(&self, ctx: &Ctx<'_>, cols: usize) -> Vec<Line<'static>> {
+    fn merge_line(&self, known: &Known<'_>, ctx: &Ctx<'_>, cols: usize) -> Vec<Line<'static>> {
         let t = ctx.theme;
-        let (verdict, blockers) = ngt_core::merge::of(&self.pr, self.detail.as_ref());
+        let verdict = &known.verdict;
         // Nothing read for this head: no time to give.
-        let when = match (&verdict, &self.detail) {
-            (Verdict::NotRead, _) | (_, None) => String::new(),
-            (_, Some(d)) => format!(" · as of {}", ago(ctx.now_ms, d.fetched_at_ms)),
+        let when = match (verdict, &self.detail) {
+            (Verdict::NotRead, _) | (_, None) => None,
+            (_, Some(d)) => known.age.after(d.fetched_at_ms, t),
         };
         let (glyph, style) = match verdict {
             Verdict::Ready => (t.icons.ok, t.good),
@@ -2776,13 +3000,13 @@ impl PrDetailView {
             Verdict::InQueue(_) => (t.icons.pending, t.pending),
             Verdict::Unknown | Verdict::NotRead => (t.icons.unknown, t.muted),
         };
-        let words = merge_words(&verdict, &blockers);
+        let words = merge_words(verdict, &known.blockers);
         // Wrapped rows start under the text, not under "Merge".
-        let text = Line::from(vec![
+        let mut text = Line::from(vec![
             Span::styled(glyph, style),
             Span::raw(format!(" {words}")),
-            Span::styled(when, t.muted),
         ]);
+        text.spans.extend(when);
         under_label("Merge", text, cols, t)
     }
 
@@ -2792,6 +3016,7 @@ impl PrDetailView {
     /// unknown.
     fn detail_lines(
         &self,
+        known: &Known<'_>,
         ctx: &Ctx<'_>,
         c: Columns,
     ) -> (Vec<Line<'static>>, Option<Line<'static>>) {
@@ -2807,7 +3032,7 @@ impl PrDetailView {
         let landed: Vec<Line<'static>> = (self.landing.as_ref())
             .filter(|_| self.standing.is_none())
             .map_or_else(Vec::new, |l| hang(self.landed_line(l, ctx), cols));
-        let Some(d) = &self.detail else {
+        let (Some(d), Some((checks, replaced))) = (&self.detail, &known.checks) else {
             // Before the checks load, the landing still shows.
             out.extend(landed);
             if self.detail_error.is_none() && !self.missing {
@@ -2828,22 +3053,27 @@ impl PrDetailView {
         // check. Both list a cancelled one: it can be why CI fails
         // (NEX-303). Only the newest run of each check counts (NEX-89).
         let row = self.pr.details.as_ref();
-        let (checks, replaced) = checks::newest_sorted(d);
         // #676: which checks must pass before the merge, by `ngt ci`'s rule.
-        let required = checks::required(&self.pr, d, &checks);
+        let required = checks::required(&self.pr, d, checks);
         out.push(checks::summary_line(
-            &checks, &required, replaced, d, row, now, t,
+            checks,
+            &required,
+            *replaced,
+            row,
+            known.age.of(d.checks_at_ms),
+            now,
+            t,
         ));
         out.extend(checks::head_note(d, row, t));
         out.extend(checks::waiting_note(row, t));
         // #669: what the PR's running checks wait on.
-        if let Some(words) = checks::last_words(&checks, d, row) {
+        if let Some(words) = checks::last_words(checks, d, row) {
             out.push(checks::last_line(&words, cols, t));
         }
         let mut listed: Vec<(Outcome, &ngt_core::cache::CheckRecord, Option<bool>)> = checks
-            .into_iter()
+            .iter()
             .zip(required)
-            .map(|((o, c), r)| (o, c, r))
+            .map(|(&(o, c), r)| (o, c, r))
             .collect();
         if !c.two() {
             listed.retain(|(o, ..)| o.needs_look());
@@ -3300,6 +3530,18 @@ impl PrDetailView {
     }
 }
 
+/// What several facts of the view rest on, computed once for a build: the
+/// merge state is asked for by five of them, and a PR can have 2,000
+/// checks to sort.
+struct Known<'a> {
+    age: ViewAge,
+    verdict: Verdict,
+    blockers: Vec<Blocker>,
+    /// The newest run of each check, worst first, and how many runs they
+    /// replaced (`checks::newest_sorted`). `None`: no detail.
+    checks: Option<(Vec<(Outcome, &'a ngt_core::cache::CheckRecord)>, usize)>,
+}
+
 /// A fact that can wrap: its label, then `text` in rows that start
 /// under the text, not under the label.
 fn under_label(
@@ -3406,11 +3648,11 @@ pub(super) fn wait_span(ms: i64) -> String {
 /// (NEX-294).
 pub(super) fn hang(mut line: Line<'static>, cols: usize) -> Vec<Line<'static>> {
     if line_width(&line) <= cols {
-        return vec![line];
+        return super::text::plain_spaces(vec![line]);
     }
     let lead_w = line.spans.first().map_or(0, span_width);
     if line.spans.len() < 2 || lead_w * 2 >= cols {
-        return super::text::wrap_indented(&line, cols);
+        return super::text::plain_spaces(super::text::wrap_indented(&line, cols));
     }
     let lead = line.spans.remove(0);
     wrap_fact(&line, cols - lead_w)
@@ -3431,6 +3673,62 @@ pub(super) fn hang(mut line: Line<'static>, cols: usize) -> Vec<Line<'static>> {
 fn cut(shown: usize, total: u64, what: &str, t: &crate::theme::Theme) -> Option<Line<'static>> {
     (total > shown as u64)
         .then(|| Line::styled(format!("   showing {shown} of {total} {what}"), t.warn))
+}
+
+/// `+74 −16 in 5 files`, in the diff's tones.
+fn size_spans(s: ngt_core::cache::Size, t: &crate::Theme) -> Vec<Span<'static>> {
+    let files = if s.changed_files == 1 { "" } else { "s" };
+    vec![
+        Span::styled(format!("+{}", s.additions), t.added),
+        Span::raw(" "),
+        Span::styled(format!("{}{}", t.icons.minus, s.deletions), t.removed),
+        Span::raw(format!(" in {} file{files}", s.changed_files)),
+    ]
+}
+
+/// The open PRs on its base that change the same files (NEX-173), short:
+/// `1 file shared with #4815`. `cut_said`: the fact says already that
+/// only its first files were read.
+fn shared_parts(
+    o: &ngt_core::overlap::ForPr,
+    cut_said: bool,
+    t: &crate::Theme,
+) -> Vec<Vec<Span<'static>>> {
+    let mut parts = Vec::new();
+    match o.with.as_slice() {
+        [] => {}
+        [(pr, paths)] => parts.push(vec![Span::styled(
+            format!(
+                "{} shared with #{}",
+                count(paths.len(), "file"),
+                pr.pr_ref.number
+            ),
+            t.notable,
+        )]),
+        all => {
+            let mut words: Vec<String> = (all.iter().take(SHARED_SHOWN))
+                .map(|(pr, paths)| {
+                    format!("#{} ({})", pr.pr_ref.number, count(paths.len(), "file"))
+                })
+                .collect();
+            let more = all.len().saturating_sub(words.len());
+            if more > 0 {
+                words.push(format!("{more} more"));
+            }
+            parts.push(vec![Span::styled(
+                format!("files shared with {}", words.join(", ")),
+                t.notable,
+            )]);
+        }
+    }
+    if !o.complete && !cut_said {
+        parts.push(vec![Span::styled("only its first files compared", t.warn)]);
+    }
+    if o.not_known > 0 {
+        let words = format!("files of {} not known", count(o.not_known, "open PR"));
+        parts.push(vec![Span::styled(words, t.warn)]);
+    }
+    parts
 }
 
 /// `1 file`, `2 files`; `1 new reply`, `2 new replies`.
@@ -3850,27 +4148,7 @@ impl Component for PrDetailView {
     /// the detail read runs, STALE after two missed polls, red when the
     /// last read failed.
     fn status(&self, ctx: &Ctx<'_>) -> Line<'static> {
-        // Before the detail comes, the list's summary is on screen with
-        // its age, so "no data yet" was not true (NEX-194). A detail read
-        // stores the summary too, so then the detail's age is the oldest.
-        Fresh {
-            at_ms: Some(
-                self.detail
-                    .as_ref()
-                    .map_or(self.pr.fetched_at_ms, |d| d.fetched_at_ms),
-            ),
-            reading: self.reading,
-            connecting: false,
-            failed: self
-                .detail_error
-                .as_ref()
-                .map(|_| super::status::SYNC_FAILED),
-            stale_after_ms: 2 * ngt_core::session::schedule::DETAIL_FOCUSED.as_millis() as i64,
-            ended_ms: None,
-            no_age: None,
-            no_age_short: None,
-        }
-        .line(ctx)
+        self.fresh().line(ctx)
     }
 
     /// NEX-291: the PR's state, its CI as the facts below say it, and
@@ -3964,15 +4242,6 @@ impl Component for PrDetailView {
             OUTLINE => threads > 0,
             // With no thread, Enter opens the diff, as `d` (NEX-271).
             GOTO => true,
-            FULL => {
-                self.doc.as_ref().is_some_and(|d| !d.lines.is_empty())
-                    || self
-                        .detail
-                        .as_ref()
-                        .and_then(|d| d.conversation.as_ref())
-                        .is_some_and(|c| !c.comments.is_empty())
-                    || threads > 0
-            }
             REPLY | RESOLVE => loaded && threads > 0,
             BASE_MOVED => !self.drift_rows().is_empty(),
             ISSUE => self.fixes.as_ref().is_some_and(|f| !f.is_empty()),

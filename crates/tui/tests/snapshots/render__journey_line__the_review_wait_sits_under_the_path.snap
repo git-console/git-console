@@ -3,20 +3,20 @@ source: crates/tui/tests/render.rs
 expression: out
 ---
 in review 80
- Path    ◉ review ─ ◦ merge ─ ◦ main CI ─ ◦ release
+ Path    ◉ PR ─ ◦ merge ─ ◦ main CI ─ ◦ release
          in review · 14m ago
          merged PRs here: half within 6h, 1 in 4 over 9h (93 of 101)
          no review yet · ? ready, approved, queued not known (not read yet)
          · last commit 2m ago
 
 in review 120
- Path    ◉ review ─ ◦ merge ─ ◦ main CI ─ ◦ release
+ Path    ◉ PR ─ ◦ merge ─ ◦ main CI ─ ◦ release
          in review · 14m ago
          merged PRs here: half within 6h, 1 in 4 over 9h (93 of 101, 8 had no person review, 30 d, merged PRs here)
          no review yet · ? ready, approved, queued not known (not read yet) · last commit 2m ago
 
 in review 200
- Path    ◉ review ─ ◦ merge ─ ◦ main CI ─ ◦ release
+ Path    ◉ PR ─ ◦ merge ─ ◦ main CI ─ ◦ release
          in review · 14m ago
          merged PRs here: half within 6h, 1 in 4 over 9h (93 of 101)
          no review yet

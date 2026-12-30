@@ -20,9 +20,10 @@ use ratatui::widgets::Paragraph;
 
 use super::columns::{self, Repos};
 use super::filter_line::{self, FilterLine};
-use super::follow::{self, CELLS};
+use super::follow::{self, Approval, CELLS};
 use super::preview::{self, Below};
 use super::rows::{Gone, Kind, Rows};
+use super::status::ViewAge;
 use super::text::{clean, fit, right, width};
 use super::{Ctx, form};
 use crate::format::{AGO_W, ago};
@@ -144,10 +145,32 @@ fn fix_name(row: &FollowedRow) -> Option<String> {
     Some(format!("{sure}{repo}#{}{others}", pr.number))
 }
 
+/// Whether the row's PR, or its issue's fix, is approved and waits for
+/// its merge (NEX-449), from the PR's own stored row, which the standing
+/// rests on too. Never from the read of an issue's closing PRs: that one
+/// can be older, or newer, than the standing beside it. No detail is read
+/// here, so a row never says that GitHub can merge it.
+fn approval(row: &FollowedRow) -> Approval {
+    let pr = match &row.what {
+        What::Pr(_, pr) => pr,
+        What::Issue(..) => &row.fix_row,
+    };
+    (pr.as_deref()).map_or(Approval::None, |pr| follow::approval(pr, None))
+}
+
+/// Since when the row is where its words say. `None`: not known; an
+/// approved PR's standing says only when it came to review.
+fn since(row: &FollowedRow, now_ms: i64) -> Option<i64> {
+    let standing = row.standing.as_ref();
+    standing
+        .filter(|_| !follow::approved_now(standing, approval(row), now_ms))
+        .and_then(|s| s.since_ms)
+}
+
 /// Where a row is now, in words that fit `cols`. An issue names its fix;
 /// with none, its own state, or why no fix is known.
 fn words(row: &FollowedRow, cols: usize, now_ms: i64, t: &Theme) -> String {
-    let of = |cols| follow::words(row.standing.as_ref(), cols, now_ms, t);
+    let of = |cols| follow::words(row.standing.as_ref(), approval(row), cols, now_ms, t);
     let What::Issue(_, issue) = &row.what else {
         return of(cols);
     };
@@ -749,13 +772,22 @@ impl Following {
         // With no standing, an issue's row rests on its read of the
         // closing PRs (#900).
         let as_of = standing.map_or_else(|| row.fixes_as_of(), |s| s.as_of_ms);
-        let when = [
-            (standing.and_then(|s| s.since_ms), "since"),
-            (as_of, "as of"),
-        ];
-        let when: Vec<String> = (when.into_iter())
-            .filter_map(|(at, what)| Some(format!("{what} {}", ago(ctx.now_ms, at?))))
-            .collect();
+        let came = match since(row, ctx.now_ms) {
+            Some(_) => "since",
+            None => "in review since",
+        };
+        // The pane's last row says the age of a stored PR's row (NEX-449).
+        let row_ms = match &row.what {
+            What::Pr(_, Some(pr)) => Some(pr.fetched_at_ms),
+            What::Pr(_, None) | What::Issue(..) => None,
+        };
+        let as_of = as_of.and_then(|at| match row_ms {
+            Some(row_ms) => ViewAge::new(ctx.now_ms, row_ms).of(at),
+            None => Some(format!("as of {}", ago(ctx.now_ms, at))),
+        });
+        let since = standing.and_then(|s| s.since_ms);
+        let since = since.map(|at| format!("{came} {}", ago(ctx.now_ms, at)));
+        let when: Vec<String> = since.into_iter().chain(as_of).collect();
         if !when.is_empty() {
             let when = vec![Span::styled(when.join(" \u{b7} "), t.muted)];
             lines.extend(preview::fact("When", when, w.fact, t));
@@ -912,7 +944,7 @@ impl Following {
         let said = words(row, c.words, now_ms, t);
         // A time that no stored fact says is not known, never a blank.
         // A row with no path has no such time.
-        let since = match row.standing.as_ref().and_then(|s| s.since_ms) {
+        let since = match since(row, now_ms) {
             Some(at) => ago(now_ms, at),
             None if row.has_path() => "?".to_owned(),
             None => String::new(),
@@ -1032,6 +1064,7 @@ mod tests {
             title: None,
             standing,
             waits: None,
+            fix_row: None,
         }
     }
 
@@ -1135,6 +1168,7 @@ mod tests {
             title: None,
             standing,
             waits: None,
+            fix_row: None,
         }
     }
 
@@ -1660,6 +1694,75 @@ mod tests {
         }
     }
 
+    /// Review of NEX-449: an issue says of its fix what the fix's own
+    /// stored row says, which its standing rests on. The decision in the
+    /// read of the closing PRs is from another time.
+    #[test]
+    fn an_issues_fix_is_approved_only_by_its_own_row() {
+        use ngt_core::review::{Bots, Opinions};
+        use ngt_proto::ReviewDecision::{Approved, ReviewRequired};
+        let t = Theme::new(IconSet::Unicode, false);
+        let said = |listed, own: Option<(ngt_proto::ReviewDecision, u64)>| {
+            let mut link = fix("org/api-gateway", 4801, PrState::Open);
+            link.review_decision = Some(listed);
+            let review = at(Stage::Review, Track::On, HOUR);
+            let mut row = issue(1, fixes(vec![link], 1), None, review.clone());
+            row.fix_row = own.map(|(decision, bots)| {
+                let What::Pr(_, Some(mut pr)) = pr(4801, "api-gateway", "Fix", review).what else {
+                    unreachable!("a stored PR")
+                };
+                pr.details = Some(ngt_core::cache::PrDetailsView {
+                    review_decision: Some(decision),
+                    review_known: true,
+                    opinions: Some(Opinions {
+                        approved: 1,
+                        changes_requested: 0,
+                        bots: Some(Bots {
+                            approved: bots,
+                            changes_requested: 0,
+                        }),
+                    }),
+                    runs: None,
+                    stack: None,
+                    read_by_viewer: None,
+                    base_ref: None,
+                    head_ref: None,
+                    my_review: None,
+                    ci_state: None,
+                    head_sha: None,
+                    fetched_at_ms: NOW,
+                    ci_known: true,
+                    ci_at_ms: NOW,
+                    waiting: None,
+                    waiting_not_known: None,
+                    asked_at_ms: None,
+                    since: None,
+                    links: None,
+                    head_at_ms: None,
+                    retention: Default::default(),
+                    size: None,
+                    mergeable: None,
+                    areas: None,
+                    auto_merge: None,
+                });
+                pr
+            });
+            (words(&row, 60, NOW, &t), since(&row, NOW))
+        };
+        let review = ("fix #4801 · in review".to_owned(), Some(NOW - HOUR));
+        assert_eq!(said(Approved, Some((ReviewRequired, 0))), review);
+        assert_eq!(said(Approved, None), review);
+        let approved = |w: &str| (format!("fix #4801 · {w}"), None);
+        assert_eq!(
+            said(ReviewRequired, Some((Approved, 0))),
+            approved("approved, not merged yet")
+        );
+        assert_eq!(
+            said(Approved, Some((Approved, 1))),
+            approved("approved by bots only")
+        );
+    }
+
     /// #900: an issue whose closing PRs were read longer ago than their
     /// limit says the age of that read, also with no fix, in the words of
     /// other old facts: the age is cut last. A fresh read says none.
@@ -1818,7 +1921,7 @@ mod tests {
             let line = f.line(*p, c, NOW, &t);
             let since = line.spans.last().unwrap().content.trim().to_owned();
             let row = &f.view.rows[i];
-            let at = row.standing.as_ref().and_then(|s| s.since_ms);
+            let at = super::since(row, NOW);
             assert_eq!(since == "?", at.is_none() && row.has_path(), "{line}");
             assert_eq!(since.is_empty(), !row.has_path(), "{line}");
             unsure += usize::from(since == "?");

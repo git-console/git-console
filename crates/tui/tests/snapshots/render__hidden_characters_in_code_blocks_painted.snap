@@ -5,20 +5,17 @@ expression: "diff_view::painted(&h, 100, 50)"
  ngt · Needs my review › #4812                                                      synced just now
 ccccc
  Fix token refresh race in session middleware
- org/api-gateway#4812 · open · by mkoenig · head abc
- Size    ? not known (not read for this head yet)
- Areas   ? not known (files not read for this head yet)
+ org/api-gateway#4812 · open · by mkoenig · opened 5d ago, updated 12m ago (as of 2m ago)
 
  Merge   ? not known (not read for this head yet)
  Base    ? not known (not read for this head yet)
- Shared  ? not known (files not read for this head yet)
- Review  ◦ review required (as of 2m ago)
- CI      ✗ failing (as of 2m ago)
+ CI      ✗ failing · as of 2m ago
 .........r
- Updated 12m ago · opened 5d ago · 3 comments · data from 2m ago
+ Review  ◦ review required · as of 2m ago
  Journey ◦──────────────────────────────────────────────◉
 ........................................................c
          first review +4d (bot +9h) · no GitHub approval · not queued · last commit 2m ago
+ Size    ? lines, areas, shared files not known (not read for this head yet)
  ──────────────────────────────────────────────────────────────────────────────────────────────────
  DESCRIPTION
   Adds a mutex.
@@ -29,7 +26,7 @@ ccccc
 ..m
     let who = "👩  💻 ";
 
- CHECKS 1 failed, 1 running, 1 not known · 1 passed · 1 skipped · as of just now
+ CHECKS 1 failed, 1 running, 1 not known · 1 passed · 1 skipped
 ........rrrrrrrr..ccccccccc
    ✗ test (linux)    failing    CI  2m ago
 ...r.................rrrrrrrrr
@@ -64,4 +61,7 @@ ccccc
    ✓ src/client.rs:12 (outdated) resolved
  ──────────────────────────────────────────────────────────────────────────────────────────────────
  CONVERSATION not read yet
+
+
+
  j/k scroll · : command · r sync · d diff · Q queue · v approve · c comment · esc back · ? all keys

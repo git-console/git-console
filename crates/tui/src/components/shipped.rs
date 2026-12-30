@@ -116,6 +116,12 @@ impl Columns {
     }
 }
 
+/// Whether an open PR is approved and waits for its merge, from its
+/// stored row, as Following says it: one PR, one word on both tabs.
+fn approval(r: &Row) -> follow::Approval {
+    (r.open_row.as_deref()).map_or(follow::Approval::None, |pr| follow::approval(pr, None))
+}
+
 /// The tab, from the last census the session sent.
 pub struct Shipped {
     census: Option<Arc<Stored>>,
@@ -408,7 +414,7 @@ impl Shipped {
             let reference = columns::cells(self.repos.shown(&r.pr.repo.full_name))
                 + columns::number(r.pr.number);
             w.0 = w.0.max(reference);
-            let words = follow::words(r.standing.as_ref(), usize::MAX, now_ms, t);
+            let words = follow::words(r.standing.as_ref(), approval(r), usize::MAX, now_ms, t);
             w.1 = w.1.max(width(&words));
             let title = r.title.as_ref().map_or(0, |title| width(&clean(title)));
             w.2 = w.2.max(title);
@@ -531,7 +537,7 @@ impl Shipped {
         }
         let standing = r.standing.as_ref();
         spans.extend(follow::path(standing, now_ms, t));
-        let said = follow::words(standing, c.words, now_ms, t);
+        let said = follow::words(standing, approval(r), c.words, now_ms, t);
         spans.extend([
             Span::raw(" ".repeat(GAP)),
             Span::styled(fit(&said, c.words, ell), follow::tone(standing, t)),

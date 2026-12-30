@@ -2,17 +2,17 @@
 source: crates/tui/src/components/follow.rs
 expression: out
 ---
-71 |✓ review ─ ✓ merge ─ ✗ main CI ─ ◦ release
+71 |✓ PR ─ ✓ merge ─ ✗ main CI ─ ◦ release
 71 |main is red since it landed · 14m ago
-71 |✓ review ─ ◉ merge ─ ◦ main CI ─ ◦ release
+71 |✓ PR ─ ◉ merge ─ ◦ main CI ─ ◦ release
 71 |in the merge queue
-71 |? review ─ ? merge ─ ? main CI ─ ? release
+71 |? PR ─ ? merge ─ ? main CI ─ ? release
 71 |not read yet
-49 |✓ review ─ ✓ merge ─ ✗ main CI ─ ◦ release
+49 |✓ PR ─ ✓ merge ─ ✗ main CI ─ ◦ release
 49 |main is red since it landed · 14m ago
-49 |✓ review ─ ◉ merge ─ ◦ main CI ─ ◦ release
+49 |✓ PR ─ ◉ merge ─ ◦ main CI ─ ◦ release
 49 |in the merge queue
-49 |? review ─ ? merge ─ ? main CI ─ ? release
+49 |? PR ─ ? merge ─ ? main CI ─ ? release
 49 |not read yet
 30 |✓✓✗◦
 30 |main red since · 14m ago

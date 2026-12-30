@@ -1,16 +1,17 @@
 //! The Checked block of the PR view (#672, doc 68 bet 3): what the host
 //! says was checked on the head, and what was not. Facts only, from
 //! `ngt_core::checked`: no score, no ranking of people. A fact ngt did
-//! not read says not known, with why.
+//! not read says not known, with why. The fold (`b`) has the whole block;
+//! else the view shows only what it adds to the facts above it (`adds`,
+//! NEX-449).
 
 use ngt_core::checked::{Checked, Fact, On, Reviewer, Since, Why};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 use super::pr_detail::label;
-use super::status::count;
+use super::status::{ViewAge, count};
 use super::text::{author, author_cell, clean, width};
-use crate::format::ago;
 use crate::theme::Theme;
 
 /// Owners named by login before the rest are counted.
@@ -37,7 +38,7 @@ pub fn block(
     checked: Option<&Checked>,
     head: Option<&str>,
     me: Option<&str>,
-    now_ms: i64,
+    age: &ViewAge,
     t: &Theme,
 ) -> Vec<Line<'static>> {
     let Some(checked) = checked else {
@@ -59,8 +60,11 @@ pub fn block(
     out.extend(reviews(&c.reviews, me, t));
     out.extend(checks(&c.checks, t));
     out.push(labelled("Tests", tests(&c.tests, t), t));
-    out.extend(owners(&c.owners, now_ms, t));
-    out.push(labelled("Base", base(&c.base, now_ms, t), t));
+    out.extend(match &c.owners {
+        Fact::NotKnown(why) => vec![labelled("Owners", not_known(*why, t), t)],
+        Fact::Known(o) => under("Owners", owners(o, true, age, t), t),
+    });
+    out.push(labelled("Base", base(&c.base, age, t), t));
     out
 }
 
@@ -68,6 +72,139 @@ pub fn block(
 fn with_none(mut out: Vec<Line<'static>>, why: Why, t: &Theme) -> Vec<Line<'static>> {
     out.push(labelled("", not_known(why, t), t));
     out
+}
+
+/// What the facts above the Checked rows say already.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Said {
+    /// Merge names the required checks that never reported.
+    pub missing: bool,
+    /// The Base line shows, with its drift.
+    pub base: bool,
+}
+
+/// "Nothing that landed touches your files" is said by no row, so its age
+/// has no place: past this ngt says that it does not know. The session
+/// reads the base again only when the user asks.
+const BASE_OLD_MS: i64 = 3_600_000;
+
+/// What the block adds to the facts above it (NEX-449), under one label:
+/// approvals and change requests that are not for the head, or by an
+/// account GitHub does not count; a required check that failed and then
+/// passed; that no test file changed; the code owners. What the view does
+/// not know and no other fact says is one row. No rows when nothing adds,
+/// and none for another head than the view's: Merge and Size say then that
+/// they are not read for this one, and CI shows its state with no counts.
+pub fn adds(
+    checked: Option<&Checked>,
+    head: Option<&str>,
+    me: Option<&str>,
+    said: Said,
+    age: &ViewAge,
+    t: &Theme,
+) -> Vec<Line<'static>> {
+    let Some(c) = checked.filter(|c| head.is_some() && c.head.as_deref() == head) else {
+        return Vec::new();
+    };
+    let mut rows: Rows = Vec::new();
+    // What is not known here, with why.
+    let mut unknown: Vec<String> = Vec::new();
+    let mut not = |what: &str, why: Why| match why {
+        // The facts above say these: not read for this head, or only the
+        // first files read. A CODEOWNERS that nobody asked for is on most
+        // PRs: only the whole block says it.
+        Why::OwnersNotRead | Why::NotRead | Why::OldRead | Why::FilesNotRead | Why::NotOpen => {}
+        why => unknown.push(format!("{what} ({})", why.words())),
+    };
+    match &c.reviews {
+        Fact::Known(r) => rows.extend(reviews_add(r, me, t)),
+        Fact::NotKnown(why) => not("who approved the head", *why),
+    }
+    match &c.checks {
+        Fact::Known(x) => {
+            if !said.missing && !x.missing.is_empty() {
+                let words = format!("required checks never reported: {}", names(&x.missing));
+                rows.push(vec![Span::styled(words, t.alert)]);
+            }
+            rows.extend(passed_after_failing(x, t));
+        }
+        Fact::NotKnown(why) => not("required checks", *why),
+    }
+    match &c.tests {
+        // Size counts the test files that changed.
+        Fact::Known(x) if x.test_files == 0 => rows.push(tests(&c.tests, t)),
+        // Size says that only the first files are read.
+        _ => {}
+    }
+    match &c.owners {
+        Fact::Known(o) if !o.owners.is_empty() || o.error_lines > 0 => {
+            rows.extend(owners(o, false, age, t));
+        }
+        Fact::Known(_) | Fact::NotKnown(Why::Cut) => {}
+        Fact::NotKnown(why) => not("owners", *why),
+    }
+    if let Fact::Known(x) = &c.checks
+        && x.attempt_not_known > 0
+    {
+        let runs = count(x.attempt_not_known, "required run", "required runs");
+        unknown.push(format!("the attempt of {runs}"));
+    }
+    match &c.base {
+        _ if said.base => {}
+        Fact::NotKnown(Why::NotOpen) => {}
+        Fact::NotKnown(why) => unknown.push(format!("what landed since ({})", why.words())),
+        Fact::Known(b) if b.behind > 0 && b.touching.is_none() => {
+            unknown.push("whether what landed since changed its files".to_owned());
+        }
+        Fact::Known(b) if b.behind > 0 && !b.all_read => {
+            unknown.push("some of what landed since (not all read)".to_owned());
+        }
+        Fact::Known(_) => {}
+    }
+    if let Fact::Known(b) = &c.base
+        && !said.base
+        && let Some(old) = age.past(b.read_at_ms, BASE_OLD_MS)
+    {
+        unknown.push(format!("what landed in the last {old}"));
+    }
+    if !unknown.is_empty() {
+        rows.push(vec![
+            Span::styled(t.icons.unknown, t.muted),
+            Span::styled(format!(" not known: {}", unknown.join(" · ")), t.muted),
+        ]);
+    }
+    under("Checked", rows, t)
+}
+
+/// The reviews that say more than the Review line and REVIEWS: an
+/// approval or a change request on another commit than the head, or by an
+/// account without write access. Then who did approve the head.
+fn reviews_add(r: &ngt_core::checked::Reviews, me: Option<&str>, t: &Theme) -> Rows {
+    let opinion = |x: &&Reviewer| matches!(x.state.as_str(), "APPROVED" | "CHANGES_REQUESTED");
+    let other: Vec<&Reviewer> = (r.rows.iter())
+        .filter(opinion)
+        .filter(|x| x.on != On::Head || x.writer == Some(false))
+        .collect();
+    let mut rows = reviewer_rows(&other, me, t);
+    let h = r.on_head;
+    let not_sure = h.kind_not_known + h.write_not_known + h.commit_not_known > 0;
+    if not_sure || other.iter().any(|x| x.approved()) {
+        rows.push(approvals(h, t));
+    }
+    if r.cut {
+        rows.push(cut_reviews(t));
+    }
+    rows
+}
+
+/// Rows of a fact, without their label.
+type Rows = Vec<Vec<Span<'static>>>;
+
+/// `rows` under one label, which leads the first.
+fn under(name: &str, rows: Rows, t: &Theme) -> Vec<Line<'static>> {
+    (rows.into_iter().enumerate())
+        .map(|(i, spans)| labelled(if i == 0 { name } else { "" }, spans, t))
+        .collect()
 }
 
 fn labelled(name: &str, spans: Vec<Span<'static>>, t: &Theme) -> Line<'static> {
@@ -138,10 +275,22 @@ fn reviews(
         Fact::NotKnown(why) => return vec![labelled("Review", not_known(*why, t), t)],
         Fact::Known(r) => r,
     };
+    let mut out = reviewer_rows(&r.rows.iter().collect::<Vec<_>>(), me, t);
+    if r.rows.is_empty() {
+        out.push(vec![Span::styled("no review", t.notable)]);
+    }
+    out.push(approvals(r.on_head, t));
+    if r.cut {
+        out.push(cut_reviews(t));
+    }
+    under("Review", out, t)
+}
+
+/// A row for each reviewer, at most `REVIEWERS_SHOWN`, the rest counted.
+fn reviewer_rows(all: &[&Reviewer], me: Option<&str>, t: &Theme) -> Rows {
     let mut out = Vec::new();
-    let first = |out: &Vec<Line<'static>>| if out.is_empty() { "Review" } else { "" };
     // A bot's cell is its name and a muted ` b` (`author_cell`).
-    let shown = &r.rows[..r.rows.len().min(REVIEWERS_SHOWN)];
+    let shown = &all[..all.len().min(REVIEWERS_SHOWN)];
     let who_w = (shown.iter())
         .map(|x| match (&x.login, x.kind) {
             (Some(l), ngt_proto::AuthorKind::Bot) => width(&clean(l)) + super::text::BOT.len(),
@@ -154,7 +303,7 @@ fn reviews(
         .map(|x| width(&state_words(&x.state)))
         .max()
         .unwrap_or(0);
-    for x in r.rows.iter().take(REVIEWERS_SHOWN) {
+    for x in shown {
         let [who, bot] = author_cell(x.login.as_deref(), x.kind, me, who_w, t);
         let state = state_words(&x.state);
         let tone = match x.state.as_str() {
@@ -175,25 +324,30 @@ fn reviews(
         if x.writer == Some(false) {
             spans.push(Span::styled(" · no write access", t.muted));
         }
-        out.push(labelled(first(&out), spans, t));
+        out.push(spans);
     }
-    if r.rows.is_empty() {
-        out.push(labelled(
-            "Review",
-            vec![Span::styled("no review", t.notable)],
-            t,
-        ));
-    }
-    let more = r.rows.len().saturating_sub(REVIEWERS_SHOWN);
+    let more = all.len().saturating_sub(REVIEWERS_SHOWN);
     if more > 0 {
         let more = format!(
             "+{} · REVIEWS lists all",
             count(more as u64, "more reviewer", "more reviewers")
         );
-        out.push(labelled("", vec![Span::styled(more, t.muted)], t));
+        out.push(vec![Span::styled(more, t.muted)]);
     }
-    // People apart from bots: a bot's approval is never a person's.
-    let h = r.on_head;
+    out
+}
+
+/// GitHub cut the list of reviews.
+fn cut_reviews(t: &Theme) -> Vec<Span<'static>> {
+    vec![Span::styled(
+        "GitHub listed only part of the reviews: more may exist",
+        t.muted,
+    )]
+}
+
+/// Who approved the head, people apart from bots: a bot's approval is
+/// never a person's.
+fn approvals(h: ngt_core::checked::OnHead, t: &Theme) -> Vec<Span<'static>> {
     let mut said = match (h.people, h.bots) {
         (0, 0) => vec![Span::styled("no approval of the head", t.notable)],
         (0, b) => vec![Span::styled(
@@ -243,18 +397,7 @@ fn reviews(
             t.muted,
         ));
     }
-    out.push(labelled(first(&out), said, t));
-    if r.cut {
-        out.push(labelled(
-            "",
-            vec![Span::styled(
-                "GitHub listed only part of the reviews: more may exist",
-                t.muted,
-            )],
-            t,
-        ));
-    }
-    out
+    said
 }
 
 fn checks(f: &Fact<ngt_core::checked::Checks>, t: &Theme) -> Vec<Line<'static>> {
@@ -281,57 +424,46 @@ fn checks(f: &Fact<ngt_core::checked::Checks>, t: &Theme) -> Vec<Line<'static>> 
             t.alert,
         ));
     }
-    let mut out = vec![labelled("CI", first, t)];
-    for (name, attempt) in c.passed_after_failing.iter().take(NAMES_SHOWN) {
-        out.push(labelled(
-            "",
-            vec![Span::styled(
-                format!("{} failed, then passed on attempt {attempt}", clean(name)),
-                t.notable,
-            )],
-            t,
-        ));
-    }
-    let more = c.passed_after_failing.len().saturating_sub(NAMES_SHOWN);
-    if more > 0 {
-        let more = count(
-            more as u64,
-            "more passed after failing",
-            "more passed after failing",
-        );
-        out.push(labelled(
-            "",
-            vec![Span::styled(format!("+{more}"), t.notable)],
-            t,
-        ));
-    }
+    let mut out = vec![first];
+    out.extend(passed_after_failing(c, t));
     // Every job of a run shares its attempt: of these ngt knows only
     // that their run ran again, never that they failed first.
     if !c.run_ran_again.is_empty() {
         let jobs: Vec<String> = (c.run_ran_again.iter())
             .map(|(name, attempt)| format!("{} (attempt {attempt})", clean(name)))
             .collect();
-        out.push(labelled(
-            "",
-            vec![Span::styled(
-                format!("their run ran again: {}", names(&jobs)),
-                t.muted,
-            )],
-            t,
-        ));
+        out.push(vec![Span::styled(
+            format!("their run ran again: {}", names(&jobs)),
+            t.muted,
+        )]);
     }
     if c.attempt_not_known > 0 {
-        out.push(labelled(
-            "",
+        out.push(vec![Span::styled(
+            format!(
+                "attempt not known for {}",
+                count(c.attempt_not_known, "required run", "required runs")
+            ),
+            t.muted,
+        )]);
+    }
+    under("CI", out, t)
+}
+
+/// The required checks that failed on the head and then passed when they
+/// ran again, a row each.
+fn passed_after_failing(c: &ngt_core::checked::Checks, t: &Theme) -> Rows {
+    let mut out: Rows = (c.passed_after_failing.iter().take(NAMES_SHOWN))
+        .map(|(name, attempt)| {
             vec![Span::styled(
-                format!(
-                    "attempt not known for {}",
-                    count(c.attempt_not_known, "required run", "required runs")
-                ),
-                t.muted,
-            )],
-            t,
-        ));
+                format!("{} failed, then passed on attempt {attempt}", clean(name)),
+                t.notable,
+            )]
+        })
+        .collect();
+    let more = c.passed_after_failing.len().saturating_sub(NAMES_SHOWN);
+    if more > 0 {
+        let more = format!("+{more} more passed after failing");
+        out.push(vec![Span::styled(more, t.notable)]);
     }
     out
 }
@@ -350,21 +482,13 @@ fn tests(f: &Fact<ngt_core::checked::Tests>, t: &Theme) -> Vec<Span<'static>> {
     }
 }
 
-fn owners(f: &Fact<ngt_core::checked::Owners>, now_ms: i64, t: &Theme) -> Vec<Line<'static>> {
-    let o = match f {
-        Fact::NotKnown(why) => return vec![labelled("Owners", not_known(*why, t), t)],
-        Fact::Known(o) => o,
-    };
-    let age = Span::styled(format!(" (as of {})", ago(now_ms, o.read_at_ms)), t.muted);
+/// Who owns the files. `whole`: also how many files have no owner.
+fn owners(o: &ngt_core::checked::Owners, whole: bool, view: &ViewAge, t: &Theme) -> Rows {
+    let age = view.within(o.read_at_ms, t);
     if !o.file {
-        return vec![labelled(
-            "Owners",
-            vec![
-                Span::styled("the base has no CODEOWNERS file", t.muted),
-                age,
-            ],
-            t,
-        )];
+        let mut spans = vec![Span::styled("the base has no CODEOWNERS file", t.muted)];
+        spans.extend(age);
+        return vec![spans];
     }
     let mut out = Vec::new();
     for x in o.owners.iter().take(OWNERS_SHOWN) {
@@ -382,17 +506,16 @@ fn owners(f: &Fact<ngt_core::checked::Owners>, now_ms: i64, t: &Theme) -> Vec<Li
             spans.push(Span::styled(said, tone));
         }
         if out.is_empty() {
-            spans.push(age.clone());
+            spans.extend(age.clone());
         }
-        let name = if out.is_empty() { "Owners" } else { "" };
-        out.push(labelled(name, spans, t));
+        out.push(spans);
     }
     let more = o.owners.len().saturating_sub(OWNERS_SHOWN);
     let mut rest = Vec::new();
     if more > 0 {
         rest.push(count(more as u64, "more owner", "more owners"));
     }
-    if o.without_owner > 0 {
+    if whole && o.without_owner > 0 {
         rest.push(format!(
             "{} without an owner",
             count(o.without_owner, "file", "files")
@@ -408,16 +531,16 @@ fn owners(f: &Fact<ngt_core::checked::Owners>, now_ms: i64, t: &Theme) -> Vec<Li
         let first = out.is_empty();
         let mut spans = vec![Span::styled(rest.join(" · "), t.muted)];
         if first {
-            spans.push(age);
+            spans.extend(age);
         }
-        out.push(labelled(if first { "Owners" } else { "" }, spans, t));
+        out.push(spans);
     }
     out
 }
 
 /// The base as the Base line's drift says it: merged branches' commits
 /// counted when GitHub counted them, and the read's age.
-fn base(f: &Fact<ngt_core::checked::Base>, now_ms: i64, t: &Theme) -> Vec<Span<'static>> {
+fn base(f: &Fact<ngt_core::checked::Base>, age: &ViewAge, t: &Theme) -> Vec<Span<'static>> {
     let b = match f {
         Fact::NotKnown(why) => return not_known(*why, t),
         Fact::Known(b) => b,
@@ -427,27 +550,40 @@ fn base(f: &Fact<ngt_core::checked::Base>, now_ms: i64, t: &Theme) -> Vec<Span<'
     } else {
         ", merged branches' commits too"
     };
-    let mut spans = vec![
-        Span::raw(format!(
-            "{} behind {}{too}",
-            count(b.behind, "commit", "commits"),
-            clean(&b.name)
-        )),
-        Span::styled(format!(" (as of {})", ago(now_ms, b.read_at_ms)), t.muted),
-    ];
+    let mut spans = vec![Span::raw(format!(
+        "{} behind {}{too}",
+        count(b.behind, "commit", "commits"),
+        clean(&b.name)
+    ))];
+    spans.extend(age.within(b.read_at_ms, t));
     let some = if b.all_read { "" } else { " (of those read)" };
+    // "No PR" only when each file list is whole: a cut one may hold them.
+    let may = b.may_touch.unwrap_or(0);
     match b.touching {
-        Some(0) => spans.push(Span::styled(
+        Some(0) if may == 0 => spans.push(Span::styled(
             format!(" · no PR that landed since changed its files{some}"),
             t.muted,
         )),
-        Some(n) => spans.push(Span::styled(
+        Some(0) => spans.push(Span::styled(
             format!(
-                " · {} that landed since changed its files{some}",
-                count(n, "PR", "PRs")
+                " · {} that landed since may have changed its files{some}",
+                count(may, "PR", "PRs")
             ),
             t.notable,
         )),
+        Some(n) => {
+            let more = match may {
+                0 => String::new(),
+                may => format!(", {may} more may have"),
+            };
+            spans.push(Span::styled(
+                format!(
+                    " · {} that landed since changed its files{more}{some}",
+                    count(n, "PR", "PRs")
+                ),
+                t.notable,
+            ));
+        }
         None => spans.push(Span::styled(
             " · PRs that changed its files not known",
             t.muted,
@@ -549,6 +685,7 @@ mod tests {
                 first_parent: true,
                 read_at_ms: NOW - 2 * 60_000,
                 touching: Some(1),
+                may_touch: Some(0),
                 all_read: true,
             }),
         }
@@ -637,6 +774,11 @@ mod tests {
             .join("\n")
     }
 
+    /// A view read just now.
+    fn view_age() -> ViewAge {
+        ViewAge::new(NOW, NOW)
+    }
+
     fn table(set: IconSet) -> String {
         let t = Theme::new(set, false);
         let head = oid('f');
@@ -645,7 +787,7 @@ mod tests {
             .map(|(name, c)| {
                 format!(
                     "{name}:{}",
-                    text(&block(c.as_ref(), Some(&head), None, NOW, &t))
+                    text(&block(c.as_ref(), Some(&head), None, &view_age(), &t))
                 )
             })
             .collect::<Vec<_>>()
@@ -674,7 +816,7 @@ mod tests {
             cut: false,
             on_head: OnHead::default(),
         });
-        let said = text(&block(Some(&c), Some(&oid('f')), None, NOW, &t));
+        let said = text(&block(Some(&c), Some(&oid('f')), None, &view_age(), &t));
         assert_eq!(said.matches("commented").count(), REVIEWERS_SHOWN, "{said}");
         assert!(
             said.contains("+2 more reviewers · REVIEWS lists all"),
@@ -691,10 +833,39 @@ mod tests {
         if let Fact::Known(b) = &mut c.base {
             b.first_parent = false;
         }
-        let said = text(&block(Some(&c), Some(&oid('f')), None, NOW, &t));
+        let said = text(&block(Some(&c), Some(&oid('f')), None, &view_age(), &t));
         assert!(
             said.contains("197 commits behind main, merged branches' commits too (as of 2m ago)"),
             "{said}"
+        );
+    }
+
+    /// "No PR" only when each PR that landed since has a whole file list.
+    #[test]
+    fn a_pr_that_may_touch_the_files_is_counted() {
+        let t = Theme::new(IconSet::Unicode, false);
+        let said = |touching, may| {
+            let mut c = mockup();
+            if let Fact::Known(b) = &mut c.base {
+                (b.touching, b.may_touch) = (Some(touching), Some(may));
+            }
+            let all = text(&block(Some(&c), Some(&oid('f')), None, &view_age(), &t));
+            all.lines()
+                .last()
+                .unwrap()
+                .split(") · ")
+                .nth(1)
+                .unwrap()
+                .to_owned()
+        };
+        assert_eq!(said(0, 0), "no PR that landed since changed its files");
+        assert_eq!(
+            said(0, 1),
+            "1 PR that landed since may have changed its files"
+        );
+        assert_eq!(
+            said(2, 1),
+            "2 PRs that landed since changed its files, 1 more may have"
         );
     }
 
@@ -703,16 +874,28 @@ mod tests {
     fn facts_of_another_head_are_not_known() {
         let t = Theme::new(IconSet::Unicode, false);
         let other = oid('e');
-        let said = text(&block(Some(&mockup()), Some(&other), None, NOW, &t));
+        let said = text(&block(Some(&mockup()), Some(&other), None, &view_age(), &t));
         assert!(
             said.contains("not known (read for an older head)"),
             "{said}"
         );
         assert!(!said.contains("lena"), "{said}");
-        let said = text(&block(Some(&mockup()), None, None, NOW, &t));
+        let said = text(&block(Some(&mockup()), None, None, &view_age(), &t));
         assert!(said.contains("CHECKED ON THE HEAD"), "{said}");
         assert!(said.contains("not known (not read yet)"), "{said}");
         // No read filled it yet: no block, as the Path block.
-        assert!(block(None, Some(&other), None, NOW, &t).is_empty());
+        assert!(block(None, Some(&other), None, &view_age(), &t).is_empty());
+        // Outside the fold: nothing of another head.
+        for head in [Some(other.as_str()), None] {
+            let rows = adds(
+                Some(&mockup()),
+                head,
+                None,
+                Said::default(),
+                &view_age(),
+                &t,
+            );
+            assert!(rows.is_empty(), "{}", text(&rows));
+        }
     }
 }

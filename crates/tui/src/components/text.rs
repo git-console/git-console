@@ -723,11 +723,15 @@ pub const GLUE: &str = "\u{a0}";
 /// 2m ago` stay together. A phrase joined with `GLUE` stays on one row
 /// too, and shows plain spaces. Every fact line wraps here.
 pub fn wrap_fact(line: &Line<'_>, room: usize) -> Vec<Line<'static>> {
-    let mut rows = if line_width(line) <= room {
+    plain_spaces(if line_width(line) <= room {
         wrap_line(line, room)
     } else {
         wrap_line(&keep_times(line, room), room)
-    };
+    })
+}
+
+/// Wrapped `rows` with each `GLUE` as the plain space it stands for.
+pub fn plain_spaces(mut rows: Vec<Line<'static>>) -> Vec<Line<'static>> {
     for span in rows.iter_mut().flat_map(|r| &mut r.spans) {
         if span.content.contains(GLUE) {
             span.content = span.content.replace(GLUE, " ").into();

@@ -175,6 +175,10 @@ pub(super) fn census(conn: &Connection, host: &Host, now_ms: i64) -> Result<Opti
         let held = stored.remove(&(pr.repo.db_id, pr.number));
         // The title of the row ngt holds, whatever its state.
         let title = held.as_ref().map(|(s, _)| s.title.clone());
+        // Only the row that the standing rests on (`standing_of`).
+        let open_row = (held.as_ref())
+            .filter(|(s, _)| pr.state == PrState::Open && s.state == PrState::Open)
+            .map(|(s, _)| Box::new(s.clone()));
         let (standing, release_unknown) = standing_of(
             host,
             &pr,
@@ -189,6 +193,7 @@ pub(super) fn census(conn: &Connection, host: &Host, now_ms: i64) -> Result<Opti
             standing,
             release_unknown,
             title,
+            open_row,
         });
     }
     tx.commit().map_err(|e| Error::cache("end read", e))?;

@@ -781,8 +781,16 @@ impl CiView {
         let row = self.pr.details.as_ref();
         let shown: Vec<(Outcome, &CheckRecord)> =
             self.checks.iter().map(|(o, c)| (*o, c)).collect();
-        let mut summary =
-            checks::summary_line(&shown, &self.required, self.replaced, d, row, ctx.now_ms, t);
+        let age = format!("as of {}", crate::format::ago(ctx.now_ms, d.checks_at_ms));
+        let mut summary = checks::summary_line(
+            &shown,
+            &self.required,
+            self.replaced,
+            row,
+            Some(age),
+            ctx.now_ms,
+            t,
+        );
         // Before how old the read is: its last span.
         if !self.gone.is_empty() {
             let gone = super::status::count(self.gone.len() as u64, "check", "checks");

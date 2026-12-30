@@ -1895,6 +1895,15 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- The PR view and the preview say each fact once, and what blocks the
+  merge comes first (NEX-449). A fact says its age only when it is not
+  the view's age; an older one always does, also while a read runs. `b`
+  shows every fact whole: the base, the path's words and times, areas,
+  shared files, the Checked block and the head. The path's first stage is
+  called "PR"; JSON keeps `review`. An approved PR says "approved, not
+  merged yet", not "in review", and "approved by bots only" when no person
+  approved it; Following and Shipped say the same. The PR's line names its base when that is not the default
+  branch, and the Path says when auto-merge is on.
 - The top line lists the places with their keys and marks the one on
   screen: `PRs  Q queue  I issues  L landed  M CI  A activity`. In a view
   above a place it says where you are, as before (NEX-450).

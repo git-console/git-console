@@ -82,6 +82,8 @@ pub enum Drift {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Moved {
     pub base: String,
+    /// The base is the repo's default branch, as this read said.
+    pub base_is_default: bool,
     pub tip_oid: String,
     pub merge_base_oid: String,
     pub merge_base_at_ms: Option<i64>,
@@ -336,6 +338,7 @@ pub fn moved(
     };
     Moved {
         base: facts.base_ref.clone(),
+        base_is_default: facts.base_ref == facts.read.default_branch,
         tip_oid: facts.read.tip_oid.clone(),
         merge_base_oid: facts.read.merge_base_oid.clone(),
         merge_base_at_ms: facts.read.merge_base_at_ms,

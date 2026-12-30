@@ -24,10 +24,11 @@ cc
      body     ⋯a new token on each refresh of the public endpoints and a much longer line of t⋯│         middleware
 .....................yyyyy.........yyyyyyy
   web-app#9921                 Migrate settings page to the new router  draft  read 2m ago     │
-     comment  lena-s: the token expires before the refresh                                     │ CI      ✗ failing · 2m ago
-..........................yyyyy....................yyyyyyy...............................................r
-  infra-terraform-modules#311  Bump aws provider to 6.14                open   read 2m ago     │ Review  ◦ review required · asked: org/platform
-     commit   9f8e7d6: Rotate the token on refresh                                             │ Merge   ? not known (not read for this head yet)
+     comment  lena-s: the token expires before the refresh                                     │ Merge   ? not known (not read for this head yet)
+..........................yyyyy....................yyyyyyy
+  infra-terraform-modules#311  Bump aws provider to 6.14                open   read 2m ago     │ CI      ✗ failing
+.........................................................................................................r
+     commit   9f8e7d6: Rotate the token on refresh                                             │ Review  ◦ review required · asked: org/platform
 ..................................yyyyy....yyyyyyy
   api-gateway c0ffeec          Retry the token refresh once (#4790)     #4790  landed 3d ago   │ Size    not known (not read for this head yet) · 1 open thread
      commit   Retry the token refresh once (#4790)                                             │ updated 12m ago · 3 comments · data from 2m ago · detail

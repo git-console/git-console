@@ -18,17 +18,18 @@ ccccc
 cr
  ◉ ◦  web-app                 #9921 [draft] Migrate settings page to the new ⋯ lena-s       1h │
 .c
- ✓ ✓  api-gateway             #4807 Add rate-limit headers to public endpoints jdoe         3h │ CI      ✗ failing · 1 failing, 1 running, 1 not known, 1
-.g.g.....................................................................................................r
- ✓ ◦  infra-terraform-modules  #311 Bump aws provider to 6.14                  renovate b   5h │         passing, 1 skipped · 2m ago
-.g
- ! ◦  billing                 #1204 Handle Stripe webhook retries idempotently akira       23h │         ✗ test (linux)
-.r.......................................................................................................r
- - -  dotfiles-shared           #57 Document the new zsh prompt setup          (unknown)    4d │         ◉ test (macos)
+ ✓ ✓  api-gateway             #4807 Add rate-limit headers to public endpoints jdoe         3h │ Merge   ? not known (not read for this head yet)
+.g.g
+ ✓ ◦  infra-terraform-modules  #311 Bump aws provider to 6.14                  renovate b   5h │ CI      ✗ 1 failing · 1 running · 1 not known · 1 passing
+.g.......................................................................................................r
+ ! ◦  billing                 #1204 Handle Stripe webhook retries idempotently akira       23h │         · 1 skipped
+.r
+ - -  dotfiles-shared           #57 Document the new zsh prompt setup          (unknown)    4d │         ✗ test (linux)
+.........................................................................................................r
+ ? ?  mobile-ios              #2210 Cache avatar images on disk                nina         2w │         ◉ test (macos)
 .........................................................................................................c
- ? ?  mobile-ios              #2210 Cache avatar images on disk                nina         2w │         ? deploy-preview
+                                                                                               │         ? deploy-preview
                                                                                                │ Review  ◦ review required · asked: org/platform
-                                                                                               │ Merge   ? not known (not read for this head yet)
                                                                                                │ Size    not known (not read for this head yet) · 1 open thread
                                                                                                │ updated 12m ago · 3 comments · data from 2m ago · detail
                                                                                                │ from 1m ago

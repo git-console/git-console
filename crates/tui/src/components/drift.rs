@@ -13,6 +13,7 @@ use ratatui::widgets::{Clear, Paragraph};
 use super::Ctx;
 use super::filter_line::{self, FilterLine, Literal, Searched, literal};
 use super::popup::{Choice, backdrop, centred, skip_to, with_cursor};
+use super::status::ViewAge;
 use super::text::{author, author_cell, clean, fit, fit_middle, width};
 use crate::action::{Action, Goal};
 use crate::format::ago;
@@ -143,9 +144,9 @@ fn not_known(why: NotKnown) -> &'static str {
 /// one row, shown only when it matters), each after the conflicts part:
 /// `moved 12 PRs · 2 touch your files, 1 not sure · 3 not checked yet ·
 /// B`. A base that did not move adds nothing, unless its last read
-/// failed. `conflicts_at`: when the conflicts part was read; the drift
-/// says its own age when it is older.
-pub fn parts(drift: &Drift, conflicts_at: Option<i64>, ctx: &Ctx<'_>) -> Vec<Vec<Span<'static>>> {
+/// failed. The drift says its own age by the rule of every fact
+/// (`ViewAge`).
+pub fn parts(drift: &Drift, age: &ViewAge, ctx: &Ctx<'_>) -> Vec<Vec<Span<'static>>> {
     let t = ctx.theme;
     let m = match drift {
         Drift::NotRead { failed: None } => {
@@ -173,14 +174,7 @@ pub fn parts(drift: &Drift, conflicts_at: Option<i64>, ctx: &Ctx<'_>) -> Vec<Vec
     if m.commits == 0 && m.failed.is_none() {
         return Vec::new();
     }
-    let as_of = conflicts_at
-        .is_none_or(|at| m.read_at_ms + 60_000 < at)
-        .then(|| {
-            Span::styled(
-                format!(" (as of {})", ago(ctx.now_ms, m.read_at_ms)),
-                t.muted,
-            )
-        });
+    let as_of = age.within(m.read_at_ms, t);
     let mut parts = Vec::new();
     let mut first = if m.commits == 0 {
         vec![Span::raw("not moved since your merge base")]
@@ -222,6 +216,21 @@ pub fn parts(drift: &Drift, conflicts_at: Option<i64>, ctx: &Ctx<'_>) -> Vec<Vec
         )]);
     }
     parts
+}
+
+/// Whether the Base row has something to act on when it is folded
+/// (NEX-449): a PR that landed since touches the PR's files, or may, or a
+/// read failed, so what is known can miss one.
+pub fn matters(drift: &Drift) -> bool {
+    match drift {
+        Drift::NotRead { failed } => failed.is_some(),
+        Drift::Read(m) => {
+            m.failed.is_some()
+                || m.prs_failed.is_some()
+                || m.prs.touching().next().is_some()
+                || m.prs.may_touch().next().is_some()
+        }
+    }
 }
 
 /// The PRs' parts: why they are not known, which touch the PR's files,

@@ -140,10 +140,18 @@ fn prs_are_not_known_off_the_default_branch_or_past_the_window() {
     assert_eq!(m.prs.not_known, Some(NotKnown::NotDefaultBranch));
     assert_eq!((m.prs.total, m.prs.checked.len()), (None, 0));
     assert_eq!(m.base, "robobun/e18f67cd/node-stream-poll-only");
+    assert!(!m.base_is_default);
+    // No commit on it since: its PRs are known, and it is still no
+    // default branch (NEX-449: the PR's line names it).
+    let mut level = stacked.clone();
+    level.read.host_commits = 0;
+    let m = moved(&level, None, Some((0, AT)), stored.clone(), OWN, None);
+    assert_eq!((m.prs.not_known, m.base_is_default), (None, false));
     for at in [Some(AT - WINDOW_MS - 1), None] {
         let old = facts("main", at);
         let m = moved(&old, None, Some((0, AT)), stored.clone(), OWN, None);
         assert_eq!(m.prs.not_known, Some(NotKnown::Old), "{at:?}");
+        assert!(m.base_is_default, "{at:?}");
         assert_eq!((m.commits, m.first_parent), (197, false));
     }
     let edge = facts("main", Some(AT - WINDOW_MS));

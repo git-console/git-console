@@ -116,12 +116,12 @@ shows everything that is red in your work.
 Your own PRs are followed by themselves. `*` follows another change, or
 mutes one of yours. `F` opens Following, tab 3 of `:next`: each followed
 change is off track, on the way or arrived. Four cells show where it is
-on its path: review, merge, CI on main and release. The PR view shows
-the same path in one block. While you are away, ngt tells you when main
-is red since your change landed, and when a change left the merge queue,
-was reverted or was released. `ngt shipped --json` counts the PRs you
-opened in a window: merged, released, reverted, closed and still open.
-A count that ngt cannot prove says so.
+on its path: the PR (its review and CI), merge, CI on main and release.
+The PR view shows the same path in one line. While you are away, ngt
+tells you when main is red since your change landed, and when a change
+left the merge queue, was reverted or was released. `ngt shipped --json`
+counts the PRs you opened in a window: merged, released, reverted, closed
+and still open. A count that ngt cannot prove says so.
 
 ## Review without the browser
 

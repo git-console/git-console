@@ -2352,6 +2352,10 @@ mod journey_line {
         let mut harness = Harness::new(icons).with(normal());
         harness.press(KeyCode::Enter);
         harness.app.update(&Update::Pr(Box::new(v.clone())));
+        // An open PR's words are in the fold (NEX-449).
+        if v.summary.state == PrState::Open {
+            harness.press(KeyCode::Char('b'));
+        }
         facts_column(&harness.screen(w, h))
     }
 
@@ -3324,6 +3328,8 @@ mod journey_line {
         h.app.set_time_zone(tz);
         h.press(KeyCode::Enter);
         h.app.update(&Update::Pr(Box::new(v.clone())));
+        // An open PR's words are in the fold (NEX-449).
+        h.press(KeyCode::Char('b'));
         facts_column(&h.screen(w, 50))
     }
 
@@ -3620,11 +3626,8 @@ fn detail_with_checks_and_threads_200x50() {
         screen.contains("1 failed, 1 running, 1 not known · 1 passed · 1 "),
         "{screen}"
     );
-    // NEX-251: the time keeps the word before it.
-    assert!(
-        screen.contains("        skipped · as of just now "),
-        "{screen}"
-    );
+    // NEX-449: the header says the view's age, not each part of it.
+    assert!(!screen.contains("as of just now"), "{screen}");
     // NEX-294: rows in columns; a state ngt does not know says what
     // the host sent after the row.
     assert!(
@@ -4584,7 +4587,7 @@ fn replaced_runs_and_waiting_workflows_are_said() {
     for want in [
         "CHECKS 1 passed · 1 skipped · 1 replaced run not counted · 10 workflows wait for approval",
         "10 workflows wait for approval by a maintainer",
-        "expected (as of 2m ago; GitHub's rollup says passing)",
+        "expected · GitHub's rollup says passing · as of 2m ago",
     ] {
         assert!(screen.contains(want), "{want}\n{screen}");
     }
@@ -4855,7 +4858,7 @@ fn the_help_explains_the_symbols() {
             "✓◉✗◦"
         };
         for row in [
-            "PATH       review, merge, CI on main, release".to_owned(),
+            "PATH       PR, merge, CI on main, release".to_owned(),
             format!("{cells}       PATH: done, now, off track, later"),
         ] {
             assert!(screen.contains(&row), "{row}\n{screen}");
@@ -6077,7 +6080,7 @@ fn old_ci_history_reads_unknown_and_kept_states_their_age() {
     v.summary.details = kept.details;
     let screen = opened_with(v).screen(120, 30);
     assert!(
-        screen.contains("passing (as of 95d ago)") || screen.contains("passing (as of 3mo ago)"),
+        screen.contains("passing · as of 95d ago") || screen.contains("passing · as of 3mo ago"),
         "{screen}"
     );
 }
@@ -29764,11 +29767,11 @@ mod opinions {
         let line = |r| review_line(approved_then_commented(r));
         assert_eq!(
             line(None),
-            "Review  ☑ approved by williammartin; GitHub gives no decision (as of 2m ago)"
+            "Review  ☑ approved by williammartin; GitHub gives no decision · as of 2m ago"
         );
         assert_eq!(
             line(Some(rules(None, true))),
-            "Review  ☑ approved by williammartin (not required) (as of 2m ago)"
+            "Review  ☑ approved by williammartin (not required) · as of 2m ago"
         );
         // hashgraph-online/hol-guard#3537: a ruleset asks for 1.
         assert!(line(Some(rules(Some(1), true))).contains("; GitHub gives no decision"));
@@ -29807,7 +29810,7 @@ mod opinions {
         });
         assert_eq!(
             review_line(v),
-            "Review  ✗ changes requested by lena-s, approved by 2 reviewers; GitHub gives no decision (as of 2m ago)"
+            "Review  ✗ changes requested by lena-s, approved by 2 reviewers; GitHub gives no decision · as of 2m ago"
         );
 
         // Not read yet: unknown, never "no review required".
@@ -29876,7 +29879,7 @@ mod opinions {
     fn the_review_line_counts_bots_apart() {
         assert_eq!(
             review_line(copilot_approved()),
-            "Review  ✓ approved (as of 2m ago) | bots ✓ · approvals: 0 people, 1 bot"
+            "Review  ✓ approved · as of 2m ago  bots ✓ · approvals: 0 people, 1 bot"
         );
         let mut v = copilot_approved();
         let row = v.summary.details.as_mut().unwrap();
@@ -29903,7 +29906,7 @@ mod opinions {
             lines[at],
             "Review  ✗ changes requested by coderabbitai (bot), approved by \
              copilot-pull-request-reviewer (bot), lena-s; GitHub gives no decision \
-             (as of 2m ago)"
+             · as of 2m ago"
         );
         // NEX-263: each opinion as a glyph, people and bots apart, and the
         // counts in words.
@@ -29918,12 +29921,12 @@ mod opinions {
         assert_eq!(
             review_line(v),
             "Review  - approved by copilot-pull-request-reviewer (bot); GitHub gives no decision \
-             (as of 2m ago) | bots ✓ · approvals: 0 people, 1 bot"
+             · as of 2m ago  bots ✓ · approvals: 0 people, 1 bot"
         );
         // Kinds not known: no split, never "0 bots".
         let mut v = copilot_approved();
         v.summary.details.as_mut().unwrap().opinions = said(1, 0);
-        assert_eq!(review_line(v), "Review  ✓ approved (as of 2m ago)");
+        assert_eq!(review_line(v), "Review  ✓ approved · as of 2m ago");
     }
 }
 
@@ -30119,8 +30122,11 @@ mod size_and_conflicts {
 
     #[test]
     fn pr_view_mergeable_200x50() {
-        let screen =
-            opened_with(view(Some((12, 3, 1)), Some(Mergeable::Mergeable))).screen(200, 50);
+        let mut h = opened_with(view(Some((12, 3, 1)), Some(Mergeable::Mergeable)));
+        let calm = h.screen(200, 50);
+        assert!(!calm.contains(" Base "), "no conflict: in the fold {calm}");
+        h.press(KeyCode::Char('b'));
+        let screen = h.screen(200, 50);
         assert_eq!(line(&screen, " Size"), " Size    +12 −3 in 1 file");
         assert_eq!(
             line(&screen, " Base"),
@@ -30165,7 +30171,7 @@ mod size_and_conflicts {
         );
         assert_eq!(
             line(&screen, " Size"),
-            " Size    ? not known (not read for this head yet)"
+            " Size    ? lines, areas, shared files not known (not read for this head yet)"
         );
     }
 
@@ -30173,6 +30179,11 @@ mod size_and_conflicts {
     /// the row, still counts; the row's own answer is newer and wins.
     #[test]
     fn the_row_answer_wins_over_an_older_detail() {
+        let whole = |v| {
+            let mut h = opened_with(v);
+            h.press(KeyCode::Char('b'));
+            h.screen(200, 50)
+        };
         let mut v = view(None, Some(Mergeable::Mergeable));
         let d = v.detail.as_mut().unwrap();
         d.head_sha = Some("abc".into());
@@ -30181,11 +30192,11 @@ mod size_and_conflicts {
             mergeable: Some("CONFLICTING".into()),
             ..MergeFacts::default()
         });
-        let screen = opened_with(v.clone()).screen(200, 50);
+        let screen = whole(v.clone());
         assert!(line(&screen, " Base").contains("no conflicts with main"));
         assert!(!line(&screen, " Merge").contains("conflicts"), "{screen}");
         v.summary.details.as_mut().unwrap().mergeable = None;
-        let screen = opened_with(v).screen(200, 50);
+        let screen = whole(v);
         assert!(line(&screen, " Base").contains("↯ conflicts with main"));
         assert!(line(&screen, " Merge").contains("conflicts"), "{screen}");
     }
@@ -31848,7 +31859,7 @@ mod two_columns {
             let rows = split(&wide);
             assert!(
                 rows.iter()
-                    .any(|(l, r)| l.starts_with(" Size ") && r.starts_with(" DESCRIPTION")),
+                    .any(|(l, r)| l.starts_with(" Merge ") && r.starts_with(" DESCRIPTION")),
                 "{w}: {wide}"
             );
             // The title is over both columns, not in one.
@@ -32024,12 +32035,14 @@ mod two_columns {
         }];
         v.summary.details.as_mut().unwrap().stack = None;
         for w in [80u16, 200] {
-            let screen = columns_apart(&opened_with(v.clone()).screen(w, 50));
+            let mut h = opened_with(v.clone());
+            h.press(KeyCode::Char('b'));
+            let screen = columns_apart(&h.screen(w, 50));
             let mut seen = Vec::new();
             for row in screen.lines().map(|l| l.trim_matches('"')) {
                 let label = [
                     "Size", "Areas", "Merge", "Base", "Shared", "Review", "CI", "Stack", "Labels",
-                    "Updated", "Journey",
+                    "Head", "Journey",
                 ]
                 .into_iter()
                 .find(|l| row.starts_with(&format!(" {l} ")));
@@ -32417,7 +32430,7 @@ mod two_columns {
         let mut h = opened_with(long_conversation());
         h.press(KeyCode::Char('b'));
         let (left, _) = top_of_two_columns(&h, 34);
-        assert!(left.starts_with(" Size "), "{left}");
+        assert!(left.starts_with(" Merge "), "{left}");
         assert!(
             top_of_one_column(&h, 34).starts_with(" Fix token refresh"),
             "the top stays: {}",
@@ -32425,7 +32438,7 @@ mod two_columns {
         );
         scroll_to(&mut h, 34, " CHECKS");
         let (left, right) = top_of_two_columns(&h, 34);
-        assert!(left.starts_with(" Size "), "all on screen: {left}");
+        assert!(left.starts_with(" Merge "), "all on screen: {left}");
         assert!(right.starts_with(" THREADS"), "{right}");
     }
 
@@ -33627,6 +33640,13 @@ mod change_areas {
         }
     }
 
+    /// The PR view with every fact (`b`, NEX-449).
+    fn whole(v: PrView) -> Harness {
+        let mut h = opened_with(v);
+        h.press(KeyCode::Char('b'));
+        h
+    }
+
     #[test]
     fn pr_view_areas_and_shared_80x24() {
         let h = opened_with(pr_view(Some(areas(7, 7)), Some(sharing())));
@@ -33638,12 +33658,12 @@ mod change_areas {
     fn one_shared_pr_takes_the_singular_verb() {
         let mut one = sharing();
         one.with.truncate(1);
-        let screen = opened_with(pr_view(Some(areas(7, 7)), Some(one))).screen(200, 50);
+        let screen = whole(pr_view(Some(areas(7, 7)), Some(one))).screen(200, 50);
         assert!(
             screen.contains("1 open PR on main changes the same files: #12 (2 files)"),
             "{screen}"
         );
-        let screen = opened_with(pr_view(Some(areas(7, 7)), Some(sharing()))).screen(200, 50);
+        let screen = whole(pr_view(Some(areas(7, 7)), Some(sharing()))).screen(200, 50);
         assert!(
             screen.contains("2 open PRs on main change the same files"),
             "{screen}"
@@ -33660,12 +33680,13 @@ mod change_areas {
             complete: false,
             ..sharing()
         };
-        let h = opened_with(pr_view(Some(areas(100, 412)), Some(overlap)));
+        let mut h = whole(pr_view(Some(areas(100, 412)), Some(overlap)));
         // One column: the facts column would wrap these lines (NEX-294).
         let screen = h.screen(159, 50);
         assert!(screen.contains("(first 100 of 412 files)"), "{screen}");
         assert!(screen.contains("none of its first 100 files in common with 6 other open PRs"));
         assert!(!screen.contains("no file in common"));
+        h.press(KeyCode::Char('b'));
         insta::assert_snapshot!(h.screen(200, 50));
     }
 
@@ -33676,9 +33697,15 @@ mod change_areas {
         h.press(KeyCode::Enter);
         h.app.update(&Update::Pr(Box::new(pr_view(None, None))));
         let screen = h.screen(80, 24);
+        assert!(
+            screen.contains("Size    ? lines, areas, shared files not known"),
+            "{screen}"
+        );
+        insta::assert_snapshot!(screen);
+        h.press(KeyCode::Char('b'));
+        let screen = h.screen(120, 40);
         assert!(screen.contains("Areas   ? not known (files not read for this head yet)"));
         assert!(screen.contains("Shared  ? not known"), "{screen}");
-        insta::assert_snapshot!(screen);
     }
 
     /// Every list whole and nothing in common: said, with how many PRs.
@@ -33690,7 +33717,7 @@ mod change_areas {
             not_known: 0,
             ..sharing()
         };
-        let mut h = opened_with(pr_view(Some(areas(7, 7)), Some(none)));
+        let mut h = whole(pr_view(Some(areas(7, 7)), Some(none)));
         let screen = h.screen(120, 24);
         assert!(
             screen.contains("Shared  no file in common with 6 other open PRs on main"),
@@ -33730,6 +33757,11 @@ mod change_areas {
             id: pr_view(None, None).summary.id,
             message: "github.com timed out".into(),
         });
+        assert!(
+            h.screen(120, 24)
+                .contains("files not read: github.com timed out")
+        );
+        h.press(KeyCode::Char('b'));
         assert!(
             h.screen(120, 24)
                 .contains("files not read: github.com timed out")
@@ -34439,11 +34471,17 @@ fn a_new_release_shows_in_the_header_but_not_over_a_failure() {
 fn one_comment_is_one_comment() {
     let mut view = with_detail(60_000);
     view.summary.comments_count = 1;
-    let screen = opened_with(view).screen(120, 30);
+    // Every fact (`b`, NEX-449).
+    let whole = |view| {
+        let mut h = opened_with(view);
+        h.press(KeyCode::Char('b'));
+        h.screen(120, 30)
+    };
+    let screen = whole(view);
     assert!(screen.contains("· 1 comment ·"), "{screen}");
     let mut view = with_detail(60_000);
     view.summary.comments_count = 3;
-    assert!(opened_with(view).screen(120, 30).contains("· 3 comments ·"));
+    assert!(whole(view).contains("· 3 comments ·"));
 }
 
 /// NEX-194: a body that starts with its own "Description" heading (PR
@@ -41409,10 +41447,7 @@ mod preview {
             ("older checks", older),
         ] {
             let screen = answer(&mut h, v);
-            assert!(
-                screen.contains("CI      ✗ failing · 2m ago"),
-                "{what}\n{screen}"
-            );
+            assert!(screen.contains("CI      ✗ failing "), "{what}\n{screen}");
             assert!(!screen.contains("1 failing"), "{what}\n{screen}");
             assert!(!screen.contains("test (linux)"), "{what}\n{screen}");
         }
@@ -41462,7 +41497,7 @@ mod preview {
         });
         let screen = h.screen(200, 50);
         assert!(
-            screen.contains("✗ failing · 1 cancelled, 1 passing"),
+            screen.contains("✗ failing · 1 cancelled · 1 passing"),
             "{screen}"
         );
         assert!(screen.contains("- deploy"), "{screen}");
@@ -41474,9 +41509,7 @@ mod preview {
         let h = answered(200, 50, IconSet::Unicode);
         let screen = h.screen(200, 50);
         for text in [
-            "✗ failing · 1 failing, 1 running, 1 not known, 1 passing, 1 ",
-            // NEX-251: the time keeps the word before it.
-            "         skipped · 2m ago",
+            "CI      ✗ 1 failing · 1 running · 1 not known · 1 passing",
             "✗ test (linux)",
             "Review  ◦ review required · asked: org/platform",
             "Size    not known (not read for this head yet) · 1 open thread",
@@ -41547,7 +41580,7 @@ mod preview {
         });
         let screen = h.waited(200, 50);
         assert!(screen.contains("Reading the description"), "{screen}");
-        assert!(screen.contains("CI      ✗ failing · 2m ago"), "{screen}");
+        assert!(screen.contains("CI      ✗ failing "), "{screen}");
         assert!(!screen.contains("Adds a mutex"), "{screen}");
     }
 
@@ -43493,7 +43526,7 @@ mod row_preview {
         for text in [
             " Fix token refresh race",
             " org/api-gateway#11 · mkoenig · open · opened 5d ago",
-            " Base    ↯ conflicts with main · 2m ago",
+            " Base    ↯ conflicts with main",
             " With    #12 Move the session store to redis",
             "         #13 Log session renewals",
             " Shared  4 files",
@@ -43557,9 +43590,9 @@ mod row_preview {
                 .to_owned()
         };
         let mut h = super::change_areas::shown(IconSet::Unicode);
-        assert_eq!(base(&mut h), " Base    ↯ conflicts with main · 2m ago");
+        assert_eq!(base(&mut h), " Base    ↯ conflicts with main");
         h.press(KeyCode::Char('j'));
-        assert_eq!(base(&mut h), " Base    ✓ no conflicts with main · 2m ago");
+        assert_eq!(base(&mut h), " Base    ✓ no conflicts with main");
         h.press(KeyCode::Char('j'));
         // #13: the row holds no state, and the pane has no answer yet.
         assert_eq!(
@@ -43583,12 +43616,15 @@ mod row_preview {
             id,
             pr: Some(Box::new((*v).into())),
         });
-        assert_eq!(base(&mut h), " Base    ↯ conflicts with main · 1m ago");
+        assert_eq!(
+            base(&mut h),
+            " Base    ↯ conflicts with main · as of 1m ago"
+        );
         h.press(KeyCode::Char('j'));
         h.press(KeyCode::Char('j'));
         assert_eq!(
             base(&mut h),
-            " Base    ? GitHub is still checking for conflicts · 2m ago"
+            " Base    ? GitHub is still checking for conflicts"
         );
     }
 
@@ -43671,17 +43707,14 @@ mod row_preview {
                 .collect()
         };
         let h = super::ci_board::shown(IconSet::Unicode);
-        assert_eq!(
-            lines(&h),
-            [" Board   ✗ failing", " CI      ✗ failing · 2m ago"]
-        );
+        assert_eq!(lines(&h), [" Board   ✗ failing", " CI      ✗ failing"]);
         let mut b = super::ci_board::board();
         b.mine[0].pr.details.as_mut().unwrap().ci_known = false;
         let mut h = super::ci_board::asked(IconSet::Unicode);
         h.app.update(&Update::CiBoard(std::sync::Arc::new(b)));
         assert_eq!(
             lines(&h),
-            [" CI      ? not known (the host's answer did not say) · 2m ago"]
+            [" CI      ? not known (the host's answer did not say)"]
         );
     }
 
@@ -44214,24 +44247,24 @@ mod change_tints {
     #[test]
     fn a_read_tints_the_pr_facts_it_changed_then_they_fade() {
         let mut h = pr_view(toned());
-        let calm = bg_of(&h, "pending (as of", 20);
+        let calm = bg_of(&h, "pending · as of", 20);
         assert_eq!(calm, Color::Reset, "a first read tints nothing");
-        assert_eq!(bg_of(&h, "head abc", 20), Color::Reset);
+        assert_eq!(bg_of(&h, "by mkoenig", 20), Color::Reset);
 
         // Another PR's read is no change here.
         let mut other = after();
         other.summary = queue()[2].clone();
         h.app.update(&Update::Pr(Box::new(other)));
-        assert_eq!(bg_of(&h, "pending (as of", 20), Color::Reset);
+        assert_eq!(bg_of(&h, "pending · as of", 20), Color::Reset);
 
         h.app.update(&Update::Pr(Box::new(after())));
         let t = toned();
         let at = |c| ngt_tui::fx::tint(c, NOW, NOW, None, &t).colour.unwrap();
-        assert_eq!(bg_of(&h, "failing (as of", 20), at(Change::Escalation));
+        assert_eq!(bg_of(&h, "failing · as of", 20), at(Change::Escalation));
         assert_eq!(bg_of(&h, "head def", 20), at(Change::Update));
         assert_eq!(bg_of(&h, "THREADS", 4), at(Change::Update));
         // The row's end is tinted too, not only its text.
-        assert_eq!(bg_of(&h, "failing (as of", 70), at(Change::Escalation));
+        assert_eq!(bg_of(&h, "failing · as of", 70), at(Change::Escalation));
         assert_eq!(bg_of(&h, "Review", 20), Color::Reset, "unchanged");
         assert_eq!(bg_of(&h, "kim-r", 10), at(Change::Update), "a new review");
         assert_eq!(bg_of(&h, "lena-s", 10), Color::Reset, "an old review");
@@ -44256,7 +44289,7 @@ mod change_tints {
 
         h.app
             .set_now(NOW + ngt_tui::fx::ESCALATION_HOLD_MS + ngt_tui::fx::FADE_MS);
-        assert_eq!(bg_of(&h, "failing (as of", 20), Color::Reset);
+        assert_eq!(bg_of(&h, "failing · as of", 20), Color::Reset);
         assert_eq!(bg_of(&h, "head def", 20), Color::Reset);
         assert_eq!(bg_of(&h, "THREADS", 4), Color::Reset);
         assert_eq!(h.app.next_frame_ms(), None, "no frame after the fades");
@@ -44272,8 +44305,8 @@ mod change_tints {
         h.press(KeyCode::Enter);
         h.drawn(120, 40);
         h.app.update(&Update::Pr(Box::new(after())));
-        assert_eq!(bg_of(&h, "failing (as of", 20), Color::Reset);
-        assert_eq!(bg_of(&h, "head def", 20), Color::Reset);
+        assert_eq!(bg_of(&h, "failing · as of", 20), Color::Reset);
+        assert_eq!(bg_of(&h, "by mkoenig", 20), Color::Reset);
     }
 
     /// A list's read can bring the PR's row first: CI that turned red
@@ -44289,7 +44322,7 @@ mod change_tints {
         h.app.update(&Update::Section(list));
         let t = toned();
         let red = ngt_tui::fx::tint(Change::Escalation, NOW, NOW, None, &t).colour;
-        assert_eq!(Some(bg_of(&h, "failing (as of", 20)), red);
+        assert_eq!(Some(bg_of(&h, "failing · as of", 20)), red);
     }
 
     /// NEX-412: GitHub answers UNKNOWN while it checks a moved base, so
@@ -44346,6 +44379,7 @@ mod change_tints {
     #[test]
     fn a_read_that_changes_only_drift_tints_nothing() {
         let mut h = drift_view();
+        h.press(KeyCode::Char('b'));
         h.drawn(120, 40);
         let mut m = super::base_moved::moved();
         m.commits = 40;
@@ -44421,7 +44455,7 @@ mod change_tints {
                 .trim_matches('"')
                 .to_owned()
         };
-        let changed = ["head def", "failing (as of", "THREADS ", "kim-r"];
+        let changed = ["head def", "failing · as of", "THREADS ", "kim-r"];
         for (theme, mark) in [
             (Theme::new(IconSet::Ascii, false), Some('$')),
             (Theme::new(IconSet::Ascii, true), Some('$')),
@@ -44430,7 +44464,7 @@ mod change_tints {
         ] {
             let mut h = pr_view(theme);
             let first = h.screen(120, 60);
-            assert!(line(&first, "pending (as of").starts_with(' '), "{first}");
+            assert!(line(&first, "pending · as of").starts_with(' '), "{first}");
             h.app.update(&Update::Pr(Box::new(after())));
             h.app.set_now(NOW + HOUR);
             let screen = h.screen(120, 60);
@@ -44446,7 +44480,7 @@ mod change_tints {
             h.press(KeyCode::Esc);
             h.press(KeyCode::Char(']'));
             let again = h.screen(120, 60);
-            assert!(line(&again, "failing (as of").starts_with(' '), "{again}");
+            assert!(line(&again, "failing · as of").starts_with(' '), "{again}");
         }
     }
 
@@ -49649,6 +49683,7 @@ mod base_moved {
             },
             failed: None,
             prs_failed: None,
+            base_is_default: true,
         }
     }
 
@@ -49661,10 +49696,13 @@ mod base_moved {
         v
     }
 
+    /// The PR view with every fact: with no conflict the Base line is in
+    /// the fold (NEX-449).
     fn opened(icons: IconSet, v: &PrView) -> Harness {
         let mut h = Harness::new(icons).with(normal());
         h.press(KeyCode::Enter);
         h.app.update(&Update::Pr(Box::new(v.clone())));
+        h.press(KeyCode::Char('b'));
         h
     }
 
@@ -49707,8 +49745,10 @@ mod base_moved {
         let all = rows(&facts_column(&opened(IconSet::Unicode, v).screen(200, 50)))
             .split_whitespace()
             .collect::<Vec<_>>()
-            .join(" ");
-        all.strip_prefix("Base ✓ no conflicts with main (as of 1m ago)")
+            .join(" ")
+            // This view is stale: each fact says its age (`calm_facts`).
+            .replace(" (as of 1m ago)", "");
+        all.strip_prefix("Base ✓ no conflicts with main")
             .unwrap_or_else(|| panic!("{all}"))
             .trim_start()
             .trim_start_matches("· ")
@@ -50124,14 +50164,15 @@ mod base_moved {
     #[test]
     fn drift_shares_the_base_row_and_breaks_between_parts() {
         let v = view(Drift::Read(Box::new(moved())));
-        for (icons, w, h) in [
-            (IconSet::Unicode, 80, 24),
-            (IconSet::Unicode, 200, 50),
-            (IconSet::Ascii, 80, 24),
+        // A stale view says each fact's age: one row more in the column.
+        for (icons, w, h, most) in [
+            (IconSet::Unicode, 80, 24, 2),
+            (IconSet::Unicode, 200, 50, 3),
+            (IconSet::Ascii, 80, 24, 2),
         ] {
             let rows = rows(&facts_column(&opened(icons, &v).screen(w, h)));
             let rows: Vec<&str> = rows.lines().collect();
-            assert_eq!(rows.len(), 2, "{w}x{h}: {rows:#?}");
+            assert_eq!(rows.len(), most, "{w}x{h}: {rows:#?}");
             assert!(rows[0].contains("no conflicts with main"), "{rows:#?}");
             for row in &rows[1..] {
                 assert!(row.trim_start().starts_with("· "), "{w}x{h}: {row}");
@@ -51653,7 +51694,7 @@ mod issues_view {
         );
         assert!(screen.contains("bug · 4 +1 · reported by you"), "{screen}");
         assert!(at("? acme/web#12") > fixes, "{screen}");
-        assert!(fixes < at("Size"), "first in the facts: {screen}");
+        assert!(fixes < at("Size"), "before the size: {screen}");
         insta::assert_snapshot!(screen);
         // NEX-441: the header no longer offers `i`: go to has the issue.
         for (w, rows) in [(120, 35), (200, 50)] {
@@ -57570,6 +57611,7 @@ mod following_tab {
             title: None,
             standing,
             waits: None,
+            fix_row: None,
         }
     }
 
@@ -57591,6 +57633,7 @@ mod following_tab {
             standing: None,
             title: None,
             waits: None,
+            fix_row: None,
         }
     }
 
@@ -57884,6 +57927,7 @@ mod following_tab {
                     standing: at(Stage::Review, Track::On, 0),
                     title: None,
                     waits: None,
+                    fix_row: None,
                 });
             }
             sent(&mut h, all, Some(NOW));
@@ -58073,6 +58117,25 @@ mod following_tab {
         );
         assert!(top(Some(NOW), None, 200).contains("age not known"));
         assert!(top(Some(NOW), None, 80).contains("age not known"));
+    }
+
+    /// The preview says the age of the path's facts only when its last row
+    /// does not (NEX-449).
+    #[test]
+    fn the_preview_says_an_age_once() {
+        let when = |as_of: i64| {
+            let mut all = rows();
+            all[2].standing.as_mut().unwrap().as_of_ms = Some(as_of);
+            let mut h = shown(IconSet::Unicode);
+            sent(&mut h, all, Some(NOW));
+            let screen = h.screen(120, 35);
+            let line = screen.lines().find(|l| l.contains(" When "));
+            let line = line.unwrap_or_else(|| panic!("{screen}"));
+            line.trim_matches([' ', '"']).to_owned()
+        };
+        // The cursor is on #4812, whose row was read 2 minutes ago.
+        assert_eq!(when(NOW - 2 * MIN), "When    since 6m ago");
+        assert_eq!(when(NOW - 3 * HOUR), "When    since 6m ago · as of 3h ago");
     }
 
     /// #899: what the session sent once ages with the clock. Drawn after
@@ -59176,6 +59239,7 @@ mod shipped_tab {
             standing,
             release_unknown: false,
             title: title.map(str::to_owned),
+            open_row: None,
         }
     }
 
@@ -59800,6 +59864,13 @@ mod checked_block {
         v.with_checked(Some(&commits), Some(&owners))
     }
 
+    /// The view of `v` with the fold open: the block is in it (NEX-449).
+    fn opened_whole(v: PrView) -> Harness {
+        let mut h = opened_with(v);
+        h.press(KeyCode::Char('b'));
+        h
+    }
+
     /// The block's rows of a screen: its heading to the next blank row.
     fn block_rows(screen: &str) -> String {
         let lines = facts_column(screen);
@@ -59815,17 +59886,17 @@ mod checked_block {
 
     #[test]
     fn checked_block_80x40() {
-        insta::assert_snapshot!(opened_with(mockup()).screen(80, 40));
+        insta::assert_snapshot!(opened_whole(mockup()).screen(80, 40));
     }
 
     #[test]
     fn checked_block_120x40() {
-        insta::assert_snapshot!(opened_with(mockup()).screen(120, 40));
+        insta::assert_snapshot!(opened_whole(mockup()).screen(120, 40));
     }
 
     #[test]
     fn checked_block_200x50() {
-        insta::assert_snapshot!(opened_with(mockup()).screen(200, 50));
+        insta::assert_snapshot!(opened_whole(mockup()).screen(200, 50));
     }
 
     #[test]
@@ -59833,13 +59904,14 @@ mod checked_block {
         let mut h = Harness::new(IconSet::Ascii).with(normal());
         h.press(KeyCode::Enter);
         h.app.update(&Update::Pr(Box::new(mockup())));
+        h.press(KeyCode::Char('b'));
         insta::assert_snapshot!(h.screen(80, 40));
     }
 
     /// The words the block says, at each width, with every fact.
     #[test]
     fn the_block_says_each_fact() {
-        let screen = opened_with(mockup()).screen(200, 60);
+        let screen = opened_whole(mockup()).screen(200, 60);
         let rows = block_rows(&screen);
         for want in [
             "lena-s",
@@ -59871,7 +59943,7 @@ mod checked_block {
         let mut later = mockup();
         later.summary.updated_at_ms += MIN;
         let later = later.with_checked(None, None);
-        let rows = block_rows(&opened_with(later).screen(200, 60));
+        let rows = block_rows(&opened_whole(later).screen(200, 60));
         let review = rows.lines().find(|l| l.trim_start().starts_with("Review"));
         assert!(
             review.is_some_and(|l| l.contains("not known (read before the PR's last update)")),
@@ -59887,7 +59959,7 @@ mod checked_block {
     /// until the next read.
     #[test]
     fn a_new_head_makes_the_block_not_known() {
-        let mut h = opened_with(mockup());
+        let mut h = opened_whole(mockup());
         let mut moved = mockup();
         moved.summary.details.as_mut().unwrap().head_sha = Some("def".into());
         h.app.update(&Update::Pr(Box::new(moved)));
@@ -59919,6 +59991,7 @@ mod star {
             title: None,
             past_end: false,
             waits: None,
+            fix_row: None,
         }
     }
 
@@ -60072,6 +60145,7 @@ mod star {
             standing: None,
             title: None,
             waits: None,
+            fix_row: None,
         });
         let list = || Harness::new(IconSet::Unicode).with(normal());
         let found = || {
@@ -60200,6 +60274,7 @@ mod star {
             standing: None,
             title: None,
             waits: None,
+            fix_row: None,
         };
         sent(&mut h, vec![row.clone()], Some(NOW - MIN), 0);
         let screen = h.screen(160, 40);
@@ -60341,6 +60416,7 @@ mod star {
             standing: Some(review()),
             title: None,
             waits: None,
+            fix_row: None,
         });
         let mut h = super::next_view::opened(icons);
         sent(&mut h, rows, Some(NOW - MIN), 0);
@@ -60538,5 +60614,938 @@ mod star {
             h.press(KeyCode::Char('j'));
         }
         assert_eq!(said, ["unfollow", "unmute", "mute", "follow"]);
+    }
+}
+
+/// NEX-449: the PR view and the preview say each fact once, and what
+/// blocks the merge comes first.
+mod calm_facts {
+    use super::base_moved::moved;
+    use super::merge_line::{state, view};
+    use super::*;
+    use ngt_core::checked::{HeadCommits, OwnersText, StoredOwners};
+    use ngt_core::drift::{Drift, Failure, Moved, Touch};
+    use ngt_core::files::{Area, Areas};
+    use ngt_core::merge::MergeFacts;
+    use ngt_core::standing::{MainCi, Off, Stage, Standing, Track, Unknown, Via};
+    use ngt_proto::Mergeable;
+
+    fn standing(stage: Stage, track: Track) -> Standing {
+        Standing {
+            stage,
+            track,
+            ci: MainCi::NotKnown,
+            ci_unknown: None,
+            since_ms: Some(NOW - 3 * DAY),
+            as_of_ms: Some(NOW - MIN),
+            old_ms: None,
+            old_after_ms: None,
+            release: None,
+            via: None,
+            prerelease: None,
+        }
+    }
+
+    /// When everything of `fresh` was read: one age, "just now".
+    const READ: i64 = NOW - 10_000;
+
+    /// What landed on main since: 9 PRs, all read, none of them in the
+    /// PR's files.
+    fn quiet() -> Moved {
+        let mut m = moved();
+        m.read_at_ms = READ;
+        (m.prs.total, m.prs.complete) = (Some(9), true);
+        for p in &mut m.prs.checked {
+            p.touch = Touch::No;
+        }
+        m
+    }
+
+    /// A read of the cache with every fact: what `open` puts in the view
+    /// has its Checked facts too, as the cache read always gives them.
+    fn fresh(facts: MergeFacts) -> PrView {
+        let mut v = view(facts);
+        let at = READ;
+        v.drift = Some(Drift::Read(Box::new(quiet())));
+        let files = [
+            "src/session.rs",
+            "src/client.rs",
+            "src/lock.rs",
+            "tests/session.rs",
+            "tests/lock.rs",
+        ];
+        v.files = Some(std::sync::Arc::new(ngt_core::files::FileList {
+            head_oid: "abc".into(),
+            base_ref: "main".into(),
+            files: files
+                .map(|p| ngt_core::files::ChangedFile {
+                    path: p.into(),
+                    additions: 4,
+                    deletions: 1,
+                    change: None,
+                })
+                .to_vec(),
+            total: 5,
+            fetched_at_ms: at,
+        }));
+        v.summary.fetched_at_ms = at;
+        let d = v.summary.details.as_mut().unwrap();
+        d.fetched_at_ms = at;
+        d.ci_at_ms = at;
+        d.base_ref = Some("main".into());
+        d.mergeable = Some((Mergeable::Mergeable, at));
+        d.size = Some(ngt_core::cache::Size {
+            additions: 74,
+            deletions: 16,
+            changed_files: 5,
+        });
+        d.areas = Some(Areas {
+            areas: vec![(Area::Dir("src".into()), 3), (Area::Tests, 2)],
+            listed: 5,
+            total: 5,
+            fetched_at_ms: at,
+        });
+        let detail = v.detail.as_mut().unwrap();
+        detail.ci_state = Some(d.ci_state);
+        (detail.fetched_at_ms, detail.checks_at_ms) = (at, at);
+        detail.pr_updated_at_ms = Some(v.summary.updated_at_ms);
+        detail.reviews[0].commit = Some(Some("abc".into()));
+        detail.opinions = Some(ngt_core::cache::Opinionated {
+            reviews: detail.reviews.clone(),
+            total: 1,
+        });
+        for c in &mut detail.checks {
+            c.attempt = Some(1);
+        }
+        v.overlap = Some(ngt_core::overlap::ForPr {
+            base: "main".into(),
+            with: vec![(
+                pr("org/api-gateway", 4815, "Move the store", None, HOUR, None),
+                vec!["src/lock.rs".into()],
+            )],
+            compared: 3,
+            not_known: 0,
+            complete: true,
+        });
+        v.standing = Some(standing(
+            Stage::Review,
+            Track::Off(Off::ChecksFail(Some(1))),
+        ));
+        v
+    }
+
+    fn blocked() -> PrView {
+        fresh(state("BLOCKED"))
+    }
+
+    /// With its Checked facts, from the same read and a CODEOWNERS that
+    /// gives `src/` to a team.
+    fn checked(v: PrView) -> PrView {
+        let owners = StoredOwners {
+            branch: Some("main".into()),
+            file: OwnersText::Text("src/ @acme/payments\n".into()),
+            errors: Some(vec![]),
+            fetched_at_ms: READ,
+        };
+        v.with_checked(None, Some(&owners))
+    }
+
+    fn open(v: PrView, icons: IconSet) -> Harness {
+        let v = if v.checked.is_some() { v } else { checked(v) };
+        let mut h = Harness::new(icons).with(normal());
+        h.press(KeyCode::Enter);
+        h.app.update(&Update::Pr(Box::new(v)));
+        h
+    }
+
+    /// The facts of a screen by label, wrapped rows joined, in order. The
+    /// PR's line has the label "".
+    fn facts(screen: &str) -> Vec<(String, String)> {
+        let rows = facts_column(screen);
+        let at = (rows.iter().position(|l| {
+            [" Merge ", " Path ", " Journey "]
+                .iter()
+                .any(|w| l.starts_with(w))
+        }))
+        .unwrap_or_else(|| panic!("no facts in\n{screen}"));
+        by_label(&rows[at..])
+    }
+
+    /// The facts of `rows` up to the first blank row, or rule.
+    fn by_label(rows: &[String]) -> Vec<(String, String)> {
+        let mut out: Vec<(String, String)> = Vec::new();
+        for l in rows
+            .iter()
+            .take_while(|l| !l.trim().is_empty() && !l.starts_with(" \u{2500}"))
+        {
+            let (label, text) = l.split_at(l.char_indices().nth(9).map_or(l.len(), |(i, _)| i));
+            match (label.trim(), out.last_mut()) {
+                ("", Some((_, said))) => {
+                    said.push(' ');
+                    said.push_str(text.trim());
+                }
+                (label, _) => out.push((label.to_owned(), text.trim().to_owned())),
+            }
+        }
+        out
+    }
+
+    fn fact(screen: &str, label: &str) -> String {
+        let all = facts(screen);
+        let found = all.iter().find(|(l, _)| l == label);
+        found
+            .unwrap_or_else(|| panic!("no {label} in {all:#?}"))
+            .1
+            .clone()
+    }
+
+    fn labels(screen: &str) -> Vec<String> {
+        facts(screen).into_iter().map(|(l, _)| l).collect()
+    }
+
+    /// What blocks the merge first, each fact on one line, no age: the
+    /// header says it.
+    #[test]
+    fn a_blocked_pr_says_each_fact_once_and_the_merge_first() {
+        let h = open(blocked(), IconSet::Unicode);
+        let screen = h.screen(159, 45);
+        assert_eq!(
+            labels(&screen),
+            ["Merge", "CI", "Review", "Path", "Size", "Checked"],
+            "{screen}"
+        );
+        assert_eq!(fact(&screen, "Checked"), "@acme/payments owns 3 files");
+        assert_eq!(
+            fact(&screen, "CI"),
+            "✗ 1 failing · 1 running · 1 not known · 1 passing · 1 skipped"
+        );
+        assert_eq!(fact(&screen, "Review"), "◦ review required");
+        assert_eq!(
+            fact(&screen, "Path"),
+            "✗ PR ─ ◦ merge ─ ◦ main CI ─ ◦ release"
+        );
+        assert_eq!(
+            fact(&screen, "Size"),
+            "+74 −16 in 5 files · src/ 3 · tests 2 · 1 file shared with #4815"
+        );
+        assert!(!screen.contains("as of"), "{screen}");
+        assert!(
+            screen.contains("opened 5d ago, updated 12m ago"),
+            "{screen}"
+        );
+    }
+
+    #[test]
+    fn calm_blocked_120x35() {
+        insta::assert_snapshot!(open(blocked(), IconSet::Unicode).screen(120, 35));
+    }
+
+    #[test]
+    fn calm_blocked_80x24() {
+        insta::assert_snapshot!(open(blocked(), IconSet::Unicode).screen(80, 24));
+    }
+
+    #[test]
+    fn calm_blocked_200x50() {
+        insta::assert_snapshot!(open(blocked(), IconSet::Unicode).screen(200, 50));
+    }
+
+    #[test]
+    fn calm_blocked_ascii_80x24() {
+        insta::assert_snapshot!(open(blocked(), IconSet::Ascii).screen(80, 24));
+    }
+
+    /// Accuracy first: a fact read at another time than the view's data
+    /// says when, in the PR view.
+    #[test]
+    fn an_older_fact_never_loses_its_age() {
+        let old = NOW - 3 * HOUR;
+        type Age = fn(&mut PrView, i64);
+        let cases: [(&str, &str, Age); 6] = [
+            ("the state of CI", "CI", |v, at| {
+                v.summary.details.as_mut().unwrap().ci_at_ms = at;
+            }),
+            ("the counts of CI", "CI", |v, at| {
+                v.detail.as_mut().unwrap().checks_at_ms = at;
+            }),
+            ("the review", "Review", |v, at| {
+                v.summary.details.as_mut().unwrap().fetched_at_ms = at;
+            }),
+            ("the conflicts", "Base", |v, at| {
+                v.summary.details.as_mut().unwrap().mergeable = Some((Mergeable::Mergeable, at));
+            }),
+            ("what moved the base", "Base", |v, at| {
+                v.drift = Some(Drift::Read(Box::new(Moved {
+                    read_at_ms: at,
+                    ..moved()
+                })));
+            }),
+            ("the owners", "Owners", |v, at| {
+                *v = checked(v.clone());
+                let c = v.checked.as_mut().unwrap();
+                if let ngt_core::checked::Fact::Known(o) = &mut c.owners {
+                    o.read_at_ms = at;
+                }
+            }),
+        ];
+        for (what, label, set) in cases {
+            for (at, says) in [(old, true), (READ, false)] {
+                let mut v = blocked();
+                set(&mut v, at);
+                let mut h = open(v, IconSet::Unicode);
+                h.press(KeyCode::Char('b'));
+                let screen = h.screen(159, 60);
+                // The owners are in the Checked block, under its head.
+                let said = match label {
+                    "Owners" => {
+                        (facts_after(&screen, " CHECKED ON ").into_iter())
+                            .find(|(l, _)| l == label)
+                            .unwrap()
+                            .1
+                    }
+                    _ => fact(&screen, label),
+                };
+                assert_eq!(said.contains("as of 3h ago"), says, "{what}: {said}");
+                assert_eq!(said.contains("as of"), says, "{what}: {said}");
+            }
+        }
+        // The PR's own line: its state and its times are from the row.
+        let mut v = blocked();
+        v.summary.fetched_at_ms = old;
+        let screen = open(v, IconSet::Unicode).screen(159, 45);
+        assert!(
+            screen.contains("updated 12m ago (as of 3h ago)"),
+            "{screen}"
+        );
+        // The CHECKS head has its own read.
+        let mut v = blocked();
+        v.detail.as_mut().unwrap().checks_at_ms = old;
+        let screen = open(v, IconSet::Unicode).screen(159, 45);
+        let checks = screen.lines().find(|l| l.contains(" CHECKS ")).unwrap();
+        assert!(checks.contains("as of 3h ago"), "{screen}");
+    }
+
+    /// The same rule in the preview, whose last row says the row's age.
+    #[test]
+    fn the_preview_keeps_an_older_facts_age() {
+        let old = NOW - 3 * HOUR;
+        let shown = |v: PrView| {
+            let mut rows = queue();
+            rows[0] = v.summary.clone();
+            let mut h = Harness::new(IconSet::Unicode).with(SectionView {
+                prs: rows,
+                ..normal()
+            });
+            h.screen(120, 35);
+            h.app.ask_prefetch();
+            h.app.update(&Update::Preview {
+                id: queue()[0].id.clone(),
+                pr: Some(Box::new(v.into())),
+            });
+            h.screen(120, 35)
+        };
+        let line = |screen: &str, text: &str| {
+            let l = screen.lines().find(|l| l.contains(text));
+            l.unwrap_or_else(|| panic!("no {text} in\n{screen}"))
+                .to_owned()
+        };
+        let screen = shown(blocked());
+        assert!(!screen.contains("as of"), "{screen}");
+        // The decision, from its own read.
+        let mut v = blocked();
+        v.summary.details.as_mut().unwrap().fetched_at_ms = old;
+        let screen = shown(v);
+        assert!(
+            screen.contains("review required · as of 3h ago"),
+            "Review: {screen}"
+        );
+        assert!(line(&screen, "\" CI  ").contains("✗ 1 failing · 1 running"));
+        let mut v = blocked();
+        v.summary.details.as_mut().unwrap().ci_at_ms = old;
+        let screen = shown(v);
+        assert!(screen.contains("1 skipped · as of 3h ago"), "CI: {screen}");
+        let mut v = blocked();
+        v.detail.as_mut().unwrap().fetched_at_ms = old;
+        let screen = shown(v);
+        let merge = screen.split(" Merge  ").nth(1).unwrap();
+        let merge = merge.split(" CI  ").next().unwrap();
+        assert!(merge.contains("as of 3h ago"), "Merge: {screen}");
+        assert!(screen.contains("detail from 3h ago"), "{screen}");
+    }
+
+    /// A stale view, and one whose last read failed: each fact says its
+    /// age, not the header alone.
+    #[test]
+    fn a_stale_or_failed_view_says_the_age_of_each_fact() {
+        let mut h = open(blocked(), IconSet::Unicode);
+        h.app.set_now(NOW + 3 * HOUR);
+        let stale = h.screen(120, 35);
+        assert!(stale.contains("STALE · data from 3h ago"), "{stale}");
+        insta::assert_snapshot!("calm_stale_120x35", stale);
+        let mut h2 = open(blocked(), IconSet::Unicode);
+        h2.app.update(&Update::DetailFailed {
+            id: queue()[0].id.clone(),
+            code: "timeout",
+            message: "timed out".into(),
+        });
+        let failed = h2.screen(120, 35);
+        for (screen, age) in [(&stale, "as of 3h ago"), (&failed, "as of just now")] {
+            for label in ["Merge", "CI", "Review"] {
+                assert!(fact(screen, label).contains(age), "{label}: {screen}");
+            }
+        }
+    }
+
+    /// A read makes no fact newer until it ends: while the header says
+    /// "updating", in a view read again and in one opened from an old
+    /// cache, each old fact says its age.
+    #[test]
+    fn a_running_read_keeps_the_age_of_old_facts() {
+        let mut again = open(blocked(), IconSet::Unicode);
+        again.app.set_now(NOW + 3 * HOUR);
+        let mut old = fresh(state("CLEAN"));
+        let d = old.summary.details.as_mut().unwrap();
+        d.review_decision = Some(ReviewDecision::Approved);
+        old.standing = Some(standing(Stage::Review, Track::On));
+        let mut opened = open(old, IconSet::Unicode);
+        opened.app.set_now(NOW + 3 * HOUR);
+        for (mut h, merge) in [(again, "blocked"), (opened, "ready to merge")] {
+            h.app.update(&Update::Reading(ngt_core::session::Reading {
+                pr: Some(queue()[0].id.clone()),
+                ..Default::default()
+            }));
+            let screen = h.screen(159, 45);
+            assert!(
+                screen.contains("updating · data from 3h ago"),
+                "a read runs: {screen}"
+            );
+            assert!(fact(&screen, "Merge").contains(merge), "{screen}");
+            for label in ["Merge", "CI", "Review"] {
+                assert!(
+                    fact(&screen, label).contains("as of 3h ago"),
+                    "{label}: {screen}"
+                );
+            }
+        }
+    }
+
+    /// The Base line is there when it can hold the merge, or when ngt
+    /// does not know.
+    #[test]
+    fn the_base_line_shows_only_when_it_matters() {
+        let with = |m: Option<Mergeable>, s: &str| {
+            let mut v = fresh(state(s));
+            v.summary.details.as_mut().unwrap().mergeable = m.map(|m| (m, NOW - MIN));
+            v.detail.as_mut().unwrap().merge.as_mut().unwrap().mergeable = None;
+            labels(&open(v, IconSet::Unicode).screen(159, 45)).contains(&"Base".to_owned())
+        };
+        assert!(!with(Some(Mergeable::Mergeable), "BLOCKED"));
+        assert!(!with(Some(Mergeable::Mergeable), "CLEAN"));
+        assert!(with(Some(Mergeable::Mergeable), "BEHIND"), "it blocks");
+        assert!(with(Some(Mergeable::Conflicting), "DIRTY"));
+        assert!(with(Some(Mergeable::Unknown), "UNKNOWN"));
+        assert!(with(None, "BLOCKED"), "not read");
+    }
+
+    /// What landed on the base since: the Base line shows when a PR
+    /// touches the files, when one may, or when a read failed. Checked
+    /// never says "no PR" of one that may (its file list is cut).
+    #[test]
+    fn a_pr_that_landed_since_and_may_touch_the_files_shows() {
+        let shown = |d: Drift| {
+            let mut v = blocked();
+            v.drift = Some(d);
+            let mut h = open(v, IconSet::Unicode);
+            let calm = h.screen(159, 60);
+            let base = labels(&calm)
+                .contains(&"Base".to_owned())
+                .then(|| fact(&calm, "Base"));
+            h.press(KeyCode::Char('b'));
+            let whole = h.screen(159, 60);
+            // The Checked block's own Base row is the last one.
+            let all = facts_after(&whole, " CHECKED ON ");
+            let in_block = all.into_iter().find(|(l, _)| l == "Base").unwrap().1;
+            (base, in_block, calm)
+        };
+        let read = |set: &dyn Fn(&mut Moved)| {
+            let mut m = quiet();
+            set(&mut m);
+            shown(Drift::Read(Box::new(m)))
+        };
+        let failure = || Failure {
+            code: "network".into(),
+            at_ms: NOW - 2 * MIN,
+        };
+        let (base, block, calm) = read(&|_| ());
+        assert_eq!(base, None, "{calm}");
+        assert!(block.ends_with("no PR that landed since changed its files"));
+        let (base, block, _) = read(&|m| m.prs.checked[0].touch = Touch::Maybe);
+        let base = base.expect("a PR may touch the files");
+        assert!(
+            base.contains("none known to touch your files, 1 not sure"),
+            "{base}"
+        );
+        assert!(
+            block.ends_with("1 PR that landed since may have changed its files"),
+            "{block}"
+        );
+        let (base, block, _) = read(&|m| {
+            m.prs.checked[0].touch = Touch::Yes(vec!["src/lock.rs".into()]);
+            m.prs.checked[1].touch = Touch::Maybe;
+        });
+        assert!(base.unwrap().contains("1 touches your files, 1 not sure"));
+        assert!(
+            block.ends_with("1 PR that landed since changed its files, 1 more may have"),
+            "{block}"
+        );
+        let (base, ..) = read(&|m| m.failed = Some(failure()));
+        assert!(base.unwrap().contains("last read failed 2m ago"));
+        let (base, ..) = read(&|m| m.prs_failed = Some(failure()));
+        assert!(base.unwrap().contains("PRs: last read failed 2m ago"));
+        let (base, ..) = shown(Drift::NotRead {
+            failed: Some(failure()),
+        });
+        assert!(base.unwrap().contains("base moved: not known (read failed"));
+        // Not read yet is no failure: one word of it, under Checked.
+        let (base, _, calm) = shown(Drift::NotRead { failed: None });
+        assert_eq!(base, None);
+        assert!(
+            fact(&calm, "Checked").contains("what landed since (not read for this head)"),
+            "{calm}"
+        );
+    }
+
+    /// The facts under the row that starts with `head`, by label.
+    fn facts_after(screen: &str, head: &str) -> Vec<(String, String)> {
+        let rows = facts_column(screen);
+        let at = rows.iter().position(|l| l.starts_with(head));
+        let at = at.unwrap_or_else(|| panic!("no {head}\n{screen}"));
+        by_label(&rows[at + 1..])
+    }
+
+    /// The branch a PR merges into is in its own line when it is not the
+    /// default one, or when ngt does not know that it is.
+    #[test]
+    fn the_prs_line_names_a_base_that_is_not_the_default() {
+        let line = |set: &dyn Fn(&mut PrView)| {
+            let mut v = blocked();
+            set(&mut v);
+            let screen = open(v, IconSet::Unicode).screen(159, 45);
+            let l = screen.lines().find(|l| l.contains("org/api-gateway#4812"));
+            let at = l.unwrap_or_else(|| panic!("{screen}"));
+            assert!(at.contains("opened 5d ago"), "{at}");
+            at.to_owned()
+        };
+        let base = |v: &mut PrView, name: &str| {
+            v.summary.details.as_mut().unwrap().base_ref = Some(name.into());
+        };
+        assert!(!line(&|_| ()).contains(" into "), "main is the default");
+        let other = line(&|v| {
+            base(v, "release/2\u{1b}[31m\u{202e}");
+            let mut m = quiet();
+            (m.base, m.base_is_default) = ("release/2\u{1b}[31m\u{202e}".into(), false);
+            v.drift = Some(Drift::Read(Box::new(m)));
+        });
+        // Cleaned as host text: the escape and the bidi mark are spaces.
+        let cleaned = " · open · into release/2 [31m  · by mkoenig";
+        assert!(other.contains(cleaned), "{other:?}");
+        assert!(!other.contains(['\u{1b}', '\u{202e}']), "{other:?}");
+        // The default is not known: no read of what landed yet.
+        let unread = line(&|v| v.drift = Some(Drift::NotRead { failed: None }));
+        assert!(unread.contains(" · into main · by "), "{unread}");
+        // A merged PR: Landed's read knows the default.
+        let landed = |default: &str| {
+            line(&|v| {
+                v.summary.state = PrState::Merged;
+                v.drift = None;
+                v.landing = Some(ngt_core::landed::PrLanding {
+                    branch: Some(default.into()),
+                    synced: true,
+                    ..Default::default()
+                });
+            })
+        };
+        assert!(!landed("main").contains(" into "));
+        assert!(landed("trunk").contains(" · into main"));
+    }
+
+    /// The calm view shows what the Checked block adds to the facts above
+    /// it, once; `b` has the whole block.
+    #[test]
+    fn checked_adds_only_what_no_other_fact_says() {
+        let v = super::checked_block::mockup();
+        let mut h = opened_with(v);
+        let calm = h.screen(159, 60);
+        assert!(!calm.contains("CHECKED ON"), "{calm}");
+        let said = fact(&calm, "Checked");
+        for want in [
+            "bbbbbbb 3 commits since",
+            "wants changes 9999999 not in the PR now",
+            "drive-by",
+            "no write access",
+            "no person approved the head; 1 bot · 1 approval without write access",
+            "e2e failed, then passed on attempt 2",
+            "no test file changed",
+            "@lena-s owns 2 files · did not approve the head",
+            "? not known: what landed since (not read for this head)",
+        ] {
+            let said = said.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert!(said.contains(want), "{want}: {said}");
+        }
+        // Merge says what never reported; REVIEWS lists who else reviewed.
+        for not in [
+            "never reported",
+            "required checks",
+            "dismissed",
+            "ran again",
+        ] {
+            assert!(!said.contains(not), "{not}: {said}");
+        }
+        assert!(fact(&calm, "Merge").contains("docs-check"), "{calm}");
+        // A merged PR has no Merge line: Checked says it.
+        let mut v = super::checked_block::mockup();
+        v.summary.state = PrState::Merged;
+        let merged = opened_with(v).screen(159, 60);
+        assert!(
+            fact(&merged, "Checked").contains("never reported: docs-check"),
+            "{merged}"
+        );
+        insta::assert_snapshot!(h.screen(120, 35));
+        h.press(KeyCode::Char('b'));
+        let whole = h.screen(159, 60);
+        for want in [
+            " CHECKED ON abc",
+            "2 of 3 required checks reported · never reported: docs-check",
+            "their run ran again: build (attempt 2)",
+            "dismissed",
+        ] {
+            assert!(whole.contains(want), "{want}: {whole}");
+        }
+    }
+
+    /// Nothing to add: no Checked row. What is not known has one row,
+    /// with why, also the reviews of a read before the last update.
+    #[test]
+    fn checked_says_nothing_or_what_is_not_known() {
+        let commits = HeadCommits {
+            head: "abc".into(),
+            base: None,
+            oids: vec!["abc".into()],
+            complete: true,
+        };
+        let of = |v: PrView, owners: Option<&StoredOwners>| {
+            let screen = open(v.with_checked(Some(&commits), owners), IconSet::Unicode);
+            let screen = screen.screen(159, 45);
+            (labels(&screen).contains(&"Checked".to_owned())).then(|| fact(&screen, "Checked"))
+        };
+        let none = StoredOwners {
+            branch: Some("main".into()),
+            file: OwnersText::None,
+            errors: Some(vec![]),
+            fetched_at_ms: READ,
+        };
+        assert_eq!(of(blocked(), Some(&none)), None);
+        // No Base line says that nothing landed on its files: not from an
+        // old read, and not beside a Base line, which has its age.
+        let drifted = |ago: i64, touch: bool| {
+            let mut m = moved();
+            m.read_at_ms = NOW - ago;
+            if !touch {
+                m.prs.checked.clear();
+                m.prs.total = Some(0);
+                m.prs.complete = true;
+            }
+            let mut v = blocked();
+            v.drift = Some(Drift::Read(Box::new(m)));
+            of(v, Some(&none))
+        };
+        assert_eq!(
+            drifted(3 * HOUR, false).as_deref(),
+            Some("? not known: what landed in the last 3h")
+        );
+        assert_eq!(drifted(HOUR / 2, false), None);
+        assert_eq!(drifted(3 * HOUR, true), None);
+        // A CODEOWNERS never read is on most PRs: the fold says it.
+        assert_eq!(of(blocked(), None), None);
+        let mut h = open(
+            blocked().with_checked(Some(&commits), None),
+            IconSet::Unicode,
+        );
+        h.press(KeyCode::Char('b'));
+        let whole = h.screen(159, 60);
+        assert!(
+            whole.contains("CODEOWNERS not read: x-ray a path"),
+            "{whole}"
+        );
+        let other = StoredOwners {
+            branch: Some("release/1".into()),
+            ..none.clone()
+        };
+        assert_eq!(
+            of(blocked(), Some(&other)).as_deref(),
+            Some("? not known: owners (CODEOWNERS read for another branch)")
+        );
+        let mut v = blocked();
+        v.summary.updated_at_ms += 1;
+        assert_eq!(
+            of(v, Some(&none)).as_deref(),
+            Some("? not known: who approved the head (read before the PR's last update)")
+        );
+    }
+
+    /// An approval by bots alone is no person's: the Path says so, also
+    /// when GitHub can merge it.
+    #[test]
+    fn an_approval_by_bots_alone_says_so() {
+        let path = |merge: &str, bots: u64| {
+            let mut v = fresh(state(merge));
+            let d = v.summary.details.as_mut().unwrap();
+            d.review_decision = Some(ReviewDecision::Approved);
+            d.opinions = Some(ngt_core::review::Opinions {
+                approved: 1,
+                changes_requested: 0,
+                bots: Some(ngt_core::review::Bots {
+                    approved: bots,
+                    changes_requested: 0,
+                }),
+            });
+            v.standing = Some(standing(Stage::Review, Track::On));
+            let mut h = open(v, IconSet::Unicode);
+            h.press(KeyCode::Char('b'));
+            fact(&h.screen(159, 60), "Path")
+        };
+        for merge in ["CLEAN", "BLOCKED"] {
+            let said = path(merge, 1);
+            assert!(said.contains("release approved by bots only"), "{said}");
+            assert!(!said.contains("ready to merge"), "{said}");
+        }
+        assert!(path("CLEAN", 0).contains("ready to merge"));
+        assert!(path("BLOCKED", 0).contains("approved, not merged yet"));
+    }
+
+    /// What left the block is in the fold: `b` says every fact whole.
+    #[test]
+    fn b_says_what_the_calm_block_leaves_out() {
+        let mut v = blocked();
+        v.drift = Some(Drift::Read(Box::new(Moved {
+            read_at_ms: READ,
+            ..moved()
+        })));
+        let mut h = open(v, IconSet::Unicode);
+        let folded = h.screen(159, 60);
+        h.press(KeyCode::Char('b'));
+        let screen = h.screen(159, 60);
+        for (label, want) in [
+            ("Base", "✓ no conflicts with main · moved 12 PRs"),
+            ("Path", "1 check fails"),
+            ("Path", "no GitHub approval · not queued"),
+            ("Size", "+74 −16 in 5 files"),
+            ("Areas", "src/ 3 · tests 2"),
+            (
+                "Shared",
+                "1 open PR on main changes the same files: #4815 (1 file)",
+            ),
+            ("Head", "abc · 3 comments · data from just now"),
+        ] {
+            assert!(fact(&screen, label).contains(want), "{label}: {screen}");
+        }
+        insta::assert_snapshot!(h.screen(120, 45));
+        h.press(KeyCode::Char('b'));
+        assert_eq!(h.screen(159, 60), folded);
+    }
+
+    /// What is not known is never left out for calm: one reason, once.
+    #[test]
+    fn what_is_not_read_says_so_in_the_calm_block() {
+        let mut v = blocked();
+        let d = v.summary.details.as_mut().unwrap();
+        (d.size, d.areas, v.overlap) = (None, None, None);
+        let screen = open(v, IconSet::Unicode).screen(159, 45);
+        assert_eq!(
+            fact(&screen, "Size"),
+            "? lines, areas, shared files not known (not read for this head yet)"
+        );
+        let mut v = blocked();
+        v.summary
+            .details
+            .as_mut()
+            .unwrap()
+            .areas
+            .as_mut()
+            .unwrap()
+            .total = 300;
+        let o = v.overlap.as_mut().unwrap();
+        (o.with, o.not_known, o.complete) = (Vec::new(), 2, false);
+        let screen = open(v, IconSet::Unicode).screen(159, 45);
+        assert!(
+            fact(&screen, "Size")
+                .ends_with("only the first 5 of 300 files read · files of 2 open PRs not known"),
+            "{screen}"
+        );
+    }
+
+    /// The Path's words come back when no other line says them.
+    #[test]
+    fn the_path_says_what_the_other_facts_do_not() {
+        let path = |merge: &str, s: Standing| {
+            let mut v = fresh(state(merge));
+            v.standing = Some(s);
+            fact(&open(v, IconSet::Unicode).screen(159, 45), "Path")
+        };
+        let bare = |s: &str| !s.contains("release ");
+        assert!(bare(&path("CLEAN", standing(Stage::Review, Track::On))));
+        let off = |why| standing(Stage::Review, Track::Off(why));
+        assert!(bare(&path("BLOCKED", off(Off::ChangesRequested))));
+        let left = path("BLOCKED", off(Off::LeftQueue(Some("e2e failed".into()))));
+        assert!(left.contains("left the queue: e2e failed"), "{left}");
+        let auto = Standing {
+            via: Some(Via::AutoMerge),
+            ..standing(Stage::Queue, Track::On)
+        };
+        assert!(path("BLOCKED", auto.clone()).contains("release auto-merge on"));
+        // Off its path too: an approval can merge it.
+        for (why, words) in [
+            (Off::ChecksFail(Some(1)), "auto-merge on · 1 check fails"),
+            (Off::ChangesRequested, "auto-merge on · changes requested"),
+            (Off::Conflict, "auto-merge on · "),
+        ] {
+            let held = Standing {
+                track: Track::Off(why),
+                ..auto.clone()
+            };
+            let said = path("BLOCKED", held);
+            assert!(said.contains(words), "{words}: {said}");
+        }
+        let unknown = standing(Stage::Review, Track::Unknown(Unknown::NotRead));
+        assert!(path("BLOCKED", unknown).contains("not read yet"));
+        let old = Standing {
+            old_ms: Some(NOW - 5 * HOUR),
+            ..standing(Stage::Review, Track::On)
+        };
+        assert!(path("CLEAN", old).contains("as of 5h ago"));
+    }
+
+    /// An approved PR that waits only for its merge does not say "in
+    /// review", and gives no time for it: the standing says when it came
+    /// to review.
+    #[test]
+    fn an_approved_pr_is_not_in_review() {
+        let words = |merge: &str, review: ReviewDecision| {
+            let mut v = fresh(state(merge));
+            v.summary.details.as_mut().unwrap().review_decision = Some(review);
+            v.standing = Some(standing(Stage::Review, Track::On));
+            let mut h = open(v, IconSet::Unicode);
+            h.press(KeyCode::Char('b'));
+            fact(&h.screen(159, 60), "Path")
+        };
+        let ready = words("CLEAN", ReviewDecision::Approved);
+        assert!(
+            ready.contains("release ready to merge first review"),
+            "{ready}"
+        );
+        assert!(!ready.contains("in review"), "{ready}");
+        let waits = words("BLOCKED", ReviewDecision::Approved);
+        assert!(waits.contains("approved, not merged yet"), "{waits}");
+        let asked = words("BLOCKED", ReviewDecision::ReviewRequired);
+        assert!(asked.contains("in review · 3d ago"), "{asked}");
+    }
+
+    fn merged() -> PrView {
+        let mut v = blocked();
+        v.summary.state = PrState::Merged;
+        v.standing = Some(Standing {
+            ci: MainCi::Passed,
+            release: Some("v2.0.0".into()),
+            ..standing(Stage::Released, Track::On)
+        });
+        let life = v.detail.as_mut().unwrap().life.as_mut().unwrap();
+        life.merged_at_ms = Some(NOW - 3 * DAY);
+        v
+    }
+
+    fn draft_with_conflicts() -> PrView {
+        let mut v = fresh(state("DIRTY"));
+        v.summary.is_draft = true;
+        v.summary.details.as_mut().unwrap().mergeable = Some((Mergeable::Conflicting, NOW - MIN));
+        v.detail.as_mut().unwrap().merge.as_mut().unwrap().mergeable = Some("CONFLICTING".into());
+        v.standing = Some(standing(Stage::Draft, Track::On));
+        v
+    }
+
+    /// An ended PR has no merge to wait for: its Path is first.
+    #[test]
+    fn a_merged_pr_has_its_path_first() {
+        let screen = open(merged(), IconSet::Unicode).screen(120, 35);
+        assert_eq!(labels(&screen), ["Path", "CI", "Review", "Size", "Checked"]);
+        assert!(fact(&screen, "Path").contains("released in v2.0.0 · 3d ago"));
+        insta::assert_snapshot!(screen);
+    }
+
+    #[test]
+    fn a_draft_with_conflicts_shows_its_base() {
+        let screen = open(draft_with_conflicts(), IconSet::Unicode).screen(120, 35);
+        assert_eq!(
+            labels(&screen),
+            ["Merge", "Base", "CI", "Review", "Path", "Size", "Checked"]
+        );
+        insta::assert_snapshot!(screen);
+        insta::assert_snapshot!(open(draft_with_conflicts(), IconSet::Ascii).screen(80, 24));
+    }
+
+    /// The first word of CI is the state, also when no check has it.
+    #[test]
+    fn ci_says_its_state_first() {
+        let ci = |state: Option<CiState>, checks: &[(&str, Option<&str>)]| {
+            let mut v = blocked();
+            v.summary.details.as_mut().unwrap().ci_state = state;
+            let d = v.detail.as_mut().unwrap();
+            d.ci_state = Some(state);
+            d.checks = (checks.iter().enumerate())
+                .map(|(i, (s, c))| check(&format!("run:{i}"), &format!("c{i}"), s, *c, MIN))
+                .collect();
+            d.checks_total = d.checks.len() as u64;
+            fact(&open(v, IconSet::Unicode).screen(159, 45), "CI")
+        };
+        let done = |c| ("COMPLETED", Some(c));
+        let (ok, cut) = (done("SUCCESS"), done("CANCELLED"));
+        assert_eq!(
+            ci(Some(CiState::Success), &[ok, cut, ok]),
+            "✓ 2 passing · 1 cancelled"
+        );
+        assert_eq!(
+            ci(Some(CiState::Failure), &[ok, cut]),
+            "✗ failing · 1 cancelled · 1 passing"
+        );
+        assert_eq!(ci(Some(CiState::Success), &[]), "✓ passing");
+        assert!(ci(None, &[]).ends_with(" no checks"));
+    }
+
+    /// The pane below the list: Merge under the title, and a failing check
+    /// under CI, never under Review.
+    #[test]
+    fn a_failing_check_stands_under_ci_in_the_preview() {
+        for (w, h) in [(120, 35), (200, 50)] {
+            let screen = super::preview::answered(w, h, IconSet::Unicode).screen(w, h);
+            let rows: Vec<&str> = screen.lines().collect();
+            let at = |text: &str| {
+                let row = rows.iter().rposition(|l| l.contains(text));
+                row.unwrap_or_else(|| panic!("no {text:?} in\n{screen}"))
+            };
+            let col = |row: usize, text: &str| {
+                let l = rows[row];
+                l[..l.find(text).unwrap()].chars().count()
+            };
+            let (ci, check) = (at(" CI   "), at("✗ test (linux)"));
+            // The counts can take a second row.
+            assert!((ci + 1..=ci + 2).contains(&check), "{screen}");
+            assert_eq!(
+                col(check, "✗ test (linux)"),
+                col(ci, " CI   ") + 9,
+                "{screen}"
+            );
+            assert!(at(" Merge  ") < ci, "{screen}");
+            let review = at(" Review ");
+            assert!(review > check || col(review, " Review ") > col(ci, " CI   "));
+        }
     }
 }

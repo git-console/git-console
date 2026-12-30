@@ -26,11 +26,10 @@ c.r.............................................................................
 c.c.................................................................rrrrrrrrrrrrrrrrrrrr.................cccccccccccccccccccccccccc
   ✓ ✓  api-gateway#4807          Add rate-limit headers to public⋯  blocked: conflicts,⋯     ? │
 c.g.g...............................................................mmmmmmmmmmmmmmmmmmmm
-  MERGING  1                                                                                   │ CI      ✗ failing · 2m ago
-.........................................................................................................r
-  ✓ ◦  infra-terraform-mod⋯#311  Bump aws provider to 6.14          in merge queue #2          │ Review  ◦ review required · asked: org/platform
-c.g
-  READY TO MERGE  1                                                                            │ Merge   ? not known (not read for this head yet)
+  MERGING  1                                                                                   │ Merge   ? not known (not read for this head yet)
+  ✓ ◦  infra-terraform-mod⋯#311  Bump aws provider to 6.14          in merge queue #2          │ CI      ✗ failing
+c.g......................................................................................................r
+  READY TO MERGE  1                                                                            │ Review  ◦ review required · asked: org/platform
   ✓ ✓  mobile-ios#2210           Cache avatar images on disk        ready to merge          5h │ Size    not known (not read for this head yet) · 1 open thread
 c.g.g...............................................................gggggggggggggg
                                                                                                │ updated 12m ago · 3 comments · data from 2m ago · detail

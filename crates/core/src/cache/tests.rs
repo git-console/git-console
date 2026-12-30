@@ -6697,6 +6697,10 @@ async fn a_followed_issue_is_as_old_as_its_closing_prs_read() {
     };
     let (with_fix, no_fix) = rows(now).await;
     assert_eq!(with_fix.fix_pr().map(|f| f.number), Some(71));
+    // Its fix's own row comes with it, for its review decision (NEX-449).
+    let own = with_fix.fix_row.as_ref().expect("the fix is stored");
+    assert_eq!((own.id.number, own.fetched_at_ms), (71, now - 1));
+    assert!(no_fix.fix_row.is_none());
     let s = with_fix.standing.expect("the fix's standing");
     assert_eq!((s.as_of_ms, s.old_ms), (Some(old), Some(old)));
     assert_eq!(no_fix.standing, None);
@@ -40725,6 +40729,7 @@ fn following_holds_out_the_oldest_ended_first() {
             prerelease: None,
         }),
         waits: None,
+        fix_row: None,
     };
     let mut rows: Vec<FollowedRow> = (1..=499).map(|n| row(n, Stage::Review, n as i64)).collect();
     rows.push(row(1000, Stage::Released, 5));
@@ -41127,10 +41132,16 @@ async fn the_census_is_stored_whole_and_read_with_standing() {
         prs,
     };
     // PR 5 of repo 1 is open in a section ngt holds.
-    let mut five = pr(1, 5, "Five", 10);
+    let mut five = with_ci(
+        pr(1, 5, "Five", 10),
+        Some(CiState::Success),
+        Some(ReviewDecision::Approved),
+    );
     five.created_at_ms = now - 5_000;
+    // The row of PR 7 says open: it is older than the census's merge.
+    let seven = pr(2, 7, "Seven", 10);
     cache
-        .record_section_fetch(fetch("s", now - 100, true, vec![five]))
+        .record_section_fetch(fetch("s", now - 100, true, vec![five, seven]))
         .await
         .unwrap();
     let first = Census {
@@ -41187,6 +41198,14 @@ async fn the_census_is_stored_whole_and_read_with_standing() {
     assert!(stored.search(Kind::OpenBefore).unwrap().complete());
     assert!(row(5).standing.is_some(), "its stored row speaks for it");
     assert_eq!(row(5).pr.labels, ["agent"]);
+    // Its review comes with it, so Shipped says "approved" as Following
+    // does (NEX-449); a row older than the merge says nothing.
+    let review = |n: u64| {
+        let pr = row(n).open_row.as_ref()?;
+        pr.details.as_ref()?.review_decision
+    };
+    assert_eq!(review(5), Some(ReviewDecision::Approved));
+    assert!(row(7).open_row.is_none() && row(6).open_row.is_none());
     // The prune keeps the repos of the census's PRs.
     cache.prune(now + 40 * 86_400_000, vec![]).await.unwrap();
     assert_eq!(cache.census(now).await.unwrap().unwrap().rows.len(), 4);
