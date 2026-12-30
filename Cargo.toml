@@ -70,7 +70,7 @@ pulldown-cmark = { version = "0.13.6", default-features = false }
 rmcp = { version = "3", default-features = false, features = ["server", "transport-io"] }
 # ADR 0039: `ngt config import-gh-dash`. The parser only, with its budget: no
 # serializer, no comments, no includes.
-serde-saphyr = { version = "2", default-features = false, features = ["deserialize"] }
+serde-saphyr = { version = "3", default-features = false, features = ["deserialize"] }
 
 # Tests only
 insta = { version = "1", features = ["json"] }
