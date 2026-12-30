@@ -21,16 +21,15 @@ var FOLLOWING = { from: "OFF TRACK", to: "ARRIVED", less: 1, more: 3, cols: [0, 
 var WIDE = { cols: 156, rows: 28, top: 0 };
 
 var FILMS = {
-  // README hero: a loop of the main jobs. It opens on the PR sections
-  // (what `gic` opens), already drawn from the cache, and ends on the same frame, so the loop has
-  // no jump.
+  // README hero: a loop of the main jobs. It opens on the queue (what
+  // `gic` opens), already drawn from the cache, and ends there, so the
+  // loop has no jump.
   hero: {
     format: "readme",
     take: "hero",
     poster: "next",
     beats: [
-      { at: "start", hold: 2.8, cap: "Your PR sections, drawn in milliseconds from the local cache  ·  <em>b</em> marks a bot" },
-      { at: "next", hold: 3.4, cap: "<em>:next</em>  what waits on you, and why" },
+      { at: "next", hold: 4.2, cap: "<em>gic</em>  what waits on you, and why  ·  <em>b</em> marks a bot" },
       { at: "pr", hold: 3.0, cap: "One PR: checks, reviews, threads, what is new" },
       { at: "diff", hold: 3.0, cap: "The diff, with each thread under its line" },
       { at: "landed", hold: 3.4, cap: "<em>:landed</em>  what merged on main, its CI and release" },
@@ -46,8 +45,7 @@ var FILMS = {
     take: "next",
     poster: "next",
     beats: [
-      { at: "start", hold: 1.8, cap: "Your PR sections  ·  <em>b</em> marks a bot" },
-      { at: "next", hold: 3.4, cap: "<em>:next</em>  every PR that needs you, with the reason" },
+      { at: "next", hold: 4.0, cap: "<em>gic</em>  every PR that needs you, with the reason  ·  <em>b</em> marks a bot" },
       { at: "pr", hold: 3.0, cap: "Open one: CI, reviews, threads, what is new since you looked" },
       { at: "xray", hold: 2.2, cap: "<em>T</em>  the x-ray: every version of the PR" },
       { at: "xray2", hold: 3.2, cap: "<em>T</em>  the x-ray: every version of the PR" },
@@ -91,7 +89,7 @@ var FILMS = {
     view: WIDE,
     beats: [
       { card: ["Agents open more pull requests", "than people can <em>review</em>."], hold: 2.6 },
-      { take: "hero_wide", from: "start", at: "next", hold: 4.6, focus: { from: "WAITING ON ME  6", to: "READY TO MERGE", less: 1, more: 1, cols: [0, 94] }, spot: { from: "WHY IT IS HERE", more: 7, cols: [66, 94] }, cap: "What waits on you, and <em>why</em>" },
+      { take: "hero_wide", at: "next", hold: 4.6, focus: { from: "WAITING ON ME  6", to: "READY TO MERGE", less: 1, more: 1, cols: [0, 94] }, spot: { from: "WHY IT IS HERE", more: 7, cols: [66, 94] }, cap: "What waits on you, and <em>why</em>" },
       { take: "review_wide", at: "diff", hold: 3.6, focus: { from: "refresh.acquire()", less: 9, more: 6, cols: [48, 146] }, spot: { from: "refresh.acquire()", more: 1, cols: [50, 142] }, cap: "The diff, with each thread under its line" },
       { take: "review_wide", at: "approve", hold: 3.6, focus: { from: "confirm · nothing", to: "y send", less: 5, more: 5, cols: [36, 124] }, spot: { from: "confirm · nothing", to: "y send", cols: [43, 115] }, cap: "Approve: it shows what it sends, and asks first" },
       { card: ["It merged.", "<em>Did it ship?</em>"], hold: 1.8 },
@@ -123,7 +121,7 @@ var FILMS = {
     view: WIDE,
     beats: [
       { card: ["The author force pushed.", "<em>What happened to your review?</em>"], hold: 2.4 },
-      { from: "start", at: "next", hold: 3.8, focus: { from: "WAITING ON ME  6", to: "READY TO MERGE", less: 1, more: 1, cols: [0, 94] }, spot: { from: "re-review asked", more: 1, cols: [0, 94] }, cap: "What waits on you, and why" },
+      { at: "next", hold: 3.8, focus: { from: "WAITING ON ME  6", to: "READY TO MERGE", less: 1, more: 1, cols: [0, 94] }, spot: { from: "re-review asked", more: 1, cols: [0, 94] }, cap: "What waits on you, and why" },
       { at: "xray2", hold: 5.0, focus: { from: "#4812 · 4 commits", to: "4 46ac200", more: 1, cols: [0, 118] }, spot: { from: "▾ v1 291f83f", more: 4, cols: [0, 116] }, cap: "Your thread, on the version you read" },
       { end: true, sub: "A force push does not lose your review.", hold: 2.8 },
     ],
@@ -174,7 +172,7 @@ var FILMS = {
     take: "social",
     beats: [
       { card: ["What waits on <em>you</em>,", "across every repo?"], hold: 2.0 },
-      { at: "next", from: "start", hold: 3.4, cap: "Every PR that needs you, and why" },
+      { at: "next", hold: 3.4, cap: "Every PR that needs you, and why" },
       { at: "landed", hold: 3.2, cap: "What landed on main, and when it turned red" },
       { at: "diff", hold: 3.0, cap: "Review in the terminal" },
       { end: true, sub: "In the terminal.", hold: 2.8 },

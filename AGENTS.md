@@ -375,9 +375,9 @@ outside author references the GitHub issue, such as `(#775)`.
    come once each, in this order: Added, Changed, Deprecated, Removed,
    Fixed, Security. Never add a second heading of a kind.
 4. CI must be green. Squash merge. Linear moves the issue to Done on merge.
-5. Direct pushes to `main` only for typo-sized doc fixes, with `Refs NEX-n`.
-   A PR body that says `Refs NEX-n` moves that issue to "In Progress": move
-   it back if no work started.
+5. No direct pushes to `main`: a ruleset of the public repository refuses
+   them, for the maintainer too. A PR body that says `Refs NEX-n` moves
+   that issue to "In Progress": move it back if no work started.
 
 ### One task, start to end (the flow that worked)
 1. **Start clean.** `git status`, `git worktree list`, `git log -1`: another

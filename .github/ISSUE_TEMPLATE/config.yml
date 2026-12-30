@@ -1,3 +1,8 @@
-# Links that name the repository (Discussions, a private security report) are
-# added when it is public (#718).
 blank_issues_enabled: false
+contact_links:
+  - name: Idea or question
+    url: https://github.com/git-console/git-console/discussions
+    about: Start a discussion
+  - name: Security report
+    url: https://github.com/git-console/git-console/security/advisories/new
+    about: Only the maintainers see it. Never report a vulnerability in an issue
