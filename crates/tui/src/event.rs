@@ -110,6 +110,12 @@ impl<S> Events<S>
 where
     S: Stream<Item = io::Result<TermEvent>> + Unpin,
 {
+    /// A frame waits to be drawn.
+    #[cfg(test)]
+    pub(crate) fn frame_waits(&self) -> bool {
+        self.frames.due().is_some()
+    }
+
     /// `terminal`: `None` reads no keys until `start_terminal`.
     pub fn new(terminal: Option<S>, workers: mpsc::Receiver<AppEvent>) -> io::Result<Self> {
         Ok(Self {

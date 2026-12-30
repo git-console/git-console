@@ -67,6 +67,11 @@ lists the places with their keys and marks the one on screen:
 gic  PRs  Q queue  I issues  L landed  M CI  A activity       synced 3m ago
 ```
 
+Git Console opens on the queue, or on the PR list with `[ui] start = "prs"`
+(NEX-453). The PR list is under the queue: `esc PR list` in the hints. A
+place that you open from the start queue lies over it, so `esc` goes back
+to the queue; one that you open from the list goes back to the list.
+
 On a narrow terminal, or beside alerts, the last places go first; their
 keys are then in the hints when there is room, and always in `?`. The
 queue stays the longest. A view above a place shows the breadcrumb
@@ -84,7 +89,7 @@ A hint is never cut. The footer shows every key with its long label
 when all fit; else short labels, the view's mode keys (`esc clear
 filter`, in the accent colour) first, then keys by priority up to the
 first that does not fit. `esc back` (above the list), `q quit` (at the
-list) and `? all keys` always show; below
+list and the start queue) and `? all keys` always show; below
 about 30 columns back gives way first, then help, and quit stays. The
 large header's grid shows the view's own keys first and always `? all
 keys`; `esc back` and `q quit` take a row there only when one is free
@@ -100,15 +105,15 @@ and short label in its table (`Entry::group`, `Entry::short`).
 
 | Key | Meaning |
 | --- | --- |
-| `esc` | back (in a view with a filter: clear the filter first; in search, while you type: leave the input) |
+| `esc` | back; at the start queue, the PR list (in a view with a filter: clear the filter first; in search, while you type: leave the input) |
 | `?` | all keys: every key that works now, grouped by purpose (as the header's grid), in up to three columns when the width and height allow; type to filter, Enter runs the chosen key, Esc clears the text and then closes |
-| `q` | above the list, what `esc` does there (back, or first clear a filter); at the list, quit (founder, 2026-11-02). The header shows only the `esc` hint for it, and the palette's "quit" runs Ctrl-C |
+| `q` | above the list, what `esc` does there (back, or first clear a filter); at the list, and at the queue that Git Console started with, quit (founder, 2026-11-02 and 2026-12-30). The header shows only the `esc` hint for it, and the palette's "quit" runs Ctrl-C |
 | Ctrl-C | quit from any view; also cancels what you type |
 | Ctrl-Z | suspend (`fg` returns) |
 | Ctrl-E | the grid of keys by group, on or off (from 120x35); kept per account |
 | `:` | command bar and palette: an empty line lists this view's actions with their keys, the places (pull requests, queue, issues, landed, CI board, activity) with what each holds and how old that is when its view is open or kept (only a whole count, read under the scope in use), the PRs opened last, the commands and recent lines; type to narrow them, Enter runs the chosen one; `#48` finds a PR among the 200 newest cached by number, `@bil` filters the list with `repo:`; `:xray path owner/name ` completes the path one folder at a time from the paths of the repo's stored PR and commit file lists, folders first; Tab on a folder adds no space, so the list shows what it holds (`docs/specs/cli.md`); `:theme` picks the colours: `j` `k` preview each theme at once, `h` `l` (`←` `→`) pick Cendre's depth on its row only, `b` cycles the mode (auto, dark, light), `t` gives the background to the theme or the terminal; Enter keeps them and writes what changed to `[ui]` in `config.toml`, Esc or `q` puts all three back; `:theme dark` or `:theme cendre-soft` sets and saves one at once |
 | `[` `]` | back, forward (the diff uses them for hunks) |
-| `-` | last view: `-` `-` switches between the last two views. Esc counts as a move, so `-` after Esc goes forward again. Right after a top-level view (`A`, `L`, `I`, `Q`, `M`, search, overlap, doctor, the x-ray of a path), `-` brings back the views it replaced, for example a PR and its diff |
+| `-` | last view: `-` `-` switches between the last two views. Esc counts as a move, so `-` after Esc goes forward again. Right after a top-level view (`A`, `L`, `I`, `Q`, `M`, search, overlap, doctor, the x-ray of a path), `-` brings back the views it replaced, for example a PR and its diff. They lie over the queue when the queue is under the view you leave, else over the PR list |
 | `S` | scope: show only some repos, people and labels in every view. The picker lists `none` first, then the config's `[[scopes]]` and the last scopes you typed, each with what it shows and hides in the view under it, then `hide` and `only` the repo of the PR under the cursor. It opens on the scope in use, so off and back on is one move each way. Type to narrow them, or type a scope with no name: `owner/name` or a link for a repo, `acme` or `acme/*` for an org, `@login`, `author:`, `actor:` or `author-kind:bot` for people and bots, `label:bug` for a label (`config.md`), `-` (or `!`) before one to hide it. As you type, it completes the repos, orgs, people and labels Git Console knows (for a typo, the nearest names) and counts what the line shows; a word still being typed lists its completions first, so Enter never takes a repo that does not exist, and a word that names no repo you know says so. Tab puts the chosen completion, or the chosen scope's words, in the line to change. Enter uses it and keeps it per account, Esc closes. Turning a scope off says how to bring it back. `:scope work`, `:scope acme/api` and `:scope off` do the same from the bar, with the same completion. The top line shows `scope work`, or `outside scope work` while a full `repo:` filter or a PR opened by number asks outside it |
 | `A` | activity (as you left it: the row, the filter; it reads again) |
 | `L` | landed (as you left it: the tab, the row, the filter; it reads again) |

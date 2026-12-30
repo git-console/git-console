@@ -3457,6 +3457,12 @@ impl Component for NextView {
                         let held = form::held(at, ctx.now_ms);
                         form::says(&format!("{none} · {held}"), &[], t)
                     }
+                    // The first screen of a first run (NEX-453).
+                    None if self.syncing => {
+                        let ell = t.icons.ellipsis;
+                        let what = "Reading your PRs and issues from GitHub";
+                        form::says(&format!("{what}{ell}"), &[], t)
+                    }
                     None => form::says(&none, &[("r", "syncs them")], t),
                 }
             } else if snoozed > 0 {

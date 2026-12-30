@@ -139,6 +139,8 @@ pub struct UiConfig {
     pub theme: ThemeName,
     /// A built-in theme leaves the background to the terminal (NEX-256).
     pub transparent: bool,
+    /// What gic shows first (NEX-453).
+    pub start: Start,
 }
 
 /// Whether the TUI may use the kitty keyboard protocol (NEX-78). The
@@ -272,6 +274,17 @@ pub enum Motion {
     Full,
     Reduced,
     None,
+}
+
+/// `[ui] start` (NEX-453): the view gic opens with. The queue says what
+/// needs the user, which is why they open gic.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
+#[serde(rename_all = "lowercase")]
+pub enum Start {
+    #[default]
+    Queue,
+    Prs,
 }
 
 /// `[ui] theme` (NEX-256): `terminal` takes the terminal's own colours;
@@ -1230,6 +1243,17 @@ mod tests {
         let loaded = parse("[ui]\nicons = \"ascii\"\ncolour = \"red\"\n[future]\nx = 1\n").unwrap();
         assert_eq!(loaded.config.ui.icons, IconSet::Ascii);
         assert_eq!(loaded.unknown_keys, vec!["future", "ui.colour"]);
+    }
+
+    /// NEX-453: gic opens on the queue; `prs` opens the PR list.
+    #[test]
+    fn start_parses() {
+        assert_eq!(parse("").unwrap().config.ui.start, Start::Queue);
+        for (word, start) in [("queue", Start::Queue), ("prs", Start::Prs)] {
+            let text = format!("[ui]\nstart = \"{word}\"\n");
+            assert_eq!(parse(&text).unwrap().config.ui.start, start);
+        }
+        assert!(parse("[ui]\nstart = \"landed\"\n").is_err());
     }
 
     /// NEX-255: motion is full by default; `reduced` and `none` parse;

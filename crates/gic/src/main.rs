@@ -452,6 +452,7 @@ fn run(
                     motion: loaded.config.ui.motion,
                     theme: loaded.config.ui.theme,
                     transparent: loaded.config.ui.transparent,
+                    start: loaded.config.ui.start,
                 },
                 loaded.sections.clone(),
                 loaded.config.aliases.clone(),
@@ -606,6 +607,7 @@ fn run_demo(cli: &Cli, terminal: bool, agent: bool) -> Result<u8> {
         motion: ui.motion,
         theme: ui.theme,
         transparent: ui.transparent,
+        start: ui.start,
     };
     let rt = runtime(true)?;
     let start = |updates, commands| {

@@ -69,7 +69,25 @@ impl Sandbox {
         std::fs::create_dir_all(root.join("config")).unwrap();
         std::fs::create_dir_all(root.join("empty-bin")).unwrap();
         fixture::write(&root.join("cache"), &root.join("state"), 2_000);
-        Self { root }
+        let sb = Self { root };
+        sb.config("");
+        sb
+    }
+
+    /// The config `text` (`[ui]` keys first), with the PR list as the
+    /// start view: most tests here drive the list.
+    fn config(&self, text: &str) {
+        std::fs::write(
+            self.root.join("config/config.toml"),
+            format!("[ui]\nstart = \"prs\"\n{text}"),
+        )
+        .unwrap();
+    }
+
+    /// No config, as on a first run: gic starts on the queue (NEX-453).
+    fn starts_on_the_queue(self) -> Self {
+        std::fs::remove_file(self.root.join("config/config.toml")).unwrap();
+        self
     }
 
     /// Private directories with no cache: the test writes its own.
@@ -78,7 +96,9 @@ impl Sandbox {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("config")).unwrap();
         std::fs::create_dir_all(root.join("empty-bin")).unwrap();
-        Self { root }
+        let sb = Self { root };
+        sb.config("");
+        sb
     }
 
     /// An empty PATH: `gh` is not found, so the session never reaches the
@@ -368,18 +388,38 @@ fn shows_the_list(screen: &vt100::Screen) -> bool {
     (HEADER_ROWS..HEADER_ROWS + 3).any(|r| row(screen, r).contains(LOADED))
 }
 
+/// The queue shows rows, with the lane of the reviews that others ask for.
+fn shows_the_queue(screen: &vt100::Screen) -> bool {
+    screen.contents().contains("WAITING ON ME")
+}
+
 #[test]
 fn cold_start_paints_the_cached_list_within_budget() {
     let _one_at_a_time = serial();
-    let sb = Sandbox::new("cold");
+    cold_start("the list", &Sandbox::new("cold"), shows_the_list);
+}
+
+/// NEX-453: gic starts on the queue, and its rows come within the same
+/// budget.
+#[test]
+fn cold_start_paints_the_queue_within_budget() {
+    let _one_at_a_time = serial();
+    let sb = Sandbox::new("cold-queue").starts_on_the_queue();
+    cold_start("the queue", &sb, shows_the_queue);
+}
+
+/// `RUNS` starts of gic in `sb`, from the command to a screen that
+/// `shows` its rows.
+#[allow(clippy::print_stderr)]
+fn cold_start(what: &str, sb: &Sandbox, shows: fn(&vt100::Screen) -> bool) {
     // One warm-up run: the first launch of a new binary is slow on macOS.
     let mut times = Vec::with_capacity(RUNS);
     for run in 0..=RUNS {
         let start = Instant::now();
-        let mut pty = Pty::spawn(&sb);
+        let mut pty = Pty::spawn(sb);
         assert!(
-            pty.until(Duration::from_secs(5), shows_the_list),
-            "run {run}: no list within 5 s:\n{}",
+            pty.until(Duration::from_secs(5), shows),
+            "run {run}: not {what} within 5 s:\n{}",
             pty.screen.screen().contents()
         );
         let took = start.elapsed();
@@ -387,12 +427,9 @@ fn cold_start_paints_the_cached_list_within_budget() {
             // The smoke checks, once.
             let screen = pty.screen.screen();
             // The top line names the places (NEX-450).
-            assert!(row(screen, 0).contains("Q queue"), "{}", screen.contents());
-            assert!(
-                row(screen, first_row(screen)).contains("#10"),
-                "{}",
-                screen.contents()
-            );
+            let line = row(screen, 0);
+            assert!(line.contains("queue  I issues"), "{}", screen.contents());
+            assert!(screen.contents().contains("#10"), "{}", screen.contents());
             let (status, bytes) = pty.quit();
             assert_eq!(status, Some(0));
             assert_frames_are_synced(&bytes);
@@ -407,7 +444,7 @@ fn cold_start_paints_the_cached_list_within_budget() {
     let median = times[RUNS / 2];
     let p95 = times[RUNS * 95 / 100];
     eprintln!(
-        "cold start to list: median {median:?}, p95 {p95:?}, max {:?}",
+        "cold start to {what}: median {median:?}, p95 {p95:?}, max {:?}",
         times[RUNS - 1]
     );
     assert!(
@@ -982,11 +1019,7 @@ fn the_background_comes_from_the_terminal_or_the_config() {
             "{line}"
         );
     }
-    std::fs::write(
-        sb.root.join("config/config.toml"),
-        "[ui]\nbackground = \"light\"\n",
-    )
-    .unwrap();
+    sb.config("background = \"light\"\n");
     let (bytes, line) = run(DARK, &[truecolor]);
     assert!(
         find(&bytes, ASK_BACKGROUND).is_none(),
@@ -1228,7 +1261,11 @@ fn theme_auto_asks_a_terminal_the_config_did_not() {
     let _one_at_a_time = serial();
     let sb = Sandbox::new("theme-auto");
     let config = sb.root.join("config/config.toml");
-    std::fs::write(&config, "# mine\n[ui]\nbackground = \"dark\"  # by hand\n").unwrap();
+    std::fs::write(
+        &config,
+        "# mine\n[ui]\nstart = \"prs\"\nbackground = \"dark\"  # by hand\n",
+    )
+    .unwrap();
     let asked = |bytes: &[u8]| {
         bytes
             .windows(ASK_BACKGROUND.len())
@@ -1283,7 +1320,7 @@ fn theme_auto_asks_a_terminal_the_config_did_not() {
     assert_eq!(asked(&bytes), 1, "asked once");
     assert_eq!(
         std::fs::read_to_string(&config).unwrap(),
-        "# mine\n[ui]\nbackground = \"auto\"  # by hand\n"
+        "# mine\n[ui]\nstart = \"prs\"\nbackground = \"auto\"  # by hand\n"
     );
 }
 
@@ -1380,7 +1417,7 @@ fn the_wheel_moves_the_list_and_the_switch_turns_it_off() {
         );
     }
 
-    std::fs::write(sb.root.join("config/config.toml"), "[ui]\nmouse = false\n").unwrap();
+    sb.config("mouse = false\n");
     let mut pty = Pty::spawn(&sb);
     assert!(pty.until(Duration::from_secs(5), shows_the_list));
     let (status, bytes) = pty.quit();
@@ -1411,11 +1448,7 @@ fn the_cursor_follows_the_selection_when_asked() {
     assert!(pty.screen.screen().hide_cursor(), "hidden by default");
     assert_eq!(pty.quit().0, Some(0));
 
-    std::fs::write(
-        sb.root.join("config/config.toml"),
-        "[ui]\ncursor = \"selection\"\n",
-    )
-    .unwrap();
+    sb.config("cursor = \"selection\"\n");
     let mut pty = Pty::spawn(&sb);
     assert!(pty.until(Duration::from_secs(5), shows_the_list));
     pty.until(Duration::from_millis(500), |_| false);
@@ -1718,11 +1751,7 @@ fn next_says_on_the_terminal_when_the_snooze_file_cannot_be_read() {
 fn an_unknown_config_key_is_told_on_the_terminal() {
     let _one_at_a_time = serial();
     let sb = Sandbox::new("config-typo");
-    std::fs::write(
-        sb.root.join("config/config.toml"),
-        "[ui]\nicon = \"ascii\"\n",
-    )
-    .unwrap();
+    sb.config("icon = \"ascii\"\n");
     let said = "config: unknown key `ui.icon` is ignored; see `gic doctor`";
     let run = |env: &[(&str, &str)]| {
         let mut pty = Pty::spawn_args(&sb, &["schema", "next"], env);
@@ -1756,11 +1785,9 @@ fn an_unknown_config_key_is_told_on_the_terminal() {
     assert_eq!(status, Some(0));
 
     // Custom sections replace the defaults: said at the first start only.
-    std::fs::write(
-        sb.root.join("config/config.toml"),
+    sb.config(
         "[[sections]]\ntitle = \"Team\"\nquery = \"is:pr is:open team-review-requested:o/t\"\n",
-    )
-    .unwrap();
+    );
     let note = "config: your [[sections]] replace the 4 default sections";
     let mut pty = Pty::spawn(&sb);
     assert!(
@@ -2312,7 +2339,7 @@ fn gic_demo_runs_with_no_token_and_leaves_nothing_behind() {
     let secs = Duration::from_secs(10);
     assert!(
         pty.until(secs, |s| marked(s)
-            && s.contents().contains("Needs my review 7")),
+            && s.contents().contains("Waiting on me 11")),
         "no list:\n{}",
         pty.screen.screen().contents()
     );
@@ -2482,7 +2509,7 @@ fn gic_demo_paints_its_list_within_the_cold_start_budget() {
         assert!(
             pty.until(Duration::from_secs(5), |s| s
                 .contents()
-                .contains("Needs my review 7")),
+                .contains("Waiting on me 11")),
             "run {run}: no list within 5 s:\n{}",
             pty.screen.screen().contents()
         );

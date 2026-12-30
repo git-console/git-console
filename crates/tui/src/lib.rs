@@ -87,6 +87,8 @@ pub struct Options {
     /// `[ui] theme` and `[ui] transparent` (NEX-256).
     pub theme: gic_core::config::ThemeName,
     pub transparent: bool,
+    /// `[ui] start` (NEX-453): the view gic opens with.
+    pub start: gic_core::config::Start,
 }
 
 /// Run the TUI until the user quits or a signal asks us to stop.
@@ -119,6 +121,7 @@ pub async fn run(
         motion,
         theme,
         transparent,
+        start: first_view,
     } = options;
     let (updates_tx, updates_rx) = mpsc::channel(WORKER_QUEUE);
     let (commands_tx, commands_rx) = mpsc::channel(COMMAND_QUEUE);
@@ -156,6 +159,7 @@ pub async fn run(
     app.set_cursor(cursor);
     app.set_read_only(read_only);
     app.set_demo(demo);
+    app.set_start(first_view);
     // Reads the system time-zone database: before the first frame, on the
     // blocking pool (ADR 0020). UTC if it cannot be read. The session
     // starts first: the cache's open and the first rows need no time zone,
@@ -215,8 +219,8 @@ pub async fn run(
 }
 
 /// The frame an update asks for, once `app` took it. Before the first
-/// frame, only the section's rows draw at once: the account comes first,
-/// and drawing then would show an empty list for a frame (NEX-111); the
+/// frame, only the rows of the view on screen draw at once: the account
+/// comes first, and drawing then would show an empty list for a frame (NEX-111); the
 /// first-frame wait still bounds it. The preview a key asked for ends
 /// that key's work: it draws at once, as the key did (#412). Other
 /// updates keep the frame limit. Public for the latency test.
@@ -226,7 +230,7 @@ where
 {
     if app.take_answered() && drawn {
         events.request_input_frame();
-    } else if drawn || matches!(ev, AppEvent::Section(_)) {
+    } else if drawn || app.brings_rows(ev) {
         events.request_frame();
     }
 }
@@ -357,8 +361,10 @@ async fn main_loop(
                 events.request_input_frame();
             }
             Event::App(ev) => {
-                if let AppEvent::Section(view) = &*ev {
+                if app.brings_rows(&ev) {
                     timing::phase("first_rows");
+                }
+                if let AppEvent::Section(view) = &*ev {
                     let synced = view.sync.as_ref().and_then(|s| s.last_synced_at_ms);
                     if synced.is_some_and(|at| at >= started_ms) {
                         timing::phase("first_fresh");

@@ -256,3 +256,7 @@ actionable.
   lone control or zero-width character by itself: to probe the view
   test, let U+200D or a Tag (U+E0041) through `text::clean`, since those
   join the character before them.
+- gic starts on the queue (NEX-453). The `Sandbox` of `tests/terminal.rs`
+  writes `[ui] start = "prs"`, as most tests there drive the list: set
+  more keys with `Sandbox::config`, and take the default start with
+  `starts_on_the_queue`.

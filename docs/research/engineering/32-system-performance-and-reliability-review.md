@@ -463,6 +463,20 @@ cross-machine guarantee or competitor ranking.
 | Full xray tree | arrival median 0.777 ms; navigation median 0.610 ms; p99 0.802 ms | Release handler/render/encode to sink |
 | Input just after first paint, no probe reply | 235.838, 230.103, 249.571, 239.433, 240.572 ms | Five debug PTY samples; expected selected row, no settling delay |
 
+Startup again on 2026-12-30, when `gic` started to open on the queue
+(NEX-453): the same Mac, Rust 1.101, the same 2,000 cached PRs, 30 starts
+a sample, from the command to a screen that shows rows. Other builds ran
+on the Mac (load 12 to 22). The three quietest of 11 samples:
+
+| First view | Median | p95 |
+|---|---|---|
+| The queue | 26.6, 28.0, 28.6 ms | 38.8, 45.8, 37.0 ms |
+| The PR list (`start = "prs"`) | 15.8, 16.7, 15.8 ms | 21.6, 17.9, 24.5 ms |
+
+In all 11 samples the median was 26.6 to 69.6 ms for the queue and 15.8
+to 45.4 ms for the list. The queue takes longer because the session reads
+the stored list first, then the queue.
+
 The release run passed 31 frame-budget cases and 17 terminal cases;
 four terminal cases were correctly ignored because they require debug
 hooks. tmux smoke ran. These results do not include Linux instruction counts.

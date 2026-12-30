@@ -28345,6 +28345,13 @@ mod next_view {
         }
     }
 
+    /// The queue of a first run: no search was ever read.
+    pub(super) fn never_synced() -> Shown {
+        let mut s = Shown::default();
+        s.queue.sources = Source::ALL.iter().map(|source| (*source, None)).collect();
+        s
+    }
+
     /// NEX-452: an empty queue names the demo only when GitHub gave no PR
     /// at all: each search read every match and found none.
     #[test]
@@ -30494,6 +30501,32 @@ mod navigation {
         h.press(KeyCode::Char(':'));
         type_text(h, line);
         h.press(KeyCode::Enter);
+    }
+
+    /// NEX-453: the start queue before its first answer: a first run with
+    /// no account yet, and one whose searches never synced.
+    #[test]
+    fn the_start_queue_before_it_has_rows() {
+        let mut h = Harness::new(IconSet::Unicode);
+        let (tx, commands) = mpsc::channel(8);
+        let theme = Theme::new(IconSet::Unicode, false);
+        h.app = App::new(theme, gic_core::session::Section::defaults(), tx);
+        h.commands = commands;
+        h.app.set_now(NOW);
+        h.app.set_start(gic_core::config::Start::Queue);
+        insta::assert_snapshot!("start_queue_no_account_80x24", h.waited(80, 24));
+        h.app.update(&Update::Account {
+            label: "torben@github.com".into(),
+            previous: None,
+        });
+        assert!(commands_of(&mut h).contains(&Command::Next { sync: false }));
+        let shown = |syncing| Update::Next {
+            shown: std::sync::Arc::new(next_view::never_synced()),
+            syncing,
+            problem: None,
+        };
+        h.app.update(&shown(true));
+        insta::assert_snapshot!("start_queue_first_sync_80x24", h.waited(80, 24));
     }
 
     /// `:landed` from a PR view: the breadcrumb starts with landed, the
@@ -40023,6 +40056,12 @@ mod header_size {
         h = start(IconSet::Unicode, gic_core::prefs::FIRST_STARTS);
         assert!(!h.screen(80, 24).contains(words), "the fourth start");
         assert!(!commands_of(&mut h).contains(&count(false)));
+        // The start queue is where to begin: the list under it says nothing.
+        h = start(IconSet::Unicode, 0);
+        h.app.set_start(gic_core::config::Start::Queue);
+        h.press(KeyCode::Esc);
+        assert_eq!(h.app.depth(), 1);
+        assert!(!h.screen(80, 24).contains(words), "Esc from the queue");
         for (name, icons, w, rows) in [
             ("start_80x24", IconSet::Unicode, 80, 24),
             ("start_200x50", IconSet::Unicode, 200, 50),

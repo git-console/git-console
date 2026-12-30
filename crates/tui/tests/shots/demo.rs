@@ -43,7 +43,7 @@ struct Take {
 }
 
 impl Take {
-    /// The review queue, the first frame: `start`. The app starts as
+    /// The queue, the first frame: `start` (NEX-453). The app starts as
     /// `gic demo` does: with what the session sends before any request
     /// (the account, the first section, every tab's count).
     fn new(p: &'static Palette, w: u16, rows: u16) -> Self {
@@ -51,6 +51,7 @@ impl Take {
         let mut h = Harness::themed(themed(p)).one_line_header();
         h.app
             .set_time_zone(jiff::tz::TimeZone::fixed(jiff::tz::offset(2)));
+        h.app.set_start(gic_core::config::Start::Queue);
         let demo = demo::Demo::film(NOW);
         for update in demo.start() {
             h.app.update(&update);
@@ -72,7 +73,7 @@ impl Take {
         take.settle();
         take.shot(
             "start",
-            &["PRs", "Needs my review 7", "My PRs 4", "Involved 7"],
+            &["  queue ", "WAITING ON ME", "Following 11", "Shipped 8"],
         );
         take
     }
@@ -307,9 +308,7 @@ fn takes(p: &'static Palette, dir: Option<&str>) {
 
     // A small terminal: the queue, what landed, one diff.
     let mut t = Take::new(p, 96, 30);
-    t.step(Char(':'))
-        .typed("next")
-        .key(Enter, "next", &["  queue ", "WAITING ON ME"]);
+    t.shot("next", &["  queue ", "WAITING ON ME"]);
     t.key(Char('L'), "landed", &["  landed ", "main red in"]);
     t.step(Esc);
     t.step(Enter)
@@ -323,8 +322,7 @@ fn takes_at(p: &'static Palette, w: u16, end: &str, dir: Option<&str>) {
     // what is red, search, and back to the queue. Every tab of the
     // queue knows its count, and its last lane is on the screen.
     let mut t = Take::new(p, w, 35);
-    t.step(Char(':')).typed("next").key(
-        Enter,
+    t.shot(
         "next",
         &[
             "  queue ",
@@ -348,14 +346,12 @@ fn takes_at(p: &'static Palette, w: u16, end: &str, dir: Option<&str>) {
     t.step(Char(':'))
         .typed("search lock")
         .key(Enter, "search", &["· search ", "search lock"]);
-    t.step(Esc).key(Esc, "end", &["PRs", "Needs my review 7"]);
+    t.step(Esc).key(Esc, "end", &["  queue ", "WAITING ON ME"]);
     t.write(dir, &format!("hero{end}"));
 
     // Why a PR waits, and its history: commits, versions, threads.
     let mut t = Take::new(p, w, 35);
-    t.step(Char(':'))
-        .typed("next")
-        .key(Enter, "next", &["  queue ", "WAITING ON ME"]);
+    t.shot("next", &["  queue ", "WAITING ON ME"]);
     t.key(Enter, "pr", &["· queue › #4812 "]);
     t.key(Char('T'), "xray", &["· queue › #4812 › x-ray ", "›▸ v1 "]);
     // Unfold v1, the version I reviewed, then its gone head: my
@@ -435,11 +431,11 @@ fn takes_at(p: &'static Palette, w: u16, end: &str, dir: Option<&str>) {
 
     // A review: the diff, the next open thread, approve, cancel.
     let mut t = Take::new(p, w, 35);
-    t.key(Enter, "pr", &["Needs my review › #4812 "]);
+    t.key(Enter, "pr", &["· queue › #4812 "]);
     t.key(
         Char('d'),
         "diff",
-        &["Needs my review › #4812 › diff ", "src/session.rs"],
+        &["· queue › #4812 › diff ", "src/session.rs"],
     );
     t.key(Char('n'), "thread", &["›          ▸ ◉ you · 1d ago"]);
     t.key(
@@ -457,7 +453,7 @@ fn takes_at(p: &'static Palette, w: u16, end: &str, dir: Option<&str>) {
     t.step(Char(':'))
         .typed("theme")
         .key(Enter, "theme", &["┌ theme "]);
-    t.key(Esc, "back", &["PRs", "Needs my review 7"]);
+    t.key(Esc, "back", &["  queue ", "WAITING ON ME"]);
     t.write(dir, &format!("tour{end}"));
 
     // How it feels: from view to view, one key each.
@@ -511,11 +507,17 @@ struct Live {
 }
 
 impl Live {
+    /// The demo on the PR list, for the tests that begin there.
     fn new(icons: IconSet, w: u16, rows: u16) -> Self {
+        Self::starting(gic_core::config::Start::Prs, icons, w, rows)
+    }
+
+    fn starting(start: gic_core::config::Start, icons: IconSet, w: u16, rows: u16) -> Self {
         let mut h = Harness::new(icons).one_line_header();
         h.app.set_demo(true);
         h.app
             .set_time_zone(jiff::tz::TimeZone::fixed(jiff::tz::offset(2)));
+        h.app.set_start(start);
         let demo = demo::Demo::live(NOW);
         for update in demo.start() {
             h.app.update(&update);
@@ -608,6 +610,36 @@ fn the_demo_s_open_prs_stand_the_same_on_both_tabs() {
 /// The header's top line. The test backend quotes each line.
 fn top_line(screen: &str) -> &str {
     screen.lines().next().unwrap_or_default().trim_matches('"')
+}
+
+/// NEX-453: what `gic demo` opens with, and what a place opened from
+/// there looks like: the top line marks it, and Esc goes back.
+#[test]
+fn the_demo_starts_on_the_queue() {
+    let start = |icons, w, rows| Live::starting(gic_core::config::Start::Queue, icons, w, rows);
+    for (name, icons, w, rows) in [
+        ("demo_start_80x24", IconSet::Unicode, 80, 24),
+        ("demo_start_200x50", IconSet::Unicode, 200, 50),
+        ("demo_start_ascii_80x24", IconSet::Ascii, 80, 24),
+    ] {
+        insta::assert_snapshot!(name, start(icons, w, rows).h.screen(w, rows));
+    }
+    let mut live = start(IconSet::Unicode, 120, 35);
+    let first = live.h.screen(120, 35);
+    let landed = live.press(Char('L'));
+    assert!(
+        top_line(&landed).contains("Q queue  I issues  [landed]"),
+        "{landed}"
+    );
+    assert!(landed.contains("esc back"), "{landed}");
+    let pr = live.press(Enter);
+    assert!(top_line(&pr).contains("· landed › #"), "{pr}");
+    live.press(Esc);
+    assert_eq!(live.press(Esc), first);
+    assert!(
+        first.contains("esc PR list") && first.contains("q quit"),
+        "{first}"
+    );
 }
 
 #[test]

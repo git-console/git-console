@@ -10,6 +10,7 @@
 # is docs/specs/config.md.
 
 [ui]
+# start = "queue"          # or "prs": the view gic opens with
 # icons = "unicode"        # "unicode", "nerd" or "ascii"
 # kitty_keyboard = true    # unset: on, but off in VS Code on WSL
 # mouse = true             # unset: on; the mouse wheel scrolls

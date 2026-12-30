@@ -463,7 +463,7 @@ impl Sandbox {
         std::fs::write(
             root.join("config/config.toml"),
             format!(
-                "[[sections]]\ntitle = \"Soak\"\nquery = \"{QUERY}\"\n\n\
+                "[ui]\nstart = \"prs\"\n\n[[sections]]\ntitle = \"Soak\"\nquery = \"{QUERY}\"\n\n\
                  [alerts]\non = []\n\n[safety]\nread_only = true\n"
             ),
         )

@@ -78,7 +78,8 @@ actionable.
   the popped view for `]`; opening a view or switching account clears it.
 - Top-level views (activity, landed, `:next`, `:ci`, search; NEX-158)
   return `Component::view_key` and open through `Action::Top`, never
-  `Action::Push`: `App::open_top` replaces the stack above the list, or
+  `Action::Push`: `App::open_top` replaces the stack above `App::base`
+  (the list, and the start queue when it lies over it, NEX-453), or
   goes back to the same view. Their breadcrumb leaves out the list
   (`Component::top_level`: a `view_key`, or doctor, which has none).
   The views it replaces wait in `App::left` for `-`, and a top-level
@@ -190,8 +191,8 @@ actionable.
   (`LARGE_HEADER`), a top line, a context block (`Component::facts`) and
   a grid of keys by `Entry::group`. `App::hints` is the one
   list both draw from: mode keys (view priority 0), others by priority,
-  then the pinned `esc back`, `q quit` (at the list only: above it `q`
-  does what Esc does, NEX-278), `? all keys`. The grid (NEX-293) puts
+  then the pinned `esc back`, `q quit` (at the list and at the start
+  queue only: above them `q` does what Esc does, NEX-278, NEX-453), `? all keys`. The grid (NEX-293) puts
   each key under its own group or under MORE, never under another
   group; pinned keys always keep the bottom rows of their column's last
   sub-column. A key's short label must fit its group's column at 120
@@ -1123,3 +1124,7 @@ actionable.
 - The heading over the path's cells is `follow::PATH_HEAD` (a column of
   cells alone) or `follow::MARK_HEAD` (a mark with its star): never a
   literal. A list draws it only with the column.
+- The start view (NEX-453): `App::new` has the list alone, and
+  `set_start(Start::Queue)` puts the queue over it. The list stays
+  `stack[0]`. Use `App::base()` for the views that stay under a
+  top-level view, never 1.

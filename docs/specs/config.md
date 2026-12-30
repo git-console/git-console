@@ -53,6 +53,7 @@ prints the path.
 
 | Key | Values | Default |
 |---|---|---|
+| `start` | `"queue"`, `"prs"` | `"queue"` |
 | `icons` | `"unicode"`, `"nerd"`, `"ascii"` (ADR 0005) | `"unicode"` |
 | `kitty_keyboard` | `true`, `false` | unset: on where the terminal speaks it, except VS Code on WSL |
 | `mouse` | `true`, `false` | unset: on (not on Windows) |
@@ -62,6 +63,11 @@ prints the path.
 | `motion` | `"full"`, `"reduced"`, `"none"` | `"full"` |
 | `theme` | `"terminal"`, `"primer"`, `"kanagawa"`, `"everforest"`, `"catppuccin"`, `"cendre"`, `"cendre-medium"`, `"cendre-soft"` | `"terminal"` |
 | `transparent` | `true`, `false` | `false` |
+
+`start` is the view Git Console opens with. `"queue"` shows what needs
+you, with the reasons; Esc goes from there to the PR list. `"prs"` opens
+the PR list, and `Q` the queue. `q` quits at the PR list and at the queue
+that Git Console started with.
 
 The `unicode` set avoids glyphs that CJK terminals draw two cells wide; only the box-drawing borders are left. If your terminal draws
 those wide too ("ambiguous width: wide"), use `icons = "ascii"`. The `?`

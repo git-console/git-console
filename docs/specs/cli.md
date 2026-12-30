@@ -564,8 +564,9 @@ many (`3 items hidden by the filter`).
 
 Views (as in k9s): `activity`, `landed`, `next`, `ci` (the
 board), `overlap` and `search` open top-level views. A top-level view replaces
-every view above the PR list, so the breadcrumb starts with it, and Esc
-goes back to the list. When the same view (with the same filter) is
+every view above the one Git Console starts with (the queue, or the PR list),
+so the breadcrumb starts with it, and Esc goes back to that view. Esc in the
+start queue goes to the PR list. When the same view (with the same filter) is
 open already, Git Console goes back to it and reads it again: no view is open
 twice. `doctor` is a top-level view too, but each `:doctor` is a new
 run. The PR view, the checks, the diff and a job log are drill-downs:

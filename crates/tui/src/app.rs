@@ -217,6 +217,17 @@ const PLACES: [(Option<usize>, &str); 6] = [
     (Some(ACTIVITY), "activity"),
 ];
 
+/// Esc at the queue that gic starts with (NEX-453): the user was not on
+/// the list before, so "back" would say nothing.
+const TO_THE_LIST: Entry = Entry {
+    keys: &[Key::plain(KeyCode::Esc)],
+    hint: "esc",
+    label: "PR list",
+    priority: 0,
+    group: Group::Navigate,
+    short: "PR list",
+};
+
 /// What the top line shows of `PLACES`: the one on screen, and which.
 #[derive(Debug, Clone, Copy)]
 struct PlaceBar {
@@ -746,6 +757,11 @@ pub struct App {
     large_header: bool,
     /// The line of the list that says where to begin (NEX-452).
     start_line: StartLine,
+    /// What gic shows first (`[ui] start`, NEX-453).
+    start: gic_core::config::Start,
+    /// The start queue was asked for as the account came. The session
+    /// sends the section it stored next, before it takes that ask.
+    section_comes: bool,
     /// The terminal's size at the last frame: Ctrl-E says when the large
     /// header does not fit.
     size: std::cell::Cell<(u16, u16)>,
@@ -1091,6 +1107,8 @@ impl App {
             selection: std::cell::Cell::new(None),
             large_header: false,
             start_line: StartLine::default(),
+            start: gic_core::config::Start::Prs,
+            section_comes: false,
             size: std::cell::Cell::new((0, 0)),
             cursor: gic_core::config::Cursor::default(),
             alerts: std::collections::VecDeque::new(),
@@ -1123,6 +1141,83 @@ impl App {
     pub fn set_demo(&mut self, on: bool) {
         self.demo = on;
         self.read_only |= on;
+    }
+
+    /// `[ui] start` (NEX-453): the view gic opens with. The queue lies
+    /// over the list, so Esc goes to the list.
+    pub fn set_start(&mut self, start: gic_core::config::Start) {
+        self.start = start;
+        self.open_start();
+    }
+
+    /// What a new view needs of the app: what came before it, and what
+    /// the views share.
+    fn lend(&mut self, view: &mut dyn Component) {
+        // The values that came before it, for its `/` popup
+        // (NEX-179), and the account's view choices (NEX-177).
+        view.update(&Update::Values(self.values.clone()));
+        if let Some(prefs) = &self.prefs {
+            view.update(&Update::Prefs(prefs.clone()));
+        }
+        self.tell_account(view);
+        view.update(&Update::Scope(self.scope.clone()));
+        if let Some(followed) = &self.followed {
+            view.update(&Update::Followed(followed.clone()));
+        }
+        view.share_file_picks(&self.file_picks);
+        view.share_viewed(&self.waiting_marks, self.read_only);
+        view.share_preview(&self.pane);
+        let facets = self.facet_memory.entry(view.name()).or_default();
+        view.share_facet_memory(facets);
+    }
+
+    /// Put the start view over the list alone. It sends no read: an
+    /// account that comes asks for every view above the list.
+    fn open_start(&mut self) {
+        if self.start == gic_core::config::Start::Queue
+            && self.stack.len() == 1
+            && let Action::Top(mut view) = self.next_view()
+        {
+            self.lend(view.as_mut());
+            self.stack.push(view);
+        }
+    }
+
+    /// The views that stay under a top-level view: the list, and the
+    /// queue over it when gic starts there. So Esc goes back to where the
+    /// user was.
+    fn base(&self) -> usize {
+        1 + usize::from(
+            self.start == gic_core::config::Start::Queue
+                && (self.stack.get(1)).is_some_and(|v| {
+                    v.view_key().as_deref() == Some(crate::components::next::VIEW_KEY)
+                }),
+        )
+    }
+
+    /// Following, as `F` opens it over the start queue, is the queue once
+    /// the user chooses a tab: it takes the place of the one under it, so
+    /// no view is open twice.
+    fn join_queues(&mut self) {
+        let queue = Some(crate::components::next::VIEW_KEY.to_owned());
+        if self.base() == 2 && self.stack.get(2).is_some_and(|v| v.view_key() == queue) {
+            self.stack.remove(1);
+            self.swap &= !self.left.is_empty();
+        }
+    }
+
+    /// The view gic starts with is on screen: `q` quits here too.
+    fn at_start(&self) -> bool {
+        self.base() == 2 && self.stack.len() == 2
+    }
+
+    /// `ev` holds the rows of the view on screen: the first frame waits
+    /// for them, at most `FIRST_FRAME_WAIT`.
+    pub fn brings_rows(&self, ev: &AppEvent) -> bool {
+        match self.at_start() {
+            true => matches!(ev, Update::Next { .. } | Update::NextFailed { .. }),
+            false => matches!(ev, Update::Section(_)),
+        }
     }
 
     /// What a write key says when writes are off.
@@ -1329,6 +1424,7 @@ impl App {
     /// the keys that work in every view.
     pub fn handle_key(&mut self, key: KeyEvent) {
         self.take_key(key);
+        self.join_queues();
         self.next_marks_ask();
         if self.help.is_some() || self.top().name() == crate::components::next::NAME {
             self.start_line.found = true;
@@ -3060,21 +3156,7 @@ impl App {
     /// The view now on top is back after the views in `left` left it.
     /// Returns whether it was asked to read again.
     fn came_back_to(&mut self, left: &[Box<dyn Component>]) -> bool {
-        let left_prs: Vec<_> = left
-            .iter()
-            .filter(|v| shows_a_pr(v.as_ref()))
-            .filter_map(|v| v.chosen_pr())
-            .map(|p| &p.id)
-            .collect();
-        // Back on the list, or out of a PR to views that show none: stop
-        // its refresh. Out of another PR: the kept PR again (a path view
-        // over a diff). Out of views of the kept PR only, nothing: the
-        // session still keeps it fresh (`Open` of the same PR and
-        // `OpenDiff` keep the x-ray's head follow-up).
-        let open = match self.kept_pr() {
-            None => (self.stack.len() == 1 || !left_prs.is_empty()).then_some(Command::Close),
-            Some((id, read)) => left_prs.iter().any(|p| **p != id).then_some(read),
-        };
+        let open = self.pr_after(left);
         self.top_mut().came_back();
         // The cache may have changed while the view was hidden: its
         // section, or the feed's events and sync state (NEX-144).
@@ -3099,6 +3181,26 @@ impl App {
         read
     }
 
+    /// Which PR the session keeps fresh after the views in `left` left:
+    /// what to tell it, if anything.
+    fn pr_after(&self, left: &[Box<dyn Component>]) -> Option<Command> {
+        let left_prs: Vec<_> = left
+            .iter()
+            .filter(|v| shows_a_pr(v.as_ref()))
+            .filter_map(|v| v.chosen_pr())
+            .map(|p| &p.id)
+            .collect();
+        // Back on the list, or out of a PR to views that show none: stop
+        // its refresh. Out of another PR: the kept PR again (a path view
+        // over a diff). Out of views of the kept PR only, nothing: the
+        // session still keeps it fresh (`Open` of the same PR and
+        // `OpenDiff` keep the x-ray's head follow-up).
+        match self.kept_pr() {
+            None => (self.stack.len() == 1 || !left_prs.is_empty()).then_some(Command::Close),
+            Some((id, read)) => left_prs.iter().any(|p| **p != id).then_some(read),
+        }
+    }
+
     /// Open a top-level view (NEX-158, k9s): it replaces every view above
     /// the list, so the breadcrumb starts with it. The same view open
     /// already: back to it, and read it again; never a second one.
@@ -3108,11 +3210,14 @@ impl App {
     /// place, tab and filter, and reads again (NEX-278).
     fn open_top(&mut self, view: Box<dyn Component>) {
         let key = view.view_key();
-        if key.is_some() && self.stack.get(1).and_then(|v| v.view_key()) == key {
+        let base = self.base();
+        let open = (1..=base)
+            .find(|&i| key.is_some() && self.stack.get(i).and_then(|v| v.view_key()) == key);
+        if let Some(at) = open {
             // One read: Back may already have asked for it. The view alone
             // is a refresh: `-` still goes to the views it replaced.
-            let swap = self.swap && self.stack.len() == 2;
-            if !self.pop_to(2, None)
+            let swap = self.swap && self.stack.len() == at + 1;
+            if !self.pop_to(at + 1, None)
                 && let Some(cmd) = self.top().reopen()
             {
                 self.send(cmd);
@@ -3121,7 +3226,7 @@ impl App {
             return;
         }
         let ahead = self.forward.len();
-        self.pop_to(1, Some(view.name()));
+        self.make_room(base, view.name());
         let mut trail = self.forward.split_off(ahead);
         trail.reverse();
         let mut old = std::mem::replace(&mut self.left, trail);
@@ -3146,10 +3251,25 @@ impl App {
         self.swap = true;
     }
 
+    /// The views above the first `base` leave for the top-level view
+    /// `next`. The start queue stays under it: it reads again when the user
+    /// comes back to it, not now.
+    fn make_room(&mut self, base: usize, next: &str) {
+        if base == 1 {
+            self.pop_to(1, Some(next));
+            return;
+        }
+        let popped = self.take_above(base, Some(next));
+        if let Some(cmd) = self.pr_after(&popped) {
+            self.send(cmd);
+        }
+        self.forward.extend(popped);
+    }
+
     /// `-` after a top-level view: the views above the list and `left`
     /// change places, so `-` `-` switches between the two (NEX-278).
     fn swap_left(&mut self) {
-        let mut popped = self.take_above(1, None);
+        let mut popped = self.take_above(self.base(), None);
         let back = std::mem::take(&mut self.left);
         if back.is_empty() {
             self.came_back_to(&popped);
@@ -3621,14 +3741,16 @@ impl App {
     }
 
     /// The place on screen, by its index in `PLACES`: the PR list, or a
-    /// place opened straight over it, as its key opens it. Following is a
-    /// tab of the queue. A view with a filter of its own (`:landed --repo
-    /// x`) is not the place.
+    /// place opened straight over it or over the start view, as its key
+    /// opens it. Following is a tab of the queue. A view with a filter of
+    /// its own (`:landed --repo x`) is not the place.
     fn place(&self) -> Option<usize> {
         let opens = |i| self.opens_the_top(i) || (i == NEXT && self.opens_the_top(FOLLOWING));
         match self.stack.len() {
             1 => Some(0),
-            2 => PLACES.iter().position(|(i, _)| i.is_some_and(opens)),
+            n if n == 2 || n == self.base() + 1 => {
+                PLACES.iter().position(|(i, _)| i.is_some_and(opens))
+            }
             _ => None,
         }
     }
@@ -3888,17 +4010,23 @@ impl App {
         self.top_mut().show_followed(&at);
     }
 
-    /// Global entry `index` is `q` above the list, where it goes back
-    /// (NEX-278): the header leaves it out (it shows `esc back`), the
-    /// palette's "quit" runs Ctrl-C, and the help says "back".
+    /// Global entry `index` is `q` above the list and the start view,
+    /// where it goes back (NEX-278): the header leaves it out (it shows
+    /// `esc back`), the palette's "quit" runs Ctrl-C, and the help says
+    /// "back".
     fn q_goes_back(&self, index: usize) -> bool {
-        index == QUIT && self.stack.len() > 1
+        index == QUIT && self.stack.len() > 1 && !self.at_start()
     }
 
     /// What global entry `index` does here, for the help.
     fn global_label(&self, index: usize) -> &'static str {
         if self.q_goes_back(index) {
-            "back, as esc (quit at the list)"
+            match self.start {
+                gic_core::config::Start::Queue => "back, as esc (quit at the queue or the list)",
+                gic_core::config::Start::Prs => "back, as esc (quit at the list)",
+            }
+        } else if index == BACK && self.at_start() {
+            TO_THE_LIST.label
         } else if index == FOLLOW {
             self.follow_entry().label
         } else {
@@ -3966,7 +4094,7 @@ impl App {
         match index {
             BACK | BACK_KEY => Action::Back,
             // As Esc: the view's own Esc first, such as clearing a filter.
-            QUIT if self.stack.len() > 1 => {
+            QUIT if self.q_goes_back(QUIT) => {
                 if keys::shadowed(self.top(), &GLOBAL[BACK]) {
                     self.top_mut().handle_key(KeyEvent::from(KeyCode::Esc))
                 } else {
@@ -4227,22 +4355,7 @@ impl App {
                 if let Some(cmd) = view.reopen() {
                     self.send(cmd);
                 }
-                // The values that came before it, for its `/` popup
-                // (NEX-179), and the account's view choices (NEX-177).
-                view.update(&Update::Values(self.values.clone()));
-                if let Some(prefs) = &self.prefs {
-                    view.update(&Update::Prefs(prefs.clone()));
-                }
-                self.tell_account(view.as_mut());
-                view.update(&Update::Scope(self.scope.clone()));
-                if let Some(followed) = &self.followed {
-                    view.update(&Update::Followed(followed.clone()));
-                }
-                view.share_file_picks(&self.file_picks);
-                view.share_viewed(&self.waiting_marks, self.read_only);
-                view.share_preview(&self.pane);
-                let facets = self.facet_memory.entry(view.name()).or_default();
-                view.share_facet_memory(facets);
+                self.lend(view.as_mut());
                 self.stack.push(view);
             }
             // Esc counts too: `-` then goes to the view it left (NEX-278).
@@ -4697,6 +4810,13 @@ impl App {
                     self.stack.truncate(1);
                     self.send(Command::Close);
                 }
+                self.open_start();
+                if self.at_start()
+                    && let Some(cmd) = self.top().reopen()
+                {
+                    self.section_comes = true;
+                    self.send(cmd);
+                }
             }
             // Its count comes after what it shows.
             if self.account.as_ref() != Some(label) {
@@ -4709,6 +4829,7 @@ impl App {
                     .filter(|v| !v.local())
                     .filter_map(|v| v.reopen())
                     .collect();
+                self.section_comes = self.at_start();
                 for cmd in asks {
                     self.send(cmd);
                 }
@@ -4726,6 +4847,8 @@ impl App {
             self.send(cmd);
         }
         if matches!(event, Update::Section(_))
+            // Only a later section can hold more than the queue reads now.
+            && !(std::mem::take(&mut self.section_comes) && self.at_start())
             && let Some(cmd) = self.top().on_section_changed()
         {
             self.send(cmd);
@@ -5193,7 +5316,8 @@ impl App {
             None => body,
         };
         // Where to begin, on the first view alone (NEX-452).
-        let begin = self.start_line.of_account == Some(true)
+        let begin = self.start == gic_core::config::Start::Prs
+            && self.start_line.of_account == Some(true)
             && self.stack.len() == 1
             && ctx.blocked.is_none()
             && body.height >= START_ROWS;
@@ -6234,11 +6358,14 @@ impl App {
         // list's section (NEX-158). So does a PR the section does not
         // list, which the bar opened: the PR did not come from there
         // (NEX-349).
-        let first = usize::from(self.stack.get(1).is_some_and(|v| {
-            v.top_level()
-                || v.chosen_pr()
+        // Over the start view, the place that lies on it starts it.
+        let top_level = |i: &usize| self.stack.get(*i).is_some_and(|v| v.top_level());
+        let first = (1..=self.base()).rev().find(top_level).unwrap_or_else(|| {
+            usize::from(self.stack.get(1).is_some_and(|v| {
+                v.chosen_pr()
                     .is_some_and(|p| !self.stack[0].lists_pr(&p.id))
-        }));
+            }))
+        });
         let steps: Vec<Crumb> = if self.stack.len() > 1 {
             self.stack[first..]
                 .iter()
@@ -6493,6 +6620,8 @@ impl App {
             // `*` says what it will do, once that is known (NEX-438).
             let e = if i == FOLLOW {
                 self.follow_entry()
+            } else if i == BACK && self.at_start() {
+                &TO_THE_LIST
             } else {
                 global
             };
@@ -7911,6 +8040,194 @@ mod tests {
         press(&mut app, KeyCode::Esc);
         assert_eq!(app.depth(), 1);
         assert!(!app.should_quit());
+    }
+
+    /// An app that starts on the queue, as `[ui] start` says by default.
+    fn app_at_the_queue() -> (App, mpsc::Receiver<Command>) {
+        let (mut app, mut rx) = app_with_rx();
+        while rx.try_recv().is_ok() {}
+        app.set_start(gic_core::config::Start::Queue);
+        (app, rx)
+    }
+
+    fn names(app: &App) -> Vec<&'static str> {
+        app.stack.iter().map(|v| v.name()).collect()
+    }
+
+    /// NEX-453: `q` quits at the queue that gic starts with, and Esc goes
+    /// from it to the list, where `q` quits too.
+    #[test]
+    fn q_quits_at_the_start_queue_and_esc_goes_to_the_list() {
+        use crate::components::next::NAME;
+        let (mut app, _rx) = app_at_the_queue();
+        assert_eq!(names(&app), ["PR list", NAME]);
+        press(&mut app, KeyCode::Char('q'));
+        assert!(app.should_quit());
+
+        let (mut app, _rx) = app_at_the_queue();
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(names(&app), ["PR list"]);
+        assert!(!app.should_quit());
+        press(&mut app, KeyCode::Char('Q'));
+        assert_eq!(names(&app), ["PR list", NAME]);
+        press(&mut app, KeyCode::Char('q'));
+        assert!(app.should_quit());
+    }
+
+    /// With `start = "prs"` the queue is a view as any other: `q` goes
+    /// back from it.
+    #[test]
+    fn q_goes_back_from_the_queue_when_gic_starts_on_the_list() {
+        let (mut app, _rx) = app_with_rx();
+        app.set_start(gic_core::config::Start::Prs);
+        assert_eq!(names(&app), ["PR list"]);
+        press(&mut app, KeyCode::Char('Q'));
+        press(&mut app, KeyCode::Char('q'));
+        assert_eq!(names(&app), ["PR list"]);
+        assert!(!app.should_quit());
+    }
+
+    /// Esc goes back to where the user was: a place opened from the start
+    /// queue goes back to the queue, one opened from the list to the list.
+    #[test]
+    fn a_place_goes_back_to_the_view_it_was_opened_from() {
+        use crate::components::next::NAME;
+        let (mut app, _rx) = app_at_the_queue();
+        press(&mut app, KeyCode::Char('L'));
+        assert_eq!(names(&app)[..2], ["PR list", NAME]);
+        assert_eq!(app.depth(), 3);
+        // One place replaces the other.
+        press(&mut app, KeyCode::Char('A'));
+        assert_eq!(names(&app)[1..], [NAME, "Activity"]);
+        // `-` switches between the two, and `Q` is the queue itself.
+        press(&mut app, KeyCode::Char('-'));
+        assert_eq!(app.depth(), 3);
+        assert_ne!(app.top().name(), "Activity");
+        press(&mut app, KeyCode::Char('Q'));
+        assert_eq!(names(&app), ["PR list", NAME]);
+        press(&mut app, KeyCode::Char('L'));
+        press(&mut app, KeyCode::Char('q'));
+        assert_eq!(names(&app), ["PR list", NAME]);
+        assert!(!app.should_quit());
+
+        press(&mut app, KeyCode::Esc);
+        press(&mut app, KeyCode::Char('L'));
+        assert_eq!(app.depth(), 2);
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(names(&app), ["PR list"]);
+    }
+
+    /// Before the first frame, only the rows of the view gic starts with
+    /// ask for a frame: the other view's rows would draw it empty (NEX-111).
+    #[allow(clippy::disallowed_methods)]
+    #[tokio::test]
+    async fn the_first_frame_waits_for_the_start_views_rows() {
+        let section = Update::Section(gic_core::cache::SectionView {
+            key: String::new(),
+            sync: None,
+            prs: Vec::new(),
+        });
+        let failed = Update::NextFailed {
+            problem: String::new(),
+        };
+        let asks = |app: &mut App, ev: &Update| {
+            let (_tx, rx) = mpsc::channel(1);
+            let mut events =
+                crate::event::Events::<crossterm::event::EventStream>::new(None, rx).unwrap();
+            crate::frame_after_update(&mut events, app, ev, false);
+            events.frame_waits()
+        };
+        let (mut app, _rx) = app_at_the_queue();
+        assert!(!asks(&mut app, &section), "the list is under the queue");
+        assert!(asks(&mut app, &failed));
+        let (mut app, _rx) = app_with_rx();
+        assert!(asks(&mut app, &section));
+        assert!(!asks(&mut app, &failed));
+    }
+
+    /// `F` opens Following over the start queue. A tab chosen there makes
+    /// it the queue: one queue, where `q` quits, and `-` goes back to the
+    /// place that `F` replaced.
+    #[test]
+    fn following_over_the_start_queue_becomes_the_one_queue() {
+        use crate::components::next::NAME;
+        let (mut app, _rx) = app_at_the_queue();
+        let none = gic_core::followed::FollowedView {
+            rows: Vec::new(),
+            read_at_ms: Some(1),
+            held_out: Some(0),
+            problem: None,
+        };
+        app.update(&Update::Followed(std::sync::Arc::new(none)));
+        press(&mut app, KeyCode::Char('F'));
+        assert_eq!(names(&app), ["PR list", NAME, NAME]);
+        press(&mut app, KeyCode::Char('q'));
+        assert_eq!(names(&app), ["PR list", NAME]);
+        assert!(!app.should_quit(), "q goes back from Following");
+
+        press(&mut app, KeyCode::Char('L'));
+        press(&mut app, KeyCode::Char('F'));
+        press(&mut app, KeyCode::Char('1'));
+        assert_eq!(names(&app), ["PR list", NAME]);
+        press(&mut app, KeyCode::Char('-'));
+        assert_eq!(app.depth(), 3, "landed is back");
+        press(&mut app, KeyCode::Char('q'));
+        press(&mut app, KeyCode::Char('q'));
+        assert!(app.should_quit());
+    }
+
+    /// A place that replaces another over the start queue does not make
+    /// the queue read: it is not on screen. A PR that left is closed.
+    #[test]
+    fn a_switch_of_places_does_not_read_the_hidden_queue() {
+        let (mut app, mut rx) = app_at_the_queue();
+        press(&mut app, KeyCode::Char('L'));
+        app.handle_action(Action::Open(Box::new(fixture_pr())));
+        while rx.try_recv().is_ok() {}
+        press(&mut app, KeyCode::Char('A'));
+        let asks: Vec<Command> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+        assert!(asks.contains(&Command::Close), "{asks:?}");
+        let next = Command::Next { sync: false };
+        assert!(!asks.contains(&next), "{asks:?}");
+        press(&mut app, KeyCode::Esc);
+        let asks: Vec<Command> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+        assert!(asks.contains(&next), "back on screen: {asks:?}");
+    }
+
+    /// The start queue asks for its rows once the account is known, not
+    /// before: there is no cache to read then. Another account starts on a
+    /// queue of its own.
+    #[test]
+    fn the_start_queue_reads_when_the_account_comes() {
+        let (mut app, mut rx) = app_with_rx();
+        app.account = None;
+        while rx.try_recv().is_ok() {}
+        app.set_start(gic_core::config::Start::Queue);
+        assert!(rx.try_recv().is_err(), "nothing to read yet");
+        let account = |label: &str| Update::Account {
+            label: label.into(),
+            previous: None,
+        };
+        app.update(&account("mo@github.com"));
+        assert_eq!(rx.try_recv(), Ok(Command::Next { sync: false }));
+        // The stored section comes next: that read holds it already. A
+        // section that comes later can bring news.
+        let section = Update::Section(gic_core::cache::SectionView {
+            key: String::new(),
+            sync: None,
+            prs: Vec::new(),
+        });
+        app.update(&section);
+        assert!(rx.try_recv().is_err(), "one read at the start");
+        app.update(&section);
+        assert_eq!(rx.try_recv(), Ok(Command::Next { sync: false }));
+
+        press(&mut app, KeyCode::Char('L'));
+        while rx.try_recv().is_ok() {}
+        app.update(&account("kim@github.com"));
+        assert_eq!(names(&app), ["PR list", crate::components::next::NAME]);
+        let asks: Vec<Command> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+        assert!(asks.contains(&Command::Next { sync: false }), "{asks:?}");
     }
 
     /// Founder, 2026-11-02 (NEX-278): above the list `q` goes back, as

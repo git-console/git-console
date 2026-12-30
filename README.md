@@ -10,7 +10,7 @@ A terminal UI, a CLI and an MCP server for GitHub pull requests, CI and releases
 
 <img alt="Git Console: the review queue, the reason each PR waits on you, one PR, its diff with threads, what landed on main, what is red, and search" src="docs/demo/media/hero-dark.gif" width="900">
 
-<sub><kbd>:next</kbd> what waits on you · <kbd>⏎</kbd> open · <kbd>d</kbd> diff · <kbd>L</kbd> landed · <kbd>:ci</kbd> what is red · <kbd>:search</kbd> search. Demo data.</sub>
+<sub><kbd>gic</kbd> what waits on you · <kbd>⏎</kbd> open · <kbd>d</kbd> diff · <kbd>L</kbd> landed · <kbd>:ci</kbd> what is red · <kbd>:search</kbd> search. Demo data.</sub>
 
 </div>
 
@@ -28,9 +28,10 @@ never guesses.
   with its CI and the first release that holds it. When main is red:
   since when, and the first landing that failed after the last green
   run.
-- **Fast, and honest about old data.** From a warm cache the first
-  frame is on screen 15 to 20 ms (median) after start, and a key reaches the screen in under 5 ms
-  at p95 (release build, Apple silicon, October 2026;
+- **Fast, and honest about old data.** From a warm cache your queue is
+  on screen about 30 ms (median) after start (December 2026), and a key
+  reaches the screen in under 5 ms at p95 (October 2026; both: release
+  build, Apple silicon;
   [measurements](docs/research/engineering/32-system-performance-and-reliability-review.md)).
   Old data says how old it is.
 
@@ -97,11 +98,12 @@ checks any file of a release, the installers too.
 
 </details>
 
-`gic` opens your PR sections (`git console` does the same when Homebrew or an
-installer installed it): GitHub searches such as "Needs my
-review" and "My PRs". `:next` is the queue of what waits on you. `?`
-shows every key in the view you are in, `q` goes back (and quits at
-the list), and `gic doctor` checks the setup. Git Console needs no config file
+`gic` opens the queue of what waits on you (`git console` does the same
+when Homebrew or an installer installed it). `esc` goes from there to
+your PR sections: GitHub searches such as "Needs my review" and "My
+PRs". `?` shows every key in the view you are in, `q` goes back (and
+quits at the queue and the list), and `gic doctor` checks the setup. To
+start on the list, set `start = "prs"` under `[ui]` in the config. Git Console needs no config file
 and no Nerd Font. The first start fetches from GitHub: the lists fill
 in seconds, `:landed` within a minute.
 
@@ -119,7 +121,7 @@ The keys to start with:
 
 ## What waits on you
 
-`:next` (`Q`) lists the PRs that need you, in lanes: waiting on me (your
+The queue (`:next`, `Q`) lists the PRs that need you, in lanes: waiting on me (your
 review), your move (your PR needs you), returned to you (a reply waits
 on you), working (your drafts), merging, and ready to merge. Each row
 says why it is there. `z` snoozes a PR until it changes. Open a PR to

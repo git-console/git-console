@@ -297,7 +297,14 @@ is the form for a column or a cut line; wide is the form for text.
   blank row stands under the top line. The hints say first what to do
   with the row, then the queue, then the row's diff and checks, then the
   other places.
-- In the first three starts of an account the PR list ends with one line
+- Git Console starts on the queue (NEX-453, founder 2026-12-30): it says what
+  needs the user, with the reason. The PR list lies under it. The hints
+  say `esc PR list`, not `esc back`, as the user never was there; `q`
+  quits at both. A place opened from the start queue goes back to it.
+  `[ui] start = "prs"` starts on the list. The first frame waits for the
+  queue's rows for at most 50 ms. In a first run the queue says `Reading
+  your PRs and issues from GitHub`.
+- With `start = "prs"`, in the first three starts of an account the PR list ends with one line
   that says where to begin (NEX-452): `Q shows what needs you, with
   reasons · ? lists all keys`. It goes for good when the queue (also at
   its Following tab, `F`) or the help opens. It takes a row only where the
@@ -313,7 +320,7 @@ is the form for a column or a cut line; wide is the form for text.
   faint, MORE too. A heading shows only over a column that holds keys
   (NEX-394); a blank cell (below) counts, so the heading does not blink
   as the cursor moves. An empty column keeps its cells.
-  The view's own keys come first; `esc back`, `q quit` (at the list)
+  The view's own keys come first; `esc back`, `q quit` (at the list and the start queue)
   and `? all keys` always show, on the bottom rows of their column's
   last sub-column, so they are in one place at every width.
   ```
