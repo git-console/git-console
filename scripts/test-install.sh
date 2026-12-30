@@ -11,14 +11,17 @@ set -euo pipefail
 [ $# -ge 2 ] || { sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 DIR=$(cd "$1" && pwd) V=$2 WHERE=${3:-here}
 
+# Both functions stand alone: bash prints a function inside a function with the
+# word `function`, which Debian's sh cannot read.
+try() { # files, home; $dir comes from inner
+  env -i PATH="$PATH" HOME="$2" TERM=dumb GIT_CONSOLE_NO_MODIFY_PATH=1 \
+    GIT_CONSOLE_DOWNLOAD_URL="file://$1" sh "$dir/git-console-installer.sh" 2>&1
+}
+
 # The part that runs on the system under test: $1 files, $2 version.
 inner() {
   set -eu
   dir=$1 v=$2 home=$(mktemp -d) bad=$(mktemp -d)
-  try() { # files, home
-    env -i PATH="$PATH" HOME="$2" TERM=dumb GIT_CONSOLE_NO_MODIFY_PATH=1 \
-      GIT_CONSOLE_DOWNLOAD_URL="file://$1" sh "$dir/git-console-installer.sh" 2>&1
-  }
   out=$(try "$dir" "$home") || { echo "$out"; echo "FAILED the installer"; exit 1; }
   case $out in *"no checksums"*|*"skipping sha256"*) echo "FAILED it checked no checksum"; exit 1;; esac
   for name in gic git-console; do
@@ -40,7 +43,7 @@ if [ "$WHERE" = docker ]; then
   # The tools a small image lacks; the program itself needs none.
   for image in "alpine:3|apk add -q curl" "debian:stable-slim|apt-get update -qq && apt-get install -qqy curl >/dev/null 2>&1"; do
     echo "-- ${image%%|*}"
-    docker run --rm -v "$DIR:/files:ro" "${image%%|*}" sh -c "${image#*|}; $(declare -f inner); inner /files $V"
+    docker run --rm -v "$DIR:/files:ro" "${image%%|*}" sh -c "${image#*|}; $(declare -f try inner); inner /files $V"
   done
 else
   inner "$DIR" "$V"

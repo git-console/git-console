@@ -13246,20 +13246,13 @@ mod events {
     async fn a_repo_that_joins_my_world_syncs_at_once() {
         fresh_clock();
         let (mut run, state, _dir) = open_session("events-join").await;
-        state.activity.lock().unwrap().extend([
-            Ok(ActivityPage::Page {
-                events: vec![ev(1)],
-                next: None,
-                etag: Some("E".into()),
-            }),
-            // Repo 8, never read, goes first (NEX-337).
-            Ok(ActivityPage::Page {
-                events: vec![branch_event(8, 81, MIN.as_millis() as i64)],
-                next: None,
-                etag: Some("E8".into()),
-            }),
-            Ok(ActivityPage::NotModified),
-        ]);
+        let first = ActivityPage::Page {
+            events: vec![ev(1)],
+            next: None,
+            etag: Some("E".into()),
+        };
+        answer(&state, 7, vec![Ok(first), Ok(ActivityPage::NotModified)]);
+        answer(&state, 8, vec![page_of(8, 81, MIN, None)]);
         run.send(Command::Active).await;
         run.world_synced().await;
         assert_eq!(state.activity_calls.lock().unwrap().len(), 1);
@@ -13277,14 +13270,16 @@ mod events {
         }
         let joined = clock();
         run.world_synced().await;
-        let repos: Vec<u64> = state
+        let mut repos: Vec<u64> = state
             .activity_calls
             .lock()
             .unwrap()
             .iter()
             .map(|c| c.0)
             .collect();
-        assert_eq!(repos, [7, 8, 7]);
+        // The two reads go side by side (#1009), in any order.
+        repos[1..].sort_unstable();
+        assert_eq!(repos, [7, 7, 8]);
         assert!(
             clock() - joined < ms_of(MIN),
             "read {} ms after it joined",
