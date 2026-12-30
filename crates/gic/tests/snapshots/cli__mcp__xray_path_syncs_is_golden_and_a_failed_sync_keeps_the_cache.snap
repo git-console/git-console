@@ -1,0 +1,805 @@
+---
+source: crates/gic/tests/cli.rs
+expression: synced
+---
+{
+  "end": {
+    "count": 35,
+    "more": false,
+    "next": null,
+    "type": "end"
+  },
+  "items": [
+    {
+      "base": null,
+      "covered_from_ms": null,
+      "covered_to_ms": null,
+      "cut": null,
+      "left_out": null,
+      "looked_at": 0,
+      "max_pr_files": null,
+      "min_prs": null,
+      "name": "open_prs",
+      "not_known": 0,
+      "problems": [],
+      "read_at_ms": null,
+      "reviews_cut": null,
+      "rows": 0,
+      "state": "complete",
+      "sync_needed": false,
+      "total": null,
+      "type": "section",
+      "why": null
+    },
+    {
+      "base": null,
+      "covered_from_ms": "[time]",
+      "covered_to_ms": "[time]",
+      "cut": 0,
+      "left_out": null,
+      "looked_at": null,
+      "max_pr_files": null,
+      "min_prs": null,
+      "name": "merged_prs",
+      "not_known": null,
+      "problems": [],
+      "read_at_ms": "[time]",
+      "reviews_cut": null,
+      "rows": 7,
+      "state": "complete",
+      "sync_needed": false,
+      "total": null,
+      "type": "section",
+      "why": null
+    },
+    {
+      "author": "babakks",
+      "author_kind": "user",
+      "ci_on_branch": "unknown",
+      "files_listed": 16,
+      "files_total": 16,
+      "landed": false,
+      "merge_oid": "6314d776e1e33d9b12679b73711e0cace56c8c2f",
+      "merged_at_ms": "[time]",
+      "number": 14717,
+      "paths": [
+        "pkg/cmd/auth/refresh/refresh.go"
+      ],
+      "pr": "cli/cli#14717",
+      "release": "unknown",
+      "reverted_by": "unknown",
+      "reverts": "unknown",
+      "reverts_also": [],
+      "ship": "unknown",
+      "ship_prerelease": null,
+      "ship_unknown": "not_placed",
+      "title": "Refreshable tokens: review fixes (round 2)",
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "merged_pr"
+    },
+    {
+      "author": "babakks",
+      "author_kind": "user",
+      "ci_on_branch": "unknown",
+      "files_listed": 12,
+      "files_total": 12,
+      "landed": false,
+      "merge_oid": "abf0e0c25ae01573738adc9e9c59407b857f49b0",
+      "merged_at_ms": "[time]",
+      "number": 14673,
+      "paths": [
+        "pkg/cmd/auth/refresh/refresh.go"
+      ],
+      "pr": "cli/cli#14673",
+      "release": "unknown",
+      "reverted_by": "unknown",
+      "reverts": "unknown",
+      "reverts_also": [],
+      "ship": "unknown",
+      "ship_prerelease": null,
+      "ship_unknown": "not_placed",
+      "title": "Refreshable tokens: capture `auth_invocation` telemetry on `login` and `refresh`",
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "merged_pr"
+    },
+    {
+      "author": "babakks",
+      "author_kind": "user",
+      "ci_on_branch": "unknown",
+      "files_listed": 11,
+      "files_total": 11,
+      "landed": false,
+      "merge_oid": "56682b6faff1646a02246f0ed3ce56f8bcc78c18",
+      "merged_at_ms": "[time]",
+      "number": 14672,
+      "paths": [
+        "pkg/cmd/auth/refresh/refresh.go"
+      ],
+      "pr": "cli/cli#14672",
+      "release": "unknown",
+      "reverted_by": "unknown",
+      "reverts": "unknown",
+      "reverts_also": [],
+      "ship": "unknown",
+      "ship_prerelease": null,
+      "ship_unknown": "not_placed",
+      "title": "Refreshable tokens: add `prefer_expiring_credentials` config option",
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "merged_pr"
+    },
+    {
+      "author": "babakks",
+      "author_kind": "user",
+      "ci_on_branch": "unknown",
+      "files_listed": 24,
+      "files_total": 24,
+      "landed": false,
+      "merge_oid": "e62e84ca88f79e8cb1b26a07fe358687ca28a865",
+      "merged_at_ms": "[time]",
+      "number": 14665,
+      "paths": [
+        "pkg/cmd/auth/refresh/refresh.go"
+      ],
+      "pr": "cli/cli#14665",
+      "release": "unknown",
+      "reverted_by": "unknown",
+      "reverts": "unknown",
+      "reverts_also": [],
+      "ship": "unknown",
+      "ship_prerelease": null,
+      "ship_unknown": "not_placed",
+      "title": "Refreshable tokens: rename `--short-lived` flag to `--expiring`",
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "merged_pr"
+    },
+    {
+      "author": "babakks",
+      "author_kind": "user",
+      "ci_on_branch": "unknown",
+      "files_listed": 31,
+      "files_total": 31,
+      "landed": false,
+      "merge_oid": "4a289a9e19cac88013626378185f8debb690a59c",
+      "merged_at_ms": "[time]",
+      "number": 14663,
+      "paths": [
+        "pkg/cmd/auth/refresh/refresh.go"
+      ],
+      "pr": "cli/cli#14663",
+      "release": "unknown",
+      "reverted_by": "unknown",
+      "reverts": "unknown",
+      "reverts_also": [],
+      "ship": "unknown",
+      "ship_prerelease": null,
+      "ship_unknown": "not_placed",
+      "title": "Refreshable tokens: review fixes across the stack",
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "merged_pr"
+    },
+    {
+      "author": "babakks",
+      "author_kind": "user",
+      "ci_on_branch": "unknown",
+      "files_listed": 14,
+      "files_total": 14,
+      "landed": false,
+      "merge_oid": "a81663f7d80d620b092dab3056778a79ff3e279c",
+      "merged_at_ms": "[time]",
+      "number": 14452,
+      "paths": [
+        "pkg/cmd/auth/refresh/refresh.go"
+      ],
+      "pr": "cli/cli#14452",
+      "release": "unknown",
+      "reverted_by": "unknown",
+      "reverts": "unknown",
+      "reverts_also": [],
+      "ship": "unknown",
+      "ship_prerelease": null,
+      "ship_unknown": "not_placed",
+      "title": "Refreshable tokens (3/7): short-lived login, refresh, and git credential path",
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "merged_pr"
+    },
+    {
+      "author": "babakks",
+      "author_kind": "user",
+      "ci_on_branch": "unknown",
+      "files_listed": 24,
+      "files_total": 24,
+      "landed": false,
+      "merge_oid": "ad4a6456e16c09623a0867a175a2cf83f1afc88e",
+      "merged_at_ms": "[time]",
+      "number": 14450,
+      "paths": [
+        "pkg/cmd/auth/refresh/refresh.go"
+      ],
+      "pr": "cli/cli#14450",
+      "release": "unknown",
+      "reverted_by": "unknown",
+      "reverts": "unknown",
+      "reverts_also": [],
+      "ship": "unknown",
+      "ship_prerelease": null,
+      "ship_unknown": "not_placed",
+      "title": "Refreshable tokens (1/7): foundation credential model, storage migration, and file lock",
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "merged_pr"
+    },
+    {
+      "base": null,
+      "covered_from_ms": null,
+      "covered_to_ms": null,
+      "cut": null,
+      "left_out": null,
+      "looked_at": null,
+      "max_pr_files": null,
+      "min_prs": null,
+      "name": "owners",
+      "not_known": null,
+      "problems": [],
+      "read_at_ms": "[time]",
+      "reviews_cut": null,
+      "rows": 1,
+      "state": "complete",
+      "sync_needed": false,
+      "total": null,
+      "type": "section",
+      "why": null
+    },
+    {
+      "file": ".github/CODEOWNERS",
+      "line": 1,
+      "lines": [],
+      "owners": [
+        "@cli/code-reviewers"
+      ],
+      "pattern": "*",
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "owners",
+      "verdict": "rule",
+      "why": null
+    },
+    {
+      "base": null,
+      "covered_from_ms": null,
+      "covered_to_ms": null,
+      "cut": null,
+      "left_out": null,
+      "looked_at": null,
+      "max_pr_files": null,
+      "min_prs": null,
+      "name": "recent_hands",
+      "not_known": null,
+      "problems": [],
+      "read_at_ms": "[time]",
+      "reviews_cut": 0,
+      "rows": 3,
+      "state": "complete",
+      "sync_needed": false,
+      "total": null,
+      "type": "section",
+      "why": null
+    },
+    {
+      "kind": "user",
+      "last_at_ms": "[time]",
+      "login": "babakks",
+      "reviewed": [],
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "hand",
+      "wrote": [
+        {
+          "merged_at_ms": "[time]",
+          "number": 14717
+        },
+        {
+          "merged_at_ms": "[time]",
+          "number": 14673
+        },
+        {
+          "merged_at_ms": "[time]",
+          "number": 14672
+        },
+        {
+          "merged_at_ms": "[time]",
+          "number": 14665
+        },
+        {
+          "merged_at_ms": "[time]",
+          "number": 14663
+        },
+        {
+          "merged_at_ms": "[time]",
+          "number": 14452
+        },
+        {
+          "merged_at_ms": "[time]",
+          "number": 14450
+        }
+      ]
+    },
+    {
+      "kind": "bot",
+      "last_at_ms": "[time]",
+      "login": "copilot-pull-request-reviewer",
+      "reviewed": [
+        {
+          "at_ms": "[time]",
+          "number": 14672,
+          "state": "COMMENTED"
+        },
+        {
+          "at_ms": "[time]",
+          "number": 14717,
+          "state": "COMMENTED"
+        },
+        {
+          "at_ms": "[time]",
+          "number": 14673,
+          "state": "COMMENTED"
+        },
+        {
+          "at_ms": "[time]",
+          "number": 14665,
+          "state": "COMMENTED"
+        },
+        {
+          "at_ms": "[time]",
+          "number": 14663,
+          "state": "COMMENTED"
+        },
+        {
+          "at_ms": "[time]",
+          "number": 14452,
+          "state": "COMMENTED"
+        },
+        {
+          "at_ms": "[time]",
+          "number": 14450,
+          "state": "COMMENTED"
+        }
+      ],
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "hand",
+      "wrote": []
+    },
+    {
+      "kind": "user",
+      "last_at_ms": "[time]",
+      "login": "williammartin",
+      "reviewed": [
+        {
+          "at_ms": "[time]",
+          "number": 14672,
+          "state": "APPROVED"
+        },
+        {
+          "at_ms": "[time]",
+          "number": 14663,
+          "state": "APPROVED"
+        },
+        {
+          "at_ms": "[time]",
+          "number": 14452,
+          "state": "APPROVED"
+        },
+        {
+          "at_ms": "[time]",
+          "number": 14450,
+          "state": "APPROVED"
+        },
+        {
+          "at_ms": "[time]",
+          "number": 14717,
+          "state": "APPROVED"
+        },
+        {
+          "at_ms": "[time]",
+          "number": 14673,
+          "state": "APPROVED"
+        },
+        {
+          "at_ms": "[time]",
+          "number": 14665,
+          "state": "APPROVED"
+        }
+      ],
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "hand",
+      "wrote": []
+    },
+    {
+      "base": 7,
+      "covered_from_ms": null,
+      "covered_to_ms": null,
+      "cut": null,
+      "left_out": 0,
+      "looked_at": null,
+      "max_pr_files": 50,
+      "min_prs": 3,
+      "name": "co_change",
+      "not_known": null,
+      "problems": [],
+      "read_at_ms": "[time]",
+      "reviews_cut": null,
+      "rows": 19,
+      "state": "complete",
+      "sync_needed": false,
+      "total": 19,
+      "type": "section",
+      "why": null
+    },
+    {
+      "count": 7,
+      "of": 7,
+      "path": "pkg/cmd/auth/refresh/refresh_test.go",
+      "prs": [
+        14717,
+        14673,
+        14672,
+        14665,
+        14663,
+        14452,
+        14450
+      ],
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "co_change"
+    },
+    {
+      "count": 6,
+      "of": 7,
+      "path": "pkg/cmd/auth/shared/login_flow.go",
+      "prs": [
+        14717,
+        14673,
+        14672,
+        14665,
+        14663,
+        14452
+      ],
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "co_change"
+    },
+    {
+      "count": 6,
+      "of": 7,
+      "path": "pkg/cmd/auth/shared/login_flow_test.go",
+      "prs": [
+        14717,
+        14673,
+        14672,
+        14665,
+        14663,
+        14452
+      ],
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "co_change"
+    },
+    {
+      "count": 5,
+      "of": 7,
+      "path": "pkg/cmd/auth/login/login.go",
+      "prs": [
+        14717,
+        14673,
+        14672,
+        14665,
+        14452
+      ],
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "co_change"
+    },
+    {
+      "count": 5,
+      "of": 7,
+      "path": "pkg/cmd/auth/login/login_test.go",
+      "prs": [
+        14717,
+        14673,
+        14672,
+        14665,
+        14452
+      ],
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "co_change"
+    },
+    {
+      "count": 4,
+      "of": 7,
+      "path": "internal/authflow/flow.go",
+      "prs": [
+        14665,
+        14663,
+        14452,
+        14450
+      ],
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "co_change"
+    },
+    {
+      "count": 4,
+      "of": 7,
+      "path": "internal/config/config.go",
+      "prs": [
+        14717,
+        14672,
+        14663,
+        14450
+      ],
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "co_change"
+    },
+    {
+      "count": 4,
+      "of": 7,
+      "path": "internal/gh/gh.go",
+      "prs": [
+        14717,
+        14672,
+        14663,
+        14450
+      ],
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "co_change"
+    },
+    {
+      "count": 4,
+      "of": 7,
+      "path": "pkg/cmd/auth/shared/git_credential.go",
+      "prs": [
+        14673,
+        14665,
+        14663,
+        14452
+      ],
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "co_change"
+    },
+    {
+      "count": 4,
+      "of": 7,
+      "path": "pkg/cmd/auth/shared/git_credential_test.go",
+      "prs": [
+        14673,
+        14665,
+        14663,
+        14452
+      ],
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "co_change"
+    },
+    {
+      "count": 4,
+      "of": 7,
+      "path": "pkg/cmd/auth/token/token.go",
+      "prs": [
+        14717,
+        14665,
+        14663,
+        14450
+      ],
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "co_change"
+    },
+    {
+      "count": 3,
+      "of": 7,
+      "path": "api/http_client.go",
+      "prs": [
+        14665,
+        14663,
+        14450
+      ],
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "co_change"
+    },
+    {
+      "count": 3,
+      "of": 7,
+      "path": "internal/authflow/refresh.go",
+      "prs": [
+        14665,
+        14663,
+        14452
+      ],
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "co_change"
+    },
+    {
+      "count": 3,
+      "of": 7,
+      "path": "internal/config/refreshable.go",
+      "prs": [
+        14717,
+        14665,
+        14663
+      ],
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "co_change"
+    },
+    {
+      "count": 3,
+      "of": 7,
+      "path": "internal/config/refreshable_test.go",
+      "prs": [
+        14717,
+        14665,
+        14663
+      ],
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "co_change"
+    },
+    {
+      "count": 3,
+      "of": 7,
+      "path": "pkg/cmd/agent-task/agent_task.go",
+      "prs": [
+        14665,
+        14663,
+        14450
+      ],
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "co_change"
+    },
+    {
+      "count": 3,
+      "of": 7,
+      "path": "pkg/cmd/auth/gitcredential/helper.go",
+      "prs": [
+        14665,
+        14452,
+        14450
+      ],
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "co_change"
+    },
+    {
+      "count": 3,
+      "of": 7,
+      "path": "pkg/cmd/auth/gitcredential/helper_test.go",
+      "prs": [
+        14665,
+        14452,
+        14450
+      ],
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "co_change"
+    },
+    {
+      "count": 3,
+      "of": 7,
+      "path": "pkg/cmd/auth/status/status.go",
+      "prs": [
+        14665,
+        14663,
+        14450
+      ],
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "co_change"
+    }
+  ],
+  "meta": {
+    "account": "speed@github.com",
+    "branch": "trunk",
+    "command": "xray path",
+    "from_ms": "[time]",
+    "path": "pkg/cmd/auth/refresh/refresh.go",
+    "path_kind": "file",
+    "path_kind_read_at_ms": "[time]",
+    "read_at_ms": "[time]",
+    "renames_followed": false,
+    "repo": "cli/cli",
+    "schema": 1,
+    "since_ms": 2592000000,
+    "trust": {
+      "confidentiality": "public",
+      "integrity": "untrusted"
+    },
+    "type": "meta",
+    "untrusted_fields": [
+      "repo",
+      "path",
+      "branch",
+      "title",
+      "author",
+      "paths",
+      "pattern",
+      "owners",
+      "login",
+      "problems",
+      "release"
+    ]
+  }
+}

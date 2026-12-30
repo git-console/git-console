@@ -1,4 +1,4 @@
-//! A PR's review threads for agents (NEX-81, `ngt pr threads`): the ones
+//! A PR's review threads for agents (NEX-81, `gic pr threads`): the ones
 //! that still need an answer, bounded, with the ID to resolve each.
 //!
 //! Founder decisions (2026-09-30): 32 KB in total by default; each body
@@ -310,7 +310,7 @@ mod tests {
         CommentRecord {
             db_id: id,
             author_login: Some("lena".into()),
-            author_kind: ngt_proto::AuthorKind::User,
+            author_kind: gic_proto::AuthorKind::User,
             body: body.into(),
             created_at_ms: id as i64,
             published_at_ms: None,

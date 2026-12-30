@@ -76,7 +76,7 @@ impl Runs {
     /// From the outcomes of a head's checks. `complete`: every check of
     /// the head was read. `None`: they do not say. No check has a run
     /// status that says why CI has not finished, or one may run: a
-    /// commit status that is pending, a state ngt does not know, or a
+    /// commit status that is pending, a state gic does not know, or a
     /// check not read. Never `Waiting` on a guess. `cache/read.rs`
     /// holds the same rule in SQL (`runs_of_head!`); a test compares
     /// them.
@@ -116,7 +116,7 @@ pub fn outcome(c: &CheckRecord) -> Outcome {
             (Some("QUEUED" | "WAITING" | "PENDING" | "REQUESTED"), _) => Outcome::Waiting,
             _ => Outcome::Unknown,
         },
-        // A commit status has no run status: not finished is all ngt
+        // A commit status has no run status: not finished is all gic
         // knows (#876).
         CheckKind::Status => match c.conclusion.as_deref() {
             Some("SUCCESS") => Outcome::Passed,
@@ -154,7 +154,7 @@ pub fn raw(c: &CheckRecord) -> String {
 /// same check; the run's key changes, this does not. Two apps can report
 /// a check of one name: they are two checks (NEX-396). Within one read,
 /// no app (a private app) and an app are two apps; a detail stored
-/// before ngt read apps has none for any check.
+/// before gic read apps has none for any check.
 pub type Same<'a> = (
     CheckKind,
     &'a str,
@@ -207,7 +207,7 @@ pub fn newest(checks: &[CheckRecord], events: bool) -> (Vec<&CheckRecord>, usize
 
 /// The newest run of each check, worst first, then by name; and how many
 /// replaced runs were left out. The order the checks view, the CI board
-/// and `ngt ci` show (NEX-403).
+/// and `gic ci` show (NEX-403).
 pub fn worst_first(checks: &[CheckRecord], events: bool) -> (Vec<(Outcome, &CheckRecord)>, usize) {
     let (newest, replaced) = newest(checks, events);
     let mut out: Vec<(Outcome, &CheckRecord)> =
@@ -324,7 +324,7 @@ mod tests {
     /// NEX-396: CodSpeed and Socket Security both report `build`, which
     /// has no workflow and no event. Socket's newer pass does not hide
     /// CodSpeed's failure; CodSpeed's re-run replaces its older run.
-    /// Checks stored before ngt read apps have none: one check, as before.
+    /// Checks stored before gic read apps have none: one check, as before.
     #[test]
     fn two_apps_checks_of_one_name_are_two_checks() {
         let app = |id: u64, app: Option<u64>, conclusion: &str| CheckRecord {
@@ -366,7 +366,7 @@ mod tests {
     /// #876: a head's checks say "running" when a run is in progress, and
     /// "waiting" only when each check that has not finished is a run that
     /// waits and every check was read. Else they do not say: a pending
-    /// commit status, a state ngt does not know, or a cut list can be a
+    /// commit status, a state gic does not know, or a cut list can be a
     /// check that runs.
     #[test]
     fn a_heads_checks_run_or_wait_only_by_their_runs_status() {

@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use ngt_proto::{AccountId, Host};
+use gic_proto::{AccountId, Host};
 
 use crate::cache::Owner;
 use crate::{Result, paths};
@@ -49,7 +49,7 @@ mod tests {
     use super::*;
 
     fn dir(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("ngt-accounts-{name}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("gic-accounts-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         d
     }

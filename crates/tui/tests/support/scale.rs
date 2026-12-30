@@ -1,6 +1,6 @@
 //! How much of the size sweep to run (#939). PR runs in CI set
-//! `NGT_TEST_SCALE=quarter`; the daily run on `main`, the weekly run and
-//! a local `cargo test` leave it unset and draw every size. ngt-core's
+//! `GIC_TEST_SCALE=quarter`; the daily run on `main`, the weekly run and
+//! a local `cargo test` leave it unset and draw every size. gic-core's
 //! property tests read the same variable (`crates/core/src/test_scale.rs`).
 
 use std::ops::RangeInclusive;
@@ -28,13 +28,13 @@ pub fn sizes(widths: RangeInclusive<u16>, heights: RangeInclusive<u16>) -> Vec<(
     kept
 }
 
-/// `NGT_TEST_SCALE`: unset, empty or `full` is the whole suite;
+/// `GIC_TEST_SCALE`: unset, empty or `full` is the whole suite;
 /// `quarter` is the light one. Another value fails the test: a typo
 /// must not run a scale nobody chose.
 fn light() -> bool {
-    match std::env::var("NGT_TEST_SCALE").as_deref() {
+    match std::env::var("GIC_TEST_SCALE").as_deref() {
         Err(_) | Ok("" | "full") => false,
         Ok("quarter") => true,
-        Ok(other) => panic!("NGT_TEST_SCALE={other:?}: use full or quarter"),
+        Ok(other) => panic!("GIC_TEST_SCALE={other:?}: use full or quarter"),
     }
 }

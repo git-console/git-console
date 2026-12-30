@@ -4,16 +4,16 @@
 //! Mapping is strict, as for PRs (`search.rs`): a missing required field
 //! fails the whole read, so a half-understood answer never reaches the
 //! cache. A field the answer does not hold (not asked) is not known,
-//! never "none"; a value new to ngt makes only that fact unknown.
+//! never "none"; a value new to gic makes only that fact unknown.
 
-use ngt_core::cache::{Label, RepoRecord};
-use ngt_core::issues::{
+use gic_core::cache::{Label, RepoRecord};
+use gic_core::issues::{
     Actor, ClosedBy, Closer, Dependencies, FieldKind, FixPr, Fixes, IssueComment,
     IssueDetailRecord, IssueField, IssueFields, IssueLink, IssueLinkRepo, IssueRecord, IssueSearch,
     PlanningStatus, StateReason, SubIssues, Timeline, TimelineItem,
 };
-use ngt_core::{Error, Result};
-use ngt_proto::{Host, IssueState, PrState, ReviewDecision};
+use gic_core::{Error, Result};
+use gic_proto::{Host, IssueState, PrState, ReviewDecision};
 use serde::Deserialize;
 
 use crate::search::{PageInfo, author_kind, present, rollup_state};
@@ -64,7 +64,7 @@ macro_rules! search_server {
 }
 
 /// `SEARCH` for a GitHub Enterprise Server with no issue fields (3.19,
-/// 3.20) or whose version ngt does not know.
+/// 3.20) or whose version gic does not know.
 pub const SEARCH_NO_DEPS: &str = search_server!("");
 /// `SEARCH` for GHES 3.21: issue fields with no multi select (#614).
 pub const SEARCH_GHES_3_21: &str = search_server!(" ...IssueFields", "issue_fields_3_21.graphql");
@@ -717,7 +717,7 @@ pub fn to_record(host: &Host, n: Node, denied: Denied) -> Result<IssueRecord> {
             })
             .transpose()
     };
-    // A reason new to ngt, or one that does not fit the state, is not
+    // A reason new to gic, or one that does not fit the state, is not
     // known, never a guess. Its text stays out of the log.
     let (state_reason, state_reason_known) = match n.state_reason.as_deref() {
         None => (None, true),
@@ -820,7 +820,7 @@ pub fn to_record(host: &Host, n: Node, denied: Denied) -> Result<IssueRecord> {
 
 /// An issue's status as core's (#676): `Some(None)` when GitHub names
 /// none. A status with no name or no category key is not known (`None`),
-/// never "none". A category key new to ngt keeps the status: only its
+/// never "none". A category key new to gic keeps the status: only its
 /// category is not known. Host text stays out of the log.
 fn status(s: Option<GqlStatus>) -> Option<Option<PlanningStatus>> {
     let Some(s) = s else {
@@ -839,8 +839,8 @@ fn status(s: Option<GqlStatus>) -> Option<Option<PlanningStatus>> {
     Some(Some(status))
 }
 
-/// An issue's field values as core's (NEX-426). A value ngt cannot read
-/// (a kind new to ngt, a field the token cannot see, a value missing) is
+/// An issue's field values as core's (NEX-426). A value gic cannot read
+/// (a kind new to gic, a field the token cannot see, a value missing) is
 /// left out and still counted in `total`: the view says "N more", never
 /// a value it guessed.
 fn fields(f: GqlFieldValues) -> IssueFields {
@@ -922,7 +922,7 @@ fn fixes(host: &Host, list: FixList) -> Result<Fixes> {
             .map(|c| c.oid)
             .filter(|_| state == PrState::Merged)
             .filter(|o| is_oid(o));
-        // A value new to ngt is unknown, never "no review required".
+        // A value new to gic is unknown, never "no review required".
         let (review_decision, review_known) = match f.review_decision.as_deref() {
             None => (None, true),
             Some("APPROVED") => (Some(ReviewDecision::Approved), true),
@@ -957,7 +957,7 @@ fn fixes(host: &Host, list: FixList) -> Result<Fixes> {
             ci_state,
             ci_known,
             row: None,
-            // The head the rollup is of (#766); one ngt cannot read is none.
+            // The head the rollup is of (#766); one gic cannot read is none.
             head_oid: f.head_ref_oid.filter(|o| is_oid(o)),
             author_kind: author_kind(f.author.as_ref().map(|a| a.typename.as_str())),
             author_login: f.author.map(|a| a.login),
@@ -1053,7 +1053,7 @@ fn comments(host: &Host, nodes: Vec<Option<GqlComment>>) -> Result<Vec<IssueComm
         .collect()
 }
 
-/// The timeline events, oldest first, in ngt's words. A kind ngt did not
+/// The timeline events, oldest first, in gic's words. A kind gic did not
 /// ask for is skipped; an event with no time fails the read.
 fn timeline(host: &Host, t: GqlTimeline, own: &str) -> Result<Timeline> {
     let mut items = Vec::with_capacity(t.nodes.len());
@@ -1213,7 +1213,7 @@ pub async fn more_comments(
 pub async fn search(
     gh: &crate::GitHub,
     query: &str,
-    paging: ngt_core::provider::Paging<'_, IssueRecord>,
+    paging: gic_core::provider::Paging<'_, IssueRecord>,
 ) -> Result<IssueSearch> {
     let mut document = gh.issue_queries().await?.search;
     let host = gh.client.host().clone();
@@ -1370,7 +1370,7 @@ pub async fn related(
     client: &crate::Client,
     related_doc: &str,
     node_id: &str,
-) -> Result<ngt_core::issues::IssueRelated> {
+) -> Result<gic_core::issues::IssueRelated> {
     let answer = client
         .graphql_partial::<RelatedData>(related_doc, serde_json::json!({ "id": node_id }))
         .await?;
@@ -1386,8 +1386,8 @@ pub fn to_related(
     host: &Host,
     n: RelatedNode,
     denied: &[Vec<serde_json::Value>],
-) -> Result<ngt_core::issues::IssueRelated> {
-    use ngt_core::issues::{IssueRelated, Related};
+) -> Result<gic_core::issues::IssueRelated> {
+    use gic_core::issues::{IssueRelated, Related};
     if n.typename != "Issue" {
         return Err(Error::NotFound {
             what: "issue".into(),
@@ -1470,7 +1470,7 @@ pub async fn by_number(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ngt_proto::{AuthorKind, CiState};
+    use gic_proto::{AuthorKind, CiState};
 
     fn page(fixture: &str) -> Vec<IssueRecord> {
         let answer: serde_json::Value = serde_json::from_str(fixture).unwrap();
@@ -1601,7 +1601,7 @@ mod tests {
             }
         );
         // An answer with no head (from before #766) says none, never a
-        // guess; nor does a head ngt cannot read.
+        // guess; nor does a head gic cannot read.
         let fix = &by_hand.fixes.as_ref().unwrap().prs[0];
         assert_eq!(fix.head_oid, None);
         let mut odd: serde_json::Value =
@@ -1821,7 +1821,7 @@ mod tests {
     /// sets one (8 checked on 2026-11-18, each `totalCount: 0`), so the
     /// values are built from the schema (github/docs, `fpt`), on a real
     /// cli/cli row. Each kind maps to its text; a number reads as GitHub
-    /// shows it; a value of a kind new to ngt, or of a field the token
+    /// shows it; a value of a kind new to gic, or of a field the token
     /// cannot see, is counted but not listed; `{totalCount: 0}` is none
     /// set, `null` and a missing part are not known.
     #[test]
@@ -1896,11 +1896,11 @@ mod tests {
     /// `Todo`/`planned`, `In review`/`started`, `Done`/`completed`,
     /// `Not planned`/`not_planned`, or `null`. `null` is none; missing
     /// (not asked: a GitHub Enterprise Server) is not known; a category
-    /// key new to ngt keeps the status, with its key verbatim and its
+    /// key new to gic keeps the status, with its key verbatim and its
     /// category not known; a status with no name is not known.
     #[test]
     fn the_issue_status_maps_and_a_new_category_stays_unknown() {
-        use ngt_core::issues::StatusCategory;
+        use gic_core::issues::StatusCategory;
         let base: serde_json::Value = serde_json::from_str(include_str!(
             "../tests/fixtures/issue_search_cli_parent.json"
         ))
@@ -1950,7 +1950,7 @@ mod tests {
     }
 
     /// A required field missing fails the read; a review decision new to
-    /// ngt leaves only that fact unknown, and its text stays out of the
+    /// gic leaves only that fact unknown, and its text stays out of the
     /// log.
     #[test]
     fn unknown_values_stay_unknown_and_missing_ones_fail() {
@@ -1985,7 +1985,7 @@ mod tests {
         assert!(log.contains("reviewDecision"), "{log}");
         assert!(!log.contains(marker), "{log}");
 
-        // A state reason new to ngt, or one that does not fit the state,
+        // A state reason new to gic, or one that does not fit the state,
         // is not known; the text stays out of the log.
         let mut odd: serde_json::Value = serde_json::from_str(include_str!(
             "../tests/fixtures/issue_search_uv_closed_linked.json"
@@ -2025,7 +2025,7 @@ mod tests {
     }
 
     /// The detail: the newest comments with their association, kind and
-    /// hidden state, and the timeline events in ngt's words.
+    /// hidden state, and the timeline events in gic's words.
     #[test]
     fn a_detail_reads_comments_and_timeline() {
         let (d, older) = by_number(include_str!("../tests/fixtures/issue_detail_uv_23202.json"));
@@ -2090,16 +2090,16 @@ mod tests {
     }
 
     /// The live check of NEX-421: syncs two issue tabs of public repos
-    /// into a scratch cache (`NGT_LIVE_CACHE_DIR`) and reads one detail,
+    /// into a scratch cache (`GIC_LIVE_CACHE_DIR`) and reads one detail,
     /// through the real client and core's `sync_tab`. Prints counts and
     /// public numbers only. By hand:
-    /// `NGT_LIVE_CACHE_DIR=<scratch> cargo test -p ngt-github --lib -- --ignored --exact issues::tests::live_tab_sync_on_public_repos --nocapture`
+    /// `GIC_LIVE_CACHE_DIR=<scratch> cargo test -p gic-github --lib -- --ignored --exact issues::tests::live_tab_sync_on_public_repos --nocapture`
     #[tokio::test]
     #[ignore = "asks GitHub; a live check by hand"]
     async fn live_tab_sync_on_public_repos() {
-        use ngt_core::cache::{Cache, Owner};
-        use ngt_core::issues::{Asked, Synced, Tab, sync_tab};
-        let root = std::env::var_os("NGT_LIVE_CACHE_DIR").expect("set NGT_LIVE_CACHE_DIR");
+        use gic_core::cache::{Cache, Owner};
+        use gic_core::issues::{Asked, Synced, Tab, sync_tab};
+        let root = std::env::var_os("GIC_LIVE_CACHE_DIR").expect("set GIC_LIVE_CACHE_DIR");
         let token = crate::auth::resolve(
             &Host::github_com(),
             None,
@@ -2111,7 +2111,7 @@ mod tests {
         let cache = Cache::open(
             std::path::Path::new(&root),
             &Owner {
-                account: ngt_proto::AccountId {
+                account: gic_proto::AccountId {
                     host: Host::github_com(),
                     user_db_id: 1,
                 },
@@ -2138,7 +2138,7 @@ mod tests {
                 &gh,
                 &cache,
                 tab,
-                ngt_core::time::now_ms,
+                gic_core::time::now_ms,
                 0,
                 Asked::user(),
                 None,
@@ -2160,10 +2160,10 @@ mod tests {
                 sync.complete
             );
         }
-        let d = ngt_core::provider::Provider::issue_by_number(&gh, "astral-sh/uv", 23202)
+        let d = gic_core::provider::Provider::issue_by_number(&gh, "astral-sh/uv", 23202)
             .await
             .unwrap();
-        let started = ngt_core::time::now_ms();
+        let started = gic_core::time::now_ms();
         cache.record_issue_detail(started, d, None).await.unwrap();
         println!("detail uv#23202 stored");
     }

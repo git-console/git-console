@@ -84,7 +84,7 @@ pub struct Since {
 pub async fn read<P: crate::provider::Provider>(
     provider: Option<&P>,
     cache: &crate::cache::Cache,
-    id: &ngt_proto::PrId,
+    id: &gic_proto::PrId,
     from: &str,
     to: &str,
     order: Order,

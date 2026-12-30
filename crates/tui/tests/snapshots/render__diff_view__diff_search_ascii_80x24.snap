@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "searched(IconSet::Ascii).screen(80, 24)"
 ---
-" ngt · #4812 > diff                                               synced 2m ago "
+" gic · #4812 > diff                                               synced 2m ago "
 " org/api-gateway#4812 · /guard (3 matches in 1 of 5 hunks, 1 of 5 files) · on 3f"
 "- M src/session.rs  +4 -3 · 1 thread · 3 matches · not seen · file 1/5 ---------"
 "         ~ 59 unchanged lines · lines 82-86 · hunk 2/3 · impl Session { · o not "

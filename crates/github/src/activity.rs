@@ -2,9 +2,9 @@
 //! and branch events, newest first. Addressed by the repo's database ID,
 //! which survives renames. Answers with an ETag; a 304 is free.
 
-use ngt_core::cache::RepoRecord;
-use ngt_core::events::{ActivityPage, EventRecord};
-use ngt_core::{Error, Result};
+use gic_core::cache::RepoRecord;
+use gic_core::events::{ActivityPage, EventRecord};
+use gic_core::{Error, Result};
 use serde::Deserialize;
 
 use crate::client::{Client, Conditional, encode_cursor};

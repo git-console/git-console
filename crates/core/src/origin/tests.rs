@@ -544,7 +544,7 @@ fn app_job(app: Option<u64>) -> Key {
 /// NEX-396: two apps report a check named `build`. Each is its own job
 /// on the base tip and below it: the other app's newer run does not
 /// decide. A third app's `build` is not run there. A key with no app (a
-/// check stored before ngt read apps) matches by name, as before.
+/// check stored before gic read apps) matches by name, as before.
 #[test]
 fn two_apps_checks_of_one_name_are_two_jobs_on_the_base() {
     let keep = Retention::default();
@@ -580,7 +580,7 @@ fn two_apps_checks_of_one_name_are_two_jobs_on_the_base() {
 /// checks of one name apart. v1 stored CodSpeed's `build` green and
 /// Socket's red (newer); v2's head, read now, has CodSpeed's cancelled
 /// and Socket's green (newer). CodSpeed's job was last green at v1.
-/// A run stored before ngt read apps matches by name.
+/// A run stored before gic read apps matches by name.
 #[test]
 fn two_apps_checks_of_one_name_have_their_own_push_range() {
     let stored_app = |head: char, run_id: u64, app: Option<u64>, conclusion: &str| StoredRun {

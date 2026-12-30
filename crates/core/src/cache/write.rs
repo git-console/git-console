@@ -17,7 +17,7 @@
 //! - Every attempt, successful or failed, is recorded in `sync_state`, so the
 //!   UI can say how fresh a section is and whether the last attempt failed.
 
-use ngt_proto::{CiState, Host, PrId, PrState, ReviewDecision};
+use gic_proto::{CiState, Host, PrId, PrState, ReviewDecision};
 use std::path::Path;
 use std::sync::LazyLock;
 
@@ -60,7 +60,7 @@ pub struct PrRecord {
     /// GitHub's `ghost` user (NEX-237).
     pub author_login: Option<String>,
     /// As GitHub types the account (NEX-237).
-    pub author_kind: ngt_proto::AuthorKind,
+    pub author_kind: gic_proto::AuthorKind,
     pub state: PrState,
     pub is_draft: bool,
     pub labels: Vec<Label>,
@@ -87,7 +87,7 @@ pub struct PrRecord {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrDetails {
     pub review_decision: Option<ReviewDecision>,
-    /// `false`: the answer gave a decision ngt cannot read (then
+    /// `false`: the answer gave a decision gic cannot read (then
     /// `review_decision` is `None`, and means nothing) (NEX-90).
     pub review_known: bool,
     pub ci_state: Option<CiState>,
@@ -113,15 +113,15 @@ pub struct PrDetails {
     /// inner `None`: GitHub did not say.
     pub read_by_viewer: Option<Option<bool>>,
     /// What reviewers said (NEX-151). Outer `None`: not asked for; inner
-    /// `None`: the answer cannot say (a cut list, a state new to ngt).
+    /// `None`: the answer cannot say (a cut list, a state new to gic).
     pub opinions: Option<Option<crate::review::Opinions>>,
     /// Lines added and removed, and files changed, for `head_sha`
     /// (NEX-160). Outer `None`: not asked for; inner `None`: the answer
     /// cannot say.
     pub size: Option<Option<Size>>,
     /// GitHub's `mergeable` for `head_sha` (NEX-160). Outer `None`: not
-    /// asked for; inner `None`: a value new to ngt.
-    pub mergeable: Option<Option<ngt_proto::Mergeable>>,
+    /// asked for; inner `None`: a value new to gic.
+    pub mergeable: Option<Option<gic_proto::Mergeable>>,
     /// GitHub's `autoMergeRequest` for `head_sha` (#928): `Off` or `On`,
     /// from the list or the detail, so it ages with the newest read.
     /// `None`: not asked for (`AutoMerge::NotKnown` is stored as that).
@@ -161,21 +161,21 @@ pub struct CheckRecord {
     pub url: Option<String>,
     /// A check run's workflow run attempt: 1 for the first run, more
     /// after a re-run (NEX-406). `None` for other checks, and for checks
-    /// stored before ngt read it.
+    /// stored before gic read it.
     pub attempt: Option<u32>,
     /// What the check says it found: a check run's output title or a
     /// commit status's description, verbatim (NEX-406). `None`: GitHub
-    /// gave none, or the check was stored before ngt read it.
+    /// gave none, or the check was stored before gic read it.
     pub description: Option<String>,
     /// The database ID of the app that made a check run
     /// (`checkSuite.app.databaseId`): it tells two apps' checks of one
     /// name apart, and a rename keeps it (NEX-396). `None` for a commit
-    /// status, when GitHub gave no app, or for a check stored before ngt
+    /// status, when GitHub gave no app, or for a check stored before gic
     /// read it.
     pub app_id: Option<u64>,
     /// GitHub's word that the check must pass before this PR can merge
     /// (`isRequired`, #634). `None`: not asked (a background batch read,
-    /// which has no single PR to ask for), or stored before ngt asked.
+    /// which has no single PR to ask for), or stored before gic asked.
     pub is_required: Option<bool>,
 }
 
@@ -195,14 +195,14 @@ pub struct CommentRecord {
     /// GitHub's `ghost` user (NEX-237).
     pub author_login: Option<String>,
     /// As GitHub types the account (NEX-237).
-    pub author_kind: ngt_proto::AuthorKind,
+    pub author_kind: gic_proto::AuthorKind,
     pub body: String,
     /// When the author wrote it. A comment of a review is drafted
     /// first, and others see it only when the review is sent.
     pub created_at_ms: i64,
     /// When GitHub sent it, and others could first see it (NEX-318).
     /// `None`: not sent (the viewer's own pending review), or stored
-    /// before ngt read it. Read it through `sent_at_ms`.
+    /// before gic read it. Read it through `sent_at_ms`.
     pub published_at_ms: Option<i64>,
     /// The diff lines the comment was written on, as GitHub sends them.
     pub diff_hunk: String,
@@ -226,7 +226,7 @@ impl CommentRecord {
     /// (Project-Tick/MeshMC#9: comment 3855647048 written at 20:22:41,
     /// `publishedAt` 20:11:57, the review it joined; rust-lang/rust
     /// #166005: 1 s), and nobody saw it before it was written. With no
-    /// `publishedAt`, `created_at_ms`: a row stored before ngt read it
+    /// `publishedAt`, `created_at_ms`: a row stored before gic read it
     /// then reads as before, and a pending comment is seen only by its
     /// author, since it was drafted.
     pub fn sent_at_ms(&self) -> i64 {
@@ -243,7 +243,7 @@ pub struct ConversationComment {
     /// GitHub's `ghost` user (NEX-237).
     pub author_login: Option<String>,
     /// As GitHub types the account (NEX-237).
-    pub author_kind: ngt_proto::AuthorKind,
+    pub author_kind: gic_proto::AuthorKind,
     pub body: String,
     pub created_at_ms: i64,
     /// GitHub hid ("minimized") it; the text stays.
@@ -271,7 +271,7 @@ pub struct ReviewWord {
     /// `None`: GitHub gave no account.
     pub author_login: Option<String>,
     /// As GitHub types the account (NEX-237).
-    pub author_kind: ngt_proto::AuthorKind,
+    pub author_kind: gic_proto::AuthorKind,
     /// `APPROVED`, `CHANGES_REQUESTED`, `COMMENTED`, `DISMISSED`,
     /// verbatim.
     pub state: String,
@@ -336,14 +336,14 @@ impl ThreadRecord {
 pub struct ReviewRecord {
     pub author_login: Option<String>,
     /// As GitHub types the account (NEX-237).
-    pub author_kind: ngt_proto::AuthorKind,
+    pub author_kind: gic_proto::AuthorKind,
     /// `APPROVED`, `CHANGES_REQUESTED`, `COMMENTED`, …, verbatim.
     pub state: String,
     pub submitted_at_ms: Option<i64>,
     /// The review's text, verbatim (NEX-151). `None`: not asked.
     pub body: Option<String>,
     /// The commit the review was on (#672). Outer `None`: not asked (a
-    /// read that does not ask, or one stored before ngt asked); inner
+    /// read that does not ask, or one stored before gic asked); inner
     /// `None`: GitHub names none.
     pub commit: Option<Option<String>>,
 }
@@ -844,7 +844,7 @@ pub(super) fn record_scope_failure(
 /// many rows changed their state.
 fn put_states(
     conn: &Connection,
-    states: &[(String, ngt_proto::PrState)],
+    states: &[(String, gic_proto::PrState)],
     read_ms: i64,
 ) -> Result<usize> {
     let mut changed = 0;
@@ -910,7 +910,7 @@ pub(super) fn claim_left_states(
 pub(super) fn record_left_states(
     conn: &mut Connection,
     asked: &[(String, i64)],
-    states: &[(String, ngt_proto::PrState)],
+    states: &[(String, gic_proto::PrState)],
     read_ms: i64,
 ) -> Result<usize> {
     let tx = conn
@@ -928,7 +928,7 @@ pub(super) fn drop_members(
     section_key: &str,
     node_ids: &[String],
     started_ms: i64,
-    states: &[(String, ngt_proto::PrState)],
+    states: &[(String, gic_proto::PrState)],
     asked: &[(String, i64)],
     read_ms: i64,
 ) -> Result<usize> {
@@ -1028,7 +1028,7 @@ fn swap_in(conn: &mut Connection, repo: i64) -> Result<(usize, usize)> {
             format!("repo_db_id = {repo}")
         }
     };
-    // NEX-440: a run's first attempt as ngt saw it. The new read cannot
+    // NEX-440: a run's first attempt as gic saw it. The new read cannot
     // give it back for a run that was re-run since, so keep it.
     tx.execute_batch(&format!(
         "CREATE TEMP TABLE kept_first AS
@@ -1130,7 +1130,7 @@ fn swap_in(conn: &mut Connection, repo: i64) -> Result<(usize, usize)> {
         )
         .map_err(err("store the new history"))?;
     }
-    // What ngt saw first wins, as in the upsert: the kept values, then the
+    // What gic saw first wins, as in the upsert: the kept values, then the
     // new read's. The end and the conclusion go together (step 98's CHECK).
     tx.execute_batch(
         "UPDATE main.workflow_runs AS w SET
@@ -2336,7 +2336,7 @@ fn record_size(tx: &Connection, pk: i64, details: Option<&PrDetails>, started: i
                     OR (mergeable, mergeable_head) IS NOT (?2, ?3))",
             params![
                 pk,
-                mergeable.map(ngt_proto::Mergeable::as_str),
+                mergeable.map(gic_proto::Mergeable::as_str),
                 d.head_sha,
                 started
             ],
@@ -3253,7 +3253,7 @@ struct BaseChangeLeft<'a> {
 /// still in the PR, and a list read after the base change, before
 /// GitHub listed it, already has the new branch: its later commits are
 /// the new branch moving, not the base change (review of #618). Branch
-/// names, not times: GitHub's event time and ngt's clock differ.
+/// names, not times: GitHub's event time and gic's clock differ.
 fn base_change_left<'a>(
     tx: &rusqlite::Transaction<'_>,
     pk: i64,
@@ -3599,7 +3599,7 @@ pub(super) fn record_version_compare(
     if stored_at.is_some_and(|at| at >= c.fetched_at_ms) {
         return Ok(false);
     }
-    // Counts ngt made itself are kept for the same path and objects: two
+    // Counts gic made itself are kept for the same path and objects: two
     // blobs never change.
     let mut kept: std::collections::HashMap<FileKey, StoredCount> =
         std::collections::HashMap::new();
@@ -4220,9 +4220,9 @@ fn opinion_params(details: Option<&PrDetails>) -> Result<OpinionParams> {
 
 /// An author's kind as the cache stores it (NEX-237): NULL when not
 /// known, or with no account.
-fn kind_param(login: Option<&str>, kind: ngt_proto::AuthorKind) -> Option<&'static str> {
+fn kind_param(login: Option<&str>, kind: gic_proto::AuthorKind) -> Option<&'static str> {
     match kind {
-        ngt_proto::AuthorKind::Unknown => None,
+        gic_proto::AuthorKind::Unknown => None,
         _ if login.is_none() => None,
         k => Some(k.as_str()),
     }
@@ -4410,7 +4410,7 @@ pub(super) fn follow_issues_to_claim(
     now_ms: i64,
     per_sync: usize,
     per_hour: usize,
-) -> Result<Vec<(ngt_proto::IssueId, crate::standing::Follow)>> {
+) -> Result<Vec<(gic_proto::IssueId, crate::standing::Follow)>> {
     // With the hour's claims used, no row is probed.
     if follow_issue_room(conn, now_ms, per_sync, per_hour)? == 0 {
         return Ok(Vec::new());
@@ -4437,11 +4437,11 @@ pub(super) fn follow_issues_to_claim(
 pub(super) fn claim_follow_issues(
     conn: &mut Connection,
     host: &Host,
-    ids: &[(ngt_proto::IssueId, crate::standing::Follow)],
+    ids: &[(gic_proto::IssueId, crate::standing::Follow)],
     now_ms: i64,
     per_sync: usize,
     per_hour: usize,
-) -> Result<Vec<ngt_proto::IssueId>> {
+) -> Result<Vec<gic_proto::IssueId>> {
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| Error::cache("begin the claim of followed issues", e))?;
@@ -4505,7 +4505,7 @@ fn follow_issue_room(
 /// issue's index in `ids`.
 fn follow_issues_due(
     conn: &Connection,
-    ids: &[(ngt_proto::IssueId, crate::standing::Follow)],
+    ids: &[(gic_proto::IssueId, crate::standing::Follow)],
     now_ms: i64,
     limit: usize,
 ) -> Result<Vec<(i64, usize)>> {
@@ -5064,7 +5064,7 @@ fn pruned_at(tx: &Connection, key: &str, now_ms: i64) -> Result<()> {
 const PRUNE_EVERY_MS: i64 = 24 * 60 * 60 * 1000;
 
 /// Remove the old events if no process did in the last day: for a run that
-/// syncs no section (`ngt activity --sync`), which `prune_if_due` never
+/// syncs no section (`gic activity --sync`), which `prune_if_due` never
 /// follows (#1017). Returns the events removed, or `None` when not due.
 pub(super) fn prune_events_if_due(conn: &mut Connection, now_ms: i64) -> Result<Option<usize>> {
     let tx = conn
@@ -5560,7 +5560,7 @@ pub(super) fn record_landed(
                         facts.and_then(|f| kind_param(f.author_login.as_deref(), f.author_kind)),
                         mapped + 1,
                         facts.and_then(|f| f.person_reviewed),
-                        // #726: a revert the message names but ngt cannot
+                        // #726: a revert the message names but gic cannot
                         // read stays not known (rule 23).
                         c.reverts != RevertRead::NotKnown
                     ],
@@ -5723,7 +5723,7 @@ pub(super) fn record_landed(
         // an ended attempt ends only once; a re-run counts up the attempt.
         // A re-run of an attempt stored as failed keeps that attempt: the
         // evidence for "passed on retry" (NEX-162).
-        // NEX-440: attempt 1's start, end and conclusion as ngt first saw
+        // NEX-440: attempt 1's start, end and conclusion as gic first saw
         // them; a re-run never replaces them. They come only from a read
         // of attempt 1 that the host named (`attempt_given`: a host that
         // gives no attempt stores 1, and its times can be attempt 3's),
@@ -5756,7 +5756,7 @@ pub(super) fn record_landed(
                           AND workflow_runs.conclusion IN ('failure', 'timed_out', 'startup_failure')
                      THEN workflow_runs.attempt
                      ELSE workflow_runs.failed_attempt END,
-                   -- NEX-335: ngt saw how the attempt just before this
+                   -- NEX-335: gic saw how the attempt just before this
                    -- one ended, so it need not read it. Not after a skip:
                    -- the attempt between is not known.
                    earlier_read = CASE
@@ -6295,7 +6295,7 @@ fn record_chain_below(
 /// Store the commit each chain commit reverts (#662, rule 90): from the
 /// messages the sync read, then from stored landings (a chain row can come
 /// after its landing, and a landing after its row). A message that names
-/// a revert ngt cannot read (#726) leaves its row not known, and not
+/// a revert gic cannot read (#726) leaves its row not known, and not
 /// asked again: its message does not change. One that names several
 /// commits (#831) keeps each in `chain_revert_targets` (rule 97).
 fn record_chain_reverts(

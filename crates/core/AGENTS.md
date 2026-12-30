@@ -207,7 +207,7 @@ actionable.
   the session takes it over.
 - The session takes its clock (`session::Clock`). Never call `now_ms()`
   inside the session; tests would mix two clocks.
-- Clean host text with `ngt_core::text::clean` (control, bidi and
+- Clean host text with `gic_core::text::clean` (control, bidi and
   zero-width characters become spaces; every other default-ignorable
   character goes, except one U+FE0E/FE0F after a char that shows); diff
   lines with `clean_code` (`shown_code` for a terminal). The TUI
@@ -229,7 +229,7 @@ actionable.
   the answer with `answer_later`: answers go in the order asked for
   (`:next` too, #806). The snooze file has its own queue too (#815):
   `:next` reads it there, and wakes snoozed PRs under its lock there.
-  Answers go strictly in order: while another ngt holds the snooze
+  Answers go strictly in order: while another gic holds the snooze
   lock, every later `answer_later` answer (visits, the diff's looked
   head) waits too.
   A test waits for a save with
@@ -301,7 +301,7 @@ actionable.
   `RAISE(ABORT, …)` because older SQLite could not (doc 25).
 - Randomness and IDs in SQL: `lower(hex(randomblob(16)))` (the `cache_id`).
   Counters that must only grow live in `meta` (`event_seq`).
-- A cache from a newer ngt is rebuilt by an older build on purpose: the old
+- A cache from a newer gic is rebuilt by an older build on purpose: the old
   build cannot write the newer rules. Say so in docs; never "accept" it.
 - A list fetch that did not ask for a field keeps the stored value (`CASE
   WHEN known …`, `coalesce`). "Not asked" is not "none".
@@ -521,7 +521,7 @@ actionable.
   30 s. Priority for all six queries was no faster than for three.
 - Agent records are types in `crates/core/src/records.rs` (NEX-82, ADR
   0025); `agent.rs` fills them. A new field is a struct field, then
-  `UPDATE_SCHEMA=1 cargo test -p ngt-core --lib records` records it in
+  `UPDATE_SCHEMA=1 cargo test -p gic-core --lib records` records it in
   `docs/specs/schema.json`. The gate refuses a removed, renamed or
   narrowed field even then. A field that never reached `main` (one
   added earlier in the same PR) can still go: write `main`'s
@@ -539,27 +539,27 @@ actionable.
   its own cleanup (about 18 lines of git config): the cause is above
   that line, never after it. Most check-run annotations are the runner's
   own, on `.github`.
-- The agent skill (`skills/ngt`) must name only real commands:
+- The agent skill (`skills/gic`) must name only real commands:
   `the_agent_skill_is_valid_and_names_real_commands` walks clap's tree
-  for every `ngt …` in its code. `ngt <cmd> --help` is no such check: a
+  for every `gic …` in its code. `gic <cmd> --help` is no such check: a
   command with an optional argument (`ci [PR]`) parses a wrong
   subcommand as that argument. `gh skill publish --dry-run` validates
   the spec locally (its only warning: no `license`, NEX-8).
-- `ngt skill install` (NEX-164) writes the files of `ngt_core::skill::FILES`,
-  built in with `include_str!`. A new file in `skills/ngt` goes there too
+- `gic skill install` (NEX-164) writes the files of `gic_core::skill::FILES`,
+  built in with `include_str!`. A new file in `skills/gic` goes there too
   (`the_bundle_holds_every_file_of_the_skill`). Claude Code does not read
   `.agents/skills`; Codex and Copilot share it. An error kind needs a
   `remediation` (`every_error_names_a_next_step`).
 - Writes from the CLI bind to their dry run (NEX-45): the dry run prints
   a `plan_id` (`plan.rs`), and `--confirm <plan_id>` sends only when the
   plan is the same now (else exit 11, `plan_stale`). Review writes go
-  through `ngt_core::writes::run`; a new write kind or a new field it
+  through `gic_core::writes::run`; a new write kind or a new field it
   sends must go into `writes::plan_id`.
 - A cache handle refuses every job after another process rebuilt the
   file (`Error::CacheReplaced`, NEX-125). It compares owner, scopes and
   schema version, not `cache_id`: a resync renews `cache_id` on purpose
   (cursors answer `cursor_gone`), and other handles must go on working.
-- A session never rebuilds a cache another ngt just rebuilt: two ngt windows
+- A session never rebuilds a cache another gic just rebuilt: two gic windows
   of other versions or token scopes would delete each other's rows in
   turn (NEX-129). The connect closure gets a `cache::Rebuild` policy.
 - `Error::stops_all()` (a rate limit or a refused token) is the rule for
@@ -567,7 +567,7 @@ actionable.
 - `watch pr --until checks` (#692) is reached only when
   `watch::State::not_done` is empty: the checks GitHub lists can all be
   finished while workflows wait for approval or a required check never
-  reported. What ngt cannot tell is a reason too, never "reached".
+  reported. What gic cannot tell is a reason too, never "reached".
   Required checks come from `merge::required_open` (GitHub's merge
   state first, else the rules read whole, as the blockers and
   `agent::required_of` read them). A watch test's detail needs a head,
@@ -625,7 +625,7 @@ actionable.
   (NEX-153). Usage errors go through `grammar::usage_error`.
   A `///` comment on a grammar item or a `Cli` flag is help text: it
   names no issue or ADR number (NEX-224; tests in `grammar.rs` and
-  `crates/ngt/tests/cli.rs` read every help page). Put the ID in a `//`
+  `crates/gic/tests/cli.rs` read every help page). Put the ID in a `//`
   comment above it.
 - clap's `mut_subcommand` and `mut_arg` move the changed item to the
   end: the popup's order changed, and a moved positional takes another
@@ -665,8 +665,8 @@ actionable.
   the current operation. An SSO denial of some nodes is not a refusal:
   read node batches through `graphql_partial`, or one hidden PR stops the
   whole sync (NEX-143). Such a stop sets `Failure::listed` when the list
-  was stored first, so `ngt sync` keeps the list's facts.
-- The `/` grammar is `ngt_core::filter::Query<R>` over a `Fields` kind
+  was stored first, so `gic sync` keeps the list's facts.
+- The `/` grammar is `gic_core::filter::Query<R>` over a `Fields` kind
   of row (NEX-159): a new list adds an `impl Fields`, never its own
   parser, and shares `components/filter_line.rs`. A row type that
   borrows (`BoardItem<'a>`) keeps `Query<…<'static>>` and `cast`s it.
@@ -715,7 +715,7 @@ actionable.
   `markdown::too_deep` before each new `Parser::new_ext` on host text, and
   choose what a body that is not parsed means there: for agents, hidden.
 - PR descriptions (NEX-161): the cache read parses the body into
-  `PrView::doc` (`ngt_core::markdown`, off the UI loop). A test that
+  `PrView::doc` (`gic_core::markdown`, off the UI loop). A test that
   changes `PrView::body` must set `doc` too, or the view shows the old
   text. Hidden text (HTML comments, `<details>`) stays in the doc as
   folds; never drop it.
@@ -779,7 +779,7 @@ actionable.
   order (NEX-417). A new step adds its rule with the same number at
   the end of the Rules list; a step that only adds to an older rule
   still gets a short rule that points to it (rules 49 and 59).
-- Run programs that ngt waits for through `ngt_core::child::run`: a
+- Run programs that gic waits for through `gic_core::child::run`: a
   limit, a capped output, a stop and reap (NEX-148). The binary runs
   each runtime through `block_on` in `main.rs`, which calls
   `child::stop_all` first: a dropped tokio runtime waits for its
@@ -815,7 +815,7 @@ actionable.
   base commits, the base change the only new event, the reads on its
   `from_ref` and `to_ref` branches). A differing base oid alone does
   not prove a base change: the new branch moves too (review of #618).
-  Compare branch names, never GitHub's event time with ngt's clock. Old timeline rows go
+  Compare branch names, never GitHub's event time with gic's clock. Old timeline rows go
   with each replace; keep NEX-427 rows on `pull_requests`, never on
   `pr_timeline_events`, or the next read deletes them.
 - `:xray pr` (NEX-33): a thread's first comment's `originalCommit` can
@@ -833,7 +833,7 @@ actionable.
   ahead does, NEX-217). The client's debug log names no path: find a
   request of a live run by the fetch start stored with its rows.
 - Markdown for agents (`agent-context`, NEX-236): headings, states,
-  counts, IDs and next commands are ngt's words; host text goes only
+  counts, IDs and next commands are gic's words; host text goes only
   through `context::fenced` (info string `untrusted-<nonce>`, the line
   `untrusted-<nonce> ends` after it, a fence longer than any backtick
   run in the text; a text that holds the nonce draws a new one). Golden tests mask the
@@ -925,7 +925,7 @@ actionable.
   (`event_pr_reads.held_until_ms`): folding it into the strike count
   (`max(failures, 1)`) made a held row that then failed alone count 2
   strikes, and restarted a 6 h wait.
-- Compare times on one clock. `read_at_ms` and `size_at_ms` are ngt's;
+- Compare times on one clock. `read_at_ms` and `size_at_ms` are gic's;
   `occurred_at_ms` is GitHub's. To ask "read after the event", compare
   with `events.fetched_at_ms` (review of #430).
 - `event_pr_reads.head_oid` refuses an oid that is not lower-case hex.
@@ -947,7 +947,7 @@ actionable.
 
 - The PR view's visit (NEX-315, `seen::Opened`) compares GitHub's
   `createdAt`, `submittedAt` and, for review comments, `publishedAt`
-  with ngt's fetch start of the detail shown, or the newest host time
+  with gic's fetch start of the detail shown, or the newest host time
   in it if later (`seen::data_of`: GitHub reads after the request
   starts): two clocks, by founder decision. `Command::Open` reads the
   visit after it sends the stored PR: the whole seen file parses in
@@ -957,7 +957,7 @@ actionable.
   hunks.
 - A review comment's `createdAt` is when it was drafted; GitHub sends
   it with its review at `publishedAt` (NEX-318: cli/cli#14475, 4 h 43
-  min later). Whenever ngt asks "when could the user first see it"
+  min later). Whenever gic asks "when could the user first see it"
   ("new", `data_of`, how long a thread waits, the age shown), read
   `CommentRecord::sent_at_ms`, never `created_at_ms`: the later of the
   two, and `created_at_ms` for a pending comment and a row stored
@@ -992,7 +992,7 @@ actionable.
   is newer than the search's sighting (`seen_ms`): the read after a
   write stores the review before the next search sync.
 - `:next`'s lanes and order live in core (`next::Lane`, `next::order`,
-  NEX-341): the TUI and `ngt next --json` show the same order. Change
+  NEX-341): the TUI and `gic next --json` show the same order. Change
   the order there, never in a front-end. Lane names are TUI text and
   not in a snooze fingerprint, so a rename wakes no snooze.
 - A landed row's CI has one rule in two places (NEX-335, NEX-333):
@@ -1063,7 +1063,7 @@ actionable.
   repo resync renumbers `mapped_seq` like `events.seq`, or the swap
   breaks the UNIQUE index when another repo keeps its landings.
 - To see where a world sync spends its time (NEX-338), run with
-  `NGT_LOG=info,ngt_core=debug,ngt_github=debug`: `repo read`, `landed
+  `GIC_LOG=info,gic_core=debug,gic_github=debug`: `repo read`, `landed
   read` (per step), `push PRs read` and `world sync steps` name repos by
   ID only, and `events synced` has the whole sync's `ms`. The first hour
   of a new cache is catch-up (older pages, PRs of pushes, rollups,
@@ -1309,11 +1309,11 @@ actionable.
   names the asked row's repo); it is not in `ROW_COLUMNS`, so no row
   write clears it. A transfer changes the node ID (it holds the repo's
   database ID), and GraphQL answers `NOT_FOUND` for the old number.
-- A live check of issue tabs: `NGT_LIVE_CACHE_DIR=<scratch> cargo test
-  -p ngt-github --lib -- --ignored --exact
+- A live check of issue tabs: `GIC_LIVE_CACHE_DIR=<scratch> cargo test
+  -p gic-github --lib -- --ignored --exact
   issues::tests::live_tab_sync_on_public_repos --nocapture`. Comparing
   with `gh issue view --json closedByPullRequestsReferences`: gh leaves
-  closed PRs out (`includeClosedPrs` false), ngt asks for them; gh
+  closed PRs out (`includeClosedPrs` false), gic asks for them; gh
   prints an app's login as `app/<name>`, GraphQL as `<name>`.
 - The issues view (NEX-422): the session's tab schedule is
   `session/issue_tabs.rs` (`Command::IssueTab`, `IssuesLeft`,
@@ -1321,7 +1321,7 @@ actionable.
   of a tab is `Cache::issue_rows` (no bodies; the ship placed). The ship
   places a fix's merge commit as Landed places a landed commit: by its
   `main_chain` number and its landing event's times. The read of the
-  fixes (`fixes_at_ms`) is not when ngt learned of the commit:
+  fixes (`fixes_at_ms`) is not when gic learned of the commit:
   `first_release` with it answers Unknown after every tab sync.
   The CLI and MCP (NEX-425) read the same `StoredIssue.ship` and
   `issues::fix_of`: never place a fix's release outside
@@ -1330,7 +1330,7 @@ actionable.
   through `RepoReverts::state` (#662): it checks the chain for commits
   whose message was not read (`main_chain.reverts_known <> 1`, never
   "has no landing": GitHub lists no event for some merges; 2 is also a
-  message that names a revert ngt cannot read, #726) up to the claim's
+  message that names a revert gic cannot read, #726) up to the claim's
   end, and compares each revert's number with the release's place. A
   squash of several reverts (#831, step 97) keeps each target in
   `landed_revert_targets` / `chain_revert_targets`, under a row with
@@ -1418,7 +1418,7 @@ actionable.
   searches synced whole, and never drops them on a PR sync. A stored
   issue detail holds the newest comments only when
   `issue_details.updated_ms` (the issue's `updatedAt` the read saw) is at
-  or after the row's: two host times, never ngt's clock. The issue row
+  or after the row's: two host times, never gic's clock. The issue row
   read takes every column `SELECT_ISSUE` lists: a fixed count (40) once
   dropped `moved_to` when step 80 added a column.
 
@@ -1439,19 +1439,19 @@ actionable.
   stays first in the due list and costs a query each sync.
 
 - dist 0.33's shell and PowerShell installers write a receipt
-  (`<config home>/ngt/ngt-receipt.json`) even with
-  `install-updater = false`; only `NGT_DISABLE_UPDATE=1` or
-  `NGT_UNMANAGED_INSTALL` skip it (NEX-432). Both write the same JSON,
+  (`<config home>/git-console/git-console-receipt.json`) even with
+  `install-updater = false`; only `GIT_CONSOLE_DISABLE_UPDATE=1` or
+  `GIT_CONSOLE_UNMANAGED_INSTALL` skip it (NEX-432). Both write the same JSON,
   so on Windows it cannot tell them apart. To read what the installers
   do, run `dist build --artifacts=global --tag v0.0.0` (local only)
-  and read `target/distrib/ngt-installer.{sh,ps1}`. With the `target`
+  and read `target/distrib/git-console-installer.{sh,ps1}`. With the `target`
   link of mbx broken, dist fails ("File exists"): run it in a scratch
   `git archive` copy with one commit. An installer never reads its old
-  receipt: it installs to `NGT_INSTALL_DIR`, `CARGO_DIST_FORCE_INSTALL_DIR`,
+  receipt: it installs to `GIT_CONSOLE_INSTALL_DIR`, `CARGO_DIST_FORCE_INSTALL_DIR`,
   `CARGO_HOME` or `~/.cargo` as set now (review of #615).
 
 - Release heads among Landed's rows are placed by `landed::Heads`
-  (#614): the TUI's heads and `ngt landed`'s `release` records use it
+  (#614): the TUI's heads and `gic landed`'s `release` records use it
   over the rows they show. `RepoReleases::fixed` covers every release
   in the facts' reach, which is wider than the rows (`--since last`,
   the row cap): never print a release from `fixed` alone. A record that
@@ -1490,7 +1490,7 @@ actionable.
   stores 0 too. A new `PrRecord` or `PrSummary` literal sets these;
   `labels_whole: false` makes `label:` and `-label:` "not known" for a
   label it does not hold.
-- `ngt demo` (#673, ADR 0038): `demo::Demo::answer` is the demo's
+- `gic demo` (#673, ADR 0038): `demo::Demo::answer` is the demo's
   whole session, and its `match` has no catch-all: a new
   `session::Command` does not compile until you say what the demo does
   with it. Answer what the world (`demo/world.rs`) holds, else the
@@ -1594,7 +1594,7 @@ actionable.
   (`recursion limit exceeded`, at 256) is the parser's own, not the
   budget's.
 
-- A median or percentile that ngt shows goes through `stats::Measure`
+- A median or percentile that gic shows goes through `stats::Measure`
   (NEX-440, doc 72 section 5): one repo's samples (`Measure::of` refuses
   two repos), nearest rank, each value only from its `Rule`'s count
   (`None` below it: too few), no mean, and with its window, coverage,
@@ -1627,7 +1627,7 @@ actionable.
 - Landed's CI that has not finished has three states (#870): `Running`
   (a newest run is `in_progress`), `Waiting` (none is, one is queued,
   waiting, requested or pending) and `Pending` (not known which: a run
-  status ngt does not know, or a pending rollup no run explains). Where
+  status gic does not know, or a pending rollup no run explains). Where
   code means "not finished", use `Ci::not_finished()`, never
   `Ci::Running` alone. `Pending` is on neither side of `ci:running` and
   `ci:waiting`.
@@ -1642,7 +1642,7 @@ actionable.
   code means "not finished". Landed's pending rollup beside runs that
   wait is `Pending`: other apps' checks have no stored status.
 - #881: `watch::State` counts `running`, `queued` and `pending` apart,
-  as `ngt ci <PR>` does. `not_done` and `--until checks` ask
+  as `gic ci <PR>` does. `not_done` and `--until checks` ask
   `not_finished` (every check that `Outcome::not_finished` calls not
   finished), never `running`: a queued check holds the watch. A PR
   record's `ci_runs` comes from `PrDetailsView::runs` only while `ci`
@@ -1653,7 +1653,7 @@ actionable.
   it only after `Cache::keep_history` (the binary's `connect`); a test
   waits for its queue with `HistoryFile::settled`. Check
   `user_version` before any pragma when opening a SQLite file that a
-  newer ngt may own: `journal_mode = WAL` alone rewrites the header.
+  newer gic may own: `journal_mode = WAL` alone rewrites the header.
   A schema step there is a new entry in `history_file::STEPS`, never a
   change to an old one, and a rule change bumps `history_file::RULE`.
   Dropping a `Cache` never waits for the history thread (it can drop on
@@ -1753,7 +1753,7 @@ actionable.
   `pr_detail` calls on the fake, and they take its queued details.
 - `:next`'s standings (#883, `NextRow::standing`) come only from
   `Cache::next_inputs_with_standings`, the session's read; `next_inputs`
-  (the syncs, `ngt next`) reads none. `next_standings` takes the detail
+  (the syncs, `gic next`) reads none. `next_standings` takes the detail
   that read already holds (`next_details`) and reads no second one:
   an open PR has a standing only with a detail of its head; an ended
   one always, by Following's rule (`ended_detail`, then the landing;

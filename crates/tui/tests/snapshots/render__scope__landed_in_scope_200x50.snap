@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "landed_scoped(IconSet::Unicode).screen(200, 50)"
 ---
-" ngt · scope work  PRs  Q queue  I issues  [landed]  M CI  A activity                                                                                                  ✗ data from 2m ago · sync failed "
+" gic · scope work  PRs  Q queue  I issues  [landed]  M CI  A activity                                                                                                  ✗ data from 2m ago · sync failed "
 "                                                                                                                                                                                                        "
 "  CONTEXT                               NAVIGATE                        ACT                             VIEW                            GO TO                           MORE                            "
 "  account  torben@github.com            j/k   move      tab/1-7 tabs    o open in browser               r sync          p      preview  : command       . go to         J/K scroll preview              "

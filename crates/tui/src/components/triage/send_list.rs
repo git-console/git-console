@@ -5,8 +5,8 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
-use ngt_core::triage::{Batch, BatchIssue, Write};
-use ngt_proto::IssueId;
+use gic_core::triage::{Batch, BatchIssue, Write};
+use gic_proto::IssueId;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
@@ -699,7 +699,7 @@ mod tests {
     /// of it.
     #[test]
     fn the_sizes_are_those_of_the_rows() {
-        use ngt_core::config::IconSet;
+        use gic_core::config::IconSet;
         let t = Theme::new(IconSet::Unicode, false);
         let odd = [
             "plain words",
@@ -717,7 +717,7 @@ mod tests {
                 let o = &odd[n % 4];
                 BatchIssue {
                     id: IssueId {
-                        host: ngt_proto::Host::github_com(),
+                        host: gic_proto::Host::github_com(),
                         repo_db_id: 1,
                         number: n as u64,
                     },

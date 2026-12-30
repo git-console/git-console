@@ -1,13 +1,13 @@
-//! `ngt watch mine` (#670, NEX-438, the amendment of ADR 0015 of
+//! `gic watch mine` (#670, NEX-438, the amendment of ADR 0015 of
 //! 2026-12-10): one stream of the news of every change the user follows.
 //! A command the user starts, with an end time; no daemon.
 //!
-//! It shares the schedule with every other ngt. Two reads feed the change
+//! It shares the schedule with every other gic. Two reads feed the change
 //! log, each under its own claim, as in the TUI: the search for my PRs
 //! (a section's slot) and my world (the events' slot). A slot that
 //! another process read lately is left to it: the loop then reads only
 //! the cache. After a read it runs the log's pass, and prints each new
-//! event of the log as `ngt next --following` does. The first read of my
+//! event of the log as `gic next --following` does. The first read of my
 //! world can take many minutes: the loop goes on beside it.
 
 use std::collections::HashMap;
@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use ngt_proto::PrId;
+use gic_proto::PrId;
 use serde_json::Value;
 
 use super::claims::Claim;
@@ -193,7 +193,7 @@ pub enum State {
     /// The details of this many followed PRs failed more than once: their
     /// `ready`, `queued` and `left_queue` can be missing.
     DetailsFailing(usize),
-    /// Another ngt read GitHub last, and well; this loop reads the cache.
+    /// Another gic read GitHub last, and well; this loop reads the cache.
     Cache,
     /// This loop reads GitHub.
     GitHub,
@@ -257,7 +257,7 @@ pub struct Summary {
     pub next: Option<String>,
 }
 
-/// The loop's waits. A debug build takes `NGT_DEBUG_READ_AGAIN_MS` for
+/// The loop's waits. A debug build takes `GIC_DEBUG_READ_AGAIN_MS` for
 /// each of them, so a test needs no real minutes.
 #[derive(Debug, Clone, Copy)]
 struct Waits {
@@ -729,7 +729,7 @@ where
         Ok(true)
     }
 
-    /// How the last search for my PRs ended, whichever ngt ran it.
+    /// How the last search for my PRs ended, whichever gic ran it.
     async fn status(&self) -> Result<Option<SyncStatus>> {
         self.cache.section_status(self.mine.key.clone()).await
     }
@@ -951,7 +951,7 @@ where
 
     /// A failed read of GitHub is stored, and the loop goes on: `state`
     /// says it. A rate limit holds both slots. An error of the cache or of
-    /// ngt ends the loop.
+    /// gic ends the loop.
     async fn met(&mut self, e: Error) -> Result<()> {
         tracing::warn!(
             code = e.code().as_str(),
@@ -1003,7 +1003,7 @@ where
     }
 
     /// Print the log's news after the cursor. A pass first, if a process
-    /// read something since the last one: `ngt sync` runs none. With a
+    /// read something since the last one: `gic sync` runs none. With a
     /// follow file that cannot be read, no pass: it would find every
     /// chosen change gone.
     async fn news(&mut self, emit: &mut impl FnMut(Value) -> bool) -> Result<bool> {
@@ -1048,7 +1048,7 @@ where
     }
 
     /// The state now, from what is stored: how the last read of each slot
-    /// ended, whichever ngt ran it, also one that has quit.
+    /// ended, whichever gic ran it, also one that has quit.
     async fn state(&mut self) -> Result<(State, Ages)> {
         let now = (self.clock)();
         let limited = self.limited().await?;

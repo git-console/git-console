@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "with_log(IconSet::Unicode, job_log(0)).screen(200, 50)"
 ---
-" ngt · Needs my review › #4812 checks › log test (linux)                                                                                                                                   job finished "
+" gic · Needs my review › #4812 checks › log test (linux)                                                                                                                                   job finished "
 "                                                                                                                                                                                                        "
 "  CONTEXT                               NAVIGATE                        ACT                             VIEW                            GO TO                           MORE                            "
 "  account  torben@github.com            j/k scroll                      o open in browser               /      filter                   : command       S scope         M CI board                      "

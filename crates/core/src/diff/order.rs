@@ -40,7 +40,7 @@ impl Order {
         }
     }
 
-    /// The order of a kept name. A newer ngt's name reads as path.
+    /// The order of a kept name. A newer gic's name reads as path.
     pub fn parse(name: &str) -> Self {
         [Self::Largest, Self::TestsLast]
             .into_iter()

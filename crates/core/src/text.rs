@@ -19,7 +19,7 @@ use marks::combining;
 ///
 /// A character keeps at most `MARKS` combining marks, and a text never
 /// starts with one: terminals draw a tall stack of marks over the rows
-/// above and below, so host text could cover ngt's own words.
+/// above and below, so host text could cover gic's own words.
 pub fn clean(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut cleaner = Cleaner::default();
@@ -27,7 +27,7 @@ pub fn clean(s: &str) -> String {
     out
 }
 
-/// `clean` for ngt's own output of more than one line, when parts of it
+/// `clean` for gic's own output of more than one line, when parts of it
 /// come from a config or an argument: the line breaks stay.
 pub fn clean_lines(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -89,7 +89,7 @@ impl Cleaner {
 }
 
 /// How many more combining marks the last character takes. None at the
-/// start of a text: a mark there would sit on ngt's own character.
+/// start of a text: a mark there would sit on gic's own character.
 #[derive(Default)]
 struct Marks {
     left: usize,
@@ -570,7 +570,7 @@ mod tests {
     }
 
     /// A stack of combining marks draws over the rows around it, and a
-    /// mark with no base sits on ngt's own character (security audit
+    /// mark with no base sits on gic's own character (security audit
     /// 2026-12-30). Real scripts keep all of their marks.
     #[test]
     fn a_character_keeps_a_few_combining_marks() {

@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(200, 50)"
 ---
-" ngt · Needs my review › #4812                                                                                                                                                 STALE · data from 1m ago "
+" gic · Needs my review › #4812                                                                                                                                                 STALE · data from 1m ago "
 "                                                                                                                                                                                                        "
 "  CONTEXT                                                                                                                                                                                               "
 "  account  torben@github.com                                                                                                                                                                            "

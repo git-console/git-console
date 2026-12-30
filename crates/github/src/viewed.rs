@@ -1,5 +1,5 @@
 //! GitHub's "Viewed" marks of a PR's files, for the viewer (NEX-156).
-//! The diff's `V` sets them too (NEX-297, `ngt_core::viewed`).
+//! The diff's `V` sets them too (NEX-297, `gic_core::viewed`).
 //!
 //! `PullRequest.files` gives each file's `viewerViewedState`, 100 files
 //! per page, 1 point per page (`rateLimit(dryRun: true)` on cli/cli#14578,
@@ -8,9 +8,9 @@
 //! The same pages give the PR's changed files, whole up to GitHub's cap
 //! (NEX-173): the PR view's change areas and overlap.
 
-use ngt_core::diff::{Viewed, ViewedFiles};
-use ngt_core::files::{ChangedFile, FileList};
-use ngt_core::{Error, Result};
+use gic_core::diff::{Viewed, ViewedFiles};
+use gic_core::files::{ChangedFile, FileList};
+use gic_core::{Error, Result};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -74,7 +74,7 @@ pub(crate) struct Read {
     head: Option<String>,
     base: Option<String>,
     files: Vec<(String, Viewed)>,
-    /// Files the pages listed, with a mark ngt can read or not.
+    /// Files the pages listed, with a mark gic can read or not.
     listed: u64,
     total: u64,
     /// A page gave no file list (`files: null`) for a PR that changes
@@ -151,7 +151,7 @@ impl Read {
             if let Some(changed) = &mut self.changed {
                 changed.push(node.file.changed());
             }
-            // A state ngt cannot read is unknown, never "unviewed".
+            // A state gic cannot read is unknown, never "unviewed".
             if let Some(v) = node.viewer_viewed_state.as_deref().and_then(Viewed::parse) {
                 self.files.push((node.file.path, v));
             }
@@ -210,8 +210,8 @@ pub fn marks_mutation(viewed: &[bool]) -> String {
 pub async fn set_viewed(
     client: &Client,
     node_id: &str,
-    marks: &[ngt_core::viewed::Mark],
-) -> Result<ngt_core::viewed::Answer> {
+    marks: &[gic_core::viewed::Mark],
+) -> Result<gic_core::viewed::Answer> {
     let viewed: Vec<bool> = marks.iter().map(|m| m.viewed).collect();
     let mut vars = serde_json::Map::new();
     vars.insert("id".into(), json!(node_id));
@@ -234,7 +234,7 @@ pub async fn set_viewed(
             Ok(())
         })
         .collect();
-    Ok(ngt_core::viewed::Answer { files, head_oid })
+    Ok(gic_core::viewed::Answer { files, head_oid })
 }
 
 pub async fn viewed_files(
@@ -273,7 +273,7 @@ mod tests {
 
     /// A real answer (cli/cli#14578, 2026-10-05): every file UNVIEWED for
     /// the account that recorded it. The second case changes two values
-    /// by hand, to VIEWED and DISMISSED: ngt may not set marks on a
+    /// by hand, to VIEWED and DISMISSED: gic may not set marks on a
     /// public PR to record them (read-only).
     #[test]
     fn viewed_marks_are_read_from_a_real_answer() {
@@ -296,7 +296,7 @@ mod tests {
         assert_eq!((list.files[1].additions, list.files[1].deletions), (0, 14));
         assert_eq!(
             list.files[1].change,
-            Some(ngt_core::files::ChangeType::Modified)
+            Some(gic_core::files::ChangeType::Modified)
         );
         assert_eq!(list.fetched_at_ms, 7);
 
@@ -309,7 +309,7 @@ mod tests {
         let (v, list) = read.finish(7).unwrap();
         assert_eq!(v.files[0], ("go.mod".to_owned(), Viewed::Viewed));
         assert_eq!(v.files[1], ("go.sum".to_owned(), Viewed::Changed));
-        // A value ngt does not know is left out: unknown, and the list is
+        // A value gic does not know is left out: unknown, and the list is
         // not complete.
         assert_eq!(v.files.len(), 7);
         assert!(!v.files.iter().any(|(p, _)| p == "internal/build/build.go"));

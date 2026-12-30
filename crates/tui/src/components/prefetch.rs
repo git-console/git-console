@@ -4,8 +4,8 @@
 //! they held still for its dwell. Landed and activity name their PRs by
 //! repo and number (NEX-381).
 
-use ngt_core::cache::PrefetchWant;
-use ngt_core::session::Command;
+use gic_core::cache::PrefetchWant;
+use gic_core::session::Command;
 
 /// Rows past the selected one that prefetch reads: below it, or above it
 /// after a move up.
@@ -72,7 +72,7 @@ impl Prefetch {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ngt_proto::{Host, PrId};
+    use gic_proto::{Host, PrId};
 
     fn want(number: u64) -> PrefetchWant {
         PrefetchWant::Id(PrId {

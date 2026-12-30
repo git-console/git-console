@@ -4,8 +4,8 @@
 //! colour tier and never move anything: navigation, popups and tabs do
 //! not animate. A frame timer runs only while a tint still changes.
 
-use ngt_core::changes::Change;
-use ngt_core::config::Motion;
+use gic_core::changes::Change;
+use gic_core::config::Motion;
 use ratatui::style::Color;
 
 use crate::theme::Theme;
@@ -147,7 +147,7 @@ fn ease(x: f64) -> f64 {
 mod tests {
     use super::*;
     use crate::theme::{Background, Colours};
-    use ngt_core::config::IconSet;
+    use gic_core::config::IconSet;
 
     fn toned(motion: Motion) -> Theme {
         Theme::new(IconSet::Unicode, true)

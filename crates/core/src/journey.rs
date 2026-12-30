@@ -1,12 +1,12 @@
 //! A PR's journey (NEX-384, part a of NEX-235; doc 59): each stage from
 //! opened to its first release, with its time and the wait from the
-//! stage before, or why ngt does not know it. `pr status` prints it; the
+//! stage before, or why gic does not know it. `pr status` prints it; the
 //! PR view's Journey line (NEX-385) draws it.
 //!
-//! Only stored facts count. A stage ngt cannot tell is `Unknown` with a
+//! Only stored facts count. A stage gic cannot tell is `Unknown` with a
 //! reason, never a plausible default: no GitHub approval is not "not
 //! approved" (repos such as kubernetes approve by labels), and CI that
-//! ngt did not read is not "passing".
+//! gic did not read is not "passing".
 //!
 //! The stage boundaries, as GitHub's review stages, Graphite, LinearB and
 //! Swarmia define them (doc 59, section 5):
@@ -37,7 +37,7 @@
 //!   only ever published prereleases, the first prerelease is the
 //!   release (`Standing::ended`).
 
-use ngt_proto::PrState;
+use gic_proto::PrState;
 
 use crate::landed::{Ci, NoTime, Placement, PrLanding, PrLink, Release, RevertLink};
 use crate::life::{self, ItemKind, Life};
@@ -78,7 +78,7 @@ pub enum State {
     Done,
     /// It did not happen, or not yet.
     None,
-    /// ngt does not know.
+    /// gic does not know.
     Unknown(Why),
     /// The PR merged into a branch that is not the default branch, and
     /// Landed, whole around the merge, holds no landing of it: CI on the
@@ -109,7 +109,7 @@ impl State {
 /// Why a stage is not known.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Why {
-    /// No detail read holds it: none yet, or one stored before ngt asked.
+    /// No detail read holds it: none yet, or one stored before gic asked.
     NotRead,
     /// GitHub holds more than the read: the stage may be in the rest.
     Cut,
@@ -120,14 +120,14 @@ pub enum Why {
     /// The landed store does not hold the PR's commit: it merged more
     /// than 30 days ago, or it is not mapped yet.
     NotLanded,
-    /// The landed store holds the commit but not this fact (`ngt landed`
+    /// The landed store holds the commit but not this fact (`gic landed`
     /// says `unknown` for it).
     LandedUnknown,
     /// Whether the change was reverted, or the revert undone, is not
     /// known (#662), as the issue path says it.
     Ship(crate::issues::ShipUnknown),
     /// A force push dropped its commit from the default branch (#902):
-    /// the CI and release ngt holds are of a commit the branch lost.
+    /// the CI and release gic holds are of a commit the branch lost.
     Rewritten,
 }
 
@@ -149,7 +149,7 @@ impl Why {
     pub fn words(self) -> &'static str {
         match self {
             Self::NotRead => "not read yet",
-            Self::Cut => "GitHub holds more than ngt read",
+            Self::Cut => "GitHub holds more than gic read",
             Self::NoTime => "GitHub gave no time",
             Self::NotSynced => "its default branch is not synced",
             Self::NotLanded => "not in :landed, which holds 30 days",
@@ -755,7 +755,7 @@ mod tests {
     use crate::cache::ReviewRecord;
     use crate::landed::{Actions, CiTiming};
     use crate::life::{Actor, Item, JourneyFacts};
-    use ngt_proto::AuthorKind;
+    use gic_proto::AuthorKind;
 
     const H: i64 = 3_600_000;
 
@@ -1038,7 +1038,7 @@ mod tests {
         assert_eq!((j.drafts, j.queue_entries, j.removals), (None, None, None));
         // A cut timeline may hold a dismissed approval: no note either.
         assert_eq!((j.bot_review_at_ms, j.bot_approval_at_ms), (Some(H), None));
-        // Every event read, but 25 approvals of which ngt holds one (a
+        // Every event read, but 25 approvals of which gic holds one (a
         // bot's): a person's may be in the rest.
         let approvals_cut = life(facts(vec![], 0, 25, false));
         let j = of(&input(PrState::Open, Some(&approvals_cut)));

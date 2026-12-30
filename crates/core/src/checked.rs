@@ -5,7 +5,7 @@
 //! required checks that ran, never reported, failed and then passed when
 //! run again, or whose run ran again; test files; code owners; the base.
 //!
-//! Facts only: no score, no "safe", no ranking of people. A fact ngt did
+//! Facts only: no score, no "safe", no ranking of people. A fact gic did
 //! not read is `NotKnown` with its reason, never empty and never a guess.
 //! A list GitHub cut says so. Every fact is for the row's head: a read for
 //! another head says nothing for this one. The reviews also need a read
@@ -16,7 +16,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use ngt_proto::AuthorKind;
+use gic_proto::AuthorKind;
 
 use crate::cache::{PrDetailView, PrSummary, PrView, ReviewRecord};
 use crate::checks::{Outcome, newest, outcome};
@@ -35,7 +35,7 @@ pub struct Checked {
     pub base: Fact<Base>,
 }
 
-/// A fact, or why ngt does not know it.
+/// A fact, or why gic does not know it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Fact<T> {
     Known(T),
@@ -63,7 +63,7 @@ pub enum Why {
     /// The detail was read before the PR's last update: a newer review
     /// can be missing (`:next`, #672; the PR view's reviews, #856).
     BeforeUpdate,
-    /// An approver of the head has an account type ngt does not know.
+    /// An approver of the head has an account type gic does not know.
     KindNotKnown,
     /// The base's rules were not read whole.
     RulesNotRead,
@@ -76,7 +76,7 @@ pub enum Why {
     /// The CODEOWNERS file is too large or binary, or it has too many
     /// rules for the PR's files (`OWNER_STEPS`).
     OwnersUnreadable,
-    /// The CODEOWNERS file has lines ngt cannot take: GitHub may read
+    /// The CODEOWNERS file has lines gic cannot take: GitHub may read
     /// them another way.
     OwnersSkipped,
     /// The read did not ask GitHub which CODEOWNERS lines have errors.
@@ -121,7 +121,7 @@ impl Why {
             Self::OwnersNotRead => "CODEOWNERS not read: x-ray a path",
             Self::OwnersOtherBranch => "CODEOWNERS read for another branch",
             Self::OwnersUnreadable => "CODEOWNERS too large or binary",
-            Self::OwnersSkipped => "CODEOWNERS has lines ngt cannot read",
+            Self::OwnersSkipped => "CODEOWNERS has lines gic cannot read",
             Self::OwnersErrorsNotRead => "CODEOWNERS errors not read",
             Self::BaseNotRead => "not read for this head",
             Self::NotOpen => "the PR is not open",
@@ -174,7 +174,7 @@ pub enum On {
     },
     /// GitHub names no commit.
     NoCommit,
-    /// Not read: a detail stored before ngt asked.
+    /// Not read: a detail stored before gic asked.
     NotKnown,
 }
 
@@ -196,7 +196,7 @@ pub enum Since {
 pub struct OnHead {
     pub people: u64,
     pub bots: u64,
-    /// Approvals by an account of a type ngt does not know.
+    /// Approvals by an account of a type gic does not know.
     pub kind_not_known: u64,
     /// Approvals by accounts without write access: GitHub does not count
     /// them.
@@ -224,7 +224,7 @@ pub struct Checks {
     /// attempt.
     pub run_ran_again: Vec<(String, u32)>,
     /// Required Actions runs whose attempt was not read (stored before
-    /// ngt read it): one may have passed only on a run again. Another
+    /// gic read it): one may have passed only on a run again. Another
     /// app's run has no attempt.
     pub attempt_not_known: u64,
 }
@@ -260,7 +260,7 @@ pub struct Owner {
     pub name: String,
     pub files: u64,
     /// Whether this person approved the head. `None`: a team or an email,
-    /// whose people ngt does not know, or approvals not known.
+    /// whose people gic does not know, or approvals not known.
     pub approved_head: Option<bool>,
 }
 
@@ -398,7 +398,7 @@ pub fn of(pr: &PrView, commits: Option<&HeadCommits>, owners: Option<&StoredOwne
         (Ok(_), Some(_)) => Fact::NotKnown(Why::OwnersOtherBranch),
     };
     let base = match &pr.drift {
-        _ if pr.summary.state != ngt_proto::PrState::Open => Fact::NotKnown(Why::NotOpen),
+        _ if pr.summary.state != gic_proto::PrState::Open => Fact::NotKnown(Why::NotOpen),
         Some(crate::drift::Drift::Read(m)) => Fact::Known(Base {
             name: m.base.clone(),
             behind: m.commits,
@@ -519,7 +519,7 @@ pub fn head_approvals(pr: &PrSummary, d: Option<&PrDetailView>) -> HeadApprovals
         return HeadApprovals::not_known(Why::BeforeUpdate);
     }
     let r = reviews(d, h, None);
-    // An approval whose write access or commit ngt did not read: it may
+    // An approval whose write access or commit gic did not read: it may
     // count, and may be of the head.
     let mut unread = None;
     let (mut older, mut people, mut bots, mut kind_not_known) = (false, false, false, false);
@@ -673,7 +673,7 @@ fn owners_of(
     if !parsed.skipped.is_empty() {
         return Fact::NotKnown(Why::OwnersSkipped);
     }
-    // GitHub leaves out a line it reports an error on: so does ngt.
+    // GitHub leaves out a line it reports an error on: so does gic.
     let before = parsed.rules.len();
     let errors: HashSet<usize> = errors.iter().map(|&l| l as usize).collect();
     parsed.rules.retain(|r| !errors.contains(&r.line));
@@ -734,7 +734,7 @@ mod tests {
     use crate::cache::{CheckKind, CheckRecord, Opinionated, PrDetailsView, PrSummary};
     use crate::files::{ChangedFile, FileList};
     use crate::merge::{BaseRules, MergeFacts};
-    use ngt_proto::{Host, PrId, PrRef, PrState};
+    use gic_proto::{Host, PrId, PrRef, PrState};
 
     fn oid(c: char) -> String {
         c.to_string().repeat(40)
@@ -945,7 +945,7 @@ mod tests {
 
     /// The mockup's PR: an approval of an older commit, a bot's of the
     /// head, a change request on a commit a force push took out, a
-    /// dismissed approval, and one stored before ngt asked.
+    /// dismissed approval, and one stored before gic asked.
     #[test]
     fn each_review_says_the_commit_it_was_on_and_what_came_since() {
         use AuthorKind::{Bot, User};
@@ -1041,7 +1041,7 @@ mod tests {
     /// fails, "re-run failed jobs" runs it again and it passes. Every job
     /// of the run says attempt 2, build too, which ran once. Only e2e,
     /// whose earlier run failed on this head, passed after failing; of
-    /// build ngt says only that its run ran again.
+    /// build gic says only that its run ran again.
     #[test]
     fn a_pass_after_failing_needs_a_failed_run_of_the_same_check() {
         let v = view(
@@ -1238,7 +1238,7 @@ mod tests {
         assert_eq!(c.reviews, Fact::NotKnown(Why::BeforeUpdate));
         assert_eq!(lena(&c), None);
         assert!(c.checks.known().is_some() && c.tests.known().is_some());
-        // A detail stored before ngt kept the PR's update.
+        // A detail stored before gic kept the PR's update.
         v.summary.updated_at_ms = 2;
         v.detail.as_mut().unwrap().pr_updated_at_ms = None;
         let c = of(&v, None, Some(&owners));
@@ -1385,7 +1385,7 @@ mod tests {
         assert_eq!((a.old, a.bots_only, a.why), known(true, false));
     }
 
-    /// A fact ngt did not read is not known, with its reason: neither
+    /// A fact gic did not read is not known, with its reason: neither
     /// `approval:old` nor its negation finds the row. What is known
     /// still answers: a person's approval of the head is no old approval
     /// and no bots' only.
@@ -1403,7 +1403,7 @@ mod tests {
         let lena = |c| review("lena", User, "APPROVED", c);
         let old = || vec![lena(Some(Some('b')))];
         let same = |_: &mut PrView| {};
-        // Stored before ngt asked for the review's commit.
+        // Stored before gic asked for the review's commit.
         assert_eq!(approvals(vec![lena(None)], &same), none(Why::NotRead));
         let on_head = review("ana", User, "APPROVED", Some(Some('f')));
         assert_eq!(
@@ -1427,7 +1427,7 @@ mod tests {
         assert_eq!(approvals(old(), &unread), none(Why::NotRead));
         let cut = |v: &mut PrView| v.detail.as_mut().unwrap().opinions.as_mut().unwrap().total = 9;
         assert_eq!(approvals(old(), &cut), none(Why::Cut));
-        // An approver of the head whose account type ngt does not know.
+        // An approver of the head whose account type gic does not know.
         let odd = review("ghost", AuthorKind::Unknown, "APPROVED", Some(Some('f')));
         let bot = review("copilot", Bot, "APPROVED", Some(Some('f')));
         assert_eq!(

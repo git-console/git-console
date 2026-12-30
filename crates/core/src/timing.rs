@@ -1,5 +1,5 @@
 //! Where the time of one run goes (NEX-93): startup phases, frame times
-//! and key-to-frame times. Local only: the log gets them, and `ngt doctor`
+//! and key-to-frame times. Local only: the log gets them, and `gic doctor`
 //! shows the last TUI run from `<state dir>/last-run.json`. No telemetry.
 //!
 //! Recording is cheap and never waits for I/O: an uncontended lock and a
@@ -60,12 +60,12 @@ pub fn phase(name: &'static str) {
 }
 
 /// The frame budget for the slow-frame log. Debug builds take
-/// `NGT_DEBUG_FRAME_BUDGET_MS`, so a test can make every frame slow.
+/// `GIC_DEBUG_FRAME_BUDGET_MS`, so a test can make every frame slow.
 pub fn frame_budget() -> Duration {
     static BUDGET: OnceLock<Duration> = OnceLock::new();
     *BUDGET.get_or_init(|| {
         #[cfg(debug_assertions)]
-        if let Some(ms) = std::env::var("NGT_DEBUG_FRAME_BUDGET_MS")
+        if let Some(ms) = std::env::var("GIC_DEBUG_FRAME_BUDGET_MS")
             .ok()
             .and_then(|v| v.trim().parse().ok())
         {
@@ -176,7 +176,7 @@ pub struct TimeSummary {
     pub over_budget: u64,
 }
 
-/// The last TUI run, for `ngt doctor`.
+/// The last TUI run, for `gic doctor`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LastRun {
     /// When it ended, UTC.
@@ -246,7 +246,7 @@ mod tests {
 
     #[test]
     fn a_run_survives_the_file_and_the_file_is_private() {
-        let dir = std::env::temp_dir().join(format!("ngt-timing-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("gic-timing-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(load(&dir), None);
         let run = LastRun {

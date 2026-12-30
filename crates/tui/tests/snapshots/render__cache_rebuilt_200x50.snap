@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(200, 50)"
 ---
-" ngt  [PRs]  Q queue  I issues  L landed  M CI  A activity  cache rebuilt for this version; reading GitHub                                                                                 not read yet "
+" gic  [PRs]  Q queue  I issues  L landed  M CI  A activity  cache rebuilt for this version; reading GitHub                                                                                 not read yet "
 "                                                                                                                                                                                                        "
 "  CONTEXT                               NAVIGATE                                                        VIEW                            GO TO                                                           "
 "  account  torben@github.com            tab/1-9 section                                                 /      filter   ctrl-e header   : command                                                       "

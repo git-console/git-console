@@ -8,14 +8,14 @@
 use std::sync::Arc;
 
 use crossterm::event::KeyCode;
-use ngt_core::cache::PrSummary;
-use ngt_core::complete::Values;
-use ngt_core::grammar::PrTarget;
-use ngt_core::landed::{Placement, Release, RevertLink};
-use ngt_core::session::{Command, Update};
-use ngt_core::web::Page;
-use ngt_core::xray::path::{Ask, PathKind, State, Verdict, View};
-use ngt_proto::{AuthorKind, Mergeable};
+use gic_core::cache::PrSummary;
+use gic_core::complete::Values;
+use gic_core::grammar::PrTarget;
+use gic_core::landed::{Placement, Release, RevertLink};
+use gic_core::session::{Command, Update};
+use gic_core::web::Page;
+use gic_core::xray::path::{Ask, PathKind, State, Verdict, View};
+use gic_proto::{AuthorKind, Mergeable};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
@@ -231,7 +231,7 @@ enum Tone {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Pick {
     Head(Sec),
-    Pr(ngt_proto::PrId),
+    Pr(gic_proto::PrId),
     Merged(u64),
     Co(String),
 }
@@ -630,7 +630,7 @@ impl PathView {
                 format!(
                     "{} · last {}",
                     v.merged.rows.len(),
-                    ngt_core::xray::path::since_text(v.ask.since_ms)
+                    gic_core::xray::path::since_text(v.ask.since_ms)
                 ),
                 Self::state_words(v.merged.state, v.merged.read_at_ms, ctx),
             ),
@@ -658,14 +658,14 @@ impl PathView {
                 "Files that change with it",
                 format!(
                     "needs {}; {} read in {}{}{}",
-                    plural(ngt_core::xray::path::MIN_CO_CHANGE as u64, "PR", "PRs"),
+                    plural(gic_core::xray::path::MIN_CO_CHANGE as u64, "PR", "PRs"),
                     v.co_change.base,
-                    ngt_core::xray::path::since_text(v.ask.since_ms),
+                    gic_core::xray::path::since_text(v.ask.since_ms),
                     if v.co_change.big > 0 {
                         format!(
                             ", {} over {} files left out",
                             v.co_change.big,
-                            ngt_core::xray::path::MAX_PR_FILES
+                            gic_core::xray::path::MAX_PR_FILES
                         )
                     } else {
                         String::new()
@@ -695,17 +695,17 @@ impl PathView {
     fn open_facts(pr: &PrSummary, now_ms: i64) -> String {
         let d = pr.details.as_ref();
         let ci = match d.map(|d| (d.ci(now_ms), d.runs)) {
-            Some((ngt_core::ci::CiNow::Known(Some(c)), runs)) => {
+            Some((gic_core::ci::CiNow::Known(Some(c)), runs)) => {
                 format!("CI {}", super::pr_detail::row_ci_word(Some(c), runs))
             }
-            Some((ngt_core::ci::CiNow::Known(None), _)) => "no CI".to_owned(),
+            Some((gic_core::ci::CiNow::Known(None), _)) => "no CI".to_owned(),
             _ => "CI not known".to_owned(),
         };
         let review = match d.map(|d| d.review_now()) {
-            Some(ngt_core::review::ReviewNow::Decision(r)) => match r {
-                ngt_proto::ReviewDecision::Approved => "approved",
-                ngt_proto::ReviewDecision::ChangesRequested => "changes requested",
-                ngt_proto::ReviewDecision::ReviewRequired => "review required",
+            Some(gic_core::review::ReviewNow::Decision(r)) => match r {
+                gic_proto::ReviewDecision::Approved => "approved",
+                gic_proto::ReviewDecision::ChangesRequested => "changes requested",
+                gic_proto::ReviewDecision::ReviewRequired => "review required",
             },
             _ => "review unknown",
         };
@@ -713,13 +713,13 @@ impl PathView {
     }
 
     /// Why an open PR's files are not known: it may touch the path.
-    fn not_known_facts(n: &ngt_core::xray::path::OpenNotKnown) -> String {
+    fn not_known_facts(n: &gic_core::xray::path::OpenNotKnown) -> String {
         let why = match n.why {
-            ngt_core::overlap::Why::NotRead => "files not read".to_owned(),
-            ngt_core::overlap::Why::Cut { listed, total } => {
+            gic_core::overlap::Why::NotRead => "files not read".to_owned(),
+            gic_core::overlap::Why::Cut { listed, total } => {
                 format!("{listed} of {total} files read")
             }
-            ngt_core::overlap::Why::NoBase => "base not known".to_owned(),
+            gic_core::overlap::Why::NoBase => "base not known".to_owned(),
         };
         format!("{why}: may touch it")
     }
@@ -727,7 +727,7 @@ impl PathView {
     /// A merged PR's facts from landed (landed's words, never core's,
     /// NEX-285), and whether it was reverted.
     fn merged_facts(
-        r: &ngt_core::xray::path::MergedRow,
+        r: &gic_core::xray::path::MergedRow,
         now_ms: i64,
         icons: &Icons,
     ) -> (String, bool) {
@@ -762,7 +762,7 @@ impl PathView {
     fn widest(v: &View, me: Option<&str>) -> Widest {
         let now = v.read_at_ms;
         let author = |login: Option<&str>, kind| super::columns::author_width(login, kind, me);
-        let icons = Icons::for_set(ngt_core::config::IconSet::Unicode);
+        let icons = Icons::for_set(gic_core::config::IconSet::Unicode);
         let mut w = Widest::default();
         let mut take = |number: u64, facts: String, author: usize| {
             w.number = w.number.max(format!("#{number}").len());
@@ -801,7 +801,7 @@ impl PathView {
         &self,
         mark: Span<'static>,
         number: u64,
-        // ngt's own tag, and the title.
+        // gic's own tag, and the title.
         (tag, title): (&str, &str),
         facts: (String, Style),
         author: (Option<&str>, AuthorKind),
@@ -914,7 +914,7 @@ impl PathView {
             ),
             Verdict::Skipped { place: p, lines } => (
                 format!(
-                    "unknown: ngt cannot read line {} of {} as GitHub does",
+                    "unknown: gic cannot read line {} of {} as GitHub does",
                     lines
                         .iter()
                         .map(usize::to_string)
@@ -979,7 +979,7 @@ impl PathView {
                 format!(
                     "     {} with more than {} files may touch it too",
                     plural(v.merged.cut.len() as u64, "PR", "PRs"),
-                    ngt_core::xray::path::FILES_LISTED
+                    gic_core::xray::path::FILES_LISTED
                 ),
                 t.warn,
             ),
@@ -1150,7 +1150,7 @@ impl Component for PathView {
             _ => format!(
                 "{} in {}{whole}",
                 v.merged.rows.len(),
-                ngt_core::xray::path::since_text(v.ask.since_ms)
+                gic_core::xray::path::since_text(v.ask.since_ms)
             ),
         };
         vec![
@@ -1203,7 +1203,7 @@ impl Component for PathView {
         match index {
             READ => true,
             BROWSE => self.chosen_row().is_some_and(Row::pr),
-            OLDER => self.ask.since_ms < ngt_core::xray::path::MAX_SINCE_MS,
+            OLDER => self.ask.since_ms < gic_core::xray::path::MAX_SINCE_MS,
             FILTER => self.view.is_some(),
             CLEAR => self.query.is_some(),
             // While `/` filters, the folds wait (NEX-389).
@@ -1284,7 +1284,7 @@ impl Component for PathView {
             reading: self.reading,
             connecting: false,
             failed: self.error.as_ref().map(|_| super::status::READ_FAILED),
-            stale_after_ms: ngt_core::xray::path::FRESH_MS,
+            stale_after_ms: gic_core::xray::path::FRESH_MS,
             ended_ms: None,
             no_age: None,
             no_age_short: None,
@@ -1330,11 +1330,11 @@ impl Component for PathView {
             // answer comes; the session reads from the host what the
             // cache lacks.
             (OLDER, _) => {
-                let most = ngt_core::xray::path::MAX_SINCE_MS;
+                let most = gic_core::xray::path::MAX_SINCE_MS;
                 if self.ask.since_ms >= most {
                     self.note = Some(Message::info(format!(
                         "{} is the longest window",
-                        ngt_core::xray::path::since_text(most)
+                        gic_core::xray::path::since_text(most)
                     )));
                     return Action::Consumed;
                 }
@@ -1342,7 +1342,7 @@ impl Component for PathView {
                 self.reading = true;
                 self.note = Some(Message::info(format!(
                     "reading merged PRs of the last {}",
-                    ngt_core::xray::path::since_text(self.ask.since_ms)
+                    gic_core::xray::path::since_text(self.ask.since_ms)
                 )));
                 return Action::Send(self.read(false));
             }
@@ -1442,7 +1442,7 @@ mod tests {
     #[test]
     fn a_filter_key_makes_no_search_texts() {
         let ask = Ask::new("org/repo", "src/a.rs", None).unwrap();
-        let view = ngt_core::xray::path::build(&ask, &ngt_core::xray::path::Stored::default(), 0);
+        let view = gic_core::xray::path::build(&ask, &gic_core::xray::path::Stored::default(), 0);
         let mut p = PathView::new(ask);
         p.update(&Update::XrayPath {
             view: Arc::new(view),

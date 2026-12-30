@@ -11,10 +11,10 @@
 //!   "Although you appear to have the correct authorization credentials,
 //!   the `<org>` organization has enabled OAuth App access restrictions…".
 
-use ngt_core::Error;
-use ngt_core::error::ORG_DENIAL;
-use ngt_core::provider::Hidden;
-use ngt_proto::Host;
+use gic_core::Error;
+use gic_core::error::ORG_DENIAL;
+use gic_core::provider::Hidden;
+use gic_proto::Host;
 use reqwest::header::HeaderMap;
 
 /// Why the host kept data from this token.

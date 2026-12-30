@@ -2,19 +2,19 @@
 //! Every value shows its age; unknown review or CI reads "unknown".
 
 use crossterm::event::{KeyCode, KeyEvent};
-use ngt_core::cache::{
+use gic_core::cache::{
     ConversationComment, PrDetailView as Detail, PrSummary, ReviewRecord, ThreadRecord,
 };
-use ngt_core::changes::{self, Change, PrRead};
-use ngt_core::checks::Outcome;
-use ngt_core::landed::{BranchUnreleased, PrLanding, Unreleased};
-use ngt_core::markdown::{BodiesCode, HiddenCode};
-use ngt_core::merge::{Blocker, Verdict};
-use ngt_core::review::{FileChangeKind, Opinions, ReviewNow, SinceReview, WriteKind, WriteTarget};
-use ngt_core::seen::{News, Opened};
-use ngt_core::session::{Command, Update};
-use ngt_core::web::Page;
-use ngt_proto::{CiState, Mergeable, PrState, ReviewDecision};
+use gic_core::changes::{self, Change, PrRead};
+use gic_core::checks::Outcome;
+use gic_core::landed::{BranchUnreleased, PrLanding, Unreleased};
+use gic_core::markdown::{BodiesCode, HiddenCode};
+use gic_core::merge::{Blocker, Verdict};
+use gic_core::review::{FileChangeKind, Opinions, ReviewNow, SinceReview, WriteKind, WriteTarget};
+use gic_core::seen::{News, Opened};
+use gic_core::session::{Command, Update};
+use gic_core::web::Page;
+use gic_proto::{CiState, Mergeable, PrState, ReviewDecision};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
@@ -294,12 +294,12 @@ pub(super) fn label(name: &str, t: &crate::Theme) -> Span<'static> {
 /// stored issue; the ref alone, after `?`, when the cache does not hold
 /// it.
 fn fixed_issue(
-    c: &ngt_core::cache::ClosedIssue,
+    c: &gic_core::cache::ClosedIssue,
     pr_repo: &str,
     me: Option<&str>,
     t: &crate::Theme,
 ) -> Vec<Span<'static>> {
-    use ngt_core::issues::Standing;
+    use gic_core::issues::Standing;
     let reference = if c.repo.eq_ignore_ascii_case(pr_repo) {
         format!("#{}", c.number)
     } else {
@@ -404,7 +404,7 @@ pub struct PrDetailView {
     detail: Option<Detail>,
     /// The issues the PR closes, as stored (NEX-422): the Fixes line.
     /// `None`: not read yet.
-    fixes: Option<std::sync::Arc<Vec<ngt_core::cache::ClosedIssue>>>,
+    fixes: Option<std::sync::Arc<Vec<gic_core::cache::ClosedIssue>>>,
     /// The threads in the order the view lists them (open first), as
     /// indexes into `detail.threads`: sorted once per detail, not per frame
     /// (NEX-73).
@@ -466,7 +466,7 @@ pub struct PrDetailView {
     /// the body changes.
     body_rows: std::cell::RefCell<[Option<(usize, u32, Rows)>; 2]>,
     /// The description as lines, parsed by the session (NEX-161).
-    doc: Option<std::sync::Arc<ngt_core::markdown::Doc>>,
+    doc: Option<std::sync::Arc<gic_core::markdown::Doc>>,
     /// The comments' and reviews' code blocks with hidden characters,
     /// found by the session (NEX-243, `PrView::code`).
     code: std::sync::Arc<BodiesCode>,
@@ -477,21 +477,21 @@ pub struct PrDetailView {
     /// The thread the outline last had chosen, by node ID (NEX-246).
     outline_memory: Memory<String>,
     /// The open PRs on its base that change the same files (NEX-173).
-    overlap: Option<ngt_core::overlap::ForPr>,
+    overlap: Option<gic_core::overlap::ForPr>,
     /// Why the last read of its file list failed (NEX-173).
     files_error: Option<String>,
     /// What landed on its base since its merge base (NEX-387).
-    drift: Option<ngt_core::drift::Drift>,
+    drift: Option<gic_core::drift::Drift>,
     /// Where it stands (NEX-438), of the same read as the rest.
-    standing: Option<ngt_core::standing::Standing>,
+    standing: Option<gic_core::standing::Standing>,
     /// What was checked on its head (#672), of the same read as the rest.
-    checked: Option<ngt_core::checked::Checked>,
+    checked: Option<gic_core::checked::Checked>,
     /// How long CI on main usually takes (#669), of the same read: filled
     /// only at the `main_ci` stage.
-    main_ci_time: Option<ngt_core::main_ci_time::Expected>,
+    main_ci_time: Option<gic_core::main_ci_time::Expected>,
     /// How long the repo's merged PRs waited for a first review (#891),
     /// as the PR's read filled it.
-    review_wait: Option<ngt_core::review_wait::Wait>,
+    review_wait: Option<gic_core::review_wait::Wait>,
     /// The local time zone (ADR 0020): a clock time is said in it.
     tz: jiff::tz::TimeZone,
     /// `B`: the list of PRs since the merge base, when open.
@@ -907,7 +907,7 @@ pub(crate) fn ci_word(ci: Option<CiState>) -> &'static str {
 /// (`PrDetailsView::runs`).
 pub(crate) fn row_ci_word(
     ci: Option<CiState>,
-    runs: Option<ngt_core::checks::Runs>,
+    runs: Option<gic_core::checks::Runs>,
 ) -> &'static str {
     match (ci, runs) {
         (Some(CiState::Pending), Some(r)) => r.word(),
@@ -916,13 +916,13 @@ pub(crate) fn row_ci_word(
 }
 
 /// Whether it can merge, in words. Core's words also feed JSON, which
-/// is additive-only; here a value ngt does not know says why in
+/// is additive-only; here a value gic does not know says why in
 /// brackets, as the other facts (NEX-285).
-pub(crate) fn merge_words(verdict: &Verdict, blockers: &[ngt_core::merge::Blocker]) -> String {
+pub(crate) fn merge_words(verdict: &Verdict, blockers: &[gic_core::merge::Blocker]) -> String {
     match verdict {
         Verdict::Unknown => "not known (GitHub is still computing it)".into(),
         Verdict::NotRead => "not known (not read for this head yet)".into(),
-        _ => ngt_core::merge::words(verdict, blockers),
+        _ => gic_core::merge::words(verdict, blockers),
     }
 }
 
@@ -1143,7 +1143,7 @@ impl PrDetailView {
     /// Count what is new again: the detail or the visit changed.
     fn count_news(&mut self) {
         self.news = match (self.visit(), &self.detail) {
-            (Some(v), Some(d)) => ngt_core::seen::news(v, d, self.me.as_deref()),
+            (Some(v), Some(d)) => gic_core::seen::news(v, d, self.me.as_deref()),
             _ => News::default(),
         };
     }
@@ -1232,7 +1232,7 @@ impl PrDetailView {
 
     /// Since the viewer's latest review (NEX-38): new commits or force
     /// pushes, the files that differ, and what others wrote. Nothing when
-    /// the viewer never reviewed or ngt does not know.
+    /// the viewer never reviewed or gic does not know.
     fn since_lines(&self, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
         let t = ctx.theme;
         let Some(Some(mine)) = self.pr.details.as_ref().map(|d| &d.my_review) else {
@@ -1269,7 +1269,7 @@ impl PrDetailView {
                             count(commits.len(), "new commit")
                         )));
                         // NEX-315: the commits after the head seen at the
-                        // last visit, when ngt can place it among them.
+                        // last visit, when gic can place it among them.
                         let oids: Vec<&str> = commits.iter().map(|c| c.oid.as_str()).collect();
                         let first_new = self
                             .visit()
@@ -1348,7 +1348,7 @@ impl PrDetailView {
             }
         }
         if let Some(d) = &self.detail {
-            let (threads, replies) = ngt_core::review::activity_since(
+            let (threads, replies) = gic_core::review::activity_since(
                 &d.threads,
                 mine.submitted_at_ms,
                 self.me.as_deref(),
@@ -1572,7 +1572,7 @@ impl PrDetailView {
                 .detail_error
                 .as_ref()
                 .map(|_| super::status::SYNC_FAILED),
-            stale_after_ms: 2 * ngt_core::session::schedule::DETAIL_FOCUSED.as_millis() as i64,
+            stale_after_ms: 2 * gic_core::session::schedule::DETAIL_FOCUSED.as_millis() as i64,
             ended_ms: None,
             no_age: None,
             no_age_short: None,
@@ -1589,8 +1589,8 @@ impl PrDetailView {
 
     /// The viewer's unsent review (#676), under the Review line: GitHub
     /// shows a pending review to its writer alone, and people forget
-    /// it. No line when there is none, or when ngt does not know (a
-    /// detail read before ngt asked; the read on open asks). ngt never
+    /// it. No line when there is none, or when gic does not know (a
+    /// detail read before gic asked; the read on open asks). gic never
     /// sends it: no key here offers to.
     fn pending_line(&self, ctx: &Ctx<'_>) -> Option<Line<'static>> {
         let t = ctx.theme;
@@ -1656,7 +1656,7 @@ impl PrDetailView {
             pr_line.spans.push(Span::styled(" ·\u{a0}", t.muted));
             let mark = format!("{}\u{a0}following", t.icons.star);
             pr_line.spans.push(Span::styled(mark, t.accent));
-            if f.follow == ngt_core::standing::Follow::Auto {
+            if f.follow == gic_core::standing::Follow::Auto {
                 pr_line.spans.push(Span::styled(" (yours)", t.faint));
             }
         }
@@ -1830,7 +1830,7 @@ impl PrDetailView {
 
     /// What several facts rest on, computed once for one build.
     fn known(&self, ctx: &Ctx<'_>) -> Known<'_> {
-        let (verdict, blockers) = ngt_core::merge::of(&self.pr, self.detail.as_ref());
+        let (verdict, blockers) = gic_core::merge::of(&self.pr, self.detail.as_ref());
         Known {
             age: self.view_age(ctx),
             verdict,
@@ -1840,10 +1840,10 @@ impl PrDetailView {
     }
 
     /// ` · into release/2`: the branch the PR merges into, when it is not
-    /// the repo's default branch, or when ngt does not know the default.
+    /// the repo's default branch, or when gic does not know the default.
     /// Nothing for the default, or while the base is not known.
     fn other_base(&self) -> String {
-        use ngt_core::drift::Drift;
+        use gic_core::drift::Drift;
         let base = (self.pr.details.as_ref()).and_then(|d| d.base_ref.as_deref());
         let Some(base) = base else {
             return String::new();
@@ -1875,7 +1875,7 @@ impl PrDetailView {
     /// since touches the PR's files, may touch them, or was not read
     /// (`drift::matters`). Else it is in the fold.
     fn base_matters(&self, known: &Known<'_>) -> bool {
-        let mergeable = ngt_core::merge::mergeable(&self.pr, self.detail.as_ref());
+        let mergeable = gic_core::merge::mergeable(&self.pr, self.detail.as_ref());
         !matches!(mergeable, Some((Mergeable::Mergeable, _)))
             || known.blockers.contains(&Blocker::BehindBase)
             || self.drift.as_ref().is_some_and(super::drift::matters)
@@ -1893,11 +1893,11 @@ impl PrDetailView {
                 details.and_then(|d| d.opinions),
             ),
             ReviewNow::NoDecision(o) => (self.no_decision(o), Some(o)),
-            // NEX-90: a decision ngt could not read. NEX-151: with no
+            // NEX-90: a decision gic could not read. NEX-151: with no
             // decision, what reviewers said is not read yet.
             ReviewNow::Unknown => (
                 match details {
-                    Some(_) => format!("not known ({})", ngt_core::ci::Why::NotRead.words()),
+                    Some(_) => format!("not known ({})", gic_core::ci::Why::NotRead.words()),
                     None => "not known".to_owned(),
                 },
                 None,
@@ -1940,7 +1940,7 @@ impl PrDetailView {
             return unknown(spans, " not known".into());
         };
         match d.ci(ctx.now_ms) {
-            ngt_core::ci::CiNow::Known(state) => {
+            gic_core::ci::CiNow::Known(state) => {
                 let detail = super::preview::current(&self.pr, self.detail.as_ref());
                 let sorted = known.checks.as_ref().filter(|_| detail.is_some());
                 let outcomes: Vec<Outcome> = sorted.map_or_else(Vec::new, |(checks, _)| {
@@ -1960,18 +1960,18 @@ impl PrDetailView {
             }
             // NEX-231: "checking" only while a read runs. A walk or a
             // read that failed left them unread.
-            ngt_core::ci::CiNow::Unknown(ngt_core::ci::Why::NotChecked)
+            gic_core::ci::CiNow::Unknown(gic_core::ci::Why::NotChecked)
                 if self.detail_error.is_some() =>
             {
                 let why = " not known (workflows that wait for approval not read: \
                            the last sync failed)";
                 unknown(spans, why.into())
             }
-            ngt_core::ci::CiNow::Unknown(ngt_core::ci::Why::NotChecked) if self.reading => {
+            gic_core::ci::CiNow::Unknown(gic_core::ci::Why::NotChecked) if self.reading => {
                 let why = " not known (checking for workflows that wait for approval)";
                 unknown(spans, why.into())
             }
-            ngt_core::ci::CiNow::Unknown(why) => {
+            gic_core::ci::CiNow::Unknown(why) => {
                 unknown(spans, format!(" not known ({})", why.words()))
             }
         }
@@ -2094,7 +2094,7 @@ impl PrDetailView {
             Span::raw(count(c.total as usize, "comment")),
         ]);
         let mut out = wrap_line(&head, cols);
-        // NEX-332 (founder 2026-11-13): ngt keeps the last 50; the key
+        // NEX-332 (founder 2026-11-13): gic keeps the last 50; the key
         // that opens the PR on GitHub shows the rest.
         if c.total > c.comments.len() as u64 {
             let cut = Line::styled(
@@ -2166,7 +2166,7 @@ impl PrDetailView {
     /// stay in a stack and count in its size.
     fn stack_line(
         &self,
-        d: &ngt_core::cache::PrDetailsView,
+        d: &gic_core::cache::PrDetailsView,
         age: &ViewAge,
         ctx: &Ctx<'_>,
     ) -> Option<Line<'static>> {
@@ -2213,15 +2213,15 @@ impl PrDetailView {
     /// words, each with its wait since the stage before (`journey::Wait`):
     /// `ready +5h · first review +2d (bot +9h) · approved +1d`. The stages
     /// and waits are core's (`journey::of`, as `pr status` prints them).
-    /// A stage ngt does not know says so; one that did not happen says
+    /// A stage gic does not know says so; one that did not happen says
     /// what an open PR waits for. Not read yet: says so.
     ///
     /// Where the PR stands is known: its Path in the place of the track
     /// (NEX-438), and the stages under it.
     fn journey_lines(&self, known: &Known<'_>, ctx: &Ctx<'_>, cols: usize) -> Vec<Line<'static>> {
-        use ngt_core::journey::{self, Kind, State, Why};
-        use ngt_core::landed::{Ci, Release};
-        use ngt_core::standing::{Stage, Track};
+        use gic_core::journey::{self, Kind, State, Why};
+        use gic_core::landed::{Ci, Release};
+        use gic_core::standing::{Stage, Track};
         let t = ctx.theme;
         let label = label("Journey", t);
         let Some(life) = self.detail.as_ref().and_then(|d| d.life.as_ref()) else {
@@ -2316,7 +2316,7 @@ impl PrDetailView {
         };
         enum Part {
             Said(Vec<Span<'static>>),
-            /// Stages ngt does not know, for one reason: said once.
+            /// Stages gic does not know, for one reason: said once.
             NotKnown(Vec<String>, Why, String),
         }
         let mut parts: Vec<Part> = Vec::new();
@@ -2607,7 +2607,7 @@ impl PrDetailView {
     /// the host stored of its landing, and the `stages` in words.
     fn path_lines(
         &self,
-        standing: &ngt_core::standing::Standing,
+        standing: &gic_core::standing::Standing,
         stages: Vec<Vec<Span<'static>>>,
         known: &Known<'_>,
         ctx: &Ctx<'_>,
@@ -2667,8 +2667,8 @@ impl PrDetailView {
     /// (NEX-449): auto-merge (on its path or off it: an approval can merge
     /// the PR), that it left the queue, a track that is not known, the age
     /// of old facts, or a block the Merge line does not know.
-    fn path_adds(&self, s: &ngt_core::standing::Standing, verdict: &Verdict, now_ms: i64) -> bool {
-        use ngt_core::standing::{Off, Stage, Track, Via};
+    fn path_adds(&self, s: &gic_core::standing::Standing, verdict: &Verdict, now_ms: i64) -> bool {
+        use gic_core::standing::{Off, Stage, Track, Via};
         if s.via == Some(Via::AutoMerge) {
             return true;
         }
@@ -2686,7 +2686,7 @@ impl PrDetailView {
     /// What waits to ship beside the PR while no release holds it
     /// (NEX-407), by the count Landed shows (`landed::unreleased`).
     /// `None`: the PR does not wait, or the count is not known.
-    fn unreleased(&self) -> Option<(&ngt_core::landed::Waiting, bool)> {
+    fn unreleased(&self) -> Option<(&gic_core::landed::Waiting, bool)> {
         let l = (self.landing.as_ref()).filter(|l| l.waits_for_release())?;
         match l.unreleased.as_ref()? {
             BranchUnreleased {
@@ -2794,7 +2794,7 @@ impl PrDetailView {
         };
         let mut spans = vec![
             label,
-            Span::raw(clean(&ngt_core::files::areas_line(&a.areas, AREAS_SHOWN))),
+            Span::raw(clean(&gic_core::files::areas_line(&a.areas, AREAS_SHOWN))),
         ];
         if !a.complete() {
             spans.push(Span::styled(
@@ -2905,7 +2905,7 @@ impl PrDetailView {
             .as_ref()
             .and_then(|d| d.base_ref.as_deref())
             .map_or_else(|| "the base branch".to_owned(), clean);
-        let mergeable = ngt_core::merge::mergeable(&self.pr, self.detail.as_ref());
+        let mergeable = gic_core::merge::mergeable(&self.pr, self.detail.as_ref());
         let (glyph, style, words) = match mergeable {
             None => (
                 t.icons.unknown,
@@ -2936,9 +2936,9 @@ impl PrDetailView {
     }
 
     /// The PRs of the `B` list (NEX-387): touching ones first.
-    fn drift_rows(&self) -> &[ngt_core::drift::DriftPr] {
+    fn drift_rows(&self) -> &[gic_core::drift::DriftPr] {
         match &self.drift {
-            Some(ngt_core::drift::Drift::Read(m)) => &m.prs.checked,
+            Some(gic_core::drift::Drift::Read(m)) => &m.prs.checked,
             _ => &[],
         }
     }
@@ -3054,7 +3054,7 @@ impl PrDetailView {
         // check. Both list a cancelled one: it can be why CI fails
         // (NEX-303). Only the newest run of each check counts (NEX-89).
         let row = self.pr.details.as_ref();
-        // #676: which checks must pass before the merge, by `ngt ci`'s rule.
+        // #676: which checks must pass before the merge, by `gic ci`'s rule.
         let required = checks::required(&self.pr, d, checks);
         out.push(checks::summary_line(
             checks,
@@ -3071,7 +3071,7 @@ impl PrDetailView {
         if let Some(words) = checks::last_words(checks, d, row) {
             out.push(checks::last_line(&words, cols, t));
         }
-        let mut listed: Vec<(Outcome, &ngt_core::cache::CheckRecord, Option<bool>)> = checks
+        let mut listed: Vec<(Outcome, &gic_core::cache::CheckRecord, Option<bool>)> = checks
             .iter()
             .zip(required)
             .map(|(&(o, c), r)| (o, c, r))
@@ -3083,7 +3083,7 @@ impl PrDetailView {
         let more = listed.len().saturating_sub(CHECK_ROWS);
         listed.truncate(listed.len() - more);
         let required: Vec<Option<bool>> = listed.iter().map(|(.., r)| *r).collect();
-        let listed: Vec<(Outcome, &ngt_core::cache::CheckRecord)> =
+        let listed: Vec<(Outcome, &gic_core::cache::CheckRecord)> =
             listed.into_iter().map(|(o, c, _)| (o, c)).collect();
         out.extend(checks::rows(&listed, &required, &d.run_again, now, cols, t));
         if more > 0 {
@@ -3151,9 +3151,9 @@ impl PrDetailView {
                         .is_some_and(|login| self.came(&changes::Fact::Reviewer(login.clone()))),
             })
             .chain(d.requested_reviewers.iter().map(|n| ReviewRow {
-                who: super::text::author(Some(n), ngt_proto::AuthorKind::Unknown, ctx.me),
+                who: super::text::author(Some(n), gic_proto::AuthorKind::Unknown, ctx.me),
                 // "you requested" reads as if the viewer asked.
-                state: if super::text::is_me(Some(n), ngt_proto::AuthorKind::Unknown, ctx.me) {
+                state: if super::text::is_me(Some(n), gic_proto::AuthorKind::Unknown, ctx.me) {
                     "asked of you".to_owned()
                 } else {
                     "requested".to_owned()
@@ -3266,7 +3266,7 @@ impl PrDetailView {
 
     /// Whether `th` waits on the viewer's reply (NEX-161).
     fn waits(&self, th: &ThreadRecord) -> Option<bool> {
-        ngt_core::review::waits_on_me(th, self.me.as_deref(), self.pr.author_login.as_deref())
+        gic_core::review::waits_on_me(th, self.me.as_deref(), self.pr.author_login.as_deref())
     }
 
     /// Threads that are open: they come first in the view's order.
@@ -3396,7 +3396,7 @@ impl PrDetailView {
         let me = self.me.as_deref();
         let new_thread = self
             .visit()
-            .is_some_and(|v| ngt_core::review::thread_is_new(th, v.data_ms, me));
+            .is_some_and(|v| gic_core::review::thread_is_new(th, v.data_ms, me));
         if th.is_resolved {
             let mut spans = vec![Span::styled(
                 format!(
@@ -3410,7 +3410,7 @@ impl PrDetailView {
             // Its one line stands for its replies too: the count says
             // how many are new, so the marks add up to the `Looked` count.
             let replies = match self.visit() {
-                Some(v) if !new_thread => ngt_core::review::new_replies_in(th, v.data_ms, me),
+                Some(v) if !new_thread => gic_core::review::new_replies_in(th, v.data_ms, me),
                 _ => 0,
             };
             if replies > 0 {
@@ -3434,12 +3434,12 @@ impl PrDetailView {
         // The last lines of the hunk: the code the thread is about.
         if let Some(first) = th.comments.first() {
             let hunk: Vec<&str> = first.diff_hunk.lines().collect();
-            let hidden = ngt_core::threads::hunk_hidden_chars(&first.diff_hunk);
+            let hidden = gic_core::threads::hunk_hidden_chars(&first.diff_hunk);
             let from = hunk.len().saturating_sub(CODE_LINES);
             for (code, hidden) in hunk[from..].iter().zip(&hidden[from..]) {
                 // NEX-242: a line with hidden characters has the diff's
                 // mark.
-                let code = ngt_core::text::shown_code(code);
+                let code = gic_core::text::shown_code(code);
                 let mark = if *hidden > 0 {
                     Span::styled(t.icons.hidden, t.notable)
                 } else {
@@ -3460,7 +3460,7 @@ impl PrDetailView {
             let first = body.first().copied().unwrap_or_default();
             // When GitHub sent it (NEX-318): its age and whether it is new.
             let sent = c.sent_at_ms();
-            until = until.min(ngt_core::time::age_changes_at(now, sent));
+            until = until.min(gic_core::time::age_changes_at(now, sent));
             let new = !new_thread && self.is_new(Some(sent), c.author_login.as_deref());
             // GitHub hid it: say why; its text shows with `b` (NEX-161).
             if c.minimized == Some(true) && !self.full {
@@ -3540,7 +3540,7 @@ struct Known<'a> {
     blockers: Vec<Blocker>,
     /// The newest run of each check, worst first, and how many runs they
     /// replaced (`checks::newest_sorted`). `None`: no detail.
-    checks: Option<(Vec<(Outcome, &'a ngt_core::cache::CheckRecord)>, usize)>,
+    checks: Option<(Vec<(Outcome, &'a gic_core::cache::CheckRecord)>, usize)>,
 }
 
 /// A fact that can wrap: its label, then `text` in rows that start
@@ -3611,7 +3611,7 @@ pub(super) fn journey_track(
 ) -> Line<'static> {
     let cells = cols.saturating_sub(10).clamp(8, 48);
     let times: Vec<i64> = marks.iter().map(|(at, _)| *at).collect();
-    let at = ngt_core::life::places(&times, start, until, cells);
+    let at = gic_core::life::places(&times, start, until, cells);
     let mut track = vec![lead];
     let mut x = 0;
     let n = marks.len();
@@ -3677,7 +3677,7 @@ fn cut(shown: usize, total: u64, what: &str, t: &crate::theme::Theme) -> Option<
 }
 
 /// `+74 −16 in 5 files`, in the diff's tones.
-fn size_spans(s: ngt_core::cache::Size, t: &crate::Theme) -> Vec<Span<'static>> {
+fn size_spans(s: gic_core::cache::Size, t: &crate::Theme) -> Vec<Span<'static>> {
     let files = if s.changed_files == 1 { "" } else { "s" };
     vec![
         Span::styled(format!("+{}", s.additions), t.added),
@@ -3691,7 +3691,7 @@ fn size_spans(s: ngt_core::cache::Size, t: &crate::Theme) -> Vec<Span<'static>> 
 /// `1 file shared with #4815`. `cut_said`: the fact says already that
 /// only its first files were read.
 fn shared_parts(
-    o: &ngt_core::overlap::ForPr,
+    o: &gic_core::overlap::ForPr,
     cut_said: bool,
     t: &crate::Theme,
 ) -> Vec<Vec<Span<'static>>> {
@@ -3753,7 +3753,7 @@ struct ReviewRow {
 
 /// A review's glyph and tone by its state as GitHub gives it: an
 /// approval and a change request in their tones; a comment, a dismissed
-/// or a pending review muted; a state ngt does not know `?`.
+/// or a pending review muted; a state gic does not know `?`.
 fn review_mark(state: &str, t: &crate::Theme) -> (&'static str, ratatui::style::Style) {
     match state {
         "APPROVED" => (t.icons.ok, t.good),
@@ -4047,7 +4047,7 @@ fn outline_row(
 ) -> Line<'static> {
     let first = th.comments.first();
     let who = first.map_or_else(
-        || ngt_core::text::UNKNOWN_AUTHOR.to_owned(),
+        || gic_core::text::UNKNOWN_AUTHOR.to_owned(),
         |c| super::text::author(c.author_login.as_deref(), c.author_kind, me),
     );
     let replies = th.comments_total.saturating_sub(1) as usize;
@@ -4158,7 +4158,7 @@ impl Component for PrDetailView {
     fn facts(&self, ctx: &Ctx<'_>) -> Vec<Fact> {
         let p = &self.pr;
         let ci = match p.details.as_ref().map(|d| (d.ci(ctx.now_ms), d.runs)) {
-            Some((ngt_core::ci::CiNow::Known(state), runs)) => row_ci_word(state, runs).to_owned(),
+            Some((gic_core::ci::CiNow::Known(state), runs)) => row_ci_word(state, runs).to_owned(),
             _ => NOT_KNOWN.to_owned(),
         };
         vec![
@@ -4177,7 +4177,7 @@ impl Component for PrDetailView {
         Some(&self.pr)
     }
 
-    fn thread_place(&self, pr: &ngt_proto::PrId, thread: &str) -> Option<String> {
+    fn thread_place(&self, pr: &gic_proto::PrId, thread: &str) -> Option<String> {
         let d = self.detail.as_ref().filter(|_| *pr == self.pr.id)?;
         d.threads.iter().find(|th| th.node_id == thread).map(place)
     }
@@ -4322,7 +4322,7 @@ impl Component for PrDetailView {
             DRAFT => return self.prepare(WriteKind::Draft),
             REREQUEST => return self.prepare(WriteKind::RequestReview),
             MERGE => return self.prepare(WriteKind::Merge),
-            CLOSE if self.pr.state == ngt_proto::PrState::Open => {
+            CLOSE if self.pr.state == gic_proto::PrState::Open => {
                 return self.prepare(WriteKind::Close);
             }
             CLOSE => return self.prepare(WriteKind::Reopen),
@@ -4493,7 +4493,7 @@ impl Component for PrDetailView {
                     });
                 }
                 self.loaded = true;
-                self.detail_data = self.detail.as_ref().map(ngt_core::seen::data_of);
+                self.detail_data = self.detail.as_ref().map(gic_core::seen::data_of);
                 self.count_news();
                 self.thread_order = thread_order(self.detail.as_ref());
                 self.threads_generation = self.threads_generation.wrapping_add(1);
@@ -4667,7 +4667,7 @@ impl Component for PrDetailView {
         if let Some(o) = &self.outline {
             self.render_outline(frame, area, ctx, o);
         }
-        if let (Some(list), Some(ngt_core::drift::Drift::Read(m))) = (&self.drift_list, &self.drift)
+        if let (Some(list), Some(gic_core::drift::Drift::Read(m))) = (&self.drift_list, &self.drift)
         {
             list.render(frame, area, ctx, m);
         }
@@ -4699,13 +4699,13 @@ mod tests {
     /// line when the kinds are not known or no one said anything.
     #[test]
     fn the_split_line_caps_its_glyphs_and_needs_known_kinds() {
-        let t = crate::Theme::new(ngt_core::config::IconSet::Unicode, false);
+        let t = crate::Theme::new(gic_core::config::IconSet::Unicode, false);
         let o = |approved, bots| Opinions {
             approved,
             changes_requested: 0,
             bots,
         };
-        let none = Some(ngt_core::review::Bots {
+        let none = Some(gic_core::review::Bots {
             approved: 0,
             changes_requested: 0,
         });
@@ -4721,21 +4721,21 @@ mod tests {
     const NOW: i64 = 1_700_000_000_000;
 
     fn summary() -> PrSummary {
-        let host = ngt_proto::Host::github_com();
+        let host = gic_proto::Host::github_com();
         PrSummary {
-            id: ngt_proto::PrId {
+            id: gic_proto::PrId {
                 host: host.clone(),
                 repo_db_id: 1,
                 number: 7,
             },
-            pr_ref: ngt_proto::PrRef {
+            pr_ref: gic_proto::PrRef {
                 host,
                 full_name: "o/r".into(),
                 number: 7,
             },
             title: "A title".into(),
             author_login: Some("ann".into()),
-            author_kind: ngt_proto::AuthorKind::User,
+            author_kind: gic_proto::AuthorKind::User,
             state: PrState::Open,
             is_draft: false,
             labels: vec![],
@@ -4754,7 +4754,7 @@ mod tests {
         let line = format!("{who} says the refresh path needs a lock. ").repeat(6);
         ReviewRecord {
             author_login: Some(who.into()),
-            author_kind: ngt_proto::AuthorKind::User,
+            author_kind: gic_proto::AuthorKind::User,
             state: "APPROVED".into(),
             submitted_at_ms: Some(NOW - ago_ms),
             body: Some(vec![line; 7].join("\n")),
@@ -4767,7 +4767,7 @@ mod tests {
         ConversationComment {
             db_id: id,
             author_login: Some(format!("user{id}")),
-            author_kind: ngt_proto::AuthorKind::User,
+            author_kind: gic_proto::AuthorKind::User,
             body: format!("{line}\n```\nlet ok = true;\u{FE01}\n```\n{line}"),
             created_at_ms: NOW - ago_ms,
             minimized: false,
@@ -4775,7 +4775,7 @@ mod tests {
         }
     }
 
-    fn pr_view(reviews: Vec<ReviewRecord>) -> ngt_core::cache::PrView {
+    fn pr_view(reviews: Vec<ReviewRecord>) -> gic_core::cache::PrView {
         let detail = Detail {
             pending_review: None,
             asks: None,
@@ -4792,7 +4792,7 @@ mod tests {
             events_known: true,
             merge: None,
             reviews: vec![],
-            opinions: Some(ngt_core::cache::Opinionated {
+            opinions: Some(gic_core::cache::Opinionated {
                 total: reviews.len() as u64,
                 reviews,
             }),
@@ -4804,20 +4804,20 @@ mod tests {
             merge_oid: Some(None),
             stack_layers: None,
             // One comment turns "just now" to "1m ago" a second after NOW.
-            conversation: Some(ngt_core::cache::Conversation {
+            conversation: Some(gic_core::cache::Conversation {
                 comments: vec![comment(1, 59_000), comment(2, 600_000)],
                 total: 2,
                 reviews: None,
             }),
             life: None,
         };
-        ngt_core::cache::PrView {
+        gic_core::cache::PrView {
             drift: None,
             standing: None,
             summary: summary(),
             body: "A body.".into(),
-            doc: std::sync::Arc::new(ngt_core::markdown::Doc::parse("A body.")),
-            code: std::sync::Arc::new(ngt_core::cache::bodies_code(Some(&detail))),
+            doc: std::sync::Arc::new(gic_core::markdown::Doc::parse("A body.")),
+            code: std::sync::Arc::new(gic_core::cache::bodies_code(Some(&detail))),
             node_id: "PR_7".into(),
             detail: Some(detail),
             since_review: None,
@@ -4830,7 +4830,7 @@ mod tests {
         }
     }
 
-    fn opened(view: &ngt_core::cache::PrView, full: bool) -> PrDetailView {
+    fn opened(view: &gic_core::cache::PrView, full: bool) -> PrDetailView {
         let mut v = PrDetailView::new(summary());
         v.update(&Update::Pr(Box::new(view.clone())));
         v.full = full;
@@ -4862,8 +4862,8 @@ mod tests {
             .collect()
     }
 
-    fn painted(name: ngt_core::config::ThemeName) -> crate::Theme {
-        crate::Theme::new(ngt_core::config::IconSet::Unicode, true)
+    fn painted(name: gic_core::config::ThemeName) -> crate::Theme {
+        crate::Theme::new(gic_core::config::IconSet::Unicode, true)
             .truecolor(true)
             .look(name, false)
     }
@@ -4874,7 +4874,7 @@ mod tests {
     /// folds (`b`).
     #[test]
     fn cached_texts_are_built_again_for_a_width_a_theme_and_a_review() {
-        use ngt_core::config::ThemeName;
+        use gic_core::config::ThemeName;
         let (primer, kanagawa) = (painted(ThemeName::Primer), painted(ThemeName::Kanagawa));
         assert_ne!(primer.muted, kanagawa.muted, "the themes differ");
         let one = pr_view(vec![review("ann", 120_000)]);
@@ -4911,7 +4911,7 @@ mod tests {
     /// comments, while the rest of each comment stays cached.
     #[test]
     fn cached_comments_and_reviews_say_their_new_age_each_second() {
-        let t = painted(ngt_core::config::ThemeName::Primer);
+        let t = painted(gic_core::config::ThemeName::Primer);
         let view = pr_view(vec![review("ann", 59_000)]);
         for full in [false, true] {
             let v = opened(&view, full);

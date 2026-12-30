@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "searched(IconSet::Unicode).screen(200, 50)"
 ---
-" ngt · Needs my review › #4812 › diff                                                                                                                                                     synced 2m ago "
+" gic · Needs my review › #4812 › diff                                                                                                                                                     synced 2m ago "
 "                                                                                                                                                                                                        "
 "  CONTEXT                               NAVIGATE                        ACT                             VIEW                            GO TO                           MORE                            "
 "  account  torben@github.com            esc clear filter                a thread        V mark viewed   /   filter      w wrap          : command       T path          enter open      E whole file    "

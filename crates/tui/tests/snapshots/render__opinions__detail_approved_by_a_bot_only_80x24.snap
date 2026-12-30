@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "opened_with(copilot_approved()).screen(80, 24)"
 ---
-" ngt · Needs my review › #4812                                   STALE · 1m ago "
+" gic · Needs my review › #4812                                   STALE · 1m ago "
 " Fix token refresh race in session middleware                                   "
 " org/api-gateway#4812 · open · by mkoenig · opened 5d ago, updated 12m ago      "
 " (as of 2m ago)                                                                 "

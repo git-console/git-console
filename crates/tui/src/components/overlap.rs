@@ -8,13 +8,13 @@ use std::cell::Cell;
 use std::sync::Arc;
 
 use crossterm::event::KeyCode;
-use ngt_core::cache::PrSummary;
-use ngt_core::filter::{OverlapPr, Query};
-use ngt_core::overlap::{Map, Why};
-use ngt_core::scope::People;
-use ngt_core::session::{Command, Update};
-use ngt_core::web::Page;
-use ngt_proto::Mergeable;
+use gic_core::cache::PrSummary;
+use gic_core::filter::{OverlapPr, Query};
+use gic_core::overlap::{Map, Why};
+use gic_core::scope::People;
+use gic_core::session::{Command, Update};
+use gic_core::web::Page;
+use gic_proto::Mergeable;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
@@ -260,7 +260,7 @@ impl Row {
 /// The chosen PR, and the group it was chosen in: a PR can be in two
 /// (review of #557), and a new map can list them in another order.
 struct Pick {
-    id: ngt_proto::PrId,
+    id: gic_proto::PrId,
     group: Option<(Arc<Map>, usize)>,
 }
 
@@ -293,7 +293,7 @@ pub struct OverlapView {
     /// A section syncs now (NEX-157).
     syncing: bool,
     /// The scope (NEX-321): the session reads the map under it.
-    scope: ngt_core::scope::Active,
+    scope: gic_core::scope::Active,
     /// The viewer's login, once the account is known (NEX-441).
     me: Option<String>,
     /// Every row, built once per map; only the rows on screen are drawn.
@@ -318,7 +318,7 @@ pub struct OverlapView {
     /// map.
     lower: Vec<Vec<String>>,
     /// The values the session sent, for the filter's popup (NEX-179).
-    values: Arc<ngt_core::complete::Values>,
+    values: Arc<gic_core::complete::Values>,
     widest: Widest,
 }
 
@@ -329,7 +329,7 @@ impl OverlapView {
             map: None,
             error: None,
             syncing: false,
-            scope: ngt_core::scope::Active::Off,
+            scope: gic_core::scope::Active::Off,
             me: None,
             rows: Vec::new(),
             list: Rows::default(),
@@ -378,10 +378,10 @@ impl OverlapView {
             _ => (None, None),
         };
         // GitHub's own state against the base, in the PR view's words:
-        // ngt does not guess one between two PRs. The stored detail
+        // gic does not guess one between two PRs. The stored detail
         // answers when the row holds none.
         let onto = base.map_or_else(|| "its base".to_owned(), clean);
-        let mergeable = ngt_core::merge::mergeable(pr, self.pane.detail_of(&pr.id));
+        let mergeable = gic_core::merge::mergeable(pr, self.pane.detail_of(&pr.id));
         let (glyph, style, words) = match mergeable {
             None => (
                 t.icons.unknown,
@@ -835,7 +835,7 @@ impl OverlapView {
                 Span::styled(
                     format!(
                         " · files not read, or more than {} · they may overlap",
-                        ngt_core::files::FIRST_PAGE
+                        gic_core::files::FIRST_PAGE
                     ),
                     t.muted,
                 ),
@@ -948,7 +948,7 @@ impl Component for OverlapView {
     }
 
     /// `--repo` names one repo, read whatever the scope (NEX-321).
-    fn outside_scope(&self, scope: &ngt_core::scope::Scope) -> bool {
+    fn outside_scope(&self, scope: &gic_core::scope::Scope) -> bool {
         self.repo.as_deref().is_some_and(|r| !scope.holds(r))
     }
 

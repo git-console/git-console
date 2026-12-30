@@ -1,5 +1,5 @@
 [package]
-name = "ngt-github"
+name = "gic-github"
 description = "GitHub provider: our own small GraphQL client (ADRs 0008, 0013)"
 version.workspace = true
 edition.workspace = true
@@ -9,8 +9,8 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-ngt-core.workspace = true
-ngt-proto.workspace = true
+gic-core.workspace = true
+gic-proto.workspace = true
 reqwest.workspace = true
 rustls.workspace = true
 secrecy.workspace = true

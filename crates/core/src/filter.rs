@@ -20,7 +20,7 @@
 //!   from a fixed list.
 //! - `|` inside a term is OR (`repo:api|web`, as in fzf; NEX-159).
 //! - `-term` excludes.
-//! - A value ngt does not know (CI not read, a merge check GitHub has not
+//! - A value gic does not know (CI not read, a merge check GitHub has not
 //!   finished, a PR not linked) matches neither a term nor its negation:
 //!   `-is:conflict` never shows a PR as free of conflicts when that is
 //!   not known, and `-ci:fail` never shows unknown CI as "not failing".
@@ -40,7 +40,7 @@
 use std::borrow::Cow;
 use std::marker::PhantomData;
 
-use ngt_proto::{AuthorKind, CiState, Mergeable, PrState, ReviewDecision};
+use gic_proto::{AuthorKind, CiState, Mergeable, PrState, ReviewDecision};
 
 use crate::cache::PrSummary;
 use crate::ci::CiNow;
@@ -723,7 +723,7 @@ fn is(value: &str, pr: &PrSummary) -> Option<bool> {
         "conflict" => match pr.details.as_ref().and_then(|d| d.mergeable) {
             Some((Mergeable::Conflicting, _)) => true,
             Some((Mergeable::Mergeable, _)) => false,
-            // GitHub still checks, or ngt did not read it for this head.
+            // GitHub still checks, or gic did not read it for this head.
             Some((Mergeable::Unknown, _)) | None => return None,
         },
         _ => return None,
@@ -764,7 +764,7 @@ fn ci_is(value: &str, ci: Option<CiNow>, runs: Option<crate::checks::Runs>) -> O
 
 /// `ci:pending`, `ci:running` or `ci:waiting` of CI that has not
 /// finished as `ci::unfinished` says it (#876), in every view. Pending
-/// is on neither side of `ci:running` and `ci:waiting`: ngt does not
+/// is on neither side of `ci:running` and `ci:waiting`: gic does not
 /// know which one is true.
 fn unfinished_is(value: &str, ci: Option<crate::ci::Unfinished>) -> Option<bool> {
     use crate::ci::Unfinished;
@@ -825,7 +825,7 @@ const EVENT_FIELDS: &[Field] = &[
     values("is", &["new", "bot"]),
 ];
 
-/// An event's kind as `kind:` names it; `None` for a kind ngt does not
+/// An event's kind as `kind:` names it; `None` for a kind gic does not
 /// know yet. The CLI's human output says it the same way (NEX-224).
 pub fn event_kind(kind: &str) -> Option<&'static str> {
     Some(match kind {
@@ -1376,7 +1376,7 @@ const NEXT_FIELDS: &[Field] = &[
 
 /// The values of `approval:` (#672, doc 68 bet 3): every approval that
 /// counts is on an older commit; the head's approvals are bots' only;
-/// ngt does not know.
+/// gic does not know.
 pub const APPROVAL: &[&str] = &["old", "bot", "unknown"];
 
 /// A row of `:next`'s YOUR ISSUES (NEX-426) under `:next`'s filter: the
@@ -1718,7 +1718,7 @@ impl Fields for BoardItem<'_> {
                 "pending" | "running" | "waiting" => unfinished_is(value, r.unfinished()),
                 _ => Some(state(Some(r.ci)) == value),
             },
-            // Red now, or green on a retry that ngt saw fail first.
+            // Red now, or green on a retry that gic saw fail first.
             ("ci", Self::Branch { red: true, .. }) => Some(value == "fail"),
             ("ci", Self::Branch { red: false, .. }) => Some(matches!(value, "pass" | "retried")),
             ("ci", Self::Queue(q)) => match q.pr.details.as_ref().map(|d| d.ci(now_ms)) {
@@ -2568,7 +2568,7 @@ mod tests {
     }
     use crate::ci::{DAY_MS, Retention};
     use crate::review::Opinions;
-    use ngt_proto::{Host, PrId, PrRef};
+    use gic_proto::{Host, PrId, PrRef};
 
     const NOW: i64 = 400 * DAY_MS;
 
@@ -3376,7 +3376,7 @@ mod tests {
                 after_oid: Some("a".repeat(40)),
                 actor_login: actor.map(str::to_owned),
                 actor_db_id: None,
-                actor_kind: ngt_proto::AuthorKind::Unknown,
+                actor_kind: gic_proto::AuthorKind::Unknown,
                 occurred_at: String::new(),
                 occurred_at_ms: 0,
             },
@@ -3603,7 +3603,7 @@ mod tests {
         rows[0].pr_facts = Some(crate::landed::PrFacts {
             title: "Fix the race".into(),
             author_login: Some("mkoenig".into()),
-            author_kind: ngt_proto::AuthorKind::User,
+            author_kind: gic_proto::AuthorKind::User,
             person_reviewed: None,
         });
         rows[2].kind = "merge_queue_merge".into();
@@ -3683,7 +3683,7 @@ mod tests {
         assert_eq!(ids("#40"), [4]);
         // NEX-262: the PR author's kind; a row without it is neither.
         let mut bot = rows[0].pr_facts.clone().unwrap();
-        bot.author_kind = ngt_proto::AuthorKind::Bot;
+        bot.author_kind = gic_proto::AuthorKind::Bot;
         rows[3].pr_facts = Some(bot);
         let ids = |line: &str| {
             query(&rows, line, |r: &LandedRow| {
@@ -3784,7 +3784,7 @@ mod tests {
         let facts = |person_reviewed| crate::landed::PrFacts {
             title: "Fix the race".into(),
             author_login: Some("mkoenig".into()),
-            author_kind: ngt_proto::AuthorKind::User,
+            author_kind: gic_proto::AuthorKind::User,
             person_reviewed,
         };
         let mut rows = vec![
@@ -3938,7 +3938,7 @@ mod tests {
             row(2, Some(false), Some(true), None),
             row(3, Some(false), Some(false), None),
             row(4, None, None, Some(Why::Cut)),
-            // An approver of the head of a type ngt does not know.
+            // An approver of the head of a type gic does not know.
             row(5, Some(false), None, Some(Why::KindNotKnown)),
         ];
         let ids = |line: &str| query(&rows, line, |r: &NextRow| r.pr.id.number);
@@ -4058,7 +4058,7 @@ mod tests {
     }
 
     /// NEX-376: activity's `author-kind:` is the actor's kind as GitHub
-    /// types the account; an event stored before ngt read it is on
+    /// types the account; an event stored before gic read it is on
     /// neither side, also in a "By PR" group.
     #[test]
     fn events_filter_by_actor_kind() {
@@ -4301,7 +4301,7 @@ mod tests {
     /// #870: landed takes `ci:running` and `ci:waiting` with the board's
     /// meanings, read from the stored runs, and `ci:pending` is any CI
     /// that has not finished. A landing whose CI has not finished where
-    /// ngt does not know whether it runs or waits is `pending` only: on
+    /// gic does not know whether it runs or waits is `pending` only: on
     /// neither side of `running` and `waiting`. `f` offers `pending`.
     #[test]
     fn landed_rows_take_the_boards_ci_words() {
@@ -4333,7 +4333,7 @@ mod tests {
     /// #870: landed takes the board's `ci:retried`: it passes, and a
     /// workflow's newest attempt passed after a failed attempt on the
     /// same commit. CI not known, or a re-run that passed whose earlier
-    /// attempt ngt has not read, is on neither side. A branch tip says
+    /// attempt gic has not read, is on neither side. A branch tip says
     /// the same on the board.
     #[test]
     fn landed_rows_take_ci_retried() {

@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: screen
 ---
-" ngt · queue › #1204 compare since you looked 2h ago                   updating "
+" gic · queue › #1204 compare since you looked 2h ago                   updating "
 " org/billing#1204 · since you looked 2h ago  Handle Stripe webhook retries      "
 " idempotently                                                                   "
 " Reading the compare of seen and now⋯                                           "

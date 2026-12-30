@@ -4,8 +4,8 @@
 //! it. The preview (or the detail below) lists each streak. Every number
 //! comes from core's `landed::health`; what is not known says so.
 
-use ngt_core::landed::PrLink;
-use ngt_core::landed::health::{Check, How, NotCurrent, Now, Point, Skip, Streak};
+use gic_core::landed::PrLink;
+use gic_core::landed::health::{Check, How, NotCurrent, Now, Point, Skip, Streak};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
@@ -240,7 +240,7 @@ pub(super) fn legend(
     if checks.iter().any(|c| c.retries.is_none()) {
         out.push(Line::styled(
             format!(
-                "{pad}{} not known: ngt reads re-runs of Actions only",
+                "{pad}{} not known: gic reads re-runs of Actions only",
                 t.icons.unknown
             ),
             t.muted,
@@ -383,7 +383,7 @@ fn retry_words(c: &Check, t: &Theme) -> String {
     match c.retries {
         Some(n) => format!("retry {n}"),
         None => format!(
-            "retry {} · ngt reads re-runs of Actions only",
+            "retry {} · gic reads re-runs of Actions only",
             t.icons.unknown
         ),
     }
@@ -495,7 +495,7 @@ pub(super) fn footer(c: &Check, since_ms: i64, ctx: &Ctx<'_>) -> Vec<Line<'stati
 /// its repo unless the feed reads one. `None`: the name cannot be
 /// written as a filter word.
 pub(super) fn landings_filter(c: &Check, one_repo: bool) -> Option<String> {
-    use ngt_core::filter::{facet_word, writable};
+    use gic_core::filter::{facet_word, writable};
     if !writable(&c.name) {
         return None;
     }

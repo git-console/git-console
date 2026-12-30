@@ -17,13 +17,13 @@
 //! ratatui#1997. `timelineItems.totalCount` ignores `itemTypes`: the
 //! count of the kinds asked is `filteredCount`.
 
-use ngt_core::diff::FileStatus;
-use ngt_core::xray::versions::{CiState, EventKind, Facts, Review, ReviewState, TimelineEvent};
-use ngt_core::xray::{
+use gic_core::diff::FileStatus;
+use gic_core::xray::versions::{CiState, EventKind, Facts, Review, ReviewState, TimelineEvent};
+use gic_core::xray::{
     COMMIT_FILE_PAGES, COMMIT_PAGE, Commit, CommitFacts, CommitFile, CommitFiles, CommitList,
     LineCounts, MAX_COMMIT_FILES, MAX_COMMITS,
 };
-use ngt_core::{Error, Result};
+use gic_core::{Error, Result};
 use serde::Deserialize;
 
 use crate::client::Client;
@@ -198,7 +198,7 @@ fn login(user: Option<User>) -> Option<String> {
     user.map(|u| u.login).filter(|l| !l.is_empty())
 }
 
-/// GitHub's rollup state; a word ngt does not know is not known.
+/// GitHub's rollup state; a word gic does not know is not known.
 fn ci(rollup: Option<Rollup>) -> Option<CiState> {
     rollup.and_then(|r| CiState::parse(&r.state))
 }
@@ -274,7 +274,7 @@ fn read_versions(
     let mut kept = Vec::with_capacity(reviews.nodes.len());
     for r in reviews.nodes {
         let r = r.ok_or_else(|| bad(host, "review"))?;
-        // A draft is not given yet; a state new to ngt says nothing.
+        // A draft is not given yet; a state new to gic says nothing.
         let Some(state) = ReviewState::parse(&r.state) else {
             continue;
         };
@@ -718,7 +718,7 @@ mod tests {
         let err = read_page("h", data(&answer(vec![serde_json::Value::Null])), false).unwrap_err();
         assert!(err.to_string().contains("commit"), "{err}");
         let gone = read_page("h", data(r#"{"data":{"node":null}}"#), true).unwrap_err();
-        assert_eq!(gone.code(), ngt_core::ErrorCode::NotFound);
+        assert_eq!(gone.code(), gic_core::ErrorCode::NotFound);
     }
     /// A scratch cache that holds a real PR's detail.
     async fn cache_with(
@@ -726,16 +726,16 @@ mod tests {
         detail: &str,
     ) -> (
         std::path::PathBuf,
-        ngt_core::cache::Cache,
-        ngt_proto::PrId,
+        gic_core::cache::Cache,
+        gic_proto::PrId,
         u64,
     ) {
-        use ngt_core::cache::{Cache, Owner};
-        use ngt_proto::Host;
-        let dir = std::env::temp_dir().join(format!("ngt-github-{name}-{}", std::process::id()));
+        use gic_core::cache::{Cache, Owner};
+        use gic_proto::Host;
+        let dir = std::env::temp_dir().join(format!("gic-github-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let owner = Owner {
-            account: ngt_proto::AccountId {
+            account: gic_proto::AccountId {
                 host: Host::github_com(),
                 user_db_id: 1,
             },
@@ -751,7 +751,7 @@ mod tests {
         let (repo, number, repo_db_id) =
             (d.pr.repo.full_name.clone(), d.pr.number, d.pr.repo.db_id);
         cache
-            .record_pr_detail(ngt_core::time::now_ms(), d)
+            .record_pr_detail(gic_core::time::now_ms(), d)
             .await
             .unwrap();
         let id = cache.find_pr(repo, number).await.unwrap().unwrap();
@@ -766,14 +766,14 @@ mod tests {
         detail: &str,
         commits: &str,
         activity: Option<(&str, i64)>,
-    ) -> ngt_core::xray::Versions {
+    ) -> gic_core::xray::Versions {
         let (dir, cache, id, repo_db_id) = cache_with(name, detail).await;
         // A day after the fixtures were read: the store drops events older
         // than its window, so the real clock would empty them in time.
         let now = crate::time::parse_ms("2026-10-22T10:00:00Z").unwrap();
         if let Some((answer, covered_from_ms)) = activity {
             let events = crate::activity::from_answer(answer, repo_db_id).unwrap();
-            let run = ngt_core::events::RepoEvents {
+            let run = gic_core::events::RepoEvents {
                 repo_db_id,
                 events,
                 etag: None,
@@ -794,8 +794,8 @@ mod tests {
     /// (number, after, how, head's first 7, commits).
     type Shape<'a> = (Option<u32>, Option<u32>, &'a str, String, String);
 
-    fn shape(v: &ngt_core::xray::Versions) -> Vec<Shape<'_>> {
-        use ngt_core::xray::versions::Commits;
+    fn shape(v: &gic_core::xray::Versions) -> Vec<Shape<'_>> {
+        use gic_core::xray::versions::Commits;
         v.versions
             .iter()
             .map(|x| {
@@ -863,14 +863,14 @@ mod tests {
     /// a review with no commit is not placed: no version's end is known.
     #[test]
     fn k8s_108639_has_collected_versions() {
-        use ngt_core::xray::versions::MyReview;
+        use gic_core::xray::versions::MyReview;
         let list = from_answer(
             include_str!("../tests/fixtures/pr_commits_k8s_108639.json"),
-            ngt_core::time::now_ms(),
+            gic_core::time::now_ms(),
         )
         .unwrap();
         let facts = list.versions.clone().unwrap();
-        let v = ngt_core::xray::Versions::derive(&list, &facts, None, &MyReview::NotKnown);
+        let v = gic_core::xray::Versions::derive(&list, &facts, None, &MyReview::NotKnown);
         let s = shape(&v);
         assert_eq!(s.len(), 8);
         assert!(s[..7].iter().all(|x| x.4 == "collected" && x.0.is_some()));
@@ -951,7 +951,7 @@ mod tests {
         )
         .await;
         let gone = "3c855955d2c6718cd8545f4a310a15bde278457a";
-        let now = ngt_core::time::now_ms();
+        let now = gic_core::time::now_ms();
         let on_main = from_answer(
             include_str!("../tests/fixtures/pr_commits_prek_3014_main.json"),
             now,
@@ -1008,7 +1008,7 @@ mod tests {
     /// not older, so it is not read again.
     #[tokio::test]
     async fn prek_3014_the_detail_names_the_base_the_list_follows() {
-        use ngt_core::xray::Differs;
+        use gic_core::xray::Differs;
         let detail = include_str!("../tests/fixtures/pr_detail_prek_3014.json");
         let (main_base, new_base) = (
             "42eefe828ad131dea050450d56d378deacaad340",
@@ -1018,7 +1018,7 @@ mod tests {
         let field = |oid: &str| format!("\"baseRefOid\":\"{oid}\"");
         assert_eq!(detail.matches(&field(new_base)).count(), 1);
         let before = detail.replace(&field(new_base), &field(main_base));
-        let now = ngt_core::time::now_ms();
+        let now = gic_core::time::now_ms();
         let on_main = from_answer(
             include_str!("../tests/fixtures/pr_commits_prek_3014_main.json"),
             now - 60_000,

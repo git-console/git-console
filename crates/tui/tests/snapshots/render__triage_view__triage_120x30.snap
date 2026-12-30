@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(120, 30)"
 ---
-" ngt · torben@github.com  PRs  Q queue  [issues]  L landed  M CI  A activity                              synced 1m ago "
+" gic · torben@github.com  PRs  Q queue  [issues]  L landed  M CI  A activity                              synced 1m ago "
 " 1 Assigned ?   2 Reported ?   3 Mentioned ?   [4 Triage 7]  ── 5 repos · oldest wait first ────────────────────────────"
 " WAIT  REPO            # TITLE                                REPORTER  LAST        WHY                                 "
 "  REPORTER REPLIED  1                                                                                                   "
@@ -23,7 +23,7 @@ expression: "h.screen(120, 30)"
 "  ▸ WAITING ON REPORTER 3 · longest 12d                                                                                 "
 "  ▸ SNOOZED 2 · next wakes in 1d                                                                                        "
 "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────"
-" Tax ID missing on PDF invoices   ochre-labs/billing#1219 · open · pia-lund · first-time contributor · 3d ago           "
+" Tax ID missing on PDF invoices   ochre_labs/billing#1219 · open · pia-lund · first-time contributor · 3d ago           "
 " Member   no reply yet · waits 3d                            Type     not set · assign nobody                           "
 " Reporter opened 3d ago, no comment since                    Similar  #1190 Invoice sync fails on a 502 closed · done   "
 " Comments 0 member · 0 reporter · 1 bot · 0 other            Similar  #1102 Tax ID field on invoices open               "

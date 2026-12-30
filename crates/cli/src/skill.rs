@@ -1,23 +1,23 @@
-//! `ngt skill install` (NEX-164): write the skill, say what was written,
+//! `gic skill install` (NEX-164): write the skill, say what was written,
 //! and how to add the MCP server (NEX-174).
 
 use std::path::Path;
 
 use clap::CommandFactory;
-use ngt_core::grammar::{SkillInstallArgs, SkillUninstallArgs};
-use ngt_core::skill::{self, Action, Report};
-use ngt_core::{Error, Result};
+use gic_core::grammar::{SkillInstallArgs, SkillUninstallArgs};
+use gic_core::skill::{self, Action, Report};
+use gic_core::{Error, Result};
 
 use crate::output::OutputMode;
 use crate::{Cli, Printed};
 
-/// The setup lines, shared with `ngt mcp --help` (NEX-224).
-pub use ngt_core::skill::{MCP_SETUP, MCP_SETUP_NOTE};
+/// The setup lines, shared with `gic mcp --help` (NEX-224).
+pub use gic_core::skill::{MCP_SETUP, MCP_SETUP_NOTE};
 
-/// Said while ngt has no `mcp` command.
-const NO_MCP: &str = "ngt has no MCP server yet; agents run the ngt commands that the skill names.";
+/// Said while gic has no `mcp` command.
+const NO_MCP: &str = "gic has no MCP server yet; agents run the gic commands that the skill names.";
 
-/// Whether this ngt has `ngt mcp`: the setup lines name it.
+/// Whether this gic has `gic mcp`: the setup lines name it.
 pub fn has_mcp() -> bool {
     Cli::command().find_subcommand("mcp").is_some()
 }
@@ -77,14 +77,14 @@ pub fn render_uninstall(report: &Report, out: OutputMode) -> String {
     }
     if report.outcome != "uninstalled" {
         let mut lines =
-            vec!["Nothing was removed. These files changed since ngt wrote them:".to_owned()];
+            vec!["Nothing was removed. These files changed since gic wrote them:".to_owned()];
         for f in report.files.iter().filter(|f| f.action == Action::Refuse) {
             lines.push(format!("  {}", f.path));
         }
         lines.push("To remove them too, run the command again with --force.".into());
         return lines.join("\n");
     }
-    let mut lines = vec![format!("The ngt skill ({} scope):", report.scope)];
+    let mut lines = vec![format!("The gic skill ({} scope):", report.scope)];
     for f in &report.files {
         let verb = if f.action == Action::Remove {
             "removed"
@@ -97,7 +97,7 @@ pub fn render_uninstall(report: &Report, out: OutputMode) -> String {
     lines.push(String::new());
     lines.push(
         "The MCP server stays in each client that you added it to: remove it there (Claude \
-         Code: claude mcp remove ngt)."
+         Code: claude mcp remove gic)."
             .into(),
     );
     lines.join("\n")
@@ -134,17 +134,17 @@ pub fn render(report: &Report, out: OutputMode, mcp: bool) -> String {
         }
         OutputMode::Human if !installed => {
             let mut lines =
-                vec!["Nothing was written. These files changed since ngt wrote them:".to_owned()];
+                vec!["Nothing was written. These files changed since gic wrote them:".to_owned()];
             for f in report.files.iter().filter(|f| f.action == Action::Refuse) {
                 lines.push(format!("  {}", f.path));
             }
             lines.push(
-                "To replace them with this ngt's skill, run the command again with --force.".into(),
+                "To replace them with this gic's skill, run the command again with --force.".into(),
             );
             lines.join("\n")
         }
         OutputMode::Human => {
-            let mut lines = vec![format!("The ngt skill ({} scope):", report.scope)];
+            let mut lines = vec![format!("The gic skill ({} scope):", report.scope)];
             for f in &report.files {
                 let verb = match f.action {
                     Action::Create => "created",
@@ -175,25 +175,25 @@ pub fn render(report: &Report, out: OutputMode, mcp: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ngt_core::skill::FileReport;
+    use gic_core::skill::FileReport;
 
     fn report(outcome: &'static str, action: Action) -> Report {
         Report {
-            skill: "ngt",
+            skill: "gic",
             scope: "user",
             outcome,
             files: vec![FileReport {
                 agents: vec!["codex", "copilot"],
-                path: "/home/me/.agents/skills/ngt/SKILL.md".into(),
+                path: "/home/me/.agents/skills/gic/SKILL.md".into(),
                 action,
             }],
         }
     }
 
-    /// The MCP lines show once ngt has `ngt mcp` (NEX-174), and it has.
+    /// The MCP lines show once gic has `gic mcp` (NEX-174), and it has.
     #[test]
-    fn mcp_setup_shows_only_when_ngt_has_mcp() {
-        assert!(has_mcp(), "the setup lines name `ngt mcp`");
+    fn mcp_setup_shows_only_when_gic_has_mcp() {
+        assert!(has_mcp(), "the setup lines name `gic mcp`");
         let r = report("installed", Action::Create);
         let human = render(&r, OutputMode::Human, false);
         assert!(human.contains("no MCP server yet"), "{human}");
@@ -207,7 +207,7 @@ mod tests {
         assert_eq!(json["mcp"]["setup"][1]["command"], MCP_SETUP[1].1);
     }
 
-    /// NEX-224: `ngt mcp --help` and `skill install` print the same
+    /// NEX-224: `gic mcp --help` and `skill install` print the same
     /// Claude Code line for this system, whole on one row of the wrapped
     /// help, and the same note.
     #[test]
@@ -217,7 +217,7 @@ mod tests {
         let mut root = Cli::command();
         root.build();
         let help = root.find_subcommand_mut("mcp").unwrap().render_long_help();
-        let help = ngt_core::grammar::wrap_help(&help.to_string(), 100);
+        let help = gic_core::grammar::wrap_help(&help.to_string(), 100);
         assert!(help.lines().any(|l| l == format!("  {line}")), "{help}");
         let r = report("installed", Action::Create);
         let human = render(&r, OutputMode::Human, true);
@@ -246,7 +246,7 @@ mod tests {
         }
         assert_eq!(
             String::from_utf8(bytes).unwrap(),
-            r#"{"command":"ngt","args":["mcp"]}"#
+            r#"{"command":"gic","args":["mcp"]}"#
         );
     }
 
@@ -255,7 +255,7 @@ mod tests {
         let text = render(&report("refused", Action::Refuse), OutputMode::Human, true);
         assert!(text.starts_with("Nothing was written."), "{text}");
         assert!(
-            text.contains("/home/me/.agents/skills/ngt/SKILL.md"),
+            text.contains("/home/me/.agents/skills/gic/SKILL.md"),
             "{text}"
         );
         assert!(text.contains("--force"), "{text}");
@@ -271,7 +271,7 @@ mod tests {
         );
         assert!(
             text.contains(
-                "  updated    /home/me/.agents/skills/ngt/SKILL.md  (Codex, GitHub Copilot)"
+                "  updated    /home/me/.agents/skills/gic/SKILL.md  (Codex, GitHub Copilot)"
             ),
             "{text}"
         );

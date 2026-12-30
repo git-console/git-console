@@ -53,7 +53,7 @@ fn held_by(number: u64, merged: bool, merge_oid: Option<&str>) -> CommitPr {
         number,
         title: Some(format!("PR {number}")),
         author: Some("a".into()),
-        author_kind: ngt_proto::AuthorKind::User,
+        author_kind: gic_proto::AuthorKind::User,
         merged,
         merged_at_ms: merged.then_some(MERGED_AT),
         merge_oid: merge_oid.map(str::to_owned),
@@ -77,7 +77,7 @@ fn thread(path: &str, body: &str, resolved: bool) -> crate::cache::ThreadRecord 
         comments: vec![crate::cache::CommentRecord {
             db_id: body.len() as u64 + 1,
             author_login: Some("lena".into()),
-            author_kind: ngt_proto::AuthorKind::User,
+            author_kind: gic_proto::AuthorKind::User,
             body: body.into(),
             created_at_ms: 5,
             published_at_ms: None,
@@ -515,7 +515,7 @@ async fn land(cache: &Cache, oid: &str, link: crate::landed::PrLink, now: i64) {
             pr_facts: matches!(link, PrLink::Pr(_)).then(|| PrFacts {
                 title: "Stored title".into(),
                 author_login: Some("sam".into()),
-                author_kind: ngt_proto::AuthorKind::User,
+                author_kind: gic_proto::AuthorKind::User,
                 person_reviewed: None,
             }),
             reverts: crate::landed::RevertRead::None,
@@ -550,7 +550,7 @@ fn landed_event(at: i64) -> crate::events::EventRecord {
         after_oid: None,
         actor_login: None,
         actor_db_id: None,
-        actor_kind: ngt_proto::AuthorKind::Unknown,
+        actor_kind: gic_proto::AuthorKind::Unknown,
         occurred_at: "2026-09-26T10:00:00Z".into(),
         occurred_at_ms: at,
     }

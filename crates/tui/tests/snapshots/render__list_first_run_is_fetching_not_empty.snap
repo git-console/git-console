@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "Harness::new(IconSet::Unicode).screen(80, 12)"
 ---
-" ngt  [PRs]  Q queue  I issues  L landed  M CI  A activity         not read yet "
+" gic  [PRs]  Q queue  I issues  L landed  M CI  A activity         not read yet "
 " [1 Needs my review ?]  2 My PRs ?   3 ?   4 ?   ── sort: updated ▾ ────────────"
 " Reading the stored PRs⋯                                                        "
 "                                                                                "

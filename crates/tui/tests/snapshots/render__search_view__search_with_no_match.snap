@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(80, 24)"
 ---
-" ngt · search                                                      not read yet "
+" gic · search                                                      not read yet "
 " search zzz                                                                     "
 "                                                                                "
 "                                                                                "

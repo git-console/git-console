@@ -1,5 +1,5 @@
 //! Compare two versions of a PR (NEX-233, part 2). See
-//! `ngt_core::xray::compare` for what each case means.
+//! `gic_core::xray::compare` for what each case means.
 //!
 //! Steps, each a small request:
 //! 1. `START` (GraphQL, 1 point): the PR's base, its repo's node ID and
@@ -26,10 +26,10 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use ngt_core::diff::FileStatus;
-use ngt_core::review::FileChangeKind;
-use ngt_core::xray::compare::{Ask, Compare, CompareFile, How, Lines, MAX_FILES};
-use ngt_core::{Error, Result};
+use gic_core::diff::FileStatus;
+use gic_core::review::FileChangeKind;
+use gic_core::xray::compare::{Ask, Compare, CompareFile, How, Lines, MAX_FILES};
+use gic_core::{Error, Result};
 use serde::Deserialize;
 
 use crate::client::Client;
@@ -87,7 +87,7 @@ struct Oid {
     oid: String,
 }
 
-/// A REST compare, as much as ngt reads of it.
+/// A REST compare, as much as gic reads of it.
 #[derive(Debug, Deserialize)]
 struct RestCompare {
     status: String,
@@ -196,7 +196,7 @@ pub async fn compare_versions(
         .filter(|o| is_oid(o))
         .ok_or_else(|| bad(client, "base"))?;
     let repo = node.repository.ok_or_else(|| bad(client, "repository"))?;
-    use ngt_core::xray::compare::{HEAD_GONE, OLD_HEAD_GONE};
+    use gic_core::xray::compare::{HEAD_GONE, OLD_HEAD_GONE};
     let tree = |c: Option<WithTree>| c.and_then(|c| c.tree).map(|t| t.oid);
     // Which head is gone (NEX-314): a force push's old head is the one
     // GitHub collects.
@@ -253,7 +253,7 @@ pub async fn compare_versions(
             let own_a = memo.read(client, ask.repo_db_id, base_a, a).await?;
             let own_b = memo.read(client, ask.repo_db_id, base_b, b).await?;
             let (mut files, complete, own_complete) =
-                ngt_core::xray::compare::own_files(walked, walk_complete, &own_a, &own_b);
+                gic_core::xray::compare::own_files(walked, walk_complete, &own_a, &own_b);
             let commits = [base_a.as_str(), a, base_b.as_str(), b];
             let read = Rebases {
                 full_name: &ask.full_name,
@@ -352,7 +352,7 @@ pub struct OwnMemo(std::sync::Mutex<std::collections::VecDeque<(OwnKey, OwnRead)
 
 /// A repo by numeric ID, a merge base and a head.
 type OwnKey = (u64, String, String);
-type OwnRead = std::sync::Arc<ngt_core::xray::compare::OwnChange>;
+type OwnRead = std::sync::Arc<gic_core::xray::compare::OwnChange>;
 
 impl OwnMemo {
     pub const KEPT: usize = 6;
@@ -364,7 +364,7 @@ impl OwnMemo {
         repo_db_id: u64,
         base: &str,
         head: &str,
-    ) -> Result<std::sync::Arc<ngt_core::xray::compare::OwnChange>> {
+    ) -> Result<std::sync::Arc<gic_core::xray::compare::OwnChange>> {
         let key = (repo_db_id, base.to_owned(), head.to_owned());
         let kept = |m: &Self| {
             m.0.lock()
@@ -395,7 +395,7 @@ pub async fn own_change(
     repo_db_id: u64,
     base: &str,
     head: &str,
-) -> Result<ngt_core::xray::compare::OwnChange> {
+) -> Result<gic_core::xray::compare::OwnChange> {
     if !is_oid(base) || !is_oid(head) || base == head {
         return Err(Error::Internal("a compare needs two object IDs".into()));
     }
@@ -408,7 +408,7 @@ pub async fn own_change(
     let complete = listed.len() < MAX_FILES;
     let files = listed
         .into_iter()
-        .map(|f| ngt_core::xray::compare::OwnFile {
+        .map(|f| gic_core::xray::compare::OwnFile {
             lines: pushed_lines(&f),
             blob: f.sha.map(|s| s.to_ascii_lowercase()).filter(|s| is_oid(s)),
             status: FileStatus::parse(&f.status),
@@ -417,7 +417,7 @@ pub async fn own_change(
             patch: f.patch,
         })
         .collect();
-    Ok(ngt_core::xray::compare::OwnChange { files, complete })
+    Ok(gic_core::xray::compare::OwnChange { files, complete })
 }
 
 /// GitHub's counts of a file, when it gave them.
@@ -713,14 +713,14 @@ async fn fold_rebases(
     client: &Client,
     read: &Rebases<'_>,
     files: &mut [CompareFile],
-    own_a: &ngt_core::xray::compare::OwnChange,
-    own_b: &ngt_core::xray::compare::OwnChange,
+    own_a: &gic_core::xray::compare::OwnChange,
+    own_b: &gic_core::xray::compare::OwnChange,
 ) -> Result<()> {
-    use ngt_core::diff::Blob;
-    use ngt_core::xray::compare::{
+    use gic_core::diff::Blob;
+    use gic_core::xray::compare::{
         MAX_REBASE_CHECKS, REBASE_DEADLINE, rebase_candidates, same_after_rebase,
     };
-    use ngt_core::xray::version_diff::{BlobAt, Fetched};
+    use gic_core::xray::version_diff::{BlobAt, Fetched};
     let todo: Vec<(usize, [String; 4])> = rebase_candidates(files, own_a, own_b)
         .into_iter()
         .filter_map(|i| {

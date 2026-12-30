@@ -1,4 +1,4 @@
-//! `ngt watch pr <PR> --until <state>` (NEX-81): read a PR every
+//! `gic watch pr <PR> --until <state>` (NEX-81): read a PR every
 //! interval and print one line when what an agent waits for changes;
 //! stop when it comes, when the PR closes or merges, or at the timeout.
 //! Built for Claude Code's Monitor tool: every line is an event, so there
@@ -105,7 +105,7 @@ pub struct State {
     /// Every check that has not finished (`Outcome::not_finished`):
     /// `running + queued + pending`. `--until checks` waits on it.
     pub not_finished: usize,
-    /// A state GitHub gave that ngt does not know.
+    /// A state GitHub gave that gic does not know.
     pub unknown: usize,
     /// Every check of the head was read.
     pub checks_complete: bool,
@@ -113,7 +113,7 @@ pub struct State {
     /// checks did not start (NEX-89). `None`: not known for this head.
     pub waiting: Option<u64>,
     /// Whether a required check of the head never reported, and whether
-    /// one runs (`merge::required_open`). `None`: ngt cannot tell.
+    /// one runs (`merge::required_open`). `None`: gic cannot tell.
     pub required_open: Option<(bool, bool)>,
     /// The failed checks' names, sorted, at most 10.
     pub failed_checks: Vec<String>,
@@ -185,11 +185,11 @@ impl State {
     }
 
     /// Why `--until checks` has not come (#692), as fixed codes in a
-    /// fixed order: what has not finished, and what ngt cannot tell.
+    /// fixed order: what has not finished, and what gic cannot tell.
     /// Empty: every check of the head finished. The checks GitHub lists
     /// can all be finished while more are to come: workflows that wait
     /// for a maintainer's approval have no check yet, and a required
-    /// check may not have reported. What ngt cannot tell is a reason
+    /// check may not have reported. What gic cannot tell is a reason
     /// too: it never says "finished" on a guess.
     pub fn not_done(&self) -> Vec<&'static str> {
         let mut why = Vec::new();
@@ -255,7 +255,7 @@ pub fn ends(until: Until, first: &State, now: &State) -> Option<Outcome> {
         _ => {}
     }
     let reached = match until {
-        // Only when ngt can say that nothing is left to run (#692).
+        // Only when gic can say that nothing is left to run (#692).
         Until::Checks => now.not_done().is_empty(),
         Until::Failure => now.failed > 0,
         Until::Ready => now.verdict == "ready",
@@ -494,7 +494,7 @@ mod tests {
     }
 
     /// #692: the checks GitHub lists have all finished, but more are to
-    /// come, or ngt cannot tell. `checks` has not come then, and the
+    /// come, or gic cannot tell. `checks` has not come then, and the
     /// state says why. home-assistant/core#191641 read 2 of 2 passed
     /// while 4 workflows waited for approval and 3 required checks had
     /// not reported.

@@ -25,17 +25,17 @@
 //! - `viewerDefaultMergeMethod` follows the allowed methods (SQUASH when
 //!   only squash is on).
 //! - `closePullRequest` on a closed PR and `reopenPullRequest` on an open
-//!   one answer the PR with no error: ngt refuses them before it asks.
+//!   one answer the PR with no error: gic refuses them before it asks.
 //!   Reopening a merged PR fails ("Could not open the pull request.").
 //! - `requestReviews` for the PR's author, or for a user without access,
-//!   answers the PR with no error and requests nobody. So ngt offers only
+//!   answers the PR with no error and requests nobody. So gic offers only
 //!   people the repo can assign (`assignableUsers`).
 //! - A private repo on the Free plan has no auto-merge (turning it on
 //!   leaves it off) and no merge queue; both mutations then fail with the
 //!   host's words.
 
 use crate::merge::{Blocker, Verdict};
-use ngt_proto::{PrId, PrRef, PrState, ReviewDecision};
+use gic_proto::{PrId, PrRef, PrState, ReviewDecision};
 
 /// What reviewers with write access said last (NEX-151): GitHub's
 /// `latestOpinionatedReviews`, counted. Each reviewer counts once, with
@@ -47,7 +47,7 @@ pub struct Opinions {
     pub changes_requested: u64,
     /// Of those, the ones by bots, as GitHub types each author; the rest
     /// are by users (NEX-237). `None`: not known (an author GitHub gave
-    /// no type for, or read before ngt asked).
+    /// no type for, or read before gic asked).
     pub bots: Option<Bots>,
 }
 
@@ -74,7 +74,7 @@ impl Opinions {
     }
 
     /// The approvals that make "approved" where GitHub gives no decision
-    /// (NEX-168), which is ngt's own reading, not GitHub's verdict:
+    /// (NEX-168), which is gic's own reading, not GitHub's verdict:
     /// people's when the kinds are known, else all (NEX-237).
     pub fn approved_counted(&self) -> u64 {
         self.approved_by_people().unwrap_or(self.approved)
@@ -87,9 +87,9 @@ impl Opinions {
 
     /// Counts approvals and change requests from each latest opinion's
     /// state and author kind. Other states count for nothing: the caller
-    /// refuses states new to ngt first.
-    pub fn count<'a>(list: impl IntoIterator<Item = (&'a str, ngt_proto::AuthorKind)>) -> Self {
-        use ngt_proto::AuthorKind;
+    /// refuses states new to gic first.
+    pub fn count<'a>(list: impl IntoIterator<Item = (&'a str, gic_proto::AuthorKind)>) -> Self {
+        use gic_proto::AuthorKind;
         let mut o = Opinions {
             approved: 0,
             changes_requested: 0,
@@ -126,7 +126,7 @@ impl Opinions {
 /// review required".
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReviewNow {
-    /// Not read, or an answer ngt cannot read.
+    /// Not read, or an answer gic cannot read.
     Unknown,
     /// GitHub's review decision.
     Decision(ReviewDecision),
@@ -283,7 +283,7 @@ pub fn new_replies_in(th: &crate::cache::ThreadRecord, since_ms: i64, me: Option
 /// Whether an open thread waits on the viewer's reply (NEX-161): another
 /// person wrote its last sent comment, and the viewer wrote in it before
 /// or opened the PR (`author`). A pending comment (the viewer's unsent
-/// review) is not sent. `None` when ngt cannot tell: the viewer is not
+/// review) is not sent. `None` when gic cannot tell: the viewer is not
 /// known, or the host cut the thread, so its last comment may be missing.
 pub fn waits_on_me(
     th: &crate::cache::ThreadRecord,
@@ -383,7 +383,7 @@ impl MergeMethod {
         }
     }
 
-    /// `None` for a name new to ngt.
+    /// `None` for a name new to gic.
     pub fn parse(s: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|m| m.as_str() == s)
     }
@@ -416,7 +416,7 @@ pub struct MergeContext {
     /// The viewer may turn it on (`viewerCanEnableAutoMerge`).
     pub can_auto_merge: bool,
     /// `viewerDefaultMergeMethod`: the viewer's last method, or the repo's
-    /// default. `None`: a value new to ngt.
+    /// default. `None`: a value new to gic.
     pub default_method: Option<MergeMethod>,
     /// The methods the repo allows.
     pub allowed: Vec<MergeMethod>,
@@ -434,7 +434,7 @@ pub struct MergeLine {
     pub head: Option<String>,
     pub verdict: Verdict,
     pub blockers: Vec<Blocker>,
-    /// ngt saw every blocker it can know (`merge::sees_all`, NEX-180).
+    /// gic saw every blocker it can know (`merge::sees_all`, NEX-180).
     pub sees_all: bool,
     /// The PR is a layer of a native stack (NEX-39); `None`: not read.
     pub in_stack: Option<bool>,
@@ -493,18 +493,18 @@ impl MergeHow {
 /// line says "ready": then the merge queue when the base has one, else a
 /// merge now. The one exception: a PR that waits only for required checks
 /// that still run gets auto-merge when the repo allows it, so GitHub
-/// merges it after they pass, never before. ngt must see every blocker it
+/// merges it after they pass, never before. gic must see every blocker it
 /// can know for that (NEX-180): else a review it cannot see may hold the
-/// merge too. Nothing ngt does not know for this head counts as ready.
+/// merge too. Nothing gic does not know for this head counts as ready.
 pub fn merge_how(ctx: &WriteContext) -> Result<MergeHow, String> {
     match ctx.state {
         Some(PrState::Open) => {}
         Some(PrState::Merged) => return Err("the PR is merged already".into()),
         Some(PrState::Closed) => return Err("the PR is closed".into()),
-        None => return Err("ngt could not read whether the PR is open".into()),
+        None => return Err("gic could not read whether the PR is open".into()),
     }
     let Some(m) = &ctx.merge else {
-        return Err("ngt could not read how this repo merges".into());
+        return Err("gic could not read how this repo merges".into());
     };
     if m.in_queue {
         return Err("the PR is in the merge queue already".into());
@@ -513,7 +513,7 @@ pub fn merge_how(ctx: &WriteContext) -> Result<MergeHow, String> {
         return Err("auto-merge is on already: GitHub merges it when its checks pass".into());
     }
     let Some(line) = &ctx.line else {
-        return Err("ngt could not read the PR's merge line".into());
+        return Err("gic could not read the PR's merge line".into());
     };
     if line.head.as_deref() != Some(ctx.head_oid.as_str()) {
         return Err(
@@ -525,19 +525,19 @@ pub fn merge_how(ctx: &WriteContext) -> Result<MergeHow, String> {
     // live on 2026-10-19).
     match line.in_stack {
         Some(false) => {}
-        // GitHub Enterprise Server has no stacks, so ngt never reads one
+        // GitHub Enterprise Server has no stacks, so gic never reads one
         // there; the stack stays unknown, but no stack can block (NEX-193).
         None if m.no_stacks => {}
         Some(true) => {
             return Err(
                 "GitHub merges a PR in a stack only through its new merge API, \
-                        which ngt does not use yet: merge it in the browser"
+                        which gic does not use yet: merge it in the browser"
                     .into(),
             );
         }
         None => {
             return Err(
-                "ngt could not read whether the PR is in a stack: read the PR again".into(),
+                "gic could not read whether the PR is in a stack: read the PR again".into(),
             );
         }
     }
@@ -546,7 +546,7 @@ pub fn merge_how(ctx: &WriteContext) -> Result<MergeHow, String> {
         m.default_method
             .filter(|d| m.allowed.contains(d))
             .or_else(|| MergeMethod::ALL.into_iter().find(|x| m.allowed.contains(x)))
-            .ok_or_else(|| "the repo allows no merge method ngt knows".to_owned())
+            .ok_or_else(|| "the repo allows no merge method gic knows".to_owned())
     };
     match &line.verdict {
         Verdict::Ready if m.queue => Ok(MergeHow::Queue),
@@ -560,14 +560,14 @@ pub fn merge_how(ctx: &WriteContext) -> Result<MergeHow, String> {
         {
             if !line.sees_all {
                 Err(format!(
-                    "{said}; ngt cannot see every requirement of this PR, so it does not \
+                    "{said}; gic cannot see every requirement of this PR, so it does not \
                      turn on auto-merge: try again when they pass"
                 ))
             } else if m.auto_merge_allowed && m.can_auto_merge {
                 Ok(MergeHow::Auto(method()?))
             } else {
                 Err(format!(
-                    "{said}; auto-merge is off for you on this repo, so ngt cannot wait \
+                    "{said}; auto-merge is off for you on this repo, so gic cannot wait \
                      for them: try again when they pass"
                 ))
             }
@@ -633,7 +633,7 @@ pub struct WriteContext {
     /// `propose` puts the people of `path_reviewers` first, in its order;
     /// the others keep the host's order.
     pub candidates: Vec<Reviewer>,
-    /// Users the repo can assign that ngt did not read: the host cut the
+    /// Users the repo can assign that gic did not read: the host cut the
     /// list (100 a page). 0 when it read them all.
     pub candidates_more: u64,
     /// Who reviewed merged PRs that touched the PR's files, from stored
@@ -712,7 +712,7 @@ pub enum PathReviewers {
         /// the login. Never by how fast they reviewed.
         people: Vec<PathReviewer>,
         /// People who reviewed its files but cannot be asked: the repo
-        /// cannot assign them, or ngt did not read them.
+        /// cannot assign them, or gic did not read them.
         left_out: u64,
     },
 }
@@ -968,7 +968,7 @@ pub fn describe(w: &Write) -> Vec<String> {
 /// The editor for bodies, in gh's order (NEX-245; gh's
 /// `cmdutil.DetermineEditor` and `surveyext`): `GH_EDITOR`, gh's `editor`
 /// setting, `GIT_EDITOR`, `VISUAL`, `EDITOR`, then `vi` (`notepad` on
-/// Windows). gh's own default is nano; ngt keeps vi, which every Unix
+/// Windows). gh's own default is nano; gic keeps vi, which every Unix
 /// has, as git does. The value is split like a shell would (`code
 /// --wait`); it is not run through a shell. `env` reads one variable;
 /// `gh_setting` asks gh (`gh_editor`) and runs only when `GH_EDITOR` is
@@ -1033,7 +1033,7 @@ pub fn edit_text(command: &[String], initial: &str) -> Result<String, String> {
         .map_or(0, |d| d.subsec_nanos());
     let program_file = crate::child::program(program)
         .map_err(|e| format!("cannot start the editor `{program}`: {e}"))?;
-    let path = std::env::temp_dir().join(format!("ngt-{}-{nanos}.md", std::process::id()));
+    let path = std::env::temp_dir().join(format!("gic-{}-{nanos}.md", std::process::id()));
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create_new(true);
     #[cfg(unix)]
@@ -1074,7 +1074,7 @@ fn capitalize(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ngt_proto::Host;
+    use gic_proto::Host;
 
     fn ctx() -> WriteContext {
         WriteContext {
@@ -1120,7 +1120,7 @@ mod tests {
         let c = |who: &str, at: i64| CommentRecord {
             db_id: at as u64,
             author_login: Some(who.into()),
-            author_kind: ngt_proto::AuthorKind::User,
+            author_kind: gic_proto::AuthorKind::User,
             body: String::new(),
             created_at_ms: at,
             published_at_ms: None,
@@ -1181,14 +1181,14 @@ mod tests {
 
     /// NEX-318: a review comment is new by when GitHub sent it, not by
     /// when it was drafted. A comment with no sent time (stored before
-    /// ngt read it, or pending) counts by when it was drafted, as before.
+    /// gic read it, or pending) counts by when it was drafted, as before.
     #[test]
     fn a_comment_is_new_by_when_github_sent_it() {
         use crate::cache::{CommentRecord, ThreadRecord};
         let c = |who: &str, drafted: i64, sent: Option<i64>| CommentRecord {
             db_id: drafted as u64,
             author_login: Some(who.into()),
-            author_kind: ngt_proto::AuthorKind::User,
+            author_kind: gic_proto::AuthorKind::User,
             body: String::new(),
             created_at_ms: drafted,
             published_at_ms: sent,
@@ -1346,7 +1346,7 @@ mod tests {
     /// NEX-192: GitHub refuses the merge mutations for a PR in a native
     /// stack ("must be merged using the asynchronous merge REST API",
     /// seen live). A ready layer is refused before the dialog, and so is
-    /// a PR whose stack ngt did not read.
+    /// a PR whose stack gic did not read.
     #[test]
     fn a_stacked_pr_is_never_sent_a_merge() {
         let mut stacked = mergeable(Verdict::Ready, vec![]);
@@ -1389,7 +1389,7 @@ mod tests {
             vec![Blocker::RequiredChecksPending(vec!["build".into()])],
         );
         assert_eq!(merge_how(&running), Ok(MergeHow::Auto(MergeMethod::Rebase)));
-        // NEX-180: a review or a rule ngt cannot see may hold the merge
+        // NEX-180: a review or a rule gic cannot see may hold the merge
         // too; then auto-merge would not merge "when the checks pass".
         let mut unseen = running.clone();
         unseen.line.as_mut().unwrap().sees_all = false;
@@ -1501,7 +1501,7 @@ mod tests {
     #[test]
     fn gh_editor_reads_gh_config() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("ngt-gh-editor-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("gic-gh-editor-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let script = |name: &str, body: &str| {
@@ -1536,7 +1536,7 @@ mod tests {
                 "sh".to_owned(),
             ]
         };
-        let record = std::env::temp_dir().join(format!("ngt-edit-test-{}", std::process::id()));
+        let record = std::env::temp_dir().join(format!("gic-edit-test-{}", std::process::id()));
         let text = edit_text(
             &cmd(&format!(
                 "test \"$(stat -c %a \"$1\" 2>/dev/null || stat -f %Lp \"$1\")\" = 600 \\

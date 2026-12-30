@@ -4,16 +4,16 @@
 //! 2026-09-26). The header says how far the feed can be trusted.
 
 use crossterm::event::KeyCode;
+use gic_core::events::by_pr::{self, Group as PrGroup};
+use gic_core::events::{EventRecord, Feed, FeedRow, Filter, Since};
+use gic_core::grammar::PrTarget;
+use gic_core::scope::{Labels, People, Who};
+use gic_core::session::{Command, Update};
+use gic_core::web::Page;
+use gic_proto::AuthorKind;
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
-use ngt_core::events::by_pr::{self, Group as PrGroup};
-use ngt_core::events::{EventRecord, Feed, FeedRow, Filter, Since};
-use ngt_core::grammar::PrTarget;
-use ngt_core::scope::{Labels, People, Who};
-use ngt_core::session::{Command, Update};
-use ngt_core::web::Page;
-use ngt_proto::AuthorKind;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
@@ -247,7 +247,7 @@ pub struct ActivityView {
     /// The looks this view opened with: refreshes keep its window and
     /// marks (NEX-60). `None` until the first answer, and again when the
     /// view comes back after the user left it (NEX-354).
-    pinned: Option<Option<ngt_core::events::Looks>>,
+    pinned: Option<Option<gic_core::events::Looks>>,
     /// The `/` filter over the events read (NEX-159), and how many pass.
     query: Option<FilterLine<FeedRow>>,
     facets: facets::Picker,
@@ -256,15 +256,15 @@ pub struct ActivityView {
     /// counts, and each `f` after it until the next build reuses the
     /// count. `build` clears it, and every change of the feed, the tab
     /// or `/` goes through `build`, so a count is never of other rows.
-    facet_counts: std::cell::RefCell<Option<ngt_core::filter::Facets>>,
+    facet_counts: std::cell::RefCell<Option<gic_core::filter::Facets>>,
     /// The values the session sent, for the filter's popup (NEX-179).
-    values: std::sync::Arc<ngt_core::complete::Values>,
+    values: std::sync::Arc<gic_core::complete::Values>,
     /// The scope (NEX-321): the session reads the feed under it.
-    scope: ngt_core::scope::Active,
+    scope: gic_core::scope::Active,
     /// The viewer's login, once the account is known (NEX-441).
     me: Option<String>,
     /// The scope the feed on screen was read under.
-    read_under: ngt_core::scope::Active,
+    read_under: gic_core::scope::Active,
     passing: usize,
     /// A row shown has a known PR, or a page `o` opens, or a push `i`
     /// compares: Enter, `o` and `i` keep their cells on the others
@@ -371,8 +371,8 @@ struct HeatGrid {
 }
 
 impl HeatGrid {
-    fn new(heat: &ngt_core::events::Heat, tz: &TimeZone) -> Self {
-        use ngt_core::landed::HOUR_MS;
+    fn new(heat: &gic_core::events::Heat, tz: &TimeZone) -> Self {
+        use gic_core::landed::HOUR_MS;
         let mut cells = [[(0u32, 0u32); 24]; 7];
         let mut read = 0;
         for (i, n) in heat.hours.iter().enumerate() {
@@ -415,7 +415,7 @@ impl HeatGrid {
         let wide = cols >= 2 + 5 + 48;
         let mut title = format!(
             "  Activity by hour · last {} weeks · {scope}",
-            ngt_core::events::HEAT_DAYS / 7
+            gic_core::events::HEAT_DAYS / 7
         );
         // Exact: a count of days would round a missing hour away.
         match self.hours - self.read {
@@ -497,7 +497,7 @@ pub(crate) fn scope(repo: Option<&str>, repos: u64) -> String {
 /// How far the read of older events is (NEX-162), and the repo whose
 /// history reaches back the least far: "reading history: 3 of 7 repos
 /// (org/app from 5d ago)".
-pub(crate) fn reading(h: &ngt_core::events::History, now_ms: i64) -> String {
+pub(crate) fn reading(h: &gic_core::events::History, now_ms: i64) -> String {
     let repos = if h.repos == 1 { "repo" } else { "repos" };
     let mut text = format!("reading history: {} of {} {repos}", h.done, h.repos);
     if let Some((name, from)) = &h.behind {
@@ -519,7 +519,7 @@ fn local(ms: i64, tz: &TimeZone) -> Option<jiff::ZonedDateTime> {
 impl ActivityView {
     /// The scope whose people terms the feed follows (NEX-320): none for
     /// a repo asked outside it, or for a person asked for (`--actor`).
-    fn people_scope(&self) -> Option<&ngt_core::scope::Scope> {
+    fn people_scope(&self) -> Option<&gic_core::scope::Scope> {
         let f = &self.filter;
         self.scope
             .scope()
@@ -546,9 +546,9 @@ impl ActivityView {
             facets: facets::Picker::default(),
             facet_counts: std::cell::RefCell::default(),
             values: std::sync::Arc::default(),
-            scope: ngt_core::scope::Active::Off,
+            scope: gic_core::scope::Active::Off,
             me: None,
-            read_under: ngt_core::scope::Active::Off,
+            read_under: gic_core::scope::Active::Off,
             passing: 0,
             any_pr: false,
             any_page: false,
@@ -577,7 +577,7 @@ impl ActivityView {
     fn preview_key(row: &FeedRow) -> Option<super::preview::Key> {
         use super::preview::Key;
         if let Some(number) = row.pr {
-            return Some(Key::Number(ngt_core::session::PrNumber {
+            return Some(Key::Number(gic_core::session::PrNumber {
                 repo: row.repo.clone(),
                 number,
             }));
@@ -681,14 +681,14 @@ impl ActivityView {
     /// The `f` picker's values: of the events shown, or in "By PR" of
     /// the groups shown, each counted once (NEX-314): the count is what
     /// the term then keeps in the tab.
-    fn facet_data(&self) -> ngt_core::filter::Facets {
+    fn facet_data(&self) -> gic_core::filter::Facets {
         self.facet_counts
             .borrow_mut()
             .get_or_insert_with(|| self.count_facets())
             .clone()
     }
 
-    fn count_facets(&self) -> ngt_core::filter::Facets {
+    fn count_facets(&self) -> gic_core::filter::Facets {
         let facets = self.all_facets();
         if self.one_repo() {
             facets.without(&["repo", "org"])
@@ -697,22 +697,22 @@ impl ActivityView {
         }
     }
 
-    fn all_facets(&self) -> ngt_core::filter::Facets {
+    fn all_facets(&self) -> gic_core::filter::Facets {
         let Some(feed) = &self.feed else {
-            return ngt_core::filter::Facets::for_rows(std::iter::empty::<&FeedRow>(), 0);
+            return gic_core::filter::Facets::for_rows(std::iter::empty::<&FeedRow>(), 0);
         };
         if self.tab == BY_PR {
             let views: Vec<_> = self
                 .groups
                 .iter()
-                .map(|group| ngt_core::filter::InGroup {
+                .map(|group| gic_core::filter::InGroup {
                     group,
                     rows: &feed.rows,
                 })
                 .collect();
-            return ngt_core::filter::Facets::for_rows(views.iter(), 0);
+            return gic_core::filter::Facets::for_rows(views.iter(), 0);
         }
-        ngt_core::filter::Facets::for_rows(
+        gic_core::filter::Facets::for_rows(
             self.rows.iter().filter_map(|row| match row {
                 Row::Event(i) => feed.rows.get(*i),
                 _ => None,
@@ -1851,7 +1851,7 @@ struct Push {
 }
 
 /// The PR and push of `row` that `i` compares: a push or a force push to
-/// the head branch of a PR ngt knows, with a head before it and one after
+/// the head branch of a PR gic knows, with a head before it and one after
 /// it. A push to another branch (a landing on main) holds no two versions
 /// of the PR (review of #470).
 fn push_of(row: &FeedRow) -> Option<(u64, Push)> {
@@ -1866,7 +1866,7 @@ fn push_of(row: &FeedRow) -> Option<(u64, Push)> {
     .to_owned();
     let head = |o: &Option<String>| {
         o.as_deref()
-            .filter(|o| ngt_core::xray::compare::is_oid(o) && o.bytes().any(|b| b != b'0'))
+            .filter(|o| gic_core::xray::compare::is_oid(o) && o.bytes().any(|b| b != b'0'))
             .map(str::to_owned)
     };
     let (before, after) = (head(&row.event.before_oid)?, head(&row.event.after_oid)?);
@@ -2173,12 +2173,12 @@ impl Component for ActivityView {
             .chosen()
             .and_then(Self::preview_key)
             .filter(|key| self.preview_on() && !self.preview.holds(key));
-        let want: Vec<ngt_core::cache::PrefetchWant> = ahead
+        let want: Vec<gic_core::cache::PrefetchWant> = ahead
             .into_iter()
             .filter_map(|at| {
                 let row = self.event_at(at)?;
                 let number = row.pr?;
-                (Self::preview_key(row) != skip).then(|| ngt_core::cache::PrefetchWant::Number {
+                (Self::preview_key(row) != skip).then(|| gic_core::cache::PrefetchWant::Number {
                     repo: row.repo.clone(),
                     number,
                 })
@@ -2224,7 +2224,7 @@ impl Component for ActivityView {
             // Only where the preview fits (NEX-44, as the list's).
             PREVIEW => self.pane.room(),
             SCROLL_PREVIEW => self.preview_on() && self.chosen().is_some(),
-            // A push to a PR ngt knows, with both heads (NEX-314).
+            // A push to a PR gic knows, with both heads (NEX-314).
             COMPARE => !self.typing() && self.compare_target().is_some(),
             OLDER => self.feed.as_ref().is_some_and(|f| {
                 if f.filter == self.filter {
@@ -2321,7 +2321,7 @@ impl Component for ActivityView {
             stale_after_ms: feeds_stale_after_ms(),
             ended_ms: f.and_then(|f| f.sync_ended_ms),
             // A repo of my world that never synced (NEX-144); a repo
-            // asked for that ngt does not read (NEX-337).
+            // asked for that gic does not read (NEX-337).
             // Short: it must fit the header's usual room after
             // "updating · " (NEX-231).
             no_age: f.map(|f| {
@@ -2410,7 +2410,7 @@ impl Component for ActivityView {
         self.pinned = None;
     }
 
-    fn place_note(&self, now_ms: i64, scope: &ngt_core::scope::Active) -> Option<String> {
+    fn place_note(&self, now_ms: i64, scope: &gic_core::scope::Active) -> Option<String> {
         let f = (self.feed.as_ref())
             .filter(|f| f.looked_at_ms.is_some() && self.read_under == *scope)
             // Then what is new is not known.
@@ -2443,7 +2443,7 @@ impl Component for ActivityView {
     /// `--repo` names one repo, read whatever the scope (NEX-321).
     /// `--actor` names a person, shown whatever the scope's people terms
     /// say (NEX-320).
-    fn outside_scope(&self, scope: &ngt_core::scope::Scope) -> bool {
+    fn outside_scope(&self, scope: &gic_core::scope::Scope) -> bool {
         let repo = self.filter.repo.as_deref().is_some_and(|r| !scope.holds(r));
         let rows = (self.feed.as_ref()).filter(|_| self.filter.actor.is_some());
         // One person's rows, so most ask the same again.
@@ -2460,8 +2460,8 @@ impl Component for ActivityView {
         Some(self.refresh())
     }
 
-    fn feed_on_screen(&self) -> Option<ngt_core::events::OnScreen> {
-        Some(ngt_core::events::OnScreen {
+    fn feed_on_screen(&self) -> Option<gic_core::events::OnScreen> {
+        Some(gic_core::events::OnScreen {
             repo: self.filter.repo.clone(),
         })
     }
@@ -2773,7 +2773,7 @@ impl Component for ActivityView {
             return;
         };
         if feed.rows.is_empty() {
-            // Repos not read yet, or a repo ngt does not read (NEX-337).
+            // Repos not read yet, or a repo gic does not read (NEX-337).
             let unread = super::feed::Unread {
                 repo: feed.filter.repo.as_deref(),
                 asked: feed.asked,

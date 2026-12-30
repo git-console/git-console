@@ -1,0 +1,108 @@
+---
+source: crates/gic/tests/cli.rs
+expression: status
+---
+{
+  "end": {
+    "count": 1,
+    "more": false,
+    "next": null,
+    "type": "end"
+  },
+  "items": [
+    {
+      "closed_at_ms": "[time]",
+      "closed_by": "commit",
+      "closed_by_actor": "charliermarsh",
+      "closed_by_commit": "e26c375d44cdec8039b1ee11e6eac84f0574a623",
+      "closed_by_pr": null,
+      "closed_by_unknown": null,
+      "duplicate_of": null,
+      "duplicate_of_unknown": null,
+      "fix": "merged",
+      "fix_pr": "astral-sh/uv#22581",
+      "fix_unknown": null,
+      "fixes": [
+        {
+          "author": "charliermarsh",
+          "author_kind": "user",
+          "ci": "failure",
+          "ci_unknown": null,
+          "draft": false,
+          "merge_commit": "e26c375d44cdec8039b1ee11e6eac84f0574a623",
+          "merged_at_ms": "[time]",
+          "pr": "astral-sh/uv#22581",
+          "review": "unknown",
+          "review_unknown": "no_decision",
+          "state": "merged",
+          "trust": {
+            "confidentiality": "private",
+            "integrity": "untrusted"
+          }
+        }
+      ],
+      "fixes_total": 1,
+      "fixes_total_unknown": null,
+      "id": "issue:gh:699532645:22579",
+      "moved_to": null,
+      "number": 22579,
+      "prerelease": null,
+      "release": null,
+      "repo": "astral-sh/uv",
+      "reverted_by": null,
+      "reverted_by_unknown": true,
+      "ship": "unknown",
+      "ship_pr": "astral-sh/uv#22581",
+      "ship_unknown": "not_placed",
+      "state": "closed",
+      "state_read_at_ms": null,
+      "state_reason": "completed",
+      "state_reason_unknown": null,
+      "state_unknown": null,
+      "status": "unknown",
+      "status_category": "unknown",
+      "status_category_unknown": "not_read",
+      "status_unknown": "not_read",
+      "title": "license-file globs find non-license files and complain about encoding",
+      "trust": {
+        "confidentiality": "private",
+        "integrity": "untrusted"
+      },
+      "type": "status",
+      "updated_at_ms": "[time]",
+      "url": "https://github.com/astral-sh/uv/issues/22579"
+    }
+  ],
+  "meta": {
+    "account": "speed@github.com",
+    "command": "issue status",
+    "fixes_synced_at_ms": "[time]",
+    "issue": "astral-sh/uv#22579",
+    "issue_id": "issue:gh:699532645:22579",
+    "read_at_ms": "[time]",
+    "schema": 1,
+    "synced_at_ms": "[time]",
+    "trust": {
+      "confidentiality": "private",
+      "integrity": "untrusted"
+    },
+    "type": "meta",
+    "untrusted_fields": [
+      "issue",
+      "repo",
+      "title",
+      "url",
+      "status",
+      "closed_by_pr",
+      "closed_by_commit",
+      "closed_by_actor",
+      "fix_pr",
+      "duplicate_of",
+      "pr",
+      "author",
+      "merge_commit",
+      "ship_pr",
+      "release"
+    ]
+  }
+}

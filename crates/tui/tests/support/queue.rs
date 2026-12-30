@@ -3,13 +3,13 @@
 
 use std::io;
 
-use ngt_core::cache::{PrDetailsView, PrSummary, SectionView, SyncStatus};
-use ngt_core::config::IconSet;
-use ngt_core::session::{Command, LIST_LIMIT, Update};
-use ngt_proto::{CiState, Host, PrId, PrRef, PrState, ReviewDecision};
-use ngt_tui::app::App;
-use ngt_tui::terminal::draw_synced;
-use ngt_tui::theme::Theme;
+use gic_core::cache::{PrDetailsView, PrSummary, SectionView, SyncStatus};
+use gic_core::config::IconSet;
+use gic_core::session::{Command, LIST_LIMIT, Update};
+use gic_proto::{CiState, Host, PrId, PrRef, PrState, ReviewDecision};
+use gic_tui::app::App;
+use gic_tui::terminal::draw_synced;
+use gic_tui::theme::Theme;
 use ratatui::backend::CrosstermBackend;
 use ratatui::layout::Rect;
 use ratatui::{Terminal, TerminalOptions, Viewport};
@@ -33,9 +33,9 @@ pub fn pr(i: u64) -> PrSummary {
         title: format!("Refactor the session token refresh path so retries back off ({i})"),
         author_login: Some(format!("author-{}", i % 53)),
         author_kind: if i.is_multiple_of(29) {
-            ngt_proto::AuthorKind::Bot
+            gic_proto::AuthorKind::Bot
         } else {
-            ngt_proto::AuthorKind::User
+            gic_proto::AuthorKind::User
         },
         state: PrState::Open,
         is_draft: i.is_multiple_of(11),
@@ -74,24 +74,24 @@ pub fn pr(i: u64) -> PrSummary {
             since: None,
             links: None,
             head_at_ms: Some(NOW),
-            retention: ngt_core::ci::Retention::default(),
+            retention: gic_core::ci::Retention::default(),
             review_known: true,
-            opinions: Some(ngt_core::review::Opinions {
+            opinions: Some(gic_core::review::Opinions {
                 approved: 0,
                 changes_requested: 0,
                 bots: None,
             }),
             // NEX-160: every size and conflict state, as the list draws them.
-            size: Some(ngt_core::cache::Size {
+            size: Some(gic_core::cache::Size {
                 additions: i * 997 % 150_000,
                 deletions: i * 389 % 20_000,
                 changed_files: i % 300,
             }),
             mergeable: Some((
                 [
-                    ngt_proto::Mergeable::Mergeable,
-                    ngt_proto::Mergeable::Conflicting,
-                    ngt_proto::Mergeable::Unknown,
+                    gic_proto::Mergeable::Mergeable,
+                    gic_proto::Mergeable::Conflicting,
+                    gic_proto::Mergeable::Unknown,
                 ][(i % 3) as usize],
                 NOW,
             )),
@@ -109,7 +109,7 @@ pub type Sink = Terminal<CrosstermBackend<io::Sink>>;
 /// The review queue as a finished sync sends it, holding `prs`.
 pub fn review_queue(prs: Vec<PrSummary>) -> Update {
     Update::Section(SectionView {
-        key: ngt_core::session::Section::review_queue().key,
+        key: gic_core::session::Section::review_queue().key,
         sync: Some(SyncStatus {
             last_attempt_at_ms: NOW,
             last_synced_at_ms: Some(NOW),
@@ -146,19 +146,19 @@ pub fn app_with_full_list_and_commands() -> (App, Sink, mpsc::Receiver<Command>)
 }
 
 fn full_list(tx: mpsc::Sender<Command>) -> (App, Sink) {
-    full_list_of(tx, ngt_core::session::Section::defaults())
+    full_list_of(tx, gic_core::session::Section::defaults())
 }
 
 /// `app_with_full_list` with these sections; the review queue first.
 #[allow(dead_code)]
-pub fn app_with_sections(sections: Vec<ngt_core::session::Section>) -> (App, Sink) {
+pub fn app_with_sections(sections: Vec<gic_core::session::Section>) -> (App, Sink) {
     let (tx, _) = mpsc::channel(8);
     full_list_of(tx, sections)
 }
 
 fn full_list_of(
     tx: mpsc::Sender<Command>,
-    sections: Vec<ngt_core::session::Section>,
+    sections: Vec<gic_core::session::Section>,
 ) -> (App, Sink) {
     // 24-bit colour on a known background: the diff draws its tints
     // (NEX-61), the costlier look.
@@ -167,7 +167,7 @@ fn full_list_of(
         sections,
         tx,
     );
-    app.set_background(Some(ngt_tui::theme::Background::Dark), None);
+    app.set_background(Some(gic_tui::theme::Background::Dark), None);
     app.set_now(NOW);
     // An account, as a real run has: its host makes the refs links.
     app.update(&Update::Account {
@@ -237,11 +237,11 @@ pub fn app_with_every_review() -> (App, Sink) {
 /// The first PR's view with every review at its limit
 /// (`app_with_every_review`).
 #[allow(dead_code)]
-pub fn every_review_view() -> ngt_core::cache::PrView {
-    use ngt_core::cache::{Opinionated, PrDetailView, PrView, ReviewRecord};
+pub fn every_review_view() -> gic_core::cache::PrView {
+    use gic_core::cache::{Opinionated, PrDetailView, PrView, ReviewRecord};
     let review = |i: u64, state: &str, body: Option<String>| ReviewRecord {
         author_login: Some(format!("reviewer-{i}")),
-        author_kind: ngt_proto::AuthorKind::User,
+        author_kind: gic_proto::AuthorKind::User,
         state: state.into(),
         submitted_at_ms: Some(NOW - i as i64 * 60_000),
         body,
@@ -263,12 +263,12 @@ pub fn every_review_view() -> ngt_core::cache::PrView {
         text.truncate(end);
         text
     };
-    let conversation = ngt_core::cache::Conversation {
+    let conversation = gic_core::cache::Conversation {
         comments: (0..50)
-            .map(|c| ngt_core::cache::ConversationComment {
+            .map(|c| gic_core::cache::ConversationComment {
                 db_id: 2_000 + c,
                 author_login: Some(format!("user{c}")),
-                author_kind: ngt_proto::AuthorKind::User,
+                author_kind: gic_proto::AuthorKind::User,
                 body: format!(
                     "Comment {c}:\n```\nrun\u{E0041}\n```\n{}",
                     "More\u{a0}words here. ".repeat(200)
@@ -286,7 +286,7 @@ pub fn every_review_view() -> ngt_core::cache::PrView {
     if let Some(d) = row.as_mut() {
         d.review_decision = None;
         d.head_sha = Some("abc".into());
-        d.opinions = Some(ngt_core::review::Opinions {
+        d.opinions = Some(gic_core::review::Opinions {
             approved: 100,
             changes_requested: 0,
             bots: None,
@@ -302,7 +302,7 @@ pub fn every_review_view() -> ngt_core::cache::PrView {
         summary,
         body: "A body.".into(),
         code: Default::default(),
-        doc: std::sync::Arc::new(ngt_core::markdown::Doc::parse("A body.")),
+        doc: std::sync::Arc::new(gic_core::markdown::Doc::parse("A body.")),
         node_id: "PR_0".into(),
         detail: Some(PrDetailView {
             pending_review: None,
@@ -345,12 +345,12 @@ pub fn every_review_view() -> ngt_core::cache::PrView {
         review_wait: None,
     };
     // Found off the UI loop, as the cache read does.
-    view.code = std::sync::Arc::new(ngt_core::cache::bodies_code(view.detail.as_ref()));
+    view.code = std::sync::Arc::new(gic_core::cache::bodies_code(view.detail.as_ref()));
     // What was checked on the head, with a PR of 250 commits (#672).
     let mut oids: Vec<String> = (0..249).map(|i| format!("{i:040x}")).collect();
     oids.insert(3, "e".repeat(40));
     oids.push("abc".into());
-    let commits = ngt_core::checked::HeadCommits {
+    let commits = gic_core::checked::HeadCommits {
         head: "abc".into(),
         base: None,
         oids,
@@ -360,7 +360,7 @@ pub fn every_review_view() -> ngt_core::cache::PrView {
 }
 
 /// The threads of the PR view at its limit, each of 50 comments: 7,500,
-/// the most a detail holds (`ngt_github::detail::MORE_THREADS_BELOW`, #411).
+/// the most a detail holds (`gic_github::detail::MORE_THREADS_BELOW`, #411).
 #[allow(dead_code)]
 pub const EVERY_THREAD: u64 = 150;
 
@@ -377,7 +377,7 @@ pub fn app_with_every_thread_arrived() -> (App, Sink) {
 #[allow(dead_code)]
 pub fn app_with_every_thread_and(
     body: &str,
-    conversation: Option<ngt_core::cache::Conversation>,
+    conversation: Option<gic_core::cache::Conversation>,
 ) -> (App, Sink) {
     every_thread(body, conversation, None)
 }
@@ -391,7 +391,7 @@ pub fn app_with_every_thread_first(first: &str) -> (App, Sink) {
 
 fn every_thread(
     body: &str,
-    conversation: Option<ngt_core::cache::Conversation>,
+    conversation: Option<gic_core::cache::Conversation>,
     first: Option<&str>,
 ) -> (App, Sink) {
     every_thread_of(EVERY_THREAD, body, conversation, first, "")
@@ -419,12 +419,12 @@ pub fn app_with_one_long_thread(more: &str) -> (App, Sink) {
 fn every_thread_of(
     count: u64,
     body: &str,
-    conversation: Option<ngt_core::cache::Conversation>,
+    conversation: Option<gic_core::cache::Conversation>,
     first: Option<&str>,
     more: &str,
 ) -> (App, Sink) {
     use crossterm::event::{KeyCode, KeyEvent};
-    use ngt_core::cache::{
+    use gic_core::cache::{
         CheckKind, CheckRecord, CommentRecord, PrDetailView, PrView, ThreadRecord,
     };
     let (mut app, term) = app_with_full_list();
@@ -445,7 +445,7 @@ fn every_thread_of(
                 .map(|c| CommentRecord {
                     db_id: t * 100 + c + 1,
                     author_login: Some(format!("reviewer{}", c % 5)),
-                    author_kind: ngt_proto::AuthorKind::User,
+                    author_kind: gic_proto::AuthorKind::User,
                     body: match first {
                         Some(text) if t == 0 && c == 0 => text.to_owned(),
                         _ => format!(
@@ -484,13 +484,13 @@ fn every_thread_of(
             description: None,
         })
         .collect();
-    app.update(&ngt_core::session::Update::Pr(Box::new(PrView {
+    app.update(&gic_core::session::Update::Pr(Box::new(PrView {
         drift: None,
         standing: None,
         summary: pr(0),
         body: body.into(),
         code: Default::default(),
-        doc: std::sync::Arc::new(ngt_core::markdown::Doc::parse(body)),
+        doc: std::sync::Arc::new(gic_core::markdown::Doc::parse(body)),
         node_id: "PR_0".into(),
         detail: Some(PrDetailView {
             pending_review: None,

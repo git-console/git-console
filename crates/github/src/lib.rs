@@ -38,9 +38,9 @@ pub mod triage;
 pub mod viewed;
 pub mod write;
 
-use ngt_core::provider::{Paging, Provider, SearchResult, Viewer};
-use ngt_core::{Error, Result};
-use ngt_proto::AccountId;
+use gic_core::provider::{Paging, Provider, SearchResult, Viewer};
+use gic_core::{Error, Result};
+use gic_proto::AccountId;
 use serde::Deserialize;
 
 pub use client::{Client, Pacing};
@@ -92,7 +92,7 @@ pub(crate) static NO_STACKS: Queries = Queries {
 impl Queries {
     /// Every host that is not github.com or GHE.com is a GitHub
     /// Enterprise Server (`client::graphql_endpoint`).
-    pub(crate) fn of(host: &ngt_proto::Host) -> &'static Queries {
+    pub(crate) fn of(host: &gic_proto::Host) -> &'static Queries {
         if is_server(host) {
             &NO_STACKS
         } else {
@@ -103,7 +103,7 @@ impl Queries {
 
 /// Every host that is not github.com or GHE.com is a GitHub Enterprise
 /// Server.
-fn is_server(host: &ngt_proto::Host) -> bool {
+fn is_server(host: &gic_proto::Host) -> bool {
     !(host.is_github_com() || client::is_ghe_com(host))
 }
 
@@ -131,7 +131,7 @@ pub(crate) static ISSUES_CLOUD: IssueQueries = IssueQueries {
     triage: triage::ISSUES,
 };
 
-/// GHES 3.19 and 3.20, and a server whose version ngt does not know:
+/// GHES 3.19 and 3.20, and a server whose version gic does not know:
 /// no issue fields, so they stay not known.
 pub(crate) static ISSUES_SERVER: IssueQueries = IssueQueries {
     search: issues::SEARCH_NO_DEPS,
@@ -222,7 +222,7 @@ struct Meta {
     installed_version: Option<String>,
 }
 
-/// What ngt knows of a GitHub Enterprise Server's version (#614).
+/// What gic knows of a GitHub Enterprise Server's version (#614).
 #[derive(Debug, Clone, Copy)]
 enum Version {
     NotRead,
@@ -236,7 +236,7 @@ enum Version {
 }
 
 /// How long after a failed read of `/meta` (network, HTTP 5xx, a rate
-/// limit) ngt asks again (#614): each read retries with waits, and a
+/// limit) gic asks again (#614): each read retries with waits, and a
 /// broken `/meta` must not slow every issue read.
 const META_RETRY: std::time::Duration = std::time::Duration::from_secs(300);
 
@@ -250,7 +250,7 @@ pub struct GitHub {
     basic_search: std::sync::atomic::AtomicBool,
     /// A GitHub Enterprise Server's version (#614).
     server_version: tokio::sync::Mutex<Version>,
-    /// How long after a failed read of `/meta` ngt asks again.
+    /// How long after a failed read of `/meta` gic asks again.
     meta_retry: std::time::Duration,
     /// The host refused the issue fields (#614) or the issue status
     /// (#676), learned once: the issue reads go without both from then on.
@@ -288,7 +288,7 @@ impl GitHub {
     /// for the connection: the reads every supported version answers,
     /// with no issue fields. A failure that can pass (network, HTTP 5xx,
     /// a rate limit) fails this read, so nothing is stored from it; for
-    /// `META_RETRY` after it the reads go without fields, then ngt asks
+    /// `META_RETRY` after it the reads go without fields, then gic asks
     /// again. A read without fields leaves them not known in the cache
     /// (#796): it says nothing about them now.
     ///
@@ -431,7 +431,7 @@ pub(crate) struct ViewerData {
 }
 
 impl ViewerData {
-    pub(crate) fn user_db_id(&self, host: &ngt_proto::Host) -> Result<u64> {
+    pub(crate) fn user_db_id(&self, host: &gic_proto::Host) -> Result<u64> {
         self.viewer
             .database_id
             .filter(|id| *id > 0)
@@ -450,7 +450,7 @@ struct ViewerNode {
 }
 
 impl Provider for GitHub {
-    fn graphql_budget(&self) -> Option<ngt_core::provider::Budget> {
+    fn graphql_budget(&self) -> Option<gic_core::provider::Budget> {
         self.client.graphql_budget()
     }
 
@@ -472,7 +472,7 @@ impl Provider for GitHub {
         })
     }
 
-    async fn pr_detail(&self, node_id: &str) -> Result<ngt_core::cache::PrDetailRecord> {
+    async fn pr_detail(&self, node_id: &str) -> Result<gic_core::cache::PrDetailRecord> {
         let answer = self
             .client
             .graphql::<detail::DetailData>(
@@ -490,9 +490,9 @@ impl Provider for GitHub {
     async fn pr_details(
         &self,
         ids: &[String],
-    ) -> Result<Vec<Result<ngt_core::cache::PrDetailRecord>>> {
+    ) -> Result<Vec<Result<gic_core::cache::PrDetailRecord>>> {
         use std::sync::atomic::Ordering;
-        if ids.len() > ngt_core::provider::DETAIL_BATCH {
+        if ids.len() > gic_core::provider::DETAIL_BATCH {
             return Err(Error::Usage(
                 "a detail batch holds at most three PRs".into(),
             ));
@@ -533,7 +533,7 @@ impl Provider for GitHub {
                             },
                             Err(e) => Err(e),
                         };
-                        if row.as_ref().is_err_and(ngt_core::provider::stops_batch) {
+                        if row.as_ref().is_err_and(gic_core::provider::stops_batch) {
                             return Err(row.expect_err("checked"));
                         }
                         rows.push(row);
@@ -556,7 +556,7 @@ impl Provider for GitHub {
         let mut rows = Vec::with_capacity(ids.len());
         for id in ids {
             let row = self.pr_detail(id).await;
-            if row.as_ref().is_err_and(ngt_core::provider::stops_batch) {
+            if row.as_ref().is_err_and(gic_core::provider::stops_batch) {
                 return Err(row.expect_err("checked"));
             }
             rows.push(row);
@@ -568,7 +568,7 @@ impl Provider for GitHub {
         &self,
         full_name: &str,
         number: u64,
-    ) -> Result<ngt_core::cache::PrDetailRecord> {
+    ) -> Result<gic_core::cache::PrDetailRecord> {
         let (owner, name) = full_name
             .split_once('/')
             .ok_or_else(|| Error::Usage(format!("`{full_name}` is not owner/repo")))?;
@@ -589,32 +589,32 @@ impl Provider for GitHub {
     async fn waiting_workflows(
         &self,
         node_ids: &[String],
-    ) -> Result<ngt_core::provider::WaitingReads> {
+    ) -> Result<gic_core::provider::WaitingReads> {
         checks::waiting_of(&self.client, node_ids).await
     }
 
     async fn review_asks(
         &self,
         node_ids: &[String],
-    ) -> Result<Vec<ngt_core::provider::ReviewAsks>> {
+    ) -> Result<Vec<gic_core::provider::ReviewAsks>> {
         asks::asks_of(&self.client, node_ids).await
     }
 
     async fn since_my_reviews(
         &self,
         node_ids: &[String],
-    ) -> Result<Vec<ngt_core::provider::SinceMyReview>> {
+    ) -> Result<Vec<gic_core::provider::SinceMyReview>> {
         review_since::since_of(&self.client, node_ids).await
     }
 
     async fn issue_links(
         &self,
         node_ids: &[String],
-    ) -> Result<Vec<ngt_core::provider::IssueLinks>> {
+    ) -> Result<Vec<gic_core::provider::IssueLinks>> {
         links::links_of(&self.client, node_ids).await
     }
 
-    async fn pr_rollups(&self, node_ids: &[String]) -> Result<ngt_core::provider::Rollups> {
+    async fn pr_rollups(&self, node_ids: &[String]) -> Result<gic_core::provider::Rollups> {
         links::rollups_of(&self.client, node_ids).await
     }
 
@@ -622,14 +622,14 @@ impl Provider for GitHub {
         asks::teams_of(&self.client, login).await
     }
 
-    async fn prs_by_id(&self, node_ids: &[String]) -> Result<Vec<ngt_core::cache::PrRecord>> {
+    async fn prs_by_id(&self, node_ids: &[String]) -> Result<Vec<gic_core::cache::PrRecord>> {
         search::by_ids(&self.client, self.queries.by_ids, node_ids).await
     }
 
     async fn pr_states(
         &self,
         node_ids: &[String],
-    ) -> Result<Vec<(String, Option<ngt_proto::PrState>)>> {
+    ) -> Result<Vec<(String, Option<gic_proto::PrState>)>> {
         states::states_of(&self.client, node_ids).await
     }
 
@@ -638,11 +638,11 @@ impl Provider for GitHub {
         repo_db_id: u64,
         after: Option<String>,
         etag: Option<String>,
-    ) -> Result<ngt_core::events::ActivityPage> {
+    ) -> Result<gic_core::events::ActivityPage> {
         activity::page(&self.client, repo_db_id, after, etag).await
     }
 
-    async fn repo(&self, full_name: &str) -> Result<ngt_core::cache::RepoRecord> {
+    async fn repo(&self, full_name: &str) -> Result<gic_core::cache::RepoRecord> {
         activity::repo(&self.client, full_name).await
     }
 
@@ -651,7 +651,7 @@ impl Provider for GitHub {
         full_name: &str,
         number: u64,
         started_ms: i64,
-    ) -> Result<ngt_core::diff::PrDiff> {
+    ) -> Result<gic_core::diff::PrDiff> {
         files::pr_diff(&self.client, full_name, number, started_ms).await
     }
 
@@ -661,8 +661,8 @@ impl Provider for GitHub {
         number: u64,
         started_ms: i64,
     ) -> Result<(
-        ngt_core::diff::ViewedFiles,
-        Option<ngt_core::files::FileList>,
+        gic_core::diff::ViewedFiles,
+        Option<gic_core::files::FileList>,
     )> {
         viewed::viewed_files(&self.client, full_name, number, started_ms).await
     }
@@ -671,15 +671,15 @@ impl Provider for GitHub {
         &self,
         node_ids: &[String],
         started_ms: i64,
-    ) -> Result<Vec<(String, ngt_core::files::FileList)>> {
+    ) -> Result<Vec<(String, gic_core::files::FileList)>> {
         file_lists::file_lists(&self.client, node_ids, started_ms).await
     }
 
     async fn since_review(
         &self,
         node_id: &str,
-        reviewed: &ngt_core::review::ReviewedAt,
-    ) -> Result<ngt_core::review::SinceReview> {
+        reviewed: &gic_core::review::ReviewedAt,
+    ) -> Result<gic_core::review::SinceReview> {
         since::since_review(&self.client, node_id, reviewed).await
     }
 
@@ -687,15 +687,15 @@ impl Provider for GitHub {
         &self,
         node_id: &str,
         started_ms: i64,
-    ) -> Result<ngt_core::xray::CommitList> {
+    ) -> Result<gic_core::xray::CommitList> {
         commits::pr_commits(&self.client, node_id, started_ms).await
     }
 
     async fn compare_versions(
         &self,
-        ask: &ngt_core::xray::compare::Ask,
+        ask: &gic_core::xray::compare::Ask,
         started_ms: i64,
-    ) -> Result<ngt_core::xray::compare::Compare> {
+    ) -> Result<gic_core::xray::compare::Compare> {
         compare::compare_versions(&self.client, &self.own, ask, started_ms).await
     }
 
@@ -704,11 +704,11 @@ impl Provider for GitHub {
         full_name: &str,
         oid: &str,
         started_ms: i64,
-    ) -> Result<ngt_core::xray::CommitFiles> {
+    ) -> Result<gic_core::xray::CommitFiles> {
         commits::commit_files(&self.client, full_name, oid, started_ms).await
     }
 
-    async fn path_facts(&self, full_name: &str, path: &str) -> Result<ngt_core::xray::path::Facts> {
+    async fn path_facts(&self, full_name: &str, path: &str) -> Result<gic_core::xray::path::Facts> {
         paths::facts(&self.client, full_name, path).await
     }
 
@@ -719,17 +719,17 @@ impl Provider for GitHub {
         from_ms: i64,
         to_ms: i64,
         after: Option<String>,
-    ) -> Result<ngt_core::xray::path::MergedPage> {
+    ) -> Result<gic_core::xray::path::MergedPage> {
         paths::merged_with_files(&self.client, full_name, branch, from_ms, to_ms, after).await
     }
 
     async fn census_page(
         &self,
-        kind: ngt_core::shipped::Kind,
+        kind: gic_core::shipped::Kind,
         from_ms: i64,
         to_ms: i64,
         after: Option<String>,
-    ) -> Result<ngt_core::shipped::CensusPage> {
+    ) -> Result<gic_core::shipped::CensusPage> {
         census::page(&self.client, kind, from_ms, to_ms, after).await
     }
 
@@ -740,7 +740,7 @@ impl Provider for GitHub {
         from_ms: i64,
         to_ms: i64,
         after: Option<String>,
-    ) -> Result<ngt_core::review_wait::Page> {
+    ) -> Result<gic_core::review_wait::Page> {
         review_waits::merged_review_waits(&self.client, full_name, branch, from_ms, to_ms, after)
             .await
     }
@@ -751,7 +751,7 @@ impl Provider for GitHub {
         oid: &str,
         path: &str,
         started_ms: i64,
-    ) -> Result<ngt_core::xray::line::Blame> {
+    ) -> Result<gic_core::xray::line::Blame> {
         blame::blame(&self.client, full_name, oid, path, started_ms).await
     }
 
@@ -759,7 +759,7 @@ impl Provider for GitHub {
         &self,
         repo_db_id: u64,
         oid: &str,
-    ) -> Result<ngt_core::xray::line::CommitPrs> {
+    ) -> Result<gic_core::xray::line::CommitPrs> {
         blame::prs_of_commit(&self.client, repo_db_id, oid).await
     }
 
@@ -767,7 +767,7 @@ impl Provider for GitHub {
         &self,
         node_id: &str,
         login: Option<&str>,
-    ) -> Result<ngt_core::review::WriteContext> {
+    ) -> Result<gic_core::review::WriteContext> {
         let answer = self
             .client
             .graphql::<write::ContextData>(
@@ -778,7 +778,7 @@ impl Provider for GitHub {
         write::to_context(self.client.host(), self.queries.stacks, answer.data)
     }
 
-    async fn write(&self, w: &ngt_core::review::Write) -> Result<()> {
+    async fn write(&self, w: &gic_core::review::Write) -> Result<()> {
         let (query, variables, field) = write::mutation(w)?;
         let answer = self
             .client
@@ -791,14 +791,14 @@ impl Provider for GitHub {
         &self,
         repo_node_id: &str,
         after: Option<String>,
-    ) -> Result<ngt_core::landed::MainHistory> {
+    ) -> Result<gic_core::landed::MainHistory> {
         landed::history(&self.client, repo_node_id, after).await
     }
 
     async fn default_tip(
         &self,
         repo_node_id: &str,
-    ) -> Result<Option<ngt_core::landed::DefaultTip>> {
+    ) -> Result<Option<gic_core::landed::DefaultTip>> {
         landed::default_tip(&self.client, repo_node_id).await
     }
 
@@ -807,7 +807,7 @@ impl Provider for GitHub {
         repo_node_id: &str,
         oid: &str,
         after: Option<String>,
-    ) -> Result<Option<ngt_core::landed::HistoryPage>> {
+    ) -> Result<Option<gic_core::landed::HistoryPage>> {
         landed::history_from(&self.client, repo_node_id, oid, after).await
     }
 
@@ -821,7 +821,7 @@ impl Provider for GitHub {
         branch: &str,
         from_ms: i64,
         to_ms: i64,
-    ) -> Result<ngt_core::landed::MergedPrs> {
+    ) -> Result<gic_core::landed::MergedPrs> {
         landed::merged_between(&self.client, full_name, branch, from_ms, to_ms).await
     }
 
@@ -830,7 +830,7 @@ impl Provider for GitHub {
         repo_node_id: &str,
         branch: &str,
         since_ms: i64,
-    ) -> Result<ngt_core::landed::MergedPrs> {
+    ) -> Result<gic_core::landed::MergedPrs> {
         landed::merged(&self.client, repo_node_id, branch, since_ms).await
     }
 
@@ -839,7 +839,7 @@ impl Provider for GitHub {
         repo_node_id: &str,
         branch: &str,
         oids: &[String],
-    ) -> Result<Vec<ngt_core::landed::CommitPr>> {
+    ) -> Result<Vec<gic_core::landed::CommitPr>> {
         landed::commit_prs(&self.client, repo_node_id, branch, oids).await
     }
 
@@ -847,7 +847,7 @@ impl Provider for GitHub {
         &self,
         repo_node_id: &str,
         numbers: &[u64],
-    ) -> Result<Vec<ngt_core::landed::PrSize>> {
+    ) -> Result<Vec<gic_core::landed::PrSize>> {
         landed::merged_pr_sizes(&self.client, repo_node_id, numbers).await
     }
 
@@ -855,16 +855,16 @@ impl Provider for GitHub {
         &self,
         repo_node_id: &str,
         numbers: &[u64],
-    ) -> Result<ngt_core::landed::ClosesRead> {
+    ) -> Result<gic_core::landed::ClosesRead> {
         landed::merged_pr_closes(&self.client, repo_node_id, numbers).await
     }
 
     async fn push_prs(
         &self,
         repo_node_id: &str,
-        pushes: &[ngt_core::events::PushToRead],
+        pushes: &[gic_core::events::PushToRead],
         budget: std::time::Duration,
-    ) -> Result<ngt_core::events::PushPrs> {
+    ) -> Result<gic_core::events::PushPrs> {
         let batch = || {
             self.push_batch
                 .lock()
@@ -886,7 +886,7 @@ impl Provider for GitHub {
         repo_db_id: u64,
         run_id: u64,
         attempt: u32,
-    ) -> Result<ngt_core::landed::RunAttempt> {
+    ) -> Result<gic_core::landed::RunAttempt> {
         landed::run_attempt(&self.client, repo_db_id, run_id, attempt).await
     }
 
@@ -898,7 +898,7 @@ impl Provider for GitHub {
         &self,
         repo_node_id: &str,
         oids: &[String],
-    ) -> Result<Vec<ngt_core::landed::RollupRead>> {
+    ) -> Result<Vec<gic_core::landed::RollupRead>> {
         rollups::states(&self.client, repo_node_id, oids).await
     }
 
@@ -906,7 +906,7 @@ impl Provider for GitHub {
         &self,
         repo_node_id: &str,
         oids: &[String],
-    ) -> Result<ngt_core::landed::CommitContexts> {
+    ) -> Result<gic_core::landed::CommitContexts> {
         rollups::contexts(&self.client, repo_node_id, oids).await
     }
 
@@ -914,7 +914,7 @@ impl Provider for GitHub {
         &self,
         repo_node_id: &str,
         branch: &str,
-    ) -> Result<Option<ngt_core::origin::BranchTip>> {
+    ) -> Result<Option<gic_core::origin::BranchTip>> {
         rollups::branch_tip(&self.client, repo_node_id, branch).await
     }
 
@@ -923,7 +923,7 @@ impl Provider for GitHub {
         repo_db_id: u64,
         branch: &str,
         head: &str,
-    ) -> Result<Option<ngt_core::drift::MergeBase>> {
+    ) -> Result<Option<gic_core::drift::MergeBase>> {
         drift::branch_merge_base(&self.client, repo_db_id, branch, head).await
     }
 
@@ -935,7 +935,7 @@ impl Provider for GitHub {
         from_day: &str,
         page: u32,
         etag: Option<String>,
-    ) -> Result<ngt_core::landed::RunsPage> {
+    ) -> Result<gic_core::landed::RunsPage> {
         landed::runs(
             &self.client,
             repo_db_id,
@@ -953,7 +953,7 @@ impl Provider for GitHub {
         repo_node_id: &str,
         from_ms: i64,
         moved: &std::collections::HashSet<String>,
-    ) -> Result<ngt_core::landed::TagList> {
+    ) -> Result<gic_core::landed::TagList> {
         landed::tags(&self.client, repo_node_id, from_ms, moved).await
     }
 
@@ -963,7 +963,7 @@ impl Provider for GitHub {
         tip: &str,
         until_ms: i64,
         tags: &[String],
-    ) -> Result<ngt_core::landed::BranchPoints> {
+    ) -> Result<gic_core::landed::BranchPoints> {
         landed::branch_points(&self.client, repo_node_id, tip, until_ms, tags).await
     }
 
@@ -971,15 +971,15 @@ impl Provider for GitHub {
         &self,
         full_name: &str,
         oids: &[String],
-    ) -> Result<Vec<(String, Option<ngt_core::diff::Blob>)>> {
+    ) -> Result<Vec<(String, Option<gic_core::diff::Blob>)>> {
         blobs::blobs(&self.client, full_name, oids).await
     }
 
     async fn blobs_at(
         &self,
         full_name: &str,
-        at: &[ngt_core::xray::version_diff::BlobAt],
-    ) -> Result<Vec<ngt_core::xray::version_diff::Fetched>> {
+        at: &[gic_core::xray::version_diff::BlobAt],
+    ) -> Result<Vec<gic_core::xray::version_diff::Fetched>> {
         let batch = || {
             self.blob_batch
                 .lock()
@@ -998,15 +998,15 @@ impl Provider for GitHub {
         repo_db_id: u64,
         base: &str,
         head: &str,
-    ) -> Result<std::sync::Arc<ngt_core::xray::compare::OwnChange>> {
+    ) -> Result<std::sync::Arc<gic_core::xray::compare::OwnChange>> {
         self.own.read(&self.client, repo_db_id, base, head).await
     }
 
-    async fn run_of_job(&self, full_name: &str, job_id: u64) -> Result<ngt_core::rerun::RunInfo> {
+    async fn run_of_job(&self, full_name: &str, job_id: u64) -> Result<gic_core::rerun::RunInfo> {
         actions::run_of_job(&self.client, full_name, job_id).await
     }
 
-    async fn run_info(&self, full_name: &str, run_id: u64) -> Result<ngt_core::rerun::RunInfo> {
+    async fn run_info(&self, full_name: &str, run_id: u64) -> Result<gic_core::rerun::RunInfo> {
         actions::run(&self.client, full_name, run_id).await
     }
 
@@ -1019,7 +1019,7 @@ impl Provider for GitHub {
         full_name: &str,
         run_id: u64,
         attempt: u32,
-    ) -> Result<Vec<ngt_core::rerun::JobInfo>> {
+    ) -> Result<Vec<gic_core::rerun::JobInfo>> {
         actions::run_jobs(&self.client, full_name, run_id, attempt).await
     }
 
@@ -1027,15 +1027,15 @@ impl Provider for GitHub {
         &self,
         full_name: &str,
         head_sha: &str,
-    ) -> Result<Vec<ngt_core::rerun::RunInfo>> {
+    ) -> Result<Vec<gic_core::rerun::RunInfo>> {
         actions::runs_for_head(&self.client, full_name, head_sha).await
     }
 
     async fn set_viewed(
         &self,
         node_id: &str,
-        marks: &[ngt_core::viewed::Mark],
-    ) -> Result<ngt_core::viewed::Answer> {
+        marks: &[gic_core::viewed::Mark],
+    ) -> Result<gic_core::viewed::Answer> {
         viewed::set_viewed(&self.client, node_id, marks).await
     }
 
@@ -1043,7 +1043,7 @@ impl Provider for GitHub {
         actions::rerun_failed(&self.client, full_name, run_id).await
     }
 
-    async fn job_log(&self, full_name: &str, job_id: u64) -> Result<ngt_core::ci::JobLog> {
+    async fn job_log(&self, full_name: &str, job_id: u64) -> Result<gic_core::ci::JobLog> {
         self.client.job_log(full_name, job_id).await
     }
 
@@ -1051,7 +1051,7 @@ impl Provider for GitHub {
         &self,
         full_name: &str,
         check_run_id: u64,
-    ) -> Result<Vec<ngt_core::failures::Annotation>> {
+    ) -> Result<Vec<gic_core::failures::Annotation>> {
         actions::check_annotations(&self.client, full_name, check_run_id).await
     }
 
@@ -1086,12 +1086,12 @@ impl Provider for GitHub {
     async fn search_issues_paged(
         &self,
         query: &str,
-        paging: Paging<'_, ngt_core::issues::IssueRecord>,
-    ) -> Result<ngt_core::issues::IssueSearch> {
+        paging: Paging<'_, gic_core::issues::IssueRecord>,
+    ) -> Result<gic_core::issues::IssueSearch> {
         issues::search(self, query, paging).await
     }
 
-    async fn triage_repos(&self, node_ids: &[String]) -> Result<Vec<ngt_core::triage::RepoNow>> {
+    async fn triage_repos(&self, node_ids: &[String]) -> Result<Vec<gic_core::triage::RepoNow>> {
         triage::repos(&self.client, self.queries.triage_repos, node_ids).await
     }
 
@@ -1101,8 +1101,8 @@ impl Provider for GitHub {
 
     async fn triage_issues(
         &self,
-        ask: &ngt_core::triage::RepoAsk,
-    ) -> Result<ngt_core::triage::RepoRead> {
+        ask: &gic_core::triage::RepoAsk,
+    ) -> Result<gic_core::triage::RepoRead> {
         self.reading_issues(|q| triage::issues(&self.client, q.triage, ask))
             .await
     }
@@ -1111,11 +1111,11 @@ impl Provider for GitHub {
         &self,
         repo_db_id: u64,
         node_ids: &[String],
-    ) -> Result<Vec<(String, ngt_core::triage::StateNow)>> {
+    ) -> Result<Vec<(String, gic_core::triage::StateNow)>> {
         states::issues_of(&self.client, repo_db_id, node_ids).await
     }
 
-    async fn issue_detail(&self, node_id: &str) -> Result<ngt_core::issues::IssueDetailRecord> {
+    async fn issue_detail(&self, node_id: &str) -> Result<gic_core::issues::IssueDetailRecord> {
         self.reading_issues(|q| issues::detail(&self.client, q.detail, node_id))
             .await
     }
@@ -1124,24 +1124,24 @@ impl Provider for GitHub {
         &self,
         full_name: &str,
         number: u64,
-    ) -> Result<ngt_core::issues::IssueDetailRecord> {
+    ) -> Result<gic_core::issues::IssueDetailRecord> {
         self.reading_issues(|q| issues::by_number(&self.client, q.by_number, full_name, number))
             .await
     }
 
-    async fn issue_related(&self, node_id: &str) -> Result<ngt_core::issues::IssueRelated> {
+    async fn issue_related(&self, node_id: &str) -> Result<gic_core::issues::IssueRelated> {
         self.reading_issues(|q| issues::related(&self.client, q.related, node_id))
             .await
     }
 
     async fn issue_write_context(
         &self,
-        ask: &ngt_core::issue_writes::Ask,
-    ) -> Result<ngt_core::issue_writes::Context> {
+        ask: &gic_core::issue_writes::Ask,
+    ) -> Result<gic_core::issue_writes::Context> {
         issue_write::context(&self.client, ask).await
     }
 
-    async fn issue_write(&self, issue: &str, step: &ngt_core::issue_writes::Step) -> Result<()> {
+    async fn issue_write(&self, issue: &str, step: &gic_core::issue_writes::Step) -> Result<()> {
         let (query, variables, field) = issue_write::mutation(issue, step);
         let answer = self
             .client
@@ -1253,8 +1253,8 @@ impl Provider for GitHub {
 mod tests {
     use std::sync::{Arc, Mutex};
 
-    use ngt_core::provider::Provider;
-    use ngt_proto::Host;
+    use gic_core::provider::Provider;
+    use gic_proto::Host;
     use secrecy::SecretString;
     use serde_json::{Value, json};
 
@@ -1388,7 +1388,7 @@ mod tests {
     async fn read_all(
         host: Option<&str>,
     ) -> (
-        Vec<Option<Option<ngt_core::stack::Place>>>,
+        Vec<Option<Option<gic_core::stack::Place>>>,
         bool,
         Vec<String>,
     ) {
@@ -1417,7 +1417,7 @@ mod tests {
             Some(h) => Client::for_local_test_as(Host::parse(h).unwrap(), &endpoint, token, pacing),
         };
         let gh = GitHub::new(client.unwrap());
-        let stack = |d: &ngt_core::cache::PrRecord| d.details.as_ref().unwrap().stack.clone();
+        let stack = |d: &gic_core::cache::PrRecord| d.details.as_ref().unwrap().stack.clone();
         let mut stacks = Vec::new();
         let listed = gh.search_prs("is:pr").await.unwrap().prs;
         stacks.extend(listed.iter().map(stack));
@@ -1436,7 +1436,7 @@ mod tests {
     }
 
     /// NEX-193: GitHub Enterprise Server refuses a whole query that names
-    /// `stack`, `stackEntry` or `PullRequestStack`. ngt never sends one
+    /// `stack`, `stackEntry` or `PullRequestStack`. gic never sends one
     /// there: the list, the detail and a merge load, and each stack stays
     /// unknown, never "not in a stack". The stack base is never asked.
     /// Nor is a check's `runAttempt`, which GHES 3.19 to 3.21 refuse
@@ -1475,7 +1475,7 @@ mod tests {
 
     /// #614: a GitHub Enterprise Server's version picks its issue reads:
     /// 3.19 and 3.20 have no issue fields, 3.21 has no multi select. A
-    /// version ngt cannot read gets the reads every version answers.
+    /// version gic cannot read gets the reads every version answers.
     #[test]
     fn the_server_version_picks_the_issue_reads() {
         for (installed, want) in [
@@ -1636,7 +1636,7 @@ mod tests {
         }
     }
 
-    /// #614: after a failure that can pass, ngt asks `/meta` again once
+    /// #614: after a failure that can pass, gic asks `/meta` again once
     /// `META_RETRY` is over, and then reads the fields.
     #[tokio::test]
     async fn a_failed_version_read_is_asked_again_after_the_wait() {
@@ -1767,7 +1767,7 @@ mod tests {
     /// One issue read: how many issues it gave and whether each one's
     /// fields are not known, or its error.
     async fn read_issues(gh: &GitHub, read: &str) -> Result<(usize, bool)> {
-        let of = |list: Vec<&ngt_core::issues::IssueRecord>| {
+        let of = |list: Vec<&gic_core::issues::IssueRecord>| {
             (list.len(), list.iter().all(|i| i.fields.is_none()))
         };
         Ok(match read {
@@ -1787,7 +1787,7 @@ mod tests {
                 of(r.sub_issues.issues.iter().chain(blockers).collect())
             }
             _ => {
-                let ask = ngt_core::triage::RepoAsk {
+                let ask = gic_core::triage::RepoAsk {
                     node_id: "R_1".into(),
                     full_name: "astral-sh/uv".into(),
                     intake: None,
@@ -1898,8 +1898,8 @@ mod tests {
     async fn read_statuses(
         gh: &GitHub,
         read: &str,
-    ) -> Result<Vec<Option<Option<ngt_core::issues::PlanningStatus>>>> {
-        let of = |list: Vec<&ngt_core::issues::IssueRecord>| {
+    ) -> Result<Vec<Option<Option<gic_core::issues::PlanningStatus>>>> {
+        let of = |list: Vec<&gic_core::issues::IssueRecord>| {
             list.iter().map(|i| i.status.clone()).collect()
         };
         Ok(match read {
@@ -1919,7 +1919,7 @@ mod tests {
                 of(r.sub_issues.issues.iter().chain(blockers).collect())
             }
             _ => {
-                let ask = ngt_core::triage::RepoAsk {
+                let ask = gic_core::triage::RepoAsk {
                     node_id: "R_1".into(),
                     full_name: "astral-sh/uv".into(),
                     intake: None,
@@ -2025,8 +2025,8 @@ mod tests {
         }
     }
 
-    fn no_paging() -> ngt_core::provider::Paging<'static, ngt_core::issues::IssueRecord> {
-        ngt_core::provider::Paging {
+    fn no_paging() -> gic_core::provider::Paging<'static, gic_core::issues::IssueRecord> {
+        gic_core::provider::Paging {
             first: None,
             pages: None,
             each: None,

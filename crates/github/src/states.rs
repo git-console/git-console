@@ -2,9 +2,9 @@
 //! sync, the members the walk did not see are read here: a closed, merged
 //! or gone PR then leaves a section of open PRs at once.
 
-use ngt_core::triage::StateNow;
-use ngt_core::{Error, Result};
-use ngt_proto::PrState;
+use gic_core::triage::StateNow;
+use gic_core::{Error, Result};
+use gic_proto::PrState;
 use serde::Deserialize;
 
 use crate::client::Client;
@@ -46,7 +46,7 @@ pub async fn states_of(
     Ok(out)
 }
 
-fn states_from(host: &ngt_proto::Host, data: Data) -> Result<Vec<(String, Option<PrState>)>> {
+fn states_from(host: &gic_proto::Host, data: Data) -> Result<Vec<(String, Option<PrState>)>> {
     let bad = || Error::Host {
         host: host.to_string(),
         message: "a PR state answer has no ID or an unknown state".into(),
@@ -114,7 +114,7 @@ pub async fn issues_of(
 }
 
 fn issues_from(
-    host: &ngt_proto::Host,
+    host: &gic_proto::Host,
     repo_db_id: u64,
     node_ids: &[String],
     data: IssueData,
@@ -130,7 +130,7 @@ fn issues_from(
     }
     let mut out = Vec::with_capacity(node_ids.len());
     for (i, (id, node)) in node_ids.iter().zip(data.nodes).enumerate() {
-        // A part ngt cannot read makes that issue not known, and no other.
+        // A part gic cannot read makes that issue not known, and no other.
         let now = match node {
             None if gone.contains(&i) => StateNow::Gone,
             Some(n) if n.typename == "Issue" => {
@@ -160,7 +160,7 @@ fn issues_from(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ngt_proto::Host;
+    use gic_proto::Host;
 
     /// Real answer, saved 2026-09-29: cli/cli#14475 (merged) and an open PR.
     #[test]

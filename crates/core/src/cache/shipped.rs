@@ -3,7 +3,7 @@
 //! a new read replaces it in one transaction, and a failed read changes
 //! nothing.
 
-use ngt_proto::{Host, PrId, PrRef, PrState};
+use gic_proto::{Host, PrId, PrRef, PrState};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use super::read::{
@@ -173,7 +173,7 @@ pub(super) fn census(conn: &Connection, host: &Host, now_ms: i64) -> Result<Opti
             number: pr.number,
         };
         let held = stored.remove(&(pr.repo.db_id, pr.number));
-        // The title of the row ngt holds, whatever its state.
+        // The title of the row gic holds, whatever its state.
         let title = held.as_ref().map(|(s, _)| s.title.clone());
         // Only the row that the standing rests on (`standing_of`).
         let open_row = (held.as_ref())
@@ -286,7 +286,7 @@ fn raw_rows(tx: &Connection) -> Result<Vec<RawRow>> {
 
 /// Where a census PR stands. A merged PR: from its landing (Landed's
 /// facts for a repo in my world; for another repo not known, with why).
-/// An open PR: from its stored row and detail, when ngt holds them. A PR
+/// An open PR: from its stored row and detail, when gic holds them. A PR
 /// closed without a merge: `closed`, from its state.
 /// With it, whether the merged PR's landing leaves its release not known
 /// (`shipped::release_unknown`).
@@ -370,7 +370,7 @@ fn standing_of(
 
 /// The facts the census read gave, as a stored row would hold them, for
 /// `standing::of`. Every fact the census does not read is "not known"
-/// (a decision ngt cannot read, CI not known, nothing read for a head):
+/// (a decision gic cannot read, CI not known, nothing read for a head):
 /// the standing of a merged PR reads only its state, base and landing.
 fn summary_of(host: &Host, pr: &CensusPr, read_at_ms: i64) -> PrSummary {
     PrSummary {
@@ -386,7 +386,7 @@ fn summary_of(host: &Host, pr: &CensusPr, read_at_ms: i64) -> PrSummary {
         },
         title: String::new(),
         author_login: None,
-        author_kind: ngt_proto::AuthorKind::Unknown,
+        author_kind: gic_proto::AuthorKind::Unknown,
         state: pr.state,
         is_draft: pr.is_draft,
         labels: Vec::new(),

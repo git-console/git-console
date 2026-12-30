@@ -1,0 +1,99 @@
+---
+source: crates/gic/tests/cli.rs
+expression: v
+---
+{
+  "end": {
+    "count": 2,
+    "more": false,
+    "next": null,
+    "type": "end"
+  },
+  "items": [
+    {
+      "base": "trunk",
+      "paths": [
+        "internal/attachments/attach.go"
+      ],
+      "prs": [
+        {
+          "author": "lena",
+          "author_kind": "user",
+          "ci": "failure",
+          "ci_at_ms": "[time]",
+          "ci_runs": null,
+          "ci_unknown": null,
+          "draft": false,
+          "files_read_at_ms": "[time]",
+          "id": "pr:gh:212613049:1",
+          "mergeable": "CONFLICTING",
+          "number": 1,
+          "title": "Change 1",
+          "updated_at_ms": "[time]"
+        },
+        {
+          "author": "lena",
+          "author_kind": "user",
+          "ci": "unknown",
+          "ci_at_ms": null,
+          "ci_runs": null,
+          "ci_unknown": "not_read",
+          "draft": false,
+          "files_read_at_ms": "[time]",
+          "id": "pr:gh:212613049:14564",
+          "mergeable": "MERGEABLE",
+          "number": 14564,
+          "title": "Change 14564",
+          "updated_at_ms": "[time]"
+        }
+      ],
+      "repo": "cli/cli",
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "group"
+    },
+    {
+      "base": "trunk",
+      "id": "pr:gh:212613049:13017",
+      "listed": 100,
+      "number": 13017,
+      "repo": "cli/cli",
+      "title": "Change 13017",
+      "total": 195,
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "not_known",
+      "why": "cut"
+    }
+  ],
+  "meta": {
+    "account": "speed@github.com",
+    "command": "pr overlap",
+    "files_read_at_ms": "[time]",
+    "not_known": 1,
+    "overlapping": 2,
+    "problems": [],
+    "prs": 4,
+    "read_at_ms": "[time]",
+    "repo": null,
+    "repos": 1,
+    "schema": 1,
+    "trust": {
+      "confidentiality": "public",
+      "integrity": "untrusted"
+    },
+    "type": "meta",
+    "untrusted_fields": [
+      "repo",
+      "base",
+      "prs",
+      "paths",
+      "title",
+      "problems"
+    ]
+  }
+}

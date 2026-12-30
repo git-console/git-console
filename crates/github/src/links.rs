@@ -7,10 +7,10 @@
 //! cost 1 point; with each linking PR's checks they cost 9, so the
 //! rollups come in a query of their own, for the PRs of a group only.
 
-use ngt_core::links::{Issue, LinkingPr, Links};
-use ngt_core::provider::IssueLinks;
-use ngt_core::{Error, Result};
-use ngt_proto::ReviewDecision;
+use gic_core::links::{Issue, LinkingPr, Links};
+use gic_core::provider::IssueLinks;
+use gic_core::{Error, Result};
+use gic_proto::ReviewDecision;
 use serde::Deserialize;
 
 use crate::client::Client;
@@ -193,7 +193,7 @@ pub async fn links_of(client: &Client, node_ids: &[String]) -> Result<Vec<IssueL
 pub async fn rollups_of(
     client: &Client,
     node_ids: &[String],
-) -> Result<ngt_core::provider::Rollups> {
+) -> Result<gic_core::provider::Rollups> {
     let host = client.host().clone();
     by_ids(client, Query::Rollups, node_ids, |data| {
         rollups_from(&host, data)
@@ -201,7 +201,7 @@ pub async fn rollups_of(
     .await
 }
 
-fn bad(host: &ngt_proto::Host) -> Error {
+fn bad(host: &gic_proto::Host) -> Error {
     Error::Host {
         host: host.to_string(),
         message: "issue-links answer is missing or has an invalid PR".into(),
@@ -212,10 +212,10 @@ fn of_kind(node: &serde_json::Value, kind: &str) -> bool {
     node.get("__typename").and_then(|t| t.as_str()) == Some(kind)
 }
 
-/// Map the answer. Strict: a PR of another shape, or a time ngt cannot
+/// Map the answer. Strict: a PR of another shape, or a time gic cannot
 /// read, fails the whole read, so a half-understood answer is never
 /// stored. A node of another kind is left out.
-pub fn links_from(host: &ngt_proto::Host, data: NodesData) -> Result<Vec<IssueLinks>> {
+pub fn links_from(host: &gic_proto::Host, data: NodesData) -> Result<Vec<IssueLinks>> {
     // The kind only: a serde message can quote host text (NEX-52).
     let shape = |e: serde_json::Error| {
         tracing::warn!("issue-links shape does not match: {:?}", e.classify());
@@ -272,7 +272,7 @@ pub fn links_from(host: &ngt_proto::Host, data: NodesData) -> Result<Vec<IssueLi
     Ok(out)
 }
 
-/// GitHub's review decision. A word new to ngt is not known, never "none
+/// GitHub's review decision. A word new to gic is not known, never "none
 /// required" (NEX-90).
 fn review(word: Option<&str>) -> Option<Option<ReviewDecision>> {
     match word {
@@ -289,9 +289,9 @@ fn review(word: Option<&str>) -> Option<Option<ReviewDecision>> {
 
 /// Map the rollups. A PR with no commit listed has CI not known.
 pub fn rollups_from(
-    host: &ngt_proto::Host,
+    host: &gic_proto::Host,
     data: NodesData,
-) -> Result<ngt_core::provider::Rollups> {
+) -> Result<gic_core::provider::Rollups> {
     let shape = |e: serde_json::Error| {
         tracing::warn!("rollups shape does not match: {:?}", e.classify());
         bad(host)
@@ -312,7 +312,7 @@ pub fn rollups_from(
             );
             known.then_some(state)
         });
-        // The commit the rollup is of (#766); one ngt cannot read is none.
+        // The commit the rollup is of (#766); one gic cannot read is none.
         let head = head
             .and_then(|c| c.commit.oid)
             .filter(|o| crate::issues::is_oid(o));
@@ -324,7 +324,7 @@ pub fn rollups_from(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ngt_proto::{AuthorKind, CiState};
+    use gic_proto::{AuthorKind, CiState};
 
     fn fixture(name: &str) -> serde_json::Value {
         let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
@@ -336,7 +336,7 @@ mod tests {
     }
 
     fn read(v: &serde_json::Value) -> Result<Vec<IssueLinks>> {
-        links_from(&ngt_proto::Host::github_com(), data(v))
+        links_from(&gic_proto::Host::github_com(), data(v))
     }
 
     /// Cut from cli/cli (2026-11-02): two PRs in a group of two each, one
@@ -378,7 +378,7 @@ mod tests {
     }
 
     /// More PRs than read make the issue's open PRs a floor; more issues
-    /// than read say so. A time ngt cannot read fails the whole answer.
+    /// than read say so. A time gic cannot read fails the whole answer.
     #[test]
     fn more_than_read_and_a_bad_time() {
         let mut v = fixture("issue_links_cli_five_prs.json");
@@ -417,7 +417,7 @@ mod tests {
         assert!(got[1].links.more_issues, "not known to close none");
     }
 
-    /// A word new to ngt is not known; a bot's kind comes from GitHub's
+    /// A word new to gic is not known; a bot's kind comes from GitHub's
     /// type.
     #[test]
     fn unknown_review_and_bot_kind() {
@@ -434,11 +434,11 @@ mod tests {
     }
 
     /// Success, failure, and no checks at all (`null`): none, not
-    /// unknown. A state new to ngt is not known.
+    /// unknown. A state new to gic is not known.
     #[test]
     fn rollups_read() {
         let mut v = fixture("issue_links_ci_cli_four_prs.json");
-        let host = ngt_proto::Host::github_com();
+        let host = gic_proto::Host::github_com();
         let read = rollups_from(&host, data(&v)).unwrap();
         // The head each rollup is of (#766; cut live 2026-11-26).
         let heads: Vec<_> = read.iter().map(|(_, _, h)| h.as_deref()).collect();
@@ -464,7 +464,7 @@ mod tests {
         v["data"]["nodes"][0]["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["state"] =
             "SOON".into();
         v["data"]["nodes"][1]["commits"]["nodes"] = serde_json::json!([]);
-        // A head ngt cannot read is none, never a guess.
+        // A head gic cannot read is none, never a guess.
         v["data"]["nodes"][2]["commits"]["nodes"][0]["commit"]["oid"] = "CE08F095".into();
         let got = rollups_from(&host, data(&v)).unwrap();
         assert_eq!((got[0].1, got[1].1), (None, None));

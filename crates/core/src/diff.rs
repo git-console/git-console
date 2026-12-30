@@ -68,7 +68,7 @@ pub mod order;
 pub mod rows;
 
 /// GitHub's "Viewed" mark of a file, for the viewer (NEX-156): the
-/// browser's checkbox in "Files changed". ngt reads it and never sets it.
+/// browser's checkbox in "Files changed". gic reads it and never sets it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Viewed {
     Viewed,
@@ -78,7 +78,7 @@ pub enum Viewed {
 }
 
 impl Viewed {
-    /// GitHub's `FileViewedState`. A value ngt does not know is `None`:
+    /// GitHub's `FileViewedState`. A value gic does not know is `None`:
     /// unknown, never "unviewed".
     pub fn parse(s: &str) -> Option<Self> {
         match s {
@@ -768,7 +768,7 @@ mod tests {
 
     /// NEX-206: a file's text splits into lines without a last empty one,
     /// each cleaned for the screen next to the host's text; colour only
-    /// for a language ngt knows.
+    /// for a language gic knows.
     #[test]
     fn a_file_text_splits_cleans_and_colours() {
         let t = FileText::new("a.rs", "fn a() {\n\tlet x = 1;\n}\n", true);
@@ -806,7 +806,7 @@ mod tests {
     /// The patch of a renamed file from the sandbox PR (2026-09-25).
     #[test]
     fn a_real_patch_parses_with_line_numbers() {
-        let patch = "@@ -1,2 +1,4 @@\n # ngt-sandbox\n Throwaway repo for ngt write tests (NEX-37)\n+\n+A new line in the renamed file.";
+        let patch = "@@ -1,2 +1,4 @@\n # ngt-sandbox\n Throwaway repo for gic write tests (NEX-37)\n+\n+A new line in the renamed file.";
         let hunks = parse_patch(patch).unwrap();
         assert_eq!(hunks.len(), 1);
         use LineKind::*;

@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "diff_view::painted(&h, 120, 30)"
 ---
- ngt · torben@github.com  PRs  Q queue  issues  L landed  M CI  A activity                                synced 1m ago
+ gic · torben@github.com  PRs  Q queue  issues  L landed  M CI  A activity                                synced 1m ago
 ccccc
  1 Assigned ?   2 Reported ?   3 Mentioned ?   4 Triage 5   ── 5 repos · 2 staged, w sends ─────────────────────────────
 .......................................................cc
@@ -29,7 +29,7 @@ cyyyy...................................................................mmmmmmmm
 ....................................................................................cccccccccccccccccccccccccccccccccccc
 
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
- Dark mode: chart labels are unreadable   ochre-labs/web-app#9940 · open · o-hart · 9d ago
+ Dark mode: chart labels are unreadable   ochre_labs/web-app#9940 · open · o-hart · 9d ago
  Member   first lena-ochre +3d · last lena-ochre 6d ago      Type     not set · assign nobody
  Reporter last spoke 2h ago                                  Similar  none stored
  Comments 1 member · 2 reporter · 0 bot · 0 other            Repo     anyone can open issues

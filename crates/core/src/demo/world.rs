@@ -13,7 +13,7 @@
 //! `landed::health::Health::of`.
 //!
 //! No login here is a GitHub account (checked 2026-12-30), except
-//! `renovate`, a real GitHub app. The org's name is taken: `ochre-labs` is
+//! `renovate`, a real GitHub app. The org's name is taken: `ochre_labs` is
 //! an organization on GitHub since 2026-12-18, with no public repo
 //! (checked 2026-12-30). `ORG` is its one place in the code.
 
@@ -28,7 +28,7 @@ use crate::files::{Area, Areas};
 use crate::landed::{Ci, Feed, LandedRow, PrFacts, PrLink, RedWorkflow, Release, RevertLink};
 use crate::merge::{BaseRules, MergeFacts, QueueEntry};
 use crate::scope::{Active, Labels, People, Who};
-use ngt_proto::{AuthorKind, CiState, Host, Mergeable, PrId, PrRef, PrState, ReviewDecision};
+use gic_proto::{AuthorKind, CiState, Host, Mergeable, PrId, PrRef, PrState, ReviewDecision};
 
 use super::{changes, issues};
 
@@ -56,7 +56,7 @@ impl Time {
         }
     }
 
-    /// The moment of a read in `ngt demo`: the data was read now. The
+    /// The moment of a read in `gic demo`: the data was read now. The
     /// session reads again before a view calls its data stale, as the
     /// real session polls the host.
     pub fn live(ms: i64) -> Self {
@@ -106,7 +106,7 @@ pub(super) const NINA: &str = "nina-ochre";
 /// GraphQL names the app's account `renovate`, a `Bot`.
 pub(super) const RENOVATE: &str = "renovate";
 /// The org. The films' script and the docs write it too.
-pub const ORG: &str = "ochre-labs";
+pub const ORG: &str = "ochre_labs";
 
 /// A realistic object ID, the same for the same seed.
 pub fn sha(seed: &str) -> String {

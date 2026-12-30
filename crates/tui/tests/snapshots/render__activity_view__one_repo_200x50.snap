@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "one_repo(IconSet::Unicode, \"\").screen(200, 50)"
 ---
-" ngt · activity                                                                                                                                                        ✗ data from 2m ago · sync failed "
+" gic · activity                                                                                                                                                        ✗ data from 2m ago · sync failed "
 "                                                                                                                                                                                                        "
 "  CONTEXT                               NAVIGATE                        ACT                             VIEW                            GO TO                           MORE                            "
 "  account  torben@github.com            j/k     move                    o open in browser               r sync          p      preview  : command       A activity      J/K scroll preview              "

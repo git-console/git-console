@@ -2,9 +2,9 @@
 source: crates/tui/tests/render.rs
 expression: "opened(IconSet::Ascii, sessions()).screen(80, 24)"
 ---
-" ngt · Needs my review > issue #4788                              synced 1m ago "
+" gic · Needs my review > issue #4788                              synced 1m ago "
 " Sessions drop after token refresh under load                                   "
-" ochre-labs/api-gateway#4788 · open · bug · by you · opened 6d ago              "
+" ochre_labs/api-gateway#4788 · open · bug · by you · opened 6d ago              "
 " State   o open · assigned to max-ochre (as of 1m ago)                          "
 " Fix     x #4812 Fix token refresh race in session middleware · max-ochre       "
 "           CI failing · review required                                         "

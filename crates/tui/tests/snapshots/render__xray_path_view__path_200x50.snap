@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "shown(IconSet::Unicode).screen(200, 50)"
 ---
-" ngt · path src/session/refresh.rs                                                                                                                                                       synced 20m ago "
+" gic · path src/session/refresh.rs                                                                                                                                                       synced 20m ago "
 "                                                                                                                                                                                                        "
 "  CONTEXT                               NAVIGATE                        ACT                             VIEW                            GO TO                           MORE                            "
 "  account  torben@github.com            j/k   move                                                      r      sync                     : command       A activity      I issues                        "

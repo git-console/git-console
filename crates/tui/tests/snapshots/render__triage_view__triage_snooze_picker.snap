@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(120, 30)"
 ---
-" ngt · torben@github.com  PRs    queue  [issues]    landed    CI    activity                              synced 1m ago "
+" gic · torben@github.com  PRs    queue  [issues]    landed    CI    activity                              synced 1m ago "
 " 1 Assigned ?   2 Reported ?   3 Mentioned ?   [4 Triage 7]  ── 5 repos · oldest wait first ────────────────────────────"
 " WAIT  REPO            # TITLE                                REPORTER  LAST        WHY                                 "
 "  REPORTER REPLIED  1                                                                                                   "
@@ -23,7 +23,7 @@ expression: "h.screen(120, 30)"
 "  ▸ WAITING ON REPORTER 3 · lo└ enter stage · j/k move · esc cancel ─────────────────────┘                              "
 "  ▸ SNOOZED 2 · next wakes in 1d                                                                                        "
 "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────"
-" Dark mode: chart labels are unreadable   ochre-labs/web-app#9940 · open · o-hart · 9d ago                              "
+" Dark mode: chart labels are unreadable   ochre_labs/web-app#9940 · open · o-hart · 9d ago                              "
 " Member   first lena-ochre +3d · last lena-ochre 6d ago      Type     not set · assign nobody                           "
 " Reporter last spoke 2h ago                                  Similar  none stored                                       "
 " Comments 1 member · 2 reporter · 0 bot · 0 other            Repo     anyone can open issues                            "

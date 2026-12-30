@@ -9,7 +9,7 @@ use crate::cache::{PrDetailView, PrSummary};
 use crate::landed::{PrLanding, RevertLink};
 use crate::life::ItemKind;
 use crate::standing::{MainCi, Off, Standing, Track};
-use ngt_proto::{CiState, PrState, ReviewDecision};
+use gic_proto::{CiState, PrState, ReviewDecision};
 
 /// What happened to a change. The codes are the schema's (`change_events`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -259,7 +259,7 @@ pub fn facts(
 
 /// A standing as the log keeps it: its stage, track and why, its releases
 /// with the (pre) mark (#949), and the review decision the log last knew
-/// (`None`: not known yet). `landing_known`: ngt has read how it landed, so
+/// (`None`: not known yet). `landing_known`: gic has read how it landed, so
 /// a later fact of main is a change and not a first look
 /// ([`Found::is_first_look`]).
 pub fn standing_json(s: &Standing, decision: Option<Decision>, landing_known: bool) -> String {
@@ -299,7 +299,7 @@ pub fn stored_decision(json: Option<&str>) -> Option<Decision> {
     Decision::parse(v.get("review")?.as_str()?)
 }
 
-/// Whether ngt had read how the change landed at a stored
+/// Whether gic had read how the change landed at a stored
 /// [`standing_json`]. `true` too where it does not say: stored before
 /// 2026-12-11.
 pub fn stored_landing_known(json: Option<&str>) -> bool {
@@ -347,7 +347,7 @@ impl Landing {
 /// issue's fix), with its standing.
 #[derive(Debug, Clone)]
 pub struct Found {
-    pub pr: ngt_proto::PrId,
+    pub pr: gic_proto::PrId,
     pub facts: Vec<Fact>,
     pub decision: Option<Decision>,
     pub standing: Standing,
@@ -364,7 +364,7 @@ impl Found {
     /// - how it landed was not read at the pass before (`landing_new`), and
     ///   nothing dates the fact later; or
     /// - CI on main was not known at the pass before (`ci_was_unknown`),
-    ///   and its Actions runs ended before the log began: ngt read late
+    ///   and its Actions runs ended before the log began: gic read late
     ///   what had ended (the second soak, 2026-12-19: jj-vcs/jj#10924's CI
     ///   ended 19 minutes before the follow).
     pub fn is_first_look(
@@ -389,7 +389,7 @@ impl Found {
     }
 }
 
-/// How far back a read with no cursor goes (`ngt next --following`,
+/// How far back a read with no cursor goes (`gic next --following`,
 /// review of the plan): the news of the last 24 hours.
 pub const NEWS_WINDOW_MS: i64 = 24 * 60 * 60 * 1000;
 
@@ -400,7 +400,7 @@ pub struct News {
     /// The followed change.
     pub change: crate::follows::Key,
     /// The PR it is about: the change, or an issue's fix.
-    pub pr: ngt_proto::PrId,
+    pub pr: gic_proto::PrId,
     pub kind: Kind,
 }
 
@@ -413,7 +413,7 @@ pub struct Logged {
     /// The followed change.
     pub change: crate::follows::Key,
     /// The PR it is about: the change, or an issue's fix.
-    pub pr: ngt_proto::PrId,
+    pub pr: gic_proto::PrId,
     /// That PR's repo, `owner/name` as stored (host text). `None`: the
     /// repo is not stored.
     pub repo: Option<String>,

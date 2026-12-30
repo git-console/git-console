@@ -1,10 +1,10 @@
 //! Reproduce discarded version-diff colour work without a host or cache.
-//! Run with `cargo run --release -p ngt-core --example colour_work`.
+//! Run with `cargo run --release -p gic-core --example colour_work`.
 #![allow(clippy::print_stdout)]
 
-use ngt_core::diff::{Blob, FileStatus};
-use ngt_core::xray::compare::{CompareFile, Lines};
-use ngt_core::xray::version_diff::{self, ColourJob, Text};
+use gic_core::diff::{Blob, FileStatus};
+use gic_core::xray::compare::{CompareFile, Lines};
+use gic_core::xray::version_diff::{self, ColourJob, Text};
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},

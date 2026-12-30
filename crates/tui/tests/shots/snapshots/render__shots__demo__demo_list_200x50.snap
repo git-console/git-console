@@ -2,11 +2,11 @@
 source: crates/tui/tests/shots/demo.rs
 expression: "Live::new(IconSet::Unicode, 200, 50).h.screen(200, 50)"
 ---
-" ngt demo data · ana-oc@github.com  [PRs]  Q queue  I issues  L landed  M CI  A activity                                                                                F 4 off track · synced just now "
+" gic demo data · ana-oc@github.com  [PRs]  Q queue  I issues  L landed  M CI  A activity                                                                                F 4 off track · synced just now "
 "                                                                                                                                                                                                        "
 " [1 Needs my review 7]  2 My PRs 4   3 My failing PRs 0   4 Involved 7   ── sort: updated ▾ ────────────────────────────────────────────────────────────────────────────────────────────────────────────"
 " C R  REPO            #   PATH TITLE                                                                  AUTHOR       UPD │ Fix token refresh race in session middleware                                   "
-"›✗ ◦  api-gateway #4812 ✶ ✗◦◦◦ [re-review] Fix token refresh race in session middleware               max-ochre    12m │ ochre-labs/api-gateway#4812 · max-ochre · open · opened 2d ago                 "
+"›✗ ◦  api-gateway #4812 ✶ ✗◦◦◦ [re-review] Fix token refresh race in session middleware               max-ochre    12m │ ochre_labs/api-gateway#4812 · max-ochre · open · opened 2d ago                 "
 " ◉ ◦  web-app     #9921        Migrate settings page to the new router                                lena-ochre   14m │                                                                                "
 " ✓ ✓  mobile-ios  #2210        Cache avatar images on disk                                            nina-ochre    2h │ Merge   ✗ blocked: 1 required check failing (test (linux)), review required (1 "
 " ✓ ✓  api-gateway #4807        Add rate-limit headers to public endpoints                             jo-ochre      3h │         approval), 2 unresolved threads                                        "

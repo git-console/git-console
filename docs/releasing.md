@@ -19,7 +19,7 @@ the build provenance and publishes the archives, the installers and the notes.
    Push the tag soon after the merge: until then the plugin names a tag that
    does not exist, and a new install of it fails.
 6. When the workflow is green, install from each channel on a machine that is
-   not yours, and run `ngt --version` and `ngt demo`:
+   not yours, and run `gic --version` and `gic demo`:
    the shell installer, Homebrew, PowerShell. Then check one archive:
    the `gh attestation verify` command of the README, with the tag. It names
    the workflow and the tag: with `--repo` alone, each workflow of the
@@ -27,8 +27,8 @@ the build provenance and publishes the archives, the installers and the notes.
    values too loosely. Then one installer:
    `gh release verify-asset <tag> <file> --repo <owner>/<repo>`.
 
-A tag with a suffix, such as `v0.2.0-rc.1`, makes a pre-release: it does not
-go to Homebrew, and ngt does not announce it. Use one to test the pipeline
+A tag with a suffix, such as `v0.2.0-rc.1`, makes a pre-release: it does not go
+to Homebrew, and Git Console does not announce it. Use one to test the pipeline
 before the first release, and after a change to `dist-workspace.toml`.
 
 GitHub retires its runners. `[dist.github-custom-runners]` names ours: one

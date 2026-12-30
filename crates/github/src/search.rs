@@ -5,10 +5,10 @@
 //! know (GitHub may add one) makes that PR's review and CI details unknown
 //! instead of guessing.
 
-use ngt_core::cache::{Label, PrDetails, PrRecord, RepoRecord, Size};
-use ngt_core::stack::Place;
-use ngt_core::{Error, Result};
-use ngt_proto::{AuthorKind, CiState, Host, Mergeable, PrState, ReviewDecision};
+use gic_core::cache::{Label, PrDetails, PrRecord, RepoRecord, Size};
+use gic_core::stack::Place;
+use gic_core::{Error, Result};
+use gic_proto::{AuthorKind, CiState, Host, Mergeable, PrState, ReviewDecision};
 use serde::Deserialize;
 
 use crate::time::parse_ms;
@@ -422,7 +422,7 @@ pub(crate) fn to_record(host: &Host, n: Node) -> Result<PrRecord> {
                 .commit
                 .map(|c| c.oid)
                 .ok_or_else(|| bad("review commit"))?;
-            Some(Some(ngt_core::review::ReviewedAt {
+            Some(Some(gic_core::review::ReviewedAt {
                 commit_oid: oid,
                 submitted_at_ms: at,
             }))
@@ -509,9 +509,9 @@ fn labels(list: Option<Labels>) -> (Vec<Label>, bool) {
 }
 
 /// Approvals and change requests (NEX-151), and those by bots (NEX-237).
-/// A cut list or a state new to ngt cannot say: the counts are unknown,
+/// A cut list or a state new to gic cannot say: the counts are unknown,
 /// never 0. An author GitHub gave no type for makes only the bots unknown.
-fn opinions(list: Option<Opinions>) -> Option<ngt_core::review::Opinions> {
+fn opinions(list: Option<Opinions>) -> Option<gic_core::review::Opinions> {
     let list = list?;
     if list.total_count > list.nodes.len() as u64 {
         return None;
@@ -536,14 +536,14 @@ fn opinions(list: Option<Opinions>) -> Option<ngt_core::review::Opinions> {
         });
         said.push((o.state, kind));
     }
-    Some(ngt_core::review::Opinions::count(
+    Some(gic_core::review::Opinions::count(
         said.iter().map(|(s, k)| (s.as_str(), *k)),
     ))
 }
 
 /// The kind of an account as GitHub types it (NEX-237), never from its
 /// login: `User` and `Mannequin` (a user from an import) are users,
-/// `Bot` (an app) a bot. No account, or a type new to ngt: unknown.
+/// `Bot` (an app) a bot. No account, or a type new to gic: unknown.
 /// GitHub gives a deleted account as the `ghost` user.
 pub(crate) fn author_kind(typename: Option<&str>) -> AuthorKind {
     match typename {
@@ -581,8 +581,8 @@ fn size(
 
 /// GitHub's `autoMergeRequest` as one read saw it (#928): `null` is off;
 /// on, since `enabledAt` (`None`: GitHub gave no time it can read).
-fn auto_merge(request: Option<AutoMergeRequest>) -> ngt_core::merge::AutoMerge {
-    use ngt_core::merge::AutoMerge;
+fn auto_merge(request: Option<AutoMergeRequest>) -> gic_core::merge::AutoMerge {
+    use gic_core::merge::AutoMerge;
     match request {
         None => AutoMerge::Off,
         Some(r) => AutoMerge::On {
@@ -591,7 +591,7 @@ fn auto_merge(request: Option<AutoMergeRequest>) -> ngt_core::merge::AutoMerge {
     }
 }
 
-/// GitHub's `mergeable` (NEX-160). A value new to ngt is unknown, never
+/// GitHub's `mergeable` (NEX-160). A value new to gic is unknown, never
 /// "no conflicts".
 pub(crate) fn mergeable(value: Option<&str>) -> Option<Mergeable> {
     match value {
@@ -606,7 +606,7 @@ pub(crate) fn mergeable(value: Option<&str>) -> Option<Mergeable> {
     }
 }
 
-/// The PR's place in its stack. An answer ngt cannot read leaves it
+/// The PR's place in its stack. An answer gic cannot read leaves it
 /// unknown, so the stored place stays; a stack is a public preview, and
 /// must not fail the list.
 fn stack(
@@ -694,7 +694,7 @@ fn details(
 }
 
 /// GitHub's rollup state of a head: `None` is no rollup (no checks). A
-/// value new to ngt is unknown (`false`), never "none" (NEX-75).
+/// value new to gic is unknown (`false`), never "none" (NEX-75).
 pub(crate) fn rollup_state(state: Option<&str>) -> (Option<CiState>, bool) {
     match state {
         None => (None, true),
@@ -788,10 +788,10 @@ pub(crate) mod tests {
     }
 
     /// NEX-151: approvals and change requests are counted only from a
-    /// whole list of states ngt knows; otherwise they stay unknown, never 0.
+    /// whole list of states gic knows; otherwise they stay unknown, never 0.
     #[test]
     fn opinions_are_counted_only_from_a_whole_known_list() {
-        use ngt_core::review::{Bots, Opinions};
+        use gic_core::review::{Bots, Opinions};
         let read = |list: serde_json::Value| super::opinions(serde_json::from_value(list).unwrap());
         let states = |s: &[&str], total: usize| {
             serde_json::json!({ "totalCount": total,
@@ -829,7 +829,7 @@ pub(crate) mod tests {
     /// is a user; an author with no type makes the bots unknown, not 0.
     #[test]
     fn bot_opinions_are_counted_from_the_host_type() {
-        use ngt_core::review::{Bots, Opinions};
+        use gic_core::review::{Bots, Opinions};
         let read = |list: serde_json::Value| super::opinions(serde_json::from_value(list).unwrap());
         let said = |s: &[(&str, serde_json::Value)]| {
             serde_json::json!({ "totalCount": s.len(),

@@ -1,0 +1,77 @@
+---
+source: crates/gic/tests/cli.rs
+expression: golden(&out)
+---
+{
+  "files": [
+    {
+      "action": "refuse",
+      "agents": [
+        "claude"
+      ],
+      "path": "<root>/.claude/skills/gic/SKILL.md"
+    },
+    {
+      "action": "unchanged",
+      "agents": [
+        "claude"
+      ],
+      "path": "<root>/.claude/skills/gic/references/babysit.md"
+    },
+    {
+      "action": "unchanged",
+      "agents": [
+        "claude"
+      ],
+      "path": "<root>/.claude/skills/gic/references/records.md"
+    },
+    {
+      "action": "create",
+      "agents": [
+        "codex",
+        "copilot"
+      ],
+      "path": "<root>/.agents/skills/gic/SKILL.md"
+    },
+    {
+      "action": "create",
+      "agents": [
+        "codex",
+        "copilot"
+      ],
+      "path": "<root>/.agents/skills/gic/references/babysit.md"
+    },
+    {
+      "action": "create",
+      "agents": [
+        "codex",
+        "copilot"
+      ],
+      "path": "<root>/.agents/skills/gic/references/records.md"
+    }
+  ],
+  "mcp": {
+    "available": true,
+    "setup": [
+      {
+        "client": "Claude Code",
+        "command": "claude mcp add --transport stdio --scope user -e PATH=\"$PATH\" gic -- \"$(command -v gic)\" mcp"
+      },
+      {
+        "client": "Codex",
+        "command": "codex mcp add --env PATH=\"$PATH\" gic -- \"$(command -v gic)\" mcp"
+      },
+      {
+        "client": "VS Code",
+        "command": "code --add-mcp \"{\\\"name\\\":\\\"gic\\\",\\\"command\\\":\\\"$(command -v gic)\\\",\\\"args\\\":[\\\"mcp\\\"],\\\"env\\\":{\\\"PATH\\\":\\\"$PATH\\\"}}\""
+      },
+      {
+        "client": "Cursor",
+        "command": "open 'cursor://anysphere.cursor-deeplink/mcp/install?name=gic&config=eyJjb21tYW5kIjoiZ2ljIiwiYXJncyI6WyJtY3AiXX0='"
+      }
+    ]
+  },
+  "outcome": "refused",
+  "scope": "user",
+  "skill": "gic"
+}

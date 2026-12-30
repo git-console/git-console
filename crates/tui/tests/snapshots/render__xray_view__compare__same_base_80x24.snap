@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "shown(IconSet::Unicode, same_base(), true).screen(80, 24)"
 ---
-" ngt · #4812 x-ray › compare v2..after v2                     updating · 1m ago "
+" gic · #4812 x-ray › compare v2..after v2                     updating · 1m ago "
 " org/api-gateway#4812 · v2..after v2 · same base  Fix token refresh race in     "
 " session middleware                                                             "
 " 4 files · counting lines⋯                                                      "

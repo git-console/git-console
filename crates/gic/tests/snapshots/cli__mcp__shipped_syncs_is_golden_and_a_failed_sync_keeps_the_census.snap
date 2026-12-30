@@ -1,0 +1,327 @@
+---
+source: crates/gic/tests/cli.rs
+expression: synced
+---
+{
+  "end": {
+    "complete": true,
+    "prs": 3,
+    "type": "end"
+  },
+  "items": [
+    {
+      "complete": true,
+      "count": 0,
+      "prs": [],
+      "type": "count",
+      "word": "opened"
+    },
+    {
+      "complete": true,
+      "count": 3,
+      "prs": [
+        "https://github.com/cli/cli/pull/14451",
+        "https://github.com/cli/cli/pull/14450",
+        "https://github.com/cli/cli/pull/14148"
+      ],
+      "type": "count",
+      "word": "merged"
+    },
+    {
+      "complete": true,
+      "count": 0,
+      "prs": [],
+      "type": "count",
+      "word": "released"
+    },
+    {
+      "complete": true,
+      "count": 0,
+      "prs": [],
+      "type": "count",
+      "word": "reverted"
+    },
+    {
+      "complete": true,
+      "count": 0,
+      "prs": [],
+      "type": "count",
+      "word": "revert_not_known"
+    },
+    {
+      "complete": true,
+      "count": 0,
+      "prs": [],
+      "type": "count",
+      "word": "not_seen_in_release"
+    },
+    {
+      "complete": true,
+      "count": 0,
+      "prs": [],
+      "type": "count",
+      "word": "merged_elsewhere"
+    },
+    {
+      "complete": true,
+      "count": 3,
+      "prs": [
+        "https://github.com/cli/cli/pull/14451",
+        "https://github.com/cli/cli/pull/14450",
+        "https://github.com/cli/cli/pull/14148"
+      ],
+      "type": "count",
+      "word": "release_not_known"
+    },
+    {
+      "complete": true,
+      "count": 0,
+      "prs": [],
+      "type": "count",
+      "word": "closed"
+    },
+    {
+      "complete": true,
+      "count": 0,
+      "prs": [],
+      "type": "count",
+      "word": "open"
+    },
+    {
+      "complete": true,
+      "count": 0,
+      "prs": [],
+      "type": "count",
+      "word": "waiting_on_you"
+    },
+    {
+      "complete": true,
+      "count": 0,
+      "prs": [],
+      "type": "count",
+      "word": "waiting_not_known"
+    },
+    {
+      "complete": true,
+      "count": 0,
+      "prs": [],
+      "type": "count",
+      "word": "open_before"
+    },
+    {
+      "complete": true,
+      "count": 0,
+      "prs": [],
+      "type": "count",
+      "word": "waiting_on_you_before"
+    },
+    {
+      "complete": true,
+      "count": 0,
+      "prs": [],
+      "type": "count",
+      "word": "waiting_not_known_before"
+    },
+    {
+      "complete": true,
+      "count": 0,
+      "prs": [],
+      "type": "count",
+      "word": "prereleased"
+    },
+    {
+      "base_ref": "trunk",
+      "closed_at_ms": "[time]",
+      "counts": [
+        "merged",
+        "release_not_known"
+      ],
+      "created_at_ms": "[time]",
+      "draft": false,
+      "head_ref": "babakks/refresh-token-b-domain",
+      "id": "pr:gh:212613049:14451",
+      "labels": [],
+      "labels_whole": true,
+      "merge_commit": "4f168ce66da877f231bb30958e1e970b95885953",
+      "merged_at_ms": "[time]",
+      "number": 14451,
+      "repo": "cli/cli",
+      "standing": {
+        "as_of_ms": null,
+        "ci": "not_known",
+        "ci_unknown": "not_read",
+        "main_ci_usual": "unknown",
+        "main_ci_usual_unknown": "not_read",
+        "old_ms": null,
+        "prerelease": null,
+        "release": null,
+        "since_ms": "[time]",
+        "stage": "main_ci",
+        "track": "unknown",
+        "why": "not_synced"
+      },
+      "standing_unknown": null,
+      "state": "merged",
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "pr",
+      "url": "https://github.com/cli/cli/pull/14451"
+    },
+    {
+      "base_ref": "trunk",
+      "closed_at_ms": "[time]",
+      "counts": [
+        "merged",
+        "release_not_known"
+      ],
+      "created_at_ms": "[time]",
+      "draft": false,
+      "head_ref": "babakks/refresh-token-a-foundation",
+      "id": "pr:gh:212613049:14450",
+      "labels": [],
+      "labels_whole": true,
+      "merge_commit": "ad4a6456e16c09623a0867a175a2cf83f1afc88e",
+      "merged_at_ms": "[time]",
+      "number": 14450,
+      "repo": "cli/cli",
+      "standing": {
+        "as_of_ms": null,
+        "ci": "not_known",
+        "ci_unknown": "not_read",
+        "main_ci_usual": "unknown",
+        "main_ci_usual_unknown": "not_read",
+        "old_ms": null,
+        "prerelease": null,
+        "release": null,
+        "since_ms": "[time]",
+        "stage": "main_ci",
+        "track": "unknown",
+        "why": "not_synced"
+      },
+      "standing_unknown": null,
+      "state": "merged",
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "pr",
+      "url": "https://github.com/cli/cli/pull/14450"
+    },
+    {
+      "base_ref": "trunk",
+      "closed_at_ms": "[time]",
+      "counts": [
+        "merged",
+        "release_not_known"
+      ],
+      "created_at_ms": "[time]",
+      "draft": false,
+      "head_ref": "issue3718",
+      "id": "pr:gh:212613049:14148",
+      "labels": [
+        "external",
+        "unmet-requirements"
+      ],
+      "labels_whole": true,
+      "merge_commit": "1531837d8578fecd64eb8050d44a3665d85f9219",
+      "merged_at_ms": "[time]",
+      "number": 14148,
+      "repo": "cli/cli",
+      "standing": {
+        "as_of_ms": null,
+        "ci": "not_known",
+        "ci_unknown": "not_read",
+        "main_ci_usual": "unknown",
+        "main_ci_usual_unknown": "not_read",
+        "old_ms": null,
+        "prerelease": null,
+        "release": null,
+        "since_ms": "[time]",
+        "stage": "main_ci",
+        "track": "unknown",
+        "why": "not_synced"
+      },
+      "standing_unknown": null,
+      "state": "merged",
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "pr",
+      "url": "https://github.com/cli/cli/pull/14148"
+    }
+  ],
+  "meta": {
+    "account": "speed@github.com",
+    "census_read_at_ms": "[time]",
+    "command": "shipped",
+    "filter": {
+      "head_prefix": null,
+      "label": null,
+      "not_known": 0,
+      "public": false,
+      "repo": null
+    },
+    "from_ms": "[time]",
+    "reach": {
+      "private_repos": true,
+      "scopes": [
+        "read:org",
+        "repo"
+      ],
+      "token": "classic"
+    },
+    "read_at_ms": "[time]",
+    "schema": 1,
+    "searches": [
+      {
+        "complete": true,
+        "hidden": 0,
+        "read": 3,
+        "search": "merged",
+        "total": 3
+      },
+      {
+        "complete": true,
+        "hidden": 0,
+        "read": 0,
+        "search": "closed",
+        "total": 0
+      },
+      {
+        "complete": true,
+        "hidden": 0,
+        "read": 0,
+        "search": "created",
+        "total": 0
+      },
+      {
+        "complete": true,
+        "hidden": 0,
+        "read": 0,
+        "search": "open_before",
+        "total": 0
+      }
+    ],
+    "since_days": 30,
+    "to_ms": "[time]",
+    "trust": {
+      "confidentiality": "public",
+      "integrity": "untrusted"
+    },
+    "type": "meta",
+    "untrusted_fields": [
+      "repo",
+      "head_ref",
+      "base_ref",
+      "labels",
+      "release",
+      "filter",
+      "url",
+      "prs",
+      "standing"
+    ]
+  }
+}

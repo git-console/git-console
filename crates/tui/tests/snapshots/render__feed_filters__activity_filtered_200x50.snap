@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(w, ht)"
 ---
-" ngt  PRs  Q queue  I issues  L landed  M CI  [activity]                                                                                                               ✗ data from 2m ago · sync failed "
+" gic  PRs  Q queue  I issues  L landed  M CI  [activity]                                                                                                               ✗ data from 2m ago · sync failed "
 "                                                                                                                                                                                                        "
 "  CONTEXT                               NAVIGATE                        ACT                             VIEW                            GO TO                           MORE                            "
 "  account  torben@github.com            esc     clear filter            o open in browser               r sync          p      preview  : command       . go to         J/K scroll preview              "

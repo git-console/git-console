@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: big
 ---
-" ngt  PRs  Q queue  I issues  [landed]  M CI  A activity                                                                                                               x data from 2m ago · sync failed "
+" gic  PRs  Q queue  I issues  [landed]  M CI  A activity                                                                                                               x data from 2m ago · sync failed "
 "                                                                                                                                                                                                        "
 "  CONTEXT                               NAVIGATE                        ACT                             VIEW                            GO TO                                                           "
 "  account  torben@github.com            j/k   move      tab/1-7 tabs    o open in browser               r sync          p      preview  : command       . go to                                         "

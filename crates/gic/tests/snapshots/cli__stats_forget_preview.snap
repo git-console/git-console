@@ -1,0 +1,23 @@
+---
+source: crates/gic/tests/cli.rs
+expression: preview
+---
+{
+  "files": [
+    {
+      "account": "github.com-1",
+      "bytes": 0,
+      "landings": 2,
+      "path": "<root>/state/stats/github.com-1/history.db",
+      "removed": []
+    },
+    {
+      "account": "github.com-2",
+      "bytes": 0,
+      "landings": 1,
+      "path": "<root>/state/stats/github.com-2/history.db",
+      "removed": []
+    }
+  ],
+  "outcome": "preview"
+}

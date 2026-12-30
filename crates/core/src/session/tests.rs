@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use ngt_proto::{AccountId, CiState, Host, PrId, PrState};
+use gic_proto::{AccountId, CiState, Host, PrId, PrState};
 use tokio::sync::{oneshot, watch};
 use tokio::time::Instant;
 
@@ -1040,7 +1040,7 @@ impl Provider for Fake {
                             crate::landed::PrLink::Pr(n) => Some(crate::landed::PrFacts {
                                 title: format!("PR {n}"),
                                 author_login: Some("author".into()),
-                                author_kind: ngt_proto::AuthorKind::User,
+                                author_kind: gic_proto::AuthorKind::User,
                                 person_reviewed: None,
                             }),
                             _ => None,
@@ -1484,7 +1484,7 @@ impl Dir {
     fn new(name: &str) -> Self {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let nth = NEXT.fetch_add(1, Ordering::Relaxed);
-        let of = format!("ngt-session-{name}-{}-{nth}", std::process::id());
+        let of = format!("gic-session-{name}-{}-{nth}", std::process::id());
         let p = std::env::temp_dir().join(of);
         let _ = std::fs::remove_dir_all(&p);
         Self(p)
@@ -1527,7 +1527,7 @@ fn pr(number: u64) -> PrRecord {
         body_known: true,
         labels_known: true,
         author_login: Some("a".into()),
-        author_kind: ngt_proto::AuthorKind::User,
+        author_kind: gic_proto::AuthorKind::User,
         state: PrState::Open,
         is_draft: false,
         labels: vec![],
@@ -2241,7 +2241,7 @@ async fn an_incomplete_walk_drops_the_unseen_prs_that_closed() {
     ] {
         assert_eq!(stored(n).await, (want, at), "PR {n}");
     }
-    // #4 is open as far as ngt knows, and no section holds it: the read of
+    // #4 is open as far as gic knows, and no section holds it: the read of
     // the PRs outside every section does not ask for it again at once.
     let mut calls = std::mem::take(&mut *state.state_calls.lock().unwrap());
     calls[0].sort();
@@ -2630,7 +2630,7 @@ async fn verify_links_a_landing_as_the_sync_does() {
             facts: PrFacts {
                 title: "PR 506".into(),
                 author_login: None,
-                author_kind: ngt_proto::AuthorKind::User,
+                author_kind: gic_proto::AuthorKind::User,
                 person_reviewed: None,
             },
         }],
@@ -2889,7 +2889,7 @@ async fn r_waits_for_a_rate_limit_that_stopped_the_connect() {
         // Not a command's advice: the session goes on by itself.
         assert_eq!(
             remediation.as_deref(),
-            Some("ngt connects again when the limit ends.")
+            Some("gic connects again when the limit ends.")
         );
         for _ in 0..5 {
             run.send(Command::Refresh).await;
@@ -2967,7 +2967,7 @@ async fn a_locked_cache_at_the_first_start_is_no_failed_read() {
     .await;
 }
 
-/// NEX-59: the token is refused mid-session (revoked). ngt reads the
+/// NEX-59: the token is refused mid-session (revoked). gic reads the
 /// token again once (NEX-76); refused again, the sync blocks; cached data
 /// stays; the section, detail and event timers all stop, so nothing
 /// hammers the host with a dead token; `r` connects again and syncs.
@@ -3050,7 +3050,7 @@ async fn a_token_refused_mid_session_stops_every_timer_until_r() {
 }
 
 /// NEX-76: a refused token that gh has renewed since connect (`gh auth
-/// refresh`, a short-lived token): ngt reads it again and the sync goes
+/// refresh`, a short-lived token): gic reads it again and the sync goes
 /// on, with no block and no `r`.
 #[tokio::test(start_paused = true)]
 async fn a_renewed_token_is_read_again_and_the_sync_goes_on() {
@@ -3357,7 +3357,7 @@ mod expiring_token {
         };
         assert_eq!(
             message,
-            "github.com rejected the token; nothing was sent (ngt reads the token again: \
+            "github.com rejected the token; nothing was sent (gic reads the token again: \
              send it again)"
         );
         assert!(!unknown, "GitHub refuses it before it runs");
@@ -3394,7 +3394,7 @@ mod expiring_token {
     }
 
     /// Viewed marks whose check finds a refused token (NEX-441): nothing
-    /// is sent, the message says that ngt reads the token again, and the
+    /// is sent, the message says that gic reads the token again, and the
     /// next check works with the new one. No mark goes out by itself.
     #[tokio::test(start_paused = true)]
     async fn marks_prepared_with_a_refused_token_read_it_again() {
@@ -3425,7 +3425,7 @@ mod expiring_token {
         let u = run.until(is_answer).await;
         assert!(
             matches!(&u, Update::ViewedRefused { message, .. } if message
-                == "github.com rejected the token (ngt reads the token again: try again)"),
+                == "github.com rejected the token (gic reads the token again: try again)"),
             "{u:?}"
         );
         run.sync_done().await;
@@ -3515,7 +3515,7 @@ mod expiring_token {
             issue: crate::issue_writes::IssueFacts {
                 node_id: row.node_id.clone(),
                 number: row.number,
-                state: ngt_proto::IssueState::Open,
+                state: gic_proto::IssueState::Open,
                 state_reason: None,
                 updated_at: row.host_updated_at.clone(),
                 locked: false,
@@ -3675,7 +3675,7 @@ mod expiring_token {
             };
             assert!(
                 said.contains("github.com rejected the token")
-                    && said.contains("(ngt reads the token again: try again)"),
+                    && said.contains("(gic reads the token again: try again)"),
                 "{name}: {said}"
             );
             run.sync_done().await;
@@ -3791,7 +3791,7 @@ mod expiring_token {
         let u = run.until(|u| matches!(u, Update::WriteFailed { .. })).await;
         assert!(
             matches!(&u, Update::WriteFailed { message, .. } if message
-                == "github.com rejected the token (ngt reads the token again: try again)"),
+                == "github.com rejected the token (gic reads the token again: try again)"),
             "{u:?}"
         );
         run.sync_done().await;
@@ -4112,7 +4112,7 @@ async fn a_network_failure_at_connect_retries_by_itself() {
 }
 
 /// NEX-149: a section sync that runs longer than its claim (54 to 60 s)
-/// renews it, so a second ngt on the same cache does not start the same
+/// renews it, so a second gic on the same cache does not start the same
 /// walk (a 705-PR section took 134 s, and its cost doubled). When the
 /// walk ends, the claim goes back to its first end.
 #[tokio::test(start_paused = true)]
@@ -4429,12 +4429,12 @@ async fn two_sessions_share_one_schedule() {
     }
 }
 
-/// NEX-125: another ngt rebuilds the cache for other token scopes while
+/// NEX-125: another gic rebuilds the cache for other token scopes while
 /// this session shows it. The session's old handle refuses every job; the
 /// session connects again and shows the new cache, never the old rows, and
 /// shows no error for it.
 #[tokio::test(start_paused = true)]
-async fn a_cache_rebuilt_by_another_ngt_is_opened_again() {
+async fn a_cache_rebuilt_by_another_gic_is_opened_again() {
     fresh_clock();
     let dir = Dir::new("rebuilt-elsewhere");
     let cache = Cache::open(&dir.0, &owner()).unwrap();
@@ -4474,7 +4474,7 @@ async fn a_cache_rebuilt_by_another_ngt_is_opened_again() {
     run.send(Command::Open(pr_id(1))).await;
     run.until(|u| matches!(u, Update::Pr(_))).await;
 
-    // The other ngt: its token has narrower scopes, so it rebuilds.
+    // The other gic: its token has narrower scopes, so it rebuilds.
     let other = Cache::open(&dir.0, &narrower).unwrap();
     assert!(
         numbers(
@@ -4572,11 +4572,11 @@ async fn a_rebuilt_preload_is_said_once() {
     run.quit().await;
 }
 
-/// NEX-129: another ngt rebuilt the cache, and it does not fit this one
+/// NEX-129: another gic rebuilt the cache, and it does not fit this one
 /// (other token scopes here; another version acts the same). The session
-/// must not rebuild it back, which would delete the other ngt's rows, and
+/// must not rebuild it back, which would delete the other gic's rows, and
 /// the two would delete each other's in turn. It stops and says why; `r`
-/// rebuilds the cache for this ngt.
+/// rebuilds the cache for this gic.
 #[tokio::test(start_paused = true)]
 async fn a_cache_that_no_longer_fits_is_not_rebuilt_back() {
     fresh_clock();
@@ -4617,11 +4617,11 @@ async fn a_cache_that_no_longer_fits_is_not_rebuilt_back() {
         unreachable!()
     };
     assert_eq!(code, "cache");
-    assert!(message.contains("another ngt uses this cache"), "{message}");
+    assert!(message.contains("another gic uses this cache"), "{message}");
     assert!(!cache_read, "the connection, not a read");
     use crate::cache::Rebuild;
     assert_eq!(*asked.lock().unwrap().last().unwrap(), Rebuild::Refused);
-    assert!(!other.replaced(), "the other ngt's cache was not rebuilt");
+    assert!(!other.replaced(), "the other gic's cache was not rebuilt");
     assert_eq!(
         numbers(
             &other
@@ -4639,7 +4639,7 @@ async fn a_cache_that_no_longer_fits_is_not_rebuilt_back() {
         "nothing was rebuilt yet"
     );
 
-    // `r`: the user chose this ngt; now it may rebuild.
+    // `r`: the user chose this gic; now it may rebuild.
     run.send(Command::Refresh).await;
     run.sync_done().await;
     assert_eq!(*asked.lock().unwrap().last().unwrap(), Rebuild::Allowed);
@@ -4660,7 +4660,7 @@ async fn a_cache_that_no_longer_fits_is_not_rebuilt_back() {
     assert!(other.replaced());
 }
 
-/// NEX-129: when the first job after another ngt's rebuild is opening a
+/// NEX-129: when the first job after another gic's rebuild is opening a
 /// PR, the PR view still gets an answer after the session connects again.
 #[tokio::test(start_paused = true)]
 async fn opening_a_pr_on_a_replaced_cache_answers_after_the_connect() {
@@ -5302,7 +5302,7 @@ async fn next_never_holds_the_loop_for_the_seen_file() {
 }
 
 /// #815: `:next` reads the snoozes after the saves before them, and the
-/// loop does not wait: another ngt that holds the snooze file holds no
+/// loop does not wait: another gic that holds the snooze file holds no
 /// other command. The snooze saved first is in the queue that comes.
 /// The snooze holds PR 1 at its stored state (#955): a snooze that does
 /// not hold wakes at the first `:next` that lists PR 1, and a save after
@@ -5483,7 +5483,7 @@ async fn next_says_when_the_snooze_file_cannot_be_read() {
     STATE_DIR.with(|s| *s.borrow_mut() = None);
 }
 
-/// Holds `file`'s write lock, as another ngt that saves it, until dropped:
+/// Holds `file`'s write lock, as another gic that saves it, until dropped:
 /// a save of it waits.
 fn hold_saves(file: &std::path::Path) -> std::fs::File {
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -5495,7 +5495,7 @@ fn hold_saves(file: &std::path::Path) -> std::fs::File {
 }
 
 /// #788: a save of a state file flushes the disk, and can wait for another
-/// ngt. The stored PR does not wait for a save the user's keys started
+/// gic. The stored PR does not wait for a save the user's keys started
 /// before it, and its visit still comes after the one they left. What the
 /// user did last is saved before the session ends.
 #[tokio::test(start_paused = true)]
@@ -7221,7 +7221,7 @@ async fn a_sync_off_screen_sends_the_new_sizes() {
 }
 
 /// Review of #377: a section in the round keeps its own stored backoff
-/// (another ngt's failed sync of it), not the one of the section on
+/// (another gic's failed sync of it), not the one of the section on
 /// screen. The round stops there.
 #[tokio::test(start_paused = true)]
 async fn a_round_keeps_each_sections_backoff() {
@@ -7915,7 +7915,7 @@ async fn the_scope_survives_a_restart() {
 mod writes {
     use super::*;
     use crate::review::{Write, WriteContext, WriteKind, WriteTarget};
-    use ngt_proto::PrRef;
+    use gic_proto::PrRef;
 
     pub(super) fn target() -> WriteTarget {
         WriteTarget {
@@ -9238,7 +9238,7 @@ mod diffs {
                 .is_some_and(|l| l.head == old)
         })
         .await;
-        // Another ngt holds the seen file: the visit's save and its read
+        // Another gic holds the seen file: the visit's save and its read
         // wait, and `:next` waits behind that answer.
         let lock = hold_saves(&file);
         run.send(Command::LeftPr {
@@ -10251,7 +10251,7 @@ mod diffs {
 
     /// NEX-84: a page whose parts fail their checks is never copied. (A
     /// good page would fill this machine's clipboard here; the bytes are
-    /// tested in `ngt/tests/terminal.rs` over SSH.)
+    /// tested in `gic/tests/terminal.rs` over SSH.)
     #[tokio::test(start_paused = true)]
     async fn a_page_from_bad_parts_is_not_copied() {
         fresh_clock();
@@ -10381,7 +10381,7 @@ mod diffs {
         .await;
         let u = run.until(|u| matches!(u, Update::DoctorFailed(_))).await;
         assert!(
-            matches!(&u, Update::DoctorFailed(m) if m.contains("ngt doctor")),
+            matches!(&u, Update::DoctorFailed(m) if m.contains("gic doctor")),
             "{u:?}"
         );
     }
@@ -10740,7 +10740,7 @@ mod events {
             after_oid: None,
             actor_login: Some("lena".into()),
             actor_db_id: Some(3),
-            actor_kind: ngt_proto::AuthorKind::Unknown,
+            actor_kind: gic_proto::AuthorKind::Unknown,
             occurred_at: "2026-09-26T10:00:00Z".into(),
             occurred_at_ms: clock() - 1_000,
         }
@@ -11708,7 +11708,7 @@ mod events {
         assert!(clock() - pressed < ms_of(schedule::MANUAL_GAP) + 1_000);
     }
 
-    /// NEX-144: two ngt on one cache. A holds the world sync and stores
+    /// NEX-144: two gic on one cache. A holds the world sync and stores
     /// the events; B loses the claim, but its feed still reads again on
     /// its tick and shows A's rows. B asks the host for nothing.
     #[tokio::test(start_paused = true)]
@@ -11863,7 +11863,7 @@ mod events {
     }
 
     /// NEX-312: the config repos GitHub did not find are stored with the
-    /// time ngt looked, so a later run without a sync still knows. A
+    /// time gic looked, so a later run without a sync still knows. A
     /// later find removes the row, and so does the name leaving the
     /// config.
     #[tokio::test(start_paused = true)]
@@ -12239,7 +12239,7 @@ mod events {
             })
             .await
             .unwrap();
-        let id = row.id(&ngt_proto::Host::github_com());
+        let id = row.id(&gic_proto::Host::github_com());
         let mut follows = Choices::new();
         let choice = Choice {
             how: How::Follow,
@@ -12321,7 +12321,7 @@ mod events {
                 row: None,
                 head_oid: None,
                 author_login: Some("lena".into()),
-                author_kind: ngt_proto::AuthorKind::User,
+                author_kind: gic_proto::AuthorKind::User,
             }],
         });
         IssueDetailRecord {
@@ -12361,7 +12361,7 @@ mod events {
                 search: super::issues_found(vec![super::issue(number)]),
             };
             cache.record_issue_tab(tab).await.unwrap();
-            let id = super::issue(number).id(&ngt_proto::Host::github_com());
+            let id = super::issue(number).id(&gic_proto::Host::github_com());
             let choice = Choice {
                 how: How::Follow,
                 at_ms: 1,
@@ -12688,7 +12688,7 @@ mod events {
         assert_eq!(feed.total, 2, "repo 9's event too");
     }
 
-    /// NEX-337: a feed of one repo that covers none says why: ngt does
+    /// NEX-337: a feed of one repo that covers none says why: gic does
     /// not read it, it waits in `[changes] repos` for the world sync, or
     /// GitHub did not find it. A repo the feed covers says nothing.
     #[tokio::test(start_paused = true)]
@@ -12945,7 +12945,7 @@ mod events {
             after_oid: None,
             actor_login: Some("lena".into()),
             actor_db_id: Some(3),
-            actor_kind: ngt_proto::AuthorKind::Unknown,
+            actor_kind: gic_proto::AuthorKind::Unknown,
             occurred_at: "2026-09-26T10:00:00Z".into(),
             occurred_at_ms: clock() - age,
         }
@@ -13422,7 +13422,7 @@ mod activity {
             after_oid: None,
             actor_login: Some(actor.into()),
             actor_db_id: Some(3),
-            actor_kind: ngt_proto::AuthorKind::Unknown,
+            actor_kind: gic_proto::AuthorKind::Unknown,
             occurred_at: "2026-09-26T10:00:00Z".into(),
             occurred_at_ms: clock() - ms_of(ago),
         };
@@ -13443,7 +13443,7 @@ mod activity {
     }
 
     /// NEX-60: "new since I last looked" is by insertion: an event GitHub
-    /// timed before my look but that ngt stored after it is new (P2). A
+    /// timed before my look but that gic stored after it is new (P2). A
     /// refresh with the pinned look keeps the window (P1). The look
     /// survives a restart. NEX-158: reading is not looking; leaving the
     /// feed (`Looked`) is, and only for the cache on screen.
@@ -13933,7 +13933,7 @@ mod landed {
             after_oid: Some(o(after)),
             actor_login: Some("lena".into()),
             actor_db_id: Some(3),
-            actor_kind: ngt_proto::AuthorKind::Unknown,
+            actor_kind: gic_proto::AuthorKind::Unknown,
             occurred_at: "2026-09-26T10:00:00Z".into(),
             occurred_at_ms: clock() - ms_of(ago),
         }
@@ -14028,7 +14028,7 @@ mod landed {
                 facts: crate::landed::PrFacts {
                     title: "Fix the race".into(),
                     author_login: Some("lena".into()),
-                    author_kind: ngt_proto::AuthorKind::User,
+                    author_kind: gic_proto::AuthorKind::User,
                     person_reviewed: None,
                 },
             }],
@@ -14110,7 +14110,7 @@ mod landed {
     /// NEX-380: Landed marks what was mapped after my last look, as
     /// activity marks what was stored after it: reading is not looking,
     /// leaving is (`LandedLooked`, in Landed's own file, so activity's
-    /// marks stay). A merge from days ago that ngt mapped only after the
+    /// marks stay). A merge from days ago that gic mapped only after the
     /// look is new, and `--since last` reads it. A refresh pinned to the
     /// looks the view opened with keeps its marks.
     #[tokio::test(start_paused = true)]
@@ -16485,7 +16485,7 @@ mod landed {
         let Update::Alert { text } = s.until(|u| matches!(u, Update::Alert { .. })).await else {
             unreachable!()
         };
-        assert_eq!(text, "ngt: default branch turned red in org/app");
+        assert_eq!(text, "Git Console: default branch turned red in org/app");
         let red = red_said(&s);
         assert_eq!(red.last().unwrap()[0].repo, "org/app", "the badge too");
     }
@@ -16570,7 +16570,7 @@ mod landed {
         s.seen.iter().filter_map(of).collect()
     }
 
-    const SAYS_42: &str = "ngt: org/app#42: CI on main fails since it landed";
+    const SAYS_42: &str = "Git Console: org/app#42: CI on main fails since it landed";
 
     /// How many rows `sql` counts in the cache, read beside the session.
     fn counted(cache: &Cache, sql: &str) -> i64 {
@@ -16662,11 +16662,11 @@ mod landed {
         unfollow();
     }
 
-    /// Review of #1004: an event that another process stored while ngt was
-    /// closed (`ngt next --following --sync`) is not lost: the first world
+    /// Review of #1004: an event that another process stored while gic was
+    /// closed (`gic next --following --sync`) is not lost: the first world
     /// sync after the start takes it, and it alerts once.
     #[tokio::test(start_paused = true)]
-    async fn an_event_from_while_ngt_was_closed_alerts_after_the_start() {
+    async fn an_event_from_while_gic_was_closed_alerts_after_the_start() {
         let (_state_dir, _dir, cache, state, choices) = following_42("follow-alert-closed").await;
         let mut s = started(&state, &cache);
         s.sync_done().await;
@@ -17404,13 +17404,13 @@ mod landed {
         drop(dir);
     }
 
-    /// #726: the merge `c` names a revert ngt cannot read (an abbreviated
+    /// #726: the merge `c` names a revert gic cannot read (an abbreviated
     /// ID, a PR, or two commits). Its links are not known, never "none":
     /// `b` may be reverted. The landing's own link is unread, the chain
     /// row is a gap that is not asked again (its message does not change),
     /// and the release that holds both does not make `b` released.
     #[tokio::test(start_paused = true)]
-    async fn a_revert_ngt_cannot_read_is_not_known() {
+    async fn a_revert_gic_cannot_read_is_not_known() {
         use crate::landed::{RevertLink, RevertRead, RevertState};
         fresh_clock();
         let (dir, cache, state) = setup("landed-revert-not-known").await;
@@ -17496,13 +17496,13 @@ mod landed {
         drop(dir);
     }
 
-    /// #726: the push `b` names a revert ngt cannot read. Only the changes
+    /// #726: the push `b` names a revert gic cannot read. Only the changes
     /// below it may be reverted: the merge `c` above it keeps "reverted by
     /// none". A landing without a chain row says nothing of its place, but
     /// its time does (#898): a revert lands after what it reverts, so `c`,
     /// which landed after `b`, stays known, and `b` itself is not.
     #[tokio::test(start_paused = true)]
-    async fn a_revert_ngt_cannot_read_leaves_the_commits_above_it_known() {
+    async fn a_revert_gic_cannot_read_leaves_the_commits_above_it_known() {
         use crate::landed::{RevertLink, RevertRead};
         fresh_clock();
         let (dir, cache, state) = setup("landed-revert-not-known-above").await;
@@ -17972,7 +17972,7 @@ mod landed {
                 facts: crate::landed::PrFacts {
                     title: "Old fix".into(),
                     author_login: Some("lena".into()),
-                    author_kind: ngt_proto::AuthorKind::User,
+                    author_kind: gic_proto::AuthorKind::User,
                     person_reviewed: None,
                 },
             }],
@@ -19648,8 +19648,8 @@ mod landed {
         assert_eq!(stored().await, (want, Some(start)));
     }
 
-    /// #1017: a run that syncs no section (`ngt activity --sync`) removes
-    /// the events that got older than ngt keeps them, once a day.
+    /// #1017: a run that syncs no section (`gic activity --sync`) removes
+    /// the events that got older than gic keeps them, once a day.
     #[tokio::test(start_paused = true)]
     async fn a_world_sync_alone_removes_old_events() {
         fresh_clock();
@@ -19801,7 +19801,7 @@ mod landed {
                 facts: crate::landed::PrFacts {
                     title: "Fix the race".into(),
                     author_login: Some("lena".into()),
-                    author_kind: ngt_proto::AuthorKind::User,
+                    author_kind: gic_proto::AuthorKind::User,
                     person_reviewed: None,
                 },
             }],
@@ -20374,7 +20374,7 @@ mod landed {
     }
 
     /// #901: a rewrite re-points the tags published before it, also when
-    /// ngt reads the new commit a sync later; and a tag marked moving
+    /// gic reads the new commit a sync later; and a tag marked moving
     /// before the rewrite is not moving after it (a move of a tag
     /// published before a rewrite is not told apart from the rewrite's).
     #[tokio::test(start_paused = true)]
@@ -21160,7 +21160,7 @@ async fn a_sync_reads_the_issues_its_rows_close() {
         number,
         title: format!("Fix {number}"),
         author: Some("someone".into()),
-        author_kind: ngt_proto::AuthorKind::User,
+        author_kind: gic_proto::AuthorKind::User,
         draft: false,
         created_at_ms: 10,
         review: Some(None),
@@ -22086,7 +22086,7 @@ async fn merge_read_gaps(name: &str, pr_state: PrState) -> Vec<i64> {
     calls.windows(2).map(|w| (w[1] - w[0]) / 1000).collect()
 }
 
-/// NEX-101: `ngt pr status --sync` reads again while GitHub says UNKNOWN,
+/// NEX-101: `gic pr status --sync` reads again while GitHub says UNKNOWN,
 /// at most 3 more times, so one call gives an answer.
 #[tokio::test(start_paused = true)]
 async fn pr_status_sync_reads_again_while_the_state_is_unknown() {
@@ -22147,11 +22147,11 @@ async fn pr_status_sync_reads_again_while_the_state_is_unknown() {
     assert_eq!(verdict(&cache).await, crate::merge::Verdict::Unknown);
 
     // NEX-180: a merged PR says UNKNOWN for good (cli/cli#14592): one
-    // read, not 15 s of them after `ngt pr merge`.
+    // read, not 15 s of them after `gic pr merge`.
     let state = Arc::new(State::default());
     let merged = ["UNKNOWN"; 5].map(|s| {
         let mut d = with_state(s);
-        d.pr.state = ngt_proto::PrState::Merged;
+        d.pr.state = gic_proto::PrState::Merged;
         Ok(d)
     });
     state.by_number.lock().unwrap().extend(merged);
@@ -22324,7 +22324,7 @@ mod model;
 /// Claims on the shared schedule that wait for the writer (NEX-188).
 mod claims;
 
-/// `ngt watch mine` on the shared schedule (#670).
+/// `gic watch mine` on the shared schedule (#670).
 mod mine;
 
 /// NEX-290: a landing's runs come from the cache; a run's jobs from the
@@ -22436,7 +22436,7 @@ mod landing_runs {
                         after_oid: Some(sha()),
                         actor_login: Some("lena".into()),
                         actor_db_id: Some(3),
-                        actor_kind: ngt_proto::AuthorKind::Unknown,
+                        actor_kind: gic_proto::AuthorKind::Unknown,
                         occurred_at: "2026-09-26T10:00:00Z".into(),
                         occurred_at_ms: clock() - 1_000,
                     }],
@@ -22848,7 +22848,7 @@ mod viewed_marks {
     fn plan(marks: &[(&str, bool)]) -> Box<Plan> {
         Box::new(Plan {
             pr: pr_id(1),
-            pr_ref: ngt_proto::PrRef {
+            pr_ref: gic_proto::PrRef {
                 host: Host::github_com(),
                 full_name: pr(1).repo.full_name,
                 number: 1,
@@ -23619,7 +23619,7 @@ mod rerun {
         fresh_clock();
         let state = Arc::new(State::default());
         let fake = Fake(state.clone());
-        let pr_ref = ngt_proto::PrRef {
+        let pr_ref = gic_proto::PrRef {
             host: Host::github_com(),
             full_name: pr(1).repo.full_name.clone(),
             number: 1,
@@ -23663,7 +23663,7 @@ mod rerun {
         assert!(why.contains("rate limited"), "{why}");
     }
 
-    /// `ngt ci rerun`: only ended runs with a job that did not pass become
+    /// `gic ci rerun`: only ended runs with a job that did not pass become
     /// plans, each with its failed jobs; nothing is sent.
     #[tokio::test(start_paused = true)]
     async fn plans_are_the_ended_runs_with_failed_jobs() {
@@ -23689,7 +23689,7 @@ mod rerun {
             .unwrap()
             .push_back(Ok(vec!["lint".into()]));
         let pr = pr(1);
-        let pr_ref = ngt_proto::PrRef {
+        let pr_ref = gic_proto::PrRef {
             host: Host::github_com(),
             full_name: pr.repo.full_name.clone(),
             number: 1,
@@ -23764,7 +23764,7 @@ mod rerun {
     }
 }
 
-/// `ngt sync` (NEX-128): a rate limit or a refused token stops the run.
+/// `gic sync` (NEX-128): a rate limit or a refused token stops the run.
 mod sync_all {
     use super::*;
     use crate::agent::sync_all;
@@ -23958,7 +23958,7 @@ mod sync_all {
         assert_eq!(again.exit_status(), 0);
     }
 
-    /// NEX-224: `ngt sync` says each step before it reads it: each
+    /// NEX-224: `gic sync` says each step before it reads it: each
     /// section with its place, then my world, then with --full the
     /// history again.
     #[tokio::test(start_paused = true)]
@@ -24815,7 +24815,7 @@ async fn a_stored_rate_limit_holds_the_next_sync_until_it_ends() {
 }
 
 /// NEX-126: a failed read of waiting workflows is in the cache, also
-/// when another ngt synced. `:next` says so: rows it did not read stay
+/// when another gic synced. `:next` says so: rows it did not read stay
 /// "not checked".
 #[tokio::test(start_paused = true)]
 async fn next_shows_a_stored_waiting_read_failure() {
@@ -24842,7 +24842,7 @@ async fn next_shows_a_stored_waiting_read_failure() {
 }
 
 /// Review of NEX-426: a failed issue search of YOUR ISSUES is stored
-/// with its tab, also by another ngt; `:next`'s problem line names it as
+/// with its tab, also by another gic; `:next`'s problem line names it as
 /// the lane's.
 #[tokio::test(start_paused = true)]
 async fn next_shows_a_stored_issue_search_failure() {
@@ -25225,7 +25225,7 @@ async fn failures_read_each_failed_job_and_stop_at_a_rate_limit() {
 
 /// NEX-386: `ci failures` and the failed job's origin. The PR's base
 /// tip still runs the job, and it failed 2 commits below. The PR pushed
-/// 3 versions: v1 was green (stored when ngt read the PR then), v2's run
+/// 3 versions: v1 was green (stored when gic read the PR then), v2's run
 /// was cancelled (read now, as no run is stored), v3 is the head.
 mod origin {
     use super::*;
@@ -25350,7 +25350,7 @@ mod origin {
         fresh_clock();
         let dir = Dir::new("failures-origin");
         let cache = Cache::open(&dir.0, &owner()).unwrap();
-        // When ngt read the PR at v1, its job passed.
+        // When gic read the PR at v1, its job passed.
         cache
             .record_pr_detail(clock(), at('1', "SUCCESS"))
             .await
@@ -25669,7 +25669,7 @@ fn watched(mut d: PrDetailRecord) -> PrDetailRecord {
 /// listed had finished, while workflows waited for approval and required
 /// checks had not reported (home-assistant/core#191641: 2 of 2 passed, 4
 /// workflows waiting, 3 required checks missing). It now goes on until
-/// ngt can say that nothing is left to run, and each state says why not.
+/// gic can say that nothing is left to run, and each state says why not.
 #[tokio::test(start_paused = true)]
 async fn watch_checks_go_on_until_nothing_is_left_to_run() {
     use crate::merge::{BaseRules, MergeFacts};
@@ -25712,7 +25712,7 @@ async fn watch_checks_go_on_until_nothing_is_left_to_run() {
         checks_total: 2,
         ..done.clone()
     };
-    // Under rules that block, a check GitHub listed and ngt did not read
+    // Under rules that block, a check GitHub listed and gic did not read
     // can be the required one.
     let more_checks_blocked = PrDetailRecord {
         checks_total: 2,
@@ -25981,7 +25981,7 @@ async fn watch_prints_changes_and_ends_when_its_state_comes() {
 
     // A merged PR ends a watch for a failure: exit 9. Last: merged is final.
     let mut merged = done.clone();
-    merged.pr.state = ngt_proto::PrState::Merged;
+    merged.pr.state = gic_proto::PrState::Merged;
     state
         .by_number
         .lock()
@@ -26384,7 +26384,7 @@ async fn a_newly_failing_pr_of_mine_alerts_when_away() {
     let Update::Alert { text } = run.until(|u| matches!(u, Update::Alert { .. })).await else {
         unreachable!()
     };
-    assert!(text.starts_with("ngt: CI failed on "), "{text}");
+    assert!(text.starts_with("Git Console: CI failed on "), "{text}");
     assert!(text.ends_with("#2"), "{text}");
     assert_eq!(
         state.by_number_calls.lock().unwrap().len(),
@@ -27931,7 +27931,7 @@ mod compare {
         assert_eq!(state.lanes.lock().unwrap().len(), asked, "nothing is sent");
     }
 
-    /// #659: `xray compare --sync` asks for a limit that another ngt stored
+    /// #659: `xray compare --sync` asks for a limit that another gic stored
     /// before the compare and before each step of counting.
     #[tokio::test(start_paused = true)]
     async fn a_shell_compare_stops_at_a_stored_rate_limit() {
@@ -27955,7 +27955,7 @@ mod compare {
         assert_eq!(state.lanes.lock().unwrap().len(), asked);
     }
 
-    /// #659: a limit that another ngt stores while a whole compare reads
+    /// #659: a limit that another gic stores while a whole compare reads
     /// on stops it at the next file: its read ahead and the file's own
     /// read ask for nothing, and the diff says why.
     #[tokio::test(start_paused = true)]
@@ -28649,7 +28649,7 @@ mod compare {
     }
 
     /// #659: after a new base the texts only colour the lines: a limit
-    /// that another ngt stores leaves the next files plain, and says why.
+    /// that another gic stores leaves the next files plain, and says why.
     /// Nothing more is asked for.
     #[tokio::test(start_paused = true)]
     async fn a_whole_compares_colours_stop_at_a_stored_rate_limit() {
@@ -31301,14 +31301,14 @@ fn issue(number: u64) -> crate::issues::IssueRecord {
         node_id: format!("I_{number}"),
         title: format!("issue {number}"),
         body: None,
-        state: ngt_proto::IssueState::Open,
+        state: gic_proto::IssueState::Open,
         state_reason: None,
         state_reason_known: true,
         issue_type: Some(None),
         status: None,
         fields: Some(crate::issues::IssueFields::default()),
         author_login: Some("me".into()),
-        author_kind: ngt_proto::AuthorKind::User,
+        author_kind: gic_proto::AuthorKind::User,
         author_association: "OWNER".into(),
         labels: Vec::new(),
         labels_total: 0,
@@ -31357,13 +31357,13 @@ async fn the_issue_view_reads_its_issue_and_keeps_it_on_a_failure() {
         })
         .await
         .unwrap();
-    let id = row.id(&ngt_proto::Host::github_com());
+    let id = row.id(&gic_proto::Host::github_com());
     let detail = IssueDetailRecord {
         issue: row.clone(),
         comments: vec![IssueComment {
             node_id: "C_1".into(),
             author_login: Some("lena".into()),
-            author_kind: ngt_proto::AuthorKind::User,
+            author_kind: gic_proto::AuthorKind::User,
             author_association: "MEMBER".into(),
             body: "seen it".into(),
             created_at_ms: 1_500,
@@ -31638,7 +31638,7 @@ async fn the_issue_views_prepare_reads_its_issue_alone() {
         .unwrap();
     let ids: Vec<_> = rows
         .iter()
-        .map(|r| r.id(&ngt_proto::Host::github_com()))
+        .map(|r| r.id(&gic_proto::Host::github_com()))
         .collect();
     for (id, r) in ids.iter().zip(&rows) {
         cache
@@ -32167,7 +32167,7 @@ async fn the_fixes_line_follows_the_prs_own_links() {
             row: None,
             head_oid: None,
             author_login: None,
-            author_kind: ngt_proto::AuthorKind::Unknown,
+            author_kind: gic_proto::AuthorKind::Unknown,
         }],
     });
     cache
@@ -33188,7 +33188,7 @@ fn review_wait_page(n: u64) -> crate::review_wait::Page {
                 switches_total: 0,
                 reviews: vec![Review {
                     login: Some("reviewer".into()),
-                    kind: ngt_proto::AuthorKind::User,
+                    kind: gic_proto::AuthorKind::User,
                     state: "APPROVED".into(),
                     at_ms: Some(at + i as i64 * 60_000),
                 }],
@@ -33209,7 +33209,7 @@ fn review_wait_page(n: u64) -> crate::review_wait::Page {
 #[tokio::test(start_paused = true)]
 async fn an_open_pr_in_review_reads_the_review_wait_once_a_day() {
     use crate::review_wait::Wait;
-    use ngt_proto::ReviewDecision;
+    use gic_proto::ReviewDecision;
     fresh_clock();
     let (mut run, state, _dir) = open_session("review-wait").await;
     let detail = |decision: Option<ReviewDecision>| {

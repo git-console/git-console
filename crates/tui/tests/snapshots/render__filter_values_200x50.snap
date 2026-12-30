@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "filter_values_popup(IconSet::Unicode).screen(200, 50)"
 ---
-" ngt  [PRs]    queue    issues    landed    CI    activity                                                                                                                                synced 1m ago "
+" gic  [PRs]    queue    issues    landed    CI    activity                                                                                                                                synced 1m ago "
 "                                                                                                                                                                                                        "
 "  CONTEXT                               NAVIGATE                                                                                                                                                        "
 "  account  torben@github.com            enter apply                                                                                                                                                     "

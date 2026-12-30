@@ -24,7 +24,7 @@ use crate::provider::Provider;
 pub(super) struct OnScreen {
     target: IssueTarget,
     /// The issue the target names in the cache; `None`: not stored yet.
-    id: Option<ngt_proto::IssueId>,
+    id: Option<gic_proto::IssueId>,
     /// The next host read; `None`: none waits (the user is gone, or only
     /// `r` tries again).
     next_ms: Option<i64>,
@@ -35,7 +35,7 @@ pub(super) struct OnScreen {
 impl<P: Provider + Send + Sync> Session<P> {
     /// The stored issue `target` names; `None`: not in the cache, or the
     /// cache could not say (logged).
-    async fn issue_of(&self, target: &IssueTarget) -> Option<ngt_proto::IssueId> {
+    async fn issue_of(&self, target: &IssueTarget) -> Option<gic_proto::IssueId> {
         let (cache, _) = self.shown.clone()?;
         match target {
             IssueTarget::Id(id) => Some(id.clone()),
@@ -97,7 +97,7 @@ impl<P: Provider + Send + Sync> Session<P> {
 
     /// The issue's last visit, once the seen file's saves before it ran
     /// (#788): the loop does not wait for them.
-    fn issue_visit(&mut self, target: &IssueTarget, id: &ngt_proto::IssueId) {
+    fn issue_visit(&mut self, target: &IssueTarget, id: &gic_proto::IssueId) {
         let (entry, left) = (self.seen_entry_of(id.to_string()), self.left_count);
         let target = target.clone();
         self.answer_later(async move {
@@ -116,7 +116,7 @@ impl<P: Provider + Send + Sync> Session<P> {
     async fn send_issue_page(
         &self,
         target: &IssueTarget,
-        id: Option<&ngt_proto::IssueId>,
+        id: Option<&gic_proto::IssueId>,
     ) -> Option<Option<i64>> {
         let Some((cache, _)) = self.shown.clone() else {
             return Some(None);

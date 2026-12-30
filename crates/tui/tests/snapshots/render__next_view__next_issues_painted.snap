@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "super::diff_view::painted(&h, 120, 24)"
 ---
- ngt · torben@github.com  PRs  queue  I issues  L landed  M CI  A activity                                synced 3m ago
+ gic · torben@github.com  PRs  queue  I issues  L landed  M CI  A activity                                synced 3m ago
 ccccc
  1 Waiting on me 10   2 Snoozed 2 · 1 not known (merge, CI or review) · 1 issue not known (fix or asks) · r syncs   ───
 ................ccc..............yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
@@ -15,13 +15,13 @@ c.r.............................................................................
   ! ◦  org/billing#1204                Handle Stripe webhook retries idempoten⋯  3 commits since your review          ?
 c.r
   YOUR ISSUES  4 · oldest waits 2d
-  ◦    ochre-labs/billing#1219         Tax ID missing on PDF invoices            lena-ochre and 1 more mentioned⋯    2d
+  ◦    ochre_labs/billing#1219         Tax ID missing on PDF invoices            lena-ochre and 1 more mentioned⋯    2d
 c
-  ◦    ochre-labs/web-app#9902         Settings page loses unsaved changes on ⋯  lena-ochre mentioned you            1h
+  ◦    ochre_labs/web-app#9902         Settings page loses unsaved changes on ⋯  lena-ochre mentioned you            1h
 c
-  ◦ ✗  ochre-labs/api-gateway#4788     Sessions drop after token refresh under⋯  assigned · your PR #4812 fails ⋯     ?
+  ◦ ✗  ochre_labs/api-gateway#4788     Sessions drop after token refresh under⋯  assigned · your PR #4812 fails ⋯     ?
 c...r.......................................................................................rrrrrrrrrrrrrrrrrrrrr
-  ◦ ◉  ochre-labs/web-app#9944         Router breaks deep links with a hash      assigned · PR #9950 asks your r⋯     ?
+  ◦ ◉  ochre_labs/web-app#9944         Router breaks deep links with a hash      assigned · PR #9950 asks your r⋯     ?
 c...c
   YOUR MOVE  2
   ◉ ◦  org/web-app#9921                [draft] Migrate settings page to the ne⋯  changes requested · CI failing      7h

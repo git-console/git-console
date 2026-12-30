@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "rebuilt(IconSet::Ascii).screen(80, 24)"
 ---
-" ngt   cache rebuilt for this version; reading GitHub              not read yet "
+" gic   cache rebuilt for this version; reading GitHub              not read yet "
 " [1 Needs my review ?]  2 My PRs ?   3 ?   4 ?   -- sort: updated v ------------"
 "   Not read yet · r syncs now                                                   "
 "                                                                                "

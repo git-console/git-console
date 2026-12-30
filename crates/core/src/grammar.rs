@@ -5,7 +5,7 @@
 //! belong to the CLI wrapper, not to this grammar.
 
 use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
-use ngt_proto::{Host, PrId};
+use gic_proto::{Host, PrId};
 
 use crate::{Error, Result};
 
@@ -65,7 +65,7 @@ pub enum Command {
     /// Wait for a state and print each change (for agents' monitors).
     #[command(subcommand)]
     Watch(WatchCommand),
-    /// The agent skill that teaches coding agents to use ngt.
+    /// The agent skill that teaches coding agents to use gic.
     #[command(subcommand)]
     Skill(SkillCommand),
     /// The config file: an example with every key.
@@ -89,7 +89,7 @@ pub enum Command {
 
 const AGENT_CONTEXT_HELP: &str = "One bounded document about a pull request, for an agent's first call: status, threads, CI failures, commits, areas and overlap.
 
-From the cache; --sync reads the PR, its CI failures, its commits and its changed files from GitHub first (1 point for the PR, 1 for each 100 threads after its first 100, 1 for each 100 commits, 1 for the first 100 files, and one REST call for each failed check's annotations and log, at most 10; with a failed check, the reads `ngt ci failures --help` lists for the base branch, the commits below it and the PR's older pushes: at least 1 point, at most 64). The document starts with a summary that ends with the exact next commands, built from IDs only. Then one section each: status (why the PR waits), threads (the unresolved review threads), ci_failures (the failed checks with annotations and log lines; read only with --sync), commits (versions, pushes and my review), areas and overlap. Each section says whether it is complete, cut (listed of total), filtered, stale (read for an older head), partial, unknown or not_read, and when its data was read. A count ngt cannot know whole (threads not all read, checks not all listed) is \"unknown\", with the floor it read. Everything fits in --max-bytes (32 KB by default): a section that does not fit is left out and named, never cut without a word.
+From the cache; --sync reads the PR, its CI failures, its commits and its changed files from GitHub first (1 point for the PR, 1 for each 100 threads after its first 100, 1 for each 100 commits, 1 for the first 100 files, and one REST call for each failed check's annotations and log, at most 10; with a failed check, the reads `gic ci failures --help` lists for the base branch, the commits below it and the PR's older pushes: at least 1 point, at most 64). The document starts with a summary that ends with the exact next commands, built from IDs only. Then one section each: status (why the PR waits), threads (the unresolved review threads), ci_failures (the failed checks with annotations and log lines; read only with --sync), commits (versions, pushes and my review), areas and overlap. Each section says whether it is complete, cut (listed of total), filtered, stale (read for an older head), partial, unknown or not_read, and when its data was read. A count gic cannot know whole (threads not all read, checks not all listed) is \"unknown\", with the floor it read. Everything fits in --max-bytes (32 KB by default): a section that does not fit is left out and named, never cut without a word.
 
 --format md (the default) prints Markdown: host text (titles, paths, names, bodies, logs) only inside fenced blocks whose first line and closing line name a word that is new in each run, never in a heading or a next command. --format json (or --json, --ndjson) prints records, as the other commands do. Hidden text in comments (HTML comments, <details>, `[//]: # (…)` comments) is left out and counted; --include-hidden keeps it. --trusted-only keeps only thread comments by the repo's owners, members and collaborators (GitHub's author association): it also drops bots and apps, and the PR author's own replies when GitHub ties the author to the repo as NONE or CONTRIBUTOR.";
 
@@ -123,19 +123,19 @@ pub struct AgentContextArgs {
     pub include_hidden: bool,
 }
 
-/// `ngt mcp --help`: the Claude Code line is the one `ngt skill
+/// `gic mcp --help`: the Claude Code line is the one `gic skill
 /// install` prints (NEX-224).
 fn mcp_help() -> String {
     format!(
         "Serve the agent commands as MCP tools on stdin and stdout.
 
-For MCP clients such as Claude Code, Codex, VS Code and Cursor: the client starts `ngt mcp` and talks JSON-RPC to it. Stdout carries only MCP messages; logs go to the log file. Each tool runs the CLI command of the same name and returns its `--json` object: next, agent_context, pr_status, pr_threads, pr_overlap, pr_show, xray_pr, xray_compare, xray_path, ci, ci_checks (the checks of `ngt ci <PR>`), ci_failures, activity, landed, search, sync, issues (`ngt issue list`), issue_show and issue_status, and pr_write_plan, which shows what a review write, a CI re-run or an issue write would send and sends nothing. By default the server sends no writes. --account (or NGT_ACCOUNT) fixes the account for the whole process.
+For MCP clients such as Claude Code, Codex, VS Code and Cursor: the client starts `gic mcp` and talks JSON-RPC to it. Stdout carries only MCP messages; logs go to the log file. Each tool runs the CLI command of the same name and returns its `--json` object: next, agent_context, pr_status, pr_threads, pr_overlap, pr_show, xray_pr, xray_compare, xray_path, ci, ci_checks (the checks of `gic ci <PR>`), ci_failures, activity, landed, search, sync, issues (`gic issue list`), issue_show and issue_status, and pr_write_plan, which shows what a review write, a CI re-run or an issue write would send and sends nothing. By default the server sends no writes. --account (or GIC_ACCOUNT) fixes the account for the whole process.
 
 To add it to Claude Code, run:
   {}
-`ngt skill install` prints this line and the lines for Codex, VS Code and Cursor. {}
+`gic skill install` prints this line and the lines for Codex, VS Code and Cursor. {}
 
-With --allow-writes the server adds pr_write_send. It sends the write that a pr_write_plan call planned, once, as you, and only when the plan_id still matches (else plan_stale, and nothing is sent). Writes go to GitHub as you: allow them only in a client that asks you before each call. Read-only mode (NGT_READ_ONLY, [safety] read_only) still wins: pr_write_send then refuses every call.",
+With --allow-writes the server adds pr_write_send. It sends the write that a pr_write_plan call planned, once, as you, and only when the plan_id still matches (else plan_stale, and nothing is sent). Writes go to GitHub as you: allow them only in a client that asks you before each call. Read-only mode (GIC_READ_ONLY, [safety] read_only) still wins: pr_write_send then refuses every call.",
         crate::skill::MCP_SETUP[0].1,
         crate::skill::MCP_SETUP_NOTE
     )
@@ -155,7 +155,7 @@ pub struct CompletionsArgs {
     pub shell: CompletionShell,
 }
 
-/// The shells `ngt completions` prints a script for.
+/// The shells `gic completions` prints a script for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum CompletionShell {
     Bash,
@@ -167,14 +167,14 @@ pub enum CompletionShell {
 
 const COMPLETIONS_HELP: &str = "Print a shell completion script: bash, zsh, fish, powershell or elvish.
 
-The script completes commands, flags and their fixed values, such as `--type` or `--until`. It does not complete PRs, repos or logins. Save it where your shell loads completions, then open a new shell. Print it again after you update ngt: a new command or flag is not in the old script.
+The script completes commands, flags and their fixed values, such as `--type` or `--until`. It does not complete PRs, repos or logins. Save it where your shell loads completions, then open a new shell. Print it again after you update gic: a new command or flag is not in the old script.
 
-  bash        ngt completions bash > ~/.local/share/bash-completion/completions/ngt
-  zsh         ngt completions zsh > ~/.zfunc/_ngt
+  bash        gic completions bash > ~/.local/share/bash-completion/completions/gic
+  zsh         gic completions zsh > ~/.zfunc/_gic
               (in ~/.zshrc, before compinit: fpath=(~/.zfunc $fpath))
-  fish        ngt completions fish > ~/.config/fish/completions/ngt.fish
-  powershell  add to $PROFILE: ngt completions powershell | Out-String | Invoke-Expression
-  elvish      add to rc.elv: eval (ngt completions elvish | slurp)
+  fish        gic completions fish > ~/.config/fish/completions/gic.fish
+  powershell  add to $PROFILE: gic completions powershell | Out-String | Invoke-Expression
+  elvish      add to rc.elv: eval (gic completions elvish | slurp)
 
 The release archives have these scripts in their completions folder. Prints the script to stdout, also into a pipe or a file. Output flags are usage errors. No account, no config, no cache, no network.";
 
@@ -196,7 +196,7 @@ pub struct ImportGhDashArgs {
     /// gh-dash/config.yml under XDG_CONFIG_HOME, else
     /// ~/.config/gh-dash/config.yml.
     pub file: Option<std::path::PathBuf>,
-    /// Write the sections into ngt's config. Without it, nothing is
+    /// Write the sections into gic's config. Without it, nothing is
     /// written.
     #[arg(long)]
     pub confirm: bool,
@@ -204,7 +204,7 @@ pub struct ImportGhDashArgs {
 
 const CONFIG_IMPORT_GH_DASH_HELP: &str = "Import the PR and issue sections of a gh-dash config. Shows what it would add; --confirm writes it.
 
-Reads gh-dash's prSections and issuesSections and adds each as a [[sections]] or [[issues.tabs]] entry of ngt's config. The query is gh-dash's filters, with archived:false added unless they name archived: (gh-dash adds it too). Everything else is listed by name with why it is not imported: other keys (theme, keybindings, defaults, notificationsSections), each section's layout and limit, and a section whose filters use a Go template ({{ nowModify \"-2w\" }}): ngt does not run templates.
+Reads gh-dash's prSections and issuesSections and adds each as a [[sections]] or [[issues.tabs]] entry of gic's config. The query is gh-dash's filters, with archived:false added unless they name archived: (gh-dash adds it too). Everything else is listed by name with why it is not imported: other keys (theme, keybindings, defaults, notificationsSections), each section's layout and limit, and a section whose filters use a Go template ({{ nowModify \"-2w\" }}): gic does not run templates.
 
 It adds and never changes a section. A section whose query the config has already, also under another title, is already there. A section whose title the config has with another query is a clash: the whole import is refused and nothing is written. When the config has no [[sections]] it shows the defaults, so the import writes the defaults first and they stay; the same for [[issues.tabs]]. The write keeps every byte of the config, as `:theme` does, and the result must load.
 
@@ -212,7 +212,7 @@ Exit status: 6 for a preview (nothing written), 0 when written or when nothing i
 
 const CONFIG_EXAMPLE_HELP: &str = "Print a commented example config with every key and the default sections. Writes nothing.
 
-Prints TOML to stdout, also when stdout is not a terminal, so you can save it: `ngt config example > ~/.config/ngt/config.toml` (`ngt doctor` names the file). Every key is commented out with its default, so the printed file changes nothing until you edit it. [[sections]] replaces the default sections: the example lists the four defaults, to keep them when you add your own. No account, no cache, no network.";
+Prints TOML to stdout, also when stdout is not a terminal, so you can save it: `gic config example > ~/.config/gic/config.toml` (`gic doctor` names the file). Every key is commented out with its default, so the printed file changes nothing until you edit it. [[sections]] replaces the default sections: the example lists the four defaults, to keep them when you add your own. No account, no cache, no network.";
 
 #[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
 pub enum StatsCommand {
@@ -232,21 +232,21 @@ pub struct StatsForgetArgs {
 
 const STATS_FORGET_HELP: &str = "Remove the history file of every account on this machine (with --account, of that one). Shows what it would remove; --confirm removes it.
 
-The history file (history.db in the state directory, one per account) keeps one row of numbers and IDs per landed commit for 400 days, so numbers such as how long CI usually takes outlive the 30-day cache. It holds repo IDs, PR numbers, commit IDs and times, also of private repos; no titles, logins, branch names or tag names. ngt starts a new file at its next sync.
+The history file (history.db in the state directory, one per account) keeps one row of numbers and IDs per landed commit for 400 days, so numbers such as how long CI usually takes outlive the 30-day cache. It holds repo IDs, PR numbers, commit IDs and times, also of private repos; no titles, logins, branch names or tag names. gic starts a new file at its next sync.
 
---account narrows it to one account, which a cache on this machine must name. The file goes with its -wal and -shm files. An ngt that runs now keeps writing only to the removed file, which is gone when it quits.
+--account narrows it to one account, which a cache on this machine must name. The file goes with its -wal and -shm files. A gic that runs now keeps writing only to the removed file, which is gone when it quits.
 
 Exit status: 6 when it shows files and removes nothing, 0 when it removed them or found none, 1 when a file cannot be removed. No token, no cache and no network.";
 
 const EXAMPLES_STATS_FORGET: &str = "Examples:
   # See which history files would go
-  ngt stats forget
+  gic stats forget
 
   # Remove them
-  ngt stats forget --confirm
+  gic stats forget --confirm
 
   # Only one account's
-  ngt stats forget --account me@github.com --confirm";
+  gic stats forget --account me@github.com --confirm";
 
 #[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
 pub enum SkillCommand {
@@ -260,7 +260,7 @@ pub enum SkillCommand {
 
 const SKILL_UNINSTALL_HELP: &str = "Remove the agent skill that `skill install` wrote.
 
-Removes the files of the skill from the same directories as `skill install` with the same --agent and --scope, and prints each file. Codex and GitHub Copilot read one copy (.agents/skills/ngt): --agent codex or copilot removes it for both. Only files that still hold what ngt wrote are removed; then the record of them, and each directory when it is empty. A file you added stays, and so does its directory. A file that changed since ngt wrote it stops the command: nothing is removed, and it exits 6. Add --force to remove such files too. It never removes through a symbolic link at the skill directory or its files, nor, with --scope project, at a folder above it in the project. It edits no agent's config: remove the MCP server with your client (for Claude Code, `claude mcp remove ngt`).";
+Removes the files of the skill from the same directories as `skill install` with the same --agent and --scope, and prints each file. Codex and GitHub Copilot read one copy (.agents/skills/gic): --agent codex or copilot removes it for both. Only files that still hold what gic wrote are removed; then the record of them, and each directory when it is empty. A file you added stays, and so does its directory. A file that changed since gic wrote it stops the command: nothing is removed, and it exits 6. Add --force to remove such files too. It never removes through a symbolic link at the skill directory or its files, nor, with --scope project, at a folder above it in the project. It edits no agent's config: remove the MCP server with your client (for Claude Code, `claude mcp remove gic`).";
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct SkillUninstallArgs {
@@ -270,16 +270,16 @@ pub struct SkillUninstallArgs {
     /// user: your home directory; project: this repository.
     #[arg(long, value_enum, default_value_t = SkillScope::User)]
     pub scope: SkillScope,
-    /// Also remove files that changed since ngt wrote them.
+    /// Also remove files that changed since gic wrote them.
     #[arg(long)]
     pub force: bool,
 }
 
 const SKILL_INSTALL_HELP: &str = "Write the agent skill where coding agents read it.
 
-Writes the skill built into this ngt (SKILL.md and its references) into each agent's skill directory, and prints each file it wrote. User scope: ~/.claude/skills/ngt (Claude Code) and ~/.agents/skills/ngt (Codex, GitHub Copilot). Project scope: the same directories under the root of the git repository that holds the current directory (else the current directory). It edits no other file, and no agent's config.
+Writes the skill built into this gic (SKILL.md and its references) into each agent's skill directory, and prints each file it wrote. User scope: ~/.claude/skills/gic (Claude Code) and ~/.agents/skills/gic (Codex, GitHub Copilot). Project scope: the same directories under the root of the git repository that holds the current directory (else the current directory). It edits no other file, and no agent's config.
 
-Run it again after an update of ngt: it replaces the files that ngt wrote before. A file that changed since ngt wrote it stays as it is: then nothing is written, and it exits 6. Add --force to replace such files. It never writes through a symbolic link at the skill directory or its files, nor, with --scope project, at a folder above it in the project.";
+Run it again after an update of gic: it replaces the files that gic wrote before. A file that changed since gic wrote it stays as it is: then nothing is written, and it exits 6. Add --force to replace such files. It never writes through a symbolic link at the skill directory or its files, nor, with --scope project, at a folder above it in the project.";
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct SkillInstallArgs {
@@ -289,7 +289,7 @@ pub struct SkillInstallArgs {
     /// user: for all your projects; project: for this repository only.
     #[arg(long, value_enum, default_value_t = SkillScope::User)]
     pub scope: SkillScope,
-    /// Replace files that changed since ngt wrote them.
+    /// Replace files that changed since gic wrote them.
     #[arg(long)]
     pub force: bool,
 }
@@ -333,11 +333,11 @@ pub enum XrayCommand {
 
 const XRAY_PATH_HELP: &str = "A path of a repo: open PRs on it, merged PRs, owners, and files that change with it.
 
-From the cache; --sync reads GitHub first: the repo's default branch, what the path is there and its CODEOWNERS file (1 point), then the PRs merged into the default branch in the window that the cache does not hold yet, each with its first 100 files and reviews (1 point and about 3 s for each 50 PRs, at most 20 pages; the newest first). A path matches a file that is the path or under it, so a folder works too. Renames are not followed: a file under its old name is another path. Four sections, each a `section` record with its state (complete, partial, cut, unknown or not_read) and its own read time, then its rows. open_prs: the open PRs in your sections and `ngt next`'s searches whose stored file list holds the path, with CI, review and conflict state; a PR whose files ngt does not know is `open_not_known`: it may touch the path. merged_prs: the PRs merged in the window (--since 30d by default, 12h to 90d, by merge time), newest first, with CI on the branch, reverts and release from `ngt landed` when it holds the merge commit; a PR with more than 100 files that does not list the path is counted as cut. owners: the CODEOWNERS rule that matches (file, line, pattern, owners; the last match wins), `no_rule` (no owner), or unknown when GitHub reports errors in the file, a line uses syntax GitHub does not take, the file cannot be read, or the path is a folder. recent_hands: who wrote and who reviewed the merged PRs on the path, with dates, newest first: facts, not a ranking. co_change: files that the same merged PRs changed, as counts (`7 of 9`), from 3 PRs on, from PRs with at most 50 files; never a probability. In the TUI, `T` on a file opens the same view.";
+From the cache; --sync reads GitHub first: the repo's default branch, what the path is there and its CODEOWNERS file (1 point), then the PRs merged into the default branch in the window that the cache does not hold yet, each with its first 100 files and reviews (1 point and about 3 s for each 50 PRs, at most 20 pages; the newest first). A path matches a file that is the path or under it, so a folder works too. Renames are not followed: a file under its old name is another path. Four sections, each a `section` record with its state (complete, partial, cut, unknown or not_read) and its own read time, then its rows. open_prs: the open PRs in your sections and `gic next`'s searches whose stored file list holds the path, with CI, review and conflict state; a PR whose files gic does not know is `open_not_known`: it may touch the path. merged_prs: the PRs merged in the window (--since 30d by default, 12h to 90d, by merge time), newest first, with CI on the branch, reverts and release from `gic landed` when it holds the merge commit; a PR with more than 100 files that does not list the path is counted as cut. owners: the CODEOWNERS rule that matches (file, line, pattern, owners; the last match wins), `no_rule` (no owner), or unknown when GitHub reports errors in the file, a line uses syntax GitHub does not take, the file cannot be read, or the path is a folder. recent_hands: who wrote and who reviewed the merged PRs on the path, with dates, newest first: facts, not a ranking. co_change: files that the same merged PRs changed, as counts (`7 of 9`), from 3 PRs on, from PRs with at most 50 files; never a probability. In the TUI, `T` on a file opens the same view.";
 
 const XRAY_HELP: &str = "A pull request's commits, each with its review threads.
 
-From the cache; --sync reads the PR and its commits from GitHub first (1 point for the PR, 1 for each 100 threads after its first 100, 1 for each 100 commits). One record per commit, oldest first: its oid, headline, author, times, lines added and removed, how many files it changes (\"unknown\" when GitHub does not count them), and its review threads with their IDs. A thread goes under the commit its first comment was written on. A thread whose commit is no longer in the PR (a force push) is in a `gone` record of that commit; a thread whose commit ngt does not know is in a `not_known` record that says why. --limit N prints at most N commits (1 to 250); --after takes the `next` of the last `end` record and goes on from there. GitHub lists at most 250 commits of a PR. In the TUI, `:xray pr` opens the tree, which also reads a commit's files when you unfold it.";
+From the cache; --sync reads the PR and its commits from GitHub first (1 point for the PR, 1 for each 100 threads after its first 100, 1 for each 100 commits). One record per commit, oldest first: its oid, headline, author, times, lines added and removed, how many files it changes (\"unknown\" when GitHub does not count them), and its review threads with their IDs. A thread goes under the commit its first comment was written on. A thread whose commit is no longer in the PR (a force push) is in a `gone` record of that commit; a thread whose commit gic does not know is in a `not_known` record that says why. --limit N prints at most N commits (1 to 250); --after takes the `next` of the last `end` record and goes on from there. GitHub lists at most 250 commits of a PR. In the TUI, `:xray pr` opens the tree, which also reads a commit's files when you unfold it.";
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct XrayPathArgs {
@@ -360,9 +360,9 @@ pub struct XrayPrArgs {
 
 const XRAY_COMPARE_HELP: &str = "Two versions of a pull request compared: the files the PR changed between them.
 
-A version is vN (such as v3, the numbers `xray pr` prints) or a head commit's oid (7 to 40 hex characters; a short oid must start the head of one version). A number names a version as ngt stored it: a sync that learns of a new push can number the versions again. The output always prints both head oids: pass them to repeat the exact compare. The older version comes first, whatever the order you give.
+A version is vN (such as v3, the numbers `xray pr` prints) or a head commit's oid (7 to 40 hex characters; a short oid must start the head of one version). A number names a version as gic stored it: a sync that learns of a new push can number the versions again. The output always prints both head oids: pass them to repeat the exact compare. The older version comes first, whatever the order you give.
 
-From the cache: a compare of two commits never changes, so ngt keeps it. --sync reads the PR and its commits from GitHub first (as `xray pr --sync`), then the compare when it is not stored (1 GraphQL query and 1 to 3 REST compares), then counts the lines of an amended or squashed history from the two versions' files (at most 20 MB of file text a run). Without --sync and no stored compare: not_found, with the hint to pass --sync.
+From the cache: a compare of two commits never changes, so gic keeps it. --sync reads the PR and its commits from GitHub first (as `xray pr --sync`), then the compare when it is not stored (1 GraphQL query and 1 to 3 REST compares), then counts the lines of an amended or squashed history from the two versions' files (at most 20 MB of file text a run). Without --sync and no stored compare: not_found, with the hint to pass --sync.
 
 Records: meta (both heads and versions, how the two relate, the merge bases, the totals, whether the compare is a rebase only, and when it was read), then one `file` record for each file the PR changed: its path, its change, its line counts, or why it has none. With one merge base the counts are between the two heads. After a new base they are the PR's own change at each version (each head against its merge base): the base's lines are never counted. Files that only moved with the new base, and files only the new base changed, are counted in meta; --all lists them too, after the PR's files. --limit N prints at most N files (1 to 300); --after takes the `next` of the `end` record. In the TUI, `:xray compare` opens the versions compared over the PR's x-ray.";
 
@@ -440,9 +440,9 @@ impl WatchPrArgs {
 
 const WATCH_MINE_HELP: &str = "Print what happens to every change I follow, as it comes: my PRs, and the PRs and issues I chose with `*` in the TUI.
 
-One JSON record per line: `meta` (the cursor it starts at, what is followed, what it may ask GitHub in an hour), a `change` record for each new event, as `ngt next --following` prints it, a `state` record when the source changes (GitHub, the cache, a rate limit, no network, reads that keep failing), and `end` with the cursor to go on from. No heartbeat. Without --after it starts now; with --after CURSOR, after that event. A cursor of another log is cursor_gone (exit 7).
+One JSON record per line: `meta` (the cursor it starts at, what is followed, what it may ask GitHub in an hour), a `change` record for each new event, as `gic next --following` prints it, a `state` record when the source changes (GitHub, the cache, a rate limit, no network, reads that keep failing), and `end` with the cursor to go on from. No heartbeat. Without --after it starts now; with --after CURSOR, after that event. A cursor of another log is cursor_gone (exit 7).
 
-It shares the schedule with the TUI: while another ngt reads GitHub, it reads only the cache. Else it reads every 60 seconds while something moved in the last hour, then every 5 minutes; --interval and many open PRs only make it slower, so it stays under 1,000 GraphQL points an hour (meta.budget). A rate limit and a lost network do not end it, also not at the start. It ends at --timeout (exit 10; 8 hours by default), at Ctrl-C (exit 130), when nobody reads its output (exit 0), or with an error, such as a refused token (exit 3). For one look, run `ngt next --following --sync`.";
+It shares the schedule with the TUI: while another gic reads GitHub, it reads only the cache. Else it reads every 60 seconds while something moved in the last hour, then every 5 minutes; --interval and many open PRs only make it slower, so it stays under 1,000 GraphQL points an hour (meta.budget). A rate limit and a lost network do not end it, also not at the start. It ends at --timeout (exit 10; 8 hours by default), at Ctrl-C (exit 130), when nobody reads its output (exit 0), or with an error, such as a refused token (exit 3). For one look, run `gic next --following --sync`.";
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct WatchMineArgs {
@@ -492,7 +492,7 @@ pub struct SchemaArgs {
 
 const NEXT_HELP: &str = "The PRs that wait on me, each with its reasons.
 
-Derived from what ngt stored, never guessed: review requested of me, new commits since my review, my PRs with changes requested or failing CI, my PRs blocked (and why), and my PRs ready to merge or in the merge queue. Others' PRs come first. Three built-in searches feed it; --sync reads them, and the details of my PRs, first. What ngt could not tell is counted in the meta record, never shown as a reason.
+Derived from what gic stored, never guessed: review requested of me, new commits since my review, my PRs with changes requested or failing CI, my PRs blocked (and why), and my PRs ready to merge or in the merge queue. Others' PRs come first. Three built-in searches feed it; --sync reads them, and the details of my PRs, first. What gic could not tell is counted in the meta record, never shown as a reason.
 
 --following prints what changed on what I follow instead (my PRs, and the PRs and issues I chose with `*` in the TUI): one record per event of the change log, oldest first, each with the change's standing as of the last pass (meta.passed_ms) and the command that shows it now. With --after CURSOR (the `next` of an `end` record), the events after it; without, those of the last 24 hours. A cursor of another log (a rebuilt cache) is cursor_gone (exit 7). --sync reads the searches, then the repos of my world and of what I follow, then runs the log's pass.";
 
@@ -500,19 +500,19 @@ const SHIPPED_HELP: &str = "My PRs of a window: what I opened, merged and closed
 
 From the cache; --sync reads it from GitHub first: four searches for my PRs (merged, closed without a merge, opened in the window, and still open from before it), 100 a page, about 1 point and 1.5 s a page, with state, times, branches, merge commit, repo and URL only. A search is complete only when the rows equal GitHub's count and none is hidden from the token; else it says how many of how many it read. Complete means complete for what this token can see: GitHub leaves the repos a token cannot reach out of its count, and the meta record says the token's reach. A window that holds more than the 1,000 rows a search lists is read in parts.
 
-The counts come in this order: opened, merged, released, reverted, closed, open, and how many of the open ones wait on me; then my PRs still open from before the window, with their own split. A draft never waits on me. Each count keeps its PRs. Not known is a count of its own, never a guess: whether a release holds a merged PR (the repo is not in my world, or its CI on main has not settled), whether a commit reverted it, and whether an open PR waits on me. Release, revert and CI on main come from Landed, for repos in my world. --repo, --head-prefix and --label choose rows (an agent's branch prefix or label); ngt never guesses who typed the code, and never estimates cost. Each PR has its stable URL.
+The counts come in this order: opened, merged, released, reverted, closed, open, and how many of the open ones wait on me; then my PRs still open from before the window, with their own split. A draft never waits on me. Each count keeps its PRs. Not known is a count of its own, never a guess: whether a release holds a merged PR (the repo is not in my world, or its CI on main has not settled), whether a commit reverted it, and whether an open PR waits on me. Release, revert and CI on main come from Landed, for repos in my world. --repo, --head-prefix and --label choose rows (an agent's branch prefix or label); gic never guesses who typed the code, and never estimates cost. Each PR has its stable URL.
 
 To share: --format md prints Markdown with local dates, the counts and each PR's link by outcome; --receipt prints the counts and bars in a box. Neither has titles. --public leaves private repos out, of the records too.";
 
 const SEARCH_HELP: &str = "Find cached PRs (title, body, comments, commits) and landed commits.
 
-Local only: it reads the cache, never the host, so it finds what a sync stored. A PR must hold every term in its title, body, review comments or commit messages (read with its detail); a landed commit in its headline. PRs come first, then landed commits. A term matches a word, the start of a word (`codespace` finds `codespaces`), a part of a name joined by - or _ (`token` finds `refresh_token`), or, from 3 characters, text inside a word (`token` finds `accessToken`). Search syntax is text: `OR`, quotes and `*` are searched as typed. To search for a term that starts with -, put -- first: `ngt search -- --json`.
+Local only: it reads the cache, never the host, so it finds what a sync stored. A PR must hold every term in its title, body, review comments or commit messages (read with its detail); a landed commit in its headline. PRs come first, then landed commits. A term matches a word, the start of a word (`codespace` finds `codespaces`), a part of a name joined by - or _ (`token` finds `refresh_token`), or, from 3 characters, text inside a word (`token` finds `accessToken`). Search syntax is text: `OR`, quotes and `*` are searched as typed. To search for a term that starts with -, put -- first: `gic search -- --json`.
 
-Qualifiers test what the cache stores, alone or with terms: `author:lena`, `repo:cli/cli`, `org:cli` (a part of the text), `is:pr`, `is:commit`, `is:open`, `is:closed`, `is:merged`, `is:draft`, `#123` and `since:7d` (30m, 12h, 7d, 2w). `|` is OR (`author:lena|sam`), a leading - excludes (`ngt search -- token -is:draft`). A landed commit has no PR state: `is:open` and `-is:open` both leave it out. Any other `name:value` is a term.";
+Qualifiers test what the cache stores, alone or with terms: `author:lena`, `repo:cli/cli`, `org:cli` (a part of the text), `is:pr`, `is:commit`, `is:open`, `is:closed`, `is:merged`, `is:draft`, `#123` and `since:7d` (30m, 12h, 7d, 2w). `|` is OR (`author:lena|sam`), a leading - excludes (`gic search -- token -is:draft`). A landed commit has no PR state: `is:open` and `-is:open` both leave it out. Any other `name:value` is a term.";
 
 const STATUS_HELP: &str = "One line for tmux, herdr or a statusline: what I follow that is off track, my PRs that wait on me, and my merged PRs not seen in a release, then how old the oldest part is.
 
-From the cache only: it never reads GitHub, and it is fast enough to run every few seconds. Off track is the Following tab's count. Wait on you and not released come from the stored census of my PRs (`ngt shipped --sync` reads it, or the Shipped tab of :next), whatever its window: wait on you counts my open PRs of the window and from before it; not released counts my merged PRs of the window that no release holds.
+From the cache only: it never reads GitHub, and it is fast enough to run every few seconds. Off track is the Following tab's count. Wait on you and not released come from the stored census of my PRs (`gic shipped --sync` reads it, or the Shipped tab of :next), whatever its window: wait on you counts my open PRs of the window and from before it; not released counts my merged PRs of the window that no release holds.
 
 A count is never a guess: ? is not known (no census is stored), and 6+ is at least 6 (a search did not read every row, or some rows' track, wait or release is not known). --line prints only the line, also when stdout is not a terminal; without it, the records (--json, --ndjson), or the line and why a part is ? or a floor.";
 
@@ -599,15 +599,15 @@ pub enum CiAction {
 
 const CI_HELP: &str = "A pull request's checks, or the CI board without one; `ci rerun` re-runs their failed jobs.
 
-`ngt ci` prints the CI board, as the TUI shows it: my open PRs whose CI fails, runs or waits for approval, each with the checks that need a look as its last detail read them; the default branches of my world that are red now, or that passed only on a re-run; and my PRs in a merge queue. A PR or a branch whose CI ngt does not know is counted, never listed as passing. `ngt ci <PR>` prints the PR's checks: the newest run of each, worst first; with --needs-look only those the board lists (failing, running, unknown, cancelled; at most 20 running and 48 KiB of checks, `meta.left_out` counts the rest), and `meta.counts` counts every check. The board lists at most 10 checks per PR and counts the rest; --json and --ndjson keep it under 52 KiB: 5 checks per PR, then fewer rows. My failing PRs keep their place first, then red default branches, my running and waiting PRs, my PRs in a merge queue, and branches green after a re-run; `meta.mine_left_out`, `meta.branches_left_out` and `meta.queue_left_out` count the rows left out. Human output lists every row.
+`gic ci` prints the CI board, as the TUI shows it: my open PRs whose CI fails, runs or waits for approval, each with the checks that need a look as its last detail read them; the default branches of my world that are red now, or that passed only on a re-run; and my PRs in a merge queue. A PR or a branch whose CI gic does not know is counted, never listed as passing. `gic ci <PR>` prints the PR's checks: the newest run of each, worst first; with --needs-look only those the board lists (failing, running, unknown, cancelled; at most 20 running and 48 KiB of checks, `meta.left_out` counts the rest), and `meta.counts` counts every check. The board lists at most 10 checks per PR and counts the rest; --json and --ndjson keep it under 52 KiB: 5 checks per PR, then fewer rows. My failing PRs keep their place first, then red default branches, my running and waiting PRs, my PRs in a merge queue, and branches green after a re-run; `meta.mine_left_out`, `meta.branches_left_out` and `meta.queue_left_out` count the rows left out. Human output lists every row.
 
-Both read the cache. --sync reads GitHub first: for the board, the reads of `ngt next --sync` and then those of `ngt landed --sync`, as `r` on the board does; for a PR, its detail (about 1 point). In the TUI, `:ci` and `:ci <PR>` open the same views. `ngt ci failures <PR>` says why a check failed.";
+Both read the cache. --sync reads GitHub first: for the board, the reads of `gic next --sync` and then those of `gic landed --sync`, as `r` on the board does; for a PR, its detail (about 1 point). In the TUI, `:ci` and `:ci <PR>` open the same views. `gic ci failures <PR>` says why a check failed.";
 
 const FAILURES_HELP: &str = "Why the PR's CI failed: file annotations and the log lines around each error, inside a byte budget.
 
 Reads the PR's checks from GitHub now, then for each failed check its annotations on a file and line, and, for a GitHub Actions job, its log: the lines around each error first, then the log's last lines. Everything fits in --max-bytes (32 KB by default); what did not fit is marked `truncated`. At most 10 failed jobs are read. A job that is still running has no log yet; a failed job's log is there as soon as the job ends.
 
-Is the failure the PR's? Each failed job also says how the same job (workflow and name) is on the tip of the PR's base branch now: `base_state` red, green, running, not_run (the tip ran no such job and nothing that could start it still runs: no comparison) or unknown. And `push_range`: the PR's pushes from its last green run of the job to its first red one. Each read is a GraphQL request of 1 point, and a commit with more than 100 checks takes up to 4 more pages: the base tip 1 request (at most 5); for a job that still runs there, the 4 commits below it 1 more (at most 17); the PR's commits, when ngt has none for its head, 1 for each 100; the runs of at most 10 older pushes that ngt has no run of the job for, 2 (at most 42). A rate limit or a refused token stops these reads.";
+Is the failure the PR's? Each failed job also says how the same job (workflow and name) is on the tip of the PR's base branch now: `base_state` red, green, running, not_run (the tip ran no such job and nothing that could start it still runs: no comparison) or unknown. And `push_range`: the PR's pushes from its last green run of the job to its first red one. Each read is a GraphQL request of 1 point, and a commit with more than 100 checks takes up to 4 more pages: the base tip 1 request (at most 5); for a job that still runs there, the 4 commits below it 1 more (at most 17); the PR's commits, when gic has none for its head, 1 for each 100; the runs of at most 10 older pushes that gic has no run of the job for, 2 (at most 42). A rate limit or a refused token stops these reads.";
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct CiFailuresArgs {
@@ -746,13 +746,13 @@ Exit status: 0 when no check failed. Otherwise the exit status of the first fail
 
 const DEMO_HELP: &str = "The TUI on demo data: no token, no network, nothing sent or stored.
 
-Opens the TUI with a made-up organization and a made-up account (ana-oc), so you can try ngt before you give it a token. The header says \"demo data\" on every screen.
+Opens the TUI with a made-up organization and a made-up account (ana-oc), so you can try gic before you give it a token. The header says \"demo data\" on every screen.
 
 It needs no gh and no token, and it reads none. It opens no network connection and starts no other program. It does not read or write your config, cache, state, history or log, and it leaves no file behind. Every write key answers \"demo data: nothing is sent\". The update check is off. Only NO_COLOR and the terminal's own variables are read.
 
 The demo holds one week of one organization: the review queue, `:next`, what landed, the CI board, activity, the issues with the PRs that fix them, and each open pull request with its diff and its history. api-gateway#4812 has threads, a failing check with its log, and a new version since your review. What the demo does not hold says \"this part is not in the demo\". `:search` finds only `lock`.
 
-It needs a terminal, as `ngt` does. An agent gets a usage error: the demo answers no command and prints no JSON.
+It needs a terminal, as `gic` does. An agent gets a usage error: the demo answers no command and prints no JSON.
 
 Exit status: 0 after you quit; 2 without a terminal, for an agent, or with an output flag or --account; 128 plus the signal number when a signal stopped it.";
 
@@ -839,235 +839,235 @@ It reads the PR from GitHub first; `pr status` shows the same merge line. Only a
 
 const OVERLAP_HELP: &str = "Open pull requests that change the same files.
 
-Reads only the cache: the open PRs in your sections and `ngt next`'s searches, grouped by the files they share. Only PRs on the same repo and base branch can overlap. A group is a set of PRs and the files every one of them changes; a PR can be in several groups. Each PR shows GitHub's mergeable for its own head against the base: it says nothing about the other PRs. A sync reads each open PR's first 100 changed files when its head moves (1 point for 50 PRs); a PR with more files, or whose files were not read yet, is listed as not known: it may overlap, ngt cannot tell. Opening such a PR in the TUI reads all its files. Run `ngt sync` first for fresh data.";
+Reads only the cache: the open PRs in your sections and `gic next`'s searches, grouped by the files they share. Only PRs on the same repo and base branch can overlap. A group is a set of PRs and the files every one of them changes; a PR can be in several groups. Each PR shows GitHub's mergeable for its own head against the base: it says nothing about the other PRs. A sync reads each open PR's first 100 changed files when its head moves (1 point for 50 PRs); a PR with more files, or whose files were not read yet, is listed as not known: it may overlap, gic cannot tell. Opening such a PR in the TUI reads all its files. Run `gic sync` first for fresh data.";
 
 const WRITE_HELP: &str = "Without --confirm nothing is sent: it reads the PR from GitHub, prints what it would send and a plan_id, and exits with status 6 (refused_write). With --confirm <plan_id> it sends the write once, if it is still the one that plan named: same head commit, same text, same thread or reviewer (else exit 11, plan_stale, and nothing is sent). In the TUI's : bar the command opens the confirmation dialog instead.";
 
 const EXAMPLES_DOCTOR: &str = "Examples:
   # Check the setup offline
-  ngt doctor
+  gic doctor
 
   # Also ask GitHub whose each token is
-  ngt doctor --online
+  gic doctor --online
 
   # Check each cache whole, and compare a sample with GitHub
-  ngt doctor --full --verify";
+  gic doctor --full --verify";
 
 const EXAMPLES_DEMO: &str = "Examples:
-  # Try the TUI before you give ngt a token
-  ngt demo";
+  # Try the TUI before you give gic a token
+  gic demo";
 
 const EXAMPLES_SYNC: &str = "Examples:
   # Read every section and my world from GitHub
-  ngt sync
+  gic sync
 
   # Read one repo's events and landings again
-  ngt sync --full --repo cli/cli";
+  gic sync --full --repo cli/cli";
 
 const EXAMPLES_ACTIVITY: &str = "Examples:
   # What happened in my repos in the last 12 hours
-  ngt activity --since 12h
+  gic activity --since 12h
 
   # Force pushes no bot made, read from GitHub first; `/` in the TUI
-  ngt activity --filter 'kind:force-push -author-kind:bot' --sync
+  gic activity --filter 'kind:force-push -author-kind:bot' --sync
 
   # The next page: the `next` of the last `end` record
-  ngt activity --ndjson --after CURSOR";
+  gic activity --ndjson --after CURSOR";
 
 const EXAMPLES_LANDED: &str = "Examples:
   # What landed in the last week
-  ngt landed --since 7d
+  gic landed --since 7d
 
   # One repo, read from GitHub first
-  ngt landed --repo cli/cli --sync
+  gic landed --repo cli/cli --sync
 
   # Red landings that no bot wrote, filtered as `/` filters the view
-  ngt landed --filter 'ci:fail -is:bot'";
+  gic landed --filter 'ci:fail -is:bot'";
 
 const EXAMPLES_NEXT: &str = "Examples:
   # The PRs that wait on me
-  ngt next
+  gic next
 
   # Read the searches from GitHub first; the first 10 only
-  ngt next --sync --limit 10
+  gic next --sync --limit 10
 
   # What changed on what I follow since the last call
-  ngt next --following --json --after v1.0123456789abcdef0123456789abcdef.42";
+  gic next --following --json --after v1.0123456789abcdef0123456789abcdef.42";
 
 const EXAMPLES_SHIPPED: &str = "Examples:
   # My PRs of the last 30 days, read from GitHub first
-  ngt shipped --sync --json
+  gic shipped --sync --json
 
   # Markdown for a stand-up: counts and links, public repos only
-  ngt shipped --since 7d --format md --public
+  gic shipped --since 7d --format md --public
 
   # Counts only, in a box
-  ngt shipped --receipt";
+  gic shipped --receipt";
 
 const EXAMPLES_STATUS: &str = "Examples:
   # The line for a statusline
-  ngt status --line
+  gic status --line
 
   # In tmux, every 15 seconds
   set -g status-interval 15
-  set -g status-right '#(ngt status --line)'
+  set -g status-right '#(gic status --line)'
 
   # The records, with why a part is not whole
-  ngt status --json";
+  gic status --json";
 
 const EXAMPLES_CI: &str = "Examples:
   # What is red in my work
-  ngt ci
+  gic ci
 
   # The checks of a PR that need a look, read from GitHub first
-  ngt ci cli/cli#123 --needs-look --sync
+  gic ci cli/cli#123 --needs-look --sync
 
   # Why they failed
-  ngt ci failures cli/cli#123";
+  gic ci failures cli/cli#123";
 
 const EXAMPLES_SEARCH: &str = "Examples:
   # PRs and landed commits that hold both words
-  ngt search token refresh
+  gic search token refresh
 
   # Lena's merged PRs of the last week
-  ngt search author:lena is:merged since:7d
+  gic search author:lena is:merged since:7d
 
   # A term that starts with -
-  ngt search -- --json";
+  gic search -- --json";
 
 const EXAMPLES_SCHEMA: &str = "Examples:
   # The schema of every command
-  ngt schema
+  gic schema
 
   # Only that of `pr status`
-  ngt schema pr status";
+  gic schema pr status";
 
 const EXAMPLES_AGENT_CONTEXT: &str = "Examples:
   # One document about a PR, read from GitHub first
-  ngt agent-context cli/cli#123 --sync
+  gic agent-context cli/cli#123 --sync
 
   # As records, in at most 16 KB
-  ngt agent-context cli/cli#123 --format json --max-bytes 16384";
+  gic agent-context cli/cli#123 --format json --max-bytes 16384";
 
 const EXAMPLES_MCP: &str = "Examples:
   # Serve the tools, with the write tool
-  ngt mcp --allow-writes";
+  gic mcp --allow-writes";
 
 const EXAMPLES_SKILL_INSTALL: &str = "Examples:
   # For every agent, in your home directory
-  ngt skill install
+  gic skill install
 
   # For Claude Code, in this repository only
-  ngt skill install --agent claude --scope project";
+  gic skill install --agent claude --scope project";
 
 const EXAMPLES_SKILL_UNINSTALL: &str = "Examples:
   # Remove the skill from your home directory
-  ngt skill uninstall
+  gic skill uninstall
 
   # And from this repository
-  ngt skill uninstall --scope project";
+  gic skill uninstall --scope project";
 
 const EXAMPLES_COMPLETIONS: &str = "Examples:
   # Completion for zsh
-  ngt completions zsh > ~/.zfunc/_ngt
+  gic completions zsh > ~/.zfunc/_gic
 
   # Completion for fish
-  ngt completions fish > ~/.config/fish/completions/ngt.fish";
+  gic completions fish > ~/.config/fish/completions/gic.fish";
 
 const EXAMPLES_CONFIG_EXAMPLE: &str = "Examples:
   # Save it as your config (it changes nothing until you edit it)
-  ngt config example > ~/.config/ngt/config.toml";
+  gic config example > ~/.config/gic/config.toml";
 
 const EXAMPLES_CONFIG_IMPORT_GH_DASH: &str = "Examples:
   # See what would be added from gh-dash's own config
-  ngt config import-gh-dash
+  gic config import-gh-dash
 
   # Add it
-  ngt config import-gh-dash --confirm
+  gic config import-gh-dash --confirm
 
   # Another file
-  ngt config import-gh-dash ~/dotfiles/gh-dash.yml";
+  gic config import-gh-dash ~/dotfiles/gh-dash.yml";
 
 const EXAMPLES_XRAY_PR: &str = "Examples:
   # A PR's commits and their threads, read from GitHub first
-  ngt xray pr cli/cli#123 --sync
+  gic xray pr cli/cli#123 --sync
 
   # 50 commits a page; the next page from the `end` record
-  ngt xray pr cli/cli#123 --limit 50 --after CURSOR";
+  gic xray pr cli/cli#123 --limit 50 --after CURSOR";
 
 const EXAMPLES_XRAY_COMPARE: &str = "Examples:
   # What changed between the first and the third push
-  ngt xray compare cli/cli#123 v1 v3 --sync";
+  gic xray compare cli/cli#123 v1 v3 --sync";
 
 const EXAMPLES_XRAY_PATH: &str = "Examples:
   # Who works on a folder, and what changes with it
-  ngt xray path cli/cli pkg/cmd/pr --sync
+  gic xray path cli/cli pkg/cmd/pr --sync
 
   # Merged PRs of the last 90 days
-  ngt xray path cli/cli go.mod --since 90d";
+  gic xray path cli/cli go.mod --since 90d";
 
 const EXAMPLES_WATCH: &str = "Examples:
   # Wait until a PR's checks end
-  ngt watch pr cli/cli#123 --until checks
+  gic watch pr cli/cli#123 --until checks
 
   # Wait at most an hour for a review
-  ngt watch pr cli/cli#123 --until review --timeout 3600";
+  gic watch pr cli/cli#123 --until review --timeout 3600";
 
 const EXAMPLES_WATCH_MINE: &str = "Examples:
   # What happens from now on, for 8 hours
-  ngt watch mine
+  gic watch mine
 
   # Go on after the last event, for one hour
-  ngt watch mine --after v1.0123456789abcdef0123456789abcdef.42 --timeout 3600";
+  gic watch mine --after v1.0123456789abcdef0123456789abcdef.42 --timeout 3600";
 
 const EXAMPLES_PR_LIST: &str = "Examples:
   # My open PRs
-  ngt pr list --mine
+  gic pr list --mine
 
   # A saved section, read from GitHub first
-  ngt pr list --section 'My PRs' --sync
+  gic pr list --section 'My PRs' --sync
 
   # Agents' PRs that ask for my review
-  ngt pr list --needs-review --head-prefix copilot/";
+  gic pr list --needs-review --head-prefix copilot/";
 
 const EXAMPLES_PR_SHOW: &str = "Examples:
   # A PR's body, reviews and comments, read from GitHub first
-  ngt pr show cli/cli#123 --sync
+  gic pr show cli/cli#123 --sync
 
   # In a clone: PR 123 of its repo
-  ngt pr show 123";
+  gic pr show 123";
 
 const EXAMPLES_PR_STATUS: &str = "Examples:
   # Why a PR waits, read from GitHub first
-  ngt pr status cli/cli#123 --sync
+  gic pr status cli/cli#123 --sync
 
   # In a clone: PR 123 of its repo
-  ngt pr status 123";
+  gic pr status 123";
 
 const EXAMPLES_PR_THREADS: &str = "Examples:
   # The threads not resolved yet, read from GitHub first
-  ngt pr threads cli/cli#123 --unresolved --sync
+  gic pr threads cli/cli#123 --unresolved --sync
 
   # Only threads with a comment since the last read
-  ngt pr threads cli/cli#123 --after CURSOR";
+  gic pr threads cli/cli#123 --after CURSOR";
 
 const EXAMPLES_PR_OVERLAP: &str = "Examples:
   # Open PRs of one repo that change the same files
-  ngt pr overlap --repo cli/cli";
+  gic pr overlap --repo cli/cli";
 
 const EXAMPLES_CI_RERUN: &str = "Examples:
   # See what it would re-run, and its plan_id (exit 6)
-  ngt ci rerun cli/cli#123
+  gic ci rerun cli/cli#123
 
   # Send exactly that plan
-  ngt ci rerun cli/cli#123 --confirm PLAN_ID";
+  gic ci rerun cli/cli#123 --confirm PLAN_ID";
 
 const EXAMPLES_CI_FAILURES: &str = "Examples:
   # Why the checks of a PR failed
-  ngt ci failures cli/cli#123
+  gic ci failures cli/cli#123
 
   # In at most 8 KB
-  ngt ci failures cli/cli#123 --max-bytes 8192";
+  gic ci failures cli/cli#123 --max-bytes 8192";
 
 /// A review write's notes and its examples (NEX-245): the dry run, then
 /// the send with the plan it printed.
@@ -1077,87 +1077,87 @@ fn write_help(examples: &str) -> String {
 
 const EXAMPLES_APPROVE: &str = "Examples:
   # See what it would send, and its plan_id (exit 6, nothing sent)
-  ngt pr approve cli/cli#123
+  gic pr approve cli/cli#123
 
   # Send exactly that plan
-  ngt pr approve cli/cli#123 --confirm PLAN_ID";
+  gic pr approve cli/cli#123 --confirm PLAN_ID";
 
 const EXAMPLES_REQUEST_CHANGES: &str = "Examples:
   # See what it would send, and its plan_id (exit 6, nothing sent)
-  ngt pr request-changes cli/cli#123 --body-file review.md
+  gic pr request-changes cli/cli#123 --body-file review.md
 
   # Send exactly that plan
-  ngt pr request-changes cli/cli#123 --body-file review.md --confirm PLAN_ID";
+  gic pr request-changes cli/cli#123 --body-file review.md --confirm PLAN_ID";
 
 const EXAMPLES_COMMENT: &str = "Examples:
   # See what it would send, and its plan_id (exit 6, nothing sent)
-  ngt pr comment cli/cli#123 --body 'Looks good to me.'
+  gic pr comment cli/cli#123 --body 'Looks good to me.'
 
   # Send exactly that plan
-  ngt pr comment cli/cli#123 --body 'Looks good to me.' --confirm PLAN_ID";
+  gic pr comment cli/cli#123 --body 'Looks good to me.' --confirm PLAN_ID";
 
 const EXAMPLES_REPLY: &str = "Examples:
   # See what it would send, and its plan_id (exit 6, nothing sent)
-  ngt pr reply cli/cli#123 PRRT_kwDOabc --body 'Done.'
+  gic pr reply cli/cli#123 PRRT_kwDOabc --body 'Done.'
 
   # Send exactly that plan
-  ngt pr reply cli/cli#123 PRRT_kwDOabc --body 'Done.' --confirm PLAN_ID";
+  gic pr reply cli/cli#123 PRRT_kwDOabc --body 'Done.' --confirm PLAN_ID";
 
 const EXAMPLES_RESOLVE: &str = "Examples:
   # See what it would send, and its plan_id (exit 6, nothing sent)
-  ngt pr resolve cli/cli#123 PRRT_kwDOabc
+  gic pr resolve cli/cli#123 PRRT_kwDOabc
 
   # Send exactly that plan
-  ngt pr resolve cli/cli#123 PRRT_kwDOabc --confirm PLAN_ID";
+  gic pr resolve cli/cli#123 PRRT_kwDOabc --confirm PLAN_ID";
 
 const EXAMPLES_UNRESOLVE: &str = "Examples:
   # See what it would send, and its plan_id (exit 6, nothing sent)
-  ngt pr unresolve cli/cli#123 PRRT_kwDOabc
+  gic pr unresolve cli/cli#123 PRRT_kwDOabc
 
   # Send exactly that plan
-  ngt pr unresolve cli/cli#123 PRRT_kwDOabc --confirm PLAN_ID";
+  gic pr unresolve cli/cli#123 PRRT_kwDOabc --confirm PLAN_ID";
 
 const EXAMPLES_READY: &str = "Examples:
   # See what it would send, and its plan_id (exit 6, nothing sent)
-  ngt pr ready cli/cli#123
+  gic pr ready cli/cli#123
 
   # Send exactly that plan
-  ngt pr ready cli/cli#123 --confirm PLAN_ID";
+  gic pr ready cli/cli#123 --confirm PLAN_ID";
 
 const EXAMPLES_DRAFT: &str = "Examples:
   # See what it would send, and its plan_id (exit 6, nothing sent)
-  ngt pr draft cli/cli#123
+  gic pr draft cli/cli#123
 
   # Send exactly that plan
-  ngt pr draft cli/cli#123 --confirm PLAN_ID";
+  gic pr draft cli/cli#123 --confirm PLAN_ID";
 
 const EXAMPLES_REQUEST_REVIEW: &str = "Examples:
   # See what it would send, and its plan_id (exit 6, nothing sent)
-  ngt pr request-review cli/cli#123 lena
+  gic pr request-review cli/cli#123 lena
 
   # Send exactly that plan
-  ngt pr request-review cli/cli#123 lena --confirm PLAN_ID";
+  gic pr request-review cli/cli#123 lena --confirm PLAN_ID";
 
 const EXAMPLES_MERGE: &str = "Examples:
   # See what it would send, and its plan_id (exit 6, nothing sent)
-  ngt pr merge cli/cli#123
+  gic pr merge cli/cli#123
 
   # Send exactly that plan
-  ngt pr merge cli/cli#123 --confirm PLAN_ID";
+  gic pr merge cli/cli#123 --confirm PLAN_ID";
 
 const EXAMPLES_CLOSE: &str = "Examples:
   # See what it would send, and its plan_id (exit 6, nothing sent)
-  ngt pr close cli/cli#123
+  gic pr close cli/cli#123
 
   # Send exactly that plan
-  ngt pr close cli/cli#123 --confirm PLAN_ID";
+  gic pr close cli/cli#123 --confirm PLAN_ID";
 
 const EXAMPLES_REOPEN: &str = "Examples:
   # See what it would send, and its plan_id (exit 6, nothing sent)
-  ngt pr reopen cli/cli#123
+  gic pr reopen cli/cli#123
 
   # Send exactly that plan
-  ngt pr reopen cli/cli#123 --confirm PLAN_ID";
+  gic pr reopen cli/cli#123 --confirm PLAN_ID";
 
 /// A write's text: `--body` or `--body-file`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Args)]
@@ -1382,7 +1382,7 @@ pub struct PrThreadsArgs {
 
 const PR_LIST_HELP: &str = "A section's pull requests from the cache, each with its state.
 
-Reads the cache: the rows the last sync of the section stored, newest update first. --mine lists your open PRs and --needs-review the PRs that ask for your review (the searches `ngt next` reads); --section names a saved section by its title; without one, the first section of the config. --sync reads the section from GitHub first (1 point for each 10 to 25 PRs). Each row has the fields of a `next` row (CI, review, mergeable, size, areas) and `head_at_ms`: the date GitHub gives the head commit. ngt says no PR is stale: compare that date with `meta.read_at_ms` yourself. --head-prefix keeps the PRs whose head branch starts with the text (agents' branches such as `copilot/`); a PR whose branch ngt does not know (a fork) is left out and counted. --limit N prints the first N rows; --fields keeps only those row fields.";
+Reads the cache: the rows the last sync of the section stored, newest update first. --mine lists your open PRs and --needs-review the PRs that ask for your review (the searches `gic next` reads); --section names a saved section by its title; without one, the first section of the config. --sync reads the section from GitHub first (1 point for each 10 to 25 PRs). Each row has the fields of a `next` row (CI, review, mergeable, size, areas) and `head_at_ms`: the date GitHub gives the head commit. gic says no PR is stale: compare that date with `meta.read_at_ms` yourself. --head-prefix keeps the PRs whose head branch starts with the text (agents' branches such as `copilot/`); a PR whose branch gic does not know (a fork) is left out and counted. --limit N prints the first N rows; --fields keeps only those row fields.";
 
 const PR_SHOW_HELP: &str = "One pull request: its body, reviews and conversation.
 
@@ -1454,7 +1454,7 @@ impl PrTarget {
             return text
                 .parse()
                 .map(Self::Id)
-                .map_err(|e: ngt_proto::IdError| Error::Usage(e.to_string()));
+                .map_err(|e: gic_proto::IdError| Error::Usage(e.to_string()));
         }
         let (host, full_name, number) = parse_ref(text, "pull").ok_or_else(|| {
             Error::Usage(format!(
@@ -1527,7 +1527,7 @@ fn parse_ref(text: &str, kind: &str) -> Option<(Option<Host>, String, u64)> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IssueTarget {
     /// A stable ID such as `issue:gh:212613049:15063`.
-    Id(ngt_proto::IssueId),
+    Id(gic_proto::IssueId),
     /// `owner/repo#123` (host: the account's) or an issue URL (host: the
     /// URL's).
     Ref {
@@ -1546,7 +1546,7 @@ impl IssueTarget {
             return text
                 .parse()
                 .map(Self::Id)
-                .map_err(|e: ngt_proto::IdError| Error::Usage(e.to_string()));
+                .map_err(|e: gic_proto::IdError| Error::Usage(e.to_string()));
         }
         let (host, full_name, number) = parse_ref(text, "issues").ok_or_else(|| {
             Error::Usage(format!(
@@ -1599,77 +1599,77 @@ pub enum IssueCommand {
 
 const EXAMPLES_ISSUE_LIST: &str = "Examples:
   # The first tab's issues, read from GitHub first
-  ngt issue list --sync
+  gic issue list --sync
 
   # The issues I reported in one repo
-  ngt issue list --tab Reported --repo cli/cli";
+  gic issue list --tab Reported --repo cli/cli";
 
 const ISSUE_TRIAGE_HELP: &str = "The triage queue (the issues view's Triage tab), from the cache.
 
-The repos are those of my world and `[issues.triage] repos`, less `skip`, where GitHub gives you triage permission or more and issues are on. An open issue waits on a member when no member spoke or acted since it opened, when the reporter answered a request for information, when someone who is not a member wrote after the last member (in the window, 30 days by default), when it has the repo's intake label, or when someone who is not a member reopened it. Each row names the rule that holds, who spoke last and when, and how long it waited. Facts that ngt did not read are `unknown` with a reason, never a guess. Staged decisions and snoozes are the TUI's: rows with them say so. Nothing is sent: an agent proposes writes with the write plan, and a person sends them.";
+The repos are those of my world and `[issues.triage] repos`, less `skip`, where GitHub gives you triage permission or more and issues are on. An open issue waits on a member when no member spoke or acted since it opened, when the reporter answered a request for information, when someone who is not a member wrote after the last member (in the window, 30 days by default), when it has the repo's intake label, or when someone who is not a member reopened it. Each row names the rule that holds, who spoke last and when, and how long it waited. Facts that gic did not read are `unknown` with a reason, never a guess. Staged decisions and snoozes are the TUI's: rows with them say so. Nothing is sent: an agent proposes writes with the write plan, and a person sends them.";
 
 const EXAMPLES_ISSUE_TRIAGE: &str = "Examples:
   # What waits on a member in the repos I triage, read from GitHub first
-  ngt issue triage --sync
+  gic issue triage --sync
 
   # One repo's queue
-  ngt issue triage --repo cli/cli";
+  gic issue triage --repo cli/cli";
 
 const EXAMPLES_ISSUE_SHOW: &str = "Examples:
   # An issue's description and newest comments, read from GitHub first
-  ngt issue show cli/cli#14053 --sync
+  gic issue show cli/cli#14053 --sync
 
   # In a clone: issue 14053 of its repo
-  ngt issue show 14053";
+  gic issue show 14053";
 
 const EXAMPLES_ISSUE_STATUS: &str = "Examples:
   # Is it fixed, and in which release; read from GitHub first
-  ngt issue status cli/cli#14053 --sync
+  gic issue status cli/cli#14053 --sync
 
   # In a clone: issue 14053 of its repo
-  ngt issue status 14053";
+  gic issue status 14053";
 
 const EXAMPLES_ISSUE_COMMENT: &str = "Examples:
   # See what it would send, and its plan_id (exit 6, nothing sent)
-  ngt issue comment cli/cli#14053 --body 'Fixed in v2.104.0.'
+  gic issue comment cli/cli#14053 --body 'Fixed in v2.104.0.'
 
   # Send exactly that plan
-  ngt issue comment cli/cli#14053 --body 'Fixed in v2.104.0.' --confirm PLAN_ID";
+  gic issue comment cli/cli#14053 --body 'Fixed in v2.104.0.' --confirm PLAN_ID";
 
 const EXAMPLES_ISSUE_LABEL: &str = "Examples:
   # See what it would send, and its plan_id (exit 6, nothing sent)
-  ngt issue label cli/cli#14053 --add bug --remove needs-triage
+  gic issue label cli/cli#14053 --add bug --remove needs-triage
 
   # Send exactly that plan
-  ngt issue label cli/cli#14053 --add bug --remove needs-triage --confirm PLAN_ID";
+  gic issue label cli/cli#14053 --add bug --remove needs-triage --confirm PLAN_ID";
 
 const EXAMPLES_ISSUE_ASSIGN: &str = "Examples:
   # See what it would send, and its plan_id (exit 6, nothing sent)
-  ngt issue assign cli/cli#14053 --add lena
+  gic issue assign cli/cli#14053 --add lena
 
   # Send exactly that plan
-  ngt issue assign cli/cli#14053 --add lena --confirm PLAN_ID";
+  gic issue assign cli/cli#14053 --add lena --confirm PLAN_ID";
 
 const EXAMPLES_ISSUE_CLOSE: &str = "Examples:
   # See what it would send, and its plan_id (exit 6, nothing sent)
-  ngt issue close cli/cli#14053 --reason not_planned
+  gic issue close cli/cli#14053 --reason not_planned
 
   # Send exactly that plan
-  ngt issue close cli/cli#14053 --reason not_planned --confirm PLAN_ID";
+  gic issue close cli/cli#14053 --reason not_planned --confirm PLAN_ID";
 
 const EXAMPLES_ISSUE_REOPEN: &str = "Examples:
   # See what it would send, and its plan_id (exit 6, nothing sent)
-  ngt issue reopen cli/cli#14053
+  gic issue reopen cli/cli#14053
 
   # Send exactly that plan
-  ngt issue reopen cli/cli#14053 --confirm PLAN_ID";
+  gic issue reopen cli/cli#14053 --confirm PLAN_ID";
 
 const EXAMPLES_ISSUE_TRANSFER: &str = "Examples:
   # See what it would send, and its plan_id (exit 6, nothing sent)
-  ngt issue transfer cli/cli#14053 cli/go-gh
+  gic issue transfer cli/cli#14053 cli/go-gh
 
   # Send exactly that plan
-  ngt issue transfer cli/cli#14053 cli/go-gh --confirm PLAN_ID";
+  gic issue transfer cli/cli#14053 cli/go-gh --confirm PLAN_ID";
 
 /// An issue write's notes and its examples: the dry run, then the send
 /// with the plan it printed.
@@ -1679,7 +1679,7 @@ fn issue_write_help(examples: &str) -> String {
 
 const ISSUE_LIST_HELP: &str = "An issue tab's issues from the cache, each with its fix.
 
-Reads the cache: the rows the last sync of the tab stored, newest update first. --tab names a tab by its title (the defaults: Assigned, Reported, Mentioned; or the config's [[issues.tabs]]); without one, the first tab. --repo keeps the issues of one repo. --sync reads the tab from GitHub first (1 point for each 25 issues). Each row has the issue's state and reason, its labels and assignees, its fix (the PR GitHub links as closing it, with that PR's own state) and whether the fix shipped, as the issues view shows them. A fix or a ship ngt does not know is \"unknown\" with the reason. --limit N prints the first N rows.";
+Reads the cache: the rows the last sync of the tab stored, newest update first. --tab names a tab by its title (the defaults: Assigned, Reported, Mentioned; or the config's [[issues.tabs]]); without one, the first tab. --repo keeps the issues of one repo. --sync reads the tab from GitHub first (1 point for each 25 issues). Each row has the issue's state and reason, its labels and assignees, its fix (the PR GitHub links as closing it, with that PR's own state) and whether the fix shipped, as the issues view shows them. A fix or a ship gic does not know is \"unknown\" with the reason. --limit N prints the first N rows.";
 
 const ISSUE_SHOW_HELP: &str = "One issue: its description and conversation.
 
@@ -1687,11 +1687,11 @@ From the cache; --sync reads the issue from GitHub first (1 point, and 1 for eac
 
 const ISSUE_STATUS_HELP: &str = "Is it fixed, and where: the issue's state, how it closed, the PRs that fix it and whether the fix shipped.
 
-From the cache; --sync reads the issue from GitHub first (1 point). One record: the state and GitHub's reason; how it closed (by a PR, by a commit, or with no visible closer, and who closed it); `fix`, the state of the PR the issues view shows as its fix (merged, failing, approved, open, draft or closed; `no_linked_pr` when GitHub links none); `ship`, whether that fix shipped, as the issues view says it: `released` with the release that holds the merge commit (of the PR's own repo), `unreleased`, `no_releases`, `reverted` (a later commit reverts the merge), `merged_open` (merged, and the issue is open), `not_claimed` (closed as not planned or as a duplicate: the PR that links it did not fix it), `not_merged`, or \"unknown\" with the reason; and each PR GitHub links as closing it, with its state, CI, review and merge commit. GitHub gives no closer both when a person closed the issue and when the token cannot see the PR or commit that did, so ngt never says \"closed by hand\".";
+From the cache; --sync reads the issue from GitHub first (1 point). One record: the state and GitHub's reason; how it closed (by a PR, by a commit, or with no visible closer, and who closed it); `fix`, the state of the PR the issues view shows as its fix (merged, failing, approved, open, draft or closed; `no_linked_pr` when GitHub links none); `ship`, whether that fix shipped, as the issues view says it: `released` with the release that holds the merge commit (of the PR's own repo), `unreleased`, `no_releases`, `reverted` (a later commit reverts the merge), `merged_open` (merged, and the issue is open), `not_claimed` (closed as not planned or as a duplicate: the PR that links it did not fix it), `not_merged`, or \"unknown\" with the reason; and each PR GitHub links as closing it, with its state, CI, review and merge commit. GitHub gives no closer both when a person closed the issue and when the token cannot see the PR or commit that did, so gic never says \"closed by hand\".";
 
 const ISSUE_TRANSFER_HELP: &str = "Move the issue to another repo of the same owner.
 
-The issue leaves its repo: it gets a new number in the other repo, and the old number redirects to it. Labels the other repo does not have (by name) are dropped. GitHub moves an issue only between repos of one owner, never from a private repo to a public one, and only with write access to the other repo: ngt refuses these before it sends anything.";
+The issue leaves its repo: it gets a new number in the other repo, and the old number redirects to it. Labels the other repo does not have (by name) are dropped. GitHub moves an issue only between repos of one owner, never from a private repo to a public one, and only with write access to the other repo: gic refuses these before it sends anything.";
 
 const ISSUE_WRITE_HELP: &str = "Without --confirm nothing is sent: it reads the issue from GitHub, prints what it would send and a plan_id, and exits with status 6 (refused_write). With --confirm <plan_id> it reads the issue again and sends the write once, if it is still the one that plan named: the issue unchanged on GitHub since the dry run (no new comment, label, assignee or state), and the same write (else exit 11, plan_stale, and nothing is sent). A write of two steps (add and remove) sends one at a time; after a failed step the rest is not sent, and the output says which steps were sent.";
 
@@ -2268,8 +2268,8 @@ pub fn wrap_help(text: &str, room: usize) -> String {
 }
 
 /// The hint of a person's usage error (NEX-245): the `--help` of the
-/// deepest command the words name (`ngt pr approve --help`), as gh
-/// names the subcommand's help; `ngt --help` when they name none.
+/// deepest command the words name (`gic pr approve --help`), as gh
+/// names the subcommand's help; `gic --help` when they name none.
 pub fn usage_hint<S: AsRef<std::ffi::OsStr>>(root: &clap::Command, words: &[S]) -> String {
     let mut cmd = root;
     let mut path = vec![root.get_bin_name().unwrap_or(root.get_name()).to_owned()];
@@ -2320,7 +2320,7 @@ pub fn missing_subcommand<S: AsRef<std::ffi::OsStr>>(root: &clap::Command, words
 /// line. Words that name no subcommand (flags, values) are skipped.
 pub fn help_for<S: AsRef<std::ffi::OsStr>>(root: &clap::Command, words: &[S]) -> String {
     let mut root = root.clone();
-    // Building sets each subcommand's full name (`ngt ci rerun`) for its
+    // Building sets each subcommand's full name (`gic ci rerun`) for its
     // usage line.
     root.build();
     let mut cmd = &mut root;
@@ -2529,7 +2529,7 @@ mod tests {
         assert!(
             search
                 .lines()
-                .any(|l| l.starts_with("Local only:") && l.ends_with("`ngt search -- --json`.")),
+                .any(|l| l.starts_with("Local only:") && l.ends_with("`gic search -- --json`.")),
             "{search}"
         );
     }

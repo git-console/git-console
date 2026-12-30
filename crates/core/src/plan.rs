@@ -9,7 +9,7 @@
 //! whether the head moved or the write changed. It is no secret and no
 //! signature: anyone can run the dry run again.
 
-use ngt_proto::AccountId;
+use gic_proto::AccountId;
 
 use crate::{Error, Result};
 

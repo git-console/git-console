@@ -8,7 +8,7 @@
 //! Every fact comes from core and the cache: the fix and the ship are
 //! the row's (`issues::fix_of`, `StoredIssue::ship`, placed by
 //! `ship_placed`), the journey is `issue_journey::of`, so this view, the
-//! issues list, the CLI and MCP never disagree. A fact ngt does not know
+//! issues list, the CLI and MCP never disagree. A fact gic does not know
 //! says "not known" and why. Host text is cleaned before it is drawn.
 
 use std::cell::{Cell, RefCell};
@@ -16,14 +16,14 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyEvent};
-use ngt_core::cache::{IssuePage, RelatedRows, StoredIssue};
-use ngt_core::grammar::{IssueTarget, PrTarget};
-use ngt_core::issue_journey::{self, Journey, Kind, State};
-use ngt_core::issues::{ClosedBy, Fix, FixState, Ship, Standing};
-use ngt_core::landed::{Ci, Release};
-use ngt_core::seen::Opened;
-use ngt_core::session::{Command, Update};
-use ngt_proto::{AuthorKind, IssueState, PrState};
+use gic_core::cache::{IssuePage, RelatedRows, StoredIssue};
+use gic_core::grammar::{IssueTarget, PrTarget};
+use gic_core::issue_journey::{self, Journey, Kind, State};
+use gic_core::issues::{ClosedBy, Fix, FixState, Ship, Standing};
+use gic_core::landed::{Ci, Release};
+use gic_core::seen::Opened;
+use gic_core::session::{Command, Update};
+use gic_proto::{AuthorKind, IssueState, PrState};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
@@ -370,7 +370,7 @@ pub struct IssueView {
     /// The Triage tab's decisions on this issue (NEX-423, NEX-424): made
     /// once the issue's ID is known, fed the queue the session sends.
     triage: Option<super::triage::TriageTab>,
-    triage_queue: Option<Arc<ngt_core::triage::Queue>>,
+    triage_queue: Option<Arc<gic_core::triage::Queue>>,
     read_only: bool,
     demo: bool,
     /// A send of a decision on it ended: read the issue again.
@@ -422,7 +422,7 @@ impl IssueView {
         self
     }
 
-    /// `ngt demo`: the triage keys say so in the demo's words.
+    /// `gic demo`: the triage keys say so in the demo's words.
     pub fn with_demo(mut self, on: bool) -> Self {
         self.demo = on;
         self
@@ -502,7 +502,7 @@ impl IssueView {
         let Some(fixes) = self.issue().and_then(|i| i.record.fixes.as_ref()) else {
             return Vec::new();
         };
-        let shown = match ngt_core::issues::fix_of(Some(fixes)) {
+        let shown = match gic_core::issues::fix_of(Some(fixes)) {
             Fix::Pr { at, .. } => Some(at),
             _ => None,
         };
@@ -1000,7 +1000,7 @@ impl IssueView {
 
     /// Journey (NEX-423): the PR's Journey drawing (NEX-385) over core's
     /// stages: a track from the report to the release, or to now, and the
-    /// stages in words with their waits; what ngt does not know says so.
+    /// stages in words with their waits; what gic does not know says so.
     fn journey_lines(
         &self,
         issue: &StoredIssue,
@@ -1388,7 +1388,7 @@ impl IssueView {
         &self,
         name: &str,
         rows: &RelatedRows,
-        own: &ngt_core::issues::IssueRecord,
+        own: &gic_core::issues::IssueRecord,
         ctx: &Ctx<'_>,
     ) -> Vec<Line<'static>> {
         let t = ctx.theme;
@@ -1732,7 +1732,7 @@ fn stage_word(kind: Kind) -> &'static str {
 /// A comment's head: its author and their role, its age (`when`), ` ·
 /// new` since the last visit, and why GitHub hid it.
 fn comment_head(
-    cm: &ngt_core::issues::IssueComment,
+    cm: &gic_core::issues::IssueComment,
     reporter: Option<&str>,
     when: &str,
     new: bool,
@@ -1782,7 +1782,7 @@ fn role_word(association: &str) -> String {
 }
 
 /// `#12` in the issue's own repo, else `owner/name#12`.
-fn issue_ref(link: &ngt_core::issues::IssueLink, own: &ngt_core::issues::IssueRecord) -> String {
+fn issue_ref(link: &gic_core::issues::IssueLink, own: &gic_core::issues::IssueRecord) -> String {
     if link.repo_db_id == own.repo.db_id {
         format!("#{}", link.number)
     } else {
@@ -1793,7 +1793,7 @@ fn issue_ref(link: &ngt_core::issues::IssueLink, own: &ngt_core::issues::IssueRe
 /// One comment's text rows, four cells in: its first `COMMENT_ROWS`
 /// rows with closed folds, or all with `full`.
 fn comment_text(
-    doc: Option<&ngt_core::markdown::Doc>,
+    doc: Option<&gic_core::markdown::Doc>,
     full: bool,
     cols: usize,
     t: &Theme,
@@ -1827,12 +1827,12 @@ fn comment_text(
 }
 
 /// A timeline event as a faint line between the comments.
-fn event_line(e: &ngt_core::issues::TimelineItem, ctx: &Ctx<'_>) -> Line<'static> {
+fn event_line(e: &gic_core::issues::TimelineItem, ctx: &Ctx<'_>) -> Line<'static> {
     let t = ctx.theme;
     let who = e
         .actor
         .as_ref()
-        .map_or(ngt_core::text::UNKNOWN_AUTHOR.to_owned(), |a| {
+        .map_or(gic_core::text::UNKNOWN_AUTHOR.to_owned(), |a| {
             who(Some(&a.login), a.kind, ctx.me)
         });
     let what = e.subject.as_deref().map(clean);
@@ -2148,7 +2148,7 @@ impl Component for IssueView {
             reading: self.reading,
             connecting: false,
             failed: self.failed.as_ref().map(|_| super::status::SYNC_FAILED),
-            stale_after_ms: 2 * ngt_core::session::schedule::FOCUSED.as_millis() as i64,
+            stale_after_ms: 2 * gic_core::session::schedule::FOCUSED.as_millis() as i64,
             ended_ms: None,
             no_age: None,
             no_age_short: None,
@@ -2162,7 +2162,7 @@ impl Component for IssueView {
         let Some(i) = self.issue() else {
             return Vec::new();
         };
-        let mut fix = match ngt_core::issues::fix_of(i.record.fixes.as_ref()) {
+        let mut fix = match gic_core::issues::fix_of(i.record.fixes.as_ref()) {
             Fix::None => "no PR".to_owned(),
             Fix::Pr {
                 state, sure: true, ..

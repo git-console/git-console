@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "filtered(IconSet::Unicode).screen(200, 50)"
 ---
-" ngt · Needs my review › #4812 › x-ray                                                                                                                                                    synced 1m ago "
+" gic · Needs my review › #4812 › x-ray                                                                                                                                                    synced 1m ago "
 "                                                                                                                                                                                                        "
 "  CONTEXT                               NAVIGATE                        ACT                             VIEW                            GO TO                           MORE                            "
 "  account  torben@github.com            esc   clear filter              o open in browser               /      filter                   : command       L landed        . go to                         "
@@ -20,7 +20,7 @@ expression: "filtered(IconSet::Unicode).screen(200, 50)"
 "     ▾ src/session.rs  M +2 −1                                                                                                                                                                  ◉ 1 open"
 "         ◉ :84 lena-s · 1h ago · 1 reply  This lock is held across the await.                                                                                                                           "
 "       src/lock.rs  A +3 −1                                                                                                                                                                             "
-" ▾     commit not known: stored before ngt read thread commits; the next read tells                                                                                                             ◉ 1 open"
+" ▾     commit not known: stored before gic read thread commits; the next read tells                                                                                                             ◉ 1 open"
 "     ▾ src/old.rs                                                                                                                                                                               ◉ 1 open"
 "         ◉ :84 lena-s · 1h ago · 1 reply  let guard = lock.lock();                                                                                                                                      "
 "                                                                                                                                                                                                        "

@@ -2,7 +2,7 @@
 //! one answer that every view, the JSON, the alerts and the log read.
 //! `of` is a pure function of stored facts: no SQL and no clock.
 
-use ngt_proto::{CiState, Mergeable, PrState, ReviewDecision};
+use gic_proto::{CiState, Mergeable, PrState, ReviewDecision};
 
 use crate::cache::{PrDetailView, PrSummary, PrView};
 use crate::checks::{self, Outcome};
@@ -218,7 +218,7 @@ pub enum CiUnknown {
     /// "No run" on a commit older than its repo keeps CI history
     /// (NEX-75): the runs can be gone.
     Expired,
-    /// ngt has not read all of it: its landing, its runs, its rollup or
+    /// gic has not read all of it: its landing, its runs, its rollup or
     /// its failed checks.
     NotRead,
 }
@@ -695,7 +695,7 @@ fn open(f: &Facts<'_>, j: &journey::Journey) -> (Stage, Track, Ages, Option<i64>
         // GitHub turns auto-merge off for a draft.
         _ if s.is_draft => true,
         _ if auto.not_known() => false,
-        // Blocked with no reason ngt can read is not known: the rules or
+        // Blocked with no reason gic can read is not known: the rules or
         // the checks can be hidden from this token, or not read whole.
         Some(_) => match verdict {
             Verdict::Ready | Verdict::InQueue(_) => true,
@@ -747,7 +747,7 @@ pub fn reads_checks(f: &Facts<'_>) -> bool {
 
 /// A blocker that holds an auto-merge until someone acts: not a check
 /// that runs or has not reported yet, here or in a layer below, which
-/// auto-merge waits for, and not GitHub's "blocked" with no reason ngt can
+/// auto-merge waits for, and not GitHub's "blocked" with no reason gic can
 /// read (not known).
 fn holds(b: &Blocker) -> bool {
     !matches!(

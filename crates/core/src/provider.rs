@@ -1,10 +1,10 @@
 //! The seam between core and a code host (ADR 0008). Only providers talk to a
-//! host. GitHub is built in (`ngt-github`); other hosts come later through a
+//! host. GitHub is built in (`gic-github`); other hosts come later through a
 //! stdio protocol that implements the same trait.
 
 use std::future::Future;
 
-use ngt_proto::AccountId;
+use gic_proto::AccountId;
 
 use crate::cache::{PrDetailRecord, PrRecord};
 use crate::review::{Write, WriteContext};
@@ -163,7 +163,7 @@ pub struct Waiting {
     pub node_id: String,
     pub head_sha: String,
     /// GitHub's rollup for this head, as the list reads it.
-    pub ci_state: Option<ngt_proto::CiState>,
+    pub ci_state: Option<gic_proto::CiState>,
     pub ci_known: bool,
     /// `None`: more check suites than one page, so not counted.
     pub waiting: Option<u64>,
@@ -247,8 +247,8 @@ pub struct IssueLinks {
 
 /// GitHub's rollup of some PRs' head checks, by node ID (NEX-261), and the
 /// head commit it is of (#766; `None`: not given). Inner `None`: no
-/// checks; `None`: a word new to ngt.
-pub type Rollups = Vec<(String, Option<Option<ngt_proto::CiState>>, Option<String>)>;
+/// checks; `None`: a word new to gic.
+pub type Rollups = Vec<(String, Option<Option<gic_proto::CiState>>, Option<String>)>;
 
 /// Told the new PRs of each search page as it comes (NEX-169).
 pub type OnPage<'a, T = PrRecord> = &'a (dyn Fn(&[T]) + Sync);
@@ -289,7 +289,7 @@ impl<T> Default for Paging<'_, T> {
 }
 
 /// What is left of the host's GraphQL rate limit, from its last answer
-/// (#459). Every tool on the token shares it: gh, editors, other ngt.
+/// (#459). Every tool on the token shares it: gh, editors, other gic.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Budget {
     pub remaining: u64,
@@ -529,7 +529,7 @@ pub trait Provider {
 
     /// GitHub's rollup of the head's checks of these PRs (node IDs), at
     /// most 50 (NEX-261). Inner `None`: no checks; `None`: a word new to
-    /// ngt. A PR the host does not return is left out.
+    /// gic. A PR the host does not return is left out.
     fn pr_rollups(
         &self,
         node_ids: &[String],
@@ -557,7 +557,7 @@ pub trait Provider {
     fn pr_states(
         &self,
         node_ids: &[String],
-    ) -> impl Future<Output = Result<Vec<(String, Option<ngt_proto::PrState>)>>> + Send;
+    ) -> impl Future<Output = Result<Vec<(String, Option<gic_proto::PrState>)>>> + Send;
 
     /// One page of a repo's activity, newest first (NEX-48). `etag` for
     /// the first page only: an unchanged feed answers `NotModified`.
@@ -1226,7 +1226,7 @@ impl<P: Provider> Provider for Guarded<P> {
     fn pr_states(
         &self,
         node_ids: &[String],
-    ) -> impl Future<Output = Result<Vec<(String, Option<ngt_proto::PrState>)>>> + Send {
+    ) -> impl Future<Output = Result<Vec<(String, Option<gic_proto::PrState>)>>> + Send {
         self.inner.pr_states(node_ids)
     }
 

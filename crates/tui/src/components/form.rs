@@ -3,9 +3,9 @@
 //! stale. A view gives the words; the indent, the tone, the key hints and
 //! the order are here.
 
-use ngt_core::ErrorCode;
-use ngt_core::cache::SyncStatus;
-use ngt_core::session::Update;
+use gic_core::ErrorCode;
+use gic_core::cache::SyncStatus;
+use gic_core::session::Update;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Style;

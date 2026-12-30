@@ -110,7 +110,7 @@ pub fn as_diff(oid: &str, parent: Option<&str>, files: &CommitFiles, total: Opti
 pub async fn read<P: crate::provider::Provider>(
     provider: Option<&P>,
     cache: &crate::cache::Cache,
-    id: &ngt_proto::PrId,
+    id: &gic_proto::PrId,
     oid: Option<String>,
     order: Order,
     clock: crate::session::Clock,

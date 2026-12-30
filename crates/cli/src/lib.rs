@@ -12,8 +12,8 @@ pub mod skill;
 pub mod stats;
 
 use clap::Parser;
-use ngt_core::grammar::{Command, IssueCommand, PrCommand};
-use ngt_core::{Error, Result};
+use gic_core::grammar::{Command, IssueCommand, PrCommand};
+use gic_core::{Error, Result};
 
 use crate::output::OutputMode;
 
@@ -22,17 +22,17 @@ use crate::output::OutputMode;
 const AFTER_HELP: &str = "\
 Examples:
   # Check the setup, then open the TUI
-  ngt doctor
-  ngt
+  gic doctor
+  gic
 
   # The PRs that wait on you, read from GitHub first
-  ngt next --sync
+  gic next --sync
 
   # In a clone: PR 123 of its repo, and why it waits
-  ngt pr status 123 --sync
+  gic pr status 123 --sync
 
   # Each command has its own examples
-  ngt pr approve --help
+  gic pr approve --help
 
 Exit status:
   0    success
@@ -56,20 +56,20 @@ Exit status:
 Errors are one JSON object on stderr when stdout is not a terminal.
 
 Environment:
-  NGT_ACCOUNT      account as login@host (like --account)
+  GIC_ACCOUNT      account as login@host (like --account)
   GH_HOST          the host when no account is named, as in gh
-  GH_REPO          OWNER/REPO of a bare PR or issue number (`ngt pr show
+  GH_REPO          OWNER/REPO of a bare PR or issue number (`gic pr show
                    123`); else the current folder's git remote, as in gh
-  NGT_CONFIG_DIR   config directory (default ~/.config/ngt)
-  NGT_CACHE_DIR    cache directory (default ~/.cache/ngt)
-  NGT_STATE_DIR    state and logs (default ~/.local/state/ngt)
-  NGT_LOG          log level, for example debug
-  NGT_NO_UPDATE_NOTIFIER  set: no daily check for a new ngt (also
+  GIC_CONFIG_DIR   config directory (default ~/.config/gic)
+  GIC_CACHE_DIR    cache directory (default ~/.cache/gic)
+  GIC_STATE_DIR    state and logs (default ~/.local/state/gic)
+  GIC_LOG          log level, for example debug
+  GIC_NO_UPDATE_NOTIFIER  set: no daily check for a new gic (also
                    DO_NOT_TRACK, and never in CI)
-  NGT_KITTY_KEYBOARD  0: no kitty keyboard protocol (also [ui]
+  GIC_KITTY_KEYBOARD  0: no kitty keyboard protocol (also [ui]
                    kitty_keyboard)
-  NGT_READ_ONLY    1: refuse every write (also [safety] read_only)
-  NGT_ALLOW_WRITES 1: let an agent send a write with --confirm (only a
+  GIC_READ_ONLY    1: refuse every write (also [safety] read_only)
+  GIC_ALLOW_WRITES 1: let an agent send a write with --confirm (only a
                    person sets it; also [safety] agent_writes)
   NO_COLOR         set and not empty: no colour
   CLAUDECODE, CODEX_THREAD_ID, AI_AGENT, AGENT and other agent variables:
@@ -80,12 +80,12 @@ Environment:
   GH_EDITOR, GIT_EDITOR, VISUAL, EDITOR  the editor for a write's text,
                    in gh's order, after gh's editor setting";
 
-/// What `ngt --help` says first: where to start, and the words the
+/// What `gic --help` says first: where to start, and the words the
 /// other pages use (NEX-224).
 const LONG_ABOUT: &str = "\
-Pull requests, reviews and CI in the terminal.
+Git Console: pull requests, reviews and CI in the terminal.
 
-Start here: `ngt doctor` checks the setup, then `ngt` opens the TUI. `ngt demo` opens the TUI on \
+Start here: `gic doctor` checks the setup, then `gic` opens the TUI. `gic demo` opens the TUI on \
 demo data, with no token.
 
 Run without a command on a terminal to open the TUI. Commands print JSON when stdout is not a \
@@ -93,18 +93,18 @@ terminal or with --json.
 
 Sections are the PR lists of the TUI: GitHub searches, the defaults or the [[sections]] in the \
 config. My world is \
-the repos of the PRs in your sections and in `ngt next`'s searches, the repos in \
+the repos of the PRs in your sections and in `gic next`'s searches, the repos in \
 [changes] repos, and the repos of what you follow, until it ends: `activity` and `landed` show \
 only these repos.";
 
 /// The CLI wraps the shared grammar with flags that only make sense here.
 #[derive(Debug, Parser)]
 #[command(
-    name = "ngt",
-    // Not argv[0]: Windows names the binary `ngt.exe` there (NEX-165).
-    bin_name = "ngt",
+    name = "gic",
+    // Not argv[0]: Windows names the binary `gic.exe` there (NEX-165).
+    bin_name = "gic",
     version,
-    about = "Pull requests, reviews and CI in the terminal",
+    about = "Git Console: pull requests, reviews and CI in the terminal",
     long_about = LONG_ABOUT,
     after_long_help = AFTER_HELP,
     mut_subcommands = place_feed_flags
@@ -258,7 +258,7 @@ fn place_feed_flags(cmd: clap::Command) -> clap::Command {
 }
 
 impl Cli {
-    /// Output flags need a command: without one, `ngt --json` on a
+    /// Output flags need a command: without one, `gic --json` on a
     /// terminal would open the TUI and ignore the flag.
     pub fn output_flags(&self) -> bool {
         self.json || self.feed_flags()
@@ -270,8 +270,8 @@ impl Cli {
         match &self.command {
             Some(Command::Pr(p)) => p.write().is_some_and(|w| w.confirm.is_some()),
             Some(Command::Issue(i)) => i.write().is_some_and(|w| w.confirm.is_some()),
-            Some(Command::Ci(ngt_core::grammar::CiArgs {
-                action: Some(ngt_core::grammar::CiAction::Rerun(r)),
+            Some(Command::Ci(gic_core::grammar::CiArgs {
+                action: Some(gic_core::grammar::CiAction::Rerun(r)),
                 ..
             })) => r.confirm.is_some(),
             _ => false,
@@ -305,25 +305,25 @@ pub enum Fetch {
     /// My world's events and landings (`activity`, `landed`).
     World,
     /// One PR's detail (`pr status`).
-    Pr(ngt_core::grammar::PrTarget),
+    Pr(gic_core::grammar::PrTarget),
     /// One PR's detail, read once (`pr threads`, NEX-81).
-    Detail(ngt_core::grammar::PrTarget),
+    Detail(gic_core::grammar::PrTarget),
     /// One PR's detail and its commits (`xray pr`, NEX-33).
-    Xray(ngt_core::grammar::PrTarget),
+    Xray(gic_core::grammar::PrTarget),
     /// One PR's detail and commits, then the compare of two of its
     /// versions when it is not stored, and its line counts (`xray
     /// compare`, NEX-345). `a` and `b` as the command line names them.
     XrayCompare {
-        target: ngt_core::grammar::PrTarget,
+        target: gic_core::grammar::PrTarget,
         a: String,
         b: String,
     },
     /// A path's facts and the merged PRs of its repo (`xray path`,
     /// NEX-234).
-    XrayPath(ngt_core::xray::path::Ask),
+    XrayPath(gic_core::xray::path::Ask),
     /// Every section and my world (`sync`, NEX-92); with `--full` also
     /// the resync.
-    All(ngt_core::grammar::SyncArgs),
+    All(gic_core::grammar::SyncArgs),
     /// `:next`'s three built-in searches, then my PRs' details (NEX-64).
     Next,
     /// `next --following` (NEX-438): `Next`'s reads, then my world's with
@@ -338,39 +338,39 @@ pub enum Fetch {
     /// Prepare the re-runs of a PR's failed runs, and send them with
     /// `confirm` (`ci rerun`, NEX-31, ADR 0024).
     Rerun {
-        target: ngt_core::grammar::PrTarget,
+        target: gic_core::grammar::PrTarget,
         /// The dry run's `plan_id`; `None`: a dry run.
         confirm: Option<String>,
     },
     /// Plan a review write, and send it with the dry run's `plan_id`
     /// (`pr approve`, `pr reply` …, NEX-45).
     Write {
-        target: ngt_core::grammar::PrTarget,
-        call: ngt_core::grammar::WriteCall,
+        target: gic_core::grammar::PrTarget,
+        call: gic_core::grammar::WriteCall,
     },
     /// Why a PR's CI failed (`ci failures`, NEX-81).
     Failures {
-        target: ngt_core::grammar::PrTarget,
+        target: gic_core::grammar::PrTarget,
         max_bytes: usize,
     },
     /// The search of the section `pr list` names (`--sync`, NEX-236).
-    List(ngt_core::grammar::PrListArgs),
+    List(gic_core::grammar::PrListArgs),
     /// The issue tab `issue list` names (`--sync`, NEX-425).
-    IssueList(ngt_core::grammar::IssueListArgs),
+    IssueList(gic_core::grammar::IssueListArgs),
     /// The triage queue (`issue triage --sync`, NEX-424).
     Triage,
     /// One issue's detail (`issue show|status --sync`, NEX-425).
-    Issue(ngt_core::grammar::IssueTarget),
+    Issue(gic_core::grammar::IssueTarget),
     /// Plan an issue write, and send it with the dry run's `plan_id`
     /// (`issue comment`, `issue close` …, NEX-425).
     IssueWrite {
-        target: ngt_core::grammar::IssueTarget,
-        call: ngt_core::grammar::IssueWriteCall,
+        target: gic_core::grammar::IssueTarget,
+        call: gic_core::grammar::IssueWriteCall,
     },
     /// One PR's detail, CI failures and commits (`agent-context --sync`,
     /// NEX-236); `max_bytes` bounds the failures' text.
     Context {
-        target: ngt_core::grammar::PrTarget,
+        target: gic_core::grammar::PrTarget,
         max_bytes: usize,
     },
 }
@@ -423,7 +423,7 @@ pub fn watch_mine_flags(cli: &Cli) -> Result<()> {
 /// One `watch mine` record as printed: the JSON line, or a line for
 /// people. `now_ms`: for the age of an event.
 pub fn watch_mine_line(record: &serde_json::Value, out: OutputMode, now_ms: i64) -> Option<String> {
-    use ngt_core::text::clean;
+    use gic_core::text::clean;
     if out != OutputMode::Human {
         return Some(record.to_string());
     }
@@ -448,7 +448,7 @@ pub fn watch_mine_line(record: &serde_json::Value, out: OutputMode, now_ms: i64)
             let at = record["at_ms"]
                 .as_i64()
                 .or_else(|| record["seen_ms"].as_i64())
-                .map_or(String::new(), |at| ngt_core::time::ago(now_ms, at));
+                .map_or(String::new(), |at| gic_core::time::ago(now_ms, at));
             let place = match record["repo"].as_str() {
                 Some(repo) => format!("{}#{}", clean(repo), record["number"]),
                 None => format!("{} (repo not stored)", text(&record["pr"])),
@@ -466,7 +466,7 @@ pub fn watch_mine_line(record: &serde_json::Value, out: OutputMode, now_ms: i64)
                 serde_json::Value::Null => String::new(),
                 s => format!(
                     "  ({} · {})",
-                    ngt_core::standing::stage_word(&text(&s["stage"])),
+                    gic_core::standing::stage_word(&text(&s["stage"])),
                     text(&s["track"])
                 ),
             };
@@ -477,7 +477,7 @@ pub fn watch_mine_line(record: &serde_json::Value, out: OutputMode, now_ms: i64)
         }
         "state" => Some(match record["state"].as_str()? {
             "github" => "reading GitHub".to_owned(),
-            "cache" => "another ngt reads GitHub; reading the cache".to_owned(),
+            "cache" => "another gic reads GitHub; reading the cache".to_owned(),
             "details_failing" => format!(
                 "the details of {} PRs cannot be read now: news of the merge queue can be missing",
                 record["details_failing"]
@@ -541,12 +541,12 @@ pub fn watch_line(record: &serde_json::Value, out: OutputMode) -> Option<String>
                     a.iter()
                         .filter_map(|code| code.as_str())
                         .filter(|code| *code != "running")
-                        .map(ngt_core::watch::not_done_words)
+                        .map(gic_core::watch::not_done_words)
                         .collect::<Vec<_>>()
                 })
                 .filter(|a| !a.is_empty())
                 .map_or(String::new(), |a| format!(" ({})", a.join("; ")));
-            // What has not finished, apart as `ngt ci` says it (#881):
+            // What has not finished, apart as `gic ci` says it (#881):
             // only the parts that are not 0.
             let open: String = ["running", "queued", "pending"]
                 .iter()
@@ -608,19 +608,19 @@ where
     if overlap && (paging || cli.feed.sync) {
         return Err(Error::Usage(
             "`pr overlap` reads only the cache and prints every group: it takes --json or \
-             --ndjson, and none of --after, --fields, --limit or --sync; run `ngt sync` first \
+             --ndjson, and none of --after, --fields, --limit or --sync; run `gic sync` first \
              for fresh data"
                 .into(),
         ));
     }
     let xray = matches!(
         command,
-        Command::Xray(ngt_core::grammar::XrayCommand::Pr(_))
+        Command::Xray(gic_core::grammar::XrayCommand::Pr(_))
     );
     // NEX-234: every section whole, or say why.
     let xray_path = matches!(
         command,
-        Command::Xray(ngt_core::grammar::XrayCommand::Path(_))
+        Command::Xray(gic_core::grammar::XrayCommand::Path(_))
     );
     if xray_path && paging {
         return Err(Error::Usage(
@@ -631,7 +631,7 @@ where
     }
     // NEX-345: files a page, at most GitHub's 300.
     let compare = match command {
-        Command::Xray(ngt_core::grammar::XrayCommand::Compare(args)) => Some(args),
+        Command::Xray(gic_core::grammar::XrayCommand::Compare(args)) => Some(args),
         _ => None,
     };
     if compare.is_some() && cli.feed.fields.is_some() {
@@ -641,7 +641,7 @@ where
                 .into(),
         ));
     }
-    let most = ngt_core::agent::COMPARE_PAGE_MAX;
+    let most = gic_core::agent::COMPARE_PAGE_MAX;
     if compare.is_some() && cli.feed.limit.is_some_and(|n| !(1..=most).contains(&n)) {
         return Err(Error::Usage(format!(
             "`xray compare --limit` takes 1 to {most} files"
@@ -655,7 +655,7 @@ where
         ));
     }
     // A page of commits (NEX-228): GitHub lists at most 250.
-    let most = ngt_core::xray::MAX_COMMITS as usize;
+    let most = gic_core::xray::MAX_COMMITS as usize;
     if xray && cli.feed.limit.is_some_and(|n| !(1..=most).contains(&n)) {
         return Err(Error::Usage(format!(
             "`xray pr --limit` takes 1 to {most} commits"
@@ -672,9 +672,9 @@ where
     // `ci rerun` and `ci failures` print records and always read GitHub.
     let rerun = matches!(
         command,
-        Command::Ci(ngt_core::grammar::CiArgs {
+        Command::Ci(gic_core::grammar::CiArgs {
             action: Some(
-                ngt_core::grammar::CiAction::Rerun(_) | ngt_core::grammar::CiAction::Failures(_)
+                gic_core::grammar::CiAction::Rerun(_) | gic_core::grammar::CiAction::Failures(_)
             ),
             ..
         })
@@ -692,11 +692,11 @@ where
         ));
     }
     if let Some(call) = write {
-        let target = ngt_core::grammar::PrTarget::parse(&call.pr)?;
+        let target = gic_core::grammar::PrTarget::parse(&call.pr)?;
         if call.kind.needs_body() && call.text.body.is_none() && call.text.body_file.is_none() {
             return Err(Error::Usage(format!(
                 "`{}` needs a text: --body TEXT or --body-file PATH (- reads stdin)",
-                ngt_core::writes::command(call.kind)
+                gic_core::writes::command(call.kind)
             )));
         }
         let src = source(Fetch::Write { target, call }).await?;
@@ -714,7 +714,7 @@ where
                     "repo visibility unread after a send: {}",
                     e.log_text()
                 );
-                ngt_core::records::Visibility::default()
+                gic_core::records::Visibility::default()
             }
             Err(e) => return Err(e),
         };
@@ -742,8 +742,8 @@ where
         ));
     }
     if let Some(call) = issue_write {
-        let target = ngt_core::grammar::IssueTarget::parse(&call.issue)?;
-        let comment = call.request.kind == Some(ngt_core::issue_writes::Kind::Comment);
+        let target = gic_core::grammar::IssueTarget::parse(&call.issue)?;
+        let comment = call.request.kind == Some(gic_core::issue_writes::Kind::Comment);
         if comment && call.text.body.is_none() && call.text.body_file.is_none() {
             return Err(Error::Usage(
                 "`issue comment` needs a text: --body TEXT or --body-file PATH (- reads stdin)"
@@ -758,7 +758,7 @@ where
         // read only makes a duplicate's repo `unknown` (#621).
         let vis = src.cache.visibility().await.unwrap_or_else(|e| {
             tracing::warn!(code = ?e.code(), "repo visibility not read for an issue write");
-            ngt_core::records::Visibility::default()
+            gic_core::records::Visibility::default()
         });
         return Ok(Printed {
             text: issues::write(report, out, &src, &vis),
@@ -785,11 +785,11 @@ where
         if cli
             .feed
             .limit
-            .is_some_and(|n| !(1..=ngt_core::issue_records::TRIAGE_MAX).contains(&n))
+            .is_some_and(|n| !(1..=gic_core::issue_records::TRIAGE_MAX).contains(&n))
         {
             return Err(Error::Usage(format!(
                 "`issue triage --limit` takes 1 to {} rows",
-                ngt_core::issue_records::TRIAGE_MAX
+                gic_core::issue_records::TRIAGE_MAX
             )));
         }
     } else if let Command::Issue(IssueCommand::List(_)) = command {
@@ -803,11 +803,11 @@ where
         if cli
             .feed
             .limit
-            .is_some_and(|n| !(1..=ngt_core::issue_records::LIST_MAX).contains(&n))
+            .is_some_and(|n| !(1..=gic_core::issue_records::LIST_MAX).contains(&n))
         {
             return Err(Error::Usage(format!(
                 "`issue list --limit` takes 1 to {} rows",
-                ngt_core::issue_records::LIST_MAX
+                gic_core::issue_records::LIST_MAX
             )));
         }
     } else if issue_read && paging {
@@ -846,7 +846,7 @@ where
     // NEX-403: `ci` (the board) and `ci <PR>` (one PR's checks).
     let ci_view = matches!(
         command,
-        Command::Ci(ngt_core::grammar::CiArgs { action: None, .. })
+        Command::Ci(gic_core::grammar::CiArgs { action: None, .. })
     );
     if ci_view && paging {
         return Err(Error::Usage(
@@ -890,7 +890,7 @@ where
     if status_line && (paging || cli.feed.sync) {
         return Err(Error::Usage(
             "`status` reads only the cache and prints one line or its records: it takes \
-             --line, --json or --ndjson; run `ngt shipped --sync` for a fresh census"
+             --line, --json or --ndjson; run `gic shipped --sync` for a fresh census"
                 .into(),
         ));
     }
@@ -904,10 +904,10 @@ where
                 .into(),
         ));
     }
-    // `search` reads only the cache; `ngt sync` first refreshes it.
+    // `search` reads only the cache; `gic sync` first refreshes it.
     if search && cli.feed.sync {
         return Err(Error::Usage(
-            "`search` reads only the cache: run `ngt sync` first for fresh data".into(),
+            "`search` reads only the cache: run `gic sync` first for fresh data".into(),
         ));
     }
     if status && paging {
@@ -956,7 +956,7 @@ where
     match command {
         Command::Pr(PrCommand::List(args)) => {
             if let Some(f) = &cli.feed.fields {
-                ngt_core::agent::check_fields("pr list", f)?;
+                gic_core::agent::check_fields("pr list", f)?;
             }
             let src = source(if cli.feed.sync {
                 Fetch::List(args.clone())
@@ -969,8 +969,8 @@ where
                 .map(Printed::from)
         }
         Command::AgentContext(args) => {
-            ngt_core::context::check_budget(args.max_bytes)?;
-            let target = ngt_core::grammar::PrTarget::parse(&args.pr)?;
+            gic_core::context::check_budget(args.max_bytes)?;
+            let target = gic_core::grammar::PrTarget::parse(&args.pr)?;
             let src = source(if cli.feed.sync {
                 Fetch::Context {
                     target: target.clone(),
@@ -982,7 +982,7 @@ where
             .await?;
             let format = if cli.feed.ndjson {
                 feeds::ContextOut::Ndjson
-            } else if cli.json || args.format == ngt_core::grammar::ContextFormat::Json {
+            } else if cli.json || args.format == gic_core::grammar::ContextFormat::Json {
                 feeds::ContextOut::Json
             } else {
                 feeds::ContextOut::Md
@@ -992,9 +992,9 @@ where
                 .map(Printed::from)
         }
         Command::Ci(args) => match &args.action {
-            Some(ngt_core::grammar::CiAction::Failures(f)) => {
-                ngt_core::failures::check_budget(f.max_bytes)?;
-                let target = ngt_core::grammar::PrTarget::parse(&f.pr)?;
+            Some(gic_core::grammar::CiAction::Failures(f)) => {
+                gic_core::failures::check_budget(f.max_bytes)?;
+                let target = gic_core::grammar::PrTarget::parse(&f.pr)?;
                 let src = source(Fetch::Failures {
                     target,
                     max_bytes: f.max_bytes,
@@ -1011,8 +1011,8 @@ where
                     &src.cache.visibility().await?,
                 )))
             }
-            Some(ngt_core::grammar::CiAction::Rerun(r)) => {
-                let target = ngt_core::grammar::PrTarget::parse(&r.pr)?;
+            Some(gic_core::grammar::CiAction::Rerun(r)) => {
+                let target = gic_core::grammar::PrTarget::parse(&r.pr)?;
                 let src = source(Fetch::Rerun {
                     target,
                     confirm: r.confirm.clone(),
@@ -1043,7 +1043,7 @@ where
                     feeds::ci_board(out, &src).await.map(Printed::from)
                 }
                 Some(pr) => {
-                    let target = ngt_core::grammar::PrTarget::parse(pr)?;
+                    let target = gic_core::grammar::PrTarget::parse(pr)?;
                     let src = source(if cli.feed.sync {
                         Fetch::Detail(target.clone())
                     } else {
@@ -1093,7 +1093,7 @@ where
                 .map(Printed::from)
         }
         Command::Issue(IssueCommand::Status(args)) => {
-            let target = ngt_core::grammar::IssueTarget::parse(&args.issue)?;
+            let target = gic_core::grammar::IssueTarget::parse(&args.issue)?;
             let src = source(if cli.feed.sync {
                 Fetch::Issue(target.clone())
             } else {
@@ -1103,8 +1103,8 @@ where
             issues::status(&target, out, &src).await.map(Printed::from)
         }
         Command::Issue(IssueCommand::Show(args)) => {
-            ngt_core::threads::check_budget(args.max_bytes)?;
-            let target = ngt_core::grammar::IssueTarget::parse(&args.issue)?;
+            gic_core::threads::check_budget(args.max_bytes)?;
+            let target = gic_core::grammar::IssueTarget::parse(&args.issue)?;
             let src = source(if cli.feed.sync {
                 Fetch::Issue(target.clone())
             } else {
@@ -1124,8 +1124,8 @@ where
             | IssueCommand::Transfer(_),
         ) => Err(Error::Internal("an issue write was not run".into())),
         Command::Pr(PrCommand::Show(args)) => {
-            ngt_core::threads::check_budget(args.max_bytes)?;
-            let target = ngt_core::grammar::PrTarget::parse(&args.pr)?;
+            gic_core::threads::check_budget(args.max_bytes)?;
+            let target = gic_core::grammar::PrTarget::parse(&args.pr)?;
             let src = source(if cli.feed.sync {
                 Fetch::Detail(target.clone())
             } else {
@@ -1137,13 +1137,13 @@ where
                 .map(Printed::from)
         }
         Command::Pr(PrCommand::Threads(args)) => {
-            ngt_core::threads::check_budget(args.max_bytes)?;
-            let target = ngt_core::grammar::PrTarget::parse(&args.pr)?;
+            gic_core::threads::check_budget(args.max_bytes)?;
+            let target = gic_core::grammar::PrTarget::parse(&args.pr)?;
             let after = cli
                 .feed
                 .after
                 .as_deref()
-                .map(ngt_core::threads::Cursor::parse)
+                .map(gic_core::threads::Cursor::parse)
                 .transpose()?;
             let src = source(if cli.feed.sync {
                 Fetch::Detail(target.clone())
@@ -1155,7 +1155,7 @@ where
                 .await
                 .map(Printed::from)
         }
-        // Both refuse --sync: a not-cached hint names `ngt sync`.
+        // Both refuse --sync: a not-cached hint names `gic sync`.
         Command::Pr(PrCommand::Overlap(args)) => {
             let src = source(Fetch::Nothing)
                 .await
@@ -1165,13 +1165,13 @@ where
                 .map(Printed::from)
                 .map_err(Error::for_cache_only)
         }
-        Command::Xray(ngt_core::grammar::XrayCommand::Pr(args)) => {
-            let target = ngt_core::grammar::PrTarget::parse(&args.pr)?;
+        Command::Xray(gic_core::grammar::XrayCommand::Pr(args)) => {
+            let target = gic_core::grammar::PrTarget::parse(&args.pr)?;
             let after = cli
                 .feed
                 .after
                 .as_deref()
-                .map(ngt_core::xray::Cursor::parse)
+                .map(gic_core::xray::Cursor::parse)
                 .transpose()?;
             let src = source(if cli.feed.sync {
                 Fetch::Xray(target.clone())
@@ -1183,16 +1183,16 @@ where
                 .await
                 .map(Printed::from)
         }
-        Command::Xray(ngt_core::grammar::XrayCommand::Compare(args)) => {
-            let target = ngt_core::grammar::PrTarget::parse(&args.pr)?;
+        Command::Xray(gic_core::grammar::XrayCommand::Compare(args)) => {
+            let target = gic_core::grammar::PrTarget::parse(&args.pr)?;
             // A bad version or cursor reads nothing first.
-            ngt_core::xray::pair::Named::parse(&args.a)?;
-            ngt_core::xray::pair::Named::parse(&args.b)?;
+            gic_core::xray::pair::Named::parse(&args.a)?;
+            gic_core::xray::pair::Named::parse(&args.b)?;
             let after = cli
                 .feed
                 .after
                 .as_deref()
-                .map(ngt_core::agent::CompareCursor::parse)
+                .map(gic_core::agent::CompareCursor::parse)
                 .transpose()?;
             let src = source(if cli.feed.sync {
                 Fetch::XrayCompare {
@@ -1215,9 +1215,9 @@ where
             .await
             .map(Printed::from)
         }
-        Command::Xray(ngt_core::grammar::XrayCommand::Path(args)) => {
+        Command::Xray(gic_core::grammar::XrayCommand::Path(args)) => {
             let ask =
-                ngt_core::xray::path::Ask::new(&args.repo, &args.path, args.since.as_deref())?;
+                gic_core::xray::path::Ask::new(&args.repo, &args.path, args.since.as_deref())?;
             let src = source(if cli.feed.sync {
                 Fetch::XrayPath(ask.clone())
             } else {
@@ -1227,7 +1227,7 @@ where
             feeds::xray_path(&ask, out, &src).await.map(Printed::from)
         }
         Command::Pr(PrCommand::Status(args)) => {
-            let target = ngt_core::grammar::PrTarget::parse(&args.pr)?;
+            let target = gic_core::grammar::PrTarget::parse(&args.pr)?;
             let fetch = if cli.feed.sync {
                 Fetch::Pr(target.clone())
             } else {
@@ -1273,10 +1273,10 @@ where
                 .map(Printed::from)
         }
         // What changed on what I follow (NEX-438, ADR 0036). A cursor that
-        // ngt did not give is a usage error before any read.
+        // gic did not give is a usage error before any read.
         Command::Next(args) if args.following => {
             let after = (cli.feed.after.as_deref())
-                .map(ngt_core::agent::Cursor::parse)
+                .map(gic_core::agent::Cursor::parse)
                 .transpose()?;
             let src = source(if cli.feed.sync {
                 Fetch::Following
@@ -1342,7 +1342,7 @@ where
         }
         Command::Schema(args) => {
             let command = (!args.command.is_empty()).then(|| args.command.join(" "));
-            let doc = ngt_core::records::document(command.as_deref())?;
+            let doc = gic_core::records::document(command.as_deref())?;
             Ok(Printed {
                 text: match out {
                     OutputMode::Human => serde_json::to_string_pretty(&doc),
@@ -1361,7 +1361,7 @@ where
         Command::Config(_) => Err(Error::Internal("config runs before this point".into())),
         // It needs no account, cache or config: the binary runs it.
         Command::Stats(_) => Err(Error::Internal("stats runs before this point".into())),
-        // It serves until stdin closes: the binary runs it (`ngt_mcp`).
+        // It serves until stdin closes: the binary runs it (`gic_mcp`).
         Command::Mcp(_) => Err(Error::Internal("mcp runs before this point".into())),
         // It opens the TUI and reads nothing of the user's: the binary
         // runs it before the config, the log and the cache.
@@ -1372,10 +1372,10 @@ where
         }
         // NEX-422: a view of the TUI; the CLI's issue commands come later.
         Command::Issues => Err(Error::Usage(
-            "issues is a view of the TUI: run ngt, then press I or type :issues".into(),
+            "issues is a view of the TUI: run gic, then press I or type :issues".into(),
         )),
         // Doctor must run even when the config is broken, so the binary
-        // runs it before loading the config (`crates/ngt/src/doctor.rs`).
+        // runs it before loading the config (`crates/gic/src/doctor.rs`).
         Command::Doctor(_) => Err(Error::Internal("doctor runs before this point".into())),
     }
 }
@@ -1427,7 +1427,7 @@ mod tests {
     }
 
     /// #881: the line says what runs, waits to start and is pending
-    /// apart, as `ngt ci` does, and only the parts that are not 0.
+    /// apart, as `gic ci` does, and only the parts that are not 0.
     #[test]
     fn a_watch_state_line_splits_running_queued_and_pending() {
         let line = |running: u64, queued: u64, pending: u64| {
@@ -1459,7 +1459,7 @@ mod tests {
     const FEED: [&str; 5] = ["after", "fields", "limit", "ndjson", "sync"];
 
     /// One valid command line for each command that runs (the words
-    /// after `ngt`), with the feed flags it takes (NEX-224).
+    /// after `gic`), with the feed flags it takes (NEX-224).
     const COMMANDS: &[(&[&str], &[&str])] = &[
         (
             &["activity"],
@@ -1608,8 +1608,8 @@ mod tests {
         );
     }
 
-    /// NEX-224: `ngt --help` says where to start, what "sections" and
-    /// "my world" mean, and lists NGT_ALLOW_WRITES; `ngt ci --help` says
+    /// NEX-224: `gic --help` says where to start, what "sections" and
+    /// "my world" mean, and lists GIC_ALLOW_WRITES; `gic ci --help` says
     /// what `ci` and `ci <PR>` print (NEX-403).
     #[test]
     fn root_help_says_where_to_start_and_what_its_words_mean() {
@@ -1617,7 +1617,7 @@ mod tests {
         root.build();
         let help = root.render_long_help().to_string();
         assert!(
-            help.contains("Start here: `ngt doctor` checks the setup, then `ngt` opens the TUI."),
+            help.contains("Start here: `gic doctor` checks the setup, then `gic` opens the TUI."),
             "{help}"
         );
         assert!(
@@ -1634,16 +1634,16 @@ mod tests {
             help.contains("and the repos of what you follow, until it ends:"),
             "{help}"
         );
-        assert!(help.contains("  NGT_ALLOW_WRITES "), "{help}");
+        assert!(help.contains("  GIC_ALLOW_WRITES "), "{help}");
         let ci = root.find_subcommand_mut("ci").unwrap().render_long_help();
         assert!(
-            ci.to_string().contains("`ngt ci` prints the CI board"),
+            ci.to_string().contains("`gic ci` prints the CI board"),
             "{ci}"
         );
     }
 
     /// The command lines of a help page's `Examples:` block (NEX-245):
-    /// each line that starts with `ngt`, without a `>` redirection.
+    /// each line that starts with `gic`, without a `>` redirection.
     fn examples(help: &str) -> Vec<String> {
         let Some((_, block)) = help.split_once("\nExamples:\n") else {
             return Vec::new();
@@ -1652,7 +1652,7 @@ mod tests {
             .lines()
             .take_while(|l| l.is_empty() || l.starts_with("  "))
             .map(str::trim)
-            .filter(|l| *l == "ngt" || l.starts_with("ngt "))
+            .filter(|l| *l == "gic" || l.starts_with("gic "))
             .map(|l| l.split(" > ").next().unwrap_or(l).to_owned())
             .collect()
     }
@@ -1695,7 +1695,7 @@ mod tests {
             let words = words(line);
             // A view of the TUI (NEX-422) is hidden in the shell: it has
             // no shell use to show.
-            if ngt_core::grammar::TUI_ONLY.contains(&words[0].as_str()) {
+            if gic_core::grammar::TUI_ONLY.contains(&words[0].as_str()) {
                 continue;
             }
             let mut cmd = &mut root;
@@ -1707,7 +1707,7 @@ mod tests {
             let path = words.join(" ");
             assert!(
                 (1..=3).contains(&found.len()),
-                "ngt {path}: {} examples\n{help}",
+                "gic {path}: {} examples\n{help}",
                 found.len()
             );
             for example in &found {
@@ -1718,9 +1718,9 @@ mod tests {
                     .take(words.len())
                     .cloned()
                     .collect::<Vec<_>>();
-                assert!(at == words || path == "ci", "ngt {path}: {example}");
+                assert!(at == words || path == "ci", "gic {path}: {example}");
                 if let Err(e) = Cli::try_parse_from(&args) {
-                    panic!("ngt {path}: `{example}` does not parse: {e}");
+                    panic!("gic {path}: `{example}` does not parse: {e}");
                 }
                 checked += 1;
             }
@@ -1733,7 +1733,7 @@ mod tests {
                     "{path}: a dry run first"
                 );
             }
-            let wrapped = ngt_core::grammar::wrap_help(&help, 100);
+            let wrapped = gic_core::grammar::wrap_help(&help, 100);
             for example in &found {
                 assert!(
                     wrapped.contains(&format!("  {example}")),
@@ -1745,7 +1745,7 @@ mod tests {
     }
 
     /// NEX-224: a help page lists only the feed flags its command takes.
-    /// Pages of commands that run nothing (`ngt`, `ngt pr`) list none.
+    /// Pages of commands that run nothing (`gic`, `gic pr`) list none.
     #[test]
     fn help_lists_each_feed_flag_only_where_the_command_takes_it() {
         let mut all = Vec::new();
@@ -1757,7 +1757,7 @@ mod tests {
                 .zip(&leaves)
                 .find(|(_, w)| *w == path)
                 .map_or(&[], |((_, flags), _)| flags);
-            assert_eq!(shown(path), want, "ngt {}", path.join(" "));
+            assert_eq!(shown(path), want, "gic {}", path.join(" "));
         }
         // A new command gets a line in COMMANDS.
         let groups = [
@@ -1769,7 +1769,7 @@ mod tests {
             }
             assert!(
                 leaves.contains(path),
-                "ngt {} is not in COMMANDS",
+                "gic {} is not in COMMANDS",
                 path.join(" ")
             );
         }
@@ -1788,11 +1788,11 @@ mod tests {
                 ("--ndjson", None),
                 ("--sync", None),
             ] {
-                let mut after: Vec<&str> = vec!["ngt"];
+                let mut after: Vec<&str> = vec!["gic"];
                 after.extend_from_slice(line);
                 after.push(flag);
                 after.extend(value);
-                let mut before: Vec<&str> = vec!["ngt", flag];
+                let mut before: Vec<&str> = vec!["gic", flag];
                 before.extend(value);
                 before.extend_from_slice(line);
                 for args in [after, before] {
@@ -1811,23 +1811,23 @@ mod tests {
             }
         }
         // A flag between a group's words parses too.
-        let cli = Cli::try_parse_from(["ngt", "pr", "--limit", "5", "list"]).unwrap();
+        let cli = Cli::try_parse_from(["gic", "pr", "--limit", "5", "list"]).unwrap();
         assert_eq!(cli.feed.limit, Some(5));
-        let cli = Cli::try_parse_from(["ngt", "xray", "--after", "c", "pr", "o/r#1"]).unwrap();
+        let cli = Cli::try_parse_from(["gic", "xray", "--after", "c", "pr", "o/r#1"]).unwrap();
         assert_eq!(cli.feed.after.as_deref(), Some("c"));
     }
 
-    /// Windows starts the binary as `ngt.exe`; usage and help still say
-    /// `ngt` (NEX-165).
+    /// Windows starts the binary as `gic.exe`; usage and help still say
+    /// `gic` (NEX-165).
     #[test]
-    fn usage_names_ngt_whatever_the_file_is_called() {
-        let e = Cli::try_parse_from(["C:\\bin\\ngt.exe", "pr", "show"]).unwrap_err();
+    fn usage_names_gic_whatever_the_file_is_called() {
+        let e = Cli::try_parse_from(["C:\\bin\\gic.exe", "pr", "show"]).unwrap_err();
         assert_eq!(
-            ngt_core::grammar::usage_error(&e),
-            "missing argument: <PR>; usage: ngt pr show <PR>"
+            gic_core::grammar::usage_error(&e),
+            "missing argument: <PR>; usage: gic pr show <PR>"
         );
-        let help = Cli::try_parse_from(["ngt.exe", "--help"]).unwrap_err();
-        assert!(help.render().to_string().contains("Usage: ngt [OPTIONS]"));
-        assert!(!help.render().to_string().contains("ngt.exe"));
+        let help = Cli::try_parse_from(["gic.exe", "--help"]).unwrap_err();
+        assert!(help.render().to_string().contains("Usage: gic [OPTIONS]"));
+        assert!(!help.render().to_string().contains("gic.exe"));
     }
 }

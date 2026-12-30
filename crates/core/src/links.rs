@@ -9,7 +9,7 @@
 //! merged PRs, and `totalCount` counts them. So only open PRs are kept,
 //! and a group's count is the open PRs read, never GitHub's total.
 
-use ngt_proto::{AuthorKind, CiState, ReviewDecision};
+use gic_proto::{AuthorKind, CiState, ReviewDecision};
 
 use crate::{Error, Result};
 
@@ -84,10 +84,10 @@ pub struct LinkingPr {
     pub draft: bool,
     pub created_at_ms: i64,
     /// GitHub's review decision; `None` inside: none (no review
-    /// required). Outer `None`: a word new to ngt, not known.
+    /// required). Outer `None`: a word new to gic, not known.
     pub review: Option<Option<ReviewDecision>>,
     /// GitHub's rollup of the head's checks at the read; `None` inside: no
-    /// checks. Outer `None`: not read, or a word new to ngt. To show it:
+    /// checks. Outer `None`: not read, or a word new to gic. To show it:
     /// `ci_now`.
     pub ci: Option<Option<CiState>>,
     /// The CI of the PR's own row, read at or after the links (#714), or
@@ -145,7 +145,7 @@ pub(crate) fn to_stored(links: &Links) -> String {
     serde_json::json!({ "more": links.more_issues, "issues": issues }).to_string()
 }
 
-/// `links` from the cache's JSON. Strict: a row ngt cannot read fails,
+/// `links` from the cache's JSON. Strict: a row gic cannot read fails,
 /// never half read.
 pub(crate) fn from_stored(text: &str) -> Result<Links> {
     let bad = || Error::Internal("cache holds an invalid issue links row".into());
@@ -267,7 +267,7 @@ mod tests {
         };
         assert_eq!(from_stored(&to_stored(&links)).unwrap(), links);
         // Links stored before #766 have no `head`: not read. A head that
-        // is no commit ID is a row ngt cannot read.
+        // is no commit ID is a row gic cannot read.
         let text = to_stored(&links);
         let old = text.replace(&format!(r#","head":"{:040x}""#, 1), "");
         assert_ne!(old, text);
@@ -277,7 +277,7 @@ mod tests {
         assert!(from_stored(&odd).is_err());
     }
 
-    /// A stored word ngt does not know fails the read: never shown as
+    /// A stored word gic does not know fails the read: never shown as
     /// "none".
     #[test]
     fn an_unknown_stored_word_fails() {

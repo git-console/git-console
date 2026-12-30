@@ -1,4 +1,4 @@
-//! `ngt shipped --format md` and `--receipt` (NEX-440, slice 4 of doc 72):
+//! `gic shipped --format md` and `--receipt` (NEX-440, slice 4 of doc 72):
 //! text to share. Doc 72 section 2: "to share: text with counts, no
 //! titles". Links are built from the host, the repo and the number, never
 //! the host's own link; repo, release and label names are cleaned host
@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use super::{Kind, Row, View, Word};
 use crate::standing::{Off, Track};
 use crate::text::clean;
-use ngt_proto::Host;
+use gic_proto::Host;
 
 /// Host text for Markdown: cleaned, and each character that Markdown
 /// reads as markup inside a line escaped, so a name cannot make a

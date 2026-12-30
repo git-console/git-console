@@ -77,7 +77,7 @@ impl Key {
 
     /// Whether two keys name the same job. When both know their app, the
     /// apps must be equal: two apps can report a check of one name
-    /// (NEX-396). A key with no app (a check stored before ngt read
+    /// (NEX-396). A key with no app (a check stored before gic read
     /// apps, or one GitHub gave no app) matches by workflow and name, as
     /// before.
     pub fn same_job(&self, other: &Self) -> bool {
@@ -110,7 +110,7 @@ impl Key {
 
 /// The runs of `key` among `runs` (by `same_job`). When some of them are
 /// of the key's own app, only those: a run with no app is a private app's
-/// or one stored before ngt read apps, and it must not hide the newer
+/// or one stored before gic read apps, and it must not hide the newer
 /// result of the same app (review of #629). Else every run of the name.
 fn of_job<'a, T>(runs: &'a [T], key: &Key, key_of: impl Fn(&T) -> Key) -> Vec<&'a T> {
     let all: Vec<(&T, Key)> = runs
@@ -795,7 +795,7 @@ async fn read_versions<P: crate::provider::Provider>(
     }
     *commits_read = true;
     Ok(fits(&cache.xray(id.clone()).await?)
-        .ok_or_else(|| not_known("the PR's head moved while ngt read its versions")))
+        .ok_or_else(|| not_known("the PR's head moved while gic read its versions")))
 }
 
 fn cut(list: &CommitList, versions: &Versions) -> bool {

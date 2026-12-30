@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(80, 24)"
 ---
-" ngt · landed                                                    STALE · 2m ago "
+" gic · landed                                                    STALE · 2m ago "
 " Landed · last 3 days · 7 commits in cli/cli · Actions median 6m · p90 11m (12  "
 " commits)                                                                       "
 " Unreleased 4 commits since v2.103.3 (1d ago) · oldest 1d                       "

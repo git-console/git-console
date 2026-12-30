@@ -1,11 +1,11 @@
 //! The PR list's order (NEX-159): in memory, over the rows a section
 //! holds (at most `LIST_LIMIT`). The section's query and the cache key do
-//! not change. A value ngt does not know (size not read, CI not known)
+//! not change. A value gic does not know (size not read, CI not known)
 //! sorts last in both directions: it is never taken as 0 or as passing.
 
 use std::cmp::Ordering;
 
-use ngt_proto::{CiState, ReviewDecision};
+use gic_proto::{CiState, ReviewDecision};
 use serde::{Deserialize, Serialize};
 
 use crate::cache::PrSummary;
@@ -89,7 +89,7 @@ pub struct Order {
     pub reverse: bool,
 }
 
-/// An order as the prefs file keeps it. A name a newer ngt wrote that
+/// An order as the prefs file keeps it. A name a newer gic wrote that
 /// this one does not know reads as the default.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -188,7 +188,7 @@ mod tests {
     use crate::cache::{PrDetailsView, Size};
     use crate::ci::{DAY_MS, Retention};
     use crate::review::Opinions;
-    use ngt_proto::{Host, PrId, PrRef, PrState};
+    use gic_proto::{Host, PrId, PrRef, PrState};
 
     const NOW: i64 = 400 * DAY_MS;
 
@@ -206,7 +206,7 @@ mod tests {
             },
             title: "t".into(),
             author_login: Some("lena".into()),
-            author_kind: ngt_proto::AuthorKind::User,
+            author_kind: gic_proto::AuthorKind::User,
             state: PrState::Open,
             is_draft: false,
             labels: vec![],

@@ -134,8 +134,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p target/completions
-          for pair in bash:ngt.bash zsh:_ngt fish:ngt.fish powershell:_ngt.ps1 elvish:ngt.elv; do
-            cargo run --locked --quiet -p ngt -- completions "${pair%%:*}" > "target/completions/${pair#*:}"
+          for pair in bash:gic.bash zsh:_gic fish:gic.fish powershell:_gic.ps1 elvish:gic.elv; do
+            cargo run --locked --quiet -p git-console -- completions "${pair%%:*}" > "target/completions/${pair#*:}"
             test -s "target/completions/${pair#*:}"
           done
           ls -l target/completions

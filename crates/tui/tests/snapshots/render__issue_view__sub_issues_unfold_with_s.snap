@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: open
 ---
-" ngt · Needs my review › issue #4788                                                                      synced 1m ago "
+" gic · Needs my review › issue #4788                                                                      synced 1m ago "
 "                                                                                                                        "
 "  CONTEXT                       NAVIGATE              ACT             VIEW             GO TO           MORE             "
 "  account  torben@github.com    enter fix PR          o browser       r sync           : command       C fix checks     "
@@ -11,7 +11,7 @@ expression: open
 "  updated  12m ago              esc   back                                             ? all keys      S scope          "
 "                                                                                                                        "
 " Sessions drop after token refresh under load                                                                           "
-" ochre-labs/api-gateway#4788 · open · bug · by you · opened 6d ago                                                      "
+" ochre_labs/api-gateway#4788 · open · bug · by you · opened 6d ago                                                      "
 " State   ◦ open · assigned to max-ochre (as of 1m ago)                                                                  "
 " Fix     ✗ #4812 Fix token refresh race in session middleware · max-ochre                                               "
 "           CI failing · review required                                                                                 "
@@ -45,7 +45,7 @@ expression: open
 "   ╌ lena-ochre assigned max-ochre · 4d ago                                                                             "
 " max-ochre member · 3d ago                                                                                              "
 "    Fix in #4812. It holds a lock around the refresh.                                                                   "
-"   ╌ max-ochre linked ochre-labs/api-gateway#4812 · 3d ago                                                              "
+"   ╌ max-ochre linked ochre_labs/api-gateway#4812 · 3d ago                                                              "
 " ▸ 2 bot comments (github-actions, coderabbitai) · b shows them                                                         "
 " passer-by · 2d ago · hidden (spam)                                                                                     "
 " akira-ochre member · 40m ago · new                                                                                     "

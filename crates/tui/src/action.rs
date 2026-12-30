@@ -1,9 +1,9 @@
 //! What a key press asks the app to do. Components return an `Action`.
 //! Only `App::handle_action` changes the drill stack.
 
-use ngt_core::cache::PrSummary;
-use ngt_core::grammar::PrTarget;
-use ngt_core::session::Command;
+use gic_core::cache::PrSummary;
+use gic_core::grammar::PrTarget;
+use gic_core::session::Command;
 
 use crate::components::Component;
 
@@ -36,10 +36,10 @@ pub enum Action {
     /// `y`: the menu of what to copy of the page `o` opens, with the PR's
     /// title and branch when the page is the view's chosen PR (NEX-158,
     /// NEX-170).
-    CopyMenu(Box<ngt_core::web::Page>, Option<ChosenPr>),
+    CopyMenu(Box<gic_core::web::Page>, Option<ChosenPr>),
     /// Open one PR and start a write on it, as its key in the PR view
     /// would (NEX-167: `m` in the list).
-    Write(Box<PrSummary>, ngt_core::review::WriteKind),
+    Write(Box<PrSummary>, gic_core::review::WriteKind),
     /// Find a PR in the cache or on the host, then open its view, its
     /// diff or its checks on top of the current view (NEX-51, NEX-289).
     Find(PrTarget, Goal),
@@ -47,8 +47,8 @@ pub enum Action {
     /// the row it was chosen from when there is one (its facts show until
     /// the cache read comes).
     OpenIssue(
-        Box<ngt_core::grammar::IssueTarget>,
-        Option<Box<ngt_core::cache::StoredIssue>>,
+        Box<gic_core::grammar::IssueTarget>,
+        Option<Box<gic_core::cache::StoredIssue>>,
     ),
     /// Ask the session to do something, for example sync now.
     Send(Command),

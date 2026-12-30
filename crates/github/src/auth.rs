@@ -7,8 +7,8 @@
 
 use std::process::Output;
 
-use ngt_core::{Error, Result};
-use ngt_proto::Host;
+use gic_core::{Error, Result};
+use gic_proto::Host;
 use secrecy::SecretString;
 
 /// Where a token came from. Safe to show; never the token itself.
@@ -113,7 +113,7 @@ pub fn resolve(
         }),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(Error::Auth {
             message: said("no GitHub token found and the gh CLI is not installed".into()),
-            remediation: ngt_core::error::install_gh(fix),
+            remediation: gic_core::error::install_gh(fix),
         }),
         Err(e) => Err(Error::Auth {
             message: said(format!("cannot run gh: {}", e.kind())),
@@ -153,13 +153,13 @@ fn logged_out(fix: &str, env: &impl Fn(&str) -> Option<String>) -> String {
 /// Whether the token variables of `host`'s kind are for this host.
 ///
 /// `GH_TOKEN` is for GitHub's cloud. The Enterprise variables name no
-/// server, and ngt can know more than one: a host in the cache or in the
+/// server, and gic can know more than one: a host in the cache or in the
 /// last session's state file. Without `GH_HOST` the token of one server
 /// went to the operator of another (security audit 2026-12-30; gh had the
 /// same fault, CVE-2026-48501).
 fn names_this_host(host: &Host, env: &impl Fn(&str) -> Option<String>) -> bool {
     token_vars(host) == CLOUD
-        || ngt_core::account::gh_host(env("GH_HOST").as_deref())
+        || gic_core::account::gh_host(env("GH_HOST").as_deref())
             .is_ok_and(|named| named.as_ref() == Some(host))
 }
 
@@ -183,7 +183,7 @@ const ENTERPRISE: TokenVars = (
 
 /// A token variable that is set but not read for `host` and `login`,
 /// and why, naming the host it is for (NEX-245). With an account
-/// (`--account`, `NGT_ACCOUNT`) the token comes from gh only: an env
+/// (`--account`, `GIC_ACCOUNT`) the token comes from gh only: an env
 /// token has no account name. A variable of the other kind of host is
 /// for those hosts. Names only: never a value.
 fn unread_token(
@@ -198,14 +198,14 @@ fn unread_token(
     {
         return Some(format!(
             "{var} is set for {host}, but the account {login}@{host} (--account or \
-             NGT_ACCOUNT) takes its token from gh only"
+             GIC_ACCOUNT) takes its token from gh only"
         ));
     }
     if !names_this_host(host, env)
         && let Some(var) = own.iter().find(&set)
     {
         return Some(format!(
-            "{var} is set, but ngt sends it only to the host that GH_HOST names"
+            "{var} is set, but gic sends it only to the host that GH_HOST names"
         ));
     }
     let (theirs, hosts) = if own == CLOUD.0 { ENTERPRISE } else { CLOUD };
@@ -215,7 +215,7 @@ fn unread_token(
         .map(|var| format!("{var} is set, but it is a token for {hosts}, not for {host}"))
 }
 
-/// The hint for an account (`--account`, `NGT_ACCOUNT`) that has no
+/// The hint for an account (`--account`, `GIC_ACCOUNT`) that has no
 /// token in gh: log gh in as it, or leave the account out to use the
 /// token variable (NEX-245).
 fn account_fix(host: &Host, login: &str, var: &str) -> String {
@@ -225,7 +225,7 @@ fn account_fix(host: &Host, login: &str, var: &str) -> String {
         format!(" --hostname {host}")
     };
     format!(
-        "Run `gh auth login{flag}` as {login}, or leave out --account and NGT_ACCOUNT to use \
+        "Run `gh auth login{flag}` as {login}, or leave out --account and GIC_ACCOUNT to use \
          {var}."
     )
 }
@@ -249,22 +249,22 @@ fn remediation(host: &Host, env: &impl Fn(&str) -> Option<String>) -> String {
     }
 }
 
-/// How long ngt waits for gh (NEX-148). gh waits up to 60 s for a
+/// How long gic waits for gh (NEX-148). gh waits up to 60 s for a
 /// locked keyring, so a person can type its password (cli/cli#11005);
-/// ngt waits a little longer. gh before v2.31 and wrappers named `gh`
+/// gic waits a little longer. gh before v2.31 and wrappers named `gh`
 /// can wait forever.
 pub const GH_LIMIT: std::time::Duration = std::time::Duration::from_secs(65);
 
-/// The most ngt reads of gh's output: a token is a few hundred bytes.
+/// The most gic reads of gh's output: a token is a few hundred bytes.
 const GH_OUTPUT_CAP: usize = 64 * 1024;
 
 /// Run the real gh CLI, for at most `GH_LIMIT`. Its output is read only
 /// into the returned value: never into an error or the log.
 pub fn run_gh(args: &[&str]) -> std::io::Result<Output> {
-    use ngt_core::child::{self, Ended};
+    use gic_core::child::{self, Ended};
     let mut cmd = std::process::Command::new(child::program("gh")?);
     cmd.args(args)
-        // gh sends usage telemetry by default since v2.91; ngt sends none
+        // gh sends usage telemetry by default since v2.91; gic sends none
         // and makes gh send none (NEX-77). `gh help environment`.
         .env("GH_TELEMETRY", "0")
         .env("DO_NOT_TRACK", "1");
@@ -285,11 +285,11 @@ pub fn run_gh(args: &[&str]) -> std::io::Result<Output> {
     }
 }
 
-/// `GH_LIMIT`; a debug build takes `NGT_DEBUG_GH_TIMEOUT_MS`, so tests
+/// `GH_LIMIT`; a debug build takes `GIC_DEBUG_GH_TIMEOUT_MS`, so tests
 /// need not wait 65 s.
 fn gh_limit() -> std::time::Duration {
     #[cfg(debug_assertions)]
-    if let Some(ms) = std::env::var("NGT_DEBUG_GH_TIMEOUT_MS")
+    if let Some(ms) = std::env::var("GIC_DEBUG_GH_TIMEOUT_MS")
         .ok()
         .and_then(|v| v.parse().ok())
     {
@@ -384,19 +384,19 @@ mod tests {
     fn enterprise_hosts_ignore_github_com_tokens() {
         let ghe = Host::parse("ghe.corp").unwrap();
         let err = resolve(&ghe, None, env(&[("GH_TOKEN", "a")]), no_gh).unwrap_err();
-        assert_eq!(err.code(), ngt_core::ErrorCode::Auth);
+        assert_eq!(err.code(), gic_core::ErrorCode::Auth);
         let named = env(&[("GH_ENTERPRISE_TOKEN", "e"), ("GH_HOST", "GHE.corp")]);
         let t = resolve(&ghe, None, named, no_gh).unwrap();
         assert_eq!(t.source, TokenSource::Env("GH_ENTERPRISE_TOKEN"));
     }
 
-    /// Security audit 2026-12-30: ngt knows a second Enterprise host from
+    /// Security audit 2026-12-30: gic knows a second Enterprise host from
     /// its cache or its last session. The variable names no server, so it
     /// goes only to the one that `GH_HOST` names.
     #[cfg(unix)]
     #[test]
     fn an_enterprise_token_goes_only_to_the_host_gh_host_names() {
-        let token = "ngt-test-not-a-token";
+        let token = "gic-test-not-a-token";
         let other = Host::parse("ghe.other").unwrap();
         for vars in [
             vec![("GH_ENTERPRISE_TOKEN", token)],
@@ -418,7 +418,7 @@ mod tests {
         let err = resolve(&other, None, env(&vars), |_: &[&str]| Ok(output(1, ""))).unwrap_err();
         assert_eq!(
             err.to_string(),
-            "gh is not logged in to ghe.other; GH_ENTERPRISE_TOKEN is set, but ngt sends it \
+            "gh is not logged in to ghe.other; GH_ENTERPRISE_TOKEN is set, but gic sends it \
              only to the host that GH_HOST names"
         );
         assert!(
@@ -503,7 +503,7 @@ mod tests {
         // NEX-148: gh did not answer within its limit.
         let hung = |_: &[&str]| Err(std::io::ErrorKind::TimedOut.into());
         let err = resolve(&host, None, env(&[]), hung).unwrap_err();
-        assert_eq!(err.code(), ngt_core::ErrorCode::Auth);
+        assert_eq!(err.code(), gic_core::ErrorCode::Auth);
         assert_eq!(
             err.to_string(),
             "gh did not give a token for github.com in time"
@@ -545,19 +545,19 @@ mod tests {
     #[test]
     fn an_unread_token_variable_names_its_host() {
         let host = Host::github_com();
-        let token = "ngt-test-not-a-token";
+        let token = "gic-test-not-a-token";
         let err = resolve(&host, Some("octocat"), env(&[("GH_TOKEN", token)]), no_gh).unwrap_err();
-        assert_eq!(err.code(), ngt_core::ErrorCode::Auth);
+        assert_eq!(err.code(), gic_core::ErrorCode::Auth);
         assert_eq!(
             err.to_string(),
             "no GitHub token found and the gh CLI is not installed; GH_TOKEN is set for \
-             github.com, but the account octocat@github.com (--account or NGT_ACCOUNT) takes \
+             github.com, but the account octocat@github.com (--account or GIC_ACCOUNT) takes \
              its token from gh only"
         );
         assert_eq!(
             err.remediation().unwrap(),
             "Install gh (https://cli.github.com), then run `gh auth login` as octocat, or \
-             leave out --account and NGT_ACCOUNT to use GH_TOKEN."
+             leave out --account and GIC_ACCOUNT to use GH_TOKEN."
         );
         let logged_out = |_: &[&str]| Ok(output(1, ""));
         let ghes = Host::parse("ghe.corp").unwrap();

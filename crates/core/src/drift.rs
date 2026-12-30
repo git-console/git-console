@@ -193,7 +193,7 @@ pub struct DriftPr {
     pub number: u64,
     pub title: String,
     pub author: Option<String>,
-    pub author_kind: ngt_proto::AuthorKind,
+    pub author_kind: gic_proto::AuthorKind,
     pub merged_at_ms: i64,
     pub merge_oid: Option<String>,
     pub touch: Touch,
@@ -217,7 +217,7 @@ pub struct StoredPr {
     pub number: u64,
     pub title: String,
     pub author: Option<String>,
-    pub author_kind: ngt_proto::AuthorKind,
+    pub author_kind: gic_proto::AuthorKind,
     pub merged_at_ms: i64,
     pub merge_oid: Option<String>,
     /// Its file list is cut.
@@ -393,7 +393,7 @@ fn sort(prs: &mut [DriftPr]) {
 /// The PR a read is for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
-    pub id: ngt_proto::PrId,
+    pub id: gic_proto::PrId,
     pub full_name: String,
     pub base_ref: String,
     pub head_oid: String,
@@ -403,7 +403,7 @@ impl Target {
     /// The open PR's head and base as stored; `None`: not open, or not
     /// known.
     pub fn of(pr: &crate::cache::PrSummary) -> Option<Self> {
-        if pr.state != ngt_proto::PrState::Open {
+        if pr.state != gic_proto::PrState::Open {
             return None;
         }
         let d = pr.details.as_ref()?;

@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(150, 40)"
 ---
-" ngt · search                                                                                                                           synced 3m ago "
+" gic · search                                                                                                                           synced 3m ago "
 "                                                                                                                                                      "
 "  CONTEXT                       NAVIGATE                    ACT                   VIEW                   GO TO                 MORE                   "
 "  account  torben@github.com    j/k   move                  o open in browser     /      search          : command             C checks               "

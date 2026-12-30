@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "landed_scoped(IconSet::Unicode).screen(80, 24)"
 ---
-" ngt · scope work  PRs  Q queue  I issues  [landed]  M CI     ✗ failed · 2m ago "
+" gic · scope work  PRs  Q queue  I issues  [landed]  M CI     ✗ failed · 2m ago "
 " Landed · last 24 hours · 3 commits in 3 repos · 1 repo outside scope work · ✗ 1"
 " failed CI · 1 reverted                                                         "
 " ✗ main red in org/api-gateway for 2h · Lint first failed at #4812 · 2 changes  "

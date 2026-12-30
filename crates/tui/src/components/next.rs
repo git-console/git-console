@@ -14,15 +14,15 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyEvent};
-use ngt_core::changes::Change;
-use ngt_core::followed::What;
-use ngt_core::links::Issue;
-use ngt_core::merge::Blocker;
-use ngt_core::next::{IssueRow, Lane, NextRow, Reason, Shown};
-use ngt_core::review::ReviewNow;
-use ngt_core::scope::{People, Who};
-use ngt_core::session::{Command, Update};
-use ngt_core::web::Page;
+use gic_core::changes::Change;
+use gic_core::followed::What;
+use gic_core::links::Issue;
+use gic_core::merge::Blocker;
+use gic_core::next::{IssueRow, Lane, NextRow, Reason, Shown};
+use gic_core::review::ReviewNow;
+use gic_core::scope::{People, Who};
+use gic_core::session::{Command, Update};
+use gic_core::web::Page;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
@@ -242,7 +242,7 @@ const VERBS: &[(usize, Goal)] = &[
 ];
 
 /// Older than two missed alert rounds, `:next`'s data is stale.
-pub const STALE_AFTER_MS: i64 = 2 * ngt_core::alert::EVERY.as_millis() as i64;
+pub const STALE_AFTER_MS: i64 = 2 * gic_core::alert::EVERY.as_millis() as i64;
 
 /// The reasons give their cells over `WHY_MIN` to the title, and take at
 /// most `WHY_CAP` (NEX-261).
@@ -272,7 +272,7 @@ enum Tone {
 
 /// Threads that wait on my reply, in words (NEX-343): `2 threads wait
 /// on you, 1 from a bot`.
-fn replies_words(w: ngt_core::next::Replies) -> String {
+fn replies_words(w: gic_core::next::Replies) -> String {
     use crate::components::status::count;
     let mut out = format!(
         "{} wait{} on you",
@@ -365,8 +365,8 @@ impl Tab {
 /// What the cursor is on: a PR, or one of its group lines, or an issue.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Pick {
-    Pr(ngt_proto::PrId, Option<usize>),
-    Issue(ngt_proto::IssueId),
+    Pr(gic_proto::PrId, Option<usize>),
+    Issue(gic_proto::IssueId),
 }
 
 /// A row's PR: its repo's ID and its number.
@@ -675,7 +675,7 @@ fn issue_wait(row: &IssueRow, now_ms: i64) -> String {
 /// then what each closing PR needs of me, then who asked me. A failing
 /// fix in the alert tone.
 fn issue_why(row: &IssueRow) -> Vec<(String, Tone)> {
-    use ngt_core::next::issues::FixNeed;
+    use gic_core::next::issues::FixNeed;
     let mut out = Vec::new();
     if !row.fixes.is_empty() {
         out.push(("assigned".to_owned(), Tone::Lane));
@@ -701,9 +701,9 @@ fn issue_why(row: &IssueRow) -> Vec<(String, Tone)> {
 
 /// Who asked me, in words (NEX-426; PR rows NEX-372): `lena mentioned
 /// you`, a bot as `name (bot)`, `lena and 2 more mentioned you`.
-fn asked_words(a: &ngt_core::next::asks::Asked) -> String {
+fn asked_words(a: &gic_core::next::asks::Asked) -> String {
     let first = a.by.first().map_or_else(
-        || ngt_core::text::UNKNOWN_AUTHOR.to_owned(),
+        || gic_core::text::UNKNOWN_AUTHOR.to_owned(),
         |(login, kind)| super::text::author(login.as_deref(), *kind, None),
     );
     let who = match a.by.len() {
@@ -756,7 +756,7 @@ pub struct NextView {
     query: Option<FilterLine<NextRow>>,
     facets: facets::Picker,
     /// The values the session sent, for the filter's popup (NEX-179).
-    values: std::sync::Arc<ngt_core::complete::Values>,
+    values: std::sync::Arc<gic_core::complete::Values>,
     passing: Vec<usize>,
     /// YOUR ISSUES' rows of the tab that pass the filter and the scope
     /// (NEX-426).
@@ -770,7 +770,7 @@ pub struct NextView {
     /// The scope every view applies (NEX-321); the tab's rows that pass
     /// the `/` filter but not the scope; the queue's and the snoozed
     /// rows in the scope.
-    scope: ngt_core::scope::Active,
+    scope: gic_core::scope::Active,
     outside: usize,
     held: (usize, usize),
     /// An issue row shown has a closing PR. Set where the rows are built.
@@ -784,10 +784,10 @@ pub struct NextView {
     now_ms: Cell<i64>,
     /// Rows a new read changed, not chosen yet, and their tints (NEX-259,
     /// founder 2026-11-02: the list's change marks, NEX-255).
-    marks: std::collections::HashSet<ngt_proto::PrId>,
-    tints: std::collections::HashMap<ngt_proto::PrId, (Change, Cell<Option<i64>>)>,
+    marks: std::collections::HashSet<gic_proto::PrId>,
+    tints: std::collections::HashMap<gic_proto::PrId, (Change, Cell<Option<i64>>)>,
     /// The last known conflict answer of each row's head (NEX-412).
-    merges: ngt_core::changes::Merges,
+    merges: gic_core::changes::Merges,
     /// The last read changed more rows than `TINTS_AT_MOST`.
     burst: bool,
     /// The first read on its way (NEX-259): nothing for 300 ms, then the
@@ -883,13 +883,13 @@ impl NextView {
             self.merges.keep(shown.queue.rows.iter().map(|r| &r.pr));
             return;
         }
-        let changed = ngt_core::changes::of(
+        let changed = gic_core::changes::of(
             old.queue.rows.iter().map(|r| &r.pr),
             shown.queue.rows.iter().map(|r| &r.pr),
             self.now_ms.get(),
             &mut self.merges,
         );
-        let listed: std::collections::HashSet<&ngt_proto::PrId> =
+        let listed: std::collections::HashSet<&gic_proto::PrId> =
             shown.queue.rows.iter().map(|r| &r.pr.id).collect();
         self.marks.retain(|id| listed.contains(id));
         self.tints.retain(|id, _| listed.contains(id));
@@ -928,7 +928,7 @@ impl NextView {
                 );
                 if key.code == KeyCode::Enter {
                     return Action::Find(
-                        ngt_core::grammar::PrTarget::Ref {
+                        gic_core::grammar::PrTarget::Ref {
                             host: None,
                             full_name: pr.repo.clone(),
                             number: pr.number,
@@ -1102,7 +1102,7 @@ impl NextView {
     /// The row's tint now, from the first frame that draws it.
     fn tint_now(
         &self,
-        id: &ngt_proto::PrId,
+        id: &gic_proto::PrId,
         under: Option<ratatui::style::Color>,
         ctx: &Ctx<'_>,
     ) -> Option<ratatui::style::Color> {
@@ -1160,7 +1160,7 @@ impl NextView {
             folded: Vec::new(),
             stale: 0,
             unfolded: false,
-            scope: ngt_core::scope::Active::Off,
+            scope: gic_core::scope::Active::Off,
             outside: 0,
             held: (0, 0),
             widest: Widest::default(),
@@ -1180,7 +1180,7 @@ impl NextView {
     }
 
     /// The values count the folded rows too: the term keeps them.
-    fn facet_data(&self) -> ngt_core::filter::Facets {
+    fn facet_data(&self) -> gic_core::filter::Facets {
         if let Some(f) = self.following() {
             return f.facets();
         }
@@ -1193,7 +1193,7 @@ impl NextView {
             .iter()
             .chain(&self.folded)
             .filter_map(|&i| all.get(i));
-        ngt_core::filter::Facets::for_rows(rows, self.now_ms.get())
+        gic_core::filter::Facets::for_rows(rows, self.now_ms.get())
     }
 
     /// The tab's rows that pass the filter and the scope, folded or not,
@@ -1309,7 +1309,7 @@ impl NextView {
             OPEN => match &row.what {
                 What::Pr(..) => f.subject().pr?.open(Goal::Pr),
                 What::Issue(id, issue) => Action::OpenIssue(
-                    Box::new(ngt_core::grammar::IssueTarget::Id(id.clone())),
+                    Box::new(gic_core::grammar::IssueTarget::Id(id.clone())),
                     issue.clone(),
                 ),
             },
@@ -1545,7 +1545,7 @@ impl NextView {
     /// review says its gates in place of "review requested" (NEX-261,
     /// round 3 mockup 2); the lane already says that it waits on me.
     fn why(row: &NextRow) -> Vec<(String, Tone)> {
-        use ngt_core::next::Gate;
+        use gic_core::next::Gate;
         // The head moved since I opened its diff (NEX-261, founder
         // 2026-11-02): after the gates, in the tone of what is new.
         let looked = (row.changed_since_looked() == Some(true))
@@ -1871,8 +1871,8 @@ impl NextView {
         let details = row.pr.details.as_ref();
         // No checks on an old head may be expired history: unknown (NEX-75).
         let (ci, ci_style) = t.ci(details.and_then(|d| match d.ci(ctx.now_ms) {
-            ngt_core::ci::CiNow::Known(state) => Some(state),
-            ngt_core::ci::CiNow::Unknown(_) => None,
+            gic_core::ci::CiNow::Known(state) => Some(state),
+            gic_core::ci::CiNow::Unknown(_) => None,
         }));
         let (rv, rv_style) = t.review(details.map_or(ReviewNow::Unknown, |d| d.review_now()));
         // NEX-248: GitHub's approved stays; a mark says no person approved.
@@ -2014,7 +2014,7 @@ impl NextView {
             spans.extend(super::follow::queue_mark(
                 ctx.follows.and_then(|f| f.issues.get(&row.issue.id)),
                 standing,
-                ngt_core::followed::issue_has_path(standing, &row.issue),
+                gic_core::followed::issue_has_path(standing, &row.issue),
                 ctx.now_ms,
                 t,
             ));
@@ -2191,8 +2191,8 @@ impl NextView {
             .zip(&refs)
             .map(|(pr, r)| {
                 let (ci, ci_style) = t.ci(match pr.ci_now(ctx.now_ms) {
-                    ngt_core::ci::CiNow::Known(state) => Some(state),
-                    ngt_core::ci::CiNow::Unknown(_) => None,
+                    gic_core::ci::CiNow::Known(state) => Some(state),
+                    gic_core::ci::CiNow::Unknown(_) => None,
                 });
                 let (rv, rv_style) = match pr.review {
                     None => (t.icons.unknown, t.muted),
@@ -2534,14 +2534,14 @@ impl NextView {
         s.queue
             .sources
             .iter()
-            .filter_map(|(_, s)| ngt_core::session::rate_hold(s.as_ref()?, now_ms))
+            .filter_map(|(_, s)| gic_core::session::rate_hold(s.as_ref()?, now_ms))
             .max()
     }
 
     /// Each PR search read every match, and GitHub gave none (NEX-452).
     fn no_prs_at_all(&self) -> bool {
         self.shown.as_ref().is_some_and(|s| {
-            let none = |sync: &Option<ngt_core::cache::SyncStatus>| {
+            let none = |sync: &Option<gic_core::cache::SyncStatus>| {
                 (sync.as_ref()).is_some_and(|s| s.complete == Some(true) && s.total == Some(0))
             };
             !s.queue.sources.is_empty() && s.queue.sources.iter().all(|(_, s)| none(s))
@@ -2554,7 +2554,7 @@ impl NextView {
             return (0, 0);
         };
         // The issue searches too (NEX-426).
-        let syncs: Vec<Option<&ngt_core::cache::SyncStatus>> = s
+        let syncs: Vec<Option<&gic_core::cache::SyncStatus>> = s
             .queue
             .sources
             .iter()
@@ -2604,7 +2604,7 @@ impl Component for NextView {
         NAME
     }
 
-    fn outside_scope(&self, scope: &ngt_core::scope::Scope) -> bool {
+    fn outside_scope(&self, scope: &gic_core::scope::Scope) -> bool {
         // NEX-440: the census is mine alone; the scope does not narrow it.
         if self.shipping().is_some() {
             return false;
@@ -2615,18 +2615,18 @@ impl Component for NextView {
         (self.query.as_ref()).is_some_and(|q| scope.asked_outside(q.applied()))
     }
 
-    fn scope_tally(&self) -> Option<ngt_core::scope::Tally> {
+    fn scope_tally(&self) -> Option<gic_core::scope::Tally> {
         self.shipping().is_none().then_some(())?;
         if let Some(f) = self.following() {
             let asked = f.query().into_iter().flat_map(|q| q.applied().full_repos());
-            let mut tally = ngt_core::scope::Tally::new(asked.map(str::to_owned));
+            let mut tally = gic_core::scope::Tally::new(asked.map(str::to_owned));
             f.all().for_each(|(repo, who)| tally.add(repo, who));
             return Some(tally);
         }
         self.shown.as_ref()?;
         let filter = self.query.as_ref().map(FilterLine::applied);
         let now = self.now_ms.get();
-        let mut tally = ngt_core::scope::Tally::new(
+        let mut tally = gic_core::scope::Tally::new(
             filter
                 .into_iter()
                 .flat_map(|f| f.full_repos().map(str::to_owned)),
@@ -2687,7 +2687,7 @@ impl Component for NextView {
     /// PR rows below it; the way the cursor moves stays as it was among
     /// the PRs (review of #736).
     fn wants_prefetch(&mut self) -> Option<Command> {
-        use ngt_core::cache::PrefetchWant;
+        use gic_core::cache::PrefetchWant;
         let len = self.passing.len();
         let ahead = match (self.here_row(), self.row_below()) {
             (None, Some(k)) => super::prefetch::below(k, len).collect(),
@@ -2812,7 +2812,7 @@ impl Component for NextView {
         ]
     }
 
-    fn place_note(&self, now_ms: i64, scope: &ngt_core::scope::Active) -> Option<String> {
+    fn place_note(&self, now_ms: i64, scope: &gic_core::scope::Active) -> Option<String> {
         let q = &self.shown.as_ref()?.queue;
         let under = match self.query.as_ref().map(FilterLine::applied) {
             Some(f) => self.scope.under(f),
@@ -2843,7 +2843,7 @@ impl Component for NextView {
         Some(key.to_owned())
     }
 
-    fn chosen_pr(&self) -> Option<&ngt_core::cache::PrSummary> {
+    fn chosen_pr(&self) -> Option<&gic_core::cache::PrSummary> {
         if self.shipping().is_some() {
             return None;
         }
@@ -3120,7 +3120,7 @@ impl Component for NextView {
                 let i = &r.issue;
                 return match index {
                     OPEN => Action::OpenIssue(
-                        Box::new(ngt_core::grammar::IssueTarget::Id(i.id.clone())),
+                        Box::new(gic_core::grammar::IssueTarget::Id(i.id.clone())),
                         Some(Box::new(i.clone())),
                     ),
                     BROWSE => Action::Send(Command::Browse(Page::Issue {
@@ -3303,7 +3303,7 @@ impl Component for NextView {
         self.following().is_some()
     }
 
-    fn follow_key(&self) -> Option<ngt_core::follows::Key> {
+    fn follow_key(&self) -> Option<gic_core::follows::Key> {
         self.following()?.chosen_key()
     }
 
@@ -3471,7 +3471,7 @@ impl Component for NextView {
                 let what = "No open PR of yours, and none asks for your review";
                 lines.push(form::says(
                     what,
-                    &[("ngt demo", "in a shell shows ngt with demo data")],
+                    &[("gic demo", "in a shell shows gic with demo data")],
                     t,
                 ));
             }

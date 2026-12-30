@@ -1,0 +1,65 @@
+[package]
+name = "git-console"
+description = "Follow every change on GitHub, from review to release, in your terminal"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+homepage = "https://github.com/git-console/git-console#readme"
+repository.workspace = true
+publish.workspace = true
+# As LICENSE-MIT names them.
+authors = ["The Git Console contributors"]
+readme = "../../README.md"
+keywords = ["github", "pull-requests", "code-review", "tui", "cli"]
+categories = ["command-line-utilities", "development-tools"]
+
+# The command is short, the package says the name (ADR 0043).
+[[bin]]
+name = "gic"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+clap_complete.workspace = true
+gic-cli.workspace = true
+gic-core.workspace = true
+gic-github.workspace = true
+gic-mcp.workspace = true
+gic-proto.workspace = true
+gic-tui.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+serde_json.workspace = true
+
+# `watch mine` ends when nobody reads its output (ADR 0015).
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = ["event"] }
+
+[dev-dependencies]
+crossterm.workspace = true
+futures-core.workspace = true
+insta.workspace = true
+jiff.workspace = true
+ratatui.workspace = true
+secrecy.workspace = true
+vt100.workspace = true
+httpmock.workspace = true
+
+# The terminal tests drive a pty (Unix only).
+[target.'cfg(unix)'.dev-dependencies]
+rustix = { workspace = true, features = ["pty", "termios", "process"] }
+
+[lints]
+workspace = true
+
+# The workspace sets `publish = false`. dist skips such crates unless told.
+[package.metadata.dist]
+dist = true
+
+# cargo-binstall (NEX-165): no QuickInstall fallback. It can send the crate
+# name, version and target to a telemetry endpoint, and gic sends none.
+# The release archives already have the names binstall tries by default.
+[package.metadata.binstall]
+disabled-strategies = ["quick-install"]

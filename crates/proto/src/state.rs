@@ -66,7 +66,7 @@ text_enum!(
 text_enum!(
     /// GitHub `mergeable`: whether the head merges into the base without
     /// conflicts (NEX-160). `Unknown` is GitHub's own answer: it is still
-    /// checking (it computes this lazily). A value ngt has not read is
+    /// checking (it computes this lazily). A value gic has not read is
     /// `Option::None`, never `Unknown`.
     Mergeable {
         Mergeable = "mergeable",
@@ -80,7 +80,7 @@ text_enum!(
     /// account (NEX-237): GitHub's `__typename`. `User` and `Mannequin`
     /// (an imported user) are `User`; `Bot` (an app, such as Copilot or
     /// Dependabot) is `Bot`. `Unknown`: no account given, a type new to
-    /// ngt, or not asked. Never read from a login, a name or a text. A
+    /// gic, or not asked. Never read from a login, a name or a text. A
     /// deleted account is GitHub's `ghost` user: a user.
     AuthorKind {
         User = "user",

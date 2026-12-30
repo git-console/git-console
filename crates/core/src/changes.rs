@@ -8,7 +8,7 @@ use crate::cache::{CheckKind, CheckRecord, PrDetailView, PrDetailsView, PrSummar
 use crate::checks::Outcome;
 use crate::ci::{CiNow, Why};
 use crate::review::ReviewNow;
-use ngt_proto::{CiState, Mergeable, PrId, PrState, ReviewDecision};
+use gic_proto::{CiState, Mergeable, PrId, PrState, ReviewDecision};
 
 /// How a row changed, the most urgent first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -210,7 +210,7 @@ pub fn check_id(c: &CheckRecord) -> CheckId {
     )
 }
 
-/// `id` as a check stored before ngt read apps holds it (NEX-396).
+/// `id` as a check stored before gic read apps holds it (NEX-396).
 pub fn without_app(id: &CheckId) -> CheckId {
     (id.0, id.1.clone(), id.2.clone(), id.3.clone(), None)
 }
@@ -221,7 +221,7 @@ pub fn without_app(id: &CheckId) -> CheckId {
 /// can leave a read and come back: only a check never seen is new (an
 /// update). One that failed since a known state escalates. While no
 /// check was seen, a read marks nothing, as a first read. `seen` takes
-/// in `new`. A check seen with no app (stored before ngt read apps,
+/// in `new`. A check seen with no app (stored before gic read apps,
 /// NEX-396) is the same check as the read that brings its app.
 pub fn checks(
     seen: &mut std::collections::HashMap<CheckId, Outcome>,
@@ -823,7 +823,7 @@ mod tests {
         crate::cache::ConversationComment {
             db_id,
             author_login: Some("sam".into()),
-            author_kind: ngt_proto::AuthorKind::User,
+            author_kind: gic_proto::AuthorKind::User,
             body: String::new(),
             created_at_ms: at,
             minimized: false,
@@ -834,7 +834,7 @@ mod tests {
     fn review(who: &str, state: &str, at: i64) -> ReviewRecord {
         ReviewRecord {
             author_login: Some(who.into()),
-            author_kind: ngt_proto::AuthorKind::User,
+            author_kind: gic_proto::AuthorKind::User,
             state: state.into(),
             submitted_at_ms: Some(at),
             body: None,
@@ -1186,7 +1186,7 @@ mod tests {
     }
 
     /// CI that was not known turning red is no escalation: it was not
-    /// read before, so nothing changed that ngt saw.
+    /// read before, so nothing changed that gic saw.
     #[test]
     fn unknown_ci_turning_red_is_no_escalation() {
         let mut was = details(None, None, "a");

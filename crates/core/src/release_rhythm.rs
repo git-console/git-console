@@ -11,11 +11,11 @@
 //!   goes on past the reach until the list holds `READ_LINES` batches of
 //!   releases that can start a line (`read_enough`), whatever their age,
 //!   at most 4 pages: the window comes from the data, not from the
-//!   calendar. Only the part of the list that ngt read whole counts: from
+//!   calendar. Only the part of the list that gic read whole counts: from
 //!   `tags_complete_from_ms` to the read. A list that was never read gives
 //!   no number, never "no releases".
 //! - Only stable releases count. A prerelease is left out and counted
-//!   apart (`prerelease`). ngt never stores a draft. A moving tag
+//!   apart (`prerelease`). gic never stores a draft. A moving tag
 //!   (nightly, latest) is left out (`moving`).
 //! - A line, by one rule for the whole repo (`by_version`, re-review of
 //!   #979): when every stable release in the whole part that does not
@@ -101,7 +101,7 @@ const DAY_MS: i64 = 86_400_000;
 /// A tag name that parses as semver (#879): `1.35.8` or `v1.35.8`, each
 /// number without a leading zero, then the end or a part after `-` or
 /// `+`. `(major, minor, patch)`. A name with another prefix (`pkg@1.2.3`,
-/// `jq-1.8.1`) is not semver: ngt reads no package from a name.
+/// `jq-1.8.1`) is not semver: gic reads no package from a name.
 pub fn semver(name: &str) -> Option<(u64, u64, u64)> {
     let rest = name.strip_prefix('v').unwrap_or(name);
     let end = rest.find(['-', '+']).unwrap_or(rest.len());
@@ -193,7 +193,7 @@ fn line_of(t: &StoredTag, version: bool) -> Option<(Line, bool)> {
     Some(((Kind::Point, commits, 0), p.known?))
 }
 
-/// What ngt can say about how often a repo releases.
+/// What gic can say about how often a repo releases.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Rhythm {
     /// The list of releases was never read.
@@ -251,7 +251,7 @@ pub struct Usual {
     /// The newest line start in the window, and its publish time.
     pub last_tag: String,
     pub last_at_ms: i64,
-    /// When ngt read the list: every time here is as of it.
+    /// When gic read the list: every time here is as of it.
     pub read_ms: i64,
 }
 

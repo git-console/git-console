@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "unicode.screen(200, 50)"
 ---
-" ngt · scope people · overlap                                                                                                                                          ✗ data from 2m ago · sync failed "
+" gic · scope people · overlap                                                                                                                                          ✗ data from 2m ago · sync failed "
 "                                                                                                                                                                                                        "
 "  CONTEXT                               NAVIGATE                        ACT                             VIEW                            GO TO                           MORE                            "
 "  account  torben@github.com            j/k   move                      o open in browser               r      sync                     : command       A activity      I issues                        "

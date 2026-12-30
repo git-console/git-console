@@ -2,7 +2,7 @@
 //! `docs/specs/follow.md`, section 2). Types alone: the pass that fills
 //! them comes with the log.
 
-use ngt_proto::{IssueId, PrId};
+use gic_proto::{IssueId, PrId};
 
 use crate::cache::{PrSummary, StoredIssue};
 use crate::issues::{self, Fix, FixPr, FixState};
@@ -35,7 +35,7 @@ impl FollowedView {
     }
 
     /// What is off track of the followed changes that `scope` holds: the
-    /// top line's count, by the marks of `ngt status` (#911). `None`: no
+    /// top line's count, by the marks of `gic status` (#911). `None`: no
     /// pass has ended, so it is not known.
     pub fn off_track(&self, scope: Option<&Scope>) -> Option<OffTrack> {
         self.read_at_ms?;
@@ -239,7 +239,7 @@ impl FollowedRow {
             What::Pr(_, Some(pr)) => Who::of_pr(pr),
             What::Issue(_, Some(i)) => Who::of_issue(i),
             What::Pr(_, None) | What::Issue(_, None) => {
-                Who::author(None, ngt_proto::AuthorKind::Unknown)
+                Who::author(None, gic_proto::AuthorKind::Unknown)
             }
         }
     }
@@ -415,7 +415,7 @@ pub(crate) mod tests {
         let mut pr = crate::overlap::tests::summary(1, number, 1);
         pr.author_login = Some("kim".into());
         if !matches!(why, Off::LeftQueue(_)) {
-            pr.state = ngt_proto::PrState::Merged;
+            pr.state = gic_proto::PrState::Merged;
         }
         let known = world::pr_view(Time::live(NOW - MIN), 4790).standing;
         FollowedRow {
@@ -447,7 +447,7 @@ pub(crate) mod tests {
 
     /// #670: the top line's count: off track, not muted, in the scope. One
     /// whose track is not known does not count, and makes the count a
-    /// floor, as in `ngt status`; so does a set that is not whole. With no
+    /// floor, as in `gic status`; so does a set that is not whole. With no
     /// pass it is not known. It is old once all that it counts is old.
     #[test]
     fn the_count_of_what_is_off_track_is_of_known_facts() {
@@ -506,7 +506,7 @@ pub(crate) mod tests {
         let What::Pr(id, _) = &mut twin.what else {
             unreachable!()
         };
-        id.host = ngt_proto::Host::parse("ghe.example.com").unwrap();
+        id.host = gic_proto::Host::parse("ghe.example.com").unwrap();
         v.rows.push(twin);
         assert_eq!(Refs::of(&v).unwrap().follows("o/r1", 1), None);
         v.problem = Some("cannot read the follow file".into());

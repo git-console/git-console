@@ -17,12 +17,12 @@ mod queue;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent};
-use ngt_tui::terminal::draw_synced;
+use gic_tui::terminal::draw_synced;
 
 const BUDGET: Duration = Duration::from_millis(16);
 
 /// Timing tests run one at a time: in parallel they share the CPU, and a
-/// test measures its neighbours (as in `crates/ngt/tests/terminal.rs`).
+/// test measures its neighbours (as in `crates/gic/tests/terminal.rs`).
 static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 // Test only: the lock orders whole tests, never a frame.
@@ -61,7 +61,7 @@ fn a_keystroke_repaints_within_budget() {
 fn a_keystroke_with_a_built_in_theme_repaints_within_budget() {
     let _serial = serial();
     let (mut app, mut term) = queue::app_with_full_list();
-    app.set_look(ngt_core::config::ThemeName::Kanagawa);
+    app.set_look(gic_core::config::ThemeName::Kanagawa);
     assert!(app.painted());
     let keys = [
         KeyCode::Char('j'),
@@ -110,7 +110,7 @@ fn a_filter_keystroke_repaints_within_budget() {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn a_keystroke_under_a_scope_repaints_within_budget() {
-    use ngt_core::scope::{Active, Scope};
+    use gic_core::scope::{Active, Scope};
     let _serial = serial();
     let (mut app, mut term) = queue::app_with_full_list();
     let scope = |filter: &str| Active::On(std::sync::Arc::new(Scope::parse(None, filter).unwrap()));
@@ -118,12 +118,12 @@ fn a_keystroke_under_a_scope_repaints_within_budget() {
         "org:example-org|other-org -repo:example-org/service-01|example-org/service-02 -repo:svc",
     );
     let narrow = scope("repo:example-org/service-03|example-org/service-04");
-    app.update(&ngt_core::session::Update::Scope(wide.clone()));
+    app.update(&gic_core::session::Update::Scope(wide.clone()));
     let mut times = typed_filter(&mut app, &mut term, "refresh path retries 12");
     for i in 0..40 {
         let start = Instant::now();
         let next = if i % 2 == 0 { &narrow } else { &wide };
-        app.update(&ngt_core::session::Update::Scope(next.clone()));
+        app.update(&gic_core::session::Update::Scope(next.clone()));
         draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
         times.push(start.elapsed());
     }
@@ -137,9 +137,9 @@ fn a_keystroke_under_a_scope_repaints_within_budget() {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn tab_counts_at_the_section_limit_repaint_within_budget() {
-    use ngt_core::cache::SectionSize;
-    use ngt_core::scope::{Active, Scope};
-    use ngt_core::session::{LIST_LIMIT, Section, Update};
+    use gic_core::cache::SectionSize;
+    use gic_core::scope::{Active, Scope};
+    use gic_core::session::{LIST_LIMIT, Section, Update};
     let _serial = serial();
     let mut sections = Section::defaults();
     for i in sections.len()..9 {
@@ -154,7 +154,7 @@ fn tab_counts_at_the_section_limit_repaint_within_budget() {
             key: s.key.clone(),
             sync: view.sync.clone(),
             rows_of: (0..LIST_LIMIT)
-                .map(|r| ngt_core::scope::RowsOf::of_repo(format!("example-org/service-{r:04}"), 1))
+                .map(|r| gic_core::scope::RowsOf::of_repo(format!("example-org/service-{r:04}"), 1))
                 .collect(),
         })
         .collect();
@@ -189,7 +189,7 @@ fn tab_counts_at_the_section_limit_repaint_within_budget() {
 /// The selected row's text on a 200x50 frame: the row in reverse video,
 /// up to the preview (NEX-254), whose text beside it changes when the
 /// row moves.
-fn selected_row(app: &ngt_tui::app::App) -> Option<String> {
+fn selected_row(app: &gic_tui::app::App) -> Option<String> {
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 50)).unwrap();
     term.draw(|f| app.render(f)).unwrap();
     let buf = term.backend().buffer();
@@ -227,7 +227,7 @@ fn a_section_arriving_under_a_filter_and_a_selection_repaints_within_budget() {
     }
     draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
     let chosen = selected_row(&app).expect("a selected row");
-    let mut prs: Vec<_> = (0..ngt_core::session::LIST_LIMIT as u64)
+    let mut prs: Vec<_> = (0..gic_core::session::LIST_LIMIT as u64)
         .map(queue::pr)
         .collect();
     let mut times = Vec::new();
@@ -236,7 +236,7 @@ fn a_section_arriving_under_a_filter_and_a_selection_repaints_within_budget() {
         let mut new = queue::pr(1_120 + page);
         new.updated_at_ms = queue::NOW + 1 + page as i64;
         prs.insert(0, new);
-        prs.truncate(ngt_core::session::LIST_LIMIT);
+        prs.truncate(gic_core::session::LIST_LIMIT);
         let update = queue::review_queue(prs.clone());
         let start = Instant::now();
         app.update(&update);
@@ -288,7 +288,7 @@ fn a_filter_keystroke_with_state_tokens_repaints_within_budget() {
 fn a_bar_keystroke_with_full_values_repaints_within_budget() {
     let _serial = serial();
     let (mut app, mut term) = queue::app_with_full_list();
-    let values = ngt_core::complete::Values {
+    let values = gic_core::complete::Values {
         repos: (0..1_000)
             .map(|n| format!("example-org/service-{n}"))
             .collect(),
@@ -303,7 +303,7 @@ fn a_bar_keystroke_with_full_values_repaints_within_budget() {
             .collect(),
         labels: Vec::new(),
     };
-    app.update(&ngt_core::session::Update::Values(std::sync::Arc::new(
+    app.update(&gic_core::session::Update::Values(std::sync::Arc::new(
         values,
     )));
     let mut times: Vec<Duration> = Vec::new();
@@ -346,7 +346,7 @@ fn a_bar_keystroke_with_the_most_paths_repaints_within_budget() {
     'tree: for a in 0..40 {
         for b in 0..25 {
             for c in 0..40 {
-                if paths.len() == ngt_core::complete::PATHS_KEPT {
+                if paths.len() == gic_core::complete::PATHS_KEPT {
                     break 'tree;
                 }
                 paths.push(format!(
@@ -357,9 +357,9 @@ fn a_bar_keystroke_with_the_most_paths_repaints_within_budget() {
             }
         }
     }
-    assert_eq!(paths.len(), ngt_core::complete::PATHS_KEPT);
+    assert_eq!(paths.len(), gic_core::complete::PATHS_KEPT);
     paths.sort_unstable();
-    let key = |app: &mut ngt_tui::app::App, c: char| {
+    let key = |app: &mut gic_tui::app::App, c: char| {
         app.handle_key(KeyEvent::from(KeyCode::Char(c)));
     };
     let mut times: Vec<Duration> = Vec::new();
@@ -368,8 +368,8 @@ fn a_bar_keystroke_with_the_most_paths_repaints_within_budget() {
         for c in "xray path org/big ".chars() {
             key(&mut app, c);
         }
-        app.update(&ngt_core::session::Update::RepoPaths(std::sync::Arc::new(
-            ngt_core::complete::RepoPaths {
+        app.update(&gic_core::session::Update::RepoPaths(std::sync::Arc::new(
+            gic_core::complete::RepoPaths {
                 repo: "org/big".into(),
                 paths: paths.clone(),
                 cut: true,
@@ -395,8 +395,8 @@ fn a_bar_keystroke_with_the_most_paths_repaints_within_budget() {
     for c in "xray path org/big generated/fixture-4999".chars() {
         key(&mut app, c);
     }
-    app.update(&ngt_core::session::Update::RepoPaths(std::sync::Arc::new(
-        ngt_core::complete::RepoPaths {
+    app.update(&gic_core::session::Update::RepoPaths(std::sync::Arc::new(
+        gic_core::complete::RepoPaths {
             repo: "org/big".into(),
             paths,
             cut: true,
@@ -423,7 +423,7 @@ fn a_bar_keystroke_with_the_most_paths_repaints_within_budget() {
 fn opening_the_palette_with_full_values_repaints_within_budget() {
     let _serial = serial();
     let (mut app, mut term) = queue::app_with_full_list();
-    let values = ngt_core::complete::Values {
+    let values = gic_core::complete::Values {
         repos: (0..1_000)
             .map(|n| format!("example-org/service-{n}"))
             .collect(),
@@ -438,15 +438,15 @@ fn opening_the_palette_with_full_values_repaints_within_budget() {
             .collect(),
         labels: (0..500).map(|n| format!("area: service {n}")).collect(),
     };
-    app.update(&ngt_core::session::Update::Values(std::sync::Arc::new(
+    app.update(&gic_core::session::Update::Values(std::sync::Arc::new(
         values,
     )));
-    let history = (0..ngt_core::history::MAX_LINES)
+    let history = (0..gic_core::history::MAX_LINES)
         .map(|n| format!("pr show org/repo-{n}#{n} --section 'My PRs'"))
         .collect();
-    app.update(&ngt_core::session::Update::History(history));
+    app.update(&gic_core::session::Update::History(history));
     let mut times: Vec<Duration> = Vec::new();
-    let mut timed = |app: &mut ngt_tui::app::App, key: KeyEvent| {
+    let mut timed = |app: &mut gic_tui::app::App, key: KeyEvent| {
         let start = Instant::now();
         app.handle_key(key);
         draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
@@ -478,7 +478,7 @@ fn opening_the_palette_with_full_values_repaints_within_budget() {
 fn a_filter_keystroke_with_full_values_repaints_within_budget() {
     let _serial = serial();
     let (mut app, mut term) = queue::app_with_full_list();
-    let values = ngt_core::complete::Values {
+    let values = gic_core::complete::Values {
         repos: (0..1_000)
             .map(|n| format!("example-org/service-{n}"))
             .collect(),
@@ -486,11 +486,11 @@ fn a_filter_keystroke_with_full_values_repaints_within_budget() {
         prs: Vec::new(),
         labels: (0..500).map(|n| format!("area: service {n}")).collect(),
     };
-    app.update(&ngt_core::session::Update::Values(std::sync::Arc::new(
+    app.update(&gic_core::session::Update::Values(std::sync::Arc::new(
         values,
     )));
     let mut times = typed_filter(&mut app, &mut term, "repo:service-9 label:serv @author-4");
-    let mut timed = |app: &mut ngt_tui::app::App, key: KeyEvent| {
+    let mut timed = |app: &mut gic_tui::app::App, key: KeyEvent| {
         let start = Instant::now();
         app.handle_key(key);
         draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
@@ -517,10 +517,10 @@ fn a_filter_keystroke_with_full_values_repaints_within_budget() {
 fn a_bar_keystroke_repaints_within_budget() {
     let _serial = serial();
     let (mut app, mut term) = queue::app_with_full_list();
-    let history = (0..ngt_core::history::MAX_LINES)
+    let history = (0..gic_core::history::MAX_LINES)
         .map(|n| format!("pr show org/repo-{n}#{n} --section 'My PRs'"))
         .collect();
-    app.update(&ngt_core::session::Update::History(history));
+    app.update(&gic_core::session::Update::History(history));
     app.handle_key(KeyEvent::from(KeyCode::Char(':')));
     let text = "pr list --section my";
     let mut times: Vec<Duration> = Vec::new();
@@ -540,9 +540,9 @@ fn a_bar_keystroke_repaints_within_budget() {
 
 /// Each key of `/`, `text` typed, every letter deleted again and Esc,
 /// ten times over: how long each took to its frame (NEX-159).
-fn typed_filter(app: &mut ngt_tui::app::App, term: &mut queue::Sink, text: &str) -> Vec<Duration> {
+fn typed_filter(app: &mut gic_tui::app::App, term: &mut queue::Sink, text: &str) -> Vec<Duration> {
     let mut times = Vec::new();
-    let mut timed = |app: &mut ngt_tui::app::App, key: KeyEvent| {
+    let mut timed = |app: &mut gic_tui::app::App, key: KeyEvent| {
         let start = Instant::now();
         app.handle_key(key);
         draw_synced(term, |f| app.render_linked(f)).unwrap();
@@ -571,7 +571,7 @@ fn typed_filter(app: &mut ngt_tui::app::App, term: &mut queue::Sink, text: &str)
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn many_alike_repos_repaint_within_budget() {
-    use ngt_core::session::Update;
+    use gic_core::session::Update;
     let _serial = serial();
     let pr = |i: usize| {
         let mut pr = queue::pr(i as u64);
@@ -580,8 +580,8 @@ fn many_alike_repos_repaint_within_budget() {
         pr.pr_ref.number = [7, 42, 512, 9_311][i % 4];
         pr
     };
-    let prs: Vec<_> = (0..ngt_core::session::LIST_LIMIT).map(pr).collect();
-    let alike = |what: &str, app: &mut ngt_tui::app::App, update: Update| {
+    let prs: Vec<_> = (0..gic_core::session::LIST_LIMIT).map(pr).collect();
+    let alike = |what: &str, app: &mut gic_tui::app::App, update: Update| {
         let (mut wide, mut narrow) = (queue::sink(200, 50), queue::sink(80, 24));
         let (mut arrivals, mut resizes) = (Vec::new(), Vec::new());
         for _ in 0..RUNS {
@@ -621,14 +621,14 @@ fn many_alike_repos_repaint_within_budget() {
         app.handle_key(KeyEvent::from(KeyCode::Char(c)));
     }
     app.handle_key(KeyEvent::from(KeyCode::Enter));
-    let mine = prs.into_iter().map(|pr| ngt_core::ci::BoardRow {
+    let mine = prs.into_iter().map(|pr| gic_core::ci::BoardRow {
         pr,
-        ci: ngt_proto::CiState::Failure,
+        ci: gic_proto::CiState::Failure,
         detail: None,
     });
-    let board = ngt_core::ci::CiBoard {
+    let board = gic_core::ci::CiBoard {
         mine: mine.collect(),
-        mine_total: ngt_core::session::LIST_LIMIT,
+        mine_total: gic_core::session::LIST_LIMIT,
         ..Default::default()
     };
     let board = Update::CiBoard(std::sync::Arc::new(board));
@@ -669,9 +669,9 @@ fn within_budget(what: &str, mut times: Vec<Duration>) {
 /// `update` arrives `RUNS` times: how long each took to its frame. The
 /// app takes the same answer in again in full, as it takes a new one.
 fn timed_arrivals(
-    app: &mut ngt_tui::app::App,
+    app: &mut gic_tui::app::App,
     term: &mut queue::Sink,
-    update: &ngt_core::session::Update,
+    update: &gic_core::session::Update,
 ) -> Vec<Duration> {
     (0..RUNS)
         .map(|_| {
@@ -686,7 +686,7 @@ fn timed_arrivals(
 /// `key` opens a tab and `back` leaves it, `RUNS` times: how long each
 /// `key` took to its frame. The tab shows at the end.
 fn timed_switches(
-    app: &mut ngt_tui::app::App,
+    app: &mut gic_tui::app::App,
     term: &mut queue::Sink,
     key: char,
     back: char,
@@ -733,10 +733,10 @@ fn timed_in_fresh_views<V, const N: usize>(
 /// screen must show the filter and `shows`, or the gate times nothing.
 fn filter_budget(
     what: &str,
-    app: &mut ngt_tui::app::App,
+    app: &mut gic_tui::app::App,
     term: &mut queue::Sink,
     (text, shows): (&str, &str),
-    arrive: &ngt_core::session::Update,
+    arrive: &gic_core::session::Update,
 ) {
     within_budget(
         &format!("{what}: filter keys"),
@@ -786,10 +786,10 @@ fn filter_budget(
 /// The full list, with each row its own author (`author-1` is a part of
 /// `author-10`, so each facet's word keeps several rows) and three of 300
 /// labels: the most facets a list can have.
-fn app_with_many_facets() -> (ngt_tui::app::App, queue::Sink) {
-    use ngt_core::cache::Label;
+fn app_with_many_facets() -> (gic_tui::app::App, queue::Sink) {
+    use gic_core::cache::Label;
     let (mut app, mut term) = queue::app_with_full_list();
-    let rows: Vec<_> = (0..ngt_core::session::LIST_LIMIT as u64)
+    let rows: Vec<_> = (0..gic_core::session::LIST_LIMIT as u64)
         .map(|i| {
             let mut p = queue::pr(i);
             p.author_login = Some(format!("author-{i}"));
@@ -807,9 +807,9 @@ fn app_with_many_facets() -> (ngt_tui::app::App, queue::Sink) {
             p
         })
         .collect();
-    app.update(&ngt_core::session::Update::Section(
-        ngt_core::cache::SectionView {
-            key: ngt_core::session::Section::review_queue().key,
+    app.update(&gic_core::session::Update::Section(
+        gic_core::cache::SectionView {
+            key: gic_core::session::Section::review_queue().key,
             sync: None,
             prs: rows,
         },
@@ -829,7 +829,7 @@ fn the_facet_popup_at_the_list_limit_repaints_within_budget() {
     let _serial = serial();
     let (mut app, mut term) = app_with_many_facets();
     let mut times: Vec<Duration> = Vec::new();
-    let mut timed = |app: &mut ngt_tui::app::App, key: KeyEvent| {
+    let mut timed = |app: &mut gic_tui::app::App, key: KeyEvent| {
         let start = Instant::now();
         app.handle_key(key);
         draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
@@ -887,7 +887,7 @@ fn sorting_the_list_at_its_limit_repaints_within_budget() {
     let mut times: Vec<Duration> = Vec::new();
     for _ in 0..10 {
         // Each order, then "reverse".
-        for at in 0..=ngt_core::sort::By::ALL.len() {
+        for at in 0..=gic_core::sort::By::ALL.len() {
             for key in std::iter::once(KeyCode::Char('s'))
                 .chain(std::iter::repeat_n(KeyCode::Char('j'), at))
                 .chain(std::iter::once(KeyCode::Enter))
@@ -915,7 +915,7 @@ fn sorting_the_list_at_its_limit_repaints_within_budget() {
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn a_keystroke_in_a_large_diff_repaints_within_budget() {
     let _serial = serial();
-    use ngt_core::diff::{FileDiff, FileStatus, PrDiff};
+    use gic_core::diff::{FileDiff, FileStatus, PrDiff};
     let (mut app, mut term) = queue::app_with_full_list();
     app.handle_key(KeyEvent::from(KeyCode::Enter));
     // 50 files of 100 lines each: 5,000 lines. Two in three are a
@@ -950,7 +950,7 @@ fn a_keystroke_in_a_large_diff_repaints_within_budget() {
     let id = queue::pr(0).id;
     // Parsing and word-level changes run once, in the session's worker
     // (NEX-109); the view only takes the rows in.
-    let rows = std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(PrDiff {
+    let rows = std::sync::Arc::new(gic_core::diff::rows::DiffRows::new(PrDiff {
         head_oid: "a".repeat(40),
         base_oid: "b".repeat(40),
         base_ref: None,
@@ -959,7 +959,7 @@ fn a_keystroke_in_a_large_diff_repaints_within_budget() {
         fetched_at_ms: 0,
         blob_oids_known: true,
     }));
-    let arrival = ngt_core::session::Update::Diff {
+    let arrival = gic_core::session::Update::Diff {
         id,
         diff: rows,
         current: true,
@@ -976,11 +976,11 @@ fn a_keystroke_in_a_large_diff_repaints_within_budget() {
         .filter(|l| !l.starts_with('-'))
         .map(|l| format!("{}\n", &l[1..]))
         .collect();
-    let hunks = ngt_core::diff::parse_patch(&patch).unwrap();
-    let colours = ngt_core::syntax::colour_file("file.rs", &hunks, Some(&text))
+    let hunks = gic_core::diff::parse_patch(&patch).unwrap();
+    let colours = gic_core::syntax::colour_file("file.rs", &hunks, Some(&text))
         .unwrap()
         .unwrap();
-    let painted = ngt_core::session::Update::Colours {
+    let painted = gic_core::session::Update::Colours {
         id: queue::pr(0).id,
         head_oid: "a".repeat(40),
         files: (0..50)
@@ -1019,10 +1019,10 @@ fn a_keystroke_in_a_large_diff_repaints_within_budget() {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn a_line_card_on_a_large_diff_repaints_within_budget() {
-    use ngt_core::diff::{FileDiff, FileStatus, PrDiff};
-    use ngt_core::landed::{Placement, PrLink, Release, RevertLink};
-    use ngt_core::session::Update;
-    use ngt_core::xray::line::{
+    use gic_core::diff::{FileDiff, FileStatus, PrDiff};
+    use gic_core::landed::{Placement, PrLink, Release, RevertLink};
+    use gic_core::session::Update;
+    use gic_core::xray::line::{
         Ask, BlameCommit, Blamed, CommitPr, CommitPrs, Origin, Part, Stands, StandsOf, Thread,
         Threads,
     };
@@ -1052,7 +1052,7 @@ fn a_line_card_on_a_large_diff_repaints_within_budget() {
     let id = queue::pr(0).id;
     app.update(&Update::Diff {
         id: id.clone(),
-        diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(PrDiff {
+        diff: std::sync::Arc::new(gic_core::diff::rows::DiffRows::new(PrDiff {
             head_oid: "a".repeat(40),
             base_oid: "b".repeat(40),
             base_ref: None,
@@ -1077,7 +1077,7 @@ fn a_line_card_on_a_large_diff_repaints_within_budget() {
     };
     let thread = Thread {
         author: Some("lena".into()),
-        author_kind: ngt_proto::AuthorKind::User,
+        author_kind: gic_proto::AuthorKind::User,
         text: Some(cut),
         hidden: false,
         resolved: false,
@@ -1097,7 +1097,7 @@ fn a_line_card_on_a_large_diff_repaints_within_budget() {
                     number: 4311,
                     title: Some(long.clone()),
                     author: Some("jo".into()),
-                    author_kind: ngt_proto::AuthorKind::User,
+                    author_kind: gic_proto::AuthorKind::User,
                     merged: true,
                     merged_at_ms: Some(1),
                     merge_oid: None,
@@ -1174,9 +1174,9 @@ fn a_line_card_on_a_large_diff_repaints_within_budget() {
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn a_search_in_a_diff_of_80000_lines_repaints_within_budget() {
     let _serial = serial();
-    use ngt_core::diff::rows::DiffRows;
-    use ngt_core::diff::{FileDiff, FileStatus, PrDiff};
-    use ngt_core::session::{Command, Update};
+    use gic_core::diff::rows::DiffRows;
+    use gic_core::diff::{FileDiff, FileStatus, PrDiff};
+    use gic_core::session::{Command, Update};
     let (mut app, mut term, mut rx) = queue::app_with_full_list_and_commands();
     app.handle_key(KeyEvent::from(KeyCode::Enter));
     app.handle_key(KeyEvent::from(KeyCode::Char('d')));
@@ -1234,7 +1234,7 @@ fn a_search_in_a_diff_of_80000_lines_repaints_within_budget() {
     let lines = rows
         .rows
         .iter()
-        .filter(|r| matches!(r, ngt_core::diff::rows::Row::Line(_)))
+        .filter(|r| matches!(r, gic_core::diff::rows::Row::Line(_)))
         .count();
     assert_eq!(lines, 80_000);
     app.update(&Update::Diff {
@@ -1248,7 +1248,7 @@ fn a_search_in_a_diff_of_80000_lines_repaints_within_budget() {
     // A key, its frame and what the loop sends after it, as the main
     // loop runs them.
     fn step(
-        app: &mut ngt_tui::app::App,
+        app: &mut gic_tui::app::App,
         term: &mut queue::Sink,
         times: &mut Vec<Duration>,
         key: KeyEvent,
@@ -1297,7 +1297,7 @@ fn a_search_in_a_diff_of_80000_lines_repaints_within_budget() {
         let (seq, rows, threads, query) = asked;
         assert_eq!(query, "guard");
         let start = Instant::now();
-        let found = ngt_core::diff::find::search(&rows, &threads, &query);
+        let found = gic_core::diff::find::search(&rows, &threads, &query);
         worker.push(start.elapsed());
         if round == 0 {
             assert_eq!(found.matches, 1_600 + 1_600, "guard and Guard on each line");
@@ -1354,8 +1354,8 @@ fn a_search_in_a_diff_of_80000_lines_repaints_within_budget() {
 
 /// The diff of `queue::app_with_every_thread`'s PR: thread t on line
 /// 10 + t of its own file.
-fn every_thread_diff() -> std::sync::Arc<ngt_core::diff::rows::DiffRows> {
-    use ngt_core::diff::{FileDiff, FileStatus, PrDiff};
+fn every_thread_diff() -> std::sync::Arc<gic_core::diff::rows::DiffRows> {
+    use gic_core::diff::{FileDiff, FileStatus, PrDiff};
     // Every thread's line, and 10 more.
     let n = queue::EVERY_THREAD + 20;
     let lines: Vec<String> = (1..=n)
@@ -1373,7 +1373,7 @@ fn every_thread_diff() -> std::sync::Arc<ngt_core::diff::rows::DiffRows> {
             blob_oid: None,
         })
         .collect();
-    std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(PrDiff {
+    std::sync::Arc::new(gic_core::diff::rows::DiffRows::new(PrDiff {
         head_oid: "a".repeat(40),
         base_oid: "b".repeat(40),
         base_ref: None,
@@ -1394,7 +1394,7 @@ fn a_diff_thread_with_a_huge_first_line_repaints_within_budget() {
     let long = format!("✓{}", "x".repeat(4 * 1024 * 1024));
     let (mut app, mut term) = queue::app_with_every_thread_first(&long);
     app.handle_key(KeyEvent::from(KeyCode::Char('d')));
-    app.update(&ngt_core::session::Update::Diff {
+    app.update(&gic_core::session::Update::Diff {
         id: queue::pr(0).id,
         diff: every_thread_diff(),
         current: true,
@@ -1426,7 +1426,7 @@ fn a_diff_with_every_thread_repaints_within_budget() {
     let _serial = serial();
     let (mut app, mut term) = queue::app_with_every_thread();
     app.handle_key(KeyEvent::from(KeyCode::Char('d')));
-    let arrival = ngt_core::session::Update::Diff {
+    let arrival = gic_core::session::Update::Diff {
         id: queue::pr(0).id,
         diff: every_thread_diff(),
         current: true,
@@ -1508,14 +1508,14 @@ fn the_first_b_on_long_thread_text_repaints_within_budget() {
     assert!((2_000..2_400).contains(&more.len()), "{}", more.len());
     let diff = every_thread_diff();
     // A frame that is due now: the view asks for it while text waits.
-    let due = |app: &ngt_tui::app::App| app.next_frame_ms().is_some_and(|at| at <= queue::NOW);
+    let due = |app: &gic_tui::app::App| app.next_frame_ms().is_some_and(|at| at <= queue::NOW);
     let (mut first, mut rest, mut frames_of) = (Vec::new(), Vec::new(), Vec::new());
     let mut view = None;
     for _ in 0..RUNS {
         drop(view.take());
         let (mut app, mut term) = queue::app_with_every_thread_longer(&more);
         app.handle_key(KeyEvent::from(KeyCode::Char('d')));
-        app.update(&ngt_core::session::Update::Diff {
+        app.update(&gic_core::session::Update::Diff {
             id: queue::pr(0).id,
             diff: std::sync::Arc::clone(&diff),
             current: true,
@@ -1548,7 +1548,7 @@ fn the_first_b_on_long_thread_text_repaints_within_budget() {
     eprintln!("diff with long thread text: frames until all text wrapped: {frames_of:?}");
     assert!(frames_of.iter().all(|n| *n > 10), "{frames_of:?}");
     // All of it shows: the last comment of the last thread is at the end.
-    let screen = |app: &ngt_tui::app::App| {
+    let screen = |app: &gic_tui::app::App| {
         let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 50)).unwrap();
         t.draw(|f| app.render(f)).unwrap();
         t.backend().to_string()
@@ -1616,8 +1616,8 @@ fn a_thread_at_the_limit_unfolds_within_budget() {
     assert!((64_000..65_336).contains(&more.len()), "{}", more.len());
     let diff = every_thread_diff();
     // A frame that is due now: the view asks for it while text waits.
-    let due = |app: &ngt_tui::app::App| app.next_frame_ms().is_some_and(|at| at <= queue::NOW);
-    let screen = |app: &ngt_tui::app::App| {
+    let due = |app: &gic_tui::app::App| app.next_frame_ms().is_some_and(|at| at <= queue::NOW);
+    let screen = |app: &gic_tui::app::App| {
         let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 50)).unwrap();
         t.draw(|f| app.render(f)).unwrap();
         t.backend().to_string()
@@ -1626,7 +1626,7 @@ fn a_thread_at_the_limit_unfolds_within_budget() {
     let open = || {
         let (mut app, mut term) = queue::app_with_one_long_thread(&more);
         app.handle_key(KeyEvent::from(KeyCode::Char('d')));
-        app.update(&ngt_core::session::Update::Diff {
+        app.update(&gic_core::session::Update::Diff {
             id: queue::pr(0).id,
             diff: std::sync::Arc::clone(&diff),
             current: true,
@@ -1636,7 +1636,7 @@ fn a_thread_at_the_limit_unfolds_within_budget() {
         assert!(!due(&app), "nothing waits before the key");
         (app, term)
     };
-    let timed = |app: &mut ngt_tui::app::App, term: &mut queue::Sink, key: KeyCode| {
+    let timed = |app: &mut gic_tui::app::App, term: &mut queue::Sink, key: KeyCode| {
         let start = Instant::now();
         app.handle_key(KeyEvent::from(key));
         draw_synced(term, |f| app.render_linked(f)).unwrap();
@@ -1701,8 +1701,8 @@ fn a_thread_at_the_limit_unfolds_within_budget() {
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn a_big_diff_arrives_and_a_key_repaints_within_budget() {
     let _serial = serial();
-    use ngt_core::diff::rows::DiffRows;
-    use ngt_core::diff::{FileDiff, FileStatus, PrDiff};
+    use gic_core::diff::rows::DiffRows;
+    use gic_core::diff::{FileDiff, FileStatus, PrDiff};
     let (mut app, mut term) = queue::app_with_full_list();
     app.handle_key(KeyEvent::from(KeyCode::Enter));
     app.handle_key(KeyEvent::from(KeyCode::Char('d')));
@@ -1746,7 +1746,7 @@ fn a_big_diff_arrives_and_a_key_repaints_within_budget() {
             eprintln!("big diff: {lines} rows, built by the worker in {worker:?}");
         }
         let start = Instant::now();
-        app.update(&ngt_core::session::Update::Diff {
+        app.update(&gic_core::session::Update::Diff {
             id: queue::pr(0).id,
             diff: rows,
             current: true,
@@ -1771,8 +1771,8 @@ fn a_big_diff_arrives_and_a_key_repaints_within_budget() {
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn the_file_tree_at_its_limit_repaints_within_budget() {
     let _serial = serial();
-    use ngt_core::diff::rows::DiffRows;
-    use ngt_core::diff::{FileDiff, FileStatus, PrDiff, Viewed, ViewedFiles};
+    use gic_core::diff::rows::DiffRows;
+    use gic_core::diff::{FileDiff, FileStatus, PrDiff, Viewed, ViewedFiles};
     let (mut app, mut term) = queue::app_with_full_list();
     app.handle_key(KeyEvent::from(KeyCode::Enter));
     app.handle_key(KeyEvent::from(KeyCode::Char('d')));
@@ -1820,12 +1820,12 @@ fn the_file_tree_at_its_limit_repaints_within_budget() {
     let rows = std::sync::Arc::new(DiffRows::new(diff));
     eprintln!("tree: built by the worker in {:?}", start.elapsed());
     let id = queue::pr(0).id;
-    let diff = ngt_core::session::Update::Diff {
+    let diff = gic_core::session::Update::Diff {
         id: id.clone(),
         diff: rows,
         current: true,
     };
-    let viewed = ngt_core::session::Update::Viewed {
+    let viewed = gic_core::session::Update::Viewed {
         id,
         viewed: std::sync::Arc::new(viewed),
     };
@@ -1865,12 +1865,12 @@ fn the_file_tree_at_its_limit_repaints_within_budget() {
 /// each key fit one frame. Returns the screen at the end.
 fn diff_budget(
     what: &str,
-    files: Vec<ngt_core::diff::FileDiff>,
+    files: Vec<gic_core::diff::FileDiff>,
     first: &[KeyEvent],
     keys: &[KeyEvent],
 ) -> String {
-    use ngt_core::diff::PrDiff;
-    use ngt_core::diff::rows::DiffRows;
+    use gic_core::diff::PrDiff;
+    use gic_core::diff::rows::DiffRows;
     let (mut app, mut term) = queue::app_with_full_list();
     app.handle_key(KeyEvent::from(KeyCode::Enter));
     app.handle_key(KeyEvent::from(KeyCode::Char('d')));
@@ -1883,7 +1883,7 @@ fn diff_budget(
         fetched_at_ms: 0,
         blob_oids_known: true,
     }));
-    let arrival = ngt_core::session::Update::Diff {
+    let arrival = gic_core::session::Update::Diff {
         id: queue::pr(0).id,
         diff: rows,
         current: true,
@@ -1917,8 +1917,8 @@ fn diff_budget(
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn a_diff_of_moved_code_repaints_within_budget() {
     let _serial = serial();
-    use ngt_core::diff::rows::DiffRows;
-    use ngt_core::diff::{FileDiff, FileStatus, PrDiff, moves};
+    use gic_core::diff::rows::DiffRows;
+    use gic_core::diff::{FileDiff, FileStatus, PrDiff, moves};
     let n = moves::MAX_CHANGED / 2;
     let files = |same: bool| -> Vec<FileDiff> {
         [('-', "src/old.rs"), ('+', "src/new.rs")]
@@ -1991,7 +1991,7 @@ fn a_diff_of_moved_code_repaints_within_budget() {
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn a_keystroke_in_a_diff_with_a_huge_line_repaints_within_budget() {
     let _serial = serial();
-    use ngt_core::diff::{FileDiff, FileStatus};
+    use gic_core::diff::{FileDiff, FileStatus};
     let long = format!("✓{}", "x".repeat(4 * 1024 * 1024));
     let table: Vec<String> = (0..20_000)
         .map(|i| format!("+row {i} of a generated table"))
@@ -2040,7 +2040,7 @@ fn a_keystroke_in_a_diff_with_a_huge_line_repaints_within_budget() {
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn a_keystroke_in_a_diff_with_hidden_characters_repaints_within_budget() {
     let _serial = serial();
-    use ngt_core::diff::{FileDiff, FileStatus};
+    use gic_core::diff::{FileDiff, FileStatus};
     let n = 4 * 1024 * 1024 / 12;
     let long = format!("✓{}", "xxxxxx\u{FE01}\u{202E}".repeat(n));
     let files = vec![FileDiff {
@@ -2068,9 +2068,9 @@ fn a_keystroke_in_a_diff_with_hidden_characters_repaints_within_budget() {
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn a_whole_file_around_its_hunks_repaints_within_budget() {
     let _serial = serial();
-    use ngt_core::diff::rows::DiffRows;
-    use ngt_core::diff::{FileDiff, FileStatus, FileText, PrDiff};
-    use ngt_core::session::Update;
+    use gic_core::diff::rows::DiffRows;
+    use gic_core::diff::{FileDiff, FileStatus, FileText, PrDiff};
+    use gic_core::session::Update;
     let line = |n: usize| {
         if n == 7_000 {
             format!("✓{}", "é".repeat(50_000))
@@ -2164,11 +2164,11 @@ fn a_whole_file_around_its_hunks_repaints_within_budget() {
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn a_versions_diff_of_large_blobs_repaints_within_budget() {
     let _serial = serial();
-    use ngt_core::diff::{Blob, FileStatus};
-    use ngt_core::session::Update;
-    use ngt_core::xray::compare::{CompareFile, Lines};
-    use ngt_core::xray::version_diff::{Text, build};
-    use ngt_tui::components::diff::{DiffView, Versions};
+    use gic_core::diff::{Blob, FileStatus};
+    use gic_core::session::Update;
+    use gic_core::xray::compare::{CompareFile, Lines};
+    use gic_core::xray::version_diff::{Text, build};
+    use gic_tui::components::diff::{DiffView, Versions};
     let line = |n: usize, v: &str| format!("    let value_{n} = compute(input, {n}){v}; // code\n");
     let mut old = String::new();
     let mut new = String::new();
@@ -2217,8 +2217,8 @@ fn a_versions_diff_of_large_blobs_repaints_within_budget() {
             start.elapsed()
         );
         // As the session sends it (NEX-347): built off the UI loop.
-        let start_row = ngt_core::xray::compare_diff::rows_start(&diff.rows, 0).unwrap();
-        let whole = std::sync::Arc::new(ngt_core::xray::compare_diff::of(
+        let start_row = gic_core::xray::compare_diff::rows_start(&diff.rows, 0).unwrap();
+        let whole = std::sync::Arc::new(gic_core::xray::compare_diff::of(
             &a,
             &b,
             vec![(f.clone(), Some(diff))],
@@ -2229,7 +2229,7 @@ fn a_versions_diff_of_large_blobs_repaints_within_budget() {
         let ((mut app, mut term), [arrival]) = timed_in_fresh_views(|| {
             let (mut app, mut term) = queue::app_with_full_list();
             app.handle_key(KeyEvent::from(KeyCode::Enter));
-            app.handle_action(ngt_tui::action::Action::Push(Box::new(DiffView::versions(
+            app.handle_action(gic_tui::action::Action::Push(Box::new(DiffView::versions(
                 queue::pr(0),
                 Versions {
                     a: a.clone(),
@@ -2260,7 +2260,7 @@ fn a_versions_diff_of_large_blobs_repaints_within_budget() {
         // The Rust file takes colour; the 4 MiB line is past syntax
         // colour's line limit and stays plain.
         assert_eq!(colours.painted.is_some(), path.ends_with(".rs"), "{what}");
-        let colour_cells = |app: &ngt_tui::app::App| {
+        let colour_cells = |app: &gic_tui::app::App| {
             let mut t =
                 ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 50)).unwrap();
             t.draw(|f| app.render(f)).unwrap();
@@ -2273,7 +2273,7 @@ fn a_versions_diff_of_large_blobs_repaints_within_budget() {
                 .len()
         };
         let before = colour_cells(&app);
-        let colours = std::sync::Arc::new(ngt_core::xray::compare_diff::relative(
+        let colours = std::sync::Arc::new(gic_core::xray::compare_diff::relative(
             path.into(),
             colours,
             start_row,
@@ -2331,13 +2331,13 @@ fn a_versions_diff_of_large_blobs_repaints_within_budget() {
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn a_patch_of_patches_of_large_blobs_repaints_within_budget() {
     let _serial = serial();
-    use ngt_core::diff::FileStatus;
-    use ngt_core::session::Update;
-    use ngt_core::xray::compare::Size;
-    use ngt_core::xray::compare::{CompareFile, Lines};
-    use ngt_core::xray::interdiff::{Patch, build};
-    use ngt_core::xray::version_diff::hunks;
-    use ngt_tui::components::diff::{DiffView, Versions};
+    use gic_core::diff::FileStatus;
+    use gic_core::session::Update;
+    use gic_core::xray::compare::Size;
+    use gic_core::xray::compare::{CompareFile, Lines};
+    use gic_core::xray::interdiff::{Patch, build};
+    use gic_core::xray::version_diff::hunks;
+    use gic_tui::components::diff::{DiffView, Versions};
     let line = |n: usize, v: &str| format!("    let value_{n} = compute(input, {n}){v}; // code\n");
     let (mut a_base, mut a, mut b) = (String::new(), String::new(), String::from("// new\n"));
     let mut n = 0;
@@ -2412,8 +2412,8 @@ fn a_patch_of_patches_of_large_blobs_repaints_within_budget() {
         );
         assert!(diff.rows.rows.len() > 3, "{what}: lines to show");
         // As the session sends it (NEX-347): built off the UI loop.
-        let start_row = ngt_core::xray::compare_diff::rows_start(&diff.rows, 0).unwrap();
-        let whole = std::sync::Arc::new(ngt_core::xray::compare_diff::of(
+        let start_row = gic_core::xray::compare_diff::rows_start(&diff.rows, 0).unwrap();
+        let whole = std::sync::Arc::new(gic_core::xray::compare_diff::of(
             &a,
             &b,
             vec![(f.clone(), Some(diff))],
@@ -2424,7 +2424,7 @@ fn a_patch_of_patches_of_large_blobs_repaints_within_budget() {
         let ((mut app, mut term), [arrival]) = timed_in_fresh_views(|| {
             let (mut app, mut term) = queue::app_with_full_list();
             app.handle_key(KeyEvent::from(KeyCode::Enter));
-            app.handle_action(ngt_tui::action::Action::Push(Box::new(DiffView::versions(
+            app.handle_action(gic_tui::action::Action::Push(Box::new(DiffView::versions(
                 queue::pr(0),
                 Versions {
                     a: a.clone(),
@@ -2453,7 +2453,7 @@ fn a_patch_of_patches_of_large_blobs_repaints_within_budget() {
         eprintln!("{what}: coloured by the worker in {:?}", start.elapsed());
         // The Rust file takes colour; the 4 MiB line stays plain.
         assert_eq!(colours.painted.is_some(), path.ends_with(".rs"), "{what}");
-        let colours = std::sync::Arc::new(ngt_core::xray::compare_diff::relative(
+        let colours = std::sync::Arc::new(gic_core::xray::compare_diff::relative(
             path.into(),
             colours,
             start_row,
@@ -2506,12 +2506,12 @@ fn a_patch_of_patches_of_large_blobs_repaints_within_budget() {
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn a_whole_compare_at_its_limit_repaints_within_budget() {
     let _serial = serial();
-    use ngt_core::diff::{Blob, FileStatus};
-    use ngt_core::session::Update;
-    use ngt_core::xray::compare::{CompareFile, Lines, MAX_FILES};
-    use ngt_core::xray::compare_diff::of;
-    use ngt_core::xray::version_diff::{FilePatch, Text, build};
-    use ngt_tui::components::diff::{DiffView, Versions};
+    use gic_core::diff::{Blob, FileStatus};
+    use gic_core::session::Update;
+    use gic_core::xray::compare::{CompareFile, Lines, MAX_FILES};
+    use gic_core::xray::compare_diff::of;
+    use gic_core::xray::version_diff::{FilePatch, Text, build};
+    use gic_tui::components::diff::{DiffView, Versions};
     let (a, b) = ("a".repeat(40), "b".repeat(40));
     let lines: Vec<String> = (0..100)
         .flat_map(|i| {
@@ -2578,7 +2578,7 @@ fn a_whole_compare_at_its_limit_repaints_within_budget() {
         steps[steps.len() - 1].rows.rows.len(),
         start.elapsed()
     );
-    let screen = |app: &ngt_tui::app::App| {
+    let screen = |app: &gic_tui::app::App| {
         let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 50)).unwrap();
         t.draw(|f| app.render(f)).unwrap();
         t.backend().to_string()
@@ -2588,7 +2588,7 @@ fn a_whole_compare_at_its_limit_repaints_within_budget() {
     let ((mut app, mut term), arrivals) = timed_in_fresh_views(|| {
         let (mut app, mut term) = queue::app_with_full_list();
         app.handle_key(KeyEvent::from(KeyCode::Enter));
-        app.handle_action(ngt_tui::action::Action::Push(Box::new(DiffView::versions(
+        app.handle_action(gic_tui::action::Action::Push(Box::new(DiffView::versions(
             queue::pr(0),
             Versions {
                 a: a.clone(),
@@ -2651,8 +2651,8 @@ fn a_whole_compare_at_its_limit_repaints_within_budget() {
 }
 
 /// GitHub's limit of 3,000 files, as the pane lists them.
-fn most_files() -> Vec<ngt_core::diff::FileDiff> {
-    use ngt_core::diff::{FileDiff, FileStatus};
+fn most_files() -> Vec<gic_core::diff::FileDiff> {
+    use gic_core::diff::{FileDiff, FileStatus};
     (0..3_000)
         .map(|i| FileDiff {
             path: format!("crates/c{}/src/m{}/f{i}.rs", i / 100, i / 10),
@@ -2697,7 +2697,7 @@ fn a_move_in_the_files_pane_repaints_within_budget() {
 }
 
 /// Include opening the picker: it counts the values on a key.
-fn facet_budget(app: &mut ngt_tui::app::App, term: &mut queue::Sink) {
+fn facet_budget(app: &mut gic_tui::app::App, term: &mut queue::Sink) {
     let mut times = Vec::new();
     for _ in 0..20 {
         let start = Instant::now();
@@ -2766,7 +2766,7 @@ fn a_keystroke_in_a_full_activity_feed_repaints_within_budget() {
     within_budget("feed facet first opening after a change", times);
     // Reopening on a remembered value far down the picker must also
     // fit, and the selected value must remain visible after scrolling.
-    let last_ref = format!("feature-{}", ngt_core::events::MAX_FEED_LIMIT - 1);
+    let last_ref = format!("feature-{}", gic_core::events::MAX_FEED_LIMIT - 1);
     app.handle_key(KeyEvent::from(KeyCode::Char('f')));
     for c in last_ref.chars() {
         app.handle_key(KeyEvent::from(KeyCode::Char(c)));
@@ -2810,7 +2810,7 @@ fn a_keystroke_in_a_full_activity_feed_repaints_within_budget() {
 
 /// Type `text` into the open `f` picker, delete it and type it again, a
 /// frame after each key.
-fn typed_facet(app: &mut ngt_tui::app::App, term: &mut queue::Sink, text: &str) -> Vec<Duration> {
+fn typed_facet(app: &mut gic_tui::app::App, term: &mut queue::Sink, text: &str) -> Vec<Duration> {
     app.handle_key(KeyEvent::from(KeyCode::Char('f')));
     let typed = text.chars().map(KeyCode::Char);
     let deleted = text.chars().map(|_| KeyCode::Backspace);
@@ -2885,15 +2885,15 @@ fn the_by_pr_tab_of_a_full_activity_feed_repaints_within_budget() {
 /// 90 days); `pr` links an event to a PR. Returns the feed's arrival,
 /// to time it again.
 fn open_full_activity(
-    app: &mut ngt_tui::app::App,
+    app: &mut gic_tui::app::App,
     pr: impl Fn(usize) -> Option<u64>,
-) -> ngt_core::session::Update {
-    use ngt_core::events::{Feed, MAX_FEED_LIMIT};
+) -> gic_core::session::Update {
+    use gic_core::events::{Feed, MAX_FEED_LIMIT};
     app.set_time_zone(jiff::tz::TimeZone::fixed(jiff::tz::offset(2)));
     app.handle_key(KeyEvent::from(KeyCode::Char('A')));
-    let mut filter = ngt_core::events::Filter::default();
+    let mut filter = gic_core::events::Filter::default();
     while filter.limit < MAX_FEED_LIMIT {
-        app.update(&ngt_core::session::Update::Activity(Box::new(Feed {
+        app.update(&gic_core::session::Update::Activity(Box::new(Feed {
             filter: filter.clone(),
             total: MAX_FEED_LIMIT as u64,
             ..Feed::default()
@@ -2901,15 +2901,15 @@ fn open_full_activity(
         app.handle_key(KeyEvent::from(KeyCode::Char('m')));
         filter = filter.older(MAX_FEED_LIMIT as u64).unwrap();
     }
-    let arrival = ngt_core::session::Update::Activity(Box::new(full_activity_feed(pr)));
+    let arrival = gic_core::session::Update::Activity(Box::new(full_activity_feed(pr)));
     app.update(&arrival);
     arrival
 }
 
 /// The feed `open_full_activity` sends: 5,000 rows over 90 days, at the
 /// filter `m` widened to.
-fn full_activity_feed(pr: impl Fn(usize) -> Option<u64>) -> ngt_core::events::Feed {
-    use ngt_core::events::{EventRecord, Feed, FeedRow, MAX_FEED_LIMIT};
+fn full_activity_feed(pr: impl Fn(usize) -> Option<u64>) -> gic_core::events::Feed {
+    use gic_core::events::{EventRecord, Feed, FeedRow, MAX_FEED_LIMIT};
     let step = 90 * 24 * 3_600_000 / MAX_FEED_LIMIT as i64;
     let rows = (0..MAX_FEED_LIMIT)
         .map(|i| FeedRow {
@@ -2923,7 +2923,7 @@ fn full_activity_feed(pr: impl Fn(usize) -> Option<u64>) -> ngt_core::events::Fe
                 after_oid: Some("b".repeat(40)),
                 actor_login: Some(format!("user{}", i % 17)),
                 actor_db_id: Some(1),
-                actor_kind: ngt_proto::AuthorKind::Unknown,
+                actor_kind: gic_proto::AuthorKind::Unknown,
                 occurred_at: String::new(),
                 occurred_at_ms: queue::NOW - i as i64 * step,
             },
@@ -2947,7 +2947,7 @@ fn full_activity_feed(pr: impl Fn(usize) -> Option<u64>) -> ngt_core::events::Fe
             new: i % 5 == 0,
         })
         .collect();
-    let mut filter = ngt_core::events::Filter::default();
+    let mut filter = gic_core::events::Filter::default();
     while filter.limit < MAX_FEED_LIMIT {
         filter = filter.older(MAX_FEED_LIMIT as u64).unwrap();
     }
@@ -2960,7 +2960,7 @@ fn full_activity_feed(pr: impl Fn(usize) -> Option<u64>) -> ngt_core::events::Fe
         since_ms: Some(queue::NOW - 90 * 24 * 3_600_000),
         // NEX-263: four weeks of heat, every hour read, so the heatmap
         // draws on the tall screen below.
-        heat: ngt_core::events::Heat {
+        heat: gic_core::events::Heat {
             first_ms: (queue::NOW / 3_600_000 - 28 * 24 + 1) * 3_600_000,
             hours: (0..28 * 24).map(|h| Some(h % 7)).collect(),
         },
@@ -3029,7 +3029,7 @@ fn the_go_to_picker_repaints_within_budget() {
     app.update(&arrival);
     draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
     app.handle_key(KeyEvent::from(KeyCode::Char('G')));
-    let timed = |app: &mut ngt_tui::app::App, term: &mut queue::Sink, code| {
+    let timed = |app: &mut gic_tui::app::App, term: &mut queue::Sink, code| {
         let start = Instant::now();
         app.handle_key(KeyEvent::from(code));
         draw_synced(term, |f| app.render_linked(f)).unwrap();
@@ -3054,8 +3054,8 @@ fn the_go_to_picker_repaints_within_budget() {
 
 /// The landed row `i` of `open_full_landed`: every third has a PR, the
 /// others none or one not known.
-fn full_landed_pr(i: usize) -> ngt_core::landed::PrLink {
-    use ngt_core::landed::PrLink;
+fn full_landed_pr(i: usize) -> gic_core::landed::PrLink {
+    use gic_core::landed::PrLink;
     [PrLink::Pr(i as u64 + 1), PrLink::None, PrLink::Unknown][i % 3]
 }
 
@@ -3068,14 +3068,14 @@ fn full_landed_seq(i: usize) -> i64 {
 /// Open landed with its list at its expanded limit (2,000 commits over
 /// 30 days), with release heads between the rows (NEX-313). Returns the
 /// feed's arrival, to time it again.
-fn open_full_landed(app: &mut ngt_tui::app::App) -> ngt_core::session::Update {
+fn open_full_landed(app: &mut gic_tui::app::App) -> gic_core::session::Update {
     open_full_landed_with(app, 0)
 }
 
 /// `open_full_landed`, read under a scope that hides `outside` repos
 /// (NEX-325).
-fn open_full_landed_with(app: &mut ngt_tui::app::App, outside: u64) -> ngt_core::session::Update {
-    use ngt_core::landed::{Ci, Feed, LandedRow, MAX_FEED_LIMIT, PrLink, Release};
+fn open_full_landed_with(app: &mut gic_tui::app::App, outside: u64) -> gic_core::session::Update {
+    use gic_core::landed::{Ci, Feed, LandedRow, MAX_FEED_LIMIT, PrLink, Release};
     app.set_time_zone(jiff::tz::TimeZone::fixed(jiff::tz::offset(2)));
     app.handle_key(KeyEvent::from(KeyCode::Char('L')));
     let step = 30 * 24 * 3_600_000 / MAX_FEED_LIMIT as i64;
@@ -3111,14 +3111,14 @@ fn open_full_landed_with(app: &mut ngt_tui::app::App, outside: u64) -> ngt_core:
             red: if i % 4 == 1 {
                 ["Lint", "Tests"]
                     .iter()
-                    .map(|name| ngt_core::landed::RedWorkflow {
+                    .map(|name| gic_core::landed::RedWorkflow {
                         name: (*name).into(),
                         red_since: Some(format!("{:040x}", i + 2)),
                         last_green: Some(format!("{:040x}", i + 5)),
                         green_before: false,
                         runs_from_ms: Some(queue::NOW - 30 * 24 * 3_600_000),
                         changes: (0..5)
-                            .map(|k| ngt_core::landed::Change {
+                            .map(|k| gic_core::landed::Change {
                                 oid: format!("{:040x}", i + k),
                                 pr: PrLink::Pr(i as u64 + k as u64 + 1),
                             })
@@ -3145,11 +3145,11 @@ fn open_full_landed_with(app: &mut ngt_tui::app::App, outside: u64) -> ngt_core:
                 2 => Release::NoReleases,
                 _ => Release::Unknown,
             },
-            reverts: ngt_core::landed::RevertLink::None,
+            reverts: gic_core::landed::RevertLink::None,
             reverts_also: Vec::new(),
-            reverted_by: ngt_core::landed::RevertLink::None,
-            revert: ngt_core::landed::RevertState::None,
-            retention: ngt_core::ci::Retention::default(),
+            reverted_by: gic_core::landed::RevertLink::None,
+            revert: gic_core::landed::RevertState::None,
+            retention: gic_core::ci::Retention::default(),
             pr_facts: None,
             size: None,
             ci_on: None,
@@ -3162,9 +3162,9 @@ fn open_full_landed_with(app: &mut ngt_tui::app::App, outside: u64) -> ngt_core:
             stable: None,
         })
         .collect();
-    let mut filter = ngt_core::landed::Filter::default();
+    let mut filter = gic_core::landed::Filter::default();
     while filter.limit < MAX_FEED_LIMIT {
-        app.update(&ngt_core::session::Update::Landed(Box::new(Feed {
+        app.update(&gic_core::session::Update::Landed(Box::new(Feed {
             filter: filter.clone(),
             total: MAX_FEED_LIMIT as u64,
             ..Feed::default()
@@ -3181,11 +3181,11 @@ fn open_full_landed_with(app: &mut ngt_tui::app::App, outside: u64) -> ngt_core:
         since_ms: queue::NOW - 30 * 24 * 3_600_000,
         complete_since_ms: Some(queue::NOW - 90 * 24 * 3_600_000),
         // NEX-262: the hourly bar of 30 days, a red branch and CI times.
-        facts: Some(ngt_core::landed::WindowFacts {
-            hours: ngt_core::landed::Hours {
+        facts: Some(gic_core::landed::WindowFacts {
+            hours: gic_core::landed::Hours {
                 first_ms: queue::NOW - 30 * 24 * 3_600_000,
                 hours: (0..721)
-                    .map(|i| ngt_core::landed::Hour {
+                    .map(|i| gic_core::landed::Hour {
                         landed: i % 9,
                         red: i % 17 == 0,
                         read: i % 50 != 0,
@@ -3194,15 +3194,15 @@ fn open_full_landed_with(app: &mut ngt_tui::app::App, outside: u64) -> ngt_core:
             },
             took: (0..23)
                 .map(|r| {
-                    let green = |m: i64| ngt_core::landed::CiTiming {
+                    let green = |m: i64| gic_core::landed::CiTiming {
                         took_ms: Some(m * 60_000),
-                        actions: ngt_core::landed::Actions::Green,
+                        actions: gic_core::landed::Actions::Green,
                         ..Default::default()
                     };
                     let times: Vec<_> = (1..=25).map(green).collect();
                     (
                         format!("org/repo-{r}"),
-                        ngt_core::landed::Took::of(r, &times),
+                        gic_core::landed::Took::of(r, &times),
                     )
                 })
                 .collect(),
@@ -3212,13 +3212,13 @@ fn open_full_landed_with(app: &mut ngt_tui::app::App, outside: u64) -> ngt_core:
             // NEX-313: a release at every fourth landing of each repo, so
             // about 500 heads go between the rows.
             releases: (0..23)
-                .map(|r| ngt_core::landed::RepoReleases {
+                .map(|r| gic_core::landed::RepoReleases {
                     repo: format!("org/repo-{r}"),
-                    source: Some(ngt_core::landed::TagSource::Releases),
+                    source: Some(gic_core::landed::TagSource::Releases),
                     placed: (0..MAX_FEED_LIMIT)
                         .filter(|i| i % 23 == r && (i / 23) % 4 == 1)
-                        .map(|i| ngt_core::landed::StoredTag {
-                            tag: ngt_core::landed::Tag {
+                        .map(|i| gic_core::landed::StoredTag {
+                            tag: gic_core::landed::Tag {
                                 name: format!("v1.{}.{r}", i / 92),
                                 commit_oid: format!("{:040x}", i),
                                 at_ms: queue::NOW - i as i64 * step + 3_600_000,
@@ -3230,7 +3230,7 @@ fn open_full_landed_with(app: &mut ngt_tui::app::App, outside: u64) -> ngt_core:
                             branch_point: None,
                         })
                         .collect(),
-                    unreleased: ngt_core::landed::Unreleased::Known(ngt_core::landed::Waiting {
+                    unreleased: gic_core::landed::Unreleased::Known(gic_core::landed::Waiting {
                         tag: format!("v1.0.{r}"),
                         prerelease: false,
                         released_at_ms: Some(queue::NOW - 3_600_000),
@@ -3239,14 +3239,14 @@ fn open_full_landed_with(app: &mut ngt_tui::app::App, outside: u64) -> ngt_core:
                         read_ms: queue::NOW,
                     }),
                     read_failed: r == 7,
-                    rhythm: ngt_core::release_rhythm::Rhythm::NotRead,
+                    rhythm: gic_core::release_rhythm::Rhythm::NotRead,
                     tip: None,
                     // NEX-426: every head names the issues its release fixed:
                     // ten, with more not known on every other one.
                     fixed: (0..MAX_FEED_LIMIT)
                         .filter(|i| i % 23 == r && (i / 23) % 4 == 1)
                         .map(|i| {
-                            Some(ngt_core::landed::ReleaseFixes {
+                            Some(gic_core::landed::ReleaseFixes {
                                 issues: (0..10)
                                     .map(|k| {
                                         (format!("org/repo-{}", (r + k) % 23), 1_000 + k as u64)
@@ -3263,7 +3263,7 @@ fn open_full_landed_with(app: &mut ngt_tui::app::App, outside: u64) -> ngt_core:
         outside,
         ..Feed::default()
     };
-    let arrival = ngt_core::session::Update::Landed(Box::new(feed));
+    let arrival = gic_core::session::Update::Landed(Box::new(feed));
     app.update(&arrival);
     arrival
 }
@@ -3271,9 +3271,9 @@ fn open_full_landed_with(app: &mut ngt_tui::app::App, outside: u64) -> ngt_core:
 /// The Health tab's checks at their limit (NEX-316): 12 checks in each
 /// of the 23 repos, each red twice a day over the 30 days, with landings
 /// skipped inside, so the chosen check's preview lists 60 streaks.
-fn full_health() -> ngt_core::landed::health::Health {
-    use ngt_core::landed::PrLink;
-    use ngt_core::landed::health::{Check, Health, How, Now, Point, Skip, Streak};
+fn full_health() -> gic_core::landed::health::Health {
+    use gic_core::landed::PrLink;
+    use gic_core::landed::health::{Check, Health, How, Now, Point, Skip, Streak};
     let at = |n: usize| Point {
         oid: format!("{n:040x}"),
         pr: PrLink::Pr(n as u64 + 1),
@@ -3359,8 +3359,8 @@ fn a_keystroke_in_the_landed_health_tab_repaints_within_budget() {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn the_feeds_under_a_scope_repaint_within_budget() {
-    use ngt_core::scope::{Active, Scope};
-    use ngt_core::session::Update;
+    use gic_core::scope::{Active, Scope};
+    use gic_core::session::Update;
     let _serial = serial();
     let scope = |name: &str, filter: &str| {
         Active::On(std::sync::Arc::new(
@@ -3375,7 +3375,7 @@ fn the_feeds_under_a_scope_repaint_within_budget() {
         KeyCode::Char('G'),
         KeyCode::Char('g'),
     ];
-    let moves = |app: &mut ngt_tui::app::App, term: &mut queue::Sink| -> Vec<Duration> {
+    let moves = |app: &mut gic_tui::app::App, term: &mut queue::Sink| -> Vec<Duration> {
         (0..400)
             .map(|i| {
                 let start = Instant::now();
@@ -3385,7 +3385,7 @@ fn the_feeds_under_a_scope_repaint_within_budget() {
             })
             .collect()
     };
-    let rescoped = |app: &mut ngt_tui::app::App, term: &mut queue::Sink| -> Vec<Duration> {
+    let rescoped = |app: &mut gic_tui::app::App, term: &mut queue::Sink| -> Vec<Duration> {
         (0..40)
             .map(|i| {
                 let start = Instant::now();
@@ -3397,7 +3397,7 @@ fn the_feeds_under_a_scope_repaint_within_budget() {
             })
             .collect()
     };
-    let screen = |app: &ngt_tui::app::App| {
+    let screen = |app: &gic_tui::app::App| {
         let mut check =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 50)).unwrap();
         check.draw(|f| app.render(f)).unwrap();
@@ -3478,9 +3478,9 @@ fn the_feeds_under_a_scope_repaint_within_budget() {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn the_views_under_a_people_scope_repaint_within_budget() {
-    use ngt_core::cache::SectionSize;
-    use ngt_core::scope::{Active, RowsOf, Scope};
-    use ngt_core::session::{LIST_LIMIT, Section, Update};
+    use gic_core::cache::SectionSize;
+    use gic_core::scope::{Active, RowsOf, Scope};
+    use gic_core::session::{LIST_LIMIT, Section, Update};
     let _serial = serial();
     let scope = |line: &str| {
         Active::On(std::sync::Arc::new(
@@ -3493,13 +3493,13 @@ fn the_views_under_a_people_scope_repaint_within_budget() {
         "@user|author author-kind:user|bot -actor:user16 -@user15 {}",
         most_labels("wip")
     ));
-    let screen = |app: &ngt_tui::app::App| {
+    let screen = |app: &gic_tui::app::App| {
         let mut check =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 50)).unwrap();
         check.draw(|f| app.render(f)).unwrap();
         check.backend().to_string()
     };
-    let moves = |app: &mut ngt_tui::app::App, term: &mut queue::Sink| -> Vec<Duration> {
+    let moves = |app: &mut gic_tui::app::App, term: &mut queue::Sink| -> Vec<Duration> {
         let keys = [
             KeyCode::Char('j'),
             KeyCode::PageDown,
@@ -3515,7 +3515,7 @@ fn the_views_under_a_people_scope_repaint_within_budget() {
             })
             .collect()
     };
-    let rescoped = |app: &mut ngt_tui::app::App, term: &mut queue::Sink| -> Vec<Duration> {
+    let rescoped = |app: &mut gic_tui::app::App, term: &mut queue::Sink| -> Vec<Duration> {
         (0..40)
             .map(|i| {
                 let start = Instant::now();
@@ -3545,7 +3545,7 @@ fn the_views_under_a_people_scope_repaint_within_budget() {
                 rows_of: (0..LIST_LIMIT)
                     .map(|r| RowsOf {
                         author: Some(format!("Author-{r}")),
-                        kind: ngt_proto::AuthorKind::User,
+                        kind: gic_proto::AuthorKind::User,
                         // No two rows share a label list.
                         labels: vec![
                             "bug".into(),
@@ -3616,7 +3616,7 @@ fn the_views_under_a_people_scope_repaint_within_budget() {
 /// `-label:` terms of the most labels a scope takes, every other one with
 /// an upper-case letter, and none on any row: each row is asked them all.
 fn most_labels(name: &str) -> String {
-    let names: Vec<String> = (0..ngt_core::scope::LABELS)
+    let names: Vec<String> = (0..gic_core::scope::LABELS)
         .map(|i| match i % 2 {
             0 => format!("{name} {i}"),
             _ => format!("Not {name} {i}"),
@@ -3632,8 +3632,8 @@ fn most_labels(name: &str) -> String {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn the_scope_picker_with_the_most_labels_repaints_within_budget() {
-    use ngt_core::scope::Scope;
-    use ngt_core::session::{LIST_LIMIT, Update};
+    use gic_core::scope::Scope;
+    use gic_core::session::{LIST_LIMIT, Update};
     let _serial = serial();
     let (mut app, mut term) = queue::app_with_full_list();
     let prs = (0..LIST_LIMIT).map(|i| {
@@ -3643,7 +3643,7 @@ fn the_scope_picker_with_the_most_labels_repaints_within_budget() {
             "Needs triage".to_owned(),
             format!("area: {i}"),
         ]
-        .map(|name| ngt_core::cache::Label {
+        .map(|name| gic_core::cache::Label {
             name,
             color: "ededed".into(),
         })
@@ -3652,7 +3652,7 @@ fn the_scope_picker_with_the_most_labels_repaints_within_budget() {
     });
     app.update(&queue::review_queue(prs.collect()));
     app.update(&Update::Values(std::sync::Arc::new(
-        ngt_core::complete::Values {
+        gic_core::complete::Values {
             labels: (0..500).map(|n| format!("area: {n}")).collect(),
             ..Default::default()
         },
@@ -3664,7 +3664,7 @@ fn the_scope_picker_with_the_most_labels_repaints_within_budget() {
     app.set_scopes(named.collect());
     let (mut opened, mut typed) = (Vec::new(), Vec::new());
     for _ in 0..RUNS {
-        let mut timed = |app: &mut ngt_tui::app::App, key: KeyCode, times: &mut Vec<Duration>| {
+        let mut timed = |app: &mut gic_tui::app::App, key: KeyCode, times: &mut Vec<Duration>| {
             let start = Instant::now();
             app.handle_key(KeyEvent::from(key));
             draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
@@ -3697,16 +3697,16 @@ fn the_scope_picker_with_the_most_labels_repaints_within_budget() {
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn a_keystroke_in_a_full_runs_view_repaints_within_budget() {
     let _serial = serial();
-    use ngt_core::landed::{
+    use gic_core::landed::{
         Ci, Feed, LandedRow, LandingRuns, MAX_FEED_LIMIT, PrLink, Release, RunJobs, WorkflowRun,
     };
-    use ngt_core::rerun::JobInfo;
-    use ngt_core::session::Update;
+    use gic_core::rerun::JobInfo;
+    use gic_core::session::Update;
     let (mut app, mut term) = queue::app_with_full_list();
     app.handle_key(KeyEvent::from(KeyCode::Char('L')));
     let oid = "a".repeat(40);
     app.update(&Update::Landed(Box::new(Feed {
-        filter: ngt_core::landed::Filter::default(),
+        filter: gic_core::landed::Filter::default(),
         rows: vec![LandedRow {
             closes: Vec::new(),
             followed: None,
@@ -3731,11 +3731,11 @@ fn a_keystroke_in_a_full_runs_view_repaints_within_budget() {
             failed: vec![],
             red: vec![],
             release: Release::Unknown,
-            reverts: ngt_core::landed::RevertLink::None,
+            reverts: gic_core::landed::RevertLink::None,
             reverts_also: Vec::new(),
-            reverted_by: ngt_core::landed::RevertLink::None,
-            revert: ngt_core::landed::RevertState::None,
-            retention: ngt_core::ci::Retention::default(),
+            reverted_by: gic_core::landed::RevertLink::None,
+            revert: gic_core::landed::RevertState::None,
+            retention: gic_core::ci::Retention::default(),
             pr_facts: None,
             size: None,
             ci_on: None,
@@ -3808,7 +3808,7 @@ fn a_keystroke_in_a_full_runs_view_repaints_within_budget() {
         ci: Ci::Fail,
         landed_at_ms: Some(queue::NOW),
         headline: None,
-        retention: ngt_core::ci::Retention::default(),
+        retention: gic_core::ci::Retention::default(),
         synced_at_ms: Some(queue::NOW),
         complete: true,
         settled: true,
@@ -3860,14 +3860,14 @@ fn a_keystroke_in_a_long_pr_view_repaints_within_budget() {
     let body: Vec<String> = (0..2_000)
         .map(|i| format!("line {i}: {word} {word} {word} {word} {word} {word} {word} {word}"))
         .collect();
-    app.update(&ngt_core::session::Update::Pr(Box::new(
-        ngt_core::cache::PrView {
+    app.update(&gic_core::session::Update::Pr(Box::new(
+        gic_core::cache::PrView {
             drift: None,
             standing: None,
             summary: queue::pr(0),
             body: body.join("\n"),
             code: Default::default(),
-            doc: std::sync::Arc::new(ngt_core::markdown::Doc::parse(&body.join("\n"))),
+            doc: std::sync::Arc::new(gic_core::markdown::Doc::parse(&body.join("\n"))),
             node_id: "PR_0".into(),
             detail: None,
             since_review: None,
@@ -3904,7 +3904,7 @@ fn a_keystroke_in_a_long_pr_view_repaints_within_budget() {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn a_keystroke_in_a_full_base_moved_list_repaints_within_budget() {
-    use ngt_core::drift::{Drift, DriftPr, Moved, Prs, Touch};
+    use gic_core::drift::{Drift, DriftPr, Moved, Prs, Touch};
     let _serial = serial();
     let (mut app, mut term) = queue::app_with_full_list();
     app.handle_key(KeyEvent::from(KeyCode::Enter));
@@ -3913,7 +3913,7 @@ fn a_keystroke_in_a_full_base_moved_list_repaints_within_budget() {
             number: 10_000 + i,
             title: format!("Rework the session store, part {i}: {}", "w".repeat(80)),
             author: Some(format!("author-{}", i % 40)),
-            author_kind: ngt_proto::AuthorKind::User,
+            author_kind: gic_proto::AuthorKind::User,
             merged_at_ms: 1_790_000_000_000 - i as i64 * 60_000,
             merge_oid: None,
             touch: Touch::Yes(
@@ -3945,7 +3945,7 @@ fn a_keystroke_in_a_full_base_moved_list_repaints_within_budget() {
         prs_failed: None,
         base_is_default: true,
     })));
-    let arrive = ngt_core::session::Update::Pr(Box::new(pr));
+    let arrive = gic_core::session::Update::Pr(Box::new(pr));
     app.update(&arrive);
     app.handle_key(KeyEvent::from(KeyCode::Char('B')));
     let keys = [
@@ -4006,10 +4006,10 @@ fn a_keystroke_in_a_pr_view_with_every_thread_repaints_within_budget() {
 /// NEX-315: the PR view's last visit, 30 minutes ago: about half of
 /// what the view shows is new and marked, as in a real visit. Its first
 /// frame with the marks is drawn.
-fn since_a_visit(app: &mut ngt_tui::app::App, term: &mut queue::Sink) {
-    app.update(&ngt_core::session::Update::PrOpened {
+fn since_a_visit(app: &mut gic_tui::app::App, term: &mut queue::Sink) {
+    app.update(&gic_core::session::Update::PrOpened {
         id: queue::pr(0).id,
-        opened: Some(ngt_core::seen::Opened {
+        opened: Some(gic_core::seen::Opened {
             at_ms: queue::NOW - 30 * 60_000,
             data_ms: queue::NOW - 30 * 60_000,
             head: Some("0ld".into()),
@@ -4079,8 +4079,8 @@ fn a_keystroke_in_a_pr_view_with_every_review_repaints_within_budget() {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn a_pr_view_with_the_numbers_that_wait_repaints_within_budget() {
-    use ngt_core::main_ci_time::{Expected, PushList, PushRun, Waiting};
-    use ngt_core::standing::{MainCi, Stage, Standing, Track};
+    use gic_core::main_ci_time::{Expected, PushList, PushRun, Waiting};
+    use gic_core::standing::{MainCi, Stage, Standing, Track};
     let _serial = serial();
     let (mut app, mut term) = queue::app_with_every_review();
     const DAY: i64 = 86_400_000;
@@ -4116,7 +4116,7 @@ fn a_pr_view_with_the_numbers_that_wait_repaints_within_budget() {
     let list = PushList {
         start_ms: Some(read - 40 * DAY),
         read_ms: Some(read),
-        retention: ngt_core::ci::Retention { days: Some(90) },
+        retention: gic_core::ci::Retention { days: Some(90) },
     };
     let waiting = Waiting {
         ci_oid: "b".repeat(40),
@@ -4125,9 +4125,9 @@ fn a_pr_view_with_the_numbers_that_wait_repaints_within_budget() {
     let ci = Expected::of(&runs, list, Some(&waiting), queue::NOW).unwrap();
     assert!(matches!(ci, Expected::Usual(_)), "{ci:?}");
     // 5 stable releases a week apart.
-    let tags: Vec<ngt_core::landed::StoredTag> = (0..5i64)
-        .map(|i| ngt_core::landed::StoredTag {
-            tag: ngt_core::landed::Tag {
+    let tags: Vec<gic_core::landed::StoredTag> = (0..5i64)
+        .map(|i| gic_core::landed::StoredTag {
+            tag: gic_core::landed::Tag {
                 name: format!("v2.9{i}.0"),
                 commit_oid: "9".repeat(40),
                 at_ms: read - 2 * DAY - (4 - i) * 7 * DAY,
@@ -4139,17 +4139,17 @@ fn a_pr_view_with_the_numbers_that_wait_repaints_within_budget() {
             branch_point: None,
         })
         .collect();
-    let state = ngt_core::landed::TagState {
+    let state = gic_core::landed::TagState {
         bare: None,
-        source: Some(ngt_core::landed::TagSource::Releases),
+        source: Some(gic_core::landed::TagSource::Releases),
         synced_ms: Some(read),
         complete_from_ms: Some(read - 31 * DAY),
         only_prereleases: false,
     };
-    let rhythm = ngt_core::release_rhythm::of(tags.iter().map(|t| (1, t)), &state);
+    let rhythm = gic_core::release_rhythm::of(tags.iter().map(|t| (1, t)), &state);
     // #891: the newest 100 merged PRs, the most one read takes.
     let review = {
-        use ngt_core::review_wait::{MergedPr, Read, Review, StoredPr, Wait};
+        use gic_core::review_wait::{MergedPr, Read, Review, StoredPr, Wait};
         let prs: Vec<StoredPr> = (1..=100u64)
             .map(|i| {
                 let created = read - DAY - i as i64 * 3_600_000;
@@ -4164,7 +4164,7 @@ fn a_pr_view_with_the_numbers_that_wait_repaints_within_budget() {
                         switches_total: 0,
                         reviews: vec![Review {
                             login: Some("reviewer".into()),
-                            kind: ngt_proto::AuthorKind::User,
+                            kind: gic_proto::AuthorKind::User,
                             state: "APPROVED".into(),
                             at_ms: Some(created + i as i64 * 60_000),
                         }],
@@ -4173,7 +4173,7 @@ fn a_pr_view_with_the_numbers_that_wait_repaints_within_budget() {
                 }
             })
             .collect();
-        let window = ngt_core::stats::Window {
+        let window = gic_core::stats::Window {
             from_ms: read - 30 * DAY,
             to_ms: read,
         };
@@ -4186,7 +4186,7 @@ fn a_pr_view_with_the_numbers_that_wait_repaints_within_budget() {
         Wait::of(&prs, Some(&last), "main").unwrap()
     };
     assert!(
-        matches!(review, ngt_core::review_wait::Wait::Usual(_)),
+        matches!(review, gic_core::review_wait::Wait::Usual(_)),
         "{review:?}"
     );
     let keys = [
@@ -4204,7 +4204,7 @@ fn a_pr_view_with_the_numbers_that_wait_repaints_within_budget() {
         if stage == Stage::Review {
             view.review_wait = Some(review.clone());
         } else {
-            view.summary.state = ngt_proto::PrState::Merged;
+            view.summary.state = gic_proto::PrState::Merged;
         }
         view.standing = Some(Standing {
             stage,
@@ -4220,13 +4220,13 @@ fn a_pr_view_with_the_numbers_that_wait_repaints_within_budget() {
             prerelease: None,
         });
         view.main_ci_time = Some(ci.clone());
-        view.landing = Some(ngt_core::landed::PrLanding {
+        view.landing = Some(gic_core::landed::PrLanding {
             branch: Some("main".into()),
             synced: true,
             rhythm: Some(rhythm.clone()),
             ..Default::default()
         });
-        app.update(&ngt_core::session::Update::Pr(Box::new(view)));
+        app.update(&gic_core::session::Update::Pr(Box::new(view)));
         let mut shown =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 50)).unwrap();
         app.handle_key(KeyEvent::from(KeyCode::Char('g')));
@@ -4259,17 +4259,17 @@ fn a_pr_view_with_fading_facts_repaints_within_budget() {
     let _serial = serial();
     let (mut app, mut term) = queue::app_with_every_review();
     app.set_background(
-        Some(ngt_tui::theme::Background::Dark),
-        Some(ngt_tui::theme::Colours {
+        Some(gic_tui::theme::Background::Dark),
+        Some(gic_tui::theme::Colours {
             fg: [0xdc; 3],
             bg: [0x15, 0x19, 0x1f],
         }),
     );
     let mut view = queue::every_review_view();
-    view.summary.details.as_mut().unwrap().ci_state = Some(ngt_proto::CiState::Pending);
-    app.update(&ngt_core::session::Update::Pr(Box::new(view.clone())));
+    view.summary.details.as_mut().unwrap().ci_state = Some(gic_proto::CiState::Pending);
+    app.update(&gic_core::session::Update::Pr(Box::new(view.clone())));
     draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
-    view.summary.details.as_mut().unwrap().ci_state = Some(ngt_proto::CiState::Failure);
+    view.summary.details.as_mut().unwrap().ci_state = Some(gic_proto::CiState::Failure);
     let d = view.detail.as_mut().unwrap();
     let mut review = d.reviews[0].clone();
     review.author_login = Some("reviewer-new".into());
@@ -4280,7 +4280,7 @@ fn a_pr_view_with_fading_facts_repaints_within_budget() {
         comment.created_at_ms = queue::NOW + i as i64;
     }
     c.total += 8;
-    app.update(&ngt_core::session::Update::Pr(Box::new(view)));
+    app.update(&gic_core::session::Update::Pr(Box::new(view)));
     // The CI line is tinted: else the gate times no tint.
     let mut shown = ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 50)).unwrap();
     shown.draw(|f| app.render(f)).unwrap();
@@ -4301,7 +4301,7 @@ fn a_pr_view_with_fading_facts_repaints_within_budget() {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn a_keystroke_in_a_full_ci_view_repaints_within_budget() {
-    use ngt_core::cache::{CheckKind, CheckRecord, PrDetailView, PrView};
+    use gic_core::cache::{CheckKind, CheckRecord, PrDetailView, PrView};
     let _serial = serial();
     let (mut app, mut term) = queue::app_with_full_list();
     app.handle_key(KeyEvent::from(KeyCode::Char('C')));
@@ -4329,7 +4329,7 @@ fn a_keystroke_in_a_full_ci_view_repaints_within_budget() {
         summary: queue::pr(0),
         body: String::new(),
         code: Default::default(),
-        doc: std::sync::Arc::new(ngt_core::markdown::Doc::parse("")),
+        doc: std::sync::Arc::new(gic_core::markdown::Doc::parse("")),
         node_id: "PR_0".into(),
         since_review: None,
         landing: None,
@@ -4348,7 +4348,7 @@ fn a_keystroke_in_a_full_ci_view_repaints_within_budget() {
             checks_total: checks.len() as u64,
             // Each with a bar (NEX-263).
             check_medians: vec![
-                Some(ngt_core::cache::CheckMedian {
+                Some(gic_core::cache::CheckMedian {
                     ms: 60_000,
                     p90_ms: None,
                     runs: 10,
@@ -4378,7 +4378,7 @@ fn a_keystroke_in_a_full_ci_view_repaints_within_budget() {
     let arrivals: Vec<Duration> = (0..20)
         .map(|_| {
             let start = Instant::now();
-            app.update(&ngt_core::session::Update::Pr(Box::new(view.clone())));
+            app.update(&gic_core::session::Update::Pr(Box::new(view.clone())));
             draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
             start.elapsed()
         })
@@ -4403,7 +4403,7 @@ fn a_keystroke_in_a_full_ci_view_repaints_within_budget() {
     within_budget("ci view: key to frame", times);
     // Founder, 2026-12-10: the checks that passed are folded; `b` opens
     // them, and every check has its row. Each key fits both ways.
-    let drawn = |app: &ngt_tui::app::App| {
+    let drawn = |app: &gic_tui::app::App| {
         let mut check =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 50)).unwrap();
         check.draw(|f| app.render(f)).unwrap();
@@ -4439,8 +4439,8 @@ fn a_keystroke_in_a_full_ci_view_repaints_within_budget() {
     d.checks_total = 1_000;
     let lost: Vec<Duration> = (0..20)
         .map(|_| {
-            app.update(&ngt_core::session::Update::Pr(Box::new(view.clone())));
-            let fewer = ngt_core::session::Update::Pr(Box::new(half.clone()));
+            app.update(&gic_core::session::Update::Pr(Box::new(view.clone())));
+            let fewer = gic_core::session::Update::Pr(Box::new(half.clone()));
             let start = Instant::now();
             app.update(&fewer);
             draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
@@ -4449,9 +4449,9 @@ fn a_keystroke_in_a_full_ci_view_repaints_within_budget() {
         .collect();
     assert!(drawn(&app).contains("1000 checks gone"));
     within_budget("ci view: checks gone", lost);
-    app.update(&ngt_core::session::Update::Pr(Box::new(view.clone())));
+    app.update(&gic_core::session::Update::Pr(Box::new(view.clone())));
     // NEX-389: `/` at the same limit.
-    let arrive = ngt_core::session::Update::Pr(Box::new(view.clone()));
+    let arrive = gic_core::session::Update::Pr(Box::new(view.clone()));
     filter_budget(
         "ci view",
         &mut app,
@@ -4463,15 +4463,15 @@ fn a_keystroke_in_a_full_ci_view_repaints_within_budget() {
     // each frame of their tints' fade, with keys between. The `/` filter
     // stays: the 8 are among the rows it shows.
     app.set_background(
-        Some(ngt_tui::theme::Background::Dark),
-        Some(ngt_tui::theme::Colours {
+        Some(gic_tui::theme::Background::Dark),
+        Some(gic_tui::theme::Colours {
             fg: [0xdc; 3],
             bg: [0x15, 0x19, 0x1f],
         }),
     );
     let mut failed = view;
     let d = failed.detail.as_mut().unwrap();
-    let shown = |c: &ngt_core::cache::CheckRecord| {
+    let shown = |c: &gic_core::cache::CheckRecord| {
         c.name.starts_with("job 1")
             && c.workflow.as_deref() == Some("Workflow 0")
             && c.conclusion.as_deref() == Some("SUCCESS")
@@ -4479,7 +4479,7 @@ fn a_keystroke_in_a_full_ci_view_repaints_within_budget() {
     for c in d.checks.iter_mut().filter(|c| shown(c)).take(8) {
         c.conclusion = Some("FAILURE".into());
     }
-    app.update(&ngt_core::session::Update::Pr(Box::new(failed)));
+    app.update(&gic_core::session::Update::Pr(Box::new(failed)));
     // The top: the first group, where the 8 now fail.
     app.handle_key(KeyEvent::from(KeyCode::Char('g')));
     fading("ci view: fading checks", &mut app, &mut term);
@@ -4494,8 +4494,8 @@ fn the_moved_counts_of_a_full_list_repaint_within_budget() {
     let _serial = serial();
     let (mut app, mut term) = queue::app_with_full_list();
     app.set_background(
-        Some(ngt_tui::theme::Background::Dark),
-        Some(ngt_tui::theme::Colours {
+        Some(gic_tui::theme::Background::Dark),
+        Some(gic_tui::theme::Colours {
             fg: [0xdc; 3],
             bg: [0x15, 0x19, 0x1f],
         }),
@@ -4503,7 +4503,7 @@ fn the_moved_counts_of_a_full_list_repaint_within_budget() {
     // Without the preview the list shows CMT.
     app.handle_key(KeyEvent::from(KeyCode::Char('p')));
     let rows = |more: u64, moved: u64| {
-        let prs = (0..ngt_core::session::LIST_LIMIT as u64).map(|i| {
+        let prs = (0..gic_core::session::LIST_LIMIT as u64).map(|i| {
             let mut p = queue::pr(i);
             p.comments_count += if i < moved { more } else { 0 };
             p
@@ -4554,17 +4554,17 @@ fn the_moved_counts_of_a_full_list_repaint_within_budget() {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn the_badges_pulse_repaints_within_budget() {
-    use ngt_core::session::Update;
+    use gic_core::session::Update;
     let _serial = serial();
     let (mut app, mut term) = queue::app_with_full_list();
     app.set_background(
-        Some(ngt_tui::theme::Background::Dark),
-        Some(ngt_tui::theme::Colours {
+        Some(gic_tui::theme::Background::Dark),
+        Some(gic_tui::theme::Colours {
             fg: [0xdc; 3],
             bg: [0x15, 0x19, 0x1f],
         }),
     );
-    app.update(&Update::RedMains(vec![ngt_core::ci::RedMain {
+    app.update(&Update::RedMains(vec![gic_core::ci::RedMain {
         repo: "org/api-gateway".into(),
         since_ms: Some(queue::NOW - 60_000),
         synced_at_ms: Some(queue::NOW),
@@ -4572,8 +4572,8 @@ fn the_badges_pulse_repaints_within_budget() {
     // That it ends is asserted in `render.rs`: here the preview asks for
     // frames too.
     let keys = [KeyCode::Char('j'), KeyCode::Char('k')];
-    let steps = ngt_tui::fx::PULSE_STEPS * ngt_tui::fx::PULSE_CYCLES;
-    let step_ms = ngt_tui::fx::PULSE_MS / ngt_tui::fx::PULSE_STEPS;
+    let steps = gic_tui::fx::PULSE_STEPS * gic_tui::fx::PULSE_CYCLES;
+    let step_ms = gic_tui::fx::PULSE_MS / gic_tui::fx::PULSE_STEPS;
     let mut times = Vec::new();
     for run in 0..4 {
         app.update(&Update::MainTurnedRed);
@@ -4595,7 +4595,7 @@ fn the_badges_pulse_repaints_within_budget() {
 /// Frames every 100 ms through the hold and the fade of the tints a read
 /// started (NEX-409), with keys between: each fits the budget, and no
 /// frame is due after.
-fn fading(what: &str, app: &mut ngt_tui::app::App, term: &mut queue::Sink) {
+fn fading(what: &str, app: &mut gic_tui::app::App, term: &mut queue::Sink) {
     let start_ms = queue::NOW;
     draw_synced(term, |f| app.render_linked(f)).unwrap();
     assert!(app.next_frame_ms().is_some(), "{what}: the tints run");
@@ -4617,14 +4617,14 @@ fn fading(what: &str, app: &mut ngt_tui::app::App, term: &mut queue::Sink) {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn a_keystroke_in_a_full_search_repaints_within_budget() {
-    use ngt_core::search::{CommitHit, Field, Found, Hit, Part, Snippet};
+    use gic_core::search::{CommitHit, Field, Found, Hit, Part, Snippet};
     let _serial = serial();
     let (mut app, mut term) = queue::app_with_full_list();
     for c in ":search token".chars() {
         app.handle_key(KeyEvent::from(KeyCode::Char(c)));
     }
     app.handle_key(KeyEvent::from(KeyCode::Enter));
-    let hits: Vec<Hit> = (0..ngt_core::search::LIMIT as u64)
+    let hits: Vec<Hit> = (0..gic_core::search::LIMIT as u64)
         .map(queue::pr)
         .map(|pr| Hit {
             read_at_ms: pr.fetched_at_ms,
@@ -4653,7 +4653,7 @@ fn a_keystroke_in_a_full_search_repaints_within_budget() {
             oid: None,
         })
         .collect();
-    let commits: Vec<CommitHit> = (0..ngt_core::search::LIMIT as u64)
+    let commits: Vec<CommitHit> = (0..gic_core::search::LIMIT as u64)
         .map(|i| CommitHit {
             repo: format!("example-org/service-{:02}", i % 37),
             oid: format!("{i:040x}"),
@@ -4676,7 +4676,7 @@ fn a_keystroke_in_a_full_search_repaints_within_budget() {
                 cut_start: false,
                 cut_end: false,
             },
-            pr: ngt_core::landed::PrLink::Pr(100 + i),
+            pr: gic_core::landed::PrLink::Pr(100 + i),
             author: None,
             pr_author: None,
             landed_at_ms: queue::NOW - i as i64 * 3_600_000,
@@ -4698,7 +4698,7 @@ fn a_keystroke_in_a_full_search_repaints_within_budget() {
             } else {
                 'y'
             })));
-            let update = ngt_core::session::Update::Searched {
+            let update = gic_core::session::Update::Searched {
                 seq: seq + 1,
                 found: std::sync::Arc::new(found.clone()),
             };
@@ -4736,8 +4736,8 @@ fn a_keystroke_in_a_full_search_repaints_within_budget() {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn a_keystroke_in_a_full_ci_board_repaints_within_budget() {
-    use ngt_core::cache::{CheckKind, CheckRecord, PrDetailView};
-    use ngt_core::ci::{BoardRow, BranchRow, CiBoard, QueueRow, RedSince};
+    use gic_core::cache::{CheckKind, CheckRecord, PrDetailView};
+    use gic_core::ci::{BoardRow, BranchRow, CiBoard, QueueRow, RedSince};
     let _serial = serial();
     let (mut app, mut term) = queue::app_with_full_list();
     app.handle_key(KeyEvent::from(KeyCode::Char(':')));
@@ -4789,7 +4789,7 @@ fn a_keystroke_in_a_full_ci_board_repaints_within_budget() {
         opinions: None,
         conversation: None,
     };
-    let tip = |i: usize| ngt_core::landed::LandedRow {
+    let tip = |i: usize| gic_core::landed::LandedRow {
         closes: Vec::new(),
         followed: None,
         reverted_at_ms: None,
@@ -4808,20 +4808,20 @@ fn a_keystroke_in_a_full_ci_board_repaints_within_budget() {
         kind: "pr_merge".into(),
         actor_login: None,
         position: 0,
-        pr: ngt_core::landed::PrLink::Pr(1),
-        ci: ngt_core::landed::Ci::Fail,
+        pr: gic_core::landed::PrLink::Pr(1),
+        ci: gic_core::landed::Ci::Fail,
         failed: (0..8).map(|w| format!("Workflow {w}")).collect(),
-        release: ngt_core::landed::Release::Unknown,
+        release: gic_core::landed::Release::Unknown,
         red: vec![],
-        reverts: ngt_core::landed::RevertLink::None,
+        reverts: gic_core::landed::RevertLink::None,
         reverts_also: Vec::new(),
-        reverted_by: ngt_core::landed::RevertLink::None,
-        revert: ngt_core::landed::RevertState::None,
-        retention: ngt_core::ci::Retention::default(),
-        pr_facts: Some(ngt_core::landed::PrFacts {
+        reverted_by: gic_core::landed::RevertLink::None,
+        revert: gic_core::landed::RevertState::None,
+        retention: gic_core::ci::Retention::default(),
+        pr_facts: Some(gic_core::landed::PrFacts {
             title: "Rewrite the session cache to keep tokens per account".into(),
             author_login: Some("sam".into()),
-            author_kind: ngt_proto::AuthorKind::User,
+            author_kind: gic_proto::AuthorKind::User,
             person_reviewed: None,
         }),
         size: None,
@@ -4835,7 +4835,7 @@ fn a_keystroke_in_a_full_ci_board_repaints_within_budget() {
         stable: None,
     };
     let board = CiBoard {
-        mine: (0..ngt_core::session::LIST_LIMIT as u64)
+        mine: (0..gic_core::session::LIST_LIMIT as u64)
             .map(|i| {
                 let mut pr = queue::pr(i);
                 let mut detail = detail.clone();
@@ -4848,12 +4848,12 @@ fn a_keystroke_in_a_full_ci_board_repaints_within_budget() {
                 }
                 BoardRow {
                     pr,
-                    ci: ngt_proto::CiState::Failure,
+                    ci: gic_proto::CiState::Failure,
                     detail: Some(detail),
                 }
             })
             .collect(),
-        mine_total: ngt_core::session::LIST_LIMIT,
+        mine_total: gic_core::session::LIST_LIMIT,
         red: (0..200)
             .map(|i| BranchRow {
                 tip: tip(i),
@@ -4865,10 +4865,10 @@ fn a_keystroke_in_a_full_ci_board_repaints_within_budget() {
             })
             .collect(),
         branches: 200,
-        queue: (0..ngt_core::session::LIST_LIMIT as u64)
+        queue: (0..gic_core::session::LIST_LIMIT as u64)
             .map(|i| QueueRow {
                 pr: queue::pr(i),
-                entry: ngt_core::merge::QueueEntry {
+                entry: gic_core::merge::QueueEntry {
                     position: i as u32 + 1,
                     state: "QUEUED".into(),
                     eta_secs: Some(600),
@@ -4882,7 +4882,7 @@ fn a_keystroke_in_a_full_ci_board_repaints_within_budget() {
     // one before on it, so that is timed.
     let arrivals: Vec<Duration> = (0..20)
         .map(|_| {
-            let update = ngt_core::session::Update::CiBoard(std::sync::Arc::new(board.clone()));
+            let update = gic_core::session::Update::CiBoard(std::sync::Arc::new(board.clone()));
             let start = Instant::now();
             app.update(&update);
             draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
@@ -4993,11 +4993,11 @@ fn a_keystroke_in_a_long_unicode_log_line_repaints_within_budget() {
 fn job_log_budget(text: String, filter: Option<(&str, &str)>) {
     let (mut app, mut term) = queue::app_with_full_list();
     app.handle_key(KeyEvent::from(KeyCode::Char('C')));
-    let checks = vec![ngt_core::cache::CheckRecord {
+    let checks = vec![gic_core::cache::CheckRecord {
         app_id: None,
         is_required: None,
         key: "run:9".into(),
-        kind: ngt_core::cache::CheckKind::Run,
+        kind: gic_core::cache::CheckKind::Run,
         name: "test".into(),
         workflow: Some("CI".into()),
         event: Some("pull_request".into()),
@@ -5009,18 +5009,18 @@ fn job_log_budget(text: String, filter: Option<(&str, &str)>) {
         attempt: None,
         description: None,
     }];
-    app.update(&ngt_core::session::Update::Pr(Box::new(
-        ngt_core::cache::PrView {
+    app.update(&gic_core::session::Update::Pr(Box::new(
+        gic_core::cache::PrView {
             drift: None,
             standing: None,
             summary: queue::pr(0),
             body: String::new(),
             code: Default::default(),
-            doc: std::sync::Arc::new(ngt_core::markdown::Doc::parse("")),
+            doc: std::sync::Arc::new(gic_core::markdown::Doc::parse("")),
             node_id: "PR_0".into(),
             since_review: None,
             landing: None,
-            detail: Some(ngt_core::cache::PrDetailView {
+            detail: Some(gic_core::cache::PrDetailView {
                 pending_review: None,
                 asks: None,
                 base_oid: None,
@@ -5055,7 +5055,7 @@ fn job_log_budget(text: String, filter: Option<(&str, &str)>) {
         },
     )));
     app.handle_key(KeyEvent::from(KeyCode::Char('l')));
-    let rows = std::sync::Arc::new(ngt_core::ci_log::LogRows::new(&ngt_core::ci::JobLog {
+    let rows = std::sync::Arc::new(gic_core::ci_log::LogRows::new(&gic_core::ci::JobLog {
         total: text.len() as u64,
         bytes: text.into_bytes(),
         start: 0,
@@ -5068,7 +5068,7 @@ fn job_log_budget(text: String, filter: Option<(&str, &str)>) {
     let arrivals: Vec<Duration> = (0..20)
         .map(|_| {
             let start = Instant::now();
-            app.update(&ngt_core::session::Update::JobLog {
+            app.update(&gic_core::session::Update::JobLog {
                 job_id: 9,
                 log: rows.clone(),
             });
@@ -5097,7 +5097,7 @@ fn job_log_budget(text: String, filter: Option<(&str, &str)>) {
     within_budget("log view: arrival", arrivals);
     within_budget("log view: key to frame", times);
     if let Some(filter) = filter {
-        let arrive = ngt_core::session::Update::JobLog {
+        let arrive = gic_core::session::Update::JobLog {
             job_id: 9,
             log: rows,
         };
@@ -5107,19 +5107,19 @@ fn job_log_budget(text: String, filter: Option<(&str, &str)>) {
 
 /// The most a read gives a PR (NEX-261): 3 issues, each closed by 10
 /// open PRs, so each row has 3 group lines under it.
-fn with_groups(mut pr: ngt_core::cache::PrSummary) -> ngt_core::cache::PrSummary {
-    use ngt_core::links::{ISSUES_READ, Issue, LinkingPr, Links, PRS_READ};
+fn with_groups(mut pr: gic_core::cache::PrSummary) -> gic_core::cache::PrSummary {
+    use gic_core::links::{ISSUES_READ, Issue, LinkingPr, Links, PRS_READ};
     let linking = |n: usize| LinkingPr {
         node_id: format!("PR_{n}"),
         repo: "example-org/service-01".into(),
         number: 20_000 + n as u64,
         title: "Retry token refresh on 401 with a backoff that grows".into(),
         author: Some("copilot-swe-agent".into()),
-        author_kind: ngt_proto::AuthorKind::Bot,
+        author_kind: gic_proto::AuthorKind::Bot,
         draft: n.is_multiple_of(2),
         created_at_ms: queue::NOW,
         review: Some(None),
-        ci: Some(Some(ngt_proto::CiState::Pending)),
+        ci: Some(Some(gic_proto::CiState::Pending)),
         row: None,
         head_oid: None,
     };
@@ -5153,7 +5153,7 @@ fn a_keystroke_in_a_full_next_view_repaints_within_budget() {
     let shown = open_full_next(&mut app, true);
     let arrivals: Vec<Duration> = (0..20)
         .map(|_| {
-            let update = ngt_core::session::Update::Next {
+            let update = gic_core::session::Update::Next {
                 shown: std::sync::Arc::clone(&shown),
                 syncing: false,
                 problem: None,
@@ -5201,8 +5201,8 @@ fn a_keystroke_in_a_full_next_view_repaints_within_budget() {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn a_keystroke_in_a_full_following_tab_repaints_within_budget() {
-    use ngt_core::followed::{FollowedRow, FollowedView, LIMIT, What};
-    use ngt_core::standing::{Follow, MainCi, Off, Stage, Standing, Track, Unknown};
+    use gic_core::followed::{FollowedRow, FollowedView, LIMIT, What};
+    use gic_core::standing::{Follow, MainCi, Off, Stage, Standing, Track, Unknown};
     let _serial = serial();
     let (mut app, mut term) = queue::app_with_full_list();
     let rows: Vec<FollowedRow> = (0..LIMIT as u64)
@@ -5241,7 +5241,7 @@ fn a_keystroke_in_a_full_following_tab_repaints_within_budget() {
                     old_ms: (i % 4 == 0).then_some(queue::NOW - 3_600_000),
                     old_after_ms: None,
                     release: None,
-                    via: Some(ngt_core::standing::Via::MergeQueue),
+                    via: Some(gic_core::standing::Via::MergeQueue),
                     prerelease: None,
                 }),
                 waits: None,
@@ -5255,7 +5255,7 @@ fn a_keystroke_in_a_full_following_tab_repaints_within_budget() {
         held_out: None,
         problem: None,
     });
-    let update = ngt_core::session::Update::Followed(view);
+    let update = gic_core::session::Update::Followed(view);
     app.update(&update);
     app.handle_key(KeyEvent::from(KeyCode::Char('F')));
     assert_eq!(app.view_name(), "Queue");
@@ -5296,18 +5296,18 @@ fn a_keystroke_in_a_full_following_tab_repaints_within_budget() {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn a_keystroke_in_next_full_of_changes_off_track_repaints_within_budget() {
-    use ngt_core::followed::{FollowedRow, FollowedView, LIMIT, What};
-    use ngt_core::next::{Inputs, Shown, derive};
-    use ngt_core::standing::{Follow, MainCi, Off, Stage, Standing, Track};
+    use gic_core::followed::{FollowedRow, FollowedView, LIMIT, What};
+    use gic_core::next::{Inputs, Shown, derive};
+    use gic_core::standing::{Follow, MainCi, Off, Stage, Standing, Track};
     let _serial = serial();
     let (mut app, mut term) = queue::app_with_full_list();
     let mut shown = (*open_full_next(&mut app, false)).clone();
     // After the queue's PRs: each is a row of its own.
-    let from = 3 * ngt_core::session::LIST_LIMIT as u64;
+    let from = 3 * gic_core::session::LIST_LIMIT as u64;
     let rows: Vec<FollowedRow> = (from..from + LIMIT as u64)
         .map(|i| {
             let mut pr = queue::pr(i);
-            pr.state = ngt_proto::PrState::Merged;
+            pr.state = gic_proto::PrState::Merged;
             let why = match i % 3 {
                 0 => Off::MainRedSince,
                 1 => Off::MainFailing,
@@ -5360,10 +5360,10 @@ fn a_keystroke_in_next_full_of_changes_off_track_repaints_within_budget() {
     assert_eq!(off.len(), LIMIT);
     shown.queue.rows.extend(off);
     let shown: std::sync::Arc<Shown> = std::sync::Arc::new(shown);
-    let followed = ngt_core::session::Update::Followed(view);
+    let followed = gic_core::session::Update::Followed(view);
     let arrivals: Vec<Duration> = (0..20)
         .map(|_| {
-            let next = ngt_core::session::Update::Next {
+            let next = gic_core::session::Update::Next {
                 shown: std::sync::Arc::clone(&shown),
                 syncing: false,
                 problem: None,
@@ -5401,10 +5401,10 @@ fn a_keystroke_in_next_full_of_changes_off_track_repaints_within_budget() {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn a_keystroke_in_a_full_shipped_tab_repaints_within_budget() {
-    use ngt_core::cache::RepoRecord;
-    use ngt_core::shipped::{CensusPr, Kind, Listed, Row, Search, Stored};
-    use ngt_core::standing::{MainCi, Off, Stage, Standing, Track, Unknown};
-    use ngt_proto::PrState;
+    use gic_core::cache::RepoRecord;
+    use gic_core::shipped::{CensusPr, Kind, Listed, Row, Search, Stored};
+    use gic_core::standing::{MainCi, Off, Stage, Standing, Track, Unknown};
+    use gic_proto::PrState;
     const ROWS: u64 = 5_000;
     let _serial = serial();
     let (mut app, mut term) = queue::app_with_full_list();
@@ -5442,8 +5442,8 @@ fn a_keystroke_in_a_full_shipped_tab_repaints_within_budget() {
                 i % 7
             );
             Row {
-                id: ngt_proto::PrId {
-                    host: ngt_proto::Host::github_com(),
+                id: gic_proto::PrId {
+                    host: gic_proto::Host::github_com(),
                     repo_db_id: repo_id,
                     number: 10_000 + i,
                 },
@@ -5512,16 +5512,16 @@ fn a_keystroke_in_a_full_shipped_tab_repaints_within_budget() {
         ],
         rows,
     });
-    let followed = std::sync::Arc::new(ngt_core::followed::FollowedView {
+    let followed = std::sync::Arc::new(gic_core::followed::FollowedView {
         rows: Vec::new(),
         read_at_ms: Some(queue::NOW),
         held_out: Some(0),
         problem: None,
     });
-    app.update(&ngt_core::session::Update::Followed(followed));
+    app.update(&gic_core::session::Update::Followed(followed));
     app.handle_key(KeyEvent::from(KeyCode::Char('F')));
     app.handle_key(KeyEvent::from(KeyCode::Char('4')));
-    let update = ngt_core::session::Update::Shipped {
+    let update = gic_core::session::Update::Shipped {
         census: Some(census),
         days: 30,
         syncing: false,
@@ -5565,9 +5565,9 @@ fn a_keystroke_in_a_full_shipped_tab_repaints_within_budget() {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn a_following_tab_with_the_numbers_that_wait_repaints_within_budget() {
-    use ngt_core::followed::{FollowedRow, FollowedView, LIMIT, Waits, What};
-    use ngt_core::main_ci_time::{Expected, PushList, PushRun, Waiting};
-    use ngt_core::standing::{Follow, MainCi, Stage, Standing, Track};
+    use gic_core::followed::{FollowedRow, FollowedView, LIMIT, Waits, What};
+    use gic_core::main_ci_time::{Expected, PushList, PushRun, Waiting};
+    use gic_core::standing::{Follow, MainCi, Stage, Standing, Track};
     let _serial = serial();
     let (mut app, mut term) = queue::app_with_full_list();
     const DAY: i64 = 86_400_000;
@@ -5603,7 +5603,7 @@ fn a_following_tab_with_the_numbers_that_wait_repaints_within_budget() {
     let list = PushList {
         start_ms: Some(read - 40 * DAY),
         read_ms: Some(read),
-        retention: ngt_core::ci::Retention { days: Some(90) },
+        retention: gic_core::ci::Retention { days: Some(90) },
     };
     let waiting = Waiting {
         ci_oid: "b".repeat(40),
@@ -5612,9 +5612,9 @@ fn a_following_tab_with_the_numbers_that_wait_repaints_within_budget() {
     let ci = Expected::of(&runs, list, Some(&waiting), queue::NOW).unwrap();
     assert!(matches!(ci, Expected::Usual(_)), "{ci:?}");
     // 5 stable releases a week apart.
-    let tags: Vec<ngt_core::landed::StoredTag> = (0..5i64)
-        .map(|i| ngt_core::landed::StoredTag {
-            tag: ngt_core::landed::Tag {
+    let tags: Vec<gic_core::landed::StoredTag> = (0..5i64)
+        .map(|i| gic_core::landed::StoredTag {
+            tag: gic_core::landed::Tag {
                 name: format!("v2.9{i}.0"),
                 commit_oid: "9".repeat(40),
                 at_ms: read - 2 * DAY - (4 - i) * 7 * DAY,
@@ -5626,17 +5626,17 @@ fn a_following_tab_with_the_numbers_that_wait_repaints_within_budget() {
             branch_point: None,
         })
         .collect();
-    let state = ngt_core::landed::TagState {
+    let state = gic_core::landed::TagState {
         bare: None,
-        source: Some(ngt_core::landed::TagSource::Releases),
+        source: Some(gic_core::landed::TagSource::Releases),
         synced_ms: Some(read),
         complete_from_ms: Some(read - 31 * DAY),
         only_prereleases: false,
     };
-    let rhythm = ngt_core::release_rhythm::of(tags.iter().map(|t| (1, t)), &state);
+    let rhythm = gic_core::release_rhythm::of(tags.iter().map(|t| (1, t)), &state);
     // #903: the newest 100 merged PRs, the most one read takes.
     let review = {
-        use ngt_core::review_wait::{MergedPr, Read, Review, StoredPr, Wait};
+        use gic_core::review_wait::{MergedPr, Read, Review, StoredPr, Wait};
         let prs: Vec<StoredPr> = (1..=100u64)
             .map(|i| {
                 let created = read - DAY - i as i64 * 3_600_000;
@@ -5651,7 +5651,7 @@ fn a_following_tab_with_the_numbers_that_wait_repaints_within_budget() {
                         switches_total: 0,
                         reviews: vec![Review {
                             login: Some("reviewer".into()),
-                            kind: ngt_proto::AuthorKind::User,
+                            kind: gic_proto::AuthorKind::User,
                             state: "APPROVED".into(),
                             at_ms: Some(created + i as i64 * 60_000),
                         }],
@@ -5662,7 +5662,7 @@ fn a_following_tab_with_the_numbers_that_wait_repaints_within_budget() {
             .collect();
         let last = Read {
             branch: "main".into(),
-            window: Some(ngt_core::stats::Window {
+            window: Some(gic_core::stats::Window {
                 from_ms: read - 30 * DAY,
                 to_ms: read,
             }),
@@ -5672,7 +5672,7 @@ fn a_following_tab_with_the_numbers_that_wait_repaints_within_budget() {
         Wait::of(&prs, Some(&last), "main").unwrap()
     };
     assert!(
-        matches!(review, ngt_core::review_wait::Wait::Usual(_)),
+        matches!(review, gic_core::review_wait::Wait::Usual(_)),
         "{review:?}"
     );
     let rows: Vec<FollowedRow> = (0..LIMIT as u64)
@@ -5721,7 +5721,7 @@ fn a_following_tab_with_the_numbers_that_wait_repaints_within_budget() {
         held_out: Some(0),
         problem: None,
     });
-    let update = ngt_core::session::Update::Followed(view);
+    let update = gic_core::session::Update::Followed(view);
     app.update(&update);
     app.handle_key(KeyEvent::from(KeyCode::Char('F')));
     assert_eq!(app.view_name(), "Queue");
@@ -5770,8 +5770,8 @@ fn a_following_tab_with_the_numbers_that_wait_repaints_within_budget() {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn a_keystroke_in_next_with_a_full_issue_lane_repaints_within_budget() {
-    use ngt_core::next::issues::{Asked, FixNeed, FixReason};
-    use ngt_core::next::{IssueRow, IssueSource, IssueUnknown};
+    use gic_core::next::issues::{Asked, FixNeed, FixReason};
+    use gic_core::next::{IssueRow, IssueSource, IssueUnknown};
     let _serial = serial();
     let (mut app, mut term) = queue::app_with_full_list();
     let full = open_full_next(&mut app, false);
@@ -5783,7 +5783,7 @@ fn a_keystroke_in_next_with_a_full_issue_lane_repaints_within_budget() {
         number: n,
         since_ms: None,
     };
-    shown.queue.issues = (0..2 * ngt_core::session::LIST_LIMIT)
+    shown.queue.issues = (0..2 * gic_core::session::LIST_LIMIT)
         .map(|i| IssueRow {
             issue: full_issue(i),
             fixes: vec![
@@ -5797,10 +5797,10 @@ fn a_keystroke_in_next_with_a_full_issue_lane_repaints_within_budget() {
                 by: vec![
                     (
                         Some("lena-ochre-of-a-long-org".into()),
-                        ngt_proto::AuthorKind::User,
+                        gic_proto::AuthorKind::User,
                     ),
-                    (Some("github-actions".into()), ngt_proto::AuthorKind::Bot),
-                    (Some("max-ochre".into()), ngt_proto::AuthorKind::User),
+                    (Some("github-actions".into()), gic_proto::AuthorKind::Bot),
+                    (Some("max-ochre".into()), gic_proto::AuthorKind::User),
                 ],
             }),
             standing: None,
@@ -5817,7 +5817,7 @@ fn a_keystroke_in_next_with_a_full_issue_lane_repaints_within_budget() {
     let shown = std::sync::Arc::new(shown);
     let arrivals: Vec<Duration> = (0..20)
         .map(|_| {
-            let update = ngt_core::session::Update::Next {
+            let update = gic_core::session::Update::Next {
                 shown: std::sync::Arc::clone(&shown),
                 syncing: false,
                 problem: None,
@@ -5861,9 +5861,9 @@ fn a_keystroke_in_next_with_a_full_issue_lane_repaints_within_budget() {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn a_keystroke_in_next_with_every_rows_path_repaints_within_budget() {
-    use ngt_core::followed::{FollowedRow, FollowedView, LIMIT, What};
-    use ngt_core::next::IssueRow;
-    use ngt_core::standing::{Follow, MainCi, Off, Stage, Standing, Track};
+    use gic_core::followed::{FollowedRow, FollowedView, LIMIT, What};
+    use gic_core::next::IssueRow;
+    use gic_core::standing::{Follow, MainCi, Off, Stage, Standing, Track};
     let _serial = serial();
     let (mut app, mut term) = queue::app_with_full_list();
     let full = open_full_next(&mut app, false);
@@ -5895,7 +5895,7 @@ fn a_keystroke_in_next_with_every_rows_path_repaints_within_budget() {
     {
         row.standing = Some(standing(i as u64));
     }
-    shown.queue.issues = (0..2 * ngt_core::session::LIST_LIMIT)
+    shown.queue.issues = (0..2 * gic_core::session::LIST_LIMIT)
         .map(|i| IssueRow {
             issue: full_issue(i),
             fixes: Vec::new(),
@@ -5937,7 +5937,7 @@ fn a_keystroke_in_next_with_every_rows_path_repaints_within_budget() {
                 fix_row: None,
             }),
     );
-    app.update(&ngt_core::session::Update::Followed(std::sync::Arc::new(
+    app.update(&gic_core::session::Update::Followed(std::sync::Arc::new(
         FollowedView {
             rows,
             read_at_ms: Some(queue::NOW),
@@ -5945,7 +5945,7 @@ fn a_keystroke_in_next_with_every_rows_path_repaints_within_budget() {
             problem: None,
         },
     )));
-    let update = ngt_core::session::Update::Next {
+    let update = gic_core::session::Update::Next {
         shown: std::sync::Arc::new(shown),
         syncing: false,
         problem: None,
@@ -5999,23 +5999,23 @@ fn a_keystroke_in_next_with_every_rows_path_repaints_within_budget() {
 /// searches of `LIST_LIMIT` PRs each with two reasons, and with `groups`
 /// 3 groups each (NEX-261). Every row is in one lane, in this order.
 fn open_full_next(
-    app: &mut ngt_tui::app::App,
+    app: &mut gic_tui::app::App,
     groups: bool,
-) -> std::sync::Arc<ngt_core::next::Shown> {
-    use ngt_core::merge::Blocker;
-    use ngt_core::next::{NextQueue, NextRow, Reason, Shown, Source, Unknown};
+) -> std::sync::Arc<gic_core::next::Shown> {
+    use gic_core::merge::Blocker;
+    use gic_core::next::{NextQueue, NextRow, Reason, Shown, Source, Unknown};
     for c in ":next".chars() {
         app.handle_key(KeyEvent::from(KeyCode::Char(c)));
     }
     app.handle_key(KeyEvent::from(KeyCode::Enter));
-    let limit = 3 * ngt_core::session::LIST_LIMIT as u64;
+    let limit = 3 * gic_core::session::LIST_LIMIT as u64;
     let rows: Vec<NextRow> = (0..limit)
         .map(|i| NextRow {
             // Every row measures its gates for the reasons' width (NEX-261).
             gates: vec![
-                ngt_core::next::Gate::WorkflowsWaiting(2),
-                ngt_core::next::Gate::ApprovedByBotsOnly,
-                ngt_core::next::Gate::ReReviewAsked,
+                gic_core::next::Gate::WorkflowsWaiting(2),
+                gic_core::next::Gate::ApprovedByBotsOnly,
+                gic_core::next::Gate::ReReviewAsked,
             ],
             pr: if groups {
                 with_groups(queue::pr(i))
@@ -6039,7 +6039,7 @@ fn open_full_next(
             move_since_ms: None,
             standing: None,
             // Both approval tags (#672): the longest title tags.
-            approvals: ngt_core::checked::HeadApprovals {
+            approvals: gic_core::checked::HeadApprovals {
                 old: Some(true),
                 bots_only: Some(true),
                 why: None,
@@ -6074,7 +6074,7 @@ fn a_keystroke_in_a_full_doctor_view_repaints_within_budget() {
     assert!(shown.text.lines().count() > 600, "a long report");
     let arrivals: Vec<Duration> = (0..20)
         .map(|_| {
-            let update = ngt_core::session::Update::Doctor(std::sync::Arc::clone(&shown));
+            let update = gic_core::session::Update::Doctor(std::sync::Arc::clone(&shown));
             let start = Instant::now();
             app.update(&update);
             draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
@@ -6110,7 +6110,7 @@ fn a_keystroke_in_a_full_doctor_view_repaints_within_budget() {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn a_keystroke_in_a_pr_view_with_a_long_description_repaints_within_budget() {
-    use ngt_core::cache::{Conversation, ConversationComment};
+    use gic_core::cache::{Conversation, ConversationComment};
     let _serial = serial();
     let mut body = String::new();
     let mut i = 0;
@@ -6128,9 +6128,9 @@ fn a_keystroke_in_a_pr_view_with_a_long_description_repaints_within_budget() {
                 db_id: 1_000 + c,
                 author_login: Some(format!("user{c}")),
                 author_kind: if c % 4 == 0 {
-                    ngt_proto::AuthorKind::Bot
+                    gic_proto::AuthorKind::Bot
                 } else {
-                    ngt_proto::AuthorKind::User
+                    gic_proto::AuthorKind::User
                 },
                 body: format!("Comment {c} on the PR.\nWith a second line."),
                 created_at_ms: queue::NOW - (c as i64) * 60_000,
@@ -6143,7 +6143,7 @@ fn a_keystroke_in_a_pr_view_with_a_long_description_repaints_within_budget() {
     };
     // The session's worker parses it; timed here for ADR 0027.
     let start = Instant::now();
-    let doc = ngt_core::markdown::Doc::parse(&body);
+    let doc = gic_core::markdown::Doc::parse(&body);
     eprintln!(
         "64 KB description parsed in {:?} ({} lines)",
         start.elapsed(),
@@ -6206,11 +6206,11 @@ fn a_keystroke_in_a_pr_view_with_a_long_description_repaints_within_budget() {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn a_keystroke_in_a_full_overlap_map_repaints_within_budget() {
-    use ngt_core::overlap::{Files, Input, Why};
+    use gic_core::overlap::{Files, Input, Why};
     let _serial = serial();
     let (mut app, mut term) = queue::app_with_full_list();
     app.handle_key(KeyEvent::from(KeyCode::Char('O')));
-    let n = ngt_core::session::LIST_LIMIT as u64;
+    let n = gic_core::session::LIST_LIMIT as u64;
     let inputs: Vec<Input> = (0..n + 50)
         .map(|i| {
             let mut pr = queue::pr(i);
@@ -6239,12 +6239,12 @@ fn a_keystroke_in_a_full_overlap_map_repaints_within_budget() {
         })
         .collect();
     let start = Instant::now();
-    let map = ngt_core::overlap::map(inputs, 2, vec![]);
+    let map = gic_core::overlap::map(inputs, 2, vec![]);
     let grouping = start.elapsed();
     assert!(map.groups.len() > 100, "{} groups", map.groups.len());
     let arrivals: Vec<Duration> = (0..20)
         .map(|_| {
-            let update = ngt_core::session::Update::Overlap(std::sync::Arc::new(map.clone()));
+            let update = gic_core::session::Update::Overlap(std::sync::Arc::new(map.clone()));
             let start = Instant::now();
             app.update(&update);
             draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
@@ -6273,7 +6273,7 @@ fn a_keystroke_in_a_full_overlap_map_repaints_within_budget() {
     within_budget("overlap: arrival", arrivals);
     within_budget("overlap: key to frame", times);
     // NEX-389: `/` at the same limit.
-    let arrive = ngt_core::session::Update::Overlap(std::sync::Arc::new(map));
+    let arrive = gic_core::session::Update::Overlap(std::sync::Arc::new(map));
     filter_budget(
         "overlap",
         &mut app,
@@ -6361,8 +6361,8 @@ fn full_tree(with_versions: bool) {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn a_keystroke_in_a_full_compare_repaints_within_budget() {
-    use ngt_core::session::Update;
-    use ngt_core::xray::compare::{Compare, CompareFile, How, Lines};
+    use gic_core::session::Update;
+    use gic_core::xray::compare::{Compare, CompareFile, How, Lines};
     let _serial = serial();
     let (mut app, mut term, arrive) = tree_app(true);
     app.update(&arrive);
@@ -6376,14 +6376,14 @@ fn a_keystroke_in_a_full_compare_repaints_within_budget() {
         app.handle_key(KeyEvent::from(KeyCode::Char(k)));
     }
     app.handle_key(KeyEvent::from(KeyCode::Enter));
-    assert_eq!(app.view_name(), ngt_tui::components::compare::NAME);
+    assert_eq!(app.view_name(), gic_tui::components::compare::NAME);
     // The PR's files with the size of the PR's own change (NEX-247).
-    let own = Lines::Own(ngt_core::xray::compare::Own {
-        now: ngt_core::xray::compare::Size {
+    let own = Lines::Own(gic_core::xray::compare::Own {
+        now: gic_core::xray::compare::Size {
             additions: 12,
             deletions: 3,
         },
-        was: ngt_core::xray::compare::Size {
+        was: gic_core::xray::compare::Size {
             additions: 10,
             deletions: 2,
         },
@@ -6391,7 +6391,7 @@ fn a_keystroke_in_a_full_compare_repaints_within_budget() {
     let file = |path: String, from_base: bool| CompareFile {
         path,
         previous_path: None,
-        status: ngt_core::diff::FileStatus::Modified,
+        status: gic_core::diff::FileStatus::Modified,
         dir: false,
         a_blob: Some(oid(1)),
         b_blob: Some(oid(2)),
@@ -6430,7 +6430,7 @@ fn a_keystroke_in_a_full_compare_repaints_within_budget() {
     app.handle_key(KeyEvent::from(KeyCode::Char('l')));
     // The compare is on screen, its base's files unfolded: the timing
     // measures real rows.
-    let screen = |app: &ngt_tui::app::App| {
+    let screen = |app: &gic_tui::app::App| {
         let mut check =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
         check.draw(|f| app.render(f)).unwrap();
@@ -6475,10 +6475,10 @@ fn a_keystroke_in_a_full_compare_repaints_within_budget() {
 
 /// The app with `full_tree`'s PR open in the tree, and the tree's
 /// arrival (not yet sent).
-fn tree_app(with_versions: bool) -> (ngt_tui::app::App, queue::Sink, ngt_core::session::Update) {
-    use ngt_core::cache::{CommentRecord, PrView, ThreadRecord};
-    use ngt_core::session::Update;
-    use ngt_core::xray::{Commit, CommitFile, CommitFiles, CommitList, Stored};
+fn tree_app(with_versions: bool) -> (gic_tui::app::App, queue::Sink, gic_core::session::Update) {
+    use gic_core::cache::{CommentRecord, PrView, ThreadRecord};
+    use gic_core::session::Update;
+    use gic_core::xray::{Commit, CommitFile, CommitFiles, CommitList, Stored};
     let (mut app, term) = queue::app_with_every_thread_arrived();
     let oid = |c: u64| format!("{c:040x}");
     let threads: Vec<ThreadRecord> = (0..300)
@@ -6494,7 +6494,7 @@ fn tree_app(with_versions: bool) -> (ngt_tui::app::App, queue::Sink, ngt_core::s
             comments: vec![CommentRecord {
                 db_id: t + 1,
                 author_login: Some(format!("reviewer{}", t % 5)),
-                author_kind: ngt_proto::AuthorKind::User,
+                author_kind: gic_proto::AuthorKind::User,
                 // Thread 0 (on screen at the top): one line of 4 MiB with a
                 // non-ASCII char, which only a cut keeps cheap (NEX-228).
                 body: if t == 0 {
@@ -6531,7 +6531,7 @@ fn tree_app(with_versions: bool) -> (ngt_tui::app::App, queue::Sink, ngt_core::s
         summary: queue::pr(0),
         body: String::new(),
         code: Default::default(),
-        doc: std::sync::Arc::new(ngt_core::markdown::Doc::parse("")),
+        doc: std::sync::Arc::new(gic_core::markdown::Doc::parse("")),
         node_id: "PR_0".into(),
         detail: None,
         since_review: None,
@@ -6542,7 +6542,7 @@ fn tree_app(with_versions: bool) -> (ngt_tui::app::App, queue::Sink, ngt_core::s
         main_ci_time: None,
         review_wait: None,
     };
-    let mut detail = ngt_core::cache::PrDetailView {
+    let mut detail = gic_core::cache::PrDetailView {
         pending_review: None,
         asks: None,
         base_oid: None,
@@ -6596,8 +6596,8 @@ fn tree_app(with_versions: bool) -> (ngt_tui::app::App, queue::Sink, ngt_core::s
                         .map(|f| CommitFile {
                             path: format!("src/module_{}/file_{f}.rs", f % 7),
                             previous_path: None,
-                            status: ngt_core::diff::FileStatus::Modified,
-                            lines: Some(ngt_core::xray::LineCounts {
+                            status: gic_core::diff::FileStatus::Modified,
+                            lines: Some(gic_core::xray::LineCounts {
                                 additions: f,
                                 deletions: 1,
                             }),
@@ -6619,7 +6619,7 @@ fn tree_app(with_versions: bool) -> (ngt_tui::app::App, queue::Sink, ngt_core::s
         versions: None,
     };
     let versions = with_versions.then(|| {
-        use ngt_core::xray::versions::{
+        use gic_core::xray::versions::{
             CiState, CommitFacts, EventKind, Facts, MyReview, Review, ReviewState, TimelineEvent,
         };
         for (i, c) in list.commits.iter_mut().enumerate() {
@@ -6693,7 +6693,7 @@ fn tree_app(with_versions: bool) -> (ngt_tui::app::App, queue::Sink, ngt_core::s
             oid: oid(100),
             at_ms: queue::NOW - 20 * 3_600_000,
         };
-        let v = ngt_core::xray::Versions::derive(&list, &facts, None, &mine);
+        let v = gic_core::xray::Versions::derive(&list, &facts, None, &mine);
         assert_eq!(v.versions.len(), 51);
         list.versions = Some(facts);
         v
@@ -6735,8 +6735,8 @@ fn tree_app(with_versions: bool) -> (ngt_tui::app::App, queue::Sink, ngt_core::s
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn a_keystroke_in_a_full_path_view_repaints_within_budget() {
-    use ngt_core::overlap::{Files, Input};
-    use ngt_core::xray::path::{
+    use gic_core::overlap::{Files, Input};
+    use gic_core::xray::path::{
         Ask, MergedPr, OwnersFile, PathKind, Review, Stored, StoredFacts, Window, build,
     };
     let _serial = serial();
@@ -6771,7 +6771,7 @@ fn a_keystroke_in_a_full_path_view_repaints_within_budget() {
                 number: 10_000 + i,
                 title: format!("Refresh the session token before it expires ({i}) ").repeat(3),
                 author: Some(format!("author-{}", i % 60)),
-                author_kind: ngt_proto::AuthorKind::User,
+                author_kind: gic_proto::AuthorKind::User,
                 merged_at_ms: queue::NOW - i as i64 * 3_600_000,
                 merge_oid: None,
                 files,
@@ -6779,7 +6779,7 @@ fn a_keystroke_in_a_full_path_view_repaints_within_budget() {
                 reviews: (0..20)
                     .map(|r| Review {
                         login: Some(format!("reviewer-{}", (i + r) % 80)),
-                        kind: ngt_proto::AuthorKind::Bot,
+                        kind: gic_proto::AuthorKind::Bot,
                         state: "APPROVED".into(),
                         at_ms: Some(queue::NOW - i as i64 * 3_600_000 - 1),
                     })
@@ -6816,12 +6816,12 @@ fn a_keystroke_in_a_full_path_view_repaints_within_budget() {
     let built = start.elapsed();
     assert_eq!(
         view.co_change.rows.len(),
-        ngt_core::xray::path::CO_CHANGE_ROWS
+        gic_core::xray::path::CO_CHANGE_ROWS
     );
     assert_eq!((view.open.prs.len(), view.merged.rows.len()), (300, 500));
     let arrivals: Vec<Duration> = (0..20)
         .map(|_| {
-            let update = ngt_core::session::Update::XrayPath {
+            let update = gic_core::session::Update::XrayPath {
                 view: std::sync::Arc::new(view.clone()),
                 reading: false,
             };
@@ -6854,7 +6854,7 @@ fn a_keystroke_in_a_full_path_view_repaints_within_budget() {
     within_budget("path view: arrival", arrivals);
     within_budget("path view key to frame", times);
     // NEX-389: `/` at the same limit: every merged PR matches.
-    let arrive = ngt_core::session::Update::XrayPath {
+    let arrive = gic_core::session::Update::XrayPath {
         view: std::sync::Arc::new(view),
         reading: false,
     };
@@ -6873,7 +6873,7 @@ fn a_keystroke_in_a_full_path_view_repaints_within_budget() {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn the_preview_of_a_long_pr_repaints_within_budget() {
-    use ngt_core::cache::{CheckKind, CheckRecord, PrDetailView, PrView};
+    use gic_core::cache::{CheckKind, CheckRecord, PrDetailView, PrView};
     let _serial = serial();
     let (mut app, mut term) = queue::app_with_full_list();
     let word = "w".repeat(30);
@@ -6881,7 +6881,7 @@ fn the_preview_of_a_long_pr_repaints_within_budget() {
         .map(|i| format!("line {i}: {word} {word} {word} {word} {word} {word} {word} {word}"))
         .collect();
     let body = body.join("\n");
-    let doc = std::sync::Arc::new(ngt_core::markdown::Doc::parse(&body));
+    let doc = std::sync::Arc::new(gic_core::markdown::Doc::parse(&body));
     let checks: Vec<CheckRecord> = (0..100)
         .map(|i| CheckRecord {
             app_id: None,
@@ -6956,7 +6956,7 @@ fn the_preview_of_a_long_pr_repaints_within_budget() {
                 // The main loop asks after each key: only an asked read
                 // is taken.
                 app.ask_prefetch();
-                app.update(&ngt_core::session::Update::Preview {
+                app.update(&gic_core::session::Update::Preview {
                     id: queue::pr(selected).id,
                     pr: Some(Box::new((*answer).into())),
                 });
@@ -6978,14 +6978,14 @@ fn the_preview_of_a_long_pr_repaints_within_budget() {
 
 /// A PR with a 2,000-line description and 100 checks: the preview's
 /// largest answer.
-fn long_pr(summary: ngt_core::cache::PrSummary) -> ngt_core::cache::PrView {
-    use ngt_core::cache::{CheckKind, CheckRecord, PrDetailView, PrView};
+fn long_pr(summary: gic_core::cache::PrSummary) -> gic_core::cache::PrView {
+    use gic_core::cache::{CheckKind, CheckRecord, PrDetailView, PrView};
     let word = "w".repeat(30);
     let body: Vec<String> = (0..2_000)
         .map(|i| format!("line {i}: {word} {word} {word} {word} {word} {word} {word} {word}"))
         .collect();
     let body = body.join("\n");
-    let doc = std::sync::Arc::new(ngt_core::markdown::Doc::parse(&body));
+    let doc = std::sync::Arc::new(gic_core::markdown::Doc::parse(&body));
     let checks: Vec<CheckRecord> = (0..100)
         .map(|i| CheckRecord {
             app_id: None,
@@ -7055,10 +7055,10 @@ fn long_pr(summary: ngt_core::cache::PrSummary) -> ngt_core::cache::PrView {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn unchanged_preview_refreshes_repaint_within_budget() {
-    use ngt_core::session::Update;
+    use gic_core::session::Update;
     let _serial = serial();
     let (mut app, mut term) = queue::app_with_full_list();
-    let mut rows: Vec<_> = (0..ngt_core::session::LIST_LIMIT as u64)
+    let mut rows: Vec<_> = (0..gic_core::session::LIST_LIMIT as u64)
         .map(queue::pr)
         .collect();
     let row = &mut rows[1];
@@ -7091,8 +7091,8 @@ fn unchanged_preview_refreshes_repaint_within_budget() {
         .map(|i| {
             // Each cache read parses a new document; equal text must reuse
             // the wrapped rows even without shared document identity.
-            let mut read: ngt_core::cache::PrPreview = view.clone().into();
-            read.doc = std::sync::Arc::new(ngt_core::markdown::Doc::parse(&view.body));
+            let mut read: gic_core::cache::PrPreview = view.clone().into();
+            read.doc = std::sync::Arc::new(gic_core::markdown::Doc::parse(&view.body));
             let update = Update::Preview {
                 id: view.summary.id.clone(),
                 pr: Some(Box::new(read)),
@@ -7128,10 +7128,10 @@ fn unchanged_preview_refreshes_repaint_within_budget() {
 /// the frame. Each read then fails a refresh: time the retained content
 /// and its warning too.
 fn preview_times(
-    app: &mut ngt_tui::app::App,
+    app: &mut gic_tui::app::App,
     term: &mut queue::Sink,
     keys: &[KeyCode],
-    mut answer: impl FnMut(usize) -> ngt_core::session::Update,
+    mut answer: impl FnMut(usize) -> gic_core::session::Update,
 ) -> Vec<Duration> {
     let mut selected = 0;
     let mut times: Vec<Duration> = (0..300)
@@ -7142,7 +7142,7 @@ fn preview_times(
                 answer(selected)
             });
             let failure = update.as_ref().map(|u| {
-                use ngt_core::session::Update;
+                use gic_core::session::Update;
                 match u {
                     Update::Preview { id, .. } => Update::PreviewFailed {
                         id: id.clone(),
@@ -7189,8 +7189,8 @@ const PREVIEW_SIZES: [(u16, u16); 2] = [(200, 50), (149, 60)];
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn the_feed_previews_repaint_within_budget() {
-    use ngt_core::landed::{LandingRuns, PrLink, WorkflowRun};
-    use ngt_core::session::{PrNumber, Update};
+    use gic_core::landed::{LandingRuns, PrLink, WorkflowRun};
+    use gic_core::session::{PrNumber, Update};
     let _serial = serial();
     let keys = [KeyCode::Char('j'), KeyCode::Char('j'), KeyCode::Char('J')];
     let runs = |repo: String, oid: String| LandingRuns {
@@ -7213,7 +7213,7 @@ fn the_feed_previews_repaint_within_budget() {
         repo,
         oid,
         replaced: 3,
-        ci: ngt_core::landed::Ci::Fail,
+        ci: gic_core::landed::Ci::Fail,
         landed_at_ms: Some(queue::NOW - 3_600_000),
         headline: Some("Change the service layer".into()),
         retention: Default::default(),
@@ -7286,7 +7286,7 @@ fn the_feed_previews_repaint_within_budget() {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn the_next_preview_repaints_within_budget() {
-    use ngt_core::session::Update;
+    use gic_core::session::Update;
     let _serial = serial();
     let keys = [KeyCode::Char('j'), KeyCode::Char('j'), KeyCode::Char('J')];
     for (w, h) in PREVIEW_SIZES {
@@ -7324,12 +7324,12 @@ fn the_next_preview_repaints_within_budget() {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn a_list_with_fading_rows_repaints_within_budget() {
-    use ngt_core::session::LIST_LIMIT;
+    use gic_core::session::LIST_LIMIT;
     let _serial = serial();
     let (mut app, mut term) = queue::app_with_full_list();
     app.set_background(
-        Some(ngt_tui::theme::Background::Dark),
-        Some(ngt_tui::theme::Colours {
+        Some(gic_tui::theme::Background::Dark),
+        Some(gic_tui::theme::Colours {
             fg: [0xdc; 3],
             bg: [0x15, 0x19, 0x1f],
         }),
@@ -7355,7 +7355,7 @@ fn a_list_with_fading_rows_repaints_within_budget() {
     // The preview still waits for its read, which no session answers
     // here, and its label asks for frames (NEX-255): hide it to see the
     // fades alone.
-    app.update(&ngt_core::session::Update::Prefs(ngt_core::prefs::Prefs {
+    app.update(&gic_core::session::Update::Prefs(gic_core::prefs::Prefs {
         hide_preview: true,
         ..Default::default()
     }));
@@ -7366,12 +7366,12 @@ fn a_list_with_fading_rows_repaints_within_budget() {
 /// The issues view's row `i` at the list limit (NEX-422): titles of each
 /// length, every FIX state and ship tag, labels, assignees and a fix in
 /// another repo.
-fn full_issue(i: usize) -> ngt_core::cache::StoredIssue {
-    use ngt_core::cache::{Label, RepoRecord, StoredIssue};
-    use ngt_core::issues::{
+fn full_issue(i: usize) -> gic_core::cache::StoredIssue {
+    use gic_core::cache::{Label, RepoRecord, StoredIssue};
+    use gic_core::issues::{
         Actor, FixPr, Fixes, IssueLinkRepo, IssueRecord, Ship, StateReason, SubIssues,
     };
-    use ngt_proto::{AuthorKind, CiState, IssueId, IssueState, PrState, ReviewDecision};
+    use gic_proto::{AuthorKind, CiState, IssueId, IssueState, PrState, ReviewDecision};
     let repo_id = 1 + (i % 23) as u64;
     let repo = RepoRecord {
         db_id: repo_id,
@@ -7424,7 +7424,7 @@ fn full_issue(i: usize) -> ngt_core::cache::StoredIssue {
     let total = prs.len() as u64 + u64::from(i.is_multiple_of(17));
     StoredIssue {
         id: IssueId {
-            host: ngt_proto::Host::github_com(),
+            host: gic_proto::Host::github_com(),
             repo_db_id: repo_id,
             number,
         },
@@ -7452,11 +7452,11 @@ fn full_issue(i: usize) -> ngt_core::cache::StoredIssue {
             status: None,
             // NEX-426: the read's limit of 20 fields, every kind, three
             // single selects for the row's tags, and more than read.
-            fields: Some(ngt_core::issues::IssueFields {
+            fields: Some(gic_core::issues::IssueFields {
                 total: 23,
                 items: (0..20)
                     .map(|k| {
-                        use ngt_core::issues::FieldKind;
+                        use gic_core::issues::FieldKind;
                         let kind = [
                             FieldKind::SingleSelect,
                             FieldKind::Text,
@@ -7466,7 +7466,7 @@ fn full_issue(i: usize) -> ngt_core::cache::StoredIssue {
                             FieldKind::SingleSelect,
                             FieldKind::Text,
                         ][k % 7];
-                        ngt_core::issues::IssueField {
+                        gic_core::issues::IssueField {
                             name: format!("Field number {k} of the org"),
                             kind,
                             values: match kind {
@@ -7536,14 +7536,14 @@ fn full_issue(i: usize) -> ngt_core::cache::StoredIssue {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn the_issues_view_at_its_limit_repaints_within_budget() {
-    use ngt_core::session::{ISSUES_LIMIT, Update};
+    use gic_core::session::{ISSUES_LIMIT, Update};
     use std::sync::Arc;
     let _serial = serial();
     let (mut app, mut term) = queue::app_with_full_list();
     app.handle_key(KeyEvent::from(KeyCode::Char('I')));
-    let tabs = ngt_core::issues::Tab::defaults();
+    let tabs = gic_core::issues::Tab::defaults();
     let issues: Vec<_> = (0..ISSUES_LIMIT).map(full_issue).collect();
-    let sync = ngt_core::cache::SyncStatus {
+    let sync = gic_core::cache::SyncStatus {
         last_attempt_at_ms: queue::NOW,
         last_synced_at_ms: Some(queue::NOW),
         last_synced_end_ms: None,
@@ -7560,19 +7560,19 @@ fn the_issues_view_at_its_limit_repaints_within_budget() {
     };
     let arrival = Update::IssueTab {
         key: tabs[0].key.clone(),
-        view: Arc::new(ngt_core::cache::IssueTabView {
+        view: Arc::new(gic_core::cache::IssueTabView {
             sync: Some(sync.clone()),
             issues: issues.clone(),
         }),
     };
     app.update(&Update::IssueTabSizes(
         tabs.iter()
-            .map(|t| ngt_core::cache::IssueTabSize {
+            .map(|t| gic_core::cache::IssueTabSize {
                 key: t.key.clone(),
                 sync: Some(sync.clone()),
                 rows_of: (1..=23)
                     .map(|r| {
-                        ngt_core::scope::RowsOf::of_repo(format!("org/repo-{r}"), ISSUES_LIMIT / 23)
+                        gic_core::scope::RowsOf::of_repo(format!("org/repo-{r}"), ISSUES_LIMIT / 23)
                     })
                     .collect(),
             })
@@ -7586,15 +7586,15 @@ fn the_issues_view_at_its_limit_repaints_within_budget() {
     // built before the clock starts (crates/tui/AGENTS.md).
     let body = "Under load, about 1 in 200 requests gets a 401 right after the token refresh. "
         .repeat(400);
-    let doc = Arc::new(ngt_core::markdown::Doc::parse(&body));
+    let doc = Arc::new(gic_core::markdown::Doc::parse(&body));
     let answers: Vec<Update> = issues
         .iter()
         .map(|i| Update::IssuePreview {
             id: i.id.clone(),
-            preview: Some(Arc::new(ngt_core::cache::IssuePreview {
+            preview: Some(Arc::new(gic_core::cache::IssuePreview {
                 issue: i.clone(),
                 doc: doc.clone(),
-                reply: Some(ngt_core::issues::Reply::NotKnown),
+                reply: Some(gic_core::issues::Reply::NotKnown),
                 moved_ref: None,
             })),
         })
@@ -7650,11 +7650,11 @@ fn the_issues_view_at_its_limit_repaints_within_budget() {
     );
 }
 /// `n` rows of triage, `body` and the last comments' `reply` in each.
-fn full_triage(n: usize, body: &str, reply: &str) -> ngt_core::triage::Queue {
-    use ngt_core::triage::{Can, RepoState, Rules, Said, Staged, TriageFacts, Write};
-    use ngt_proto::{AuthorKind, IssueState};
+fn full_triage(n: usize, body: &str, reply: &str) -> gic_core::triage::Queue {
+    use gic_core::triage::{Can, RepoState, Rules, Said, Staged, TriageFacts, Write};
+    use gic_proto::{AuthorKind, IssueState};
     const DAY: i64 = 86_400_000;
-    let rows: Vec<ngt_core::triage::Row> = (0..n)
+    let rows: Vec<gic_core::triage::Row> = (0..n)
         .map(|i| {
             let mut issue = full_issue(i);
             let r = &mut issue.record;
@@ -7697,9 +7697,9 @@ fn full_triage(n: usize, body: &str, reply: &str) -> ngt_core::triage::Queue {
                 window_ms: 30 * DAY,
                 ..Rules::default()
             };
-            let judged = ngt_core::triage::judge(&issue.record, &facts, &rules, None, queue::NOW);
-            let tags = ngt_core::triage::tags(&issue.record, &facts);
-            ngt_core::triage::Row {
+            let judged = gic_core::triage::judge(&issue.record, &facts, &rules, None, queue::NOW);
+            let tags = gic_core::triage::tags(&issue.record, &facts);
+            gic_core::triage::Row {
                 staged: (i % 13 == 0).then(|| Staged {
                     issue: issue.id.clone(),
                     seq: i as i64 + 1,
@@ -7715,12 +7715,12 @@ fn full_triage(n: usize, body: &str, reply: &str) -> ngt_core::triage::Queue {
                 tags,
                 similar: Vec::new(),
                 facts_at_ms: queue::NOW,
-                known: ngt_core::triage::Known::Current,
+                known: gic_core::triage::Known::Current,
                 open_at_ms: queue::NOW,
             }
         })
         .collect();
-    let (lanes, on_reporter, _, snoozed) = ngt_core::triage::lanes(rows, &[], queue::NOW);
+    let (lanes, on_reporter, _, snoozed) = gic_core::triage::lanes(rows, &[], queue::NOW);
     let repos: Vec<RepoState> = (1..=23)
         .map(|r| RepoState {
             full_name: format!("org/repo-{r}"),
@@ -7741,7 +7741,7 @@ fn full_triage(n: usize, body: &str, reply: &str) -> ngt_core::triage::Queue {
             issue_types: Some(vec!["Bug".into(), "Feature".into()]),
         })
         .collect();
-    ngt_core::triage::Queue {
+    gic_core::triage::Queue {
         lanes,
         on_reporter,
         on_reporter_unknown: 0,
@@ -7768,7 +7768,7 @@ fn the_triage_pane_at_its_limit_repaints_within_budget() {
     let line = "The PDF \u{2014} the invoice\u{2019}s \u{65e5}\u{672c} e\u{301}tage ";
     let text: String = line.chars().cycle().take(65_536).collect();
     let q = full_triage(100, &text, &text);
-    let arrival = ngt_core::session::Update::TriageQueue(std::sync::Arc::new(q));
+    let arrival = gic_core::session::Update::TriageQueue(std::sync::Arc::new(q));
     for (w, h) in [(149, 60), (120, 30), (200, 50)] {
         let (mut app, _) = queue::app_with_full_list();
         app.handle_key(KeyEvent::from(KeyCode::Char('I')));
@@ -7812,7 +7812,7 @@ fn the_triage_pane_at_its_limit_repaints_within_budget() {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn a_full_triage_queue_repaints_within_budget() {
-    use ngt_core::session::Update;
+    use gic_core::session::Update;
     use std::sync::Arc;
     let _serial = serial();
     let (mut app, mut term) = queue::app_with_full_list();
@@ -7821,7 +7821,7 @@ fn a_full_triage_queue_repaints_within_budget() {
     let body = "Since v3.8.0 the PDF invoice no longer shows our EU VAT number. \
                 See https://example.com/a for the steps.\n"
         .repeat(60);
-    let n = 23 * ngt_core::triage::REPO_LIMIT;
+    let n = 23 * gic_core::triage::REPO_LIMIT;
     let q = full_triage(n, &body, &"A long reply. ".repeat(40));
     let waiting = q.waiting();
     assert!(waiting > 1000, "{waiting} rows wait");
@@ -7869,9 +7869,9 @@ fn a_full_triage_queue_repaints_within_budget() {
 /// The send dialog at its limit (re-check of #751): 500 staged decisions,
 /// each with a comment at GitHub's limit, half of them changed since.
 /// Its arrival, each way to scroll, a kept one and a resize.
-fn send_budget(app: &mut ngt_tui::app::App, term: &mut queue::Sink) {
-    use ngt_core::session::Update;
-    use ngt_core::triage::{Batch, BatchIssue, Write};
+fn send_budget(app: &mut gic_tui::app::App, term: &mut queue::Sink) {
+    use gic_core::session::Update;
+    use gic_core::triage::{Batch, BatchIssue, Write};
     use std::sync::Arc;
     let body = |i: usize| {
         let line = format!("Thanks for the report {i}: it ships with the next release. ");
@@ -7881,8 +7881,8 @@ fn send_budget(app: &mut ngt_tui::app::App, term: &mut queue::Sink) {
     };
     let issues = (0..500)
         .map(|i| BatchIssue {
-            id: ngt_proto::IssueId {
-                host: ngt_proto::Host::github_com(),
+            id: gic_proto::IssueId {
+                host: gic_proto::Host::github_com(),
                 repo_db_id: 1,
                 number: 1_000 + i as u64,
             },
@@ -7917,7 +7917,7 @@ fn send_budget(app: &mut ngt_tui::app::App, term: &mut queue::Sink) {
         viewer: "torben".into(),
         issues,
     }));
-    let mut step = |app: &mut ngt_tui::app::App, what: &mut dyn FnMut(&mut ngt_tui::app::App)| {
+    let mut step = |app: &mut gic_tui::app::App, what: &mut dyn FnMut(&mut gic_tui::app::App)| {
         let start = Instant::now();
         what(app);
         draw_synced(term, |f| app.render_linked(f)).unwrap();
@@ -7976,11 +7976,11 @@ fn send_budget(app: &mut ngt_tui::app::App, term: &mut queue::Sink) {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn a_keystroke_in_a_long_issue_view_repaints_within_budget() {
-    use ngt_core::cache::{IssuePage, StoredIssueDetail};
-    use ngt_core::grammar::IssueTarget;
-    use ngt_core::issues::{Actor, IssueComment, Timeline, TimelineItem};
-    use ngt_core::session::Update;
-    use ngt_proto::AuthorKind;
+    use gic_core::cache::{IssuePage, StoredIssueDetail};
+    use gic_core::grammar::IssueTarget;
+    use gic_core::issues::{Actor, IssueComment, Timeline, TimelineItem};
+    use gic_core::session::Update;
+    use gic_proto::AuthorKind;
     let _serial = serial();
     let (mut app, mut term) = queue::app_with_full_list();
     let mut issue = full_issue(1);
@@ -8024,13 +8024,13 @@ fn a_keystroke_in_a_long_issue_view_repaints_within_budget() {
         .collect();
     let docs = comments
         .iter()
-        .map(|c| std::sync::Arc::new(ngt_core::markdown::Doc::parse(&c.body)))
+        .map(|c| std::sync::Arc::new(gic_core::markdown::Doc::parse(&c.body)))
         .collect();
     let target = IssueTarget::Id(issue.id.clone());
     let page = Update::IssuePage {
         target: target.clone(),
         page: Some(std::sync::Arc::new(IssuePage {
-            doc: std::sync::Arc::new(ngt_core::markdown::Doc::parse(&body.join("\n"))),
+            doc: std::sync::Arc::new(gic_core::markdown::Doc::parse(&body.join("\n"))),
             issue,
             detail: Some(StoredIssueDetail {
                 fetched_at_ms: queue::NOW - 60_000,
@@ -8051,7 +8051,7 @@ fn a_keystroke_in_a_long_issue_view_repaints_within_budget() {
             intake: None,
         })),
     };
-    app.handle_action(ngt_tui::action::Action::OpenIssue(
+    app.handle_action(gic_tui::action::Action::OpenIssue(
         Box::new(target.clone()),
         None,
     ));
@@ -8075,7 +8075,7 @@ fn a_keystroke_in_a_long_issue_view_repaints_within_budget() {
     // The visit: 500 comments new since it.
     app.update(&Update::IssueOpened {
         target,
-        opened: Some(ngt_core::seen::Opened {
+        opened: Some(gic_core::seen::Opened {
             at_ms: queue::NOW - 10 * 86_400_000,
             data_ms: queue::NOW - 10 * 86_400_000,
             head: None,
@@ -8122,12 +8122,12 @@ fn a_keystroke_in_a_long_issue_view_repaints_within_budget() {
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn viewed_marks_at_the_limit_repaint_within_budget() {
     let _serial = serial();
-    use ngt_core::diff::rows::DiffRows;
-    use ngt_core::diff::{FileDiff, FileStatus, PrDiff};
-    use ngt_core::session::Update;
-    use ngt_core::viewed::{Outcome, Plan, Sent};
-    use ngt_tui::action::Action;
-    use ngt_tui::components::diff::DiffView;
+    use gic_core::diff::rows::DiffRows;
+    use gic_core::diff::{FileDiff, FileStatus, PrDiff};
+    use gic_core::session::Update;
+    use gic_core::viewed::{Outcome, Plan, Sent};
+    use gic_tui::action::Action;
+    use gic_tui::components::diff::DiffView;
     let (mut app, mut term, mut commands) = queue::app_with_full_list_and_commands();
     let pr = queue::pr(0);
     let view = DiffView::new(pr.clone(), &[]).with_node_id(Some("PR_1".into()));
@@ -8157,7 +8157,7 @@ fn viewed_marks_at_the_limit_repaint_within_budget() {
         current: true,
     });
     let key = |c| KeyEvent::from(KeyCode::Char(c));
-    let mut frame = |app: &mut ngt_tui::app::App, k: KeyEvent| {
+    let mut frame = |app: &mut gic_tui::app::App, k: KeyEvent| {
         while commands.try_recv().is_ok() {}
         let start = Instant::now();
         app.handle_key(k);
@@ -8171,7 +8171,7 @@ fn viewed_marks_at_the_limit_repaint_within_budget() {
         .map(|i| frame(&mut app, key(['V', 'j', '}', 'u'][i % 4])))
         .collect();
     within_budget("viewed marks: key to frame", times);
-    let check = |app: &ngt_tui::app::App| {
+    let check = |app: &gic_tui::app::App| {
         let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
         t.draw(|f| app.render(f)).unwrap();
         t.backend().to_string()

@@ -36,7 +36,7 @@ const MOUSE_STOP: &[u8] = b"\x1b[?1006l\x1b[?1000l";
 
 pub type Tui = Terminal<CrosstermBackend<Out>>;
 
-/// The longest ngt waits for the answer to the keyboard probe. Codex uses
+/// The longest gic waits for the answer to the keyboard probe. Codex uses
 /// the same; crossterm's own probe waits 2 s (NEX-78).
 pub const PROBE_WAIT: Duration = Duration::from_millis(250);
 
@@ -148,13 +148,13 @@ fn probe(kitty: bool, background: bool) -> Vec<u8> {
     out
 }
 
-/// Whether ngt may ask the terminal for its background (NEX-61), or why
+/// Whether gic may ask the terminal for its background (NEX-61), or why
 /// not. Only with 24-bit colour (`COLORTERM`), which tints need; never
 /// with `TERM=dumb`; never in GNU screen (`STY`, or `TERM=screen*`
 /// outside tmux, as terminal-colorsaurus does), which answers the
 /// attributes itself and passes the colour answer on late, out of order.
 /// The TUI runs only with stdin and stdout on a terminal, so that holds.
-/// ngt never sends `CSI ? 996 n` (the theme report): crossterm 0.29 keeps
+/// gic never sends `CSI ? 996 n` (the theme report): crossterm 0.29 keeps
 /// an answer it does not know in its buffer and then drops every key
 /// until a `u` or a `c`. `env` reads a variable.
 pub fn may_ask_background(env: impl Fn(&str) -> Option<String>) -> Result<(), &'static str> {
@@ -249,7 +249,7 @@ pub enum Heard {
     /// No answer before the attributes answer (or before the deadline).
     #[default]
     Nothing,
-    /// An answer ngt cannot read.
+    /// An answer gic cannot read.
     Unreadable,
     Colour(crate::theme::Backdrop),
 }
@@ -258,11 +258,11 @@ pub enum Heard {
 /// of a background answer.
 pub const PROBE_EXTRA: Duration = Duration::from_millis(100);
 
-/// `PROBE_EXTRA`; debug builds take `NGT_DEBUG_PROBE_EXTRA_MS`, so a test
+/// `PROBE_EXTRA`; debug builds take `GIC_DEBUG_PROBE_EXTRA_MS`, so a test
 /// has room to send the rest of an answer.
 fn probe_extra() -> Duration {
     #[cfg(debug_assertions)]
-    if let Some(ms) = std::env::var("NGT_DEBUG_PROBE_EXTRA_MS")
+    if let Some(ms) = std::env::var("GIC_DEBUG_PROBE_EXTRA_MS")
         .ok()
         .and_then(|v| v.trim().parse().ok())
     {
@@ -587,7 +587,7 @@ fn probe_answer(bytes: &[u8], background: bool) -> Answer {
 
 /// Ctrl-Z: give the terminal back to the shell, stop the job as the
 /// terminal would for a normal program, and take the terminal again after
-/// `fg`. The whole process group stops, so `ngt | tee log` stops as one job.
+/// `fg`. The whole process group stops, so `gic | tee log` stops as one job.
 /// Windows has no job control; there it does nothing.
 pub fn suspend(tui: &mut Tui, kitty: bool, mouse: bool) -> io::Result<()> {
     #[cfg(unix)]
@@ -683,13 +683,13 @@ impl Drop for FrameOpen {
 }
 
 /// Set the terminal's clipboard to `text` (OSC 52, NEX-84): write only;
-/// ngt never asks the terminal what its clipboard holds.
+/// gic never asks the terminal what its clipboard holds.
 pub fn send_to_clipboard<W: Write>(
     terminal: &mut Terminal<CrosstermBackend<W>>,
     text: &str,
 ) -> io::Result<()> {
     let out = terminal.backend_mut();
-    out.write_all(ngt_core::clip::osc52(text).as_bytes())?;
+    out.write_all(gic_core::clip::osc52(text).as_bytes())?;
     out.flush()
 }
 
@@ -702,7 +702,7 @@ pub fn send_to_clipboard<W: Write>(
 /// only for a real terminal: snapshots stay free of escapes.
 pub fn link(buf: &mut ratatui::buffer::Buffer, links: &[(Rect, String, String)]) {
     use ratatui::buffer::CellDiffOption;
-    let mark = crate::theme::Icons::for_set(ngt_core::config::IconSet::Unicode).ellipsis;
+    let mark = crate::theme::Icons::for_set(gic_core::config::IconSet::Unicode).ellipsis;
     for (area, label, url) in links {
         // One cell a char, as the check below makes sure.
         let chars: Vec<char> = label.chars().collect();
@@ -712,7 +712,7 @@ pub fn link(buf: &mut ratatui::buffer::Buffer, links: &[(Rect, String, String)])
         let Some(width) = std::num::NonZeroU16::new(w) else {
             continue;
         };
-        if !ngt_core::web::is_built(url)
+        if !gic_core::web::is_built(url)
             || !chars
                 .iter()
                 .all(|c| *c == ' ' || c.is_ascii_graphic() || mark.chars().eq([*c]))
@@ -753,10 +753,10 @@ pub fn link(buf: &mut ratatui::buffer::Buffer, links: &[(Rect, String, String)])
 }
 
 /// Tell the terminal that something needs the user (NEX-132): OSC 9 or
-/// BEL, as `method` says. `text` is ngt's own, plain ASCII.
+/// BEL, as `method` says. `text` is gic's own, plain ASCII.
 pub fn alert<W: Write>(
     terminal: &mut Terminal<CrosstermBackend<W>>,
-    method: ngt_core::alert::Method,
+    method: gic_core::alert::Method,
     text: &str,
 ) -> io::Result<()> {
     let out = terminal.backend_mut();
@@ -1446,7 +1446,7 @@ mod tests {
         assert!(!probe(b"\x1b]11;nope\x07\x1b[?1;2c").may_answer_late(false));
     }
 
-    /// NEX-61: ngt asks only with 24-bit colour, a real `TERM` and
+    /// NEX-61: gic asks only with 24-bit colour, a real `TERM` and
     /// outside GNU screen.
     #[test]
     fn the_background_is_asked_only_where_it_is_safe() {
@@ -1571,7 +1571,7 @@ mod link_tests {
         assert_eq!(b[(13, 0)].symbol(), " ");
     }
 
-    /// Only URLs of ngt's shape, and labels of plain cells that look
+    /// Only URLs of gic's shape, and labels of plain cells that look
     /// alike: no escape can ride in, and no style is lost.
     #[test]
     fn only_built_urls_and_plain_labels_link() {

@@ -12,12 +12,12 @@
 //! GitHub reads CODEOWNERS from `.github/`, the root and `docs/`, the
 //! first that exists. `codeowners.errors` is `null` without a file. A
 //! file over 3 MB is ignored by GitHub; `Blob.text` stops at about
-//! 512 KB (`isTruncated`): either is a file ngt cannot read.
+//! 512 KB (`isTruncated`): either is a file gic cannot read.
 
-use ngt_core::cache::RepoRecord;
-use ngt_core::xray::codeowners::PLACES;
-use ngt_core::xray::path::{Facts, MergedPage, MergedPr, OwnersFile, PathKind, Review};
-use ngt_core::{Error, Result};
+use gic_core::cache::RepoRecord;
+use gic_core::xray::codeowners::PLACES;
+use gic_core::xray::path::{Facts, MergedPage, MergedPr, OwnersFile, PathKind, Review};
+use gic_core::{Error, Result};
 use serde::Deserialize;
 
 use crate::client::Client;
@@ -131,7 +131,7 @@ pub async fn facts(client: &Client, full_name: &str, path: &str) -> Result<Facts
     let Some((owner, name)) = full_name.split_once('/') else {
         return Err(Error::Usage(format!(
             "`{}` is not a repo; use owner/name",
-            ngt_core::text::clean(full_name)
+            gic_core::text::clean(full_name)
         )));
     };
     let answer = client
@@ -143,7 +143,7 @@ pub async fn facts(client: &Client, full_name: &str, path: &str) -> Result<Facts
     let r = answer.data.repository.ok_or_else(|| Error::NotFound {
         what: format!(
             "repository {} (deleted, or not visible to this token)",
-            ngt_core::text::clean(full_name)
+            gic_core::text::clean(full_name)
         ),
     })?;
     let db_id = r.database_id.ok_or_else(|| bad(client, "repo ID"))?;

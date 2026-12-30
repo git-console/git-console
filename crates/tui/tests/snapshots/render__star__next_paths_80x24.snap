@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "paths(IconSet::Unicode).screen(80, 24)"
 ---
-" ngt  PRs  [queue]  I issues  L landed           F 1+ off track · synced 3m ago "
+" gic  PRs  [queue]  I issues  L landed           F 1+ off track · synced 3m ago "
 " [1 Waiting on me 10]  2 Snoozed 2   3 Following 3   4 Shipped ?                "
 " 1 not known (merge, CI or review) · 1 issue not known (fix or asks) · r syncs  "
 "                                                                                "

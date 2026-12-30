@@ -62,12 +62,12 @@ pub struct ScopeConfig {
 #[serde(default)]
 pub struct AlertsConfig {
     /// What alerts, by name; unset: all (founder, 2026-10-01). `[]` turns
-    /// alerts off. A name this ngt does not know is a warning.
+    /// alerts off. A name this gic does not know is a warning.
     pub on: Option<Vec<String>>,
 }
 
 impl AlertsConfig {
-    /// The kinds that alert, and the names this ngt does not know.
+    /// The kinds that alert, and the names this gic does not know.
     pub fn kinds(&self) -> (Vec<crate::alert::Kind>, Vec<String>) {
         let Some(names) = &self.on else {
             return (crate::alert::Kind::ALL.to_vec(), Vec::new());
@@ -142,11 +142,11 @@ pub struct UiConfig {
 }
 
 /// Whether the TUI may use the kitty keyboard protocol (NEX-78). The
-/// `NGT_KITTY_KEYBOARD` variable wins over `[ui] kitty_keyboard`. With
+/// `GIC_KITTY_KEYBOARD` variable wins over `[ui] kitty_keyboard`. With
 /// neither, yes, except in VS Code's terminal on WSL: there the protocol
 /// breaks dead keys (é, ü), as Codex found. `env` reads a variable.
 pub fn kitty_keyboard(config: Option<bool>, env: impl Fn(&str) -> Option<String>) -> Result<bool> {
-    const VAR: &str = "NGT_KITTY_KEYBOARD";
+    const VAR: &str = "GIC_KITTY_KEYBOARD";
     let set = |k: &str| env(k).filter(|v| !v.trim().is_empty());
     if let Some(value) = set(VAR) {
         return match value.trim().to_ascii_lowercase().as_str() {
@@ -165,11 +165,11 @@ pub fn kitty_keyboard(config: Option<bool>, env: impl Fn(&str) -> Option<String>
     Ok(!(wsl && vscode))
 }
 
-/// Whether ngt refuses every write (NEX-82): `[safety] read_only`, or
-/// `NGT_READ_ONLY`. The variable can turn it on, never off: an agent that
-/// sets `NGT_READ_ONLY=0` does not unlock a config that says read-only.
+/// Whether gic refuses every write (NEX-82): `[safety] read_only`, or
+/// `GIC_READ_ONLY`. The variable can turn it on, never off: an agent that
+/// sets `GIC_READ_ONLY=0` does not unlock a config that says read-only.
 pub fn read_only(config: bool, env: impl Fn(&str) -> Option<String>) -> Result<bool> {
-    const VAR: &str = "NGT_READ_ONLY";
+    const VAR: &str = "GIC_READ_ONLY";
     let on = match env(VAR).as_deref().map(str::trim) {
         None | Some("") => false,
         Some(v) => match v.to_ascii_lowercase().as_str() {
@@ -186,11 +186,11 @@ pub fn read_only(config: bool, env: impl Fn(&str) -> Option<String>) -> Result<b
 }
 
 /// Whether an agent may send a confirmed write from the CLI (NEX-230,
-/// founder 2026-10-24): `NGT_ALLOW_WRITES`, else `[safety] agent_writes`.
-/// A person sets it; the variable wins both ways, so `NGT_ALLOW_WRITES=0`
+/// founder 2026-10-24): `GIC_ALLOW_WRITES`, else `[safety] agent_writes`.
+/// A person sets it; the variable wins both ways, so `GIC_ALLOW_WRITES=0`
 /// also turns a config's `agent_writes = true` off for one run.
 pub fn agent_writes(config: bool, env: impl Fn(&str) -> Option<String>) -> Result<bool> {
-    const VAR: &str = "NGT_ALLOW_WRITES";
+    const VAR: &str = "GIC_ALLOW_WRITES";
     match env(VAR).as_deref().map(str::trim) {
         None | Some("") => Ok(config),
         Some(v) => match v.to_ascii_lowercase().as_str() {
@@ -461,7 +461,7 @@ impl Default for Loaded {
     }
 }
 
-/// The commented example config `ngt config example` prints (NEX-245):
+/// The commented example config `gic config example` prints (NEX-245):
 /// every key commented out with its default, so the file as printed
 /// changes nothing. Tests keep it equal to the defaults.
 pub const EXAMPLE: &str = include_str!("config.example.toml");
@@ -475,7 +475,7 @@ impl Loaded {
         let defaults = Section::defaults();
         (self.sections != defaults).then(|| {
             format!(
-                "config: your [[sections]] replace the {} default sections; `ngt config \
+                "config: your [[sections]] replace the {} default sections; `gic config \
                  example` lists them",
                 defaults.len()
             )
@@ -485,7 +485,7 @@ impl Loaded {
     /// One line that names the unknown keys (NEX-245), for where the user
     /// looks: stderr in a shell, the header in the TUI. A typo such as
     /// `ui.icon` otherwise does nothing and says so only in the log and
-    /// `ngt doctor`. The keys are the file's text, cleaned.
+    /// `gic doctor`. The keys are the file's text, cleaned.
     pub fn unknown_keys_warning(&self) -> Option<String> {
         let keys: Vec<String> = self
             .unknown_keys
@@ -495,10 +495,10 @@ impl Loaded {
         match keys.as_slice() {
             [] => None,
             [one] => Some(format!(
-                "config: unknown key `{one}` is ignored; see `ngt doctor`"
+                "config: unknown key `{one}` is ignored; see `gic doctor`"
             )),
             many => Some(format!(
-                "config: unknown keys are ignored: {}; see `ngt doctor`",
+                "config: unknown keys are ignored: {}; see `gic doctor`",
                 many.iter()
                     .map(|k| format!("`{k}`"))
                     .collect::<Vec<_>>()
@@ -693,7 +693,7 @@ pub fn load(path: &Path) -> Result<Loaded> {
 /// to nothing and a read-only file are left alone. A missing file
 /// becomes `[ui]` with the keys. The result must load, or nothing is
 /// written. With no key to write, nothing is read or written. Another
-/// ngt's write waits for this one (`paths::locked`, on `<file>.lock`
+/// gic's write waits for this one (`paths::locked`, on `<file>.lock`
 /// beside the file a symlink resolves to, so a link and its target share
 /// one lock): neither loses the other's key. The refusals come before
 /// the lock; a folder where the lock cannot be made (read-only, no
@@ -881,7 +881,7 @@ pub(crate) fn parse(text: &str) -> std::result::Result<Loaded, String> {
     let de = toml::Deserializer::parse(text).map_err(said)?;
     let config: Config =
         serde_ignored::deserialize(de, |path| unknown_keys.push(path.to_string())).map_err(said)?;
-    // An alert this ngt does not know: a warning, as an unknown key is.
+    // An alert this gic does not know: a warning, as an unknown key is.
     let (_, unknown_alerts) = config.alerts.kinds();
     unknown_keys.extend(unknown_alerts.iter().map(|n| format!("alerts.on.{n}")));
     // The parser does not keep file order; sort so warnings are stable.
@@ -946,7 +946,7 @@ mod tests {
     use super::*;
 
     /// NEX-132: alerts are on unless the config says which; `[]` turns
-    /// them off; a name this ngt does not know is a warning.
+    /// them off; a name this gic does not know is a warning.
     #[test]
     fn alerts_default_on_and_warn_on_unknown_names() {
         use crate::alert::Kind;
@@ -992,11 +992,11 @@ mod tests {
         assert!(kitty_keyboard(Some(true), with(vscode_wsl)).unwrap());
         assert!(!kitty_keyboard(Some(false), with(&[])).unwrap());
         // The variable wins over the config.
-        assert!(!kitty_keyboard(Some(true), with(&[("NGT_KITTY_KEYBOARD", "0")])).unwrap());
-        assert!(kitty_keyboard(Some(false), with(&[("NGT_KITTY_KEYBOARD", " On ")])).unwrap());
+        assert!(!kitty_keyboard(Some(true), with(&[("GIC_KITTY_KEYBOARD", "0")])).unwrap());
+        assert!(kitty_keyboard(Some(false), with(&[("GIC_KITTY_KEYBOARD", " On ")])).unwrap());
         // Empty is unset; anything else is a usage error, never a guess.
-        assert!(!kitty_keyboard(Some(false), with(&[("NGT_KITTY_KEYBOARD", "")])).unwrap());
-        let err = kitty_keyboard(None, with(&[("NGT_KITTY_KEYBOARD", "maybe")])).unwrap_err();
+        assert!(!kitty_keyboard(Some(false), with(&[("GIC_KITTY_KEYBOARD", "")])).unwrap());
+        let err = kitty_keyboard(None, with(&[("GIC_KITTY_KEYBOARD", "maybe")])).unwrap_err();
         assert_eq!(err.code(), crate::ErrorCode::Usage);
         let loaded = parse("[ui]\nkitty_keyboard = false\n").unwrap();
         assert_eq!(loaded.config.ui.kitty_keyboard, Some(false));
@@ -1008,7 +1008,7 @@ mod tests {
     #[test]
     fn read_only_comes_from_the_config_or_the_variable() {
         let with =
-            |value: &'static str| move |k: &str| (k == "NGT_READ_ONLY").then(|| value.into());
+            |value: &'static str| move |k: &str| (k == "GIC_READ_ONLY").then(|| value.into());
         let unset = |_: &str| None;
         assert!(!read_only(false, unset).unwrap());
         assert!(read_only(true, unset).unwrap());
@@ -1032,7 +1032,7 @@ mod tests {
     #[test]
     fn agent_writes_come_from_the_variable_or_the_config() {
         let with =
-            |value: &'static str| move |k: &str| (k == "NGT_ALLOW_WRITES").then(|| value.into());
+            |value: &'static str| move |k: &str| (k == "GIC_ALLOW_WRITES").then(|| value.into());
         let unset = |_: &str| None;
         assert!(!agent_writes(false, unset).unwrap());
         assert!(agent_writes(true, unset).unwrap());
@@ -1050,11 +1050,11 @@ mod tests {
     #[test]
     fn empty_and_missing_mean_defaults() {
         assert_eq!(parse("").unwrap().config, Config::default());
-        let missing = load(Path::new("/nonexistent/ngt/config.toml")).unwrap();
+        let missing = load(Path::new("/nonexistent/gic/config.toml")).unwrap();
         assert_eq!(missing.config, Config::default());
     }
 
-    /// NEX-245: `ngt config example` changes nothing as printed, and
+    /// NEX-245: `gic config example` changes nothing as printed, and
     /// says each default truly: with every commented key line put in,
     /// it still loads, with no unknown key, the default sections and
     /// issue tabs, and the default `[ui]` values.
@@ -1202,7 +1202,7 @@ mod tests {
         assert_eq!(
             loaded.sections_notice().as_deref(),
             Some(
-                "config: your [[sections]] replace the 4 default sections; `ngt config example` \
+                "config: your [[sections]] replace the 4 default sections; `gic config example` \
                  lists them"
             )
         );
@@ -1217,11 +1217,11 @@ mod tests {
         assert_eq!(warning("[ui]\nicons = \"ascii\"\n"), None);
         assert_eq!(
             warning("[ui]\nicon = \"ascii\"\n").as_deref(),
-            Some("config: unknown key `ui.icon` is ignored; see `ngt doctor`")
+            Some("config: unknown key `ui.icon` is ignored; see `gic doctor`")
         );
         assert_eq!(
             warning("sectons = 1\n[ui]\n\"a\\u001b[2Jb\" = 1\n").as_deref(),
-            Some("config: unknown keys are ignored: `sectons`, `ui.a [2Jb`; see `ngt doctor`")
+            Some("config: unknown keys are ignored: `sectons`, `ui.a [2Jb`; see `gic doctor`")
         );
     }
 
@@ -1324,7 +1324,7 @@ mod tests {
     /// its target, and a missing file and folder are created.
     #[test]
     fn set_theme_writes_the_file() {
-        let dir = std::env::temp_dir().join(format!("ngt-set-theme-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("gic-set-theme-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join("new").join("config.toml");
         set_theme(&path, only(ThemeName::Everforest)).unwrap();
@@ -1392,7 +1392,7 @@ mod tests {
     #[test]
     fn set_theme_in_a_read_only_folder_is_refused() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("ngt-theme-ro-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("gic-theme-ro-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let folder = dir.join("ro");
         std::fs::create_dir_all(&folder).unwrap();
@@ -1451,7 +1451,7 @@ mod tests {
             "theme cendre-soft, background light, transparent true"
         );
         // Nothing to write: the file is not even made.
-        let dir = std::env::temp_dir().join(format!("ngt-set-none-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("gic-set-none-{}", std::process::id()));
         let path = dir.join("config.toml");
         set_theme(&path, ThemeSettings::default()).unwrap();
         assert!(!dir.exists());

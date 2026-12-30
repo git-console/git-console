@@ -2,7 +2,7 @@
 source: crates/tui/tests/shots/demo.rs
 expression: "Live::new(IconSet::Ascii, 80, 24).h.screen(80, 24)"
 ---
-" ngt demo data  [PRs]  Q queue  I issues        F 4 off track · synced just now "
+" gic demo data  [PRs]  Q queue  I issues        F 4 off track · synced just now "
 " [1 Needs my review 7]  2 My PRs 4   3 0   4 7   -- sort: updated v ------------"
 " C R  REPO            #   PATH TITLE                            AUTHOR      UPD "
 ">x o  api-gateway #4812 & xooo [re-review] Fix token refresh r~ max-ochre   12m "

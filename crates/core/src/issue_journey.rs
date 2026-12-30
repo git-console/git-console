@@ -1,6 +1,6 @@
 //! An issue's journey (NEX-423, `docs/specs/issues.md`: the issue view's
 //! Journey): from the report to the release that ships its fix, each
-//! stage with its time and the wait from the stage before, or why ngt
+//! stage with its time and the wait from the stage before, or why gic
 //! does not know it. The issue view draws it as the PR view draws a PR's
 //! (NEX-385).
 //!
@@ -29,7 +29,7 @@
 use crate::cache::{IssuePage, StoredIssue, StoredIssueDetail};
 use crate::issues::{Fix, Reply, Ship, ShipUnknown, Standing};
 use crate::landed::{Ci, PrLanding, Release};
-use ngt_proto::PrState;
+use gic_proto::PrState;
 
 /// The stages, in order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -51,7 +51,7 @@ pub enum State {
     Done,
     /// It did not happen, or not yet.
     None,
-    /// ngt does not know.
+    /// gic does not know.
     Unknown(Why),
     /// The fix's repo makes no releases.
     NoReleases,
@@ -243,8 +243,8 @@ fn triaged(
             return (unknown(Why::WhoNotKnown), None);
         };
         match actor.kind {
-            ngt_proto::AuthorKind::Bot => continue,
-            ngt_proto::AuthorKind::Unknown => return (unknown(Why::WhoNotKnown), None),
+            gic_proto::AuthorKind::Bot => continue,
+            gic_proto::AuthorKind::Unknown => return (unknown(Why::WhoNotKnown), None),
             _ if Some(actor.login.as_str()) == reporter => continue,
             _ => return (done(Some(item.at_ms)), Some(actor.login.clone())),
         }
@@ -448,7 +448,7 @@ pub fn of(input: &Input<'_>) -> Journey {
         prerelease,
         closed_at_ms: r
             .closed_at_ms
-            .filter(|_| r.state == ngt_proto::IssueState::Closed),
+            .filter(|_| r.state == gic_proto::IssueState::Closed),
         total_ms,
     }
 }
@@ -461,7 +461,7 @@ mod tests {
         Actor, FixPr, Fixes, IssueComment, IssueLinkRepo, IssueRecord, StateReason, Timeline,
         TimelineItem,
     };
-    use ngt_proto::{AuthorKind, IssueId, IssueState};
+    use gic_proto::{AuthorKind, IssueId, IssueState};
 
     const H: i64 = 3_600_000;
 
@@ -474,7 +474,7 @@ mod tests {
         };
         StoredIssue {
             id: IssueId {
-                host: ngt_proto::Host::github_com(),
+                host: gic_proto::Host::github_com(),
                 repo_db_id: 7,
                 number: 1,
             },
@@ -1032,7 +1032,7 @@ mod tests {
             assert_eq!(j.stage(k).state, State::NotClaimed, "{k:?}");
         }
         assert_eq!(j.fix, None);
-        // GitHub links 3 PRs, ngt read 1 that did not merge.
+        // GitHub links 3 PRs, gic read 1 that did not merge.
         let mut more = issue();
         let mut open = merged_fix(0);
         open.state = PrState::Open;

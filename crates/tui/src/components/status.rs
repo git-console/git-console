@@ -28,9 +28,9 @@ pub const READ_FAILED: &str = "read failed";
 /// (NEX-82), or the demo's (ADR 0038).
 pub fn no_write(demo: bool) -> String {
     if demo {
-        ngt_core::demo::NO_WRITE.to_owned()
+        gic_core::demo::NO_WRITE.to_owned()
     } else {
-        ngt_core::Error::ReadOnly.to_string()
+        gic_core::Error::ReadOnly.to_string()
     }
 }
 
@@ -182,7 +182,7 @@ pub struct RedBadge {
 
 impl RedBadge {
     /// `None`: no branch is red, or none is known to be.
-    pub fn of(red: &[ngt_core::ci::RedMain]) -> Option<Self> {
+    pub fn of(red: &[gic_core::ci::RedMain]) -> Option<Self> {
         let synced = red.iter().map(|r| r.synced_at_ms);
         let synced_at_ms = synced.reduce(|a, b| a.zip(b).map(|(a, b)| a.min(b)))?;
         match red {
@@ -253,7 +253,7 @@ impl RedBadge {
     }
 
     /// The time after the repo. Current: how long it is red, `2h`. Stale:
-    /// when ngt last saw it red, `14h ago`. A count names no repo, so it
+    /// when gic last saw it red, `14h ago`. A count names no repo, so it
     /// has no time.
     fn time(&self, now_ms: i64, stale: bool) -> Option<String> {
         match (self.counted, stale) {
@@ -313,7 +313,7 @@ impl Fresh<'_> {
             .is_some_and(|at| now_ms.saturating_sub(at) > self.stale_after_ms)
             && self
                 .at_ms
-                .is_none_or(|at| now_ms.saturating_sub(at) >= ngt_core::time::NOW_MS)
+                .is_none_or(|at| now_ms.saturating_sub(at) >= gic_core::time::NOW_MS)
     }
 
     /// `synced 3m ago`; `updating · data from 3m ago` (dim) while a read
@@ -459,8 +459,8 @@ pub fn fit_line(line: Line<'static>, room: usize, ellipsis: &str) -> Line<'stati
 /// 30 s and more, so the stalest repo's read was older than the limit
 /// when it ended.
 pub fn feeds_stale_after_ms() -> i64 {
-    let every = ngt_core::events::interval(ngt_core::session::schedule::Presence::Here)
-        .unwrap_or(ngt_core::session::schedule::FOCUSED);
+    let every = gic_core::events::interval(gic_core::session::schedule::Presence::Here)
+        .unwrap_or(gic_core::session::schedule::FOCUSED);
     2 * i64::try_from(every.as_millis()).unwrap_or(i64::MAX / 2)
 }
 
@@ -476,7 +476,7 @@ pub const NOT_KNOWN: &str = "not known";
 
 /// When a search was read, if its rows are all that match: a sync that saw
 /// every match, with none hidden from the token.
-pub fn whole(sync: Option<&ngt_core::cache::SyncStatus>) -> Option<i64> {
+pub fn whole(sync: Option<&gic_core::cache::SyncStatus>) -> Option<i64> {
     let s = sync.filter(|s| s.complete == Some(true) && s.hidden.is_none())?;
     s.last_synced_at_ms
 }

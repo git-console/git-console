@@ -5,10 +5,10 @@
 //! A subject borrows from the view and is asked for in each frame: it
 //! never reads, searches or allocates.
 
-use ngt_core::cache::{IssuePage, PrDetailView, PrSummary, StoredIssue};
-use ngt_core::grammar::PrTarget;
-use ngt_core::issues::{Fix, fix_of};
-use ngt_core::landed::{LandedRow, PrLanding};
+use gic_core::cache::{IssuePage, PrDetailView, PrSummary, StoredIssue};
+use gic_core::grammar::PrTarget;
+use gic_core::issues::{Fix, fix_of};
+use gic_core::landed::{LandedRow, PrLanding};
 
 use crate::action::{Action, Goal};
 
@@ -71,7 +71,7 @@ pub struct Subject<'a> {
     /// The merged PRs that hold the commit a line came with (NEX-234 part
     /// 2), their repo, and the number of the one the line came with, when
     /// that is known.
-    pub holds: Option<(&'a str, &'a [ngt_core::xray::line::CommitPr], Option<u64>)>,
+    pub holds: Option<(&'a str, &'a [gic_core::xray::line::CommitPr], Option<u64>)>,
     /// The PR's stored detail, and the issue's stored page.
     pub detail: Option<&'a PrDetailView>,
     pub page: Option<&'a IssuePage>,

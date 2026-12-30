@@ -6,7 +6,7 @@
 //! counts and line diffs between blobs use `similar` (ADR 0021). Versions
 //! that share a merge base get a line diff of the file: there every
 //! changed line is the PR's work. After a rebase the diff of the two
-//! heads mixes the new base's changes into the PR's, so ngt shows the
+//! heads mixes the new base's changes into the PR's, so gic shows the
 //! PR's own change at each version instead, as a patch of patches
 //! (NEX-247, `xray::interdiff`).
 //!
@@ -1134,7 +1134,7 @@ pub fn no_lines(compare: &Compare, f: &CompareFile) -> Option<Error> {
 pub async fn read<P: crate::provider::Provider>(
     provider: Option<&P>,
     cache: &crate::cache::Cache,
-    id: &ngt_proto::PrId,
+    id: &gic_proto::PrId,
     a: &str,
     b: &str,
     path: &str,
@@ -1170,7 +1170,7 @@ pub async fn read<P: crate::provider::Provider>(
 /// The stored compare of versions `a` and `b` of PR `id`.
 pub async fn stored(
     cache: &crate::cache::Cache,
-    id: &ngt_proto::PrId,
+    id: &gic_proto::PrId,
     a: &str,
     b: &str,
 ) -> Result<Compare> {
@@ -1271,7 +1271,7 @@ fn patch_and_sides(
 pub async fn read_file<P: crate::provider::Provider>(
     provider: Option<&P>,
     cache: &crate::cache::Cache,
-    id: &ngt_proto::PrId,
+    id: &gic_proto::PrId,
     compare: &Compare,
     f: CompareFile,
     owns: &Owns,

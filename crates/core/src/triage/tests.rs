@@ -160,7 +160,7 @@ fn a_reporter_answering_a_question_comes_first() {
     let j = judge(&i, &f, &rules(), None, NOW);
     assert_eq!(j.lane, None);
     assert_eq!(j.on_reporter_ms, Some(opened + DAY_MS));
-    // ngt's own ask (local state) holds without the label.
+    // gic's own ask (local state) holds without the label.
     let i = issue(&[]);
     let f = facts(
         vec![
@@ -326,7 +326,7 @@ fn snoozes_and_lanes() {
         let judged = judge(&i, &f, &rules(), None, NOW);
         Row {
             issue: crate::cache::StoredIssue {
-                id: i.id(&ngt_proto::Host::github_com()),
+                id: i.id(&gic_proto::Host::github_com()),
                 record: i,
                 fetched_at_ms: 0,
                 fixes_at_ms: None,
@@ -341,7 +341,7 @@ fn snoozes_and_lanes() {
             similar: Vec::new(),
             staged: seq.map(|seq| Staged {
                 issue: IssueId {
-                    host: ngt_proto::Host::github_com(),
+                    host: gic_proto::Host::github_com(),
                     repo_db_id: 7,
                     number: n,
                 },
@@ -602,7 +602,7 @@ fn the_spam_writes_close_before_they_hide() {
 
 /// #621: a staged write names another repo (a transfer's target, a
 /// duplicate's repo): the row and the meta take that repo's label, also
-/// when ngt does not store it (`unknown`).
+/// when gic does not store it (`unknown`).
 #[test]
 fn a_staged_write_to_another_repo_takes_its_label() {
     use crate::records::{Confidentiality, Trust, Visibility};
@@ -616,7 +616,7 @@ fn a_staged_write_to_another_repo_takes_its_label() {
         let judged = judge(&i, &f, &rules(), None, NOW);
         let row = Row {
             issue: crate::cache::StoredIssue {
-                id: i.id(&ngt_proto::Host::github_com()),
+                id: i.id(&gic_proto::Host::github_com()),
                 record: i,
                 fetched_at_ms: 0,
                 fixes_at_ms: None,
@@ -631,7 +631,7 @@ fn a_staged_write_to_another_repo_takes_its_label() {
             similar: Vec::new(),
             staged: Some(Staged {
                 issue: IssueId {
-                    host: ngt_proto::Host::github_com(),
+                    host: gic_proto::Host::github_com(),
                     repo_db_id: 7,
                     number: 1,
                 },
@@ -656,7 +656,7 @@ fn a_staged_write_to_another_repo_takes_its_label() {
             None,
             None,
             NOW,
-            (&ngt_proto::Host::github_com(), &vis),
+            (&gic_proto::Host::github_com(), &vis),
             &TriageConfig::default(),
         )
     };
@@ -696,7 +696,7 @@ fn records_say_what_was_not_read_again() {
         assert!(judged.wait_from_ms.is_some());
         Row {
             issue: crate::cache::StoredIssue {
-                id: i.id(&ngt_proto::Host::github_com()),
+                id: i.id(&gic_proto::Host::github_com()),
                 record: i,
                 fetched_at_ms: 0,
                 fixes_at_ms: None,
@@ -762,7 +762,7 @@ fn records_say_what_was_not_read_again() {
         None,
         NOW,
         (
-            &ngt_proto::Host::github_com(),
+            &gic_proto::Host::github_com(),
             &crate::records::Visibility::default(),
         ),
         &TriageConfig::default(),
@@ -801,7 +801,7 @@ fn records_say_what_was_not_read_again() {
         None,
         NOW,
         (
-            &ngt_proto::Host::github_com(),
+            &gic_proto::Host::github_com(),
             &crate::records::Visibility::default(),
         ),
         &TriageConfig::default(),
@@ -867,7 +867,7 @@ fn the_meta_takes_the_label_of_each_repo_it_names() {
             only,
             None,
             NOW,
-            (&ngt_proto::Host::github_com(), &Visibility::default()),
+            (&gic_proto::Host::github_com(), &Visibility::default()),
             &TriageConfig::default(),
         )[0]["trust"]
             .clone()
@@ -929,7 +929,7 @@ fn a_repo_the_queue_did_not_read_says_so() {
             repo,
             None,
             NOW,
-            (&ngt_proto::Host::github_com(), &vis),
+            (&gic_proto::Host::github_com(), &vis),
             &config,
         )[0]
         .clone()

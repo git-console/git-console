@@ -96,10 +96,10 @@ actionable.
   (NEX-336): `on_leave` sends `Feed::looked` with its `/` filter, so a
   mark never passes a new event `/` hid. Esc and `q` clear `/` first; a
   test that leaves with `/` on quits with Ctrl-C.
-- The `:` bar parses with `ngt_core::grammar` and completes from the same
-  clap tree (`ngt_core::complete`), so a new subcommand or flag appears in
+- The `:` bar parses with `gic_core::grammar` and completes from the same
+  clap tree (`gic_core::complete`), so a new subcommand or flag appears in
   completion and help by itself. Run it in `App::run_command`; the CLI gets
-  it through `ngt_cli::run` (NEX-42).
+  it through `gic_cli::run` (NEX-42).
 - Overlays take keys and pastes in the order they are drawn, top
   first: a write dialog, the help, the bar, then the view (NEX-138).
 - Popups that filter a list (help, file picker) use `popup::Filter`;
@@ -207,24 +207,24 @@ actionable.
   narrow header passes the account to views through `Ctx::account`.
   The keys leave out `A`/`L` inside the view they open
   (`App::opens_the_top`); the keys still work.
-- Colour review: `NGT_SHOTS=<dir> cargo test -p ngt-tui --test render
+- Colour review: `GIC_SHOTS=<dir> cargo test -p gic-tui --test render
   -- --ignored shots` writes HTML pages of real frames with the
   terminal's tones (iTerm2 dark, Terminal.app light). Look at them
   against the mockups before a design PR: text snapshots show no colour.
   Every view, popup and empty or loading state has a frame there
   (NEX-287); a new one goes into `shots::views`. `in_theme` builds any
   fixture made with `Harness::new` in the terminal's tones.
-  `NGT_SHOTS_THEME=<config name>` draws the pages in a built-in theme
+  `GIC_SHOTS_THEME=<config name>` draws the pages in a built-in theme
   (NEX-306). `diff code` is the one screen with syntax colour: the
   others never get the colour worker's answer.
 - Demo takes (NEX-390): `shots::demo` drives the app with keys and
-  answers its commands as `ngt demo` does (#673): through
-  `ngt_core::demo::Demo::answer`, from the demo world (`ochre-labs`,
+  answers its commands as `gic demo` does (#673): through
+  `gic_core::demo::Demo::answer`, from the demo world (`ochre_labs`,
   viewer `ana-oc`; `crates/core/src/demo/world.rs`). A change to the
   world or to an answer changes both: record the takes before and
   after, and compare the files. `docs/demo/README.md` turns the
   takes into the README GIFs and the launch videos. Cargo runs tests in
-  the crate folder: give `NGT_DEMO` an absolute path. A change to a view
+  the crate folder: give `GIC_DEMO` an absolute path. A change to a view
   the films show needs new takes and GIFs (`node docs/demo/record.mjs
   --takes`, then `--gif --publish`). The take labels are the contract
   with `docs/demo/films.js`. `shots::demo::takes_hold` runs every take
@@ -239,7 +239,7 @@ actionable.
   Shipped said `as of 1m ago` on every open row. A poll moves only the
   times of the reads: an event keeps its time (#994,
   `a_refresh_of_the_demo_marks_nothing_new`). A take starts from
-  `Demo::start()`, as `ngt demo` does: with a section alone, the other
+  `Demo::start()`, as `gic demo` does: with a section alone, the other
   tabs showed `?` in the hero's first frame (NEX-227). The hand-drawn
   shell screen in `films.js` prints `:next` in its order (by WAIT): a
   world change that moves a wait can move its rows.
@@ -337,7 +337,7 @@ actionable.
   all of them: 5.6 ms median locally, and a p99 over 16 ms on CI
   runners. Now it is 0.6 ms. A new part there that holds host text gets
   the same cache.
-- A theme colours code by `ngt_core::syntax::Role`, not by palette index
+- A theme colours code by `gic_core::syntax::Role`, not by palette index
   (NEX-306): the index says what the terminal draws, and once code
   avoids green two roles share yellow (types, strings). A role needs a
   scope: bat's Rust grammar gives a parameter's type none, so no theme
@@ -362,7 +362,7 @@ actionable.
   view that animates returns its next step from
   `Component::next_frame_ms`; the run loop asks for a frame then and
   for none when it returns `None`. Changes come from
-  `ngt_core::changes::of` between two reads of one section. Tints need
+  `gic_core::changes::of` between two reads of one section. Tints need
   the full colour tier (`Theme::tint`); tests use `with_background`
   with both colours.
   State keyed on `PrId` (marks, tints, picks, `changes::Merges`) is
@@ -427,7 +427,7 @@ actionable.
 - Never call crossterm's `supports_keyboard_enhancement`: it waits 2 s when
   the terminal does not answer. `terminal::send_probe` and `read_probe`
   ask once per run, with a 250 ms limit, while the first frame draws; no
-  `EventStream` may exist while `read_probe` reads (NEX-78). What ngt
+  `EventStream` may exist while `read_probe` reads (NEX-78). What gic
   sends to a terminal is in `docs/specs/terminals.md`.
 - A complete key ends the startup probe at once. Keep the late-answer
   guard when handing stdin back; never start a second reader beside it.
@@ -438,7 +438,7 @@ actionable.
   `Events::guard_late_reply`: a late attributes answer, a cut answer, or
   none at all (GNU screen answers DA1 itself). A read can stop between
   ESC and `]` or `\`: crossterm then sends Esc and a plain key.
-  `NGT_DEBUG_PROBE_EXTRA_MS` sets a debug build's read-on time.
+  `GIC_DEBUG_PROBE_EXTRA_MS` sets a debug build's read-on time.
   The guard also reads the colours from those keys (NEX-284) and sends
   `Event::Background`; a focus-in asks again through
   `terminal::ask_colours` and `Events::colours_asked`. Never stop the
@@ -482,7 +482,7 @@ actionable.
   `App::render_linked` turns the first place each label shows into one
   OSC 8 cell (`ForcedWidth`, covered cells `Skip`). Snapshots use
   `App::render`, so they never hold escapes; the terminal and the speed
-  gates use `render_linked`. Bytes are tested in `ngt/tests/terminal.rs`.
+  gates use `render_linked`. Bytes are tested in `gic/tests/terminal.rs`.
 - A view that draws a selected row (`t.selected`) also calls
   `ctx.select_row` there: `[ui] cursor = "selection"` puts the cursor on
   it for screen readers (NEX-85). Add a new view to
@@ -526,7 +526,7 @@ actionable.
   PgDn) must be drawn once in its opener in
   `every_key_an_overlay_takes_is_in_its_hints`, or the key changes
   nothing and the test passes without proving the hint.
-- To check Cmd (SUPER) keys live, run ngt in a python pty that answers
+- To check Cmd (SUPER) keys live, run gic in a python pty that answers
   the probe (`CSI ? 0 u` then `CSI ? 62 ; 22 c`), then send kitty
   sequences: `CSI 127 ; 9 u` is Cmd+Backspace. tmux cannot pass them.
 - A view that reads on both `on_section_changed` and `on_events_changed`
@@ -791,7 +791,7 @@ actionable.
   `Update::DiffLooked` comes once per `OpenDiff`; the view keeps the
   first, since `r` sends the head it shows now.
 
-- The header's top line serves `ngt`, then the freshness's room, then
+- The header's top line serves `gic`, then the freshness's room, then
   the scope (NEX-321), then the account (NEX-224): after an account switch at 40 columns
   `(was …)` and the account would push the age out. The account then
   gives way: its login is cut, never its host (review of #453). A test of a

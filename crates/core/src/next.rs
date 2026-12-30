@@ -2,7 +2,7 @@
 //! the PRs that wait on me, one row per PR, each with its reasons.
 //!
 //! Derived from stored facts only, never from notifications. Three
-//! built-in searches feed it; a reason that ngt cannot know stays out,
+//! built-in searches feed it; a reason that gic cannot know stays out,
 //! and the queue counts what it could not tell. Order, others first:
 //! review requested; re-review; mine with changes requested or failing
 //! CI, or my unsent review on any PR (#676); mine blocked by something I
@@ -22,8 +22,8 @@ use crate::merge::{Blocker, QueueEntry, Verdict};
 use crate::review::{Opinions, ReviewNow};
 use crate::session::Section;
 use crate::standing::{MainCi, Off, Stage, Standing, Track};
+use gic_proto::{CiState, ReviewDecision};
 pub use issues::{IssueRow, IssueSource, IssueUnknown};
-use ngt_proto::{CiState, ReviewDecision};
 
 /// Merge facts older than this are marked stale, even outside the TUI.
 pub const STALE_MS: i64 = 5 * 60 * 1000;
@@ -96,7 +96,7 @@ impl Source {
     }
 }
 
-/// `:next`'s sync, for the TUI and `ngt next --sync`: the three built-in
+/// `:next`'s sync, for the TUI and `gic next --sync`: the three built-in
 /// searches, then the details of my PRs (at most `DETAILS`), so their
 /// merge facts are fresh. A failed search stops the sync with its error,
 /// except the search for others' PRs (NEX-372): its failure is stored
@@ -274,7 +274,7 @@ async fn sync_issues<P: crate::provider::Provider>(
     }
     // The issues alone (#963): no read of `:next`'s PRs.
     let issues = cache.next_issues(crate::session::LIST_LIMIT).await?;
-    let ids: Vec<ngt_proto::IssueId> = issues
+    let ids: Vec<gic_proto::IssueId> = issues
         .details_to_read()
         .into_iter()
         .map(|i| i.id.clone())
@@ -390,7 +390,7 @@ pub const REVERTED_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 /// `REVERTED_MS` (or at a time not known), or they left the merge queue.
 /// What else is off track on an open PR (its checks, its review, a
 /// conflict) has its own reasons. Not a muted one, not one 30 days past its
-/// end, and not one that ngt stores no row of: Following shows that one,
+/// end, and not one that gic stores no row of: Following shows that one,
 /// and an issue, whose fix it may be.
 pub fn off_track(
     view: &crate::followed::FollowedView,
@@ -493,7 +493,7 @@ pub fn thread_facts(d: &PrDetailView, me: &str, author: Option<&str>) -> ThreadF
             continue;
         };
         threads += 1;
-        bots += u64::from(last.author_kind == ngt_proto::AuthorKind::Bot);
+        bots += u64::from(last.author_kind == gic_proto::AuthorKind::Bot);
         // Waiting since GitHub sent it (NEX-318), not since it was drafted.
         let sent = last.sent_at_ms();
         since = Some(since.map_or(sent, |s| s.min(sent)));
@@ -766,7 +766,7 @@ pub struct NextRow {
     pub ask_mark: Option<i64>,
     /// My unsent review's node ID, for the snooze (#676): `Some(None)`
     /// when the stored detail says I have none. `None`: not known (no
-    /// detail, or a detail read before ngt asked).
+    /// detail, or a detail read before gic asked).
     pub unsent_mark: Option<Option<String>>,
     /// Why it is off track (`Reason::OffTrack`'s code), for the snooze
     /// (NEX-438): `Some(None)` when it is not. `None`: not known, as what
@@ -943,7 +943,7 @@ impl NextRow {
     }
 }
 
-/// What ngt could not tell, counted, so the queue never looks complete
+/// What gic could not tell, counted, so the queue never looks complete
 /// when it is not.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Unknown {
@@ -1024,7 +1024,7 @@ pub struct Inputs {
     /// By PR ID, the stored details of the rows: my PRs, others' PRs I
     /// reviewed (NEX-343), and the PRs that ask my review (#676). Each
     /// as much as its searches use (#963, `NextDetail`).
-    pub details: std::collections::HashMap<ngt_proto::PrId, NextDetail>,
+    pub details: std::collections::HashMap<gic_proto::PrId, NextDetail>,
     /// The account's login, who "me" is in threads (NEX-343). `None`:
     /// not given (tests); no thread is then read.
     pub me: Option<String>,
@@ -1033,7 +1033,7 @@ pub struct Inputs {
     /// By PR ID, the standing of each PR with a stored detail (#883),
     /// when the read asked for them (`Cache::next_inputs_with_standings`,
     /// the session's read). Empty when not asked.
-    pub standings: std::collections::HashMap<ngt_proto::PrId, crate::standing::Standing>,
+    pub standings: std::collections::HashMap<gic_proto::PrId, crate::standing::Standing>,
     /// What is followed (NEX-438), as `Cache::followed` read it. `None`:
     /// not read.
     pub followed: Option<std::sync::Arc<crate::followed::FollowedView>>,
@@ -1124,7 +1124,7 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
     let mut unknown = Unknown::default();
     // One row per PR, in the order its first reason was found.
     let mut rows: Vec<NextRow> = Vec::new();
-    let mut at: HashMap<ngt_proto::PrId, usize> = HashMap::new();
+    let mut at: HashMap<gic_proto::PrId, usize> = HashMap::new();
     let mut add = |pr: &PrSummary, reason: Reason, rows: &mut Vec<NextRow>| match at.get(&pr.id) {
         Some(&i) => {
             if !rows[i].reasons.contains(&reason) {
@@ -1156,7 +1156,7 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
     let mine: std::collections::HashSet<_> = inputs.mine.iter().map(|p| p.id.clone()).collect();
     let me = inputs.me.as_deref();
     // NEX-343: each PR's newest comment that waits on me, for the snooze.
-    let mut marks: HashMap<ngt_proto::PrId, Option<u64>> = HashMap::new();
+    let mut marks: HashMap<gic_proto::PrId, Option<u64>> = HashMap::new();
     // The threads of `pr`, a PR by `author`: what waits on me, and
     // whether that is not known whole. `None`: no login given.
     let mut threads = |pr: &PrSummary, author: Option<&str>| {
@@ -1174,7 +1174,7 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
         Some((waiting, !f.whole || !read_since_update(d, pr)))
     };
     // NEX-372: each PR's newest word that asks me, for the snooze.
-    let mut ask_marks: HashMap<ngt_proto::PrId, i64> = HashMap::new();
+    let mut ask_marks: HashMap<gic_proto::PrId, i64> = HashMap::new();
     // Whether a word of `pr` asks me, from the digest of words read at
     // or after its last update, with their read time, and whether "not
     // known" is a cut list that a sync cannot help. `None`: no login.
@@ -1196,11 +1196,11 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
     };
     // #676: my unsent review on each PR, as its stored detail saw it,
     // for the reason and the snooze. Not known without a detail, or with
-    // a detail read before ngt asked: no reason then, never "none". A
+    // a detail read before gic asked: no reason then, never "none". A
     // review is mine alone and an update of the PR does not change it,
     // so a detail older than the update still tells; the row says how
     // old it is (`facts_at_ms`).
-    let mut unsent_marks: HashMap<ngt_proto::PrId, Option<String>> = HashMap::new();
+    let mut unsent_marks: HashMap<gic_proto::PrId, Option<String>> = HashMap::new();
     let mut unsent = |pr: &PrSummary| {
         let d = &inputs.details.get(&pr.id)?.detail;
         let p = d.pending_review.as_ref()?;
@@ -1404,14 +1404,14 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
     let followed_known = (inputs.followed.as_ref())
         .is_some_and(|v| v.problem.is_none() && v.read_at_ms.is_some() && v.held_out == Some(0));
     // The PRs with a reason that has a time of its own, or none known.
-    let moves: std::collections::HashSet<ngt_proto::PrId> = (rows.iter())
+    let moves: std::collections::HashSet<gic_proto::PrId> = (rows.iter())
         .filter(|r| {
             let replies = |x: &Reason| matches!(x, Reason::Replies(_) | Reason::Asked(_));
             !r.reasons.iter().all(replies)
         })
         .map(|r| r.pr.id.clone())
         .collect();
-    let mut off_of: HashMap<ngt_proto::PrId, Standing> = HashMap::new();
+    let mut off_of: HashMap<gic_proto::PrId, Standing> = HashMap::new();
     for (pr, standing) in inputs.followed.iter().flat_map(|v| off_track(v, now_ms)) {
         let Some(why) = off_reason(standing) else {
             continue;
@@ -1523,7 +1523,7 @@ fn my_move_ms(own: &[Reason], detail: Option<&PrDetailView>, pr: &PrSummary) -> 
             .min(),
         Reason::ReadyToMerge => {
             let approved = (opinions?.iter())
-                .filter(|r| r.state == "APPROVED" && r.author_kind != ngt_proto::AuthorKind::Bot)
+                .filter(|r| r.state == "APPROVED" && r.author_kind != gic_proto::AuthorKind::Bot)
                 .map(|r| r.submitted_at_ms)
                 .collect::<Option<Vec<_>>>()?
                 .into_iter()
@@ -1586,7 +1586,7 @@ fn order(rows: &mut [NextRow]) {
 /// after my own review. GitHub drops a request when its reviewer submits
 /// a review, so that review answered the request the search saw; a later
 /// search that still returns the PR (asked again) brings it back. The
-/// review's time is GitHub's and the sighting ngt's: clocks a few seconds
+/// review's time is GitHub's and the sighting gic's: clocks a few seconds
 /// apart can only delay this by one sync.
 fn answered(pr: &PrSummary) -> bool {
     let review = pr.details.as_ref().and_then(|d| d.my_review.as_ref());
@@ -1684,7 +1684,7 @@ pub mod snooze {
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
 
-    use ngt_proto::AccountId;
+    use gic_proto::AccountId;
 
     use crate::{Result, paths};
 
@@ -1698,7 +1698,7 @@ pub mod snooze {
     }
 
     /// The snoozes. A missing file is none. A file that cannot be read,
-    /// or holds no snoozes ngt can read, is an error (#816): the caller
+    /// or holds no snoozes gic can read, is an error (#816): the caller
     /// shows every PR, and says why.
     pub fn load(path: &Path) -> Result<Snoozes> {
         let fail = |e| crate::Error::io("cannot read the snooze file", e);
@@ -1734,7 +1734,7 @@ pub mod snooze {
 
     /// Change the stored snoozes: read, `change`, save, under the file's
     /// lock (`paths::locked`). Each change sets or drops single PRs, so
-    /// a snooze another ngt took in between is kept. A file that cannot
+    /// a snooze another gic took in between is kept. A file that cannot
     /// be read is not written over: it may hold every other snooze
     /// (`paths::read_to_change`). Blocks on disk I/O: call it from a
     /// worker.
@@ -1747,7 +1747,7 @@ pub mod snooze {
     }
 
     /// Drop the snoozes of PRs that woke, each only while it holds the
-    /// fingerprint it woke from: another ngt may have snoozed the PR
+    /// fingerprint it woke from: another gic may have snoozed the PR
     /// again since, at its new state.
     pub fn wake(snoozes: &mut Snoozes, woken: &Snoozes) {
         for (id, at) in woken {
@@ -1760,7 +1760,7 @@ pub mod snooze {
     /// Whether a snooze still holds a PR: it was snoozed at its present
     /// head, CI and review. A PR that changed since is awake (NEX-120:
     /// the CLI marks it; the TUI also drops the snooze).
-    /// A row whose waiting workflows ngt did not read yet is "not checked":
+    /// A row whose waiting workflows gic did not read yet is "not checked":
     /// that says nothing new, so it holds the snooze when head and review
     /// are the same (NEX-220 review, #658).
     /// Waking would drop the snooze for good.
@@ -1817,7 +1817,7 @@ pub mod snooze {
         match (&then.off, off) {
             (_, None) => true,
             (Some(then), Some(off)) => then.as_deref() == Some(off),
-            (None, Some(_)) => pr.state == ngt_proto::PrState::Open,
+            (None, Some(_)) => pr.state == gic_proto::PrState::Open,
         }
     }
 
@@ -1935,7 +1935,7 @@ pub struct Shown {
 
 impl Shown {
     /// My issues that `pr` closes and that wait on me for it.
-    pub fn issues_of(&self, pr: &ngt_proto::PrId) -> impl Iterator<Item = &IssueRow> {
+    pub fn issues_of(&self, pr: &gic_proto::PrId) -> impl Iterator<Item = &IssueRow> {
         let key = (pr.repo_db_id, pr.number);
         (self.queue.issues.iter())
             .chain(&self.snoozed_issues)
@@ -2098,7 +2098,7 @@ pub fn asked_at(
 mod tests {
     use super::*;
     use crate::cache::{PrDetailsView, SyncStatus};
-    use ngt_proto::{Host, PrId, PrRef, PrState};
+    use gic_proto::{Host, PrId, PrRef, PrState};
 
     pub(super) fn pr(number: u64, head: &str, ci: Option<CiState>) -> PrSummary {
         PrSummary {
@@ -2114,7 +2114,7 @@ mod tests {
             },
             title: "t".into(),
             author_login: None,
-            author_kind: ngt_proto::AuthorKind::User,
+            author_kind: gic_proto::AuthorKind::User,
             state: PrState::Open,
             is_draft: false,
             labels: vec![],
@@ -2791,7 +2791,7 @@ mod tests {
         asks::Asked {
             first_ms,
             newest_ms,
-            by: vec![(Some("lena".into()), ngt_proto::AuthorKind::User)],
+            by: vec![(Some("lena".into()), gic_proto::AuthorKind::User)],
         }
     }
 
@@ -3186,7 +3186,7 @@ mod tests {
     /// from: one taken again since, at the PR's new state, stays.
     #[test]
     fn windows_at_once_keep_each_others_snoozes() {
-        let dir = std::env::temp_dir().join(format!("ngt-snooze-race-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("gic-snooze-race-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join("snoozes").join("github.com-1.json");
         crate::paths::tests::writers_at_once(4, 10, |w, r| {
@@ -3220,7 +3220,7 @@ mod tests {
     /// every other snooze.
     #[test]
     fn a_snooze_keeps_a_file_it_could_not_read() {
-        let dir = std::env::temp_dir().join(format!("ngt-snooze-bad-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("gic-snooze-bad-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join("snoozes").join("github.com-1.json");
         let snooze = |s: &mut snooze::Snoozes| {
@@ -3248,9 +3248,9 @@ mod tests {
     /// no snoozes, so every PR shows.
     #[test]
     fn the_store_round_trips_and_a_broken_file_hides_nothing() {
-        let dir = std::env::temp_dir().join(format!("ngt-snooze-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("gic-snooze-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let account = ngt_proto::AccountId {
+        let account = gic_proto::AccountId {
             host: Host::github_com(),
             user_db_id: 7,
         };

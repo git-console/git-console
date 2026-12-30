@@ -1,9 +1,9 @@
 //! Shared layout and line-count columns for the change feeds.
 
 use crate::theme::Theme;
+use gic_core::cache::Size;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
-use ngt_core::cache::Size;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::Line;
@@ -79,7 +79,7 @@ pub fn size_detail(size: Size, later: bool, t: &Theme) -> String {
 pub(crate) struct Unread<'a> {
     /// The repo the feed asks for by name, if one, and why it is not read.
     pub repo: Option<&'a str>,
-    pub asked: ngt_core::events::RepoAsked,
+    pub asked: gic_core::events::RepoAsked,
     /// Repos the feed covers that were tried, and those that wait for
     /// their first read.
     pub repos: u64,
@@ -99,7 +99,7 @@ pub(crate) fn empty(
     partial: Option<&str>,
     quiet: String,
     hints: &[super::form::Hint],
-    scope: &ngt_core::scope::Active,
+    scope: &gic_core::scope::Active,
     t: &crate::theme::Theme,
 ) -> Vec<Line<'static>> {
     use super::form;
@@ -120,20 +120,20 @@ pub(crate) fn empty(
         .collect()
 }
 
-/// Where a repo is added: ngt reads the config at its start.
+/// Where a repo is added: gic reads the config at its start.
 const IN_CONFIG: &str =
-    "[changes] repos in the config (:doctor shows where), then start ngt again.";
+    "[changes] repos in the config (:doctor shows where), then start gic again.";
 
 /// An empty feed's lines while repos are not read (NEX-337): a repo
-/// asked for that ngt does not read, and how to add it; repos that wait
-/// for their first read, and what ngt reads first. `None`: every repo
+/// asked for that gic does not read, and how to add it; repos that wait
+/// for their first read, and what gic reads first. `None`: every repo
 /// was tried; the view says why the window is empty.
 fn unread(u: &Unread<'_>) -> Option<Vec<String>> {
-    use ngt_core::events::RepoAsked;
-    use ngt_core::text::clean;
+    use gic_core::events::RepoAsked;
+    use gic_core::text::clean;
     Some(match (u.repo, u.asked) {
         (Some(r), RepoAsked::NotRead) => vec![
-            format!("ngt does not read {}.", clean(r)),
+            format!("gic does not read {}.", clean(r)),
             format!("To read it, add it to {IN_CONFIG}"),
         ],
         (Some(r), RepoAsked::Queued) => vec![format!(
@@ -149,7 +149,7 @@ fn unread(u: &Unread<'_>) -> Option<Vec<String>> {
         ],
         _ if u.repos + u.unsynced == 0 => vec![
             u.nothing.to_owned(),
-            "ngt reads the repos of your sections, of :next and of [changes] repos.".to_owned(),
+            "gic reads the repos of your sections, of :next and of [changes] repos.".to_owned(),
         ],
         _ if u.repos == 0 => vec![
             format!(
@@ -158,7 +158,7 @@ fn unread(u: &Unread<'_>) -> Option<Vec<String>> {
                 if u.unsynced == 1 { "waits" } else { "wait" }
             ),
             format!(
-                "ngt reads the newest events of each repo first, {}.",
+                "gic reads the newest events of each repo first, {}.",
                 u.then
             ),
         ],

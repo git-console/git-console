@@ -31,7 +31,7 @@ pub enum ChangeType {
 }
 
 impl ChangeType {
-    /// GitHub's value. A value ngt does not know is `None`: the path is
+    /// GitHub's value. A value gic does not know is `None`: the path is
     /// still known, its kind of change is not.
     pub fn parse(s: &str) -> Option<Self> {
         match s {
@@ -77,7 +77,7 @@ pub struct ChangedFile {
     pub path: String,
     pub additions: u64,
     pub deletions: u64,
-    /// `None`: a kind of change new to ngt.
+    /// `None`: a kind of change new to gic.
     pub change: Option<ChangeType>,
 }
 
@@ -118,7 +118,7 @@ pub enum Area {
 }
 
 impl Area {
-    /// The name ngt shows: a folder ends in `/`, so it never reads as a
+    /// The name gic shows: a folder ends in `/`, so it never reads as a
     /// bucket.
     pub fn label(&self) -> String {
         match self {
@@ -257,7 +257,7 @@ impl Areas {
         serde_json::Value::Array(rows).to_string()
     }
 
-    /// Stored areas; `None` for a shape ngt did not write.
+    /// Stored areas; `None` for a shape gic did not write.
     pub fn from_json(json: &str) -> Option<Vec<(Area, u64)>> {
         let rows: Vec<(String, Option<String>, u64)> = serde_json::from_str(json).ok()?;
         rows.into_iter()

@@ -1,6 +1,6 @@
 //! GitHub's notices of API changes (NEX-277): the `Deprecation`, `Sunset`
 //! and `Warning` response headers, and GraphQL warnings
-//! (`extensions.warnings`, and a top-level `warnings`). ngt logs each
+//! (`extensions.warnings`, and a top-level `warnings`). gic logs each
 //! distinct notice once a run, at warn level, so a coming change shows in
 //! the log before it breaks a read. The text is the host's: it is cleaned
 //! and cut as other host text (`client::host_text`), its IDs are left
@@ -10,7 +10,7 @@
 use std::collections::HashSet;
 use std::sync::{LazyLock, Mutex, PoisonError};
 
-use ngt_proto::Host;
+use gic_proto::Host;
 use reqwest::header::HeaderMap;
 
 /// The distinct notices one run logs, at most, so that no answer can
@@ -197,7 +197,7 @@ mod tests {
     async fn each_notice_is_logged_once_a_run() {
         let server = httpmock::MockServer::start_async().await;
         let answer = serde_json::json!({
-            "data": { "viewer": { "login": "ngt-viewer" } },
+            "data": { "viewer": { "login": "gic-viewer" } },
             "extensions": { "warnings": [{
                 "type": "DEPRECATION",
                 "message": "The field `oldField-tok1` is deprecated.\u{1b}[31m",
@@ -241,7 +241,7 @@ mod tests {
     async fn a_write_answer_logs_its_warnings_once() {
         let server = httpmock::MockServer::start_async().await;
         let answer = serde_json::json!({
-            "data": { "viewer": { "login": "ngt-viewer" } },
+            "data": { "viewer": { "login": "gic-viewer" } },
             "extensions": { "warnings": [{
                 "type": "DEPRECATION",
                 "message": "The input `write-tok4` goes away.",

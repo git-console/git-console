@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(width, height)"
 ---
-" ngt  PRs  [queue]    issues    landed    CI    activity          synced 3m ago "
+" gic  PRs  [queue]    issues    landed    CI    activity          synced 3m ago "
 " [1 Waiting on me 6]  2 Snoozed 1 · 1 not known (merge, CI or review) · r syncs "
 "    ┌ filter by value ─────────────────────────────────────────────────────┐    "
 "  C │ f                                                                    │AIT "

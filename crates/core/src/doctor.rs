@@ -1,4 +1,4 @@
-//! `ngt doctor`: what the setup looks like and what is wrong with it (NEX-23).
+//! `gic doctor`: what the setup looks like and what is wrong with it (NEX-23).
 //!
 //! The binary gathers the facts into a [`Report`]; [`evaluate`] turns them
 //! into checks. The rules are pure, so every case has a unit test. The JSON
@@ -23,7 +23,7 @@ pub struct Report {
     pub arch: &'static str,
     pub paths: Paths,
     pub config: ConfigState,
-    /// `--account` or `NGT_ACCOUNT`, as `login@host`.
+    /// `--account` or `GIC_ACCOUNT`, as `login@host`.
     pub selected_account: Option<String>,
     /// `GH_HOST` when no account is selected (NEX-245): the host a
     /// session uses before the last account's.
@@ -92,7 +92,7 @@ pub struct ConfigState {
     pub error: Option<Problem>,
     /// Keys the app does not know; it ignores them.
     pub unknown_keys: Vec<String>,
-    /// Writes are off (NEX-82): `[safety] read_only` or `NGT_READ_ONLY`.
+    /// Writes are off (NEX-82): `[safety] read_only` or `GIC_READ_ONLY`.
     /// `None` when the config or the variable cannot be read.
     pub read_only: Option<bool>,
 }
@@ -150,7 +150,7 @@ pub struct CacheState {
     pub schema: Option<&'static str>,
     pub sections: Vec<SectionState>,
     pub error: Option<Problem>,
-    /// SQLite's check and ngt's own rules (NEX-92); `None` when the file
+    /// SQLite's check and gic's own rules (NEX-92); `None` when the file
     /// could not be read.
     pub integrity: Option<IntegrityState>,
 }
@@ -164,7 +164,7 @@ pub struct IntegrityState {
     pub problems: Vec<String>,
     /// References to rows that are gone, per table.
     pub broken_refs: std::collections::BTreeMap<String, u64>,
-    /// ngt's own times after now (beyond the clock-step margin), per
+    /// gic's own times after now (beyond the clock-step margin), per
     /// `table.column`.
     pub future_times: std::collections::BTreeMap<String, u64>,
 }
@@ -394,7 +394,7 @@ pub fn evaluate(report: &mut Report, now_ms: i64) {
     if report.accounts.is_empty() {
         checks.push(Check::ok(
             "cache",
-            "no cached accounts yet; `ngt` or `ngt sync` creates one",
+            "no cached accounts yet; `gic` or `gic sync` creates one",
         ));
     }
     for a in &report.accounts {
@@ -454,11 +454,11 @@ fn without_links(text: &str) -> String {
 }
 
 /// What to do about drift (NEX-92): read the data again first.
-const RESYNC: &str = "Run `ngt sync --full` (or `:resync` in ngt) to read the data again. If \
-    it still differs, report it with the output of `ngt doctor --verify --json`.";
+const RESYNC: &str = "Run `gic sync --full` (or `:resync` in gic) to read the data again. If \
+    it still differs, report it with the output of `gic doctor --verify --json`.";
 
 /// What to do with a damaged cache. It holds only copies of host data.
-const REBUILD: &str = "Quit ngt, then delete the folder that holds this cache file (with its \
+const REBUILD: &str = "Quit gic, then delete the folder that holds this cache file (with its \
     -wal and -shm files); the next start builds a new cache from the host. It holds only \
     copies of host data.";
 
@@ -473,7 +473,7 @@ pub fn nothing_verified(report: &Report) -> Check {
     let (message, fix) = match primary {
         _ if report.accounts.is_empty() => (
             "nothing verified: there is no cache yet".to_owned(),
-            "Start `ngt` or run `ngt sync`, then run `ngt doctor --verify` again.".to_owned(),
+            "Start `gic` or run `gic sync`, then run `gic doctor --verify` again.".to_owned(),
         ),
         None => (
             "nothing verified: no account selected and no earlier session".to_owned(),
@@ -481,7 +481,7 @@ pub fn nothing_verified(report: &Report) -> Check {
         ),
         Some(a) => (
             format!("nothing verified: there is no cache of {a} yet"),
-            "Start `ngt` or run `ngt sync`, then run `ngt doctor --verify` again.".to_owned(),
+            "Start `gic` or run `gic sync`, then run `gic doctor --verify` again.".to_owned(),
         ),
     };
     Check::warn("verify", message, Some(fix))
@@ -533,16 +533,16 @@ fn verify_check(account: &str, v: &VerifyState) -> Check {
     )
 }
 
-/// The history file warns only when this ngt cannot use it (ADR 0037):
-/// a newer ngt's file, or one it cannot read. Its numbers then say "not
+/// The history file warns only when this gic cannot use it (ADR 0037):
+/// a newer gic's file, or one it cannot read. Its numbers then say "not
 /// read"; nothing else stops.
 fn history_check(account: &str, h: &crate::history_file::Info) -> Option<Check> {
     let id = format!("history:{account}");
     if h.newer {
         return Some(Check::warn(
             id,
-            "the history file is from a newer ngt; this ngt does not read or write it",
-            Some("Update ngt, or remove the file with `ngt stats forget --confirm`.".into()),
+            "the history file is from a newer gic; this gic does not read or write it",
+            Some("Update gic, or remove the file with `gic stats forget --confirm`.".into()),
         ));
     }
     h.error.as_ref().map(|e| {
@@ -550,8 +550,8 @@ fn history_check(account: &str, h: &crate::history_file::Info) -> Option<Check> 
             id,
             format!("the history file cannot be read: {e}"),
             Some(
-                "Quit every ngt, then remove the file with `ngt stats forget --confirm`; \
-                 ngt starts a new one at its next sync."
+                "Quit every gic, then remove the file with `gic stats forget --confirm`; \
+                 gic starts a new one at its next sync."
                     .into(),
             ),
         )
@@ -568,7 +568,7 @@ fn cache_check(a: &Account, sections: &[ConfiguredSection], now_ms: i64) -> Chec
                 check.id,
                 format!(
                     "{n} stored time{} lie after now ({}): the clock went back, or was ahead; \
-                     ngt handles it",
+                     gic handles it",
                     if n == 1 { "" } else { "s" },
                     future.keys().cloned().collect::<Vec<_>>().join(", ")
                 ),
@@ -659,7 +659,7 @@ fn cache_state_check(a: &Account, sections: &[ConfiguredSection], now_ms: i64) -
                 section_data(st, now_ms)
             ),
             Some(
-                "Run `ngt doctor --online` (or `:doctor --online` in ngt) to test the \
+                "Run `gic doctor --online` (or `:doctor --online` in gic) to test the \
                  token and the network."
                     .into(),
             ),
@@ -782,7 +782,7 @@ pub struct Shown {
     /// The flags it ran with.
     pub args: crate::grammar::DoctorArgs,
     pub report: Report,
-    /// The text `ngt doctor` prints, each line cleaned: what `y` copies.
+    /// The text `gic doctor` prints, each line cleaned: what `y` copies.
     /// It holds the login and local paths, never a token.
     pub text: String,
 }

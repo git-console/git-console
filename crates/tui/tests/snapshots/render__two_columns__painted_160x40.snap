@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "diff_view::painted(&h, 160, 40)"
 ---
- ngt · Needs my review › #4812                                                                                                         STALE · data from 1m ago
+ gic · Needs my review › #4812                                                                                                         STALE · data from 1m ago
 ccccc.................................................................................................................................yyyyyyyyyyyyyyyyyyyyyyyyy
 
   CONTEXT                               NAVIGATE                ACT                     VIEW                    GO TO                   MORE

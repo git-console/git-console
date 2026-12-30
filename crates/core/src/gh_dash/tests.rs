@@ -13,7 +13,7 @@ const SECTIONS: &str = include_str!("../../tests/fixtures/gh_dash_sections.yml")
 const FAST: Duration = Duration::from_secs(1);
 
 fn dir(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("ngt-gh-dash-{name}-{}", std::process::id()));
+    let d = std::env::temp_dir().join(format!("gic-gh-dash-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d
@@ -115,7 +115,7 @@ fn a_go_template_a_limit_and_a_layout_are_named_with_why() {
 }
 
 #[test]
-fn a_section_ngt_cannot_take_is_named_with_its_reason() {
+fn a_section_gic_cannot_take_is_named_with_its_reason() {
     let found = read(
         "prSections:\n  - title: Bugs\n    filters: is:issue label:bug\n  - filters: x\n  - title: T\n  - just text\nissuesSections: nope\n",
     )
@@ -149,7 +149,7 @@ fn a_preview_writes_nothing_and_keeps_the_defaults() {
     assert_eq!(report.outcome, "preview");
     assert_eq!(report.exit_status(), 6);
     assert!(!config.exists(), "a preview writes nothing");
-    // gh-dash's PR sections are ngt's defaults: already there, by query.
+    // gh-dash's PR sections are gic's defaults: already there, by query.
     assert_eq!(
         titles(&report.sections),
         [

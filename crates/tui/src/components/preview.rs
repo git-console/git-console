@@ -27,14 +27,14 @@
 //! branch show their PR by number, or their commit, as landed does.
 //! `Pane` holds what each of these views needs.
 
-use ngt_core::cache::{PrDetailView as Detail, PrPreview, PrSummary, Size};
-use ngt_core::checks::Outcome;
-use ngt_core::ci::CiNow;
-use ngt_core::landed::LandingRuns;
-use ngt_core::merge::Verdict;
-use ngt_core::review::ReviewNow;
-use ngt_core::session::{Command, PrNumber, Update};
-use ngt_proto::{PrId, PrState};
+use gic_core::cache::{PrDetailView as Detail, PrPreview, PrSummary, Size};
+use gic_core::checks::Outcome;
+use gic_core::ci::CiNow;
+use gic_core::landed::LandingRuns;
+use gic_core::merge::Verdict;
+use gic_core::review::ReviewNow;
+use gic_core::session::{Command, PrNumber, Update};
+use gic_proto::{PrId, PrState};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
@@ -476,8 +476,8 @@ impl Preview {
     pub fn update(&mut self, event: &AppEvent) {
         if let Update::PreviewRefresh { want, error } = event {
             let key = match want {
-                ngt_core::cache::PrefetchWant::Id(id) => Key::Id(id.clone()),
-                ngt_core::cache::PrefetchWant::Number { repo, number } => Key::Number(PrNumber {
+                gic_core::cache::PrefetchWant::Id(id) => Key::Id(id.clone()),
+                gic_core::cache::PrefetchWant::Number { repo, number } => Key::Number(PrNumber {
                     repo: repo.clone(),
                     number: *number,
                 }),
@@ -639,7 +639,7 @@ impl Preview {
 
     /// The stored detail of PR `id`, when its read is the last answer
     /// (the palette's merge note, NEX-257).
-    pub fn detail_of(&self, id: &PrId) -> Option<&ngt_core::cache::PrDetailView> {
+    pub fn detail_of(&self, id: &PrId) -> Option<&gic_core::cache::PrDetailView> {
         match &self.read {
             Some((Key::Id(read_id), Read::Stored(pr))) if read_id == id => pr.detail.as_deref(),
             _ => None,
@@ -1650,7 +1650,7 @@ impl Pane {
     }
 
     /// The stored detail of PR `id`, when the pane read it last.
-    pub fn detail_of(&self, id: &PrId) -> Option<&ngt_core::cache::PrDetailView> {
+    pub fn detail_of(&self, id: &PrId) -> Option<&gic_core::cache::PrDetailView> {
         self.preview.detail_of(id)
     }
 
@@ -2037,7 +2037,7 @@ fn size_spans(size: Size, later: bool, t: &Theme) -> Vec<Span<'static>> {
 /// The detail, when its checks are for the row's head and the state the
 /// row shows (review of #314): else its counts would qualify another
 /// state. The state is the one stored with the checks; a detail stored
-/// before ngt kept it must be at least as new as the row's CI. Each sync
+/// before gic kept it must be at least as new as the row's CI. Each sync
 /// moves that time, so the time alone hid the checks 30 s after a
 /// prefetch. An unknown head is not the same head.
 pub(crate) fn current<'a>(row: &PrSummary, detail: Option<&'a Detail>) -> Option<&'a Detail> {
@@ -2118,7 +2118,7 @@ fn review(
     }
     if let Some(d) = detail.filter(|d| !d.requested_reviewers.is_empty()) {
         let names: Vec<String> = (d.requested_reviewers.iter())
-            .map(|n| super::text::author(Some(n), ngt_proto::AuthorKind::Unknown, ctx.me))
+            .map(|n| super::text::author(Some(n), gic_proto::AuthorKind::Unknown, ctx.me))
             .collect();
         spans.push(Span::styled(
             format!(" · asked: {}", names.join(", ")),
@@ -2143,7 +2143,7 @@ fn merge(
             Span::styled(" reading the cache", t.muted),
         ];
     }
-    let (verdict, blockers) = ngt_core::merge::of(row, detail);
+    let (verdict, blockers) = gic_core::merge::of(row, detail);
     let (glyph, style) = match verdict {
         Verdict::Ready => (t.icons.ok, t.good),
         Verdict::Blocked => (t.icons.bad, t.alert),
@@ -2208,9 +2208,9 @@ mod tests {
     //! draws what a new pane draws: nothing stale.
     use super::*;
     use crate::components::Links;
-    use ngt_core::cache::PrDetailsView;
-    use ngt_core::config::IconSet;
-    use ngt_proto::{CiState, ReviewDecision};
+    use gic_core::cache::PrDetailsView;
+    use gic_core::config::IconSet;
+    use gic_proto::{CiState, ReviewDecision};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
@@ -2218,21 +2218,21 @@ mod tests {
     const MIN: i64 = 60_000;
 
     fn summary(number: u64) -> PrSummary {
-        let host = ngt_proto::Host::github_com();
+        let host = gic_proto::Host::github_com();
         PrSummary {
             id: PrId {
                 host: host.clone(),
                 repo_db_id: 1,
                 number,
             },
-            pr_ref: ngt_proto::PrRef {
+            pr_ref: gic_proto::PrRef {
                 host,
                 full_name: "o/r".into(),
                 number,
             },
             title: format!("Title of {number}"),
             author_login: Some("ann".into()),
-            author_kind: ngt_proto::AuthorKind::User,
+            author_kind: gic_proto::AuthorKind::User,
             state: PrState::Open,
             is_draft: false,
             labels: vec![],
@@ -2283,12 +2283,12 @@ mod tests {
 
     fn view(row: &PrSummary, body: &str) -> Box<PrPreview> {
         Box::new(
-            ngt_core::cache::PrView {
+            gic_core::cache::PrView {
                 drift: None,
                 standing: None,
                 summary: row.clone(),
                 body: body.into(),
-                doc: Arc::new(ngt_core::markdown::Doc::parse(body)),
+                doc: Arc::new(gic_core::markdown::Doc::parse(body)),
                 code: Default::default(),
                 node_id: "PR_1".into(),
                 detail: None,
@@ -2386,7 +2386,7 @@ mod tests {
     }
 
     fn checked_view(row: &PrSummary) -> Box<PrPreview> {
-        use ngt_core::cache::{CheckKind, CheckRecord};
+        use gic_core::cache::{CheckKind, CheckRecord};
         let mut v = view(row, "Text.");
         v.detail = Some(Arc::new(Detail {
             pending_review: None,
@@ -2455,7 +2455,7 @@ mod tests {
         let older = list(&p, &row, &t, NOW + MIN);
         assert_ne!(first, older, "ages still advance");
         assert!(Rc::ptr_eq(&before, p.checks.borrow().as_ref().unwrap()));
-        v.doc = Arc::new(ngt_core::markdown::Doc::parse("New text."));
+        v.doc = Arc::new(gic_core::markdown::Doc::parse("New text."));
         p.update(&Update::Preview {
             id: row.id.clone(),
             pr: Some(v.clone()),

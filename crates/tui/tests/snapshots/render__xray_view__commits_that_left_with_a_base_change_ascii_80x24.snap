@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(80, 24)"
 ---
-" ngt · #4812 > x-ray                                              synced 1m ago "
+" gic · #4812 > x-ray                                              synced 1m ago "
 " org/api-gateway#4812 · 3 commits · 3 threads, 2 open  Fix token refresh race in"
 "session middleware                                                              "
 " commits read 1m ago                                                            "
@@ -15,7 +15,7 @@ expression: "h.screen(80, 24)"
 "   >   3 ccccccc Say why in the docs   Lena S 3d ago   +12 -3 ? files           "
 "   -- base changed from main to hook-impl · 2h ago -----------------------------"
 "      3333333 left with the base change: now in hook-impl                       "
-" >     commit not known: stored before ngt read thread commits; the n~  * 1 open"
+" >     commit not known: stored before gic read thread commits; the n~  * 1 open"
 "                                                                                "
 "                                                                                "
 "                                                                                "

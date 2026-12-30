@@ -24,8 +24,8 @@
 use std::cell::Cell;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ngt_core::complete::{self, Completion, Context};
-use ngt_core::grammar::{self, PrTarget};
+use gic_core::complete::{self, Completion, Context};
+use gic_core::grammar::{self, PrTarget};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
@@ -998,7 +998,7 @@ mod tests {
         aliases: BTreeMap<String, String>,
         sections: Vec<String>,
         history: Vec<String>,
-        values: ngt_core::complete::Values,
+        values: gic_core::complete::Values,
     }
 
     impl World {
@@ -1007,7 +1007,7 @@ mod tests {
                 aliases: BTreeMap::new(),
                 sections: vec!["My PRs".into(), "Involved".into()],
                 history: history.iter().map(|s| (*s).to_owned()).collect(),
-                values: ngt_core::complete::Values::default(),
+                values: gic_core::complete::Values::default(),
             }
         }
 
@@ -1210,7 +1210,7 @@ mod tests {
                 bar.render(
                     f,
                     f.area(),
-                    &Theme::new(ngt_core::config::IconSet::Unicode, false),
+                    &Theme::new(gic_core::config::IconSet::Unicode, false),
                     w.ctx(),
                 )
             })

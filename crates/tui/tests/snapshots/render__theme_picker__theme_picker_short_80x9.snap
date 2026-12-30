@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: screen
 ---
-" ngt  PRs    queue    issues    landed    CI    activity          synced 1m ago "
+" gic  PRs    queue    issues    landed    CI    activity          synced 1m ago "
 " ┌ theme ─────────────────────────────────────────────────────────────────────┐─"
 " │  primer      dimmed · light          ✓ ✗ ◉ ?                               │ "
 "›│  kanagawa    dragon · lotus          ✓ ✗ ◉ ?                               │ "

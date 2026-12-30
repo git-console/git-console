@@ -103,7 +103,7 @@ fn contract(list: &Value) -> std::collections::BTreeSet<String> {
         }
         for part in ["inputSchema", "outputSchema"] {
             let schema = &tool[part];
-            ngt_core::records::schema_lines(schema, &format!("{name}.{part}"), schema, &mut out);
+            gic_core::records::schema_lines(schema, &format!("{name}.{part}"), schema, &mut out);
         }
     }
     out
@@ -132,11 +132,11 @@ fn the_tool_list_is_golden_and_only_grows() {
 
 fn the_list_only_grows(name: &str, now: Value) {
     let snap = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join(format!("src/snapshots/ngt_mcp__tests__{name}.snap"));
+        .join(format!("src/snapshots/gic_mcp__tests__{name}.snap"));
     if let Ok(text) = std::fs::read_to_string(&snap) {
         let body = text.splitn(3, "---\n").nth(2).expect("an insta header");
         let before: Value = serde_json::from_str(body).expect("the snapshot is JSON");
-        let gone = ngt_core::records::narrowed(&contract(&before), &contract(&now));
+        let gone = gic_core::records::narrowed(&contract(&before), &contract(&now));
         assert!(
             gone.is_empty(),
             "MCP tools are additive-only; these were removed, renamed or narrowed:\n{}",
@@ -226,7 +226,7 @@ fn the_gate_sees_a_removed_argument_or_value() {
         contract(&list)
     };
     assert!(before.contains("activity.inputSchema.limit maximum = 100"));
-    let narrowed = |c| ngt_core::records::narrowed(&before, &c);
+    let narrowed = |c| gic_core::records::narrowed(&before, &c);
     assert_eq!(
         narrowed(limit(&list, 1, 50)),
         ["activity.inputSchema.limit maximum = 100"]
@@ -257,7 +257,7 @@ fn the_gate_sees_a_removed_argument_or_value() {
 fn no_tool_transfers_an_issue() {
     assert!(!write_kinds().iter().any(|k| k.contains("transfer")));
     let line: Vec<String> = [
-        "ngt",
+        "gic",
         "--json",
         "issue",
         "transfer",
@@ -335,10 +335,10 @@ fn every_tool_is_read_only_and_mirrors_a_command() {
         assert!(about.len() <= 200, "{}: {about}", def.name);
         assert!(about.matches(". ").count() <= 1, "{}: {about}", def.name);
         for r in def.records {
-            assert!(ngt_core::records::COMMANDS.contains(r), "{}: {r}", def.name);
+            assert!(gic_core::records::COMMANDS.contains(r), "{}: {r}", def.name);
         }
         // The record command is the one the tool runs; `ci <PR>` prints
-        // the records `ngt schema` names `ci checks` (NEX-403), and `next`
+        // the records `gic schema` names `ci checks` (NEX-403), and `next`
         // with `following` those of `next --following` (NEX-438).
         if def.name == "next" {
             assert_eq!(def.records, ["next", "next --following"]);
@@ -354,8 +354,8 @@ fn every_tool_is_read_only_and_mirrors_a_command() {
     for (kind, command) in WRITE_KINDS {
         let joined = command.join(" ");
         assert!(
-            ngt_core::records::WRITE_COMMANDS.contains(&joined.as_str())
-                || ngt_core::records::ISSUE_WRITE_COMMANDS.contains(&joined.as_str())
+            gic_core::records::WRITE_COMMANDS.contains(&joined.as_str())
+                || gic_core::records::ISSUE_WRITE_COMMANDS.contains(&joined.as_str())
                 || joined == "ci rerun",
             "{kind}: {joined}"
         );
@@ -392,9 +392,9 @@ fn the_send_tool_is_destructive_and_takes_the_plans_arguments() {
 }
 
 #[test]
-fn server_info_names_ngt_and_says_host_text_is_data() {
+fn server_info_names_gic_and_says_host_text_is_data() {
     let config = server_config(false);
-    assert_eq!(config.server_info.name, "ngt");
+    assert_eq!(config.server_info.name, "gic");
     assert_eq!(config.server_info.version, env!("CARGO_PKG_VERSION"));
     let said = config.instructions.unwrap();
     assert!(said.contains("meta.untrusted_fields"), "{said}");
@@ -421,29 +421,29 @@ fn server_info_names_ngt_and_says_host_text_is_data() {
 #[test]
 fn arguments_become_the_command_line() {
     let ok = |name: &str, v: Value| line(name, v).unwrap().join(" ");
-    assert_eq!(ok("next", json!({})), "ngt --json next --limit=30");
+    assert_eq!(ok("next", json!({})), "gic --json next --limit=30");
     assert_eq!(
         ok("next", json!({ "sync": true, "limit": 5 })),
-        "ngt --json next --limit=5 --sync"
+        "gic --json next --limit=5 --sync"
     );
     assert_eq!(
         ok("next", json!({ "sync": false })),
-        "ngt --json next --limit=30"
+        "gic --json next --limit=30"
     );
     // NEX-438: the change log, with its cursor.
     assert_eq!(
         ok("next", json!({ "following": true, "after": "v1.x.1" })),
-        "ngt --json next --limit=30 --following --after=v1.x.1"
+        "gic --json next --limit=30 --following --after=v1.x.1"
     );
     // NEX-230: an MCP-only client syncs through a tool.
-    assert_eq!(ok("sync", json!({})), "ngt --json sync");
+    assert_eq!(ok("sync", json!({})), "gic --json sync");
     assert_eq!(
         ok("pr_status", json!({ "pr": "o/r#1", "sync": true })),
-        "ngt --json pr status --sync -- o/r#1"
+        "gic --json pr status --sync -- o/r#1"
     );
     assert_eq!(
         ok("pr_threads", json!({ "pr": "o/r#1", "unresolved": true })),
-        "ngt --json pr threads --unresolved --max-bytes=32768 -- o/r#1"
+        "gic --json pr threads --unresolved --max-bytes=32768 -- o/r#1"
     );
     // NEX-236: the pack prints records with --json, whatever --format
     // says; no argument picks Markdown.
@@ -452,27 +452,27 @@ fn arguments_become_the_command_line() {
             "agent_context",
             json!({ "pr": "o/r#1", "trusted_only": true, "sync": true })
         ),
-        "ngt --json agent-context --trusted-only --sync -- o/r#1"
+        "gic --json agent-context --trusted-only --sync -- o/r#1"
     );
     assert_eq!(
         ok("agent_context", json!({ "pr": "o/r#1" })),
-        "ngt --json agent-context -- o/r#1"
+        "gic --json agent-context -- o/r#1"
     );
     assert_eq!(
         ok("pr_overlap", json!({ "repo": "o/r" })),
-        "ngt --json pr overlap --repo=o/r"
+        "gic --json pr overlap --repo=o/r"
     );
-    assert_eq!(ok("pr_overlap", json!({})), "ngt --json pr overlap");
+    assert_eq!(ok("pr_overlap", json!({})), "gic --json pr overlap");
     assert_eq!(
         ok("xray_pr", json!({ "pr": "o/r#1", "sync": true })),
-        "ngt --json xray pr --limit=100 --sync -- o/r#1"
+        "gic --json xray pr --limit=100 --sync -- o/r#1"
     );
     assert_eq!(
         ok(
             "xray_pr",
             json!({ "pr": "o/r#1", "limit": 20, "after": "x1.20.ab" })
         ),
-        "ngt --json xray pr --limit=20 --after=x1.20.ab -- o/r#1"
+        "gic --json xray pr --limit=20 --after=x1.20.ab -- o/r#1"
     );
     // NEX-345: the versions go after `--` too, in the order given.
     assert_eq!(
@@ -480,15 +480,15 @@ fn arguments_become_the_command_line() {
             "xray_compare",
             json!({ "pr": "o/r#1", "a": "v2", "b": "-v3", "all": true, "sync": true })
         ),
-        "ngt --json xray compare --all --limit=100 --sync -- o/r#1 v2 -v3"
+        "gic --json xray compare --all --limit=100 --sync -- o/r#1 v2 -v3"
     );
     // NEX-404: the board takes only `sync`; a PR's checks take the PR
     // after `--`, so a PR named like a subcommand stays a PR, and only
     // the checks that need a look (founder, 2026-11-15).
-    assert_eq!(ok("ci", json!({ "sync": true })), "ngt --json ci --sync");
+    assert_eq!(ok("ci", json!({ "sync": true })), "gic --json ci --sync");
     assert_eq!(
         ok("ci_checks", json!({ "pr": "rerun" })),
-        "ngt --json ci --needs-look -- rerun"
+        "gic --json ci --needs-look -- rerun"
     );
     let cli = parse(&line("ci_checks", json!({ "pr": "rerun" })).unwrap(), false).unwrap();
     assert!(
@@ -504,43 +504,43 @@ fn arguments_become_the_command_line() {
     // start with `-`.
     assert_eq!(
         ok("pr_show", json!({ "pr": "o/r#1", "sync": true })),
-        "ngt --json pr show --sync -- o/r#1"
+        "gic --json pr show --sync -- o/r#1"
     );
     assert_eq!(
         ok("xray_path", json!({ "repo": "o/r", "path": "-x/a b.rs" })),
-        "ngt --json xray path -- o/r -x/a b.rs"
+        "gic --json xray path -- o/r -x/a b.rs"
     );
     assert_eq!(
         ok("ci_failures", json!({ "pr": "o/r#1", "max_bytes": 2048 })),
-        "ngt --json ci failures --max-bytes=2048 -- o/r#1"
+        "gic --json ci failures --max-bytes=2048 -- o/r#1"
     );
     assert_eq!(
         ok(
             "activity",
             json!({ "repo": "o/r", "type": ["push", "force-push"], "fields": ["id", "repo"] })
         ),
-        "ngt --json activity --repo=o/r --type=push --type=force-push --limit=50 --fields=id,repo"
+        "gic --json activity --repo=o/r --type=push --type=force-push --limit=50 --fields=id,repo"
     );
     assert_eq!(
         ok("landed", json!({ "since": "7d" })),
-        "ngt --json landed --since=7d"
+        "gic --json landed --since=7d"
     );
     assert_eq!(
         ok("search", json!({ "terms": ["--json", "OR"], "limit": 5 })),
-        "ngt --json search --limit=5 -- --json OR"
+        "gic --json search --limit=5 -- --json OR"
     );
     assert_eq!(
         ok(
             "pr_write_plan",
             json!({ "kind": "reply", "pr": "o/r#1", "thread": "PRRT_1", "body": "--confirm x" })
         ),
-        "ngt --json pr reply --body=--confirm x -- o/r#1 PRRT_1"
+        "gic --json pr reply --body=--confirm x -- o/r#1 PRRT_1"
     );
     // NEX-167: merge, close and reopen plan their commands.
     for (kind, command) in [("merge", "merge"), ("close", "close"), ("reopen", "reopen")] {
         assert_eq!(
             ok("pr_write_plan", json!({ "kind": kind, "pr": "o/r#1" })),
-            format!("ngt --json pr {command} -- o/r#1")
+            format!("gic --json pr {command} -- o/r#1")
         );
     }
     assert_eq!(
@@ -548,14 +548,14 @@ fn arguments_become_the_command_line() {
             "pr_write_plan",
             json!({ "kind": "ci_rerun", "pr": "o/r#1" })
         ),
-        "ngt --json ci rerun -- o/r#1"
+        "gic --json ci rerun -- o/r#1"
     );
     assert_eq!(
         ok(
             "pr_write_plan",
             json!({ "kind": "request_review", "pr": "o/r#1", "login": "-x" })
         ),
-        "ngt --json pr request-review -- o/r#1 -x"
+        "gic --json pr request-review -- o/r#1 -x"
     );
     // The send is the same command with `--confirm <plan_id>`.
     assert_eq!(
@@ -563,14 +563,14 @@ fn arguments_become_the_command_line() {
             "pr_write_send",
             json!({ "kind": "comment", "pr": "o/r#1", "body": "hi", "plan_id": "p1.abc.0123" })
         ),
-        "ngt --json pr comment --body=hi --confirm=p1.abc.0123 -- o/r#1"
+        "gic --json pr comment --body=hi --confirm=p1.abc.0123 -- o/r#1"
     );
     assert_eq!(
         ok(
             "pr_write_send",
             json!({ "kind": "ci_rerun", "pr": "o/r#1", "plan_id": "-p" })
         ),
-        "ngt --json ci rerun --confirm=-p -- o/r#1"
+        "gic --json ci rerun --confirm=-p -- o/r#1"
     );
 }
 
@@ -625,7 +625,7 @@ fn no_argument_makes_a_tool_send() {
     }
     // A command line that would send is refused before it runs.
     let sends = [
-        "ngt",
+        "gic",
         "--json",
         "pr",
         "approve",
@@ -636,18 +636,18 @@ fn no_argument_makes_a_tool_send() {
     .map(String::from);
     assert_eq!(
         parse(&sends, false).unwrap_err().code(),
-        ngt_core::ErrorCode::Internal
+        gic_core::ErrorCode::Internal
     );
     assert!(parse(&sends, true).is_ok());
     // The send tool must confirm: a line without `--confirm` is refused.
-    let unconfirmed = ["ngt", "--json", "pr", "approve", "--", "o/r#1"].map(String::from);
+    let unconfirmed = ["gic", "--json", "pr", "approve", "--", "o/r#1"].map(String::from);
     assert!(parse(&unconfirmed, false).is_ok());
     assert_eq!(
         parse(&unconfirmed, true).unwrap_err().code(),
-        ngt_core::ErrorCode::Internal
+        gic_core::ErrorCode::Internal
     );
     let reads_a_file = [
-        "ngt",
+        "gic",
         "--json",
         "pr",
         "comment",
@@ -662,7 +662,7 @@ fn no_argument_makes_a_tool_send() {
     sends_a_file.insert(4, "--confirm=x".into());
     assert_eq!(
         parse(&sends_a_file, true).unwrap_err().code(),
-        ngt_core::ErrorCode::Internal
+        gic_core::ErrorCode::Internal
     );
 }
 
@@ -753,7 +753,7 @@ fn bad_arguments_are_usage_errors() {
         ),
     ] {
         let err = line(name, v.clone()).unwrap_err();
-        assert_eq!(err.code(), ngt_core::ErrorCode::Usage, "{name} {v}");
+        assert_eq!(err.code(), gic_core::ErrorCode::Usage, "{name} {v}");
         assert!(err.to_string().contains(says), "{name} {v}: {err}");
     }
 }
@@ -802,7 +802,7 @@ fn a_result_is_the_json_the_cli_prints() {
 fn failures_are_error_results_with_code_and_remediation() {
     let ran = std::cell::Cell::new(false);
     // The hint the GitHub provider gives when gh is not installed.
-    let cli_fix = ngt_core::error::install_gh("Run `gh auth login`, or set GH_TOKEN.".into());
+    let cli_fix = gic_core::error::install_gh("Run `gh auth login`, or set GH_TOKEN.".into());
     let run = |_: Cli| {
         ran.set(true);
         std::future::ready(Err::<Printed, _>(Error::Auth {
@@ -891,7 +891,7 @@ fn remediations_name_tool_arguments_not_flags() {
             "pr_write_send",
             json!({ "kind": "approve", "pr": "o/r#1", "plan_id": "p" }),
             "read_only",
-            "NGT_READ_ONLY",
+            "GIC_READ_ONLY",
         ),
     ];
     for (make, tool, a, code, says) in cases {
@@ -1076,7 +1076,7 @@ fn a_sent_write_is_never_refused_for_its_size() {
 
 #[test]
 fn gh_is_found_on_path_only_as_a_file() {
-    let dir = std::env::temp_dir().join(format!("ngt-mcp-gh-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("gic-mcp-gh-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("empty")).unwrap();
     std::fs::create_dir_all(dir.join("bin")).unwrap();

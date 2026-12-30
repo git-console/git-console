@@ -9,8 +9,8 @@
 //! `ReviewDismissedEvent` with its `pullRequestCommit`; one a person
 //! dismissed has none. 25 PRs cost 1 point.
 
-use ngt_core::provider::SinceMyReview;
-use ngt_core::{Error, Result};
+use gic_core::provider::SinceMyReview;
+use gic_core::{Error, Result};
 use serde::Deserialize;
 
 use crate::client::Client;
@@ -145,11 +145,11 @@ pub async fn since_of(client: &Client, node_ids: &[String]) -> Result<Vec<SinceM
     Ok(out)
 }
 
-/// Map the answer. Strict: a PR of another shape, or a time ngt cannot
+/// Map the answer. Strict: a PR of another shape, or a time gic cannot
 /// read, fails the whole read, so a half-understood answer is never
 /// stored. A PR with no submitted review of mine is left out; an event
 /// of another kind is too.
-pub fn since_from(host: &ngt_proto::Host, data: SinceData) -> Result<Vec<SinceMyReview>> {
+pub fn since_from(host: &gic_proto::Host, data: SinceData) -> Result<Vec<SinceMyReview>> {
     let bad = || Error::Host {
         host: host.to_string(),
         message: "changes-since-review answer is missing or has an invalid PR".into(),
@@ -256,7 +256,7 @@ mod tests {
 
     fn read(v: serde_json::Value) -> Result<Vec<SinceMyReview>> {
         let data: SinceData = serde_json::from_value(v["data"].clone()).unwrap();
-        since_from(&ngt_proto::Host::github_com(), data)
+        since_from(&gic_proto::Host::github_com(), data)
     }
 
     /// Cut from the founder's reviewed PRs (2026-11-02; IDs and oids
@@ -311,7 +311,7 @@ mod tests {
     }
 
     /// A pending review is no review (`viewerLatestReview: null`): the PR
-    /// is left out. A time ngt cannot read fails the whole answer.
+    /// is left out. A time gic cannot read fails the whole answer.
     #[test]
     fn no_review_is_left_out_and_a_bad_time_fails_all() {
         let mut v = fixture();

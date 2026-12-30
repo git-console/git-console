@@ -7,7 +7,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use crossterm::event::{KeyCode, KeyEvent};
-use ngt_core::scope::{self, Active, Scope, Tally};
+use gic_core::scope::{self, Active, Scope, Tally};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
@@ -116,7 +116,7 @@ impl ScopePicker {
         active: &Active,
         tally: Option<Tally>,
         known: &[String],
-        values: &ngt_core::complete::Values,
+        values: &gic_core::complete::Values,
         here: Option<&str>,
     ) -> Self {
         let recent = recent
@@ -227,7 +227,7 @@ impl ScopePicker {
         };
         worded.retain(|r| !matches!(r, Row::Named(x) if listed(x)));
         // The word being typed: none after a space outside quotes.
-        let suggested: Vec<Row<'_>> = ngt_core::filter::last_word(query)
+        let suggested: Vec<Row<'_>> = gic_core::filter::last_word(query)
             .map(|at| {
                 let (head, word) = query.split_at(at);
                 let before = Scope::parse(None, head).ok();
@@ -523,8 +523,8 @@ mod tests {
         .to_vec()
     }
 
-    fn values() -> ngt_core::complete::Values {
-        ngt_core::complete::Values {
+    fn values() -> gic_core::complete::Values {
+        gic_core::complete::Values {
             labels: ["bug", "good first issue", "bug-report"]
                 .map(String::from)
                 .to_vec(),
@@ -543,7 +543,7 @@ mod tests {
         ] {
             tally.add(
                 repo,
-                scope::Who::author(None, ngt_proto::AuthorKind::Unknown),
+                scope::Who::author(None, gic_proto::AuthorKind::Unknown),
             );
         }
         ScopePicker::open(
@@ -766,7 +766,7 @@ mod tests {
             for _ in 0..n {
                 let who = scope::Who {
                     labels: scope::Labels::Names(labels),
-                    ..scope::Who::author(None, ngt_proto::AuthorKind::Unknown)
+                    ..scope::Who::author(None, gic_proto::AuthorKind::Unknown)
                 };
                 tally.add("org/api", who);
             }

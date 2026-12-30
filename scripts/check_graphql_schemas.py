@@ -1,4 +1,4 @@
-"""Check every GraphQL document ngt sends against GitHub's schemas (NEX-193).
+"""Check every GraphQL document gic sends against GitHub's schemas (NEX-193).
 
 A host refuses a whole query that names a field it does not have. This
 script validates each document against the schema of each host it goes
@@ -61,7 +61,7 @@ TIMEOUT_S = 60
 
 
 def fetch(url, headers=None):
-    req = urllib.request.Request(url, headers={"User-Agent": "ngt-schema-check", **(headers or {})})
+    req = urllib.request.Request(url, headers={"User-Agent": "gic-schema-check", **(headers or {})})
     with urllib.request.urlopen(req, timeout=TIMEOUT_S) as answer:
         return answer.read()
 
@@ -246,7 +246,7 @@ def cell(text):
 
 def report_text(sha, today, ghes, missing, failures, old):
     out = [
-        "A GraphQL document that ngt sends is not valid on a GitHub host, or asks",
+        "A GraphQL document that gic sends is not valid on a GitHub host, or asks",
         "what GitHub marks deprecated (NEX-193, #697). A host refuses the whole",
         "query that names a field it does not have: the feature that sends it",
         "fails there. A deprecated field goes later.",

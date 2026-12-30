@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: screen
 ---
-" ngt · landed › ccccccc runs                                           ✗ failed "
+" gic · landed › ccccccc runs                                           ✗ failed "
 " ccccccc Hotfix: header height · org/web-app                                    "
 " ✗ cannot read the runs: the cache is locked                                    "
 "                                                                                "

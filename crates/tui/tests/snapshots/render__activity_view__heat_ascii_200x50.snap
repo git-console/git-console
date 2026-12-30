@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "heated(Theme::new(IconSet::Ascii, false)).screen(200, 50)"
 ---
-" ngt  PRs  Q queue  I issues  L landed  M CI  [activity]                                                                                                               x data from 2m ago · sync failed "
+" gic  PRs  Q queue  I issues  L landed  M CI  [activity]                                                                                                               x data from 2m ago · sync failed "
 "                                                                                                                                                                                                        "
 "  CONTEXT                               NAVIGATE                        ACT                             VIEW                            GO TO                           MORE                            "
 "  account  torben@github.com            j/k     move                    o open in browser               r sync          p      preview  : command       . go to         J/K scroll preview              "

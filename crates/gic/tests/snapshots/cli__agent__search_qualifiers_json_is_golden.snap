@@ -1,0 +1,78 @@
+---
+source: crates/gic/tests/cli.rs
+expression: v
+---
+{
+  "end": {
+    "commits_total": 0,
+    "count": 2,
+    "more": false,
+    "next": null,
+    "total": 2,
+    "type": "end"
+  },
+  "items": [
+    {
+      "comment_by": null,
+      "commit_oid": null,
+      "draft": false,
+      "id": "pr:gh:1001:10001",
+      "matched_in": "title",
+      "matched_read_at_ms": "[time]",
+      "number": 10001,
+      "read_at_ms": "[time]",
+      "repo": "example-org/service-01",
+      "snippet": "Refactor the session token refresh path so retries back off (1)",
+      "state": "open",
+      "title": "Refactor the session token refresh path so retries back off (1)",
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "pr",
+      "updated_at_ms": "[time]",
+      "words": true
+    },
+    {
+      "comment_by": null,
+      "commit_oid": null,
+      "draft": false,
+      "id": "pr:gh:1010:10010",
+      "matched_in": "title",
+      "matched_read_at_ms": "[time]",
+      "number": 10010,
+      "read_at_ms": "[time]",
+      "repo": "example-org/service-10",
+      "snippet": "Refactor the session token refresh path so retries back off (10)",
+      "state": "open",
+      "title": "Refactor the session token refresh path so retries back off (10)",
+      "trust": {
+        "confidentiality": "private",
+        "integrity": "untrusted"
+      },
+      "type": "pr",
+      "updated_at_ms": "[time]",
+      "words": true
+    }
+  ],
+  "meta": {
+    "account": "speed@github.com",
+    "command": "search",
+    "query": "token author:author-1 -is:draft repo:example-org/",
+    "read_at_ms": "[time]",
+    "schema": 1,
+    "trust": {
+      "confidentiality": "private",
+      "integrity": "untrusted"
+    },
+    "type": "meta",
+    "untrusted_fields": [
+      "repo",
+      "title",
+      "snippet",
+      "comment_by",
+      "headline",
+      "author"
+    ]
+  }
+}

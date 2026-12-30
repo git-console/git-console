@@ -1,7 +1,7 @@
 //! Issues in the cache (NEX-421, ADR 0034): writes and reads of the
 //! tables of schema step 74. Rule 74 of `docs/specs/cache-schema.md`.
 
-use ngt_proto::{AuthorKind, CiState, Host, IssueId, IssueState, PrState, ReviewDecision};
+use gic_proto::{AuthorKind, CiState, Host, IssueId, IssueState, PrState, ReviewDecision};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use super::FetchResult;
@@ -208,7 +208,7 @@ fn upsert_issue(
 /// A row of update `updated_ms` was written by a read that started at
 /// `started`: a state read that says the issue is not open ends when this
 /// is newer by the host's time, or on a tie (and with no host time) by
-/// ngt's, with a clock step in mind (review of #655: after a step back,
+/// gic's, with a clock step in mind (review of #655: after a step back,
 /// the read times alone kept it for ever).
 fn end_state_read(
     tx: &Connection,
@@ -230,7 +230,7 @@ fn end_state_read(
 /// The upsert of a row: insert, or update when a value differs, so an
 /// unchanged row is not written again (rule 4). Returns the row's key
 /// when it wrote. A read that did not ask for the issue fields (`fields:
-/// None`: a GitHub Enterprise Server whose version ngt cannot read now, a
+/// None`: a GitHub Enterprise Server whose version gic cannot read now, a
 /// host that refused them) leaves them not known (#614): kept, they would
 /// show under the age of this read. So does a read without the status
 /// (#676). A read that could not see the parent
@@ -654,7 +654,7 @@ pub(super) fn hold_tab(conn: &Connection, tab_key: &str, until_ms: i64) -> Resul
 /// of the one asked for is marked moved only on evidence: the answer
 /// names a transfer from the asked issue's repo. Else the answer is its
 /// own row and the asked row stays as it is: a renamed or reused repo
-/// name gives another issue, and ngt never merges by guess (ADR 0034).
+/// name gives another issue, and gic never merges by guess (ADR 0034).
 pub(super) fn record_detail(
     conn: &mut Connection,
     host: &Host,
@@ -919,7 +919,7 @@ impl StoredIssue {
 /// The stored state read (`issue_state_reads`: its state, when it was
 /// read, the host's `updatedAt`) when it is newer than an open row of
 /// update `updated` read at `fetched`. The host's times decide, as for a
-/// row; without one, ngt's.
+/// row; without one, gic's.
 pub(super) fn state_read(
     state: Option<&str>,
     read_ms: Option<i64>,
@@ -1100,7 +1100,7 @@ struct Releases {
 impl Releases {
     /// Where Landed's store puts merge commit `oid` of `pr`, as Landed
     /// places a landed commit (NEX-65, #662): by its number on the stored
-    /// first-parent chain, its landing's time and when ngt read that
+    /// first-parent chain, its landing's time and when gic read that
     /// landing; and the commit that reverts it, if one is stored. A commit
     /// Landed has not placed is not known. Among the stable releases, as
     /// Landed's rows place it too (`issues::ship_placement`, #927), and
@@ -1788,7 +1788,7 @@ pub(super) fn page(
     {
         Some(pr) => Some(super::read::pr_landing(
             conn,
-            &ngt_proto::PrId {
+            &gic_proto::PrId {
                 host: host.clone(),
                 repo_db_id: pr.repo.db_id,
                 number: pr.number,
@@ -1882,7 +1882,7 @@ pub struct ClosedIssue {
 pub(super) fn closed_by(
     conn: &Connection,
     host: &Host,
-    pr: &ngt_proto::PrId,
+    pr: &gic_proto::PrId,
     links: Option<&crate::links::Links>,
 ) -> Result<Vec<ClosedIssue>> {
     let repo = to_i64(pr.repo_db_id, "repo ID")?;

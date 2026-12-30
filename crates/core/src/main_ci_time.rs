@@ -10,7 +10,7 @@
 //!   read. A check of another app or a commit status is not in the list:
 //!   a repo with no Actions push run has no number (`NoActions`).
 //! - Only first attempts (schema step 98: `first_started_ms`,
-//!   `first_ended_ms`, `first_conclusion`). A run whose first attempt ngt
+//!   `first_ended_ms`, `first_conclusion`). A run whose first attempt gic
 //!   did not see is not known: its landing is left out
 //!   (`first_not_seen`), never filled in with a later attempt's times.
 //!   A re-run never moves a sample: its first attempt stays.
@@ -85,7 +85,7 @@ pub struct PushRun {
     pub workflow_id: u64,
     pub head_sha: String,
     pub created_at_ms: i64,
-    /// The newest attempt ngt saw, and its status.
+    /// The newest attempt gic saw, and its status.
     pub attempt: u32,
     pub status: String,
     /// Attempt 1's start, end and conclusion. `None`: not seen.
@@ -95,14 +95,14 @@ pub struct PushRun {
 }
 
 impl PushRun {
-    /// ngt saw its first attempt start and end.
+    /// gic saw its first attempt start and end.
     fn first_seen(&self) -> bool {
         self.first_started_ms.is_some()
             && self.first_ended_ms.is_some()
             && self.first_conclusion.is_some()
     }
 
-    /// Its first attempt still runs, as far as ngt saw.
+    /// Its first attempt still runs, as far as gic saw.
     fn first_running(&self) -> bool {
         !self.first_seen() && self.attempt == 1 && self.status != "completed"
     }
@@ -140,9 +140,9 @@ impl Ran for First<'_> {
 /// file's rows (ADR 0037).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FirstAttempts {
-    /// A first attempt still runs, as far as ngt saw.
+    /// A first attempt still runs, as far as gic saw.
     Running,
-    /// ngt did not see a first attempt start and end: not known, never
+    /// gic did not see a first attempt start and end: not known, never
     /// a later attempt's times.
     NotSeen,
     /// Every first attempt ended: #663's timing over them, as the host
@@ -202,7 +202,7 @@ pub struct Waiting {
     pub landed_at_ms: i64,
 }
 
-/// What ngt can say about how long main CI usually takes.
+/// What gic can say about how long main CI usually takes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Expected {
     /// The repo's push runs list was never read whole.
@@ -384,7 +384,7 @@ pub struct Few {
     /// else its landing. `None`: no commit waits.
     pub starts_ms: Option<i64>,
     /// The history file was asked, and could not be read (a lock, a
-    /// broken file, a newer ngt's or another account's file): a number it
+    /// broken file, a newer gic's or another account's file): a number it
     /// holds is not known (ADR 0037).
     pub history_not_read: bool,
 }
@@ -672,10 +672,10 @@ mod tests {
         assert!(matches!(of(&runs), Expected::Usual(_)), "{:?}", of(&runs));
     }
 
-    /// #669: a run whose first attempt ngt did not see (first seen at
+    /// #669: a run whose first attempt gic did not see (first seen at
     /// attempt 2, or with no first-attempt times) leaves its landing out,
     /// as not known: never a re-run's time in its place. A re-run whose
-    /// first attempt ngt saw keeps that first attempt's time.
+    /// first attempt gic saw keeps that first attempt's time.
     #[test]
     fn a_rerun_is_its_first_attempt_or_not_known() {
         let mut runs = green(20, |_| 10 * MIN);
@@ -691,7 +691,7 @@ mod tests {
             panic!("{:?}", of(&runs))
         };
         assert_eq!((m.n, m.unknown), (18, 2));
-        // Re-runs of attempt 1 that ngt saw: attempt 1's own times count.
+        // Re-runs of attempt 1 that gic saw: attempt 1's own times count.
         let mut seen = green(20, |_| 10 * MIN);
         for r in &mut seen {
             (r.attempt, r.status) = (3, "in_progress".into());

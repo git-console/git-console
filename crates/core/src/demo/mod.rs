@@ -1,4 +1,4 @@
-//! `ngt demo` (ADR 0038): the app on demo data, with no token.
+//! `gic demo` (ADR 0038): the app on demo data, with no token.
 //!
 //! A scripted session takes the place of the real one. It answers each
 //! request of the front-end from [`world`], a fictional org, as the
@@ -29,7 +29,7 @@ use crate::issues::Tab;
 use crate::scope::{Active, RowsOf};
 use crate::session::{Command, Section, Update};
 use crate::xray::line::Part;
-use ngt_proto::{IssueId, PrId};
+use gic_proto::{IssueId, PrId};
 use world::Time;
 
 /// On every screen of the demo, in the header.
@@ -147,7 +147,7 @@ impl Demo {
         Self::new(Time::film(second(now_ms)))
     }
 
-    /// For `ngt demo`: the world as read at `now_ms`.
+    /// For `gic demo`: the world as read at `now_ms`.
     pub fn live(now_ms: i64) -> Self {
         Self::new(Time::live(second(now_ms)))
     }
@@ -946,7 +946,7 @@ fn rows_of<'a>(
         Item = (
             &'a String,
             &'a Option<String>,
-            ngt_proto::AuthorKind,
+            gic_proto::AuthorKind,
             &'a Vec<crate::cache::Label>,
         ),
     >,

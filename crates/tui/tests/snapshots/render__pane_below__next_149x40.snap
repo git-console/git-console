@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(149, 40)"
 ---
-" ngt  PRs  [queue]  I issues  L landed  M CI  A activity                                                                               synced 3m ago "
+" gic  PRs  [queue]  I issues  L landed  M CI  A activity                                                                               synced 3m ago "
 "                                                                                                                                                     "
 "  CONTEXT                       NAVIGATE                    ACT                   VIEW                   GO TO                 MORE                  "
 "  account  torben@github.com    j/k   move                  z snooze/wake         r       sync           : command             p      preview        "

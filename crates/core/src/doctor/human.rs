@@ -1,4 +1,4 @@
-//! The doctor report as text (NEX-23, NEX-153): what `ngt doctor` prints
+//! The doctor report as text (NEX-23, NEX-153): what `gic doctor` prints
 //! and what the TUI's doctor view shows and copies. It is for reading and
 //! for pasting into a bug report: plain ASCII status words, plain labels
 //! for the check IDs, the home directory as `~`. The JSON keeps the IDs.
@@ -9,11 +9,11 @@ use std::path::Path;
 use super::{Report, Status, section_data};
 use crate::time::ago;
 
-/// `command` is how the user runs doctor here: `ngt doctor` in a shell,
+/// `command` is how the user runs doctor here: `gic doctor` in a shell,
 /// `:doctor` in the TUI.
 pub fn human(r: &Report, home: Option<&Path>, command: &str) -> String {
-    // The rest keeps the system's separator: `~\AppData\Local\ngt` on
-    // Windows, never `~/AppData\Local\ngt` (NEX-165).
+    // The rest keeps the system's separator: `~\AppData\Local\gic` on
+    // Windows, never `~/AppData\Local\gic` (NEX-165).
     let tilde = |p: &str| -> String {
         match home.and_then(|h| Path::new(p).strip_prefix(h).ok()) {
             Some(rest) => Path::new("~").join(rest).display().to_string(),
@@ -21,7 +21,7 @@ pub fn human(r: &Report, home: Option<&Path>, command: &str) -> String {
         }
     };
     let mut out = String::new();
-    let _ = writeln!(out, "ngt {} ({} {})", r.version, r.os, r.arch);
+    let _ = writeln!(out, "gic {} ({} {})", r.version, r.os, r.arch);
 
     let _ = writeln!(out, "\nPaths");
     let config_note = if r.config.exists {
@@ -232,7 +232,7 @@ fn history(h: &crate::history_file::Info, tilde: &dyn Fn(&str) -> String, now_ms
     }
     let path = tilde(&h.path);
     if h.newer {
-        return format!("{path}: from a newer ngt; not read or written");
+        return format!("{path}: from a newer gic; not read or written");
     }
     if h.error.is_some() {
         return format!("{path}: cannot be read");

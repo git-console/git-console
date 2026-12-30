@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "super::diff_view::painted(&h, 160, 40)"
 ---
- ngt  PRs  Q queue  I issues  L landed  CI  A activity                                                                                 STALE · data from 2m ago
+ gic  PRs  Q queue  I issues  L landed  CI  A activity                                                                                 STALE · data from 2m ago
 ccccc.................................................................................................................................yyyyyyyyyyyyyyyyyyyyyyyyy
 
   CONTEXT                               NAVIGATE                ACT                     VIEW                    GO TO                   MORE

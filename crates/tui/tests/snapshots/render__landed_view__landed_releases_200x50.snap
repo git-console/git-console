@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(200, 50)"
 ---
-" ngt · landed                                                                                                                                                                  STALE · data from 2m ago "
+" gic · landed                                                                                                                                                                  STALE · data from 2m ago "
 "                                                                                                                                                                                                        "
 "  CONTEXT                               NAVIGATE                        ACT                             VIEW                            GO TO                           MORE                            "
 "  account  torben@github.com            j/k   move      tab/1-7 tabs    o open in browser               r sync          p      preview  : command       A activity      J/K scroll preview              "

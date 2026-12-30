@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "super::triage_view::open(IconSet::Ascii).screen(120, 35)"
 ---
-" ngt  PRs  Q queue  [issues]  L landed  M CI  A activity                                                  synced 1m ago "
+" gic  PRs  Q queue  [issues]  L landed  M CI  A activity                                                  synced 1m ago "
 "                                                                                                                        "
 "  CONTEXT                       NAVIGATE              ACT             VIEW             GO TO           MORE             "
 "  account  torben@github.com    J/K scroll preview    a accept        p      preview   : command       = duplicate      "
@@ -30,7 +30,7 @@ expression: "super::triage_view::open(IconSet::Ascii).screen(120, 35)"
 "  > WAITING ON REPORTER 3 · longest 12d                                                                                 "
 "  > SNOOZED 2 · next wakes in 1d                                                                                        "
 "------------------------------------------------------------------------------------------------------------------------"
-" Dark mode: chart labels are unreadable   ochre-labs/web-app#9940 · open · o-hart · 9d ago                              "
+" Dark mode: chart labels are unreadable   ochre_labs/web-app#9940 · open · o-hart · 9d ago                              "
 " Member   first lena-ochre +3d · last lena-ochre 6d ago      Type     not set · assign nobody                           "
 " Reporter last spoke 2h ago                                  Similar  none stored                                       "
 " Comments 1 member · 2 reporter · 0 bot · 0 other            Repo     anyone can open issues                            "

@@ -280,7 +280,7 @@ function build() {
     dom.band.style.display = "none";
     dom.words = el("div", "words", canvas);
     Object.assign(dom.words.style, { left: F.pad + "px", width: F.window.x - F.pad - 36 + "px" });
-    dom.words.innerHTML = `${MARK}<div class="name" style="font-size:${F.word}px">ngt</div>
+    dom.words.innerHTML = `${MARK}<div class="name" style="font-size:${F.word}px">Git Console</div>
       <div class="line" style="font-size:${F.cap}px">${words.line}</div>
       <div class="small" style="font-size:${F.cap * 0.68}px">${words.small}</div>`;
   }
@@ -315,7 +315,7 @@ function layoutPicture(take) {
 
 // Font size and window place for a take's size.
 function layout(take) {
-  dom.bar.querySelector(".title").textContent = "ngt";
+  dom.bar.querySelector(".title").textContent = "Git Console";
   if (F.window) return layoutPicture(take);
   const rows = viewRows(take);
   const key = `${take.cols}x${take.rows}`;
@@ -425,7 +425,7 @@ function keysHtml(tokens) {
 
 function cardHtml(b) {
   if (b.end) {
-    return `<div class="word" style="font-size:${F.word}px">${MARK}<div>ngt</div></div>
+    return `<div class="word" style="font-size:${F.word}px">${MARK}<div>Git Console</div></div>
       <div class="sub" style="font-size:${F.cap * 0.95}px">${b.sub || ""}</div>
       ${b.cmd ? `<div class="cmd" style="font-size:${F.cap * 0.8}px"><b>$</b> ${esc(b.cmd)}</div>` : ""}`;
   }

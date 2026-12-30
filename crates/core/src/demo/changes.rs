@@ -21,7 +21,7 @@ use crate::diff::rows::DiffRows;
 use crate::diff::{FileDiff, FileStatus, PrDiff};
 use crate::files::{ChangeType, ChangedFile, FileList};
 use crate::xray::compare::{Compare, CompareFile, How, Lines, OwnChange, OwnFile};
-use ngt_proto::{CiState, PrState};
+use gic_proto::{CiState, PrState};
 
 /// The PRs the world holds a change of: every open one, and the two
 /// whose CI on main failed first and last. #4812 has its own history

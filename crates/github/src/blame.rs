@@ -8,8 +8,8 @@
 //! file and a submodule all answer `ranges: []` with no error. A query
 //! GitHub stops at 10 s (a very large file) is not sent again.
 
-use ngt_core::xray::line::{Blame, BlameCommit, BlameRange, CommitPr, CommitPrs};
-use ngt_core::{Error, Result};
+use gic_core::xray::line::{Blame, BlameCommit, BlameRange, CommitPr, CommitPrs};
+use gic_core::{Error, Result};
 use serde::Deserialize;
 
 use crate::client::Client;

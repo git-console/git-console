@@ -7,14 +7,14 @@
 //! successful sync; old data stays on screen with its age after a failure.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ngt_core::cache::{PrSummary, SectionView, SyncStatus};
-use ngt_core::filter::Facets;
-use ngt_core::prefs::Prefs;
-use ngt_core::scope::{People, Who};
-use ngt_core::session::{Command, LIST_LIMIT, Section, Update, schedule};
-use ngt_core::sort::{By, Order};
-use ngt_core::web::Page;
-use ngt_proto::{Mergeable, PrId, PrState};
+use gic_core::cache::{PrSummary, SectionView, SyncStatus};
+use gic_core::filter::Facets;
+use gic_core::prefs::Prefs;
+use gic_core::scope::{People, Who};
+use gic_core::session::{Command, LIST_LIMIT, Section, Update, schedule};
+use gic_core::sort::{By, Order};
+use gic_core::web::Page;
+use gic_proto::{Mergeable, PrId, PrState};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
@@ -243,7 +243,7 @@ const SORT_KEYS: &[(&str, &str)] = &[
 
 /// A row's comment count moved (NEX-268).
 struct Moved {
-    way: ngt_core::changes::Count,
+    way: gic_core::changes::Count,
     /// Its cell is tinted: not when the read moved more than
     /// `TINTS_AT_MOST` counts.
     tinted: bool,
@@ -270,7 +270,7 @@ pub struct PrListView {
     view: Option<SectionView>,
     filter: Option<FilterLine<PrSummary>>,
     /// The values the session sent, for the filter's popup (NEX-179).
-    values: std::sync::Arc<ngt_core::complete::Values>,
+    values: std::sync::Arc<gic_core::complete::Values>,
     /// Positions in `prs()` of the rows that pass the filter, in the
     /// section's order.
     shown: Vec<usize>,
@@ -288,13 +288,13 @@ pub struct PrListView {
     /// Drafts that pass the `/` filter but the switch hides.
     drafts_hidden: usize,
     /// The scope every view applies (NEX-321).
-    scope: ngt_core::scope::Active,
+    scope: gic_core::scope::Active,
     /// Rows that pass the `/` filter and the drafts switch but the scope
     /// hides, and the rows in the scope with no filter.
     outside: usize,
     in_scope: usize,
     /// Each section's size as stored (NEX-405), from the session.
-    sizes: Vec<ngt_core::cache::SectionSize>,
+    sizes: Vec<gic_core::cache::SectionSize>,
     /// What each tab says of its section's size, in the sections' order:
     /// counted under the scope when the sizes, the scope or the filter
     /// change, never at a frame.
@@ -327,13 +327,13 @@ pub struct PrListView {
     marks_shown: usize,
     /// Their tints: why, and when the fade started (the first frame that
     /// drew the row; `None`: not drawn yet).
-    tints: std::collections::HashMap<PrId, (ngt_core::changes::Change, Cell<Option<i64>>)>,
+    tints: std::collections::HashMap<PrId, (gic_core::changes::Change, Cell<Option<i64>>)>,
     /// The comment counts a sync moved (NEX-268), until the user chose
     /// the row with the arrow on screen.
     moved: std::collections::HashMap<PrId, Moved>,
     /// The last known conflict answer of each row's head, across reads
     /// (NEX-412): GitHub's UNKNOWN between two answers is skipped.
-    merges: ngt_core::changes::Merges,
+    merges: gic_core::changes::Merges,
     /// The last sync changed more rows than `TINTS_AT_MOST`: no tints; a
     /// chip counts the marks.
     burst: bool,
@@ -375,7 +375,7 @@ impl PrListView {
             facets: facets::Picker::default(),
             picks: Places::default(),
             drafts_hidden: 0,
-            scope: ngt_core::scope::Active::Off,
+            scope: gic_core::scope::Active::Off,
             outside: 0,
             in_scope: 0,
             sizes: Vec::new(),
@@ -513,7 +513,7 @@ impl PrListView {
         }
         self.counts = counts(&self.sections, &self.sizes, scope);
         let prs = self.view.as_ref().map_or(&[][..], |v| v.prs.as_slice());
-        ngt_core::sort::sort(&mut self.shown, prs, self.order, now);
+        gic_core::sort::sort(&mut self.shown, prs, self.order, now);
         self.marks_shown = if self.marks.is_empty() {
             0
         } else {
@@ -751,7 +751,7 @@ impl PrListView {
             self.facets = facets::Picker::default();
             self.picks.clear();
             self.drafts_hidden = 0;
-            self.scope = ngt_core::scope::Active::Off;
+            self.scope = gic_core::scope::Active::Off;
             self.outside = 0;
             self.sizes.clear();
             self.counts.clear();
@@ -804,8 +804,8 @@ impl PrListView {
                         .is_some_and(|s| s.last_synced_at_ms.is_some()) =>
             {
                 (
-                    ngt_core::changes::of(&old.prs, &view.prs, self.now_ms.get(), &mut self.merges),
-                    ngt_core::changes::comments(&old.prs, &view.prs),
+                    gic_core::changes::of(&old.prs, &view.prs, self.now_ms.get(), &mut self.merges),
+                    gic_core::changes::comments(&old.prs, &view.prs),
                 )
             }
             _ => {
@@ -921,12 +921,12 @@ impl PrListView {
                 .colour
                 .is_some()
         });
-        let update = ngt_core::changes::Change::Update;
+        let update = gic_core::changes::Change::Update;
         let tint = crate::fx::tint(update, start, ctx.now_ms, under, t).colour;
         Some(Arrow {
             glyph: match m.way {
-                ngt_core::changes::Count::Up => t.icons.up,
-                ngt_core::changes::Count::Down => t.icons.down,
+                gic_core::changes::Count::Up => t.icons.up,
+                gic_core::changes::Count::Down => t.icons.down,
             },
             tint: tint.filter(|_| m.tinted && !row),
         })
@@ -1072,7 +1072,7 @@ impl PrListView {
 
     /// The scope the rows and the tab counts are under (NEX-321): none
     /// while the `/` filter asks for a repo outside it.
-    fn tab_scope(&self) -> Option<&ngt_core::scope::Scope> {
+    fn tab_scope(&self) -> Option<&gic_core::scope::Scope> {
         match self.filter.as_ref().map(FilterLine::applied) {
             Some(f) => self.scope.under(f),
             None => self.scope.scope(),
@@ -1317,8 +1317,8 @@ impl Size {
 /// is not known.
 fn counts(
     sections: &[Section],
-    sizes: &[ngt_core::cache::SectionSize],
-    scope: Option<&ngt_core::scope::Scope>,
+    sizes: &[gic_core::cache::SectionSize],
+    scope: Option<&gic_core::scope::Scope>,
 ) -> Vec<Size> {
     sections
         .iter()
@@ -1559,17 +1559,17 @@ impl Component for PrListView {
         self.filter_step(filter_line::Step::Changed)
     }
 
-    fn outside_scope(&self, scope: &ngt_core::scope::Scope) -> bool {
+    fn outside_scope(&self, scope: &gic_core::scope::Scope) -> bool {
         self.filter
             .as_ref()
             .is_some_and(|f| scope.asked_outside(f.applied()))
     }
 
-    fn scope_tally(&self) -> Option<ngt_core::scope::Tally> {
+    fn scope_tally(&self) -> Option<gic_core::scope::Tally> {
         self.view.as_ref()?;
         let filter = self.filter.as_ref().map(FilterLine::applied);
         let now = self.now_ms.get();
-        let mut tally = ngt_core::scope::Tally::new(
+        let mut tally = gic_core::scope::Tally::new(
             filter
                 .into_iter()
                 .flat_map(|f| f.full_repos().map(str::to_owned)),
@@ -1613,7 +1613,7 @@ impl Component for PrListView {
     /// (founder, NEX-94). Below unless the last move was up: reading up a
     /// list reads ahead too (report 52).
     fn wants_prefetch(&mut self) -> Option<Command> {
-        use ngt_core::cache::PrefetchWant;
+        use gic_core::cache::PrefetchWant;
         let ahead = self.prefetch.rows(self.cursor.selected(), self.shown.len());
         let want: Vec<PrefetchWant> = ahead
             .into_iter()
@@ -1633,7 +1633,7 @@ impl Component for PrListView {
                 self.preview
                     .next_frame_ms(&super::preview::Key::Id(pr.id.clone()), now_ms)
             });
-        let update = ngt_core::changes::Change::Update;
+        let update = gic_core::changes::Change::Update;
         let moved = (self.moved.values())
             .filter(|m| m.tinted)
             .filter_map(|m| crate::fx::tint(update, m.since.get()?, now_ms, None, t).next_ms);
@@ -1720,7 +1720,7 @@ impl Component for PrListView {
         None
     }
 
-    fn place_note(&self, now_ms: i64, scope: &ngt_core::scope::Active) -> Option<String> {
+    fn place_note(&self, now_ms: i64, scope: &gic_core::scope::Active) -> Option<String> {
         if self.scope != *scope || self.tab_scope() != scope.scope() {
             return None;
         }
@@ -1834,7 +1834,7 @@ impl Component for PrListView {
             }
             MERGE => {
                 return self.selected().map_or(Action::Consumed, |p| {
-                    Action::Write(Box::new(p.clone()), ngt_core::review::WriteKind::Merge)
+                    Action::Write(Box::new(p.clone()), gic_core::review::WriteKind::Merge)
                 });
             }
             DRAFTS => {
@@ -2326,13 +2326,13 @@ fn row(
     let ell = t.icons.ellipsis;
     // No checks on an old head may be expired history: unknown (NEX-75).
     let (ci, ci_style) = t.ci(pr.details.as_ref().and_then(|d| match d.ci(ctx.now_ms) {
-        ngt_core::ci::CiNow::Known(state) => Some(state),
-        ngt_core::ci::CiNow::Unknown(_) => None,
+        gic_core::ci::CiNow::Known(state) => Some(state),
+        gic_core::ci::CiNow::Unknown(_) => None,
     }));
     let (rv, rv_style) = t.review(
         pr.details
             .as_ref()
-            .map_or(ngt_core::review::ReviewNow::Unknown, |d| d.review_now()),
+            .map_or(gic_core::review::ReviewNow::Unknown, |d| d.review_now()),
     );
     // NEX-248: GitHub's approved stays; a mark says no person approved.
     let (by, by_style) = if pr
@@ -2556,13 +2556,13 @@ mod tests {
     /// Values as long as a list holds, from two orgs.
     fn long() -> Widest {
         let mut sizes = Sizes::default();
-        sizes.add(ngt_core::cache::Size {
+        sizes.add(gic_core::cache::Size {
             additions: 1_234,
             deletions: 5_678,
             changed_files: 300,
         });
         Widest {
-            repos: Repos::of(["ochre-labs/infra-terraform-modules", "cli/cli"]),
+            repos: Repos::of(["ochre_labs/infra-terraform-modules", "cli/cli"]),
             number: 6,
             author: 30,
             labels: 60,

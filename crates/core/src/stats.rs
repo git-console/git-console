@@ -1,6 +1,6 @@
 //! One way to say a number (NEX-440, doc 72 section 5): `Measure`.
 //!
-//! ngt had three percentile rules and four time formats. A `Measure` is
+//! gic had three percentile rules and four time formats. A `Measure` is
 //! the one rule: the median and the 25th, 75th and 90th percentiles by
 //! nearest rank, of one repo's samples, each only from its own count of
 //! samples ("too few" below it, never a guess). It has no mean: one slow

@@ -13,8 +13,8 @@
 //! REST needs 2 to 3 requests per commit, and its combined `/status`
 //! says "pending" with no status at all.
 
-use ngt_core::landed::{RollupContext, RollupRead};
-use ngt_core::{Error, Result};
+use gic_core::landed::{RollupContext, RollupRead};
+use gic_core::{Error, Result};
 use serde::Deserialize;
 
 use crate::client::Client;
@@ -276,7 +276,7 @@ pub async fn contexts(
     client: &Client,
     repo_node_id: &str,
     oids: &[String],
-) -> Result<ngt_core::landed::CommitContexts> {
+) -> Result<gic_core::landed::CommitContexts> {
     let mut out = Vec::new();
     for chunk in oids.chunks(CONTEXTS_PER_QUERY) {
         let answer = client
@@ -399,7 +399,7 @@ pub async fn branch_tip(
     client: &Client,
     repo_node_id: &str,
     branch: &str,
-) -> Result<Option<ngt_core::origin::BranchTip>> {
+) -> Result<Option<gic_core::origin::BranchTip>> {
     if branch.is_empty() {
         return Err(Error::Internal("an empty branch name".into()));
     }
@@ -478,7 +478,7 @@ pub async fn branch_tip(
             pages += 1;
         }
     }
-    Ok(Some(ngt_core::origin::BranchTip {
+    Ok(Some(gic_core::origin::BranchTip {
         oid,
         committed_at_ms,
         parents,

@@ -1,5 +1,5 @@
 //! The scope (NEX-320, NEX-321): one filter that every TUI view applies,
-//! kept per account. It hides rows; it never changes what ngt syncs.
+//! kept per account. It hides rows; it never changes what gic syncs.
 //!
 //! A scope is a list of repos, orgs and people to show and to hide. A word
 //! names a repo (`owner/name`, `repo:owner/name`, a GitHub URL) or an org
@@ -40,7 +40,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use ngt_proto::AuthorKind;
+use gic_proto::AuthorKind;
 use serde::{Deserialize, Serialize};
 
 use crate::cache::Label;
@@ -172,7 +172,7 @@ pub enum Labels<'a> {
 }
 
 impl<'a> Labels<'a> {
-    /// No label is known. Also a list ngt did not read whole matches only
+    /// No label is known. Also a list gic did not read whole matches only
     /// by the labels it holds, so a hide keeps it and a show leaves it
     /// out unless it holds the label.
     pub const NONE: Self = Self::Names(&[]);
@@ -1657,7 +1657,7 @@ mod tests {
     }
 
     /// NEX-320: what is not known is not hidden by a hide, and not shown
-    /// by a show: a hide of bots keeps a row whose kind ngt did not read.
+    /// by a show: a hide of bots keeps a row whose kind gic did not read.
     #[test]
     fn an_unknown_author_or_kind_is_never_claimed() {
         use AuthorKind::Unknown;

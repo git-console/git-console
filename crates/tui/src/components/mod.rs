@@ -88,7 +88,7 @@ pub enum NoteTone {
 pub struct Crumb {
     noun: String,
     what: Option<String>,
-    pr: Option<ngt_proto::PrId>,
+    pr: Option<gic_proto::PrId>,
 }
 
 impl Crumb {
@@ -101,7 +101,7 @@ impl Crumb {
     }
 
     /// The step of a view that shows a PR.
-    pub fn of_pr(noun: impl Into<String>, pr: &ngt_proto::PrId) -> Self {
+    pub fn of_pr(noun: impl Into<String>, pr: &gic_proto::PrId) -> Self {
         Self {
             pr: Some(pr.clone()),
             ..Self::new(noun)
@@ -149,11 +149,11 @@ impl Crumb {
 /// the same `merge::of`. Nothing when it is not read or not known: the
 /// palette never says more than the host did.
 pub fn merge_note(
-    pr: &ngt_core::cache::PrSummary,
-    detail: Option<&ngt_core::cache::PrDetailView>,
+    pr: &gic_core::cache::PrSummary,
+    detail: Option<&gic_core::cache::PrDetailView>,
 ) -> Option<ActionNote> {
-    use ngt_core::merge::Verdict;
-    let (verdict, blockers) = ngt_core::merge::of(pr, detail);
+    use gic_core::merge::Verdict;
+    let (verdict, blockers) = gic_core::merge::of(pr, detail);
     let tone = match verdict {
         Verdict::Ready => NoteTone::Good,
         Verdict::Blocked => NoteTone::Alert,
@@ -161,7 +161,7 @@ pub fn merge_note(
         Verdict::Unknown | Verdict::NotRead => return None,
     };
     Some(ActionNote {
-        text: ngt_core::merge::words(&verdict, &blockers),
+        text: gic_core::merge::words(&verdict, &blockers),
         tone,
     })
 }
@@ -183,14 +183,14 @@ fn hidden_words(hidden: &[Hidden<'_>]) -> Option<String> {
 /// `3 repos, 12 events outside scope work`. `None` without a scope, or
 /// when it hides nothing.
 pub(crate) fn outside_scope(
-    scope: &ngt_core::scope::Active,
+    scope: &gic_core::scope::Active,
     hidden: &[Hidden<'_>],
 ) -> Option<String> {
     let s = scope.scope()?;
     Some(format!(
         "{} outside scope {}",
         hidden_words(hidden)?,
-        ngt_core::text::clean(s.label())
+        gic_core::text::clean(s.label())
     ))
 }
 
@@ -200,12 +200,12 @@ pub(crate) fn outside_scope(
 /// nothing.
 pub(crate) fn empty_in_scope(
     text: &str,
-    scope: &ngt_core::scope::Active,
+    scope: &gic_core::scope::Active,
     hidden: &[Hidden<'_>],
     all: bool,
 ) -> Option<String> {
     let s = scope.scope()?;
-    let label = ngt_core::text::clean(s.label());
+    let label = gic_core::text::clean(s.label());
     let words = hidden_words(hidden)?;
     Some(if all {
         format!("No repo of yours is in scope {label} ({words} outside it)")
@@ -220,20 +220,20 @@ pub(crate) fn empty_in_scope(
 /// The scope's people and label terms that do not apply in a view
 /// (NEX-320): `actor:lena does not apply here`. `None` when each applies.
 pub(crate) fn not_here(
-    scope: Option<&ngt_core::scope::Scope>,
-    people: ngt_core::scope::People,
+    scope: Option<&gic_core::scope::Scope>,
+    people: gic_core::scope::People,
 ) -> Option<String> {
     not_in(scope, (people, HERE), false)
 }
 
 /// The rows a view's note is about: what they have, and where its terms
 /// do not apply, in words and shorter.
-type Place = (ngt_core::scope::People, (&'static str, &'static str));
+type Place = (gic_core::scope::People, (&'static str, &'static str));
 const HERE: (&str, &str) = ("here", "here");
 
 /// `actor:lena does not apply here`; `short`: `actor:lena not here`.
 fn not_in(
-    scope: Option<&ngt_core::scope::Scope>,
+    scope: Option<&gic_core::scope::Scope>,
     (people, (place, at)): Place,
     short: bool,
 ) -> Option<String> {
@@ -248,8 +248,8 @@ fn not_in(
 
 /// The terms that do not apply, at most two by name, and how many.
 fn not_here_terms(
-    scope: Option<&ngt_core::scope::Scope>,
-    people: ngt_core::scope::People,
+    scope: Option<&gic_core::scope::Scope>,
+    people: gic_core::scope::People,
 ) -> Option<(String, usize)> {
     let terms = scope?.not_here(people);
     let n = terms.len();
@@ -258,7 +258,7 @@ fn not_here_terms(
         1 | 2 => terms.join(", "),
         n => format!("{} and {} more", terms[0], n - 1),
     };
-    Some((ngt_core::text::clean(&said), n))
+    Some((gic_core::text::clean(&said), n))
 }
 
 /// The window of `--since last` while the marks are held (`Feed::held`):
@@ -269,7 +269,7 @@ pub(crate) fn held_window(at_ms: i64, now_ms: i64) -> String {
 
 /// The look's words, first after a feed's title (NEX-340), and whether
 /// they say that something is new. `held`: the scope's people stop the
-/// marks, so ngt does not know what the user saw nor when. `icon`: the
+/// marks, so gic does not know what the user saw nor when. `icon`: the
 /// glyph that marks the new rows; `None` where they have the word `new`.
 pub(crate) fn look_words(new: u64, held: bool, when: &str, icon: Option<&str>) -> (String, bool) {
     let icon = icon.map_or_else(String::new, |i| format!("{i} "));
@@ -290,8 +290,8 @@ pub(crate) fn look_words(new: u64, held: bool, when: &str, icon: Option<&str>) -
 pub(crate) fn scope_line(
     pad: &str,
     hidden: Option<String>,
-    scope: Option<&ngt_core::scope::Scope>,
-    people: ngt_core::scope::People,
+    scope: Option<&gic_core::scope::Scope>,
+    people: gic_core::scope::People,
     cols: usize,
     t: &crate::theme::Theme,
 ) -> Option<ratatui::text::Line<'static>> {
@@ -303,7 +303,7 @@ pub(crate) fn scope_line(
 pub(crate) fn scope_line_of(
     pad: &str,
     hidden: Option<String>,
-    scope: Option<&ngt_core::scope::Scope>,
+    scope: Option<&gic_core::scope::Scope>,
     places: &[Place],
     cols: usize,
     t: &crate::theme::Theme,
@@ -427,8 +427,8 @@ pub struct Ctx<'a> {
 
 impl Ctx<'_> {
     /// `label`, drawn somewhere in `area`, names `page`: the terminal
-    /// shows it as a link (OSC 8). Only refs ngt builds, never host text.
-    pub fn link(&self, area: Rect, label: String, page: ngt_core::web::Page) {
+    /// shows it as a link (OSC 8). Only refs gic builds, never host text.
+    pub fn link(&self, area: Rect, label: String, page: gic_core::web::Page) {
         self.links.0.borrow_mut().push(Link { area, label, page });
     }
 
@@ -453,7 +453,7 @@ impl Ctx<'_> {
 pub struct Link {
     pub area: Rect,
     pub label: String,
-    pub page: ngt_core::web::Page,
+    pub page: gic_core::web::Page,
 }
 
 /// The links of one frame.
@@ -502,14 +502,14 @@ pub trait Component {
     /// The view shows what the user asked for outside `scope` (NEX-321):
     /// a `/` filter that names a repo outside it, or a PR opened by
     /// number. The top line then says `outside scope`.
-    fn outside_scope(&self, _scope: &ngt_core::scope::Scope) -> bool {
+    fn outside_scope(&self, _scope: &gic_core::scope::Scope) -> bool {
         false
     }
 
     /// The rows the view shows under its `/` filter, per repo, before
     /// the scope: the scope picker counts any scope from it as the user
     /// types. `None` where the view does not count rows.
-    fn scope_tally(&self) -> Option<ngt_core::scope::Tally> {
+    fn scope_tally(&self) -> Option<gic_core::scope::Tally> {
         None
     }
 
@@ -597,13 +597,13 @@ pub trait Component {
     /// Syntax colour to ask the session for now (the diff, NEX-72). The
     /// app asks after each key and update, only when the theme shows
     /// syntax colour.
-    fn wants_colour(&mut self) -> Option<ngt_core::session::Command> {
+    fn wants_colour(&mut self) -> Option<gic_core::session::Command> {
         None
     }
 
     /// The PRs to prefetch now (NEX-94), when they changed since the last
     /// time. The app asks after each frame.
-    fn wants_prefetch(&mut self) -> Option<ngt_core::session::Command> {
+    fn wants_prefetch(&mut self) -> Option<gic_core::session::Command> {
         None
     }
 
@@ -616,7 +616,7 @@ pub trait Component {
     /// The cache read the view's preview needs now (NEX-254), when it
     /// changed since the last time. The app asks after each frame, so a
     /// burst of keys sends one read.
-    fn wants_preview(&mut self) -> Option<ngt_core::session::Command> {
+    fn wants_preview(&mut self) -> Option<gic_core::session::Command> {
         None
     }
 
@@ -624,21 +624,21 @@ pub trait Component {
     /// compare's diff (NEX-370), the failing jobs of a run and the next
     /// job's log (NEX-304). The app asks after each frame, so a burst of
     /// keys sends one.
-    fn wants_read_next(&mut self) -> Option<ngt_core::session::Command> {
+    fn wants_read_next(&mut self) -> Option<gic_core::session::Command> {
         None
     }
 
     /// What the view stopped waiting for (the diff's line card closed,
     /// NEX-234): the session need not read on. The app asks after each key
     /// and update, also of a view the key left on the stack.
-    fn stopped(&mut self) -> Option<ngt_core::session::Command> {
+    fn stopped(&mut self) -> Option<gic_core::session::Command> {
         None
     }
 
     /// The search the view needs now (the diff's `/`, NEX-296), when its
     /// query or its rows changed since the last time. The app asks after
     /// each frame, so a burst of keys sends one search.
-    fn wants_search(&mut self) -> Option<ngt_core::session::Command> {
+    fn wants_search(&mut self) -> Option<gic_core::session::Command> {
         None
     }
 
@@ -672,7 +672,7 @@ pub trait Component {
 
     /// What the session must hear when this view comes back with `]`:
     /// the PR view asks for its PR again, to keep it fresh.
-    fn reopen(&self) -> Option<ngt_core::session::Command> {
+    fn reopen(&self) -> Option<gic_core::session::Command> {
         None
     }
 
@@ -682,7 +682,7 @@ pub trait Component {
     /// read). By default `reopen`. Override it with `None` when updates
     /// keep the view fresh while hidden, or when `reopen` asks the host or
     /// reads the view from its start: Back is a cache read only.
-    fn on_back(&self) -> Option<ngt_core::session::Command> {
+    fn on_back(&self) -> Option<gic_core::session::Command> {
         self.reopen()
     }
 
@@ -702,11 +702,11 @@ pub trait Component {
     fn share_file_picks(&mut self, _picks: &diff::FilePicks) {}
 
     /// The app's Viewed marks that wait to be sent (NEX-297), and whether
-    /// ngt is read-only. Only the diff marks files.
+    /// gic is read-only. Only the diff marks files.
     fn share_viewed(&mut self, _waiting: &diff::WaitingMarks, _read_only: bool) {}
 
     /// The PR whose Viewed marks wait for this view's leave (NEX-297).
-    fn marks_to_send(&self) -> Option<ngt_proto::PrId> {
+    fn marks_to_send(&self) -> Option<gic_proto::PrId> {
         None
     }
 
@@ -727,21 +727,21 @@ pub trait Component {
 
     /// Local state the view must save when it leaves (NEX-258): the
     /// diff's seen hunks. Sent with `on_leave`, also on quit.
-    fn saves(&self) -> Option<ngt_core::session::Command> {
+    fn saves(&self) -> Option<gic_core::session::Command> {
         None
     }
 
     /// What the session must hear when this view leaves the stack (Back,
     /// another top-level view, quit): the activity feed saves where the
     /// user looked (NEX-158).
-    fn on_leave(&self) -> Option<ngt_core::session::Command> {
+    fn on_leave(&self) -> Option<gic_core::session::Command> {
         None
     }
 
     /// The PR the cursor is on, or the view's PR: the copy menu offers its
     /// title when `o` opens that PR (NEX-158), and a `:` command that
     /// names no PR acts on it (NEX-153).
-    fn chosen_pr(&self) -> Option<&ngt_core::cache::PrSummary> {
+    fn chosen_pr(&self) -> Option<&gic_core::cache::PrSummary> {
         None
     }
 
@@ -760,14 +760,14 @@ pub trait Component {
     /// What the palette says beside the view's place (NEX-441): a count the
     /// view holds under `scope`, with the age of what it counts. `None`:
     /// not known, not whole, or read under another scope.
-    fn place_note(&self, _now_ms: i64, _scope: &ngt_core::scope::Active) -> Option<String> {
+    fn place_note(&self, _now_ms: i64, _scope: &gic_core::scope::Active) -> Option<String> {
         None
     }
 
     /// The change the view's row names for `*` (NEX-438), when the row
     /// knows it better than `subject`: a Following row of a PR or an issue
     /// that is not stored. `None`: take the subject's.
-    fn follow_key(&self) -> Option<ngt_core::follows::Key> {
+    fn follow_key(&self) -> Option<gic_core::follows::Key> {
         None
     }
 
@@ -783,7 +783,7 @@ pub trait Component {
     /// `:shipped --since 7d` came to this view (NEX-440): show the Shipped
     /// tab with that window. What to ask the session; `None`: it does not
     /// show Shipped.
-    fn show_shipped(&mut self, _days: u32) -> Option<ngt_core::session::Command> {
+    fn show_shipped(&mut self, _days: u32) -> Option<gic_core::session::Command> {
         None
     }
 
@@ -808,47 +808,47 @@ pub trait Component {
 
     /// The list's section holds PR `id`: the breadcrumb starts with the
     /// section only for its own PRs (NEX-349).
-    fn lists_pr(&self, _id: &ngt_proto::PrId) -> bool {
+    fn lists_pr(&self, _id: &gic_proto::PrId) -> bool {
         false
     }
 
     /// Where review thread `thread` of PR `pr` sits, as "path:line",
     /// cleaned, if this view shows it: a thread write's dialog names it
     /// (NEX-200).
-    fn thread_place(&self, _pr: &ngt_proto::PrId, _thread: &str) -> Option<String> {
+    fn thread_place(&self, _pr: &gic_proto::PrId, _thread: &str) -> Option<String> {
         None
     }
 
     /// The feed this view is, if it is one (NEX-337): Activity or
     /// Landed, and the repo it asks for. The session reads that repo
     /// first.
-    fn feed_on_screen(&self) -> Option<ngt_core::events::OnScreen> {
+    fn feed_on_screen(&self) -> Option<gic_core::events::OnScreen> {
         None
     }
 
     /// What to ask the session when new events arrive, if this view shows
     /// them (the activity feed).
-    fn on_events_changed(&self) -> Option<ngt_core::session::Command> {
+    fn on_events_changed(&self) -> Option<gic_core::session::Command> {
         None
     }
 
     /// What to ask the session when the section on screen may have
     /// changed in the cache (a sync, a stored detail, or Back to this
     /// view), if this view reads it (the CI board).
-    fn on_section_changed(&self) -> Option<ngt_core::session::Command> {
+    fn on_section_changed(&self) -> Option<gic_core::session::Command> {
         None
     }
 
     /// What to ask the session when the scope changed, if this view reads
     /// my world under it in the session (the feeds, the CI board and the
     /// overlap map, NEX-321). Views that hide rows themselves need none.
-    fn on_scope_changed(&self) -> Option<ngt_core::session::Command> {
+    fn on_scope_changed(&self) -> Option<gic_core::session::Command> {
         None
     }
 
     /// What to ask the session when `:next`'s built-in searches were read
     /// again, if this view reads them but is not `:next` (the CI board).
-    fn on_next_changed(&self) -> Option<ngt_core::session::Command> {
+    fn on_next_changed(&self) -> Option<gic_core::session::Command> {
         None
     }
 

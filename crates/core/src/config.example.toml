@@ -1,11 +1,11 @@
-# An example ngt config. Every key is optional: with no file, ngt uses
-# the defaults. Save it as the file `ngt doctor` names, for example:
+# An example gic config. Every key is optional: with no file, gic uses
+# the defaults. Save it as the file `gic doctor` names, for example:
 #
-#   ngt config example > ~/.config/ngt/config.toml
+#   gic config example > ~/.config/gic/config.toml
 #
 # A key behind # shows its default; where a key has none, `unset:` says
 # what no value does. The values of repos, aliases and scopes are
-# samples. Remove the # to set a key. ngt never writes this file, except
+# samples. Remove the # to set a key. gic never writes this file, except
 # `:theme` in the TUI, which saves its choice under [ui]. The reference
 # is docs/specs/config.md.
 
@@ -82,7 +82,7 @@
 # repos = ["cli/cli", "my-org/service"]
 
 [safety]
-# read_only = false        # true: refuse every write (also NGT_READ_ONLY=1)
+# read_only = false        # true: refuse every write (also GIC_READ_ONLY=1)
 # agent_writes = false     # true: let an agent send a write with --confirm
 
 [alerts]

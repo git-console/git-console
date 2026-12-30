@@ -9,14 +9,14 @@ use ratatui::widgets::{Clear, Paragraph};
 
 use std::collections::{BTreeMap, HashMap};
 
-use ngt_core::complete::Context;
-use ngt_core::config::ThemeName;
-use ngt_core::grammar::{self, BarOutcome, PrCommand, PrTarget};
-use ngt_core::history;
-use ngt_core::review::{self, Write, WriteContext, WriteKind, WriteTarget};
-use ngt_core::session::{Command, CopyWhat, Section, Update};
-use ngt_core::xray::pair::Named;
-use ngt_proto::PrId;
+use gic_core::complete::Context;
+use gic_core::config::ThemeName;
+use gic_core::grammar::{self, BarOutcome, PrCommand, PrTarget};
+use gic_core::history;
+use gic_core::review::{self, Write, WriteContext, WriteKind, WriteTarget};
+use gic_core::session::{Command, CopyWhat, Section, Update};
+use gic_core::xray::pair::Named;
+use gic_proto::PrId;
 use tokio::sync::mpsc;
 
 use crate::action::{Action, Goal};
@@ -232,22 +232,22 @@ struct PlaceBar {
 const HOME: KeyEvent = KeyEvent::new(KeyCode::F(35), crossterm::event::KeyModifiers::NONE);
 
 /// What `A` opens: the activity of my world, default window.
-fn activity_filter() -> ngt_core::events::Filter {
-    ngt_core::events::Filter {
+fn activity_filter() -> gic_core::events::Filter {
+    gic_core::events::Filter {
         repo: None,
         actor: None,
         kinds: Vec::new(),
-        since: ngt_core::events::Since::Ago(ngt_core::events::DEFAULT_SINCE),
-        limit: ngt_core::events::FEED_LIMIT,
+        since: gic_core::events::Since::Ago(gic_core::events::DEFAULT_SINCE),
+        limit: gic_core::events::FEED_LIMIT,
     }
 }
 
 /// What `L` opens: what landed in my world, default window.
-fn landed_filter() -> ngt_core::landed::Filter {
-    ngt_core::landed::Filter {
+fn landed_filter() -> gic_core::landed::Filter {
+    gic_core::landed::Filter {
         repo: None,
-        since: ngt_core::events::Since::Ago(ngt_core::landed::DEFAULT_SINCE),
-        limit: ngt_core::landed::FEED_LIMIT,
+        since: gic_core::events::Since::Ago(gic_core::landed::DEFAULT_SINCE),
+        limit: gic_core::landed::FEED_LIMIT,
     }
 }
 
@@ -393,7 +393,7 @@ enum Flow {
         WriteTarget,
         WriteKind,
         bool,
-        Option<Box<ngt_core::viewed::Plan>>,
+        Option<Box<gic_core::viewed::Plan>>,
     ),
     /// The prepare refused the write, failed, or found new commits: the
     /// dialog says why. Nothing can be sent from it.
@@ -404,26 +404,26 @@ enum Flow {
     Picking(Box<Write>, Choice),
     /// Asking; the default is No. `y` sends what the last frame showed
     /// (`App::question`): the write, with its marks or alone.
-    Confirming(Box<Write>, Option<Box<ngt_core::viewed::Plan>>),
+    Confirming(Box<Write>, Option<Box<gic_core::viewed::Plan>>),
     /// Sent; waiting for the host. The marks go out after it, only once
     /// the host has it.
-    Sending(WriteTarget, WriteKind, Option<Box<ngt_core::viewed::Plan>>),
+    Sending(WriteTarget, WriteKind, Option<Box<gic_core::viewed::Plan>>),
     /// A re-run of failed jobs (NEX-31, ADR 0024): waiting for the run,
     /// asking (default No), then sent. The dialog opens at once with the
     /// PR's ref; `true`: `y` was pressed too early (NEX-169).
     PreparingRerun(PrId, String, bool),
-    ConfirmingRerun(Box<ngt_core::rerun::RerunPlan>),
+    ConfirmingRerun(Box<gic_core::rerun::RerunPlan>),
     /// Sent; the PR's ref names it in the outcome (NEX-200).
     SendingRerun(PrId, String),
     /// The Viewed marks of a diff that left (NEX-297): waiting for the
     /// PR's head, asking (default No), then sent. `true`: `y` was pressed
     /// too early.
-    PreparingViewed(Box<ngt_core::viewed::Plan>, bool),
-    ConfirmingViewed(Box<ngt_core::viewed::Plan>),
-    SendingViewed(Box<ngt_core::viewed::Plan>, Option<Approved>),
+    PreparingViewed(Box<gic_core::viewed::Plan>, bool),
+    ConfirmingViewed(Box<gic_core::viewed::Plan>),
+    SendingViewed(Box<gic_core::viewed::Plan>, Option<Approved>),
     /// The approve is done: the head of the marks asked with it is read
     /// again. No dialog: `y` was for both.
-    CheckingMarks(Box<ngt_core::viewed::Plan>, Approved),
+    CheckingMarks(Box<gic_core::viewed::Plan>, Approved),
     /// What was not marked and why, file by file: a title and lines.
     ViewedReport(String, Vec<String>),
 }
@@ -457,7 +457,7 @@ fn draft_key(w: &Write) -> DraftKey {
 /// before. Then it opens on the row last copied in that kind of view
 /// (NEX-246).
 struct CopyMenu {
-    page: ngt_core::web::Page,
+    page: gic_core::web::Page,
     /// What each row copies, its name, and the text it copies.
     items: Vec<(CopyWhat, &'static str, String)>,
     choice: Choice,
@@ -482,17 +482,17 @@ const COPY_KEYS: &[(&str, &str)] = &[
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct ThemeLook {
     theme: ThemeName,
-    mode: ngt_core::config::Background,
+    mode: gic_core::config::Background,
     transparent: bool,
 }
 
 impl ThemeLook {
     /// The keys of `self` that differ from `before`: what a save writes.
-    fn changed_from(self, before: Self) -> ngt_core::config::ThemeSettings {
+    fn changed_from(self, before: Self) -> gic_core::config::ThemeSettings {
         fn differs<T: PartialEq>(now: T, before: T) -> Option<T> {
             (now != before).then_some(now)
         }
-        ngt_core::config::ThemeSettings {
+        gic_core::config::ThemeSettings {
             theme: differs(self.theme, before.theme),
             background: differs(self.mode, before.mode),
             transparent: differs(self.transparent, before.transparent),
@@ -725,13 +725,13 @@ pub struct App {
     preview_read: Option<crate::components::preview::Key>,
     /// The feed on screen the session was last told of (NEX-337);
     /// outer `None`: not told yet.
-    feed_told: Option<Option<ngt_core::events::OnScreen>>,
+    feed_told: Option<Option<gic_core::events::OnScreen>>,
     /// The new row whose preview the session has not answered yet (#412):
     /// the answer ends what the key did, so it draws as input does.
     awaited: Option<crate::components::preview::Key>,
     /// The PR whose view a key opened and the session has not answered
     /// yet (#787): its stored body ends what the key did too.
-    opening: Option<ngt_proto::PrId>,
+    opening: Option<gic_proto::PrId>,
     /// One of those answers came: `take_answered`.
     answered: bool,
     /// The time frames show. The main loop sets it before each draw and
@@ -754,9 +754,9 @@ pub struct App {
     /// `:theme` (NEX-256), over the view without dimming it.
     theme_picker: Option<ThemePicker>,
     /// The config's named scopes (NEX-321).
-    scopes: Vec<ngt_core::scope::Scope>,
+    scopes: Vec<gic_core::scope::Scope>,
     /// The scope every view applies, as the session sent it.
-    scope: ngt_core::scope::Active,
+    scope: gic_core::scope::Active,
     /// `S` or `:scope` alone, while it is open.
     scope_picker: Option<crate::components::scope_picker::ScopePicker>,
     /// Go to (`.`, NEX-441), and the entry last chosen per kind of view.
@@ -768,7 +768,7 @@ pub struct App {
     /// The terminal may be asked for its colours
     /// (`terminal::may_ask_background`): else auto never hears an answer.
     may_ask: bool,
-    /// What the config file holds, as far as ngt knows: Enter and
+    /// What the config file holds, as far as gic knows: Enter and
     /// `:theme <word>` write what differs from it. It changes only when a
     /// write succeeds, so a failed one can be tried again (review of
     /// #422). `None` until the first `:theme`: then it is what shows.
@@ -788,7 +788,7 @@ pub struct App {
     waiting_marks: crate::components::diff::WaitingMarks,
     /// PRs whose diff left with marks, to ask about one after another, and
     /// when the open question was asked (NEX-297).
-    marks_asks: std::collections::VecDeque<ngt_proto::PrId>,
+    marks_asks: std::collections::VecDeque<gic_proto::PrId>,
     marks_asked_ms: i64,
     /// The question on screen as a frame drew it: a write with its marks,
     /// or alone; a re-run and the marks' own question are alone. `None`: no
@@ -798,7 +798,7 @@ pub struct App {
     /// with each view of that kind, so one opened again finds it.
     facet_memory: std::collections::HashMap<&'static str, crate::components::facets::Shared>,
     /// The issues view's tabs (NEX-422), as the session got them.
-    issue_tabs: Vec<ngt_core::issues::Tab>,
+    issue_tabs: Vec<gic_core::issues::Tab>,
     bar: Option<CommandBar>,
     /// Every section, in the session's order.
     sections: Vec<Section>,
@@ -808,16 +808,16 @@ pub struct App {
     history: Vec<String>,
     /// What the bar completes values from, as the session read it
     /// (NEX-159).
-    values: std::sync::Arc<ngt_core::complete::Values>,
+    values: std::sync::Arc<gic_core::complete::Values>,
     /// What is followed (NEX-438); `None` until the session sent it.
-    followed: Option<std::sync::Arc<ngt_core::followed::FollowedView>>,
+    followed: Option<std::sync::Arc<gic_core::followed::FollowedView>>,
     /// `:xray path` completion (NEX-352): the repo whose paths the bar
     /// asked for since it opened, and the answer for it.
     paths_asked: Option<String>,
-    paths: Option<std::sync::Arc<ngt_core::complete::RepoPaths>>,
+    paths: Option<std::sync::Arc<gic_core::complete::RepoPaths>>,
     /// The account's view choices, as the session last sent them: a view
     /// opened later gets them too (NEX-177).
-    prefs: Option<ngt_core::prefs::Prefs>,
+    prefs: Option<gic_core::prefs::Prefs>,
     /// `p`'s choice for the preview pane and the terminal's size: one
     /// that every view with a pane shares (founder, 2026-11-05).
     pane: crate::components::preview::Shared,
@@ -855,14 +855,14 @@ pub struct App {
     /// Where the last frame drew the selected row, and whether the
     /// cursor goes there (NEX-85).
     selection: std::cell::Cell<Option<Rect>>,
-    cursor: ngt_core::config::Cursor,
+    cursor: gic_core::config::Cursor,
     /// Alerts the main loop sends to the terminal before the next frame
     /// (NEX-132), in order: two can come before one frame (NEX-134).
     alerts: std::collections::VecDeque<String>,
     /// The default branches red now, for the top line (NEX-292).
     red_badge: Option<RedBadge>,
     /// What is off track, beside it (NEX-438, `count_off_track`).
-    off_track: Option<ngt_core::followed::OffTrack>,
+    off_track: Option<gic_core::followed::OffTrack>,
     /// The badge's pulse (NEX-268): it waits for its first frame, so a
     /// late frame still shows all of it.
     pulse_waits: std::cell::Cell<bool>,
@@ -876,7 +876,7 @@ pub struct App {
     /// Writes are off (NEX-82). The provider refuses them too; this says
     /// so before a dialog opens.
     read_only: bool,
-    /// `ngt demo` (ADR 0038): the header says "demo data" on every
+    /// `gic demo` (ADR 0038): the header says "demo data" on every
     /// screen, writes are off, and no editor starts.
     demo: bool,
     /// The header's message and when it goes (NEX-157); a failure
@@ -1048,7 +1048,7 @@ impl App {
             copy: None,
             theme_picker: None,
             scopes: Vec::new(),
-            scope: ngt_core::scope::Active::Off,
+            scope: gic_core::scope::Active::Off,
             scope_picker: None,
             goto: None,
             goto_last: std::collections::HashMap::new(),
@@ -1065,7 +1065,7 @@ impl App {
             marks_asked_ms: 0,
             question: std::cell::Cell::new(None),
             facet_memory: std::collections::HashMap::new(),
-            issue_tabs: ngt_core::issues::Tab::defaults(),
+            issue_tabs: gic_core::issues::Tab::defaults(),
             bar: None,
             sections,
             section_titles,
@@ -1092,7 +1092,7 @@ impl App {
             large_header: false,
             start_line: StartLine::default(),
             size: std::cell::Cell::new((0, 0)),
-            cursor: ngt_core::config::Cursor::default(),
+            cursor: gic_core::config::Cursor::default(),
             alerts: std::collections::VecDeque::new(),
             red_badge: None,
             off_track: None,
@@ -1118,7 +1118,7 @@ impl App {
         self.read_only = on || self.demo;
     }
 
-    /// `ngt demo` (ADR 0038): demo data on screen. It turns read-only
+    /// `gic demo` (ADR 0038): demo data on screen. It turns read-only
     /// mode on, and nothing turns it off again.
     pub fn set_demo(&mut self, on: bool) {
         self.demo = on;
@@ -1152,13 +1152,13 @@ impl App {
     }
 
     /// Change the theme (NEX-256): views read it at the next frame.
-    pub fn set_look(&mut self, name: ngt_core::config::ThemeName) {
+    pub fn set_look(&mut self, name: gic_core::config::ThemeName) {
         self.theme.set_look(name);
     }
 
     /// `[ui] background` (NEX-61): `auto` takes the terminal's answer
     /// (`set_background`); `dark` and `light` say the kind.
-    pub fn set_mode(&mut self, mode: ngt_core::config::Background) {
+    pub fn set_mode(&mut self, mode: gic_core::config::Background) {
         self.theme.set_mode(mode);
     }
 
@@ -1196,7 +1196,7 @@ impl App {
         self.theme.set_transparent(look.transparent);
         if look.mode != self.theme.mode() {
             self.theme.set_mode(look.mode);
-            let auto = look.mode == ngt_core::config::Background::Auto;
+            let auto = look.mode == gic_core::config::Background::Auto;
             self.ask_colours = auto && self.theme.heard() == crate::theme::Heard::NotAsked;
         }
     }
@@ -1225,7 +1225,7 @@ impl App {
     }
 
     /// The theme the config or the picker chose (NEX-256).
-    pub fn look_name(&self) -> ngt_core::config::ThemeName {
+    pub fn look_name(&self) -> gic_core::config::ThemeName {
         self.theme.look_name()
     }
 
@@ -1234,7 +1234,7 @@ impl App {
     }
 
     /// `[ui] cursor` (NEX-85).
-    pub fn set_cursor(&mut self, cursor: ngt_core::config::Cursor) {
+    pub fn set_cursor(&mut self, cursor: gic_core::config::Cursor) {
         self.cursor = cursor;
     }
 
@@ -1494,11 +1494,11 @@ impl App {
     }
 
     /// The account's host, once the session knows the account.
-    fn host(&self) -> Option<ngt_proto::Host> {
+    fn host(&self) -> Option<gic_proto::Host> {
         self.account
             .as_deref()
             .and_then(|a| a.rsplit_once('@'))
-            .and_then(|(_, h)| ngt_proto::Host::parse(h).ok())
+            .and_then(|(_, h)| gic_proto::Host::parse(h).ok())
     }
 
     /// The refs the last frame drew, each with its URL (NEX-84). The host
@@ -1513,7 +1513,7 @@ impl App {
         self.links
             .take()
             .into_iter()
-            .filter_map(|l| Some((l.area, l.label, ngt_core::web::url(&l.page, &host)?)))
+            .filter_map(|l| Some((l.area, l.label, gic_core::web::url(&l.page, &host)?)))
             .collect()
     }
 
@@ -1558,7 +1558,7 @@ impl App {
     }
 
     /// The Viewed marks the open question is about (NEX-297).
-    pub fn marks_asked(&self) -> Option<&ngt_core::viewed::Plan> {
+    pub fn marks_asked(&self) -> Option<&gic_core::viewed::Plan> {
         match &self.flow {
             Some(Flow::PreparingViewed(plan, _) | Flow::ConfirmingViewed(plan)) => Some(plan),
             _ => None,
@@ -1635,7 +1635,7 @@ impl App {
     /// The PR of a bar write arrived (NEX-45): check the thread, then
     /// prepare the write as its key would. A thread write waits for the
     /// PR's threads.
-    fn bar_prepare(&mut self, view: &ngt_core::cache::PrView) {
+    fn bar_prepare(&mut self, view: &gic_core::cache::PrView) {
         let Some(bw) = self.bar_write.clone() else {
             return;
         };
@@ -1683,7 +1683,7 @@ impl App {
         &mut self,
         mut w: Box<Write>,
         bw: BarWrite,
-        marks: Option<Box<ngt_core::viewed::Plan>>,
+        marks: Option<Box<gic_core::viewed::Plan>>,
     ) {
         if let Some(text) = &bw.body {
             match review::check_body(text) {
@@ -1705,7 +1705,7 @@ impl App {
                     let read = w.context.reviewers.len() + w.context.candidates.len();
                     let cut = if w.context.candidates_more > 0 {
                         format!(
-                            " (ngt read {read} of them here; in a shell, ngt pr request-review \
+                            " (gic read {read} of them here; in a shell, gic pr request-review \
                              looks the login up)"
                         )
                     } else {
@@ -1730,7 +1730,7 @@ impl App {
     }
 
     /// A write's context arrived: the text, the reviewer, then the question.
-    fn advance(&mut self, w: Box<Write>, marks: Option<Box<ngt_core::viewed::Plan>>) {
+    fn advance(&mut self, w: Box<Write>, marks: Option<Box<gic_core::viewed::Plan>>) {
         if w.kind.needs_body() {
             self.edit = Some(self.drafts.get(&draft_key(&w)).cloned().unwrap_or_default());
             self.flow = Some(Flow::Editing(w));
@@ -1749,14 +1749,14 @@ impl App {
     }
 
     /// Ask about a write whose text and reviewer are known.
-    fn confirm(&mut self, w: Box<Write>, marks: Option<Box<ngt_core::viewed::Plan>>) {
+    fn confirm(&mut self, w: Box<Write>, marks: Option<Box<gic_core::viewed::Plan>>) {
         self.question.set(None);
         self.flow = Some(Flow::Confirming(w, marks));
     }
 
     /// The Viewed marks an approve's dialog names (doc 73): those of its
     /// PR that wait, for the head the user saw. They stay as they are now
-    /// until the answer (`ngt_core::viewed::goes_with` may take them out).
+    /// until the answer (`gic_core::viewed::goes_with` may take them out).
     fn path_reviewers_text(&self, said: &review::PathReviewers) -> String {
         use review::PathReviewers;
         const UNKNOWN: &str = "who reviewed its files before: not known";
@@ -1810,7 +1810,7 @@ impl App {
         &self,
         target: &WriteTarget,
         kind: WriteKind,
-    ) -> Option<Box<ngt_core::viewed::Plan>> {
+    ) -> Option<Box<gic_core::viewed::Plan>> {
         if kind != WriteKind::Approve || self.read_only {
             return None;
         }
@@ -1824,13 +1824,13 @@ impl App {
     }
 
     /// How many marks of `plan` still wait as they are in it.
-    fn marks_kept(&self, plan: &ngt_core::viewed::Plan) -> u64 {
+    fn marks_kept(&self, plan: &gic_core::viewed::Plan) -> u64 {
         let waiting = self.waiting_marks.borrow();
         let w = waiting
             .get(&plan.pr)
             .filter(|w| w.head_oid == plan.head_oid);
         w.map_or(0, |w| {
-            let kept = |m: &&ngt_core::viewed::Mark| w.marks.get(&m.path) == Some(&m.viewed);
+            let kept = |m: &&gic_core::viewed::Mark| w.marks.get(&m.path) == Some(&m.viewed);
             plan.marks.iter().filter(kept).count() as u64
         })
     }
@@ -2025,7 +2025,7 @@ impl App {
             Some(Flow::Preparing(.., marks)) => marks,
             _ => None,
         };
-        let marks = marks.filter(|plan| ngt_core::viewed::goes_with(plan, context));
+        let marks = marks.filter(|plan| gic_core::viewed::goes_with(plan, context));
         let w = Box::new(Write {
             target: target.clone(),
             kind,
@@ -2045,7 +2045,7 @@ impl App {
         }
     }
 
-    fn cancelled(&mut self, marks: Option<&ngt_core::viewed::Plan>) {
+    fn cancelled(&mut self, marks: Option<&gic_core::viewed::Plan>) {
         let wait = match marks.map_or(0, |plan| self.marks_kept(plan)) {
             0 => String::new(),
             n => format!(" · {} here", marks_wait(n)),
@@ -2250,12 +2250,12 @@ impl App {
             said if said.split_whitespace().next() == Some("scope") => {
                 let arg = said.trim_start_matches("scope").trim();
                 let known = self.known_repos();
-                match ngt_core::scope::choose(arg, &self.scopes, &known) {
+                match gic_core::scope::choose(arg, &self.scopes, &known) {
                     Ok(choice) => {
                         self.bar = None;
                         self.use_scope(match choice {
-                            ngt_core::scope::Choice::Off => Pick::Off,
-                            ngt_core::scope::Choice::On(s) => Pick::On(s),
+                            gic_core::scope::Choice::Off => Pick::Off,
+                            gic_core::scope::Choice::On(s) => Pick::On(s),
                         });
                         self.remember(line);
                     }
@@ -2292,8 +2292,8 @@ impl App {
             said if said.split_whitespace().next() == Some("theme") => {
                 let words: Vec<&str> = said.split_whitespace().skip(1).collect();
                 let word = match words[..] {
-                    [word] => ngt_core::config::ThemeWord::parse(word),
-                    _ => ngt_core::config::ThemeWord::parse(&words.join(" ")),
+                    [word] => gic_core::config::ThemeWord::parse(word),
+                    _ => gic_core::config::ThemeWord::parse(&words.join(" ")),
                 };
                 match word {
                     Ok(word) => {
@@ -2301,8 +2301,8 @@ impl App {
                         self.note_saved_look();
                         let before = self.look();
                         let after = match word {
-                            ngt_core::config::ThemeWord::Mode(mode) => ThemeLook { mode, ..before },
-                            ngt_core::config::ThemeWord::Theme(theme) => {
+                            gic_core::config::ThemeWord::Mode(mode) => ThemeLook { mode, ..before },
+                            gic_core::config::ThemeWord::Theme(theme) => {
                                 ThemeLook { theme, ..before }
                             }
                         };
@@ -2374,7 +2374,7 @@ impl App {
                 if args.filter.is_some() {
                     return Err("--filter is for the shell: press / in the view".into());
                 }
-                let filter = ngt_core::events::Filter::from_args(&args)?;
+                let filter = gic_core::events::Filter::from_args(&args)?;
                 self.bar = None;
                 let action = self.activity_view(filter);
                 self.handle_action(action);
@@ -2383,7 +2383,7 @@ impl App {
                 if args.filter.is_some() {
                     return Err("--filter is for the shell: press / in the view".into());
                 }
-                let filter = ngt_core::landed::Filter::from_args(&args)?;
+                let filter = gic_core::landed::Filter::from_args(&args)?;
                 self.bar = None;
                 let action = self.landed_view(filter);
                 self.handle_action(action);
@@ -2403,31 +2403,31 @@ impl App {
                 )));
             }
             grammar::Command::Schema(_) => {
-                return Err("schema runs in a shell: ngt schema".into());
+                return Err("schema runs in a shell: gic schema".into());
             }
             grammar::Command::Watch(_) => {
-                return Err("watch runs in a shell: ngt watch pr <PR> --until <state>".into());
+                return Err("watch runs in a shell: gic watch pr <PR> --until <state>".into());
             }
             grammar::Command::Skill(_) => {
-                return Err("skill runs in a shell: ngt skill install".into());
+                return Err("skill runs in a shell: gic skill install".into());
             }
             grammar::Command::Config(_) => {
-                return Err("config runs in a shell: ngt config example".into());
+                return Err("config runs in a shell: gic config example".into());
             }
             grammar::Command::Stats(_) => {
-                return Err("stats runs in a shell: ngt stats forget".into());
+                return Err("stats runs in a shell: gic stats forget".into());
             }
             grammar::Command::Mcp(_) => {
-                return Err("mcp runs in a shell: an MCP client starts ngt mcp".into());
+                return Err("mcp runs in a shell: an MCP client starts gic mcp".into());
             }
             grammar::Command::Demo => {
-                return Err("demo runs in a shell: ngt demo".into());
+                return Err("demo runs in a shell: gic demo".into());
             }
             grammar::Command::Completions(_) => {
-                return Err("completions runs in a shell: ngt completions zsh".into());
+                return Err("completions runs in a shell: gic completions zsh".into());
             }
             grammar::Command::AgentContext(_) => {
-                return Err("agent-context runs in a shell: ngt agent-context <PR>".into());
+                return Err("agent-context runs in a shell: gic agent-context <PR>".into());
             }
             // NEX-440 (founder, 2026-12-05): `:shipped --since 7d` opens
             // the Shipped tab of `:next` with that window. Text to share and
@@ -2441,7 +2441,7 @@ impl App {
                     || args.label.is_some()
                 {
                     return Err(
-                        "shipped's text and filters run in a shell: ngt shipped --format md; \
+                        "shipped's text and filters run in a shell: gic shipped --format md; \
                                 the tab filters with /"
                             .into(),
                     );
@@ -2454,7 +2454,7 @@ impl App {
                 return Ok(());
             }
             grammar::Command::Status(_) => {
-                return Err("status runs in a shell: ngt status --line".into());
+                return Err("status runs in a shell: gic status --line".into());
             }
             // NEX-423: `:issue <ref>` opens the issue view; the rest runs
             // in a shell.
@@ -2467,7 +2467,7 @@ impl App {
                 self.handle_action(Action::OpenIssue(Box::new(target), None));
             }
             grammar::Command::Issue(_) => {
-                return Err("issue runs in a shell: ngt issue list|comment|label|…".into());
+                return Err("issue runs in a shell: gic issue list|comment|label|…".into());
             }
             grammar::Command::Next(_) => {
                 self.bar = None;
@@ -2524,7 +2524,7 @@ impl App {
             }
             grammar::Command::Pr(PrCommand::List(args)) => {
                 if args.head_prefix.is_some() {
-                    return Err("--head-prefix is for the shell: ngt pr list --head-prefix".into());
+                    return Err("--head-prefix is for the shell: gic pr list --head-prefix".into());
                 }
                 let index =
                     if let Some(title) = &args.section {
@@ -2542,7 +2542,7 @@ impl App {
                         )?)
                     } else if args.mine {
                         // NEX-236: the section with `:next`'s query for my PRs.
-                        let key = ngt_core::next::Source::Mine.section().key;
+                        let key = gic_core::next::Source::Mine.section().key;
                         Some(
                             self.sections
                                 .iter()
@@ -2594,7 +2594,7 @@ impl App {
             // NEX-234: a path of a repo, a top-level view.
             grammar::Command::Xray(grammar::XrayCommand::Path(args)) => {
                 let ask =
-                    ngt_core::xray::path::Ask::new(&args.repo, &args.path, args.since.as_deref())
+                    gic_core::xray::path::Ask::new(&args.repo, &args.path, args.since.as_deref())
                         .map_err(|e| e.to_string())?;
                 self.bar = None;
                 // Opened, the view asks for the path (`reopen`).
@@ -2645,7 +2645,7 @@ impl App {
             }
             grammar::Command::Ci(args) => {
                 if args.needs_look {
-                    return Err("--needs-look is for the shell: ngt ci <PR> --needs-look".into());
+                    return Err("--needs-look is for the shell: gic ci <PR> --needs-look".into());
                 }
                 // `ci rerun` in the TUI opens the checks: `R` re-runs one
                 // run there, after asking (ADR 0024).
@@ -2683,7 +2683,7 @@ impl App {
 
     /// The activity feed with `filter`, a top-level view; opening it asks
     /// the session for it.
-    fn activity_view(&self, filter: ngt_core::events::Filter) -> Action {
+    fn activity_view(&self, filter: gic_core::events::Filter) -> Action {
         Action::Top(Box::new(crate::components::activity::ActivityView::new(
             filter,
             self.tz.clone(),
@@ -2717,14 +2717,14 @@ impl App {
     }
 
     /// The issue tabs of the config, in its order (NEX-422).
-    pub fn set_issue_tabs(&mut self, tabs: Vec<ngt_core::issues::Tab>) {
+    pub fn set_issue_tabs(&mut self, tabs: Vec<gic_core::issues::Tab>) {
         if !tabs.is_empty() {
             self.issue_tabs = tabs;
         }
     }
 
     /// What landed, with `filter`, a top-level view.
-    fn landed_view(&self, filter: ngt_core::landed::Filter) -> Action {
+    fn landed_view(&self, filter: gic_core::landed::Filter) -> Action {
         Action::Top(Box::new(crate::components::landed::LandedView::new(
             filter,
             self.tz.clone(),
@@ -2886,13 +2886,13 @@ impl App {
             }
             self.flow = Some(Flow::ViewedReport(
                 format!("No Viewed mark was sent ({})", plan.pr_ref),
-                vec![ngt_core::viewed::moved(plan, head)],
+                vec![gic_core::viewed::moved(plan, head)],
             ));
         }
     }
 
     /// The marks of `pr` are on their way, or their answer came.
-    fn marks_sending(&mut self, pr: &ngt_proto::PrId, on: bool) {
+    fn marks_sending(&mut self, pr: &gic_proto::PrId, on: bool) {
         if let Some(w) = self.waiting_marks.borrow_mut().get_mut(pr) {
             w.sending = on;
         }
@@ -2911,12 +2911,12 @@ impl App {
     /// waits; what was not sent, or is not known, does.
     fn marks_sent(
         &mut self,
-        plan: &ngt_core::viewed::Plan,
-        sent: &ngt_core::viewed::Sent,
+        plan: &gic_core::viewed::Plan,
+        sent: &gic_core::viewed::Sent,
         refresh_failed: Option<&str>,
         approved: Option<Approved>,
     ) {
-        use ngt_core::viewed::Outcome;
+        use gic_core::viewed::Outcome;
         {
             let mut waiting = self.waiting_marks.borrow_mut();
             if let Some(w) = waiting
@@ -2999,7 +2999,7 @@ impl App {
     /// leave.
     fn marks_not_sent(
         &mut self,
-        plan: &ngt_core::viewed::Plan,
+        plan: &gic_core::viewed::Plan,
         why: String,
         approved: Option<Approved>,
     ) {
@@ -3019,7 +3019,7 @@ impl App {
 
     /// The host has the approve: the marks asked with it are prepared, as
     /// any marks are, and sent with no second question.
-    fn marks_after(&mut self, plan: Box<ngt_core::viewed::Plan>, approved: Approved) {
+    fn marks_after(&mut self, plan: Box<gic_core::viewed::Plan>, approved: Approved) {
         self.notify(
             format!(
                 "{}; sending: Viewed marks{}",
@@ -3038,7 +3038,7 @@ impl App {
     /// x-ray of that PR on the stack, the x-ray's read: it opens the PR
     /// and its head follow-up, which an `Open` of another PR dropped.
     /// None: no PR stays fresh. Back and `resend` both use it.
-    fn kept_pr(&self) -> Option<(ngt_proto::PrId, Command)> {
+    fn kept_pr(&self) -> Option<(gic_proto::PrId, Command)> {
         let id = self
             .stack
             .iter()
@@ -3239,7 +3239,7 @@ impl App {
     }
 
     /// Each view on the stack leaves: it saves its local state (NEX-258)
-    /// and tells the session (NEX-158). Also when ngt ends on a signal or
+    /// and tells the session (NEX-158). Also when gic ends on a signal or
     /// a quit from outside the keys, so nothing a view holds is lost.
     pub fn leave_views(&mut self) {
         for view in &self.stack {
@@ -3256,7 +3256,7 @@ impl App {
     /// when nothing can.
     fn copy_menu(
         &self,
-        page: ngt_core::web::Page,
+        page: gic_core::web::Page,
         chosen: Option<crate::action::ChosenPr>,
     ) -> Option<CopyMenu> {
         let host = self.host();
@@ -3283,7 +3283,7 @@ impl App {
         let items: Vec<(CopyWhat, &'static str, String)> = wants
             .into_iter()
             .filter_map(|(what, name)| {
-                let text = ngt_core::web::copy_text(&page, &what, host.as_ref())?;
+                let text = gic_core::web::copy_text(&page, &what, host.as_ref())?;
                 Some((what, name, text))
             })
             .collect();
@@ -3341,7 +3341,7 @@ impl App {
     /// 2026-11-05). Enter keeps them and writes what changed to the
     /// config; Esc puts all three back.
     /// The config's named scopes (NEX-321), for `S` and `:scope`.
-    pub fn set_scopes(&mut self, scopes: Vec<ngt_core::scope::Scope>) {
+    pub fn set_scopes(&mut self, scopes: Vec<gic_core::scope::Scope>) {
         self.scopes = scopes;
     }
 
@@ -3350,7 +3350,7 @@ impl App {
     /// outside it, in alert `scope work?` when the saved scope cannot
     /// apply.
     fn scope_badge(&self) -> Option<(String, ratatui::style::Style)> {
-        use ngt_core::scope::Active;
+        use gic_core::scope::Active;
         match &self.scope {
             Active::Off => None,
             Active::On(s) if self.shows_outside(s) => Some((
@@ -3368,7 +3368,7 @@ impl App {
     /// (NEX-321): from the top down to the list or the top-level view
     /// they opened from, a view that says so, or a PR view, diff or
     /// checks of a PR outside it (a PR opened by number).
-    fn shows_outside(&self, scope: &ngt_core::scope::Scope) -> bool {
+    fn shows_outside(&self, scope: &gic_core::scope::Scope) -> bool {
         for (i, view) in self.stack.iter().enumerate().rev() {
             let base = i == 0 || view.top_level();
             if view.outside_scope(scope)
@@ -3468,19 +3468,19 @@ impl App {
                         clean(was.label())
                     )));
                 }
-                (ngt_core::scope::Active::Off, None)
+                (gic_core::scope::Active::Off, None)
             }
             Pick::On(scope) => {
                 let saved = scope.saved();
                 // The session keeps it among the recent too; so does the
                 // copy here, so `S` lists it at once.
-                if let (ngt_core::scope::Saved::Typed(filter), Some(prefs)) =
+                if let (gic_core::scope::Saved::Typed(filter), Some(prefs)) =
                     (&saved, self.prefs.as_mut())
                 {
-                    ngt_core::scope::remember(&mut prefs.recent_scopes, filter);
+                    gic_core::scope::remember(&mut prefs.recent_scopes, filter);
                 }
                 (
-                    ngt_core::scope::Active::On(std::sync::Arc::new(scope)),
+                    gic_core::scope::Active::On(std::sync::Arc::new(scope)),
                     Some(saved),
                 )
             }
@@ -3531,7 +3531,7 @@ impl App {
                 }
             }
             KeyCode::Char('b') if !ctrl => {
-                let modes = ngt_core::config::Background::ALL;
+                let modes = gic_core::config::Background::ALL;
                 let at = modes.iter().position(|m| *m == look.mode).unwrap_or(0);
                 look.mode = modes[(at + 1) % modes.len()];
             }
@@ -3681,9 +3681,9 @@ impl App {
         let on = self.place()?;
         let (width, rows) = self.size.get();
         let cells = crate::components::text::width;
-        let mut used = cells(" ngt ");
+        let mut used = cells(" gic ");
         if self.demo {
-            used += cells(ngt_core::demo::MARK) + 1;
+            used += cells(gic_core::demo::MARK) + 1;
         }
         used += (self.scope_badge()).map_or(0, |(text, _)| cells(&text) + 3);
         // As the header shows it: `· now ` and `(was old) `.
@@ -3814,9 +3814,9 @@ impl App {
     /// the whole set holds it (#889). `None`: none, what is followed is not
     /// known yet, or a PR by number the set does not hold: its ID is not
     /// known, and `*` makes no guess.
-    fn follow_target(&self) -> Option<ngt_core::follows::Key> {
+    fn follow_target(&self) -> Option<gic_core::follows::Key> {
         use crate::subject::PrAt;
-        use ngt_core::follows::Key;
+        use gic_core::follows::Key;
         self.followed.as_ref()?;
         if let Some(key) = self.top().follow_key() {
             return Some(key);
@@ -3850,11 +3850,11 @@ impl App {
 
     /// What `*` did, as the session saved it: `#7 followed`, `#4812 muted`.
     fn followed_said(
-        key: &ngt_core::follows::Key,
-        how: Option<ngt_core::follows::How>,
+        key: &gic_core::follows::Key,
+        how: Option<gic_core::follows::How>,
         mine: bool,
     ) -> String {
-        use ngt_core::follows::{How, Key};
+        use gic_core::follows::{How, Key};
         let n = match key {
             Key::Pr(id) => id.number,
             Key::Issue(id) => id.number,
@@ -3911,8 +3911,8 @@ impl App {
     /// mute or unmute. While the set or the change is not known, the
     /// general entry.
     fn follow_entry(&self) -> &'static Entry {
-        use ngt_core::follows::{How, Key, after_toggle};
-        use ngt_core::standing::Follow;
+        use gic_core::follows::{How, Key, after_toggle};
+        use gic_core::standing::Follow;
         let general = &GLOBAL[FOLLOW];
         let (Some(follows), Some(key)) = (self.follows.as_ref(), self.follow_target()) else {
             return general;
@@ -3938,7 +3938,7 @@ impl App {
                         let me = (self.account.as_deref()).map(crate::components::text::login_of);
                         match (row, row.and_then(|pr| pr.author_login.as_deref()), me) {
                             (Some(pr), Some(author), Some(me)) => {
-                                pr.state == ngt_proto::PrState::Open
+                                pr.state == gic_proto::PrState::Open
                                     && author.eq_ignore_ascii_case(me)
                             }
                             _ => return general,
@@ -4215,7 +4215,7 @@ impl App {
             // The demo's pages do not exist: no URL of one on screen,
             // and none in the clipboard.
             Action::CopyMenu(..) if self.demo => {
-                self.notify(ngt_core::demo::NOT_HELD.into(), true);
+                self.notify(gic_core::demo::NOT_HELD.into(), true);
             }
             Action::CopyMenu(page, chosen) => match self.copy_menu(*page, chosen) {
                 Some(menu) => self.copy = Some(menu),
@@ -4603,7 +4603,7 @@ impl App {
         self.commands.try_send(cmd).map_err(|e| {
             tracing::warn!("session did not take a command: {e}");
             match e {
-                mpsc::error::TrySendError::Full(_) => "ngt is busy",
+                mpsc::error::TrySendError::Full(_) => "gic is busy",
                 mpsc::error::TrySendError::Closed(_) => "the session has stopped",
             }
         })
@@ -4676,7 +4676,7 @@ impl App {
                 // The new account's choices say whether it shows.
                 self.start_line = StartLine::default();
                 // The new account's scope comes after its prefs.
-                self.scope = ngt_core::scope::Active::Off;
+                self.scope = gic_core::scope::Active::Off;
                 self.scope_picker = None;
                 self.goto = None;
                 self.goto_last.clear();
@@ -4911,7 +4911,7 @@ impl App {
                 outcome,
                 refresh_failed,
             } if matches!(&self.flow, Some(Flow::SendingRerun(p, _)) if p == pr) => {
-                use ngt_core::rerun::RerunOutcome;
+                use gic_core::rerun::RerunOutcome;
                 let pr_ref = match self.flow.take() {
                     Some(Flow::SendingRerun(_, r)) => r,
                     _ => String::new(),
@@ -4985,7 +4985,7 @@ impl App {
                 self.prefs = Some(prefs.clone());
             }
             Update::Scope(scope) => {
-                if let ngt_core::scope::Active::Broken { label, why } = scope {
+                if let gic_core::scope::Active::Broken { label, why } = scope {
                     self.say(Message::failure(format!(
                         "scope {label}: {why}; every view shows all it reads; S chooses another"
                     )));
@@ -5032,9 +5032,9 @@ impl App {
                     n => format!("{n} lines"),
                 };
                 let words = match how {
-                    ngt_core::clip::Copied::Tool(_) => format!("copied {what}"),
-                    ngt_core::clip::Copied::Tmux => format!("copied {what} to the tmux buffer"),
-                    ngt_core::clip::Copied::Terminal => {
+                    gic_core::clip::Copied::Tool(_) => format!("copied {what}"),
+                    gic_core::clip::Copied::Tmux => format!("copied {what} to the tmux buffer"),
+                    gic_core::clip::Copied::Terminal => {
                         self.clipboard = Some(text.clone());
                         format!("sent {what} to the terminal's clipboard")
                     }
@@ -5289,7 +5289,7 @@ impl App {
             || self.scope_picker.is_some()
             || self.goto.is_some()
             || self.top().has_input();
-        if self.cursor != ngt_core::config::Cursor::Selection || inputs {
+        if self.cursor != gic_core::config::Cursor::Selection || inputs {
             return;
         }
         if let Some(at) = self.selection.get() {
@@ -5302,13 +5302,13 @@ impl App {
     /// the rows of the box; as many files as fit, and how many more.
     fn marks_lines(
         &self,
-        plan: &ngt_core::viewed::Plan,
+        plan: &gic_core::viewed::Plan,
         room: usize,
         free: usize,
     ) -> Vec<Line<'static>> {
         let t = &self.theme;
         let all = plan.marks.len();
-        let most = all.min(ngt_core::viewed::SHOWN);
+        let most = all.min(gic_core::viewed::SHOWN);
         let of = |shown: usize| {
             let mut lines = self.marks_head(plan, room);
             lines.extend(self.marks_files(plan, shown, room, " "));
@@ -5323,10 +5323,10 @@ impl App {
     }
 
     /// The question, who sends it, and the PR with its commit.
-    fn marks_head(&self, plan: &ngt_core::viewed::Plan, room: usize) -> Vec<Line<'static>> {
+    fn marks_head(&self, plan: &gic_core::viewed::Plan, room: usize) -> Vec<Line<'static>> {
         let t = &self.theme;
         let mut lines = Vec::new();
-        for (i, l) in ngt_core::viewed::describe(plan).iter().enumerate() {
+        for (i, l) in gic_core::viewed::describe(plan).iter().enumerate() {
             let style = if i == 0 { t.body } else { t.muted };
             lines.extend(
                 wrap(&clean(l), room)
@@ -5345,13 +5345,13 @@ impl App {
     /// The first `shown` files, one row each.
     fn marks_files(
         &self,
-        plan: &ngt_core::viewed::Plan,
+        plan: &gic_core::viewed::Plan,
         shown: usize,
         room: usize,
         indent: &str,
     ) -> Vec<Line<'static>> {
         let t = &self.theme;
-        let of = |m: &ngt_core::viewed::Mark| {
+        let of = |m: &gic_core::viewed::Mark| {
             let off = if m.viewed { "" } else { " (not Viewed)" };
             let path = fit_middle(
                 &clean(&m.path),
@@ -5379,7 +5379,7 @@ impl App {
         &self,
         lines: &mut Vec<Line<'static>>,
         title: usize,
-        plan: &ngt_core::viewed::Plan,
+        plan: &gic_core::viewed::Plan,
         area: Rect,
         keys: &[(&str, &str)],
     ) -> bool {
@@ -5392,14 +5392,14 @@ impl App {
             .map(|(k, does)| crate::components::text::width(k) + 1 + does.len() + 3)
             .sum::<usize>()
             - 1;
-        let what = wrap(&ngt_core::viewed::also(plan), room);
+        let what = wrap(&gic_core::viewed::also(plan), room);
         let free = usize::from(area.height)
             .checked_sub(2 + lines.len() + what.len())
             .filter(|_| keys_w <= width.saturating_sub(2));
         let all = plan.marks.len();
         // Each file takes one row, and the rest of them one.
         let fits = |free: usize| {
-            (1..=all.min(ngt_core::viewed::SHOWN))
+            (1..=all.min(gic_core::viewed::SHOWN))
                 .rev()
                 .find(|n| n + usize::from(*n < all) <= free)
         };
@@ -5639,7 +5639,7 @@ impl App {
             Some(Flow::ConfirmingRerun(plan)) => {
                 asks = Some(false);
                 let room = usize::from(area.width.saturating_sub(4).min(72)).saturating_sub(4);
-                let described = ngt_core::rerun::describe(plan);
+                let described = gic_core::rerun::describe(plan);
                 // The account goes after the whole title, however it wraps.
                 let title_rows = described
                     .first()
@@ -5895,8 +5895,8 @@ impl App {
             _ if draws_dark => "auto: dark until the terminal answers".to_owned(),
             _ => "auto: unknown until the terminal answers".to_owned(),
         };
-        let modes = ngt_core::config::Background::ALL;
-        let names = modes.map(ngt_core::config::Background::name);
+        let modes = gic_core::config::Background::ALL;
+        let names = modes.map(gic_core::config::Background::name);
         let at = modes.iter().position(|m| *m == t.mode()).unwrap_or(0);
         let mut mode = vec![label("mode")];
         mode.extend(chips(t, &names, at));
@@ -6134,7 +6134,7 @@ impl App {
         self.large_header && area.width >= LARGE_HEADER.0 && area.height >= LARGE_HEADER.1
     }
 
-    /// The header's top line (NEX-55, NEX-157, NEX-253): `ngt`, the
+    /// The header's top line (NEX-55, NEX-157, NEX-253): `gic`, the
     /// account when wide, where the user is, and at the right end the
     /// view's freshness. The keys are in the grid or the footer.
     ///
@@ -6148,30 +6148,30 @@ impl App {
         let top = self.top();
         let width = usize::from(area.width);
 
-        let mut spans = vec![Span::styled(" ngt ", self.theme.accent)];
-        // `ngt demo` (ADR 0038): on every screen, before anything that
+        let mut spans = vec![Span::styled(" gic ", self.theme.accent)];
+        // `gic demo` (ADR 0038): on every screen, before anything that
         // can give way, so no width and no message hides it.
         if self.demo {
-            let mark = format!("{} ", ngt_core::demo::MARK);
+            let mark = format!("{} ", gic_core::demo::MARK);
             spans.push(Span::styled(mark, self.theme.warn));
         }
         // The freshness's room comes before the account: every view says
         // how old its data is (NEX-224).
         let line = top.status(ctx);
         let want = self.status_room(&line, area.width);
-        let ngt = spans.iter().map(span_width).sum::<usize>();
-        let reserve = want.min(width.saturating_sub(ngt));
+        let gic = spans.iter().map(span_width).sum::<usize>();
+        let reserve = want.min(width.saturating_sub(gic));
         let status = if reserve < STATUS_MIN {
             Line::default()
         } else {
             crate::components::status::fit_line(line, reserve - 1, self.theme.icons.ellipsis)
         };
         let reserve = if line_width(&status) == 0 { 0 } else { reserve };
-        // The scope (NEX-321): after `ngt`, before the account and the
+        // The scope (NEX-321): after `gic`, before the account and the
         // breadcrumb, so a long breadcrumb never hides it. Only the
         // freshness's room comes first.
         if let Some((text, style)) = self.scope_badge() {
-            let free = width.saturating_sub(ngt + reserve + 2);
+            let free = width.saturating_sub(gic + reserve + 2);
             let ell = self.theme.icons.ellipsis;
             let text = if crate::components::text::width(&text) < free {
                 Some(text)
@@ -6184,7 +6184,7 @@ impl App {
                 spans.push(Span::raw(" "));
             }
         }
-        let ngt = spans.iter().map(span_width).sum::<usize>();
+        let gic = spans.iter().map(span_width).sum::<usize>();
         // On a place, all the places stand where the breadcrumb does: a
         // new user sees what there is, and the key to it. A message takes
         // their room, as it takes the breadcrumb's.
@@ -6201,7 +6201,7 @@ impl App {
                 0 => 0,
                 w => w + 1,
             };
-            let free = width.saturating_sub(ngt + shown);
+            let free = width.saturating_sub(gic + shown);
             let now = format!("· {account} ");
             let was = self
                 .previous_account
@@ -6827,17 +6827,17 @@ mod tests {
 
     use super::*;
     use crossterm::event::KeyModifiers;
-    use ngt_core::config::IconSet;
-    use ngt_core::session::CopyWhat;
+    use gic_core::config::IconSet;
+    use gic_core::session::CopyWhat;
 
     fn press(app: &mut App, code: KeyCode) {
         app.handle_key(KeyEvent::from(code));
     }
 
     /// An app showing one PR, and the receiving end of its commands.
-    fn fixture_pr() -> ngt_core::cache::PrSummary {
-        use ngt_proto::{Host, PrId, PrRef, PrState};
-        ngt_core::cache::PrSummary {
+    fn fixture_pr() -> gic_core::cache::PrSummary {
+        use gic_proto::{Host, PrId, PrRef, PrState};
+        gic_core::cache::PrSummary {
             id: PrId {
                 host: Host::github_com(),
                 repo_db_id: 1,
@@ -6850,7 +6850,7 @@ mod tests {
             },
             title: "t".into(),
             author_login: None,
-            author_kind: ngt_proto::AuthorKind::User,
+            author_kind: gic_proto::AuthorKind::User,
             state: PrState::Open,
             is_draft: false,
             labels: vec![],
@@ -6865,12 +6865,12 @@ mod tests {
     }
 
     fn app_with_rx() -> (App, mpsc::Receiver<Command>) {
-        use ngt_core::cache::{PrSummary, SectionView};
-        use ngt_proto::{Host, PrId, PrRef, PrState};
+        use gic_core::cache::{PrSummary, SectionView};
+        use gic_proto::{Host, PrId, PrRef, PrState};
         let (tx, rx) = mpsc::channel(8);
         let mut app = App::new(
             Theme::new(IconSet::Unicode, false),
-            ngt_core::session::Section::defaults(),
+            gic_core::session::Section::defaults(),
             tx,
         );
         let pr = PrSummary {
@@ -6886,7 +6886,7 @@ mod tests {
             },
             title: "t".into(),
             author_login: None,
-            author_kind: ngt_proto::AuthorKind::User,
+            author_kind: gic_proto::AuthorKind::User,
             state: PrState::Open,
             is_draft: false,
             labels: vec![],
@@ -6899,7 +6899,7 @@ mod tests {
             seen_ms: None,
         };
         app.update(&Update::Section(SectionView {
-            key: ngt_core::session::Section::review_queue().key,
+            key: gic_core::session::Section::review_queue().key,
             sync: None,
             prs: vec![pr],
         }));
@@ -6953,7 +6953,7 @@ mod tests {
         fn list(sections: Vec<Section>, filtered: bool) -> Make {
             Box::new(move || {
                 let mut view = PrListView::new(sections.clone());
-                view.update(&Update::Section(ngt_core::cache::SectionView {
+                view.update(&Update::Section(gic_core::cache::SectionView {
                     key: Section::review_queue().key,
                     sync: None,
                     prs: vec![fixture_pr()],
@@ -7031,7 +7031,7 @@ mod tests {
                 Box::new(|| {
                     let pr = fixture_pr();
                     let mut view = crate::components::xray::XrayView::new(pr.clone(), None);
-                    let commit = ngt_core::xray::Commit {
+                    let commit = gic_core::xray::Commit {
                         oid: "a".repeat(40),
                         headline: "Fix".into(),
                         author_name: None,
@@ -7045,10 +7045,10 @@ mod tests {
                     };
                     view.update(&Update::Xray {
                         id: pr.id,
-                        stored: std::sync::Arc::new(ngt_core::xray::Stored {
+                        stored: std::sync::Arc::new(gic_core::xray::Stored {
                             left: Default::default(),
                             steps: Default::default(),
-                            commits: Some(ngt_core::xray::CommitList {
+                            commits: Some(gic_core::xray::CommitList {
                                 head_oid: "a".repeat(40),
                                 commits: vec![commit],
                                 total: 1,
@@ -7083,23 +7083,23 @@ mod tests {
                     let _ = view.reopen();
                     view.update(&Update::Searched {
                         seq: 1,
-                        found: std::sync::Arc::new(ngt_core::search::Found {
-                            hits: vec![ngt_core::search::Hit {
+                        found: std::sync::Arc::new(gic_core::search::Found {
+                            hits: vec![gic_core::search::Hit {
                                 read_at_ms: fixture_pr().fetched_at_ms,
                                 pr: fixture_pr(),
-                                field: Some(ngt_core::search::Field::Title),
-                                snippet: ngt_core::search::Snippet::default(),
+                                field: Some(gic_core::search::Field::Title),
+                                snippet: gic_core::search::Snippet::default(),
                                 words: true,
                                 by: None,
                                 oid: None,
                             }],
                             total: 1,
-                            commits: vec![ngt_core::search::CommitHit {
+                            commits: vec![gic_core::search::CommitHit {
                                 repo: "o/r".into(),
                                 oid: "a".repeat(40),
                                 headline: "Fix the token".into(),
-                                snippet: ngt_core::search::Snippet::default(),
-                                pr: ngt_core::landed::PrLink::Pr(1),
+                                snippet: gic_core::search::Snippet::default(),
+                                pr: gic_core::landed::PrLink::Pr(1),
                                 author: None,
                                 pr_author: None,
                                 landed_at_ms: 1,
@@ -7118,12 +7118,12 @@ mod tests {
                 Box::new(|| {
                     let mut view = crate::components::next::NextView::new();
                     view.update(&Update::Next {
-                        shown: std::sync::Arc::new(ngt_core::next::Shown {
-                            queue: ngt_core::next::NextQueue {
-                                rows: vec![ngt_core::next::NextRow {
+                        shown: std::sync::Arc::new(gic_core::next::Shown {
+                            queue: gic_core::next::NextQueue {
+                                rows: vec![gic_core::next::NextRow {
                                     gates: Vec::new(),
                                     pr: fixture_pr(),
-                                    reasons: vec![ngt_core::next::Reason::ReviewRequested],
+                                    reasons: vec![gic_core::next::Reason::ReviewRequested],
                                     facts_at_ms: None,
                                     not_seen_since_ms: None,
                                     looked: None,
@@ -7136,7 +7136,7 @@ mod tests {
                                     standing: None,
                                     approvals: Default::default(),
                                 }],
-                                unknown: ngt_core::next::Unknown::default(),
+                                unknown: gic_core::next::Unknown::default(),
                                 sources: vec![],
                                 ..Default::default()
                             },
@@ -7163,10 +7163,10 @@ mod tests {
                     let mut view =
                         crate::components::ci_board::CiBoardView::new(jiff::tz::TimeZone::UTC);
                     view.update(&Update::CiBoard(std::sync::Arc::new(
-                        ngt_core::ci::CiBoard {
-                            mine: vec![ngt_core::ci::BoardRow {
+                        gic_core::ci::CiBoard {
+                            mine: vec![gic_core::ci::BoardRow {
                                 pr: fixture_pr(),
-                                ci: ngt_proto::CiState::Failure,
+                                ci: gic_proto::CiState::Failure,
                                 detail: None,
                             }],
                             mine_total: 1,
@@ -7206,10 +7206,10 @@ mod tests {
                     };
                     let mut view = crate::components::doctor::DoctorView::new(args.clone());
                     view.update(&Update::Doctor(std::sync::Arc::new(
-                        ngt_core::doctor::Shown {
+                        gic_core::doctor::Shown {
                             args,
                             report: doctor_report(),
-                            text: "ngt 0\n\nChecks\n  ok    gh CLI: gh 2".into(),
+                            text: "gic 0\n\nChecks\n  ok    gh CLI: gh 2".into(),
                         },
                     )));
                     Box::new(view) as Box<dyn Component>
@@ -7219,12 +7219,12 @@ mod tests {
                 "activity, empty",
                 Box::new(|| {
                     Box::new(crate::components::activity::ActivityView::new(
-                        ngt_core::events::Filter {
-                            limit: ngt_core::events::FEED_LIMIT,
+                        gic_core::events::Filter {
+                            limit: gic_core::events::FEED_LIMIT,
                             repo: None,
                             actor: None,
                             kinds: Vec::new(),
-                            since: ngt_core::events::Since::Ago(ngt_core::events::DEFAULT_SINCE),
+                            since: gic_core::events::Since::Ago(gic_core::events::DEFAULT_SINCE),
                         },
                         jiff::tz::TimeZone::UTC,
                     )) as Box<dyn Component>
@@ -7233,21 +7233,21 @@ mod tests {
         ]
     }
 
-    fn doctor_report() -> ngt_core::doctor::Report {
-        let mut report = ngt_core::doctor::Report {
+    fn doctor_report() -> gic_core::doctor::Report {
+        let mut report = gic_core::doctor::Report {
             version: "0",
             os: "linux",
             arch: "x86_64",
-            paths: ngt_core::doctor::Paths::new(
+            paths: gic_core::doctor::Paths::new(
                 std::path::Path::new("/c"),
                 std::path::Path::new("/k"),
                 std::path::Path::new("/s"),
             ),
-            config: ngt_core::doctor::ConfigState::default(),
+            config: gic_core::doctor::ConfigState::default(),
             selected_account: None,
             gh_host: None,
             last_account: None,
-            gh: ngt_core::doctor::Gh::default(),
+            gh: gic_core::doctor::Gh::default(),
             hosts: Vec::new(),
             accounts: Vec::new(),
             sections: Vec::new(),
@@ -7257,18 +7257,18 @@ mod tests {
             ok: false,
             checked_at_ms: 0,
         };
-        ngt_core::doctor::evaluate(&mut report, 0);
+        gic_core::doctor::evaluate(&mut report, 0);
         report
     }
 
     fn diff_view(loaded: bool) -> crate::components::diff::DiffView {
-        use ngt_core::diff::{FileDiff, FileStatus, PrDiff};
+        use gic_core::diff::{FileDiff, FileStatus, PrDiff};
         let pr = fixture_pr();
         let mut view = crate::components::diff::DiffView::new(pr.clone(), &[]);
         if loaded {
             view.update(&Update::Diff {
                 id: pr.id,
-                diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(PrDiff {
+                diff: std::sync::Arc::new(gic_core::diff::rows::DiffRows::new(PrDiff {
                     head_oid: "a".repeat(40),
                     base_oid: "b".repeat(40),
                     base_ref: None,
@@ -7295,7 +7295,7 @@ mod tests {
     }
 
     fn ci_view(loaded: bool) -> crate::components::ci::CiView {
-        use ngt_core::cache::{CheckKind, CheckRecord, PrDetailView as Detail, PrView};
+        use gic_core::cache::{CheckKind, CheckRecord, PrDetailView as Detail, PrView};
         let pr = fixture_pr();
         let mut view = crate::components::ci::CiView::new(pr.clone(), jiff::tz::TimeZone::UTC);
         if loaded {
@@ -7328,7 +7328,7 @@ mod tests {
                 summary: pr,
                 body: String::new(),
                 code: Default::default(),
-                doc: std::sync::Arc::new(ngt_core::markdown::Doc::parse("")),
+                doc: std::sync::Arc::new(gic_core::markdown::Doc::parse("")),
                 node_id: "PR_1".into(),
                 since_review: None,
                 landing: None,
@@ -7370,7 +7370,7 @@ mod tests {
     }
 
     fn log_view(loaded: bool) -> crate::components::log::LogView {
-        use ngt_core::cache::{CheckKind, CheckRecord};
+        use gic_core::cache::{CheckKind, CheckRecord};
         let check = CheckRecord {
             app_id: None,
             is_required: None,
@@ -7398,7 +7398,7 @@ mod tests {
             let text = "a\n##[error]b\nc\n";
             view.update(&Update::JobLog {
                 job_id: 7,
-                log: std::sync::Arc::new(ngt_core::ci_log::LogRows::new(&ngt_core::ci::JobLog {
+                log: std::sync::Arc::new(gic_core::ci_log::LogRows::new(&gic_core::ci::JobLog {
                     bytes: text.as_bytes().to_vec(),
                     total: text.len() as u64,
                     start: 0,
@@ -7409,12 +7409,12 @@ mod tests {
     }
 
     fn landed_view() -> crate::components::landed::LandedView {
-        use ngt_core::landed::{Ci, Feed, LandedRow, PrLink, Release};
+        use gic_core::landed::{Ci, Feed, LandedRow, PrLink, Release};
         let mut view = crate::components::landed::LandedView::new(
-            ngt_core::landed::Filter {
-                limit: ngt_core::landed::FEED_LIMIT,
+            gic_core::landed::Filter {
+                limit: gic_core::landed::FEED_LIMIT,
                 repo: None,
-                since: ngt_core::events::Since::Ago(ngt_core::landed::DEFAULT_SINCE),
+                since: gic_core::events::Since::Ago(gic_core::landed::DEFAULT_SINCE),
             },
             jiff::tz::TimeZone::UTC,
         );
@@ -7442,11 +7442,11 @@ mod tests {
             failed: vec![],
             release: Release::Unknown,
             red: vec![],
-            reverts: ngt_core::landed::RevertLink::None,
+            reverts: gic_core::landed::RevertLink::None,
             reverts_also: Vec::new(),
-            reverted_by: ngt_core::landed::RevertLink::None,
-            revert: ngt_core::landed::RevertState::None,
-            retention: ngt_core::ci::Retention::default(),
+            reverted_by: gic_core::landed::RevertLink::None,
+            revert: gic_core::landed::RevertState::None,
+            retention: gic_core::ci::Retention::default(),
             pr_facts: None,
             size: None,
             ci_on: None,
@@ -7545,11 +7545,11 @@ mod tests {
     /// file cannot be read, it is refused and says why (review of #857, 3).
     #[test]
     fn star_sends_the_change_and_says_what_the_session_did() {
-        use ngt_core::followed::FollowedView;
-        use ngt_core::follows::{How, Key};
+        use gic_core::followed::FollowedView;
+        use gic_core::follows::{How, Key};
         let (mut app, mut rx) = app_with_rx();
-        let id = ngt_proto::PrId {
-            host: ngt_proto::Host::github_com(),
+        let id = gic_proto::PrId {
+            host: gic_proto::Host::github_com(),
             repo_db_id: 1,
             number: 7,
         };
@@ -7600,14 +7600,14 @@ mod tests {
     /// muted or unmuted. #897: with no author, the general entry.
     #[test]
     fn star_says_what_core_does_by_its_rule_for_mine() {
-        use ngt_core::cache::SectionView;
-        use ngt_core::followed::{FollowedRow, FollowedView, What};
-        use ngt_core::standing::Follow;
-        let label = |state: ngt_proto::PrState, how: Option<Follow>, author: Option<&str>| {
+        use gic_core::cache::SectionView;
+        use gic_core::followed::{FollowedRow, FollowedView, What};
+        use gic_core::standing::Follow;
+        let label = |state: gic_proto::PrState, how: Option<Follow>, author: Option<&str>| {
             let (tx, _rx) = mpsc::channel(8);
             let mut app = App::new(
                 Theme::new(IconSet::Unicode, false),
-                ngt_core::session::Section::defaults(),
+                gic_core::session::Section::defaults(),
                 tx,
             );
             app.update(&Update::Account {
@@ -7631,7 +7631,7 @@ mod tests {
                 .into_iter()
                 .collect();
             app.update(&Update::Section(SectionView {
-                key: ngt_core::session::Section::review_queue().key,
+                key: gic_core::session::Section::review_queue().key,
                 sync: None,
                 prs: vec![pr],
             }));
@@ -7643,7 +7643,7 @@ mod tests {
             })));
             app.follow_entry().label.trim_end()
         };
-        use ngt_proto::PrState::{Merged, Open};
+        use gic_proto::PrState::{Merged, Open};
         let me = Some("Me");
         assert_eq!(label(Open, None, me), "mute", "open, by me, not listed yet");
         assert_eq!(label(Merged, None, me), "follow", "mine past its end");
@@ -7739,13 +7739,13 @@ mod tests {
     /// clipboard tool needs nothing more.
     #[test]
     fn y_and_y_copy_what_o_opens() {
-        use ngt_core::clip::Copied;
+        use gic_core::clip::Copied;
         let (mut app, mut rx) = app_with_rx();
         app.update(&Update::Account {
             label: "me@github.com".into(),
             previous: None,
         });
-        let page = ngt_core::web::Page::Pr {
+        let page = gic_core::web::Page::Pr {
             repo: "o/r".into(),
             number: 7,
             files: false,
@@ -7816,15 +7816,18 @@ mod tests {
     fn alerts_are_taken_once_each_in_order() {
         let mut app = app();
         for text in [
-            "ngt: CI failed on o/r#7",
-            "ngt: default branch turned red in o/r",
+            "Git Console: CI failed on o/r#7",
+            "Git Console: default branch turned red in o/r",
         ] {
             app.update(&Update::Alert { text: text.into() });
         }
-        assert_eq!(app.take_alert().as_deref(), Some("ngt: CI failed on o/r#7"));
         assert_eq!(
             app.take_alert().as_deref(),
-            Some("ngt: default branch turned red in o/r")
+            Some("Git Console: CI failed on o/r#7")
+        );
+        assert_eq!(
+            app.take_alert().as_deref(),
+            Some("Git Console: default branch turned red in o/r")
         );
         assert_eq!(app.take_alert(), None);
     }
@@ -7859,12 +7862,12 @@ mod tests {
                 ("title", "t".to_owned()),
                 (
                     "agent context",
-                    "ngt agent-context 'https://github.com/o/r/pull/7'".to_owned(),
+                    "gic agent-context 'https://github.com/o/r/pull/7'".to_owned(),
                 ),
             ]
         );
         press(&mut app, KeyCode::Esc);
-        let commit = ngt_core::web::Page::Commit {
+        let commit = gic_core::web::Page::Commit {
             repo: "o/r".into(),
             oid: "a".repeat(40),
         };
@@ -8216,14 +8219,14 @@ mod tests {
         let (tx, rx) = mpsc::channel(16);
         let app = App::new(
             Theme::new(IconSet::Unicode, false),
-            ngt_core::session::Section::defaults(),
+            gic_core::session::Section::defaults(),
             tx,
         );
         while app.commands.try_send(Command::Active).is_ok() {}
         (app, rx)
     }
 
-    fn pr_number(number: u64) -> ngt_core::cache::PrSummary {
+    fn pr_number(number: u64) -> gic_core::cache::PrSummary {
         let mut pr = fixture_pr();
         pr.id.number = number;
         pr.pr_ref.number = number;
@@ -8270,7 +8273,7 @@ mod tests {
     /// is kept, and its answer still opens the log.
     #[test]
     fn a_busy_session_still_reads_a_runs_jobs() {
-        use ngt_core::landed::{Ci, LandingRuns, WorkflowRun};
+        use gic_core::landed::{Ci, LandingRuns, WorkflowRun};
         let (mut app, mut rx) = busy_app();
         let oid = "a".repeat(40);
         app.handle_action(Action::Push(Box::new(
@@ -8329,8 +8332,8 @@ mod tests {
             repo: "o/r".into(),
             run_id: 42,
             attempt: 1,
-            list: ngt_core::rerun::JobList::Final,
-            jobs: std::sync::Arc::new(vec![ngt_core::rerun::JobInfo {
+            list: gic_core::rerun::JobList::Final,
+            jobs: std::sync::Arc::new(vec![gic_core::rerun::JobInfo {
                 id: 7,
                 name: "test".into(),
                 status: "completed".into(),
@@ -8429,10 +8432,10 @@ mod tests {
         let (mut app, mut rx) = busy_app();
         let mut view = crate::components::doctor::DoctorView::new(args.clone());
         view.update(&Update::Doctor(std::sync::Arc::new(
-            ngt_core::doctor::Shown {
+            gic_core::doctor::Shown {
                 args: args.clone(),
                 report: doctor_report(),
-                text: "ngt 0".into(),
+                text: "gic 0".into(),
             },
         )));
         app.stack.push(Box::new(view));
@@ -8499,13 +8502,13 @@ mod tests {
     }
 
     fn path_view() -> crate::components::xray_path::PathView {
-        let ask = ngt_core::xray::path::Ask::new("o/r", "src", None).expect("a path");
+        let ask = gic_core::xray::path::Ask::new("o/r", "src", None).expect("a path");
         crate::components::xray_path::PathView::new(ask)
     }
 
     fn path_read() -> Command {
         Command::XrayPath {
-            ask: ngt_core::xray::path::Ask::new("o/r", "src", None).expect("a path"),
+            ask: gic_core::xray::path::Ask::new("o/r", "src", None).expect("a path"),
             refresh: false,
         }
     }
@@ -8628,10 +8631,10 @@ mod tests {
         let (mut app, _rx) = app_with_rx();
         app.handle_action(Action::Push(Box::new(
             crate::components::landed::LandedView::new(
-                ngt_core::landed::Filter {
-                    limit: ngt_core::landed::FEED_LIMIT,
+                gic_core::landed::Filter {
+                    limit: gic_core::landed::FEED_LIMIT,
                     repo: None,
-                    since: ngt_core::events::Since::Ago(ngt_core::landed::DEFAULT_SINCE),
+                    since: gic_core::events::Since::Ago(gic_core::landed::DEFAULT_SINCE),
                 },
                 app.tz.clone(),
             ),
@@ -8653,10 +8656,10 @@ mod tests {
     fn a_found_pr_does_not_open_over_a_view_opened_since() {
         let landed = |app: &App| -> Box<dyn crate::components::Component> {
             Box::new(crate::components::landed::LandedView::new(
-                ngt_core::landed::Filter {
-                    limit: ngt_core::landed::FEED_LIMIT,
+                gic_core::landed::Filter {
+                    limit: gic_core::landed::FEED_LIMIT,
                     repo: None,
-                    since: ngt_core::events::Since::Ago(ngt_core::landed::DEFAULT_SINCE),
+                    since: gic_core::events::Since::Ago(gic_core::landed::DEFAULT_SINCE),
                 },
                 app.tz.clone(),
             ))

@@ -6,8 +6,8 @@
 //! zephyr, 2026-10-06; 100 PRs were 1 point too). A list longer than one
 //! page is cut, never paged here: the PR view reads it whole.
 
-use ngt_core::files::{ChangeType, ChangedFile, FileList};
-use ngt_core::{Error, Result};
+use gic_core::files::{ChangeType, ChangedFile, FileList};
+use gic_core::{Error, Result};
 use serde::Deserialize;
 
 use crate::client::Client;
@@ -185,7 +185,7 @@ mod tests {
         assert!(cut.1.total > 100);
     }
 
-    /// A change type new to ngt keeps the path; a missing head or base
+    /// A change type new to gic keeps the path; a missing head or base
     /// leaves the PR out; a `null` file makes the list cut.
     #[test]
     fn odd_answers_stay_unknown() {

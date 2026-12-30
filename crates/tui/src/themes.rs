@@ -1,6 +1,6 @@
 //! Built-in themes (NEX-256): fixed palettes for 24-bit colour, each a
 //! dark and a light variant. The values are the upstream projects' own
-//! (MIT; notices in `THIRD-PARTY-NOTICES.md`), mapped to ngt's roles
+//! (MIT; notices in `THIRD-PARTY-NOTICES.md`), mapped to gic's roles
 //! (`docs/specs/design.md`). A colour that does not meet its contrast
 //! target moves toward white on a dark ground and toward black on a light
 //! one until it does: it keeps its hue, so a state stays a state
@@ -12,10 +12,10 @@
 //! - Everforest: © sainnhe, everforest (dark and light, medium).
 //! - Catppuccin: © Catppuccin, palette (mocha, latte).
 //! - Cendre: © aejkatappaja, cendre (hard, medium, soft). The word tints
-//!   and the light variants are ngt's own, derived from Cendre.
+//!   and the light variants are gic's own, derived from Cendre.
 //!
 //! Code takes each upstream's own syntax colours (`keyword` to `field`;
-//! `ngt_core::syntax::Role`), but never the added, removed or hunk colour
+//! `gic_core::syntax::Role`), but never the added, removed or hunk colour
 //! (NEX-155). Where upstream's colour for a role is one of those, the
 //! role takes the next of upstream's own: Primer's keyword is its
 //! colour-blind theme's orange, Everforest's and Catppuccin's are noted
@@ -39,7 +39,7 @@
 
 use std::sync::OnceLock;
 
-use ngt_core::config::ThemeName;
+use gic_core::config::ThemeName;
 
 use crate::theme::{Background, blend, contrast};
 
@@ -337,7 +337,7 @@ const CATPPUCCIN_LATTE: Table = Table {
     field: 0xe64553,
 };
 
-/// Cendre's hard depth. The word tints are ngt's: `add` and `del` at the
+/// Cendre's hard depth. The word tints are gic's: `add` and `del` at the
 /// same hue, 0.085 lighter in OKLCH and at twice the chroma. A pending
 /// check takes `hint`, so `info` is free for the colour-blind palette.
 const CENDRE_HARD: Table = Table {
@@ -391,7 +391,7 @@ const CENDRE_SOFT: Table = Table {
     ..CENDRE_HARD
 };
 
-/// ngt's own, derived from Cendre: see the head of this file. The
+/// gic's own, derived from Cendre: see the head of this file. The
 /// brightest paper and the strongest ink.
 const CENDRE_LIGHT_HARD: Table = Table {
     bg: 0xfaf4f1,

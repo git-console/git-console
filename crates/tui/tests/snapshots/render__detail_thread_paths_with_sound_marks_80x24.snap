@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(80, 24)"
 ---
-" ngt · Needs my review › #4812                                  synced just now "
+" gic · Needs my review › #4812                                  synced just now "
 "   ? deploy-preview  not known  CI  1m ago          (COMPLETED/SOMETHING_NEW)   "
 "                                                                                "
 " REVIEWS                                                                        "

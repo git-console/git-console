@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "changes_painted(Palette::Default)"
 ---
- ngt · Needs my review › #4812 diff v2..v3                                            synced 1m ago
+ gic · Needs my review › #4812 diff v2..v3                                            synced 1m ago
 ccccc
  org/api-gateway#4812 · v2..v3 · own change +6 −1 (was +2 −1) · + new, - dropped · aaaaaaa..ccccccc
 ............................................gg.rr

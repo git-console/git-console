@@ -27,7 +27,7 @@ jobs:
     timeout-minutes: 10
     env:
       TAG: ${{ fromJson(inputs.plan).announcement_tag }}
-      TAP: torbenlabs97/homebrew-ngt
+      TAP: git-console/homebrew-tap
     steps:
       - name: Is there a token for the tap
         id: token
@@ -53,9 +53,9 @@ jobs:
           TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
         run: |
           set -euo pipefail
-          formula=artifacts/ngt.rb
+          formula=artifacts/git-console.rb
           # After the last `bin.install`, inside `install`: brew runs
-          # `ngt completions bash|zsh|fish` and puts each where its shell looks.
+          # `gic completions bash|zsh|fish` and puts each where its shell looks.
           awk '
             { line[NR] = $0 }
             /^ *bin\.install / { last = NR }
@@ -64,7 +64,7 @@ jobs:
               if (!last) { print "no bin.install in the formula" > "/dev/stderr"; exit 1 }
               at = share ? share : last + 1
               for (i = 1; i <= NR; i++) {
-                if (i == at) print "    generate_completions_from_executable(bin/\"ngt\", \"completions\")"
+                if (i == at) print "    generate_completions_from_executable(bin/\"gic\", \"completions\")"
                 print line[i]
               }
             }' "$formula" > formula.rb
@@ -76,11 +76,11 @@ jobs:
           export GIT_CONFIG_VALUE_0
           git clone --quiet --depth 1 "https://github.com/$TAP.git" tap
           mkdir -p tap/Formula
-          cp formula.rb tap/Formula/ngt.rb
+          cp formula.rb tap/Formula/git-console.rb
           cd tap
-          git add Formula/ngt.rb
+          git add Formula/git-console.rb
           if git diff --cached --quiet; then echo "the tap has $TAG"; exit 0; fi
           git -c user.name="github-actions[bot]" \
               -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-              commit --quiet -m "ngt $TAG"
+              commit --quiet -m "gic $TAG"
           git push --quiet

@@ -1,7 +1,7 @@
 //! Reads. Stored strings are parsed strictly: a value the schema should have
 //! rejected is reported as a cache error, never shown as a guess.
 
-use ngt_proto::{CiState, Host, Mergeable, PrId, PrRef, PrState, ReviewDecision};
+use gic_proto::{CiState, Host, Mergeable, PrId, PrRef, PrState, ReviewDecision};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::write::{
@@ -13,9 +13,9 @@ use crate::{Error, Result};
 /// `None` when it was never fetched: show "unknown", not a state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrDetailsView {
-    /// Read it through `review`: a decision ngt could not read is unknown.
+    /// Read it through `review`: a decision gic could not read is unknown.
     pub review_decision: Option<ReviewDecision>,
-    /// The last answer gave a decision ngt can read (NEX-90).
+    /// The last answer gave a decision gic can read (NEX-90).
     pub review_known: bool,
     /// Read it through `ci`, which knows when "no checks" may be expired
     /// history (NEX-75).
@@ -48,7 +48,7 @@ pub struct PrDetailsView {
     pub head_ref: Option<String>,
     pub fetched_at_ms: i64,
     /// The viewer's latest submitted review. Outer `None`: not known (data
-    /// from before ngt fetched it); inner `None`: never reviewed.
+    /// from before gic fetched it); inner `None`: never reviewed.
     pub my_review: Option<Option<crate::review::ReviewedAt>>,
     /// The PR's place in its stack (NEX-39). Outer `None`: not read yet;
     /// inner `None`: not in a stack.
@@ -66,7 +66,7 @@ pub struct PrDetailsView {
     pub size: Option<super::write::Size>,
     /// GitHub's `mergeable` for `head_sha` (NEX-160), and the start of the
     /// fetch that read it. `None`: not read for this head, or a value new
-    /// to ngt. `Mergeable::Unknown` is GitHub's: it is still checking.
+    /// to gic. `Mergeable::Unknown` is GitHub's: it is still checking.
     pub mergeable: Option<(Mergeable, i64)>,
     /// Whether auto-merge is on for `head_sha` (#928), as the newest list
     /// or detail read that asked saw it, and the start of that read.
@@ -111,7 +111,7 @@ impl PrDetailsView {
 
     /// GitHub says approved, and every approval is a bot's (NEX-248):
     /// kyverno/kyverno#18298 was approved by Copilot alone. `false` when
-    /// the kinds are not known. With no decision, ngt never calls a bot's
+    /// the kinds are not known. With no decision, gic never calls a bot's
     /// approval alone "approved" (NEX-237).
     pub fn approved_by_bots_alone(&self) -> bool {
         use crate::review::ReviewNow;
@@ -163,7 +163,7 @@ pub struct PrSummary {
     pub title: String,
     pub author_login: Option<String>,
     /// As GitHub types the account (NEX-237).
-    pub author_kind: ngt_proto::AuthorKind,
+    pub author_kind: gic_proto::AuthorKind,
     pub state: PrState,
     pub is_draft: bool,
     pub labels: Vec<Label>,
@@ -428,7 +428,7 @@ fn check_medians(
         .map_err(|e| Error::cache("prepare check medians", e))?;
     // An Actions job is keyed by its workflow; another app's check by its
     // app too, with no app as one more app (NEX-396). Runs stored before
-    // ngt read apps keep counting for Actions jobs.
+    // gic read apps keep counting for Actions jobs.
     let app = |workflow: &Option<String>, app: Option<i64>| app.filter(|_| workflow.is_none());
     let mut by: HashMap<(String, Option<String>, Option<i64>), Vec<Sample>> = HashMap::new();
     let rows = stmt
@@ -494,7 +494,7 @@ pub(super) const RUN_AGAIN_SQL: &str =
 /// For each workflow of `checks` that fails, what its push runs on the
 /// repo's default branch say about running again (#669), in the order of
 /// `run_again::failing_workflows`. One read of the repo's runs, only when
-/// a workflow fails; `RunAgain::NotRead` when ngt never read the repo's
+/// a workflow fails; `RunAgain::NotRead` when gic never read the repo's
 /// push runs list.
 fn run_again(
     conn: &Connection,
@@ -844,7 +844,7 @@ pub struct PrDetailView {
     /// Start of the fetch that stored this.
     pub fetched_at_ms: i64,
     /// The host's `updatedAt` of the PR this fetch saw (NEX-94). `None`:
-    /// stored before ngt kept it.
+    /// stored before gic kept it.
     pub pr_updated_at_ms: Option<i64>,
     /// When the stored checks were last seen: older than `fetched_at_ms`
     /// when a later answer for the same head had none (NEX-75).
@@ -853,10 +853,10 @@ pub struct PrDetailView {
     /// snapshots from before NEX-53.
     pub head_sha: Option<String>,
     /// The PR's base commit this fetch saw (`baseRefOid`, NEX-382): the
-    /// commit list follows it. `None`: stored before ngt read it.
+    /// commit list follows it. `None`: stored before gic read it.
     pub base_oid: Option<String>,
     /// The CI state the row showed with these checks: `Some(None)` for no
-    /// rollup, `None` for a snapshot stored before ngt kept it.
+    /// rollup, `None` for a snapshot stored before gic kept it.
     pub ci_state: Option<Option<CiState>>,
     pub checks: Vec<CheckRecord>,
     /// Per check, in `checks`' order: how long it takes when it passes
@@ -887,7 +887,7 @@ pub struct PrDetailView {
     pub threads_total: u64,
     /// The commit each thread was written on, by its node ID (NEX-33):
     /// `None` when GitHub named none. A thread missing here was stored
-    /// before ngt asked: not known.
+    /// before gic asked: not known.
     pub thread_commits: std::collections::BTreeMap<String, Option<String>>,
     /// The merge commit the host gave (NEX-51). `None`: not asked (a
     /// snapshot from before NEX-51); `Some(None)`: the host gave none.
@@ -914,7 +914,7 @@ pub struct PrDetailView {
 
 impl PrDetailView {
     /// The PR's base as this read saw it, with the read's start
-    /// (NEX-382). `None`: stored before ngt read it.
+    /// (NEX-382). `None`: stored before gic read it.
     pub fn seen_base(&self) -> Option<crate::xray::SeenBase<'_>> {
         self.base_oid.as_deref().map(|oid| crate::xray::SeenBase {
             oid,
@@ -1821,7 +1821,7 @@ pub(super) fn schedule_state(conn: &Connection, section_key: &str) -> Result<Sch
 /// rate limit, or a section's. The landed step reads GraphQL, the bucket
 /// of the section search. A section's wait after another failure is a
 /// backoff, not a limit (`session::rate_hold`).
-/// The `[changes] repos` GitHub did not find, with when ngt looked
+/// The `[changes] repos` GitHub did not find, with when gic looked
 /// (NEX-312), by name. A name that finds a stored repo now (`repo_id`:
 /// another read stored it since) is left out: its row is old news until
 /// the next world sync removes it.
@@ -2280,7 +2280,7 @@ fn qualifiers_sql(query: &crate::search::Query, commit: bool, args: &mut Vec<Str
                 false,
                 args,
             ),
-            // GitHub linked no PR, or ngt does not know: no side.
+            // GitHub linked no PR, or gic does not know: no side.
             Test::Number(n) if commit => format!(
                 "(CASE c.pr_state WHEN 'pr' THEN c.pr_number = {n} \
                  WHEN 'none' THEN 0 END)"
@@ -2852,7 +2852,7 @@ fn next_details(
                         CommentRecord {
                             db_id: r.get::<_, i64>(1)? as u64,
                             author_login: r.get(2)?,
-                            author_kind: ngt_proto::AuthorKind::Unknown,
+                            author_kind: gic_proto::AuthorKind::Unknown,
                             // Not read (`Comments::Facts`).
                             body: String::new(),
                             created_at_ms: r.get(4)?,
@@ -3151,7 +3151,7 @@ fn next_issue_standings(
     ),
     now_ms: i64,
     facts: &mut RowFacts<'_>,
-) -> Result<std::collections::HashMap<ngt_proto::IssueId, crate::standing::Standing>> {
+) -> Result<std::collections::HashMap<gic_proto::IssueId, crate::standing::Standing>> {
     use std::collections::{HashMap, HashSet};
     let (rows, standings) = queue;
     let mut seen = HashSet::new();
@@ -4273,7 +4273,7 @@ fn followed_read(
     Ok(view)
 }
 
-/// What `ngt status` reads of what is followed (NEX-440), in one read:
+/// What `gic status` reads of what is followed (NEX-440), in one read:
 /// the view without `waits`, which the line never shows, and when the
 /// last good read of `:next`'s search for my PRs started. `None`: it
 /// never read whole, so no read says what is mine.
@@ -4756,7 +4756,7 @@ pub(super) fn followed_issue_ids(
     login: &str,
     choices: &crate::follows::Choices,
     now_ms: i64,
-) -> Result<Vec<(ngt_proto::IssueId, crate::standing::Follow)>> {
+) -> Result<Vec<(gic_proto::IssueId, crate::standing::Follow)>> {
     use crate::follows::Key;
     use crate::standing::Follow;
     let tx = conn
@@ -4786,7 +4786,7 @@ pub(super) fn followed_issue_ids(
 pub(super) fn issue_ended(
     tx: &Connection,
     host: &Host,
-    id: ngt_proto::IssueId,
+    id: gic_proto::IssueId,
     follow: crate::standing::Follow,
     now_ms: i64,
     row_facts: &mut RowFacts<'_>,
@@ -4804,7 +4804,7 @@ pub(super) fn issue_ended(
 fn issue_probe(
     tx: &Connection,
     host: &Host,
-    id: ngt_proto::IssueId,
+    id: gic_proto::IssueId,
     follow: crate::standing::Follow,
     now_ms: i64,
     row_facts: &mut RowFacts<'_>,
@@ -4863,7 +4863,7 @@ fn issue_probe(
 }
 
 /// My PRs, at most `room`: open, or whose last change is after `since`,
-/// by the host's update or by ngt's read of its state (a state read
+/// by the host's update or by gic's read of its state (a state read
 /// changes no `updated_at_ms`, #661). The open first, then the newest;
 /// then those only Landed knows (#897). A rough cut: `followed` decides
 /// the 30 days by the end itself.
@@ -4943,11 +4943,11 @@ struct FollowedPr {
     /// What the log's pass stores of it (`follow_log::Found`). `None`: no
     /// standing was read.
     found: Option<crate::follow_log::Found>,
-    /// When it merged or closed: the host's time, else when ngt read the
-    /// state that ended it (ngt's clock, #661: a state read stores no
+    /// When it merged or closed: the host's time, else when gic read the
+    /// state that ended it (gic's clock, #661: a state read stores no
     /// host time). `None`: open, or not known.
     ended_ms: Option<i64>,
-    /// Its last change: the host's update, or ngt's read of its state.
+    /// Its last change: the host's update, or gic's read of its state.
     last_ms: i64,
     /// The commit its main CI runs on (#669). `None`: nothing landed, or
     /// no standing was read.
@@ -5327,9 +5327,9 @@ fn followed_repos_of(conn: &Connection, rows: &[crate::followed::FollowedRow]) -
     Ok(stored)
 }
 
-/// A page of the change log for a reader (`ngt next --following`, ADR
+/// A page of the change log for a reader (`gic next --following`, ADR
 /// 0036): the news after `after` (a sequence), oldest first, or with no
-/// cursor the news ngt saw since `since_ms`; at most `limit`. Silent
+/// cursor the news gic saw since `since_ms`; at most `limit`. Silent
 /// events are left out, and the page's `next` goes past them.
 pub(super) fn change_log(
     conn: &Connection,
@@ -5353,7 +5353,7 @@ pub(super) fn change_log(
         .unwrap_or(0);
     // The log's high-water mark: the highest seq ever given, also of an
     // event the prune removed since, never below its removed mark. A
-    // cursor ngt hands out is then never `cursor_gone` at once (review of
+    // cursor gic hands out is then never `cursor_gone` at once (review of
     // #909).
     let newest: i64 = tx
         .query_row(
@@ -7123,7 +7123,7 @@ fn event_page_rows(
                         after_oid: r.get(5)?,
                         actor_login: r.get(6)?,
                         actor_db_id: r.get::<_, Option<i64>>(7)?.map(|a| a as u64),
-                        actor_kind: ngt_proto::AuthorKind::Unknown,
+                        actor_kind: gic_proto::AuthorKind::Unknown,
                         occurred_at: r.get(8)?,
                         occurred_at_ms: r.get(9)?,
                     },
@@ -7737,7 +7737,7 @@ fn event_sizes(conn: &Connection, rows: &mut [crate::events::FeedRow]) -> Result
     set(rows, read);
     // The newest size read after the push, by the events sync or for the
     // PR list. Not for a landing: its size is its merged PR's. "After" is
-    // on ngt's clock, as the reads are: a read after ngt stored the event
+    // on gic's clock, as the reads are: a read after gic stored the event
     // came after the push. GitHub's event time is on another clock (review
     // of #430).
     let mut newest: std::collections::HashMap<usize, (super::Size, i64)> =
@@ -8325,7 +8325,7 @@ fn pr_detail_with(conn: &Connection, pk: i64, words: Words) -> Result<Option<PrD
                         CommentRecord {
                             db_id: r.get::<_, i64>(0)? as u64,
                             author_login: r.get(1)?,
-                            author_kind: ngt_proto::AuthorKind::Unknown,
+                            author_kind: gic_proto::AuthorKind::Unknown,
                             body: r.get(3)?,
                             created_at_ms: r.get(4)?,
                             // NULL before step 75 (NEX-318): `sent_at_ms`
@@ -8583,7 +8583,7 @@ fn review_records(list: Vec<serde_json::Value>) -> Result<Vec<ReviewRecord>> {
                     .to_owned(),
                 submitted_at_ms: v["at"].as_i64(),
                 body: v["body"].as_str().map(str::to_owned),
-                // Missing: stored before ngt asked (#672).
+                // Missing: stored before gic asked (#672).
                 commit: match v.get("commit") {
                     None => None,
                     Some(serde_json::Value::Null) => Some(None),
@@ -8931,7 +8931,7 @@ pub(super) fn commit_patches(
     }))
 }
 
-/// A stored value ngt cannot read. `value` must hold no host text: the
+/// A stored value gic cannot read. `value` must hold no host text: the
 /// log prints `Internal` messages whole (NEX-212). Name the part, or
 /// give a number.
 fn corrupt(what: &str, value: &str) -> Error {
@@ -8939,21 +8939,21 @@ fn corrupt(what: &str, value: &str) -> Error {
 }
 
 /// An author's kind as a column stores it (NEX-237): NULL is unknown.
-fn stored_kind(v: Option<&str>) -> Result<ngt_proto::AuthorKind> {
+fn stored_kind(v: Option<&str>) -> Result<gic_proto::AuthorKind> {
     match v {
-        None => Ok(ngt_proto::AuthorKind::Unknown),
-        Some(k @ ("user" | "bot")) => Ok(ngt_proto::AuthorKind::parse(k).expect("a kind")),
+        None => Ok(gic_proto::AuthorKind::Unknown),
+        Some(k @ ("user" | "bot")) => Ok(gic_proto::AuthorKind::parse(k).expect("a kind")),
         Some(k) => Err(corrupt("author kind", k)),
     }
 }
 
 /// An author's kind as stored JSON holds it (NEX-237): `null` is
 /// unknown; `None` for a value the cache never writes.
-fn json_kind(v: &serde_json::Value) -> Option<ngt_proto::AuthorKind> {
+fn json_kind(v: &serde_json::Value) -> Option<gic_proto::AuthorKind> {
     match v {
-        serde_json::Value::Null => Some(ngt_proto::AuthorKind::Unknown),
+        serde_json::Value::Null => Some(gic_proto::AuthorKind::Unknown),
         serde_json::Value::String(k) if k == "user" || k == "bot" => {
-            ngt_proto::AuthorKind::parse(k)
+            gic_proto::AuthorKind::parse(k)
         }
         _ => None,
     }
@@ -9258,7 +9258,7 @@ pub(super) fn landed_work(
                 actor_login: r.get(5)?,
                 actor_db_id: r.get::<_, Option<i64>>(6)?.map(|a| a as u64),
                 // Landed work does not read it.
-                actor_kind: ngt_proto::AuthorKind::Unknown,
+                actor_kind: gic_proto::AuthorKind::Unknown,
                 occurred_at: r.get(7)?,
                 occurred_at_ms: r.get(8)?,
             })
@@ -9909,7 +9909,7 @@ fn landed_rows<P: rusqlite::Params>(
             Option<i64>,
             Option<i64>,
         ),
-        // The repo's CI retention, when ngt fetched the landing's event,
+        // The repo's CI retention, when gic fetched the landing's event,
         // the tip of the push it came inside (NEX-335), when it was
         // mapped (NEX-380), and whether the chain goes on below (#987).
         (Option<i64>, i64, Option<String>, i64, bool),
@@ -9988,13 +9988,13 @@ fn landed_rows<P: rusqlite::Params>(
         )
         .collect();
     let commits = serde_json::to_string(&commits).map_err(|e| Error::Internal(e.to_string()))?;
-    // Each run, and whether ngt saw an earlier attempt of it fail.
+    // Each run, and whether gic saw an earlier attempt of it fail.
     let mut runs_of: std::collections::HashMap<(i64, String), Vec<(WorkflowRun, bool)>> =
         Default::default();
     // NEX-335: a run cancelled before any job started is no result, as in
     // GitHub's rollup. The Actions time counts it (#663).
     let mut cut_of: std::collections::HashMap<(i64, String), Vec<WorkflowRun>> = Default::default();
-    // #870: runs whose attempt before the stored one ngt knows the end of
+    // #870: runs whose attempt before the stored one gic knows the end of
     // (`earlier_read`), so whether a re-run that passed passed on retry
     // is known.
     let mut earlier_known: std::collections::HashSet<u64> = Default::default();
@@ -10130,14 +10130,14 @@ fn landed_rows<P: rusqlite::Params>(
             rollup_of(&rollup),
             checks,
         );
-        // Passed on retry (NEX-162): the newest run passed, and ngt stored
+        // Passed on retry (NEX-162): the newest run passed, and gic stored
         // an earlier attempt of the same run, on this commit, as failed.
         let passed_on_retry: Vec<String> = crate::landed::newest_runs(&refs)
             .into_iter()
             .filter(|r| r.conclusion.as_deref() == Some("success") && retried.contains(&r.run_id))
             .map(|r| r.name.clone())
             .collect();
-        // #870: a re-run that passed whose earlier attempt ngt has not
+        // #870: a re-run that passed whose earlier attempt gic has not
         // read yet (the landed sync reads it, NEX-335): passed on retry or
         // not is not known.
         let retry_not_known = crate::landed::newest_runs(&refs).into_iter().any(|r| {
@@ -10488,7 +10488,7 @@ pub(super) struct Reached {
     pub(super) rollup_failed_push: Option<String>,
     /// The checks its rollup passed (#905); `None`: not read.
     pub(super) rollup_passed: Option<String>,
-    /// When ngt fetched its event.
+    /// When gic fetched its event.
     pub(super) fetched_at_ms: i64,
     /// The host runs push workflows on it: a push's tip, or a merge queue's.
     pub(super) has_runs: bool,
@@ -11156,7 +11156,7 @@ pub(super) struct ChainRun {
     pub(super) updated_at_ms: Option<i64>,
     pub(super) run_id: u64,
     pub(super) attempt: u32,
-    /// ngt saw an earlier attempt of it fail.
+    /// gic saw an earlier attempt of it fail.
     pub(super) failed_attempt: bool,
 }
 
@@ -12419,7 +12419,7 @@ pub(super) fn landed_held_sql(people: &str) -> String {
 /// The landings of a landed read: of the repos in ?1, the one ?2 names
 /// if any, from ?3 on; with `after`, only those mapped after it.
 pub(super) fn landed_scope(after: Option<i64>) -> String {
-    // The cursor is ngt's own number, never host text.
+    // The cursor is gic's own number, never host text.
     let after = after
         .map(|a| format!(" AND c.mapped_seq > {a}"))
         .unwrap_or_default();
@@ -13064,7 +13064,7 @@ fn window_facts(
         }
     }
     // Each repo's newest landing in reach (NEX-313): no landing in reach
-    // is a quiet branch, whose releases ngt no longer reads.
+    // is a quiet branch, whose releases gic no longer reads.
     let mut tips: std::collections::HashMap<String, crate::landed::LandedRow> = branch_repos
         .iter()
         .filter_map(|rows| rows.first().map(|r| (r.repo.clone(), r.clone())))
@@ -13373,8 +13373,8 @@ fn repo_releases(
     };
     let tags = release_tags(tx, repo)?;
     let state = tag_state(tx, repo)?;
-    // The newest landing in reach, as the feed orders rows. When ngt
-    // fetched its event is compared with the read of releases on ngt's
+    // The newest landing in reach, as the feed orders rows. When gic
+    // fetched its event is compared with the read of releases on gic's
     // own clock, never GitHub's (review of #472).
     let tip = tips.remove(&name);
     let newest = tip.as_ref().map(|t| (t.seq, t.fetched_at_ms));
@@ -13483,7 +13483,7 @@ pub(super) fn newest_landing_sql() -> String {
 
 /// The newest landing in `REACH` on a repo's default branch, as Landed
 /// picks it (the first of `Reach::newest_rows`): its chain number, and when
-/// ngt fetched its event. `None`: nothing landed in reach under the
+/// gic fetched its event. `None`: nothing landed in reach under the
 /// branch's name. After a rename, until a commit lands, that is so too: the
 /// count is then not known, never a guess.
 fn newest_landing(conn: &Connection, repo: i64, now_ms: i64) -> Result<Option<(Option<i64>, i64)>> {
@@ -14077,7 +14077,7 @@ pub(super) fn xray(conn: &Connection, host: &Host, id: &PrId) -> Result<crate::x
     })
 }
 
-/// The commits that left the PR at each base change ngt saw (NEX-427),
+/// The commits that left the PR at each base change gic saw (NEX-427),
 /// by GitHub's event ID, in the order of the list before. A base change
 /// not here: not known.
 fn base_change_left(
@@ -14110,7 +14110,7 @@ fn ci_state(s: &str) -> Result<crate::xray::versions::CiState> {
 }
 
 /// The versions part of a stored commit list read (NEX-233); `None`: the
-/// list was stored before ngt read versions.
+/// list was stored before gic read versions.
 fn version_facts(conn: &Connection, pk: i64) -> Result<Option<crate::xray::versions::Facts>> {
     use crate::xray::versions::{EventKind, Facts, Review, ReviewState, TimelineEvent};
     let count = |v: i64, what: &str| u64::try_from(v).map_err(|_| corrupt(what, &v.to_string()));
@@ -15042,7 +15042,7 @@ fn merged_on_path(
                 .iter()
                 .map(|v| Review {
                     login: v["login"].as_str().map(str::to_owned),
-                    kind: json_kind(&v["kind"]).unwrap_or(ngt_proto::AuthorKind::Unknown),
+                    kind: json_kind(&v["kind"]).unwrap_or(gic_proto::AuthorKind::Unknown),
                     state: v["state"].as_str().unwrap_or_default().to_owned(),
                     at_ms: v["at_ms"].as_i64(),
                 })
@@ -15245,7 +15245,7 @@ fn drift_row(conn: &Connection, pk: i64, target: &crate::drift::Target) -> Resul
     };
     // A failure is for the head and base it asked about (NEX-410): one
     // for an older head is not this head's, nor is one stored before
-    // ngt kept the head.
+    // gic kept the head.
     let failure = error
         .zip(error_at)
         .filter(|_| {

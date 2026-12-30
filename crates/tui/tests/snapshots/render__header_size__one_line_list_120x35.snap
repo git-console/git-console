@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(120, 35)"
 ---
-" ngt · torben@github.com  [PRs]  Q queue  I issues  L landed  M CI  A activity                            synced 1m ago "
+" gic · torben@github.com  [PRs]  Q queue  I issues  L landed  M CI  A activity                            synced 1m ago "
 "                                                                                                                        "
 " [1 Needs my review 7]  2 My PRs ?   3 My failing PRs ?   4 Involved ?   ── sort: updated ▾ ────────────────────────────"
 " C R  REPO                        # TITLE                                                               AUTHOR      UPD "

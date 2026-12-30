@@ -9,8 +9,8 @@
 
 use std::collections::BTreeMap;
 
-use ngt_core::review::{CommitLine, FileChange, FileChangeKind, ReviewedAt, SinceReview};
-use ngt_core::{Error, Result};
+use gic_core::review::{CommitLine, FileChange, FileChangeKind, ReviewedAt, SinceReview};
+use gic_core::{Error, Result};
 use serde::Deserialize;
 
 use crate::client::Client;

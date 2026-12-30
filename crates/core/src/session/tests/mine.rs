@@ -1,10 +1,10 @@
-//! `ngt watch mine` (#670): the loop on the shared schedule, with the
+//! `gic watch mine` (#670): the loop on the shared schedule, with the
 //! paused clock: what it asks in an hour, how it shares with the TUI and
 //! with another loop, and how it ends.
 
 use std::future::pending;
 
-use ngt_proto::ReviewDecision;
+use gic_proto::ReviewDecision;
 use serde_json::Value;
 
 use super::*;
@@ -82,7 +82,7 @@ fn detail(pr: PrRecord) -> PrDetailRecord {
     d
 }
 
-/// `clock()` is 30 minutes after a good sync of my PRs, and another ngt's
+/// `clock()` is 30 minutes after a good sync of my PRs, and another gic's
 /// sync of them failed with `error` 10 s ago; no try for `wait` more.
 async fn failed_elsewhere(cache: &Cache, error: &Error, wait: Duration) {
     let mine = crate::next::Source::Mine.section();
@@ -229,7 +229,7 @@ async fn an_event_is_printed_once_and_the_cursor_goes_on() {
     assert_eq!(ended.unwrap(), Ended::Timeout);
     assert_eq!(changes(&out), ["changes_requested"]);
     let change = of(&out, "change").pop().unwrap();
-    assert_eq!(change["next"], "ngt pr status pr:gh:7:1");
+    assert_eq!(change["next"], "gic pr status pr:gh:7:1");
     assert_eq!(change["trust"]["integrity"], "untrusted");
     let meta = of(&out, "meta").pop().unwrap();
     assert_eq!(meta["budget"]["syncs_per_hour"], 60);
@@ -244,7 +244,7 @@ async fn an_event_is_printed_once_and_the_cursor_goes_on() {
         after: Some(crate::agent::Cursor::parse(text.as_str().unwrap()).unwrap()),
         ..plan(5 * MIN)
     };
-    // Between the two runs, another ngt finds an approval.
+    // Between the two runs, another gic finds an approval.
     *state.fallback.lock().unwrap() = Some(vec![my_pr(1, ReviewDecision::Approved)]);
     tokio::time::sleep(2 * MIN).await;
     let later = Records::default();
@@ -440,7 +440,7 @@ async fn a_wake_is_one_round() {
 }
 
 /// A signal in the middle of a read: the read is dropped, its claim goes
-/// back, so the next ngt reads at once, and `end` has the cursor.
+/// back, so the next gic reads at once, and `end` has the cursor.
 #[tokio::test(start_paused = true)]
 async fn a_signal_gives_the_claim_back() {
     fresh_clock();
@@ -507,7 +507,7 @@ async fn a_long_read_of_my_world_holds_no_news() {
     assert_eq!(reads, 1, "the one read of my world still runs");
     assert!(searches(&state).len() >= 4, "my PRs go on being read");
     assert!(held.lock().unwrap().is_some(), "a search ran too");
-    // Both claims went back: the next ngt reads at once.
+    // Both claims went back: the next gic reads at once.
     let slot = cache.schedule_state(key).await.unwrap();
     assert_eq!(slot.next_due_at_ms, None, "the claim of my PRs went back");
     let next = cache.claim_events(clock(), clock() + 60_000, false).await;
@@ -763,11 +763,11 @@ async fn a_failed_detail_is_asked_for_again() {
     assert!(behind.await.unwrap().is_empty(), "the detail is stored");
 }
 
-/// Review of #1003, 3: another ngt's search failed, and that ngt has quit.
+/// Review of #1003, 3: another gic's search failed, and that gic has quit.
 /// The loop waits out the shared backoff; meanwhile it says `offline` with
 /// the age of the last good read, not that all is well.
 #[tokio::test(start_paused = true)]
-async fn a_failure_of_another_ngt_is_said() {
+async fn a_failure_of_another_gic_is_said() {
     fresh_clock();
     let dir = Dir::new("mine-elsewhere");
     let cache = Cache::open(&dir.0, &owner()).unwrap();
@@ -793,10 +793,10 @@ async fn a_failure_of_another_ngt_is_said() {
     );
 }
 
-/// The same for my world: another ngt tried its repo and failed. An
+/// The same for my world: another gic tried its repo and failed. An
 /// attempt is no good read.
 #[tokio::test(start_paused = true)]
-async fn a_repo_that_failed_for_another_ngt_is_said() {
+async fn a_repo_that_failed_for_another_gic_is_said() {
     fresh_clock();
     let dir = Dir::new("mine-repo-elsewhere");
     let cache = Cache::open(&dir.0, &owner()).unwrap();

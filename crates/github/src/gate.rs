@@ -18,7 +18,7 @@ use std::collections::VecDeque;
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
-use ngt_core::provider::Lane;
+use gic_core::provider::Lane;
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
@@ -104,10 +104,10 @@ impl Gate {
     /// Wait for this request's turn in its lane.
     pub(crate) async fn enter(&self, lane: Lane) -> Permit<'_> {
         match lane {
-            Lane::User => self.user.enter(ngt_core::provider::turn()).await,
+            Lane::User => self.user.enter(gic_core::provider::turn()).await,
             // The walk on screen, then arrival order.
             Lane::Background => {
-                let turn = u64::from(ngt_core::provider::walking());
+                let turn = u64::from(gic_core::provider::walking());
                 self.background.enter(turn).await
             }
         }

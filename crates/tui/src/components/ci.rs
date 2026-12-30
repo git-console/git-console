@@ -10,13 +10,13 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use crossterm::event::KeyCode;
+use gic_core::cache::{CheckKind, CheckMedian, CheckRecord, PrDetailView as Detail, PrSummary};
+use gic_core::changes::{Change, CheckId};
+use gic_core::checks::Outcome;
+use gic_core::complete::Values;
+use gic_core::session::{Command, Update};
+use gic_core::web::Page;
 use jiff::tz::TimeZone;
-use ngt_core::cache::{CheckKind, CheckMedian, CheckRecord, PrDetailView as Detail, PrSummary};
-use ngt_core::changes::{Change, CheckId};
-use ngt_core::checks::Outcome;
-use ngt_core::complete::Values;
-use ngt_core::session::{Command, Update};
-use ngt_core::web::Page;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
@@ -258,7 +258,7 @@ pub struct CiView {
     /// were read with: the head, and whether the runs carry their event
     /// (without it, the same check has another ID).
     /// With each, whether no check of that read had an app: a read from
-    /// before ngt read apps (NEX-396).
+    /// before gic read apps (NEX-396).
     held: HashMap<CheckId, bool>,
     held_for: Option<(String, bool)>,
     /// Of `held`, those the newest whole read of that head does not hold,
@@ -306,7 +306,7 @@ fn took(ms: i64) -> String {
 /// commit statuses.
 fn group(c: &CheckRecord) -> String {
     match (c.kind, c.workflow.as_deref()) {
-        // ngt's own heads in faint capitals, as the other views' (NEX-259);
+        // gic's own heads in faint capitals, as the other views' (NEX-259);
         // a workflow keeps its name as GitHub has it.
         (CheckKind::Status, _) => "COMMIT STATUSES".into(),
         (CheckKind::Run, Some(w)) => clean(w),
@@ -393,7 +393,7 @@ impl CiView {
         let listed: HashSet<CheckId> = self
             .checks
             .iter()
-            .map(|(_, c)| ngt_core::changes::check_id(c))
+            .map(|(_, c)| gic_core::changes::check_id(c))
             .collect();
         let no_apps = listed.iter().all(|k| k.4.is_none());
         if read_for.is_none() || read_for != self.held_for {
@@ -403,9 +403,9 @@ impl CiView {
             return;
         }
         // A check from a read without apps is the same check with its app.
-        // In a read with apps, no app is an app ngt cannot see: another
+        // In a read with apps, no app is an app gic cannot see: another
         // check than one of the same name with an app.
-        let bare: HashSet<CheckId> = listed.iter().map(ngt_core::changes::without_app).collect();
+        let bare: HashSet<CheckId> = listed.iter().map(gic_core::changes::without_app).collect();
         let held = &self.held;
         let here =
             |k: &CheckId| listed.contains(k) || (held.get(k) == Some(&true) && bare.contains(k));
@@ -431,11 +431,11 @@ impl CiView {
     /// `changes::checks`: nothing before a check was seen.
     fn note_changes(&mut self) {
         let now: Vec<(Outcome, &CheckRecord)> = self.checks.iter().map(|(o, c)| (*o, c)).collect();
-        let changed = ngt_core::changes::checks(&mut self.seen, &now);
+        let changed = gic_core::changes::checks(&mut self.seen, &now);
         let listed: std::collections::HashSet<CheckId> = self
             .checks
             .iter()
-            .map(|(_, c)| ngt_core::changes::check_id(c))
+            .map(|(_, c)| gic_core::changes::check_id(c))
             .collect();
         self.marks.retain(|k| listed.contains(k));
         self.tints.retain(|k, _| listed.contains(k));
@@ -460,7 +460,7 @@ impl CiView {
                 _ => 0..0,
             };
             for (_, c) in &self.checks[seen] {
-                self.marks.remove(&ngt_core::changes::check_id(c));
+                self.marks.remove(&gic_core::changes::check_id(c));
             }
         }
         if self.marks.is_empty() {
@@ -666,12 +666,12 @@ impl CiView {
                 Row::Group(_) | Row::Blank | Row::Gone => false,
             })
         };
-        holds(&|c| ngt_core::checks::same(c) == same).or_else(|| {
-            // A check chosen before ngt read apps has none (NEX-396).
+        holds(&|c| gic_core::checks::same(c) == same).or_else(|| {
+            // A check chosen before gic read apps has none (NEX-396).
             k.4.is_none()
                 .then(|| {
                     holds(&|c| {
-                        ngt_core::changes::without_app(&ngt_core::changes::check_id(c)) == *k
+                        gic_core::changes::without_app(&gic_core::changes::check_id(c)) == *k
                     })
                 })
                 .flatten()
@@ -682,7 +682,7 @@ impl CiView {
     /// chosen check in, that check stays chosen: the fold gives it back.
     fn go(&mut self, at: Option<usize>) {
         let key = at.and_then(|at| match self.rows.get(at)? {
-            Row::Check(i) => Some(On::Check(ngt_core::changes::check_id(&self.checks[*i].1))),
+            Row::Check(i) => Some(On::Check(gic_core::changes::check_id(&self.checks[*i].1))),
             Row::Passed(of) => {
                 let kept = self
                     .list
@@ -1190,7 +1190,7 @@ impl Component for CiView {
         None
     }
 
-    fn chosen_pr(&self) -> Option<&ngt_core::cache::PrSummary> {
+    fn chosen_pr(&self) -> Option<&gic_core::cache::PrSummary> {
         Some(&self.pr)
     }
 
@@ -1400,7 +1400,7 @@ impl Component for CiView {
                     let marked = changed
                         && self.checks[of.clone()]
                             .iter()
-                            .any(|(_, c)| self.marked(&ngt_core::changes::check_id(c), t));
+                            .any(|(_, c)| self.marked(&gic_core::changes::check_id(c), t));
                     let lead = lead(chosen, marked);
                     let line = Self::passed_line(of.len(), first_fold == Some(at), lead, t);
                     if chosen {
@@ -1414,7 +1414,7 @@ impl Component for CiView {
                     let (o, check) = &self.checks[*i];
                     let time = self.times.get(*i).copied().unwrap_or((None, None));
                     let chosen = at == self.list.at();
-                    let id = changed.then(|| ngt_core::changes::check_id(check));
+                    let id = changed.then(|| gic_core::changes::check_id(check));
                     let lead = lead(chosen, id.as_ref().is_some_and(|id| self.marked(id, t)));
                     let required = self.required.get(*i).copied().flatten();
                     let line =

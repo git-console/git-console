@@ -80,10 +80,10 @@ jobs:
       - run: rustup target add "$TARGET"
       - name: Install the native musl compiler
         run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends musl-tools
-      - run: cargo build --profile dist --locked -p ngt --target "$TARGET"
+      - run: cargo build --profile dist --locked -p git-console --target "$TARGET"
       - name: Check the binary has no dynamic interpreter and starts
         run: |
-          binary="target/$TARGET/dist/ngt"
+          binary="target/$TARGET/dist/gic"
           readelf --program-headers "$binary" > headers.txt
           if grep -q INTERP headers.txt; then
             echo "::error::The musl binary has a dynamic interpreter"
@@ -115,7 +115,7 @@ jobs:
 
   # The fixture contract (NEX-92): replay the query behind each recorded
   # answer on public repos and compare the shapes. The schema check
-  # (NEX-193): validate every GraphQL document ngt sends against the
+  # (NEX-193): validate every GraphQL document gic sends against the
   # schemas of github.com, GHE.com and each supported GitHub Enterprise
   # Server. A difference opens one GitHub issue for each check.
   # The job fails only when a check cannot run. No rust-cache: a cache
@@ -137,13 +137,13 @@ jobs:
       - name: Replay the fixtures' queries
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          NGT_CONTRACT_REPORT: ${{ runner.temp }}/contract.md
-        run: cargo test -p ngt-github --lib --locked -- --ignored --exact contract::tests::fixtures_match_github --nocapture
+          GIC_CONTRACT_REPORT: ${{ runner.temp }}/contract.md
+        run: cargo test -p gic-github --lib --locked -- --ignored --exact contract::tests::fixtures_match_github --nocapture
       - name: Write the GraphQL documents
         if: ${{ !cancelled() }}
         env:
-          NGT_QUERY_DIR: ${{ runner.temp }}/queries
-        run: cargo test -p ngt-github --lib --locked -- --ignored --exact documents::tests::write_every_document
+          GIC_QUERY_DIR: ${{ runner.temp }}/queries
+        run: cargo test -p gic-github --lib --locked -- --ignored --exact documents::tests::write_every_document
       - name: Check the documents against GitHub's schemas
         if: ${{ !cancelled() }}
         env:
@@ -181,4 +181,4 @@ jobs:
             { head -c 60000 "$report"; printf '\n\nRun: %s\n' "$RUN_URL"; } | gh issue create --title "$title" --body-file -
           }
           report_issue "$CONTRACT_REPORT" "Fixture contract: GitHub's answers differ from the fixtures"
-          report_issue "$SCHEMA_REPORT" "GraphQL schemas: a query ngt sends is not valid on a GitHub host"
+          report_issue "$SCHEMA_REPORT" "GraphQL schemas: a query gic sends is not valid on a GitHub host"

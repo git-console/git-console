@@ -1,4 +1,4 @@
-//! Issue writes on GitHub (NEX-425, `ngt_core::issue_writes`).
+//! Issue writes on GitHub (NEX-425, `gic_core::issue_writes`).
 //!
 //! The prepare step reads the issue by repo and number (1 point), then
 //! one small query for each name the write needs: a label, a person to
@@ -7,9 +7,9 @@
 //! that answers `null` without an error made no change; that is an error
 //! too (`write::check_answer`).
 
-use ngt_core::issue_writes::{Ask, Context, DuplicateFacts, IssueFacts, Named, RepoFacts, Step};
-use ngt_core::{Error, Result};
-use ngt_proto::{Host, IssueState};
+use gic_core::issue_writes::{Ask, Context, DuplicateFacts, IssueFacts, Named, RepoFacts, Step};
+use gic_core::{Error, Result};
+use gic_proto::{Host, IssueState};
 use serde::Deserialize;
 
 /// The issue, its repo and the viewer (1 point, live on astral-sh/uv
@@ -34,7 +34,7 @@ pub const LABEL: &str = "query ($owner: String!, $name: String!, $label: String!
 }";
 
 /// The people the repo can assign whose login or name holds `$login`:
-/// ngt keeps only an exact login. `totalCount` says when the list was
+/// gic keeps only an exact login. `totalCount` says when the list was
 /// cut, so a login not among the first 100 is not known, not refused.
 pub const ASSIGNABLE: &str = "query ($owner: String!, $name: String!, $login: String!) {
   repository(owner: $owner, name: $name) { assignableUsers(first: 100, query: $login) { totalCount nodes { id login } } }
@@ -536,7 +536,7 @@ mod tests {
             serde_json::from_value(answer).unwrap(),
         )
         .unwrap_err();
-        assert_eq!(err.code(), ngt_core::ErrorCode::NotFound);
+        assert_eq!(err.code(), gic_core::ErrorCode::NotFound);
     }
 
     /// The lookups' real shapes (astral-sh/uv, 2026-11-17).
@@ -580,7 +580,7 @@ mod tests {
         let (q, v, field) = mutation(
             "I_1",
             &Step::Close {
-                reason: ngt_core::issue_writes::CloseReason::Duplicate,
+                reason: gic_core::issue_writes::CloseReason::Duplicate,
                 duplicate: Some(DuplicateFacts {
                     node_id: "I_2".into(),
                     full_name: "o/r".into(),

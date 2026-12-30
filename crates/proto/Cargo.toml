@@ -1,5 +1,5 @@
 [package]
-name = "ngt-proto"
+name = "gic-proto"
 description = "Shared types and stable IDs"
 version.workspace = true
 edition.workspace = true

@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(200, 50)"
 ---
-" ngt  PRs  Q queue  I issues  [landed]  M CI  A activity                                                                                                               ✗ data from 2m ago · sync failed "
+" gic  PRs  Q queue  I issues  [landed]  M CI  A activity                                                                                                               ✗ data from 2m ago · sync failed "
 "                                                                                                                                                                                                        "
 "  CONTEXT                               NAVIGATE                                                        VIEW                            GO TO                           MORE                            "
 "  account  torben@github.com            j/k     move                                                    r      sync                     : command                       J/K scroll preview              "
@@ -27,7 +27,7 @@ expression: "h.screen(200, 50)"
 "                                                                                                                       │                                                                                "
 "  + red before the window: at least this long                                                                          │ ✗ 39m  #16722 · passed on retry at #16727                                      "
 "  + at least: the stored data does not reach every landing                                                             │        3 red                                                                   "
-"  ? not known: ngt reads re-runs of Actions only                                                                       │                                                                                "
+"  ? not known: gic reads re-runs of Actions only                                                                       │                                                                                "
 "  2 landings not settled (running, not known, cancelled) end no streak                                                 │ ✗ 45m  #16716 · fixed by #16721                                                "
 "                                                                                                                       │        4 red                                                                   "
 "                                                                                                                       │        #16719 cancelled, skipped                                               "

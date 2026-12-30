@@ -6,18 +6,18 @@
 //! workflow runs, and `C` does on any red landing (NEX-290).
 
 use crossterm::event::KeyCode;
+use gic_core::changes::Change;
+use gic_core::ci::RedSince;
+use gic_core::events::Since;
+use gic_core::grammar::PrTarget;
+use gic_core::landed::{Ci, Feed, Filter, LandedRow, Placement, PrLink, Release, RevertLink};
+use gic_core::scope::People;
+use gic_core::session::{Command, Update};
+use gic_core::standing::Follow;
+use gic_core::web::Page;
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
-use ngt_core::changes::Change;
-use ngt_core::ci::RedSince;
-use ngt_core::events::Since;
-use ngt_core::grammar::PrTarget;
-use ngt_core::landed::{Ci, Feed, Filter, LandedRow, Placement, PrLink, Release, RevertLink};
-use ngt_core::scope::People;
-use ngt_core::session::{Command, Update};
-use ngt_core::standing::Follow;
-use ngt_core::web::Page;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
@@ -367,10 +367,10 @@ impl Widest {
 
 /// Who wrote a landing, as the PR list's author cell says it (NEX-254,
 /// NEX-262, NEX-311): a bot `(name)`, an author not known `(unknown)`.
-fn author_of(r: &LandedRow) -> (Option<&str>, ngt_proto::AuthorKind) {
+fn author_of(r: &LandedRow) -> (Option<&str>, gic_proto::AuthorKind) {
     match &r.pr_facts {
         Some(f) => (f.author_login.as_deref(), f.author_kind),
-        None => (r.author_login.as_deref(), ngt_proto::AuthorKind::Unknown),
+        None => (r.author_login.as_deref(), gic_proto::AuthorKind::Unknown),
     }
 }
 
@@ -486,16 +486,16 @@ pub struct LandedView {
     query: Option<FilterLine<LandedRow>>,
     facets: facets::Picker,
     /// The values the session sent, for the filter's popup (NEX-179).
-    values: std::sync::Arc<ngt_core::complete::Values>,
+    values: std::sync::Arc<gic_core::complete::Values>,
     /// The scope (NEX-321): the session reads the feed under it.
-    scope: ngt_core::scope::Active,
+    scope: gic_core::scope::Active,
     /// The viewer's login, once the account is known (NEX-441).
     me: Option<String>,
     /// What is followed, by repo and number, for `is:followed` (NEX-438).
     /// `None`: not known whole.
-    follows: Option<ngt_core::followed::Refs>,
+    follows: Option<gic_core::followed::Refs>,
     /// The scope the feed on screen was read under.
-    read_under: ngt_core::scope::Active,
+    read_under: gic_core::scope::Active,
     passing: usize,
     /// A row shown has a known PR: `d` keeps its cell on the others
     /// (NEX-280). Set where the rows are built, never in a frame.
@@ -511,7 +511,7 @@ pub struct LandedView {
     /// The quick filter on screen, its query per tab, and how many rows
     /// each would show with the `/` filter (NEX-262).
     tab: usize,
-    tab_queries: Vec<ngt_core::filter::Query<LandedRow>>,
+    tab_queries: Vec<gic_core::filter::Query<LandedRow>>,
     tab_counts: [usize; TABS.len()],
     /// Landings a sync changed (NEX-255): marked until selected, and
     /// their tints (why, and when the fade started).
@@ -539,7 +539,7 @@ pub struct LandedView {
     /// The looks this view opened with: refreshes keep its window and
     /// marks (NEX-380, as activity's NEX-60). `None` until the first
     /// answer, and again when the view comes back after the user left it.
-    pinned: Option<Option<ngt_core::events::Looks>>,
+    pinned: Option<Option<gic_core::events::Looks>>,
 }
 
 /// A landed commit's CI as a word (also in the path view, NEX-285). One
@@ -572,7 +572,7 @@ pub(crate) fn ci_label(ci: Ci, t: &Theme) -> (String, Style) {
 
 /// The range a median covers when its runs list does not reach back to the
 /// window's start (#663): `of 5 days `, in hours under two days. Else empty.
-fn covered(took: &ngt_core::landed::Took, feed: &ngt_core::landed::Feed, now_ms: i64) -> String {
+fn covered(took: &gic_core::landed::Took, feed: &gic_core::landed::Feed, now_ms: i64) -> String {
     const HOUR: i64 = 3_600_000;
     let Some(from) = took.from_ms.filter(|from| *from > feed.since_ms) else {
         return String::new();
@@ -781,7 +781,7 @@ fn cancelled_words(r: &LandedRow) -> Option<String> {
 
 /// Checks beyond the push and merge-queue workflows that failed
 /// (NEX-333): other CI apps and commit statuses, by name. Host text.
-pub(super) fn checks_words(checks: &[ngt_core::landed::FailedCheck]) -> Option<String> {
+pub(super) fn checks_words(checks: &[gic_core::landed::FailedCheck]) -> Option<String> {
     (!checks.is_empty()).then(|| {
         checks
             .iter()
@@ -809,7 +809,7 @@ fn local(ms: i64, tz: &TimeZone) -> Option<jiff::ZonedDateTime> {
 impl LandedView {
     /// The scope whose people terms the feed follows (NEX-320): none for
     /// a repo asked outside it.
-    fn people_scope(&self) -> Option<&ngt_core::scope::Scope> {
+    fn people_scope(&self) -> Option<&gic_core::scope::Scope> {
         let repo = self.filter.repo.as_deref();
         self.scope
             .scope()
@@ -837,10 +837,10 @@ impl LandedView {
             query: None,
             facets: facets::Picker::default(),
             values: std::sync::Arc::default(),
-            scope: ngt_core::scope::Active::Off,
+            scope: gic_core::scope::Active::Off,
             me: None,
             follows: None,
-            read_under: ngt_core::scope::Active::Off,
+            read_under: gic_core::scope::Active::Off,
             passing: 0,
             any_pr: false,
             any_closes: false,
@@ -849,7 +849,7 @@ impl LandedView {
             tab: 0,
             tab_queries: TABS
                 .iter()
-                .map(|(_, q)| ngt_core::filter::Query::parse(q).expect("a tab's query parses"))
+                .map(|(_, q)| gic_core::filter::Query::parse(q).expect("a tab's query parses"))
                 .collect(),
             tab_counts: [0; TABS.len()],
             marks: Default::default(),
@@ -882,7 +882,7 @@ impl LandedView {
     }
 
     /// The window's checks (NEX-316), red now first.
-    fn checks(&self) -> &[ngt_core::landed::health::Check] {
+    fn checks(&self) -> &[gic_core::landed::health::Check] {
         self.feed
             .as_ref()
             .and_then(|f| f.facts.as_ref())
@@ -890,7 +890,7 @@ impl LandedView {
     }
 
     /// The check the cursor is on, on the Health tab.
-    fn chosen_check(&self) -> Option<&ngt_core::landed::health::Check> {
+    fn chosen_check(&self) -> Option<&gic_core::landed::health::Check> {
         self.on_health()
             .then(|| self.checks().get(self.health.at()))
             .flatten()
@@ -932,8 +932,8 @@ impl LandedView {
         self.pane.on()
     }
 
-    fn facet_data(&self) -> ngt_core::filter::Facets {
-        let facets = ngt_core::filter::Facets::for_rows(
+    fn facet_data(&self) -> gic_core::filter::Facets {
+        let facets = gic_core::filter::Facets::for_rows(
             self.rows.iter().filter_map(|row| match row {
                 Row::Commit(i) => self.feed.as_ref()?.rows.get(*i),
                 _ => None,
@@ -971,19 +971,19 @@ impl LandedView {
     /// enough back to hold it, with the cursor on it once it arrives.
     pub fn at(repo: &str, oid: &str, landed_at_ms: i64, now_ms: i64, tz: TimeZone) -> Self {
         // Whole days, one more than it takes (the header reads "last 4
-        // days"), at most as far as ngt keeps; all of it before the first
+        // days"), at most as far as gic keeps; all of it before the first
         // frame gave the time.
         const DAY_MS: u64 = 24 * 3_600_000;
         let back = u64::try_from(now_ms.saturating_sub(landed_at_ms)).unwrap_or(0);
         let since = if now_ms == 0 {
-            ngt_core::landed::REACH
+            gic_core::landed::REACH
         } else {
             std::time::Duration::from_millis((back.div_ceil(DAY_MS) + 1) * DAY_MS)
-                .min(ngt_core::landed::REACH)
+                .min(gic_core::landed::REACH)
         };
         let mut view = Self::new(
             Filter {
-                limit: ngt_core::landed::FEED_LIMIT,
+                limit: gic_core::landed::FEED_LIMIT,
                 repo: Some(repo.to_owned()),
                 since: Since::Ago(since),
             },
@@ -1033,7 +1033,7 @@ impl LandedView {
         let Some(old) = self.feed.as_ref().filter(|o| o.filter == feed.filter) else {
             return;
         };
-        let changed = ngt_core::changes::landed(&old.rows, &feed.rows, self.now_ms.get());
+        let changed = gic_core::changes::landed(&old.rows, &feed.rows, self.now_ms.get());
         let listed: std::collections::HashSet<(&str, &str)> = feed
             .rows
             .iter()
@@ -1192,7 +1192,7 @@ impl LandedView {
         let mut passing = 0;
         let (mut any_pr, mut any_open, mut any_closes) = (false, false, false);
         let mut counts = [0; TABS.len()];
-        let mut heads = ngt_core::landed::Heads::new(feed);
+        let mut heads = gic_core::landed::Heads::new(feed);
         for (i, r) in feed
             .rows
             .iter()
@@ -1569,7 +1569,7 @@ impl LandedView {
             }
         }
         // NEX-356: a check can be the one red the longest too.
-        let checks: Vec<ngt_core::landed::FailedCheck> = b
+        let checks: Vec<gic_core::landed::FailedCheck> = b
             .tip
             .failed_checks
             .iter()
@@ -1648,7 +1648,7 @@ impl LandedView {
         if s.tag.prerelease {
             text.push_str(" (pre)");
         }
-        if r.source == Some(ngt_core::landed::TagSource::Releases) {
+        if r.source == Some(gic_core::landed::TagSource::Releases) {
             text.push_str(&format!(
                 " · released {}",
                 super::feed::when(s.tag.at_ms, ctx.now_ms, &self.tz)
@@ -1683,8 +1683,8 @@ impl LandedView {
     /// wait first, and how many are not known. A repo with no release
     /// says nothing, as a repo where nothing landed in reach.
     fn unreleased_line(&self, f: &Feed, ctx: &Ctx<'_>, cols: usize) -> Option<Line<'static>> {
-        use ngt_core::landed::{NotKnown, Unreleased};
-        use ngt_core::release_rhythm::{Fit, Rhythm};
+        use gic_core::landed::{NotKnown, Unreleased};
+        use gic_core::release_rhythm::{Fit, Rhythm};
         let t = ctx.theme;
         let releases = &f.facts.as_ref()?.releases;
         // One repo in scope: a filter, or a world of one. A world where
@@ -1694,7 +1694,7 @@ impl LandedView {
         // A read cut at its limit left older rows out: the rows read that
         // wait are a floor, and a floor of 0 says nothing.
         let cut = (f.rows.len() as u64) < f.total;
-        let since = |repo: &str, w: &ngt_core::landed::Waiting, read_failed: bool| {
+        let since = |repo: &str, w: &gic_core::landed::Waiting, read_failed: bool| {
             let mut spans = vec![
                 Span::raw(w.commits.to_string()),
                 Span::styled(
@@ -1850,7 +1850,7 @@ impl LandedView {
     pub(crate) fn preview_key(row: &LandedRow) -> Option<super::preview::Key> {
         use super::preview::Key;
         match row.pr {
-            PrLink::Pr(number) => Some(Key::Number(ngt_core::session::PrNumber {
+            PrLink::Pr(number) => Some(Key::Number(gic_core::session::PrNumber {
                 repo: row.repo.clone(),
                 number,
             })),
@@ -2059,7 +2059,7 @@ impl LandedView {
 
     /// Where a red workflow turned red and what changed since it was
     /// green (NEX-68), after its name.
-    fn red_words(&self, w: &ngt_core::landed::RedWorkflow, now_ms: i64) -> String {
+    fn red_words(&self, w: &gic_core::landed::RedWorkflow, now_ms: i64) -> String {
         let short = |s: &str| s.chars().take(7).collect::<String>();
         let mut text = match (&w.last_green, &w.red_since) {
             (None, _) => match w.runs_from_ms.and_then(|ms| local(ms, &self.tz)) {
@@ -2139,7 +2139,7 @@ impl LandedView {
         let (who, kind) = author_of(row);
         let (by, bare) = (
             super::text::author(who, kind, ctx.me),
-            super::text::author(who, ngt_proto::AuthorKind::Unknown, None),
+            super::text::author(who, gic_proto::AuthorKind::Unknown, None),
         );
         let at = details.len();
         details.push(format!("by {by}"));
@@ -2578,7 +2578,7 @@ impl LandedView {
 /// list is not whole; `fixes ? not known` with none known. `None`: a
 /// whole list with no issue, which says nothing (never "none" or 0).
 pub(crate) fn fixes_words(
-    f: &ngt_core::landed::ReleaseFixes,
+    f: &gic_core::landed::ReleaseFixes,
     repo: &str,
     unknown: &str,
 ) -> Option<String> {
@@ -2612,7 +2612,7 @@ pub(crate) fn fixes_words(
 /// Who merged a landing: the feed gives a login alone, with GitHub's own
 /// `[bot]` for an app.
 fn merger(login: &str, me: Option<&str>) -> String {
-    super::text::author(Some(login), ngt_proto::AuthorKind::Unknown, me)
+    super::text::author(Some(login), gic_proto::AuthorKind::Unknown, me)
 }
 
 /// `closes #1190`, `closes cli/go-gh#12`, `closes #1190 +2` (NEX-422):
@@ -2755,8 +2755,8 @@ fn hour_lines(f: &Feed, ctx: &Ctx<'_>, cols: usize) -> Vec<Line<'static>> {
 fn window_secs(f: &Feed) -> u64 {
     match f.filter.since {
         Since::Ago(d) => d.as_secs(),
-        Since::LastLooked if by_mapping(f) => ngt_core::landed::REACH.as_secs(),
-        Since::LastLooked => ngt_core::landed::DEFAULT_SINCE.as_secs(),
+        Since::LastLooked if by_mapping(f) => gic_core::landed::REACH.as_secs(),
+        Since::LastLooked => gic_core::landed::DEFAULT_SINCE.as_secs(),
     }
 }
 
@@ -2922,7 +2922,7 @@ impl Component for LandedView {
             stale_after_ms: feeds_stale_after_ms(),
             ended_ms: f.and_then(|f| f.sync_ended_ms),
             // A repo of my world that never synced (NEX-144); a repo
-            // asked for that ngt does not read (NEX-337).
+            // asked for that gic does not read (NEX-337).
             // Short: it must fit the header's usual room after
             // "updating · " (NEX-231).
             no_age: f.map(|f| {
@@ -3102,14 +3102,14 @@ impl Component for LandedView {
             .chosen()
             .and_then(Self::preview_key)
             .filter(|key| self.preview_on() && !self.preview.holds(key));
-        let want: Vec<ngt_core::cache::PrefetchWant> = ahead
+        let want: Vec<gic_core::cache::PrefetchWant> = ahead
             .into_iter()
             .filter_map(|at| {
                 let row = self.commit_at(at)?;
                 let PrLink::Pr(number) = row.pr else {
                     return None;
                 };
-                (Self::preview_key(row) != skip).then(|| ngt_core::cache::PrefetchWant::Number {
+                (Self::preview_key(row) != skip).then(|| gic_core::cache::PrefetchWant::Number {
                     repo: row.repo.clone(),
                     number,
                 })
@@ -3203,7 +3203,7 @@ impl Component for LandedView {
         })
     }
 
-    fn place_note(&self, now_ms: i64, scope: &ngt_core::scope::Active) -> Option<String> {
+    fn place_note(&self, now_ms: i64, scope: &gic_core::scope::Active) -> Option<String> {
         // A branch never read can be red: no count then.
         let f = (self.feed.as_ref()).filter(|f| f.unsynced == 0 && self.read_under == *scope)?;
         let m = &f.facts.as_ref()?.main;
@@ -3220,8 +3220,8 @@ impl Component for LandedView {
         Some(self.refresh())
     }
 
-    fn feed_on_screen(&self) -> Option<ngt_core::events::OnScreen> {
-        Some(ngt_core::events::OnScreen {
+    fn feed_on_screen(&self) -> Option<gic_core::events::OnScreen> {
+        Some(gic_core::events::OnScreen {
             repo: self.filter.repo.clone(),
         })
     }
@@ -3231,7 +3231,7 @@ impl Component for LandedView {
     }
 
     /// A landed view of one repo reads it whatever the scope (NEX-321).
-    fn outside_scope(&self, scope: &ngt_core::scope::Scope) -> bool {
+    fn outside_scope(&self, scope: &gic_core::scope::Scope) -> bool {
         self.filter.repo.as_deref().is_some_and(|r| !scope.holds(r))
     }
 
@@ -3437,7 +3437,7 @@ impl Component for LandedView {
             Update::Reading(r) => self.reading = r.feeds,
             // `is:followed` (NEX-438) of the rows on screen.
             Update::Followed(view) => {
-                self.follows = ngt_core::followed::Refs::of(view);
+                self.follows = gic_core::followed::Refs::of(view);
                 let changed = (self.feed.as_mut())
                     .is_some_and(|feed| feed.mark_followed(self.follows.as_ref()));
                 if !changed {
@@ -3587,7 +3587,7 @@ impl Component for LandedView {
             return;
         }
         if feed.rows.is_empty() {
-            // Repos not read yet, or a repo ngt does not read (NEX-337).
+            // Repos not read yet, or a repo gic does not read (NEX-337).
             let unread = super::feed::Unread {
                 repo: feed.filter.repo.as_deref(),
                 asked: feed.asked,

@@ -4,7 +4,7 @@
     scripts/metrics.py read   OWNER/REPO FILE   read GitHub, add to FILE
     scripts/metrics.py report FILE              the last weeks, as a table
 
-ngt sends no telemetry. GitHub counts views, clones and release downloads
+gic sends no telemetry. GitHub counts views, clones and release downloads
 by itself, but shows views and clones for the last 14 days only: run
 `read` at least every 13 days, or days are lost. The report names the
 days that no read covered.

@@ -3,11 +3,11 @@
 
 use std::time::Duration;
 
+use gic_core::ErrorCode;
+use gic_core::provider::Provider;
+use gic_github::{Client, GitHub, Pacing};
+use gic_proto::{CiState, PrState, ReviewDecision};
 use httpmock::{HttpMockRequest, HttpMockResponse, Mock, MockServer, Then, When};
-use ngt_core::ErrorCode;
-use ngt_core::provider::Provider;
-use ngt_github::{Client, GitHub, Pacing};
-use ngt_proto::{CiState, PrState, ReviewDecision};
 use secrecy::SecretString;
 use serde_json::{Value, json};
 
@@ -172,7 +172,7 @@ async fn maps_a_search_answer_exactly() {
         (1, "PR_node1", PrState::Open)
     );
     assert_eq!(p.author_login.as_deref(), Some("octocat"));
-    assert_eq!(p.author_kind, ngt_proto::AuthorKind::User);
+    assert_eq!(p.author_kind, gic_proto::AuthorKind::User);
     assert_eq!(p.comments_count, 3);
     assert_eq!(p.labels[0].name, "bug");
     assert_eq!(p.created_at_ms, 1_789_891_200_000); // 2026-09-20T08:00:00Z
@@ -191,7 +191,7 @@ async fn maps_a_search_answer_exactly() {
     let d = p.details.as_ref().unwrap();
     assert_eq!((d.review_decision, d.ci_state), (None, None));
 
-    assert_eq!(r.prs[2].author_kind, ngt_proto::AuthorKind::Bot);
+    assert_eq!(r.prs[2].author_kind, gic_proto::AuthorKind::Bot);
     mock.assert_async().await;
 }
 
@@ -298,7 +298,7 @@ async fn unknown_enum_values_leave_only_that_field_unknown() {
     assert_eq!(first.review_decision, None);
     assert!(
         !first.review_known,
-        "a decision new to ngt is unknown, not none"
+        "a decision new to gic is unknown, not none"
     );
     let review = first.my_review.clone().flatten().expect("the review stays");
     assert_eq!(
@@ -473,10 +473,10 @@ async fn follows_pages_and_marks_capped_results_incomplete() {
 /// A terminal cursor alone cannot prove that an uncapped search is whole.
 #[tokio::test]
 async fn a_short_search_does_not_remove_members_it_did_not_return() {
-    use ngt_core::cache::{Cache, Owner, SectionFetch};
-    use ngt_proto::{AccountId, Host};
+    use gic_core::cache::{Cache, Owner, SectionFetch};
+    use gic_proto::{AccountId, Host};
     let (server, gh) = setup().await;
-    let root = std::env::temp_dir().join(format!("ngt-short-search-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("gic-short-search-{}", std::process::id()));
     let owner = Owner {
         account: AccountId {
             host: Host::github_com(),
@@ -494,7 +494,7 @@ async fn a_short_search_does_not_remove_members_it_did_not_return() {
         "commits":{"nodes":[{"commit":{"oid":head,"statusCheckRollup":null}}]}}),
         )
     };
-    let store = |found: ngt_core::provider::SearchResult, at| {
+    let store = |found: gic_core::provider::SearchResult, at| {
         let cache = cache.clone();
         async move {
             cache
@@ -622,12 +622,12 @@ async fn a_paged_search_reads_a_small_first_page_and_tells_each_page() {
         })
         .await;
     let told = std::sync::Mutex::new(Vec::new());
-    let each = |prs: &[ngt_core::cache::PrRecord]| {
+    let each = |prs: &[gic_core::cache::PrRecord]| {
         told.lock()
             .unwrap()
             .push(prs.iter().map(|p| p.number).collect::<Vec<_>>());
     };
-    let paging = ngt_core::provider::Paging {
+    let paging = gic_core::provider::Paging {
         first: Some(10),
         pages: None,
         each: Some(&each),
@@ -671,7 +671,7 @@ async fn rate_limits_are_reported_with_the_wait_and_not_retried() {
     assert_eq!(err.code(), ErrorCode::RateLimited);
     assert!(matches!(
         err,
-        ngt_core::Error::RateLimited {
+        gic_core::Error::RateLimited {
             retry_after_secs: 42,
             ..
         }
@@ -936,7 +936,7 @@ mod access {
         }
     }
 
-    /// Every REST call asks for the API version whose shapes ngt reads.
+    /// Every REST call asks for the API version whose shapes gic reads.
     #[tokio::test]
     async fn rest_calls_pin_the_api_version() {
         let (server, gh) = setup().await;
@@ -1013,7 +1013,7 @@ async fn redirects_are_never_followed() {
 /// the REST API"): followed once, on this host alone.
 #[tokio::test]
 async fn a_renamed_repo_is_read_under_its_name_now() {
-    use ngt_core::provider::Provider as _;
+    use gic_core::provider::Provider as _;
     let (server, gh) = setup().await;
     let other = MockServer::start_async().await;
     let moved = |from: &'static str, to: String| {
@@ -1205,9 +1205,9 @@ async fn a_user_request_does_not_wait_for_background_ones() {
     let b2 = tokio::spawn(ask(&client, "b2"));
     pause().await;
     // Task-locals do not cross `spawn`: the lane is set inside the task.
-    let u = tokio::spawn(ngt_core::provider::as_user(ask(&client, "u")));
+    let u = tokio::spawn(gic_core::provider::as_user(ask(&client, "u")));
     pause().await;
-    let u2 = tokio::spawn(ngt_core::provider::as_user(ask(&client, "u2")));
+    let u2 = tokio::spawn(gic_core::provider::as_user(ask(&client, "u2")));
     for task in [a, b1, b2, u, u2] {
         task.await.unwrap();
     }
@@ -1228,7 +1228,7 @@ async fn a_user_request_does_not_wait_for_background_ones() {
 /// asked last.
 #[tokio::test]
 async fn the_newest_user_ask_goes_first() {
-    use ngt_core::provider::as_user;
+    use gic_core::provider::as_user;
     let (_server, client, seen) = arrivals(Duration::from_millis(200), Duration::ZERO).await;
     let pause = || tokio::time::sleep(Duration::from_millis(20));
     let first = tokio::spawn(as_user(ask(&client, "first")));
@@ -1253,8 +1253,8 @@ async fn the_walks_next_page_goes_before_a_queued_background_request() {
     let pages = {
         let client = std::sync::Arc::clone(&client);
         // Task-locals do not cross `spawn`: the walk is set inside the task.
-        let walk = ngt_core::provider::Walk::new();
-        tokio::spawn(ngt_core::provider::as_walk(&walk, async move {
+        let walk = gic_core::provider::Walk::new();
+        tokio::spawn(gic_core::provider::as_walk(&walk, async move {
             for n in ["page 1", "page 2", "page 3"] {
                 ask(&client, n).await;
             }
@@ -1275,10 +1275,10 @@ async fn the_walks_next_page_goes_before_a_queued_background_request() {
 #[tokio::test]
 async fn a_walk_that_ended_its_priority_takes_turns() {
     let (_server, client, seen) = arrivals(Duration::from_millis(200), Duration::ZERO).await;
-    let walk = ngt_core::provider::Walk::new();
+    let walk = gic_core::provider::Walk::new();
     let pages = {
         let (client, walk2) = (std::sync::Arc::clone(&client), walk.clone());
-        tokio::spawn(ngt_core::provider::as_walk(&walk, async move {
+        tokio::spawn(gic_core::provider::as_walk(&walk, async move {
             for n in ["page 1", "page 2", "page 3"] {
                 ask(&client, n).await;
                 if n == "page 2" {
@@ -1302,7 +1302,7 @@ async fn a_walk_that_ended_its_priority_takes_turns() {
 async fn starts_keep_the_minimum_gap() {
     let gap = Duration::from_millis(100);
     let (_server, client, seen) = arrivals(Duration::ZERO, gap).await;
-    let user = |n: &str| ngt_core::provider::as_user(ask(&client, n));
+    let user = |n: &str| gic_core::provider::as_user(ask(&client, n));
     tokio::join!(
         ask(&client, "a"),
         user("b"),
@@ -1359,7 +1359,7 @@ async fn graphql_rate_limits_use_the_reset_header() {
             then.status(200).header("x-ratelimit-remaining", "0").header("x-ratelimit-reset", reset.to_string().as_str()).json_body(json!({ "errors": [ { "type": "RATE_LIMITED", "message": "API rate limit exceeded" } ] }));
         })
         .await;
-    let ngt_core::Error::RateLimited {
+    let gic_core::Error::RateLimited {
         retry_after_secs, ..
     } = gh.search_prs("q").await.unwrap_err()
     else {
@@ -1512,7 +1512,7 @@ async fn a_bare_429_is_a_rate_limit_of_a_minute() {
     assert!(
         matches!(
             err,
-            ngt_core::Error::RateLimited {
+            gic_core::Error::RateLimited {
                 retry_after_secs: 60,
                 ..
             }
@@ -1679,7 +1679,7 @@ mod thread_pages {
         assert_eq!((d.threads.len(), d.threads_total), (150, 5000));
         detail.assert_async().await;
         pages
-            .assert_calls_async(ngt_github::detail::THREAD_PAGES)
+            .assert_calls_async(gic_github::detail::THREAD_PAGES)
             .await;
     }
 
@@ -1689,7 +1689,7 @@ mod thread_pages {
     #[tokio::test]
     async fn thread_pages_stop_once_the_comments_fill_the_budget() {
         let (server, gh) = setup().await;
-        let per = ngt_github::detail::MORE_THREADS_BELOW / 100;
+        let per = gic_github::detail::MORE_THREADS_BELOW / 100;
         let mut first = threads(150, 0..0, Some(CURSOR));
         first["nodes"] = (0..100).map(|n| thread_of(n, per)).collect();
         let (id, detail) = detail(&server, first).await;
@@ -1781,7 +1781,7 @@ mod required_checks {
     /// field off, and every single-PR read switches it on.
     #[test]
     fn only_a_read_of_one_pr_asks() {
-        use ngt_github::detail;
+        use gic_github::detail;
         for q in [
             detail::QUERY,
             detail::QUERY_NO_STACK,
@@ -1799,8 +1799,8 @@ mod required_checks {
 
 mod writes {
     use super::*;
-    use ngt_core::review::{PendingReview, Reviewer, Write, WriteContext, WriteKind, WriteTarget};
-    use ngt_proto::{Host, PrId, PrRef};
+    use gic_core::review::{PendingReview, Reviewer, Write, WriteContext, WriteKind, WriteTarget};
+    use gic_proto::{Host, PrId, PrRef};
 
     fn write(kind: WriteKind, pending: Option<PendingReview>) -> Write {
         Write {
@@ -1964,15 +1964,15 @@ mod writes {
     /// A ready PR whose repo merges as `queue` says, for `merge_how`.
     fn merge_write(
         queue: bool,
-        verdict: ngt_core::merge::Verdict,
-        blockers: Vec<ngt_core::merge::Blocker>,
+        verdict: gic_core::merge::Verdict,
+        blockers: Vec<gic_core::merge::Blocker>,
     ) -> Write {
-        use ngt_core::review::{MergeContext, MergeLine, MergeMethod};
+        use gic_core::review::{MergeContext, MergeLine, MergeMethod};
         let mut w = write(WriteKind::Merge, None);
         w.body = None;
         w.reviewer = None;
         w.target.thread = None;
-        w.context.state = Some(ngt_proto::PrState::Open);
+        w.context.state = Some(gic_proto::PrState::Open);
         w.context.merge = Some(MergeContext {
             base: "trunk".into(),
             queue,
@@ -1997,7 +1997,7 @@ mod writes {
     /// repo can assign (the viewer is the only one, so nobody is left).
     #[tokio::test]
     async fn the_merge_context_is_mapped() {
-        use ngt_core::review::{MergeContext, MergeMethod};
+        use gic_core::review::{MergeContext, MergeMethod};
         let (server, gh) = setup().await;
         let mock = server
             .mock_async(|when, then| {
@@ -2008,7 +2008,7 @@ mod writes {
             })
             .await;
         let ctx = gh.write_context("PR_2", Some("lena")).await.unwrap();
-        assert_eq!(ctx.state, Some(ngt_proto::PrState::Open));
+        assert_eq!(ctx.state, Some(gic_proto::PrState::Open));
         assert_eq!(
             ctx.merge,
             Some(MergeContext {
@@ -2033,7 +2033,7 @@ mod writes {
     /// and the method; the queue and auto-merge get their own mutation.
     #[tokio::test]
     async fn a_merge_is_bound_to_the_head_and_takes_the_repos_way() {
-        use ngt_core::merge::{Blocker, Verdict};
+        use gic_core::merge::{Blocker, Verdict};
         let (server, gh) = setup().await;
         let mock1 = server
             .mock_async(|when, then| {
@@ -2079,7 +2079,7 @@ mod writes {
     /// is not "again later" (NEX-196).
     #[tokio::test]
     async fn merge_close_and_reopen_refusals_carry_the_hosts_words() {
-        use ngt_core::merge::{Blocker, Verdict};
+        use gic_core::merge::{Blocker, Verdict};
         for (kind, answer, words) in [
             (
                 WriteKind::Merge,
@@ -2250,7 +2250,7 @@ mod writes {
 
 mod since_review {
     use super::*;
-    use ngt_core::review::{FileChangeKind, ReviewedAt};
+    use gic_core::review::{FileChangeKind, ReviewedAt};
 
     fn oid(c: char) -> String {
         c.to_string().repeat(40)
@@ -2439,7 +2439,7 @@ async fn the_viewers_review_is_null_missing_or_complete() {
 /// does not fail the page: stacks are a public preview.
 #[tokio::test]
 async fn a_stack_place_is_read_null_missing_or_unknown() {
-    use ngt_core::stack::Place;
+    use gic_core::stack::Place;
     let (server, gh) = setup().await;
     let stack = json!({ "number": 14457, "size": 7, "baseRefName": "trunk" });
     server
@@ -2512,7 +2512,7 @@ async fn read_by_viewer_is_read_null_or_missing() {
 /// GitHub gave none. Missing: not asked, so the stored value stays.
 #[tokio::test]
 async fn auto_merge_is_read_with_the_list() {
-    use ngt_core::merge::AutoMerge;
+    use gic_core::merge::AutoMerge;
     let (server, gh) = setup().await;
     server
         .mock_async(|when, then| {
@@ -2558,8 +2558,8 @@ async fn auto_merge_is_read_with_the_list() {
 /// search and the read by ID map them the same way.
 #[tokio::test]
 async fn size_and_mergeable_come_from_the_list_fields() {
-    use ngt_core::cache::Size;
-    use ngt_proto::Mergeable;
+    use gic_core::cache::Size;
+    use gic_proto::Mergeable;
     let fixture: Value =
         serde_json::from_str(include_str!("fixtures/list_mergeable_states.json")).unwrap();
     let nodes = fixture["data"]["nodes"].as_array().unwrap().clone();
@@ -2604,7 +2604,7 @@ async fn size_and_mergeable_come_from_the_list_fields() {
             Some(Some(Mergeable::Unknown)),
         ),
     ];
-    let got = |prs: Vec<ngt_core::cache::PrRecord>| {
+    let got = |prs: Vec<gic_core::cache::PrRecord>| {
         prs.into_iter()
             .map(|p| {
                 let d = p.details.unwrap();
@@ -2635,10 +2635,10 @@ async fn size_and_mergeable_come_from_the_list_fields() {
 }
 
 /// NEX-160: not asked is unknown (`None`), never "no conflicts" or 0; an
-/// answer ngt cannot read is unknown too.
+/// answer gic cannot read is unknown too.
 #[tokio::test]
 async fn size_and_mergeable_not_asked_or_new_stay_unknown() {
-    use ngt_proto::Mergeable;
+    use gic_proto::Mergeable;
     let (server, gh) = setup().await;
     server
         .mock_async(|when, then| {
@@ -2678,7 +2678,7 @@ async fn size_and_mergeable_not_asked_or_new_stay_unknown() {
 
 mod files {
     use super::*;
-    use ngt_core::diff::FileStatus;
+    use gic_core::diff::FileStatus;
 
     const PULL: &str = "/repos/torbenlabs97/ngt-sandbox/pulls/2";
     /// The head and base of cli/cli#14727 (NEX-217, 2026-10-23).
@@ -2790,7 +2790,7 @@ mod files {
         assert!(d.blob_oids_known);
         for f in &d.files {
             if let Some(p) = &f.patch {
-                ngt_core::diff::parse_patch(p).unwrap();
+                gic_core::diff::parse_patch(p).unwrap();
             }
         }
         mock.assert_calls_async(0).await;
@@ -2864,7 +2864,7 @@ mod blobs {
     //! a blob, `null` for a missing one, and a truncated text.
 
     use super::*;
-    use ngt_core::diff::Blob;
+    use gic_core::diff::Blob;
 
     fn oid(n: u32) -> String {
         format!("{n:040x}")
@@ -2978,7 +2978,7 @@ mod blobs {
 
 mod activity {
     use super::*;
-    use ngt_core::events::ActivityPage;
+    use gic_core::events::ActivityPage;
 
     const PATH: &str = "/repositories/212613049/activity";
 
@@ -3014,10 +3014,10 @@ mod activity {
     /// NEX-376: the actor's REST `type` is its kind. A real answer
     /// (cli/cli, 2026-11-12): Dependabot, GitHub Actions and Copilot are
     /// `Bot`, a person `User`. GraphQL's `__typename` said the same for
-    /// each account. A type ngt does not know, or none, is not known.
+    /// each account. A type gic does not know, or none, is not known.
     #[tokio::test]
     async fn an_actors_type_is_its_kind() {
-        use ngt_proto::AuthorKind::{Bot, Unknown, User};
+        use gic_proto::AuthorKind::{Bot, Unknown, User};
         let (server, gh) = setup().await;
         let mut body: Value =
             serde_json::from_str(include_str!("fixtures/activity_cli_bots.json")).unwrap();
@@ -3144,7 +3144,7 @@ mod activity {
 /// Actions runs. Shapes cut from real cli/cli answers (2026-09-26).
 mod landed {
     use super::*;
-    use ngt_core::landed::{MainCommit, PrLink, RunsPage, Tag, TagSource};
+    use gic_core::landed::{MainCommit, PrLink, RunsPage, Tag, TagSource};
 
     const TIP: &str = "9b031151a825bda919203c5202876a725d637368";
     const PARENT: &str = "babd691446b9c935574771ef31e85e88f1362e4a";
@@ -3181,7 +3181,7 @@ mod landed {
                 parent: Some(GRAND.into()),
                 headline: "Merge pull request #14517 from cli/bagtoad/readme-seo".into(),
                 author_login: None,
-                reverts: ngt_core::landed::RevertRead::None,
+                reverts: gic_core::landed::RevertRead::None,
                 committed_at_ms: None,
             }
         );
@@ -3217,7 +3217,7 @@ mod landed {
                 ("9eb4db2", None)
             ]
         );
-        assert_eq!(h.commits[2].reverts, ngt_core::landed::RevertRead::None);
+        assert_eq!(h.commits[2].reverts, gic_core::landed::RevertRead::None);
         // The merge's first parent stays its first parent.
         assert_eq!(
             h.commits[0].parent.as_deref(),
@@ -3225,7 +3225,7 @@ mod landed {
         );
     }
 
-    /// #726: a revert that ngt cannot read for sure is not known, never
+    /// #726: a revert that gic cannot read for sure is not known, never
     /// "reverts nothing" or only its first commit. Real commits, read
     /// with `object(expression:)` on 2026-11-26, each alone on a page:
     /// cli/cli 5a46c1c names an abbreviated ID, microsoft/vscode 503e5dc
@@ -3233,8 +3233,8 @@ mod landed {
     /// body). vscode 9269826 is a squash of three reverts with whole IDs:
     /// it reverts each (#831).
     #[tokio::test]
-    async fn a_revert_ngt_cannot_read_is_not_known() {
-        use ngt_core::landed::RevertRead;
+    async fn a_revert_gic_cannot_read_is_not_known() {
+        use gic_core::landed::RevertRead;
         // #831: the squash names three whole IDs, and reverts each.
         let squash = RevertRead::Commits(vec![
             "5928613aa161553aa4a1beb17a3850da89d17169".into(),
@@ -3341,7 +3341,7 @@ mod landed {
         let (server, gh) = setup().await;
         let answer: Value =
             serde_json::from_str(include_str!("fixtures/default_branch_tip_cli.json")).unwrap();
-        let query = ngt_github::landed::DEFAULT_TIP;
+        let query = gic_github::landed::DEFAULT_TIP;
         let mock1 = server
             .mock_async(|when, then| {
                 when.method("POST").json_body_includes(
@@ -3353,7 +3353,7 @@ mod landed {
         // 2026-12-04T18:58:56Z.
         assert_eq!(
             gh.default_tip("R_1").await.unwrap(),
-            Some(ngt_core::landed::DefaultTip {
+            Some(gic_core::landed::DefaultTip {
                 branch: "trunk".into(),
                 committed_at_ms: 1_796_410_736_000,
             })
@@ -3402,7 +3402,7 @@ mod landed {
         };
         let mock1 = server
             .mock_async(|when, then| {
-                when.method("POST").json_body_includes(json!({ "query": ngt_github::landed::ANCESTORS, "variables": { "id": "R_1", "oid": t } }).to_string());
+                when.method("POST").json_body_includes(json!({ "query": gic_github::landed::ANCESTORS, "variables": { "id": "R_1", "oid": t } }).to_string());
                 then.status(200).json_body(history(&[&t, &a, &b]));
             })
             .await;
@@ -3410,7 +3410,7 @@ mod landed {
             gh.ancestors("R_1", &t).await.unwrap(),
             Some(vec![t.clone(), a.clone(), b.clone()])
         );
-        assert!(!ngt_github::landed::ANCESTORS.contains("message"));
+        assert!(!gic_github::landed::ANCESTORS.contains("message"));
 
         let mock2 = server
             .mock_async(|when, then| {
@@ -3650,7 +3650,7 @@ mod landed {
             .workflow_runs(212_613_049, "push", "trunk", "2026-09-04", 1, None)
             .await
             .unwrap();
-        let ngt_core::landed::RunsPage::Page { runs, .. } = page else {
+        let gic_core::landed::RunsPage::Page { runs, .. } = page else {
             panic!("a page");
         };
         let r = &runs[0];
@@ -3688,7 +3688,7 @@ mod landed {
             .workflow_runs(212_613_049, "push", "trunk", "2026-09-04", 1, None)
             .await
             .unwrap();
-        let ngt_core::landed::RunsPage::Page { runs, .. } = page else {
+        let gic_core::landed::RunsPage::Page { runs, .. } = page else {
             panic!("a page");
         };
         assert_eq!((runs[0].attempt, runs[0].attempt_given), (1, false));
@@ -3738,10 +3738,10 @@ mod landed {
         // whether a person reviewed it.
         assert_eq!(
             got[0].facts,
-            Some(ngt_core::landed::PrFacts {
+            Some(gic_core::landed::PrFacts {
                 title: "Fix the pager".into(),
                 author_login: Some("renovate".into()),
-                author_kind: ngt_proto::AuthorKind::Bot,
+                author_kind: gic_proto::AuthorKind::Bot,
                 person_reviewed: Some(true),
             })
         );
@@ -3847,7 +3847,7 @@ mod landed {
     /// which the runs list names, so nothing else failed.
     #[tokio::test]
     async fn rollups_come_from_real_answers() {
-        use ngt_core::landed::{RollupCheck, RollupRead, failing_checks};
+        use gic_core::landed::{RollupCheck, RollupRead, failing_checks};
         let (server, gh) = setup().await;
         let fixture = |text: &str| -> Value { serde_json::from_str(text).unwrap() };
         let states = fixture(include_str!("fixtures/landed_rollups_bun.json"));
@@ -3912,7 +3912,7 @@ mod landed {
                 RollupRead::missing(unknown),
             ]
         );
-        let failed = |found: Vec<(String, Vec<ngt_core::landed::RollupContext>)>| {
+        let failed = |found: Vec<(String, Vec<gic_core::landed::RollupContext>)>| {
             found
                 .into_iter()
                 .map(|(oid, c)| (oid, c.len(), failing_checks(&c)))
@@ -3966,7 +3966,7 @@ mod landed {
                     .await
                     .unwrap()
                     .into_iter()
-                    .map(|(oid, c)| ngt_core::landed::RollupChecks::of(oid, &c))
+                    .map(|(oid, c)| gic_core::landed::RollupChecks::of(oid, &c))
                     .map(|c| (c.oid, c.failed, c.push))
                     .collect::<Vec<_>>()
             }
@@ -4001,7 +4001,7 @@ mod landed {
                     .rollup_contexts(&repo, std::slice::from_ref(&oid))
                     .await
                     .unwrap();
-                (ngt_core::landed::passing_checks(&found[0].1).into_iter())
+                (gic_core::landed::passing_checks(&found[0].1).into_iter())
                     .map(|p| p.name)
                     .collect::<Vec<_>>()
             }
@@ -4080,7 +4080,7 @@ mod landed {
     /// read in halves, and that number alone has none.
     #[tokio::test]
     async fn merged_pr_sizes_come_from_real_answers() {
-        use ngt_core::landed::PrSize;
+        use gic_core::landed::PrSize;
         let (server, gh) = setup().await;
         let sizes: Value =
             serde_json::from_str(include_str!("fixtures/landed_pr_sizes_cli.json")).unwrap();
@@ -4096,7 +4096,7 @@ mod landed {
             })
             .await;
         let got = gh.merged_pr_sizes("R_1", &[14918, 9847]).await.unwrap();
-        let size = ngt_core::cache::Size {
+        let size = gic_core::cache::Size {
             additions: 8,
             deletions: 5,
             changed_files: 2,
@@ -4163,7 +4163,7 @@ mod landed {
     /// alone is gone.
     #[tokio::test]
     async fn merged_pr_closes_come_from_real_answers() {
-        use ngt_core::landed::{ClosesRead, PrCloses};
+        use gic_core::landed::{ClosesRead, PrCloses};
         let (server, gh) = setup().await;
         let mut closes = fixture_value("landed_pr_closes_cli.json");
         let missing = fixture_value("landed_pr_closes_missing_cli.json");
@@ -4338,12 +4338,12 @@ mod landed {
     /// meets the same query again: a strike for each of its PRs, and the
     /// next query still goes. A timeout or a server failure ends the read
     /// with what was read, no strike. A rate limit fails the read. A PR of
-    /// a shape ngt cannot read takes a strike alone; the others of its
+    /// a shape gic cannot read takes a strike alone; the others of its
     /// query are read. A `null` PR with no error is gone. An organization
     /// that keeps the whole answer from the token fails nothing.
     #[tokio::test]
     async fn a_failed_closes_read_strikes_only_what_fails_again() {
-        use ngt_core::landed::ClosesRead;
+        use gic_core::landed::ClosesRead;
         let fast_timeout = Pacing {
             request_timeout: Duration::from_millis(150),
             ..fast()
@@ -4472,7 +4472,7 @@ mod landed {
         // Two queries: the second fails. A server failure ends the read
         // with the first read; a rate limit fails it; a malformed answer
         // strikes the second's PRs.
-        let per = ngt_github::landed::CLOSES_PER_QUERY;
+        let per = gic_github::landed::CLOSES_PER_QUERY;
         let numbers: Vec<u64> = (1..=per as u64 + 1).collect();
         let first: serde_json::Map<String, Value> =
             (0..per).map(|i| (format!("p{i}"), pr(true))).collect();
@@ -4523,9 +4523,9 @@ mod landed {
     /// still stops the read.
     #[tokio::test]
     async fn a_failed_batch_keeps_the_sizes_read_before_it() {
-        use ngt_core::landed::PrSize;
+        use gic_core::landed::PrSize;
         let (server, gh) = setup().await;
-        let per = ngt_github::landed::PRS_PER_QUERY;
+        let per = gic_github::landed::PRS_PER_QUERY;
         let numbers: Vec<u64> = (1..=per as u64 + 1).collect();
         let first: serde_json::Map<String, Value> = (0..per)
             .map(|i| {
@@ -4554,7 +4554,7 @@ mod landed {
             .await;
         let got = gh.merged_pr_sizes("R_1", &numbers).await.unwrap();
         assert_eq!(got.len(), per);
-        let one = ngt_core::cache::Size {
+        let one = gic_core::cache::Size {
             additions: 1,
             deletions: 1,
             changed_files: 1,
@@ -4580,7 +4580,7 @@ mod landed {
     /// no PR of this repo comes from has none either.
     #[tokio::test]
     async fn push_prs_come_from_real_answers() {
-        use ngt_core::events::{PrRead, PushPr, PushToRead};
+        use gic_core::events::{PrRead, PushPr, PushToRead};
         let (server, gh) = setup().await;
         let commits: Value =
             serde_json::from_str(include_str!("fixtures/push_prs_cli.json")).unwrap();
@@ -4643,7 +4643,7 @@ mod landed {
             Some(PrRead {
                 number,
                 head_oid: head.into(),
-                size: Some(ngt_core::cache::Size {
+                size: Some(gic_core::cache::Size {
                     additions: size.0,
                     deletions: size.1,
                     changed_files: size.2,
@@ -4719,7 +4719,7 @@ mod landed {
     /// lookup is not sent (NEX-367).
     #[tokio::test]
     async fn a_push_to_a_stacked_branch_links_its_own_pr() {
-        use ngt_core::events::{PrRead, PushPr, PushToRead};
+        use gic_core::events::{PrRead, PushPr, PushToRead};
         let (server, gh) = setup().await;
         let commits: Value =
             serde_json::from_str(include_str!("fixtures/push_prs_stack_cli.json")).unwrap();
@@ -4771,7 +4771,7 @@ mod landed {
             pr: Some(PrRead {
                 number,
                 head_oid: head.into(),
-                size: Some(ngt_core::cache::Size {
+                size: Some(gic_core::cache::Size {
                     additions: size.0,
                     deletions: size.1,
                     changed_files: size.2,
@@ -4816,9 +4816,9 @@ mod landed {
     /// ends the read and holds or fails no push.
     #[tokio::test]
     async fn a_failed_push_pr_batch_keeps_the_reads_before_it() {
-        use ngt_core::events::PushToRead;
+        use gic_core::events::PushToRead;
         let (server, gh) = setup().await;
-        let per = ngt_github::landed::PUSHES_PER_QUERY;
+        let per = gic_github::landed::PUSHES_PER_QUERY;
         let pushes: Vec<PushToRead> = (1..=per as u64 + 1)
             .map(|id| PushToRead {
                 event_key: format!("activity:{id}"),
@@ -4892,7 +4892,7 @@ mod landed {
         assert!(got.failed.is_empty(), "the repo is gone");
         assert_eq!(got.held, std::slice::from_ref(&last));
         assert!(
-            matches!(got.error, Some(ngt_core::Error::NotFound { .. })),
+            matches!(got.error, Some(gic_core::Error::NotFound { .. })),
             "{:?}",
             got.error
         );
@@ -4916,7 +4916,7 @@ mod landed {
             "no push is at fault"
         );
         assert!(
-            matches!(got.error, Some(ngt_core::Error::RateLimited { .. })),
+            matches!(got.error, Some(gic_core::Error::RateLimited { .. })),
             "{:?}",
             got.error
         );
@@ -4930,7 +4930,7 @@ mod landed {
     /// tried again holds every push at once.
     #[tokio::test]
     async fn one_bad_push_is_cut_out_of_its_batch() {
-        use ngt_core::events::PushToRead;
+        use gic_core::events::PushToRead;
         let (server, gh) = setup().await;
         let pushes: Vec<PushToRead> = (1..=8u64)
             .map(|id| PushToRead {
@@ -5129,8 +5129,8 @@ mod landed {
     /// its completeness are still those of the first answer.
     #[tokio::test]
     async fn an_old_copy_of_the_runs_list_keeps_the_stored_runs() {
-        use ngt_core::cache::{Cache, Owner, RepoRecord};
-        use ngt_core::landed::{RepoLanded, RunsRead};
+        use gic_core::cache::{Cache, Owner, RepoRecord};
+        use gic_core::landed::{RepoLanded, RunsRead};
         let (server, gh) = setup().await;
         let mut copies = Vec::new();
         for (fixture, etag) in [
@@ -5153,11 +5153,11 @@ mod landed {
                     .await,
             );
         }
-        let dir = std::env::temp_dir().join(format!("ngt-github-old-copy-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("gic-github-old-copy-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let owner = Owner {
-            account: ngt_proto::AccountId {
-                host: ngt_proto::Host::github_com(),
+            account: gic_proto::AccountId {
+                host: gic_proto::Host::github_com(),
                 user_db_id: 1,
             },
             login: "user1".into(),
@@ -5166,7 +5166,7 @@ mod landed {
         let cache = Cache::open(&dir, &owner).unwrap();
         // 2026-10-04T12:00:00Z; the lists reach back to 2026-09-04.
         let now = 1_791_115_200_000;
-        let (day, day_ms) = ngt_core::landed::utc_day(now - 30 * 86_400_000);
+        let (day, day_ms) = gic_core::landed::utc_day(now - 30 * 86_400_000);
         assert_eq!(day, "2026-09-04");
         let repo = RepoRecord {
             db_id: 212_613_049,
@@ -5190,7 +5190,7 @@ mod landed {
                         })?
                         .collect::<Result<Vec<String>, _>>()
                     })
-                    .map_err(|e| ngt_core::Error::Internal(e.to_string()))?;
+                    .map_err(|e| gic_core::Error::Internal(e.to_string()))?;
                 let list = c
                     .query_row(
                         "SELECT push_etag, push_since_ms, runs_full_ms, last_success_ms
@@ -5205,7 +5205,7 @@ mod landed {
                             ))
                         },
                     )
-                    .map_err(|e| ngt_core::Error::Internal(e.to_string()))?;
+                    .map_err(|e| gic_core::Error::Internal(e.to_string()))?;
                 Ok((runs, list))
             })
         };
@@ -5235,7 +5235,7 @@ mod landed {
                 runs_full: true,
                 chain: None,
                 releases: None,
-                frontier: ngt_core::landed::Frontier::Keep,
+                frontier: gic_core::landed::Frontier::Keep,
                 chain_below: None,
                 reverts: Default::default(),
                 sizes: Vec::new(),
@@ -5362,7 +5362,7 @@ mod landed {
 
     /// #1016, cut from rust-random/rand (2026-12-30): `0.10.5` is a tag
     /// with no Release beside a repo of Releases. It is given apart, never
-    /// in the list. A tag of an answer that ngt cannot read fails the read.
+    /// in the list. A tag of an answer that gic cannot read fails the read.
     #[tokio::test]
     async fn a_release_read_names_a_newer_plain_tag() {
         let node = |date: &str| {
@@ -5753,7 +5753,7 @@ mod landed {
         assert_eq!(got.tags.len(), 10);
         let starts = (got.tags.iter())
             .filter(|t| {
-                !t.prerelease && ngt_core::release_rhythm::semver(&t.name).is_some_and(|v| v.2 == 0)
+                !t.prerelease && gic_core::release_rhythm::semver(&t.name).is_some_and(|v| v.2 == 0)
             })
             .count();
         assert_eq!(starts, 2, "v16.5.0 and v16.4.0");
@@ -6017,7 +6017,7 @@ mod landed {
             ]
         );
         // None is a prerelease: not by the flag, and not by the name.
-        assert!(!got.tags.iter().any(ngt_core::landed::is_prerelease));
+        assert!(!got.tags.iter().any(gic_core::landed::is_prerelease));
         mock.assert_async().await;
     }
 
@@ -6270,8 +6270,8 @@ mod query_timeouts {
                 then.and(gateway(150));
             })
             .await;
-        let pushes: Vec<ngt_core::events::PushToRead> = (1..=100u64)
-            .map(|id| ngt_core::events::PushToRead {
+        let pushes: Vec<gic_core::events::PushToRead> = (1..=100u64)
+            .map(|id| gic_core::events::PushToRead {
                 event_key: format!("activity:{id}"),
                 oid: format!("{id:040x}"),
                 branch: "b".into(),
@@ -6288,7 +6288,7 @@ mod query_timeouts {
     /// The five pushes of `push_prs_bun.json`, and a mock that answers
     /// any of them from it (and their branches from
     /// `push_branch_prs_bun.json`), in the order asked.
-    async fn bun_pushes(server: &MockServer) -> Vec<ngt_core::events::PushToRead> {
+    async fn bun_pushes(server: &MockServer) -> Vec<gic_core::events::PushToRead> {
         let commits: Value =
             serde_json::from_str(include_str!("fixtures/push_prs_bun.json")).unwrap();
         let branches: Value =
@@ -6342,7 +6342,7 @@ mod query_timeouts {
         pushed
             .iter()
             .enumerate()
-            .map(|(i, (oid, branch))| ngt_core::events::PushToRead {
+            .map(|(i, (oid, branch))| gic_core::events::PushToRead {
                 event_key: format!("activity:{}", i + 1),
                 oid: (*oid).into(),
                 branch: (*branch).into(),
@@ -6372,7 +6372,7 @@ mod query_timeouts {
             })
             .await;
         let pushes = bun_pushes(&server).await;
-        let prs = |got: &ngt_core::events::PushPrs| -> Vec<(String, Option<u64>)> {
+        let prs = |got: &gic_core::events::PushPrs| -> Vec<(String, Option<u64>)> {
             got.reads
                 .iter()
                 .map(|p| (p.event_key.clone(), p.pr.as_ref().map(|p| p.number)))
@@ -6405,7 +6405,7 @@ mod query_timeouts {
     #[tokio::test]
     async fn a_push_pr_read_stops_at_its_budget() {
         let (server, gh) = slow_setup().await;
-        let per = ngt_github::landed::PUSHES_PER_QUERY as u64;
+        let per = gic_github::landed::PUSHES_PER_QUERY as u64;
         let slow = server
             .mock_async(|when, then| {
                 when.method("POST").json_body_includes(
@@ -6443,8 +6443,8 @@ mod query_timeouts {
                 });
             })
             .await;
-        let pushes: Vec<ngt_core::events::PushToRead> = (1..=per + 10)
-            .map(|id| ngt_core::events::PushToRead {
+        let pushes: Vec<gic_core::events::PushToRead> = (1..=per + 10)
+            .map(|id| gic_core::events::PushToRead {
                 event_key: format!("activity:{id}"),
                 oid: format!("{id:040x}"),
                 branch: "b".into(),
@@ -6579,7 +6579,7 @@ mod query_timeouts {
                     .json_body(page(2, vec![pr_node(2, json!({}))], None));
             })
             .await;
-        let paging = ngt_core::provider::Paging {
+        let paging = gic_core::provider::Paging {
             first: Some(10),
             pages: None,
             each: None,
@@ -6619,10 +6619,10 @@ mod query_timeouts {
     ];
 
     /// The twenty files by path, and GitHub's real answer for them.
-    fn twenty() -> (Vec<ngt_core::xray::version_diff::BlobAt>, Value) {
+    fn twenty() -> (Vec<gic_core::xray::version_diff::BlobAt>, Value) {
         let at = TWENTY
             .iter()
-            .map(|path| ngt_core::xray::version_diff::BlobAt {
+            .map(|path| gic_core::xray::version_diff::BlobAt {
                 oid: None,
                 commit: TWENTY_AT.into(),
                 path: (*path).into(),
@@ -6652,8 +6652,8 @@ mod query_timeouts {
     /// at its place. The next read of the repo sends halves at once.
     #[tokio::test]
     async fn blob_reads_halve_after_a_timeout_and_keep_the_half() {
-        use ngt_core::diff::Blob;
-        use ngt_core::xray::version_diff::Fetched;
+        use gic_core::diff::Blob;
+        use gic_core::xray::version_diff::Fetched;
         let (server, gh) = slow_setup().await;
         let (at, answer) = twenty();
         let whole = server
@@ -6991,7 +6991,7 @@ mod waiting_limits {
 /// request (#661).
 mod pr_states {
     use super::*;
-    use ngt_proto::PrState;
+    use gic_proto::PrState;
 
     /// The part of a request's JSON body that asks for `ids`.
     fn asked(ids: &[&str]) -> String {
@@ -7047,10 +7047,10 @@ mod pr_states {
         for (errors, code) in [
             (
                 vec![not_found(1), down.clone(), limit],
-                ngt_core::ErrorCode::RateLimited,
+                gic_core::ErrorCode::RateLimited,
             ),
-            (vec![not_found(1), down], ngt_core::ErrorCode::Host),
-            (vec![not_found(1), elsewhere], ngt_core::ErrorCode::NotFound),
+            (vec![not_found(1), down], gic_core::ErrorCode::Host),
+            (vec![not_found(1), elsewhere], gic_core::ErrorCode::NotFound),
         ] {
             let (server, gh) = setup().await;
             server
@@ -7170,7 +7170,7 @@ mod pr_states {
             })
             .await;
         let err = gh.pr_states(&["A".to_owned()]).await.unwrap_err();
-        assert_eq!(err.code(), ngt_core::ErrorCode::RateLimited);
+        assert_eq!(err.code(), gic_core::ErrorCode::RateLimited);
     }
 }
 
@@ -7288,11 +7288,11 @@ mod job_logs {
     }
 
     /// The log read through storage that sends `answers` in turn (#415),
-    /// and the ranges ngt asked for.
+    /// and the ranges gic asked for.
     async fn read(
         window: usize,
         answers: Vec<HttpMockResponse>,
-    ) -> (ngt_core::Result<ngt_core::ci::JobLog>, Vec<String>) {
+    ) -> (gic_core::Result<gic_core::ci::JobLog>, Vec<String>) {
         let (server, client) = client(window).await;
         link_to(&server, &format!("{}{LINK}", server.base_url())).await;
         let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -7340,7 +7340,7 @@ mod job_logs {
             Some("bytes 0-99/200"),
             // Ends past the log.
             Some("bytes 0-63/60"),
-            // A size ngt cannot place a tail in.
+            // A size gic cannot place a tail in.
             Some("bytes 0-63/*"),
         ] {
             let answer = match range {
@@ -7537,10 +7537,10 @@ mod actions {
         (server, client)
     }
 
-    fn marks(files: &[(&str, bool)]) -> Vec<ngt_core::viewed::Mark> {
+    fn marks(files: &[(&str, bool)]) -> Vec<gic_core::viewed::Mark> {
         files
             .iter()
-            .map(|(path, viewed)| ngt_core::viewed::Mark {
+            .map(|(path, viewed)| gic_core::viewed::Mark {
                 path: (*path).into(),
                 viewed: *viewed,
             })
@@ -7574,7 +7574,7 @@ mod actions {
                 }));
             })
             .await;
-        let answer = ngt_github::viewed::set_viewed(
+        let answer = gic_github::viewed::set_viewed(
             &client,
             "PR_1",
             &marks(&[("a \"b\".rs", true), ("c.rs", false), ("d.rs", true)]),
@@ -7636,7 +7636,7 @@ mod actions {
                     then.status(status).body(body.clone());
                 })
                 .await;
-            let err = ngt_github::viewed::set_viewed(&client, "PR_1", &marks(&[("a.rs", true)]))
+            let err = gic_github::viewed::set_viewed(&client, "PR_1", &marks(&[("a.rs", true)]))
                 .await
                 .unwrap_err();
             assert_eq!(
@@ -7675,7 +7675,7 @@ mod actions {
             })
             .await;
         let four = marks(&[("a", true), ("b", true), ("c", true), ("d", true)]);
-        let answer = ngt_github::viewed::set_viewed(&client, "PR_1", &four)
+        let answer = gic_github::viewed::set_viewed(&client, "PR_1", &four)
             .await
             .unwrap();
         assert!(answer.files[0].is_ok(), "{answer:?}");
@@ -7707,7 +7707,7 @@ mod actions {
                 then.status(502);
             })
             .await;
-        let err = ngt_github::viewed::set_viewed(&client, "PR_1", &marks(&[("a.rs", true)]))
+        let err = gic_github::viewed::set_viewed(&client, "PR_1", &marks(&[("a.rs", true)]))
             .await
             .unwrap_err();
         assert!(err.may_have_applied(), "{err}");
@@ -7733,7 +7733,7 @@ mod actions {
                 }));
             })
             .await;
-        let answer = ngt_github::viewed::set_viewed(
+        let answer = gic_github::viewed::set_viewed(
             &client,
             "PR_1",
             &marks(&[("a.rs", true), ("b.rs", true)]),
@@ -7767,7 +7767,7 @@ mod actions {
                 })
                 .await;
         }
-        let servo = ngt_github::actions::check_annotations(&client, "o/r", 1)
+        let servo = gic_github::actions::check_annotations(&client, "o/r", 1)
             .await
             .unwrap();
         assert_eq!(servo.len(), 4);
@@ -7786,7 +7786,7 @@ mod actions {
                 .message
                 .starts_with("error: deref which would be done by auto-deref")
         );
-        let pytest = ngt_github::actions::check_annotations(&client, "o/r", 2)
+        let pytest = gic_github::actions::check_annotations(&client, "o/r", 2)
             .await
             .unwrap();
         assert_eq!(pytest.len(), 2);
@@ -7823,14 +7823,14 @@ mod actions {
                     ] }));
             })
             .await;
-        let run = ngt_github::actions::run_of_job(&client, "o/r", 7)
+        let run = gic_github::actions::run_of_job(&client, "o/r", 7)
             .await
             .unwrap();
         assert_eq!(
             (run.id, run.attempt, run.status.as_str()),
             (42, 1, "completed")
         );
-        let failed = ngt_github::actions::failed_jobs(&client, "o/r", 42)
+        let failed = gic_github::actions::failed_jobs(&client, "o/r", 42)
             .await
             .unwrap();
         assert_eq!(failed, ["lint", "build"]);
@@ -7878,7 +7878,7 @@ mod actions {
                 ));
             })
             .await;
-        let failed = ngt_github::actions::failed_jobs(&client, "o/r", 42)
+        let failed = gic_github::actions::failed_jobs(&client, "o/r", 42)
             .await
             .unwrap();
         assert_eq!(failed, ["lint"]);
@@ -7911,7 +7911,7 @@ mod actions {
                 then.status(429).header("retry-after", "60");
             })
             .await;
-        let err = ngt_github::actions::failed_jobs(&client, "o/r", 42)
+        let err = gic_github::actions::failed_jobs(&client, "o/r", 42)
             .await
             .unwrap_err();
         assert_eq!(err.code(), ErrorCode::RateLimited, "{err}");
@@ -7927,7 +7927,7 @@ mod actions {
                 then.and(jobs_page(&server, json!([]), true));
             })
             .await;
-        let err = ngt_github::actions::failed_jobs(&client, "o/r", 42)
+        let err = gic_github::actions::failed_jobs(&client, "o/r", 42)
             .await
             .unwrap_err();
         assert!(err.to_string().contains("more than 1000 jobs"), "{err}");
@@ -7948,7 +7948,7 @@ mod actions {
                 then.status(200).json_body(answer);
             })
             .await;
-        let jobs = ngt_github::actions::run_jobs(&client, "o/r", 42, 3)
+        let jobs = gic_github::actions::run_jobs(&client, "o/r", 42, 3)
             .await
             .unwrap();
         assert_eq!(jobs.len(), 6);
@@ -7979,7 +7979,7 @@ mod actions {
                 ] }));
             })
             .await;
-        let jobs = ngt_github::actions::run_jobs(&client, "o/r", 42, 3)
+        let jobs = gic_github::actions::run_jobs(&client, "o/r", 42, 3)
             .await
             .unwrap();
         assert_eq!(jobs[0].id, 7);
@@ -7997,7 +7997,7 @@ mod actions {
                 ] }));
             })
             .await;
-        let err = ngt_github::actions::run_jobs(&client, "o/r", 42, 3)
+        let err = gic_github::actions::run_jobs(&client, "o/r", 42, 3)
             .await
             .unwrap_err();
         assert_eq!(err.code(), ErrorCode::Host, "{err}");
@@ -8029,7 +8029,7 @@ mod actions {
                 then.and(jobs_page(&server, json!([job(101, "failure")]), false));
             })
             .await;
-        let jobs = ngt_github::actions::run_jobs(&client, "o/r", 42, 3)
+        let jobs = gic_github::actions::run_jobs(&client, "o/r", 42, 3)
             .await
             .unwrap();
         assert_eq!(jobs.len(), 101);
@@ -8095,7 +8095,7 @@ mod actions {
                 },
             )
             .unwrap();
-            let err = ngt_github::actions::run_jobs(&client, "o/r", 42, 3)
+            let err = gic_github::actions::run_jobs(&client, "o/r", 42, 3)
                 .await
                 .unwrap_err();
             assert_eq!(err.code(), code, "{name}: {err}");
@@ -8119,7 +8119,7 @@ mod actions {
                 then.status(429).header("retry-after", "60");
             })
             .await;
-        let err = ngt_github::actions::run_jobs(&client, "o/r", 42, 3)
+        let err = gic_github::actions::run_jobs(&client, "o/r", 42, 3)
             .await
             .unwrap_err();
         assert_eq!(err.code(), ErrorCode::RateLimited, "partial page: {err}");
@@ -8157,7 +8157,7 @@ mod actions {
                     .json_body(json!({ "total_count": 101, "workflow_runs": [run(101)] }));
             })
             .await;
-        let runs = ngt_github::actions::runs_for_head(&client, "o/r", &head)
+        let runs = gic_github::actions::runs_for_head(&client, "o/r", &head)
             .await
             .unwrap();
         assert_eq!(runs.len(), 101);
@@ -8187,7 +8187,7 @@ mod actions {
             .await;
         let start = std::time::Instant::now();
         for _ in 0..2 {
-            ngt_github::actions::rerun_failed(&client, "o/r", 42)
+            gic_github::actions::rerun_failed(&client, "o/r", 42)
                 .await
                 .unwrap();
         }
@@ -8224,7 +8224,7 @@ mod actions {
             .await;
         let start = std::time::Instant::now();
         for _ in 0..2 {
-            ngt_github::actions::rerun_failed(&client, "o/r", 42)
+            gic_github::actions::rerun_failed(&client, "o/r", 42)
                 .await
                 .unwrap();
         }
@@ -8247,7 +8247,7 @@ mod actions {
                 then.status(502);
             })
             .await;
-        let err = ngt_github::actions::rerun_failed(&client, "o/r", 42)
+        let err = gic_github::actions::rerun_failed(&client, "o/r", 42)
             .await
             .unwrap_err();
         assert!(err.may_have_applied(), "{err}");
@@ -8284,7 +8284,7 @@ mod actions {
                     .json_body(json!({ "message": "Validation Failed" }));
             })
             .await;
-        let err = ngt_github::actions::rerun_failed(&client, "o/r", 42)
+        let err = gic_github::actions::rerun_failed(&client, "o/r", 42)
             .await
             .unwrap_err();
         assert_eq!(err.code(), ErrorCode::HostRefused, "{err}");
@@ -8293,7 +8293,7 @@ mod actions {
             "{err}"
         );
         assert!(!err.may_have_applied(), "{err}");
-        let denied = ngt_github::actions::rerun_failed(&client, "o/r", 43)
+        let denied = gic_github::actions::rerun_failed(&client, "o/r", 43)
             .await
             .unwrap_err();
         assert_eq!(denied.code(), ErrorCode::Host, "{denied}");
@@ -8338,7 +8338,7 @@ mod actions {
                 then.status(201).json_body(json!({}));
             })
             .await;
-        ngt_github::actions::rerun_failed(&client, "o/r", 42)
+        gic_github::actions::rerun_failed(&client, "o/r", 42)
             .await
             .unwrap();
         mock.assert_async().await;
@@ -8350,13 +8350,13 @@ mod actions {
 /// a release or one that needs a token.
 mod latest_release {
     use super::*;
-    use ngt_github::client::Releases;
+    use gic_github::client::Releases;
 
     async fn latest_release_tag(
         api: &str,
         repo: &str,
         pacing: &Pacing,
-    ) -> ngt_core::Result<Option<String>> {
+    ) -> gic_core::Result<Option<String>> {
         Releases::new(api, pacing)?.latest_tag(repo).await
     }
 
@@ -8370,7 +8370,7 @@ mod latest_release {
                     .header_missing("authorization")
                     .header_missing("cookie")
                     .header_missing("x-github-next-global-id")
-                    .header_matches("user-agent", "^ngt/");
+                    .header_matches("user-agent", "^gic/");
                 then.status(200).json_body(json!({
                     "tag_name": "v0.4.0", "draft": false, "prerelease": false,
                     "body": "Notes are host text and are never read."
@@ -8454,8 +8454,8 @@ mod latest_release {
 /// Every failed read leaves the stored tree as it was.
 mod xray {
     use super::*;
-    use ngt_core::cache::{Cache, Owner};
-    use ngt_core::xray::Stored;
+    use gic_core::cache::{Cache, Owner};
+    use gic_core::xray::Stored;
 
     const PR_NODE: &str = "PR_kwDOI9DLB86fmbyr";
     const COMMIT: &str = "d383856fdf7fca8583bfcc551182a88ed8cbfdfa";
@@ -8645,7 +8645,7 @@ mod xray {
     /// keeps its count.
     #[tokio::test]
     async fn a_binary_commit_file_has_no_count() {
-        use ngt_core::xray::LineCounts;
+        use gic_core::xray::LineCounts;
         const VSCODE: &str = "d412f89baf2563df5740a0b979d5775ca03f364a";
         let (server, gh) = setup().await;
         let mut answer = fixture("commit_files_vscode_d412f89.json");
@@ -8701,11 +8701,11 @@ mod xray {
         );
 
         // Stored and read again: still no count.
-        let dir = std::env::temp_dir().join(format!("ngt-binary-files-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("gic-binary-files-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let owner = Owner {
-            account: ngt_proto::AccountId {
-                host: ngt_proto::Host::github_com(),
+            account: gic_proto::AccountId {
+                host: gic_proto::Host::github_com(),
                 user_db_id: 1,
             },
             login: "reader".into(),
@@ -8736,16 +8736,16 @@ mod xray {
                 then.status(200).json_body(answer);
             })
             .await;
-        let target = ngt_core::grammar::PrTarget::parse("ratatui/ratatui#1997").unwrap();
-        ngt_core::agent::read_xray(&gh, &cache, &target, clock)
+        let target = gic_core::grammar::PrTarget::parse("ratatui/ratatui#1997").unwrap();
+        gic_core::agent::read_xray(&gh, &cache, &target, clock)
             .await
             .unwrap();
-        let id = ngt_core::agent::find_pr(&cache, &target)
+        let id = gic_core::agent::find_pr(&cache, &target)
             .await
             .unwrap()
             .unwrap();
         assert!(
-            ngt_core::xray::read_files(&gh, &cache, &id, "ratatui/ratatui", COMMIT, clock)
+            gic_core::xray::read_files(&gh, &cache, &id, "ratatui/ratatui", COMMIT, clock)
                 .await
                 .unwrap()
         );
@@ -8758,12 +8758,12 @@ mod xray {
 
     /// A scratch cache with ratatui#1997, its commits and one commit's
     /// files stored from real answers.
-    async fn stored_tree(name: &str) -> (std::path::PathBuf, Cache, ngt_proto::PrId, Stored) {
-        let dir = std::env::temp_dir().join(format!("ngt-xray-{name}-{}", std::process::id()));
+    async fn stored_tree(name: &str) -> (std::path::PathBuf, Cache, gic_proto::PrId, Stored) {
+        let dir = std::env::temp_dir().join(format!("gic-xray-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let owner = Owner {
-            account: ngt_proto::AccountId {
-                host: ngt_proto::Host::github_com(),
+            account: gic_proto::AccountId {
+                host: gic_proto::Host::github_com(),
                 user_db_id: 1,
             },
             login: "reader".into(),
@@ -8792,18 +8792,18 @@ mod xray {
                     .json_body(fixture("commit_files_ratatui_d383856.json"));
             })
             .await;
-        let target = ngt_core::grammar::PrTarget::parse("ratatui/ratatui#1997").unwrap();
+        let target = gic_core::grammar::PrTarget::parse("ratatui/ratatui#1997").unwrap();
         // The CLI's `--sync` (detail, then commits) stores a PR the cache
         // did not hold.
-        ngt_core::agent::read_xray(&gh, &cache, &target, clock)
+        gic_core::agent::read_xray(&gh, &cache, &target, clock)
             .await
             .unwrap();
-        let id = ngt_core::agent::find_pr(&cache, &target)
+        let id = gic_core::agent::find_pr(&cache, &target)
             .await
             .unwrap()
             .unwrap();
         assert!(
-            ngt_core::xray::read_files(&gh, &cache, &id, "ratatui/ratatui", COMMIT, clock)
+            gic_core::xray::read_files(&gh, &cache, &id, "ratatui/ratatui", COMMIT, clock)
                 .await
                 .unwrap()
         );
@@ -8862,11 +8862,11 @@ mod xray {
                 })
                 .await;
             let gh = client(&server, pacing);
-            let e = ngt_core::xray::read_commits(&gh, &cache, &id, PR_NODE, clock)
+            let e = gic_core::xray::read_commits(&gh, &cache, &id, PR_NODE, clock)
                 .await
                 .unwrap_err();
             assert_eq!(e.code(), code, "commits, {name}: {e}");
-            let e = ngt_core::xray::read_files(&gh, &cache, &id, "ratatui/ratatui", COMMIT, clock)
+            let e = gic_core::xray::read_files(&gh, &cache, &id, "ratatui/ratatui", COMMIT, clock)
                 .await
                 .unwrap_err();
             assert_eq!(e.code(), code, "files, {name}: {e}");
@@ -8877,7 +8877,7 @@ mod xray {
         let (one, _) = pages(5, None);
         mount_pages(&server, one, answer(|then| then.status(502))).await;
         let gh = client(&server, fast());
-        let e = ngt_core::xray::read_commits(&gh, &cache, &id, PR_NODE, clock)
+        let e = gic_core::xray::read_commits(&gh, &cache, &id, PR_NODE, clock)
             .await
             .unwrap_err();
         assert_eq!(e.code(), ErrorCode::Host, "{e}");
@@ -8905,7 +8905,7 @@ mod xray {
                 })
                 .await;
             let gh = client(&server, fast());
-            let e = ngt_core::xray::read_commits(&gh, &cache, &id, PR_NODE, clock)
+            let e = gic_core::xray::read_commits(&gh, &cache, &id, PR_NODE, clock)
                 .await
                 .unwrap_err();
             assert_eq!(e.code(), ErrorCode::Host, "{broken}: {e}");
@@ -8924,8 +8924,8 @@ mod xray {
     const MB_OLD: &str = "98f85b86502fca754ec25698298684e9acbda746";
     const MB_NEW: &str = "a89d3d62ffc3d38e6967a3b1a7a2ac975338c48c";
 
-    fn ask(a: &str, b: &str) -> ngt_core::xray::compare::Ask {
-        ngt_core::xray::compare::Ask {
+    fn ask(a: &str, b: &str) -> gic_core::xray::compare::Ask {
+        gic_core::xray::compare::Ask {
             pr_node_id: PR_NODE.into(),
             repo_db_id: 600_886_023,
             full_name: "ratatui/ratatui".into(),
@@ -8985,11 +8985,11 @@ mod xray {
     }
 
     /// v2 → v3 of ratatui#1997: one merge base, history rewritten (an
-    /// amend). The trees name the one file; ngt counts its lines from the
+    /// amend). The trees name the one file; gic counts its lines from the
     /// two blobs and gets git's `--numstat` (17 added, 8 removed).
     #[tokio::test]
     async fn a_rewritten_version_is_walked_and_counted_from_its_blobs() {
-        use ngt_core::xray::compare::{How, Lines};
+        use gic_core::xray::compare::{How, Lines};
         let (dir, cache, id, _) = stored_tree("compare-rewritten").await;
         let (server, gh) = setup().await;
         mount_start(&server, "compare_start_ratatui_v2_v3.json", V2).await;
@@ -9013,7 +9013,7 @@ mod xray {
             })
             .await;
         assert!(
-            ngt_core::xray::compare::read(&gh, &cache, &id, V2, V3, clock)
+            gic_core::xray::compare::read(&gh, &cache, &id, V2, V3, clock)
                 .await
                 .unwrap()
         );
@@ -9033,7 +9033,7 @@ mod xray {
         assert_eq!(c.files[0].lines, Lines::NotCounted);
         assert_eq!(c.to_count(), [0]);
         let step =
-            ngt_core::xray::compare::count_step(&gh, &cache, &id, V2, V3, &Default::default())
+            gic_core::xray::compare::count_step(&gh, &cache, &id, V2, V3, &Default::default())
                 .await
                 .unwrap();
         assert!(!step.more);
@@ -9052,7 +9052,7 @@ mod xray {
         );
         assert_eq!(
             c.totals(),
-            Some(ngt_core::xray::compare::Totals {
+            Some(gic_core::xray::compare::Totals {
                 additions: 17,
                 deletions: 8,
                 not_counted: 0,
@@ -9071,7 +9071,7 @@ mod xray {
     /// compare nor the blobs: a compare of two commits never changes.
     #[tokio::test]
     async fn xray_compare_sync_reads_and_counts_a_compare_once() {
-        use ngt_core::xray::compare::Lines;
+        use gic_core::xray::compare::Lines;
         let (dir, cache, id, _) = stored_tree("compare-sync").await;
         let (server, gh) = setup().await;
         let detail = server
@@ -9116,9 +9116,9 @@ mod xray {
                     .json_body(fixture("blobs_at_ratatui_block.json"));
             })
             .await;
-        let target = ngt_core::grammar::PrTarget::parse("ratatui/ratatui#1997").unwrap();
+        let target = gic_core::grammar::PrTarget::parse("ratatui/ratatui#1997").unwrap();
         for _ in 0..2 {
-            ngt_core::agent::read_xray_compare(&gh, &cache, &target, ("v3", "v2"), clock)
+            gic_core::agent::read_xray_compare(&gh, &cache, &target, ("v3", "v2"), clock)
                 .await
                 .unwrap();
         }
@@ -9149,7 +9149,7 @@ mod xray {
     /// file's real node.
     #[tokio::test]
     async fn a_file_in_another_encoding_is_not_counted() {
-        use ngt_core::xray::compare::{How, Lines};
+        use gic_core::xray::compare::{How, Lines};
         let (dir, cache, id, _) = stored_tree("compare-not-utf8").await;
         cache
             .record_version_compare(
@@ -9179,7 +9179,7 @@ mod xray {
             })
             .await;
         let step =
-            ngt_core::xray::compare::count_step(&gh, &cache, &id, V2, V3, &Default::default())
+            gic_core::xray::compare::count_step(&gh, &cache, &id, V2, V3, &Default::default())
                 .await
                 .unwrap();
         assert!(!step.more);
@@ -9205,12 +9205,12 @@ mod xray {
 
     /// One file compared, as part 2 stores it.
     fn one_file(
-        how: ngt_core::xray::compare::How,
+        how: gic_core::xray::compare::How,
         a: &str,
         b: &str,
-        f: ngt_core::xray::compare::CompareFile,
-    ) -> ngt_core::xray::compare::Compare {
-        ngt_core::xray::compare::Compare {
+        f: gic_core::xray::compare::CompareFile,
+    ) -> gic_core::xray::compare::Compare {
+        gic_core::xray::compare::Compare {
             a: a.into(),
             b: b.into(),
             base_oid: BASE.into(),
@@ -9220,7 +9220,7 @@ mod xray {
             files: vec![f],
             complete: true,
             fetched_at_ms: clock(),
-            own_complete: (how == ngt_core::xray::compare::How::NewBase).then_some(true),
+            own_complete: (how == gic_core::xray::compare::How::NewBase).then_some(true),
         }
     }
 
@@ -9228,12 +9228,12 @@ mod xray {
         path: &str,
         a_blob: Option<&str>,
         b_blob: Option<&str>,
-        lines: ngt_core::xray::compare::Lines,
-    ) -> ngt_core::xray::compare::CompareFile {
-        ngt_core::xray::compare::CompareFile {
+        lines: gic_core::xray::compare::Lines,
+    ) -> gic_core::xray::compare::CompareFile {
+        gic_core::xray::compare::CompareFile {
             path: path.into(),
             previous_path: None,
-            status: ngt_core::diff::FileStatus::Modified,
+            status: gic_core::diff::FileStatus::Modified,
             dir: false,
             a_blob: a_blob.map(String::from),
             b_blob: b_blob.map(String::from),
@@ -9255,7 +9255,7 @@ mod xray {
     /// blobs, kept as a fixture) and the compare's counts, +17 −8.
     #[test]
     fn two_real_blobs_give_git_diffs_hunks() {
-        use ngt_core::xray::version_diff::unified;
+        use gic_core::xray::version_diff::unified;
         let blobs = fixture("compare_blobs_ratatui_block.json");
         let text = |k: &str| {
             blobs["data"]["repository"][k]["text"]
@@ -9269,11 +9269,11 @@ mod xray {
         assert_eq!((u.additions, u.deletions), (17, 8));
         assert_eq!(
             Some((u.additions, u.deletions)),
-            ngt_core::xray::compare::count_lines(&old, &new, long),
+            gic_core::xray::compare::count_lines(&old, &new, long),
             "the numbers the compare stores"
         );
         // git's text after the second `@@` is its guess of the function
-        // around a hunk; ngt writes none.
+        // around a hunk; gic writes none.
         let git: Vec<String> = fixture_text("git_diff_ratatui_block_v2_v3.patch")
             .lines()
             .skip_while(|l| !l.starts_with("@@"))
@@ -9290,7 +9290,7 @@ mod xray {
     /// the same lines and counts (+4 −19): either path shows one diff.
     #[test]
     fn a_github_patch_and_the_blobs_give_the_same_diff() {
-        use ngt_core::diff::{Hunk, LineKind, parse_patch};
+        use gic_core::diff::{Hunk, LineKind, parse_patch};
         let compare = fixture("compare_files_cli_14781.json");
         let f = compare["files"]
             .as_array()
@@ -9306,7 +9306,7 @@ mod xray {
                 .unwrap()
                 .to_owned()
         };
-        let u = ngt_core::xray::version_diff::unified(
+        let u = gic_core::xray::version_diff::unified(
             &text("b0"),
             &text("b1"),
             Duration::from_secs(30),
@@ -9329,7 +9329,7 @@ mod xray {
     /// at the older head. Nothing is stored.
     #[tokio::test]
     async fn a_version_diff_reads_both_blobs_in_one_query() {
-        use ngt_core::xray::compare::{How, Lines};
+        use gic_core::xray::compare::{How, Lines};
         let (dir, cache, id, _) = stored_tree("version-diff").await;
         let (server, gh) = setup().await;
         cache
@@ -9355,7 +9355,7 @@ mod xray {
             .await
             .unwrap();
         let (d, job) =
-            ngt_core::xray::version_diff::read(Some(&gh), &cache, &id, V2, V3, BLOCK, clock)
+            gic_core::xray::version_diff::read(Some(&gh), &cache, &id, V2, V3, BLOCK, clock)
                 .await
                 .unwrap();
         let file = &d.rows.diff.files[0];
@@ -9423,7 +9423,7 @@ mod xray {
             })
             .await;
         let (d, job) =
-            ngt_core::xray::version_diff::read(Some(&gh2), &cache, &id, CLI_A, V3, CLI_GO, clock)
+            gic_core::xray::version_diff::read(Some(&gh2), &cache, &id, CLI_A, V3, CLI_GO, clock)
                 .await
                 .unwrap();
         let file = &d.rows.diff.files[0];
@@ -9458,7 +9458,7 @@ mod xray {
             })
             .await;
         let (d, _) =
-            ngt_core::xray::version_diff::read(Some(&gh3), &cache, &id, CLI_A, V3, CLI_GO, clock)
+            gic_core::xray::version_diff::read(Some(&gh3), &cache, &id, CLI_A, V3, CLI_GO, clock)
                 .await
                 .unwrap();
         let file = &d.rows.diff.files[0];
@@ -9477,7 +9477,7 @@ mod xray {
     /// missing.
     #[tokio::test]
     async fn other_encodings_and_submodules_say_what_they_are() {
-        use ngt_core::xray::version_diff::{BlobAt, Fetched};
+        use gic_core::xray::version_diff::{BlobAt, Fetched};
         const GIT: &str = "16bd9f20a403117f2e0d9bcda6c6e621d3763e77";
         let (server, gh) = setup().await;
         server
@@ -9528,7 +9528,7 @@ mod xray {
     /// compare stays as it was.
     #[tokio::test]
     async fn a_failed_version_diff_says_why_and_stores_nothing() {
-        use ngt_core::xray::compare::{How, Lines};
+        use gic_core::xray::compare::{How, Lines};
         let (dir, cache, id, _) = stored_tree("version-diff-fails").await;
         let stored = one_file(
             How::Rewritten,
@@ -9543,7 +9543,7 @@ mod xray {
         let read = |gh: GitHub| {
             let (cache, id) = (cache.clone(), id.clone());
             async move {
-                ngt_core::xray::version_diff::read(Some(&gh), &cache, &id, V2, V3, BLOCK, clock)
+                gic_core::xray::version_diff::read(Some(&gh), &cache, &id, V2, V3, BLOCK, clock)
                     .await
                     .unwrap_err()
             }
@@ -9673,8 +9673,8 @@ mod xray {
     /// The compare of cli/cli#14768 v1 → v2 as part 2 stores it, with the
     /// one file. The PR stored for it is ratatui#1997's (`stored_tree`);
     /// only the host's answers matter.
-    fn cli_rebased() -> ngt_core::xray::compare::Compare {
-        use ngt_core::xray::compare::{How, Lines, Own, Size};
+    fn cli_rebased() -> gic_core::xray::compare::Compare {
+        use gic_core::xray::compare::{How, Lines, Own, Size};
         let mut f = compared(
             CLI_TEST_GO,
             Some(CLI_TEST_V1),
@@ -9741,7 +9741,7 @@ mod xray {
     /// are GitHub's, never a blob's.
     #[tokio::test]
     async fn the_prs_files_after_a_rebase_come_from_each_versions_own_change() {
-        use ngt_core::xray::compare::{Lines, Own, Size, own_files};
+        use gic_core::xray::compare::{Lines, Own, Size, own_files};
         let (server, gh) = setup().await;
         let cli_own = mount_cli_own(&server).await;
         let own_a = gh.own_change(600_886_023, CLI_MB_V1, CLI_V1).await.unwrap();
@@ -9815,7 +9815,7 @@ mod xray {
     /// same), the newer also changes one line (+1 −1).
     #[tokio::test]
     async fn a_rename_counts_as_github_counts_it() {
-        use ngt_core::xray::compare::{Lines, own_files};
+        use gic_core::xray::compare::{Lines, own_files};
         let (base_a, a) = (
             "3cabe36ceb022e2f56d4d330b1e2886f31117f18",
             "a0686548786c8ac731844dfa86833dd653b14394",
@@ -9851,10 +9851,10 @@ mod xray {
         // Its line view: the older version sends no patch, so none.
         let older = own_a.file(renamed).unwrap();
         assert_eq!(
-            ngt_core::xray::interdiff::patch_of(&own_a, Some(older), "older")
+            gic_core::xray::interdiff::patch_of(&own_a, Some(older), "older")
                 .unwrap()
                 .0,
-            ngt_core::xray::interdiff::Patch::NotSent
+            gic_core::xray::interdiff::Patch::NotSent
         );
         own1.assert_async().await;
         own2.assert_async().await;
@@ -9868,7 +9868,7 @@ mod xray {
     /// counts, never the PR's for sure and never "no change".
     #[tokio::test]
     async fn a_file_with_counts_and_no_patch_is_not_known() {
-        use ngt_core::xray::compare::{Lines, Own, Size, own_files};
+        use gic_core::xray::compare::{Lines, Own, Size, own_files};
         let (server, gh) = setup().await;
         let (base_a, a) = ("1".repeat(40), "2".repeat(40));
         let (base_b, b) = ("3".repeat(40), "4".repeat(40));
@@ -9905,10 +9905,10 @@ mod xray {
         assert_eq!(files[0].lines, Lines::Own(Own { now: big, was: big }));
         // Its line view says GitHub sends no patch and keeps the counts.
         let (p, size, _) =
-            ngt_core::xray::interdiff::patch_of(&own_b, own_b.file(dom), "newer").unwrap();
+            gic_core::xray::interdiff::patch_of(&own_b, own_b.file(dom), "newer").unwrap();
         assert_eq!(
             (p, size),
-            (ngt_core::xray::interdiff::Patch::NotSent, Some(big))
+            (gic_core::xray::interdiff::Patch::NotSent, Some(big))
         );
         own1.assert_async().await;
     }
@@ -9918,7 +9918,7 @@ mod xray {
     /// patch and 0/0, like a bare rename: no count, never "+0 −0".
     #[tokio::test]
     async fn a_renamed_binary_has_no_count() {
-        use ngt_core::xray::compare::Lines;
+        use gic_core::xray::compare::Lines;
         let (server, gh) = setup().await;
         let (base, head) = ("1".repeat(40), "2".repeat(40));
         let own1 = mount_own(&server, &base, &head, "compare_own_berry_3ad9e35.json").await;
@@ -9952,7 +9952,7 @@ mod xray {
     /// compare's; its colour comes from the four blobs. Nothing is stored.
     #[tokio::test]
     async fn a_rebased_file_shows_the_prs_own_change_as_a_patch_of_patches() {
-        use ngt_core::xray::version_diff::Kind;
+        use gic_core::xray::version_diff::Kind;
         let (dir, cache, id, _) = stored_tree("compare-interdiff").await;
         cache
             .record_version_compare(id.clone(), cli_rebased())
@@ -9965,7 +9965,7 @@ mod xray {
             .version_compare(id.clone(), CLI_V1.into(), CLI_V2.into())
             .await
             .unwrap();
-        let (d, job) = ngt_core::xray::version_diff::read(
+        let (d, job) = gic_core::xray::version_diff::read(
             Some(&gh),
             &cache,
             &id,
@@ -9983,7 +9983,7 @@ mod xray {
         assert_eq!((own.was.additions, own.was.deletions), (3, 3));
         // `git range-diff base_a..a base_b..b` of the four blobs (2.50),
         // kept as a fixture: its file's lines, without the four-space
-        // indent and the file name in its hunk starts. ngt's text adds
+        // indent and the file name in its hunk starts. gic's text adds
         // one hunk row first.
         let git: Vec<String> = fixture_text("range_diff_cli_client_test.txt")
             .lines()
@@ -10081,7 +10081,7 @@ mod xray {
         let read = |gh: GitHub| {
             let (cache, id) = (cache.clone(), id.clone());
             async move {
-                ngt_core::xray::version_diff::read(
+                gic_core::xray::version_diff::read(
                     Some(&gh),
                     &cache,
                     &id,
@@ -10128,7 +10128,7 @@ mod xray {
             })
             .await;
         let (d, job) = read(client(&server, fast())).await.unwrap();
-        let ngt_core::xray::version_diff::Kind::Changes { own: Some(own) } = d.kind else {
+        let gic_core::xray::version_diff::Kind::Changes { own: Some(own) } = d.kind else {
             panic!("{:?}", d.kind)
         };
         assert_eq!(
@@ -10204,7 +10204,7 @@ mod xray {
     /// group block.rs (+104 −1) and five demo files.
     #[tokio::test]
     async fn a_new_base_folds_the_bases_own_files() {
-        use ngt_core::xray::compare::{How, Lines, Own, Size};
+        use gic_core::xray::compare::{How, Lines, Own, Size};
         let (server, gh) = setup().await;
         // No path is looked up one by one.
         let lookups = server
@@ -10287,7 +10287,7 @@ mod xray {
     /// GitHub's compare lists the files with its counts.
     #[tokio::test]
     async fn a_push_lists_githubs_files_and_counts() {
-        use ngt_core::xray::compare::{How, Lines};
+        use gic_core::xray::compare::{How, Lines};
         let (a, b) = (
             "2fc237757b18c4ad69e8068693614feceaf2cd58",
             "2e734c0e0a194e9b323e1b2aea98aea16b0f49d7",
@@ -10350,7 +10350,7 @@ mod xray {
             .iter()
             .find(|f| f.path == "internal/atomicfile/atomicfile.go")
             .unwrap();
-        assert_eq!(added.status, ngt_core::diff::FileStatus::Added);
+        assert_eq!(added.status, gic_core::diff::FileStatus::Added);
         assert!(added.a_blob.is_none() && added.b_blob.is_some());
         assert!(c.totals().is_some());
     }
@@ -10362,7 +10362,7 @@ mod xray {
     /// (review of #277). The trees are made up, in GitHub's shape.
     #[tokio::test]
     async fn submodules_and_kind_changes_are_never_folded() {
-        use ngt_core::xray::compare::How;
+        use gic_core::xray::compare::How;
         let (server, gh) = setup().await;
         let t = |c: char| c.to_string().repeat(40);
         let e = |name: &str, kind: &str, oid: char| json!({ "name": name, "type": kind, "oid": t(oid) });
@@ -10435,7 +10435,7 @@ mod xray {
     /// in GitHub's shape.
     #[tokio::test]
     async fn a_context_line_the_base_changed_folds_after_a_check_of_the_blobs() {
-        use ngt_core::xray::compare::{How, Lines};
+        use gic_core::xray::compare::{How, Lines};
         let pair: Value = serde_json::from_str(
             &std::fs::read_to_string(format!(
                 "{}/../core/tests/fixtures/compare_cli_14356_v17_v18.json",
@@ -10570,7 +10570,7 @@ mod xray {
     /// (review of #294: a changed binary renamed reads the same).
     #[tokio::test]
     async fn a_binary_in_a_push_has_no_count_from_github() {
-        use ngt_core::xray::compare::{How, Lines};
+        use gic_core::xray::compare::{How, Lines};
         let (server, gh) = setup().await;
         mount_start(&server, "compare_start_ratatui_v2_v3.json", V2).await;
         mount_relation(&server, BASE, V2, MB_OLD, "diverged").await;
@@ -10602,7 +10602,7 @@ mod xray {
     /// back to page 1. A list of 300 files may be cut.
     #[tokio::test]
     async fn a_base_not_known_folds_nothing_and_page_one_is_the_fallback() {
-        use ngt_core::xray::compare::How;
+        use gic_core::xray::compare::How;
         let (server, gh) = setup().await;
         mount_start(&server, "compare_start_ratatui_v2_v3.json", V2).await;
         // v3's merge base is v3 itself.
@@ -10665,10 +10665,10 @@ mod xray {
     /// nothing is stored.
     #[tokio::test]
     async fn a_gone_head_is_named_and_stores_nothing() {
-        use ngt_core::xray::compare::{HEAD_GONE, OLD_HEAD_GONE};
+        use gic_core::xray::compare::{HEAD_GONE, OLD_HEAD_GONE};
         let (dir, cache, id, _) = stored_tree("compare-gone").await;
-        let what = |e: ngt_core::Error| match e {
-            ngt_core::Error::NotFound { what } => what,
+        let what = |e: gic_core::Error| match e {
+            gic_core::Error::NotFound { what } => what,
             e => panic!("{e}"),
         };
         // GraphQL: the old head is `null`.
@@ -10681,7 +10681,7 @@ mod xray {
                 then.status(200).json_body(gone);
             })
             .await;
-        let e = ngt_core::xray::compare::read(&gh, &cache, &id, V2, V3, clock)
+        let e = gic_core::xray::compare::read(&gh, &cache, &id, V2, V3, clock)
             .await
             .unwrap_err();
         assert_eq!(what(e), OLD_HEAD_GONE);
@@ -10702,7 +10702,7 @@ mod xray {
                         .json_body(json!({ "message": "No commit found for SHA" }));
                 })
                 .await;
-            let e = ngt_core::xray::compare::read(&gh, &cache, &id, V2, V3, clock)
+            let e = gic_core::xray::compare::read(&gh, &cache, &id, V2, V3, clock)
                 .await
                 .unwrap_err();
             assert_eq!(what(e), said, "{status} for {gone}");
@@ -10734,7 +10734,7 @@ mod xray {
                 then.status(200).json_body(gone);
             })
             .await;
-        let e = ngt_core::xray::compare::read(&gh, &cache, &id, V2, V3, clock)
+        let e = gic_core::xray::compare::read(&gh, &cache, &id, V2, V3, clock)
             .await
             .unwrap_err();
         assert_eq!(e.code(), ErrorCode::NotFound, "{e}");
@@ -10755,7 +10755,7 @@ mod xray {
         let own1 = mount_own(&server, MB_OLD, V3, "compare_own_ratatui_v3.json").await;
         let own2 = mount_own(&server, MB_NEW, GROUP, "compare_own_ratatui_group.json").await;
         assert!(
-            ngt_core::xray::compare::read(&gh, &cache, &id, V3, GROUP, || 1_000)
+            gic_core::xray::compare::read(&gh, &cache, &id, V3, GROUP, || 1_000)
                 .await
                 .unwrap()
         );
@@ -10790,7 +10790,7 @@ mod xray {
             .version_compare(id.clone(), V3.into(), GROUP.into())
             .await
             .unwrap();
-        let e = ngt_core::xray::compare::read(&gh, &cache, &id, V3, GROUP, || 1_500)
+        let e = gic_core::xray::compare::read(&gh, &cache, &id, V3, GROUP, || 1_500)
             .await
             .unwrap_err();
         assert_eq!(e.code(), ErrorCode::RateLimited, "{e}");
@@ -10846,7 +10846,7 @@ mod xray {
                 })
                 .await;
             let gh = client(&server, pacing);
-            let e = ngt_core::xray::compare::read(&gh, &cache, &id, V3, GROUP, || 2_000)
+            let e = gic_core::xray::compare::read(&gh, &cache, &id, V3, GROUP, || 2_000)
                 .await
                 .unwrap_err();
             assert_eq!(e.code(), code, "{name}: {e}");
@@ -10876,7 +10876,7 @@ mod xray {
             })
             .await;
         let gh = client(&server, fast());
-        let e = ngt_core::xray::compare::read(&gh, &cache, &id, V3, GROUP, || 3_000)
+        let e = gic_core::xray::compare::read(&gh, &cache, &id, V3, GROUP, || 3_000)
             .await
             .unwrap_err();
         assert_eq!(e.code(), ErrorCode::Host, "{e}");
@@ -10892,8 +10892,8 @@ mod xray_path {
     //! core and read back; every failure leaves the cache as it was.
 
     use super::*;
-    use ngt_core::cache::{Cache, Owner};
-    use ngt_core::xray::path::{Ask, OwnersFile, PathKind, State, Verdict};
+    use gic_core::cache::{Cache, Owner};
+    use gic_core::xray::path::{Ask, OwnersFile, PathKind, State, Verdict};
 
     /// 2026-10-22T00:00:00Z: the fixture's window ends here.
     const NOW: i64 = 1_792_627_200_000;
@@ -10913,13 +10913,13 @@ mod xray_path {
 
     fn scratch(name: &str) -> Cache {
         let dir = std::env::temp_dir().join(format!(
-            "ngt-github-xray-path-{name}-{}",
+            "gic-github-xray-path-{name}-{}",
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&dir);
         let owner = Owner {
-            account: ngt_proto::AccountId {
-                host: ngt_proto::Host::github_com(),
+            account: gic_proto::AccountId {
+                host: gic_proto::Host::github_com(),
                 user_db_id: 1,
             },
             login: "user1".into(),
@@ -11018,10 +11018,10 @@ mod xray_path {
         assert!(first.reviews.iter().all(|r| r.at_ms.is_some()));
         // NEX-237: GitHub's type, never read from a login.
         let kind = |n: u64| page.prs.iter().find(|p| p.number == n).unwrap().author_kind;
-        assert_eq!(kind(14766), ngt_proto::AuthorKind::Bot);
-        assert_eq!(kind(14782), ngt_proto::AuthorKind::User);
+        assert_eq!(kind(14766), gic_proto::AuthorKind::Bot);
+        assert_eq!(kind(14782), gic_proto::AuthorKind::User);
         assert!(page.prs.iter().flat_map(|p| &p.reviews).any(|r| {
-            r.kind == ngt_proto::AuthorKind::Bot
+            r.kind == gic_proto::AuthorKind::Bot
                 && r.login.as_deref() == Some("copilot-pull-request-reviewer")
         }));
         for (repo, branch) in [
@@ -11066,7 +11066,7 @@ mod xray_path {
         good(&server).await;
         let cache = scratch("slices");
         let ask = Ask::new("cli/cli", "pkg/cmd/auth/refresh/refresh.go", Some("2d")).unwrap();
-        ngt_core::xray::path::read(&gh, &cache, &ask, clock)
+        gic_core::xray::path::read(&gh, &cache, &ask, clock)
             .await
             .unwrap();
         // Four days later, ten days back: a slice longer than two days
@@ -11117,7 +11117,7 @@ mod xray_path {
             NOW + 4 * 86_400_000
         }
         let wide = Ask::new("cli/cli", "pkg/cmd/auth/refresh/refresh.go", Some("10d")).unwrap();
-        let out = ngt_core::xray::path::read(&gh, &cache, &wide, four_days_later)
+        let out = gic_core::xray::path::read(&gh, &cache, &wide, four_days_later)
             .await
             .unwrap();
         let at = four_days_later();
@@ -11136,7 +11136,7 @@ mod xray_path {
 
     /// The other way round.
     fn iso(ms: i64) -> String {
-        let (day, start) = ngt_core::landed::utc_day(ms);
+        let (day, start) = gic_core::landed::utc_day(ms);
         let s = (ms - start) / 1000;
         format!("{day}T{:02}:{:02}:{:02}Z", s / 3600, s / 60 % 60, s % 60)
     }
@@ -11218,7 +11218,7 @@ mod xray_path {
         };
         let from = NOW - 10 * DAY;
         let read = |started: i64| {
-            ngt_core::xray::path::read_merged(
+            gic_core::xray::path::read_merged(
                 &gh,
                 &cache,
                 212_613_049,
@@ -11280,7 +11280,7 @@ mod xray_path {
         let (_server, gh) = busy().await;
         let cache = scratch("budget");
         let ask = Ask::new("cli/cli", "skills", Some("30d")).unwrap();
-        let out = ngt_core::xray::path::read(&gh, &cache, &ask, clock)
+        let out = gic_core::xray::path::read(&gh, &cache, &ask, clock)
             .await
             .unwrap();
         assert_eq!((out.pages, out.complete), (20, false));
@@ -11298,7 +11298,7 @@ mod xray_path {
         good(&server).await;
         let cache = scratch("read");
         let ask = Ask::new("cli/cli", "pkg/cmd/auth/refresh/refresh.go", Some("2d")).unwrap();
-        let out = ngt_core::xray::path::read(&gh, &cache, &ask, clock)
+        let out = gic_core::xray::path::read(&gh, &cache, &ask, clock)
             .await
             .unwrap();
         assert_eq!((out.pages, out.complete), (1, true));
@@ -11334,7 +11334,7 @@ mod xray_path {
                 "issueCount": 0, "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] } } }));
             })
             .await;
-        let again = ngt_core::xray::path::read(&gh, &cache, &ask, clock)
+        let again = gic_core::xray::path::read(&gh, &cache, &ask, clock)
             .await
             .unwrap();
         assert_eq!((again.pages, again.complete), (1, true));
@@ -11423,7 +11423,7 @@ mod xray_path {
                 fn later_clock() -> i64 {
                     NOW + 3_600_000
                 }
-                let err = ngt_core::xray::path::read(&gh, &cache, &ask_later, later_clock)
+                let err = gic_core::xray::path::read(&gh, &cache, &ask_later, later_clock)
                     .await
                     .unwrap_err();
                 let now = cache.xray_path(ask_later.clone(), later()).await.unwrap();
@@ -11464,7 +11464,7 @@ async fn a_one_page_search_stops_without_claiming_completeness() {
     let short = gh
         .search_prs_paged(
             "q",
-            ngt_core::provider::Paging {
+            gic_core::provider::Paging {
                 first: Some(10),
                 pages: Some(1),
                 each: None,
@@ -11479,7 +11479,7 @@ async fn a_one_page_search_stops_without_claiming_completeness() {
     let whole = gh
         .search_prs_paged(
             "q",
-            ngt_core::provider::Paging {
+            gic_core::provider::Paging {
                 first: Some(10),
                 ..Default::default()
             },
@@ -11647,7 +11647,7 @@ mod detail_batches {
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].as_ref().unwrap().pr.node_id, id);
         assert!(
-            rows[1].as_ref().is_err_and(ngt_core::Error::is_org_denial),
+            rows[1].as_ref().is_err_and(gic_core::Error::is_org_denial),
             "{:?}",
             rows[1].as_ref().err()
         );
@@ -11655,7 +11655,7 @@ mod detail_batches {
             .pr_details(&["denied".into()])
             .await
             .expect("the token works: no batch error");
-        assert!(alone[0].as_ref().is_err_and(ngt_core::Error::is_org_denial));
+        assert!(alone[0].as_ref().is_err_and(gic_core::Error::is_org_denial));
     }
 
     #[tokio::test]
@@ -11679,9 +11679,9 @@ mod detail_batches {
 /// Faults through the real HTTP client, section sync and two account caches.
 mod sync_recovery {
     use super::*;
-    use ngt_core::cache::{Cache, Owner, SectionFetch};
-    use ngt_core::session::{self, Section};
-    use ngt_proto::{AccountId, Host};
+    use gic_core::cache::{Cache, Owner, SectionFetch};
+    use gic_core::session::{self, Section};
+    use gic_proto::{AccountId, Host};
     use std::sync::atomic::{AtomicI64, Ordering};
 
     static CLOCK: AtomicI64 = AtomicI64::new(1_800_000_000_000);
@@ -11745,17 +11745,17 @@ mod sync_recovery {
                         ),
                         [],
                     )
-                    .map_err(|e| ngt_core::Error::cache("check recovery index", e))?;
+                    .map_err(|e| gic_core::Error::cache("check recovery index", e))?;
                 }
                 let integrity: String = c
                     .query_row("PRAGMA integrity_check", [], |r| r.get(0))
-                    .map_err(|e| ngt_core::Error::cache("check recovery cache", e))?;
+                    .map_err(|e| gic_core::Error::cache("check recovery cache", e))?;
                 assert_eq!(integrity, "ok");
                 let refs: i64 = c
                     .query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| {
                         r.get(0)
                     })
-                    .map_err(|e| ngt_core::Error::cache("check recovery references", e))?;
+                    .map_err(|e| gic_core::Error::cache("check recovery references", e))?;
                 assert_eq!(refs, 0);
                 Ok(())
             })
@@ -11766,7 +11766,7 @@ mod sync_recovery {
     #[tokio::test]
     async fn failed_search_pages_preserve_rows_accounts_and_indexes_then_recover() {
         let root = Scratch(
-            std::env::temp_dir().join(format!("ngt-search-recovery-{}", std::process::id())),
+            std::env::temp_dir().join(format!("gic-search-recovery-{}", std::process::id())),
         );
         std::fs::create_dir_all(&root.0).unwrap();
         let section = Section::new("Recovery", "repo:cli/cli is:pr is:open").unwrap();
@@ -11951,9 +11951,9 @@ mod sync_recovery {
 /// real answers, core's tab sync and the cache.
 mod issues {
     use super::*;
-    use ngt_core::cache::{Cache, Owner};
-    use ngt_core::issues::{Asked, Skipped, Synced, Tab, sync_tab};
-    use ngt_proto::{AccountId, Host, IssueId};
+    use gic_core::cache::{Cache, Owner};
+    use gic_core::issues::{Asked, Skipped, Synced, Tab, sync_tab};
+    use gic_proto::{AccountId, Host, IssueId};
     use std::sync::atomic::{AtomicI64, Ordering};
 
     static CLOCK: AtomicI64 = AtomicI64::new(1_800_000_000_000);
@@ -11970,7 +11970,7 @@ mod issues {
     }
 
     fn scratch(name: &str) -> Scratch {
-        let dir = std::env::temp_dir().join(format!("ngt-issues-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("gic-issues-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         Scratch(dir)
@@ -12004,8 +12004,8 @@ mod issues {
     /// issue tables (a row outside every tab too), each member's last
     /// sighting, and the tab's sync watermark.
     async fn stored(cache: &Cache) -> (Vec<i64>, Vec<(i64, i64)>, (Option<i64>, Option<i64>)) {
-        fn fail(e: impl std::fmt::Display) -> ngt_core::Error {
-            ngt_core::Error::Internal(e.to_string())
+        fn fail(e: impl std::fmt::Display) -> gic_core::Error {
+            gic_core::Error::Internal(e.to_string())
         }
         let scope = tab().scope();
         cache
@@ -12278,10 +12278,10 @@ mod issues {
             })
             .await;
         let told = std::sync::Mutex::new(Vec::new());
-        let each = |issues: &[ngt_core::issues::IssueRecord]| {
+        let each = |issues: &[gic_core::issues::IssueRecord]| {
             told.lock().unwrap().push(issues.len());
         };
-        let paging = ngt_core::provider::Paging {
+        let paging = gic_core::provider::Paging {
             first: Some(10),
             pages: None,
             each: Some(&each),
@@ -12336,10 +12336,10 @@ mod issues {
             })
             .await;
         let told = std::sync::Mutex::new(Vec::new());
-        let each = |issues: &[ngt_core::issues::IssueRecord]| {
+        let each = |issues: &[gic_core::issues::IssueRecord]| {
             told.lock().unwrap().push(issues.len());
         };
-        let paging = ngt_core::provider::Paging {
+        let paging = gic_core::provider::Paging {
             first: Some(10),
             pages: None,
             each: Some(&each),
@@ -12495,17 +12495,17 @@ mod issues {
         let mut row = r.parent.clone().unwrap();
         row.number = 14529;
         row.node_id = "I_kwDODKw3uc8AAAABTSoO1A".into();
-        row.parent = Some(Some(ngt_core::issues::IssueLink {
+        row.parent = Some(Some(gic_core::issues::IssueLink {
             repo_db_id: 212613049,
             full_name: "cli/cli".into(),
             number: 14563,
         }));
         cache
-            .record_issue_tab(ngt_core::issues::TabFetch {
+            .record_issue_tab(gic_core::issues::TabFetch {
                 tab_key: "t".into(),
                 started_ms: 1,
                 finished_ms: 2,
-                search: ngt_core::issues::IssueSearch {
+                search: gic_core::issues::IssueSearch {
                     issues: vec![row],
                     complete: false,
                     total: 1,
@@ -12567,10 +12567,10 @@ mod issues {
         assert_eq!((b.total, b.issues.len()), (5, 4));
     }
 
-    fn to_related_of(answer: &Value) -> ngt_core::issues::IssueRelated {
-        let node: ngt_github::issues::RelatedNode =
+    fn to_related_of(answer: &Value) -> gic_core::issues::IssueRelated {
+        let node: gic_github::issues::RelatedNode =
             serde_json::from_value(answer["data"]["node"].clone()).unwrap();
-        ngt_github::issues::to_related(&Host::github_com(), node, &[]).unwrap()
+        gic_github::issues::to_related(&Host::github_com(), node, &[]).unwrap()
     }
 
     /// A number that is no issue (a PR, or none) is not found.
@@ -12601,8 +12601,8 @@ mod base_tip {
     //! job of a real PR is there.
 
     use super::*;
-    use ngt_core::ci::Retention;
-    use ngt_core::origin::{BaseState, Key, base_state};
+    use gic_core::ci::Retention;
+    use gic_core::origin::{BaseState, Key, base_state};
 
     fn fixture(text: &str) -> Value {
         serde_json::from_str(text).unwrap()
@@ -12676,7 +12676,7 @@ mod base_tip {
         // matches; another app's check of that name would not.
         assert!(cli.contexts.iter().all(|c| matches!(
             c,
-            ngt_core::landed::RollupContext::Run {
+            gic_core::landed::RollupContext::Run {
                 app_id: Some(15_368),
                 ..
             }
@@ -12704,7 +12704,7 @@ mod base_tip {
         let prow = Key::Status("pull-kubernetes-integration".into());
         let young = k8s.committed_at_ms.unwrap() + 3_600_000;
         assert_eq!(base_state(&k8s, &prow, keep, young), BaseState::NotRun);
-        let old = young + 2 * ngt_core::ci::DAY_MS;
+        let old = young + 2 * gic_core::ci::DAY_MS;
         assert_eq!(base_state(&k8s, &prow, keep, old), BaseState::Unknown);
     }
 
@@ -12713,7 +12713,7 @@ mod base_tip {
     /// push job had passed.
     #[tokio::test]
     async fn a_running_tip_and_the_commits_below_it() {
-        use ngt_core::origin::{Finished, finished};
+        use gic_core::origin::{Finished, finished};
         let (server, gh) = setup().await;
         serve(
             &server,
@@ -12893,8 +12893,8 @@ mod journey {
     //! every failed or partial read leaves the stored detail as it was.
 
     use super::*;
-    use ngt_core::cache::{Cache, Owner};
-    use ngt_core::life::{Actor, Item, ItemKind};
+    use gic_core::cache::{Cache, Owner};
+    use gic_core::life::{Actor, Item, ItemKind};
 
     const ID: &str = "PR_kwDOAAsO6M7tndJQ";
 
@@ -12918,11 +12918,11 @@ mod journey {
 
     fn scratch(name: &str) -> (std::path::PathBuf, Cache) {
         let dir =
-            std::env::temp_dir().join(format!("ngt-github-journey-{name}-{}", std::process::id()));
+            std::env::temp_dir().join(format!("gic-github-journey-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let owner = Owner {
-            account: ngt_proto::AccountId {
-                host: ngt_proto::Host::github_com(),
+            account: gic_proto::AccountId {
+                host: gic_proto::Host::github_com(),
                 user_db_id: 1,
             },
             login: "user1".into(),
@@ -12933,7 +12933,7 @@ mod journey {
     }
 
     /// The session's step: read the detail, then store it.
-    async fn read(gh: &GitHub, cache: &Cache, at: i64) -> ngt_core::Result<()> {
+    async fn read(gh: &GitHub, cache: &Cache, at: i64) -> gic_core::Result<()> {
         let d = gh.pr_detail(ID).await?;
         cache.record_pr_detail(at, d).await
     }
@@ -12978,7 +12978,7 @@ mod journey {
             journey.merged_by,
             Some(Actor {
                 login: "rust-bors".into(),
-                kind: ngt_proto::AuthorKind::Bot,
+                kind: gic_proto::AuthorKind::Bot,
             })
         );
 
@@ -12995,7 +12995,7 @@ mod journey {
         let mut partial = answer();
         partial["data"]["node"]["journey"] = Value::Null;
         partial["errors"] = json!([{ "path": ["node", "journey"], "message": "timeout" }]);
-        // A shape ngt cannot read: an event with a null time.
+        // A shape gic cannot read: an event with a null time.
         let mut cut = answer();
         cut["data"]["node"]["journey"]["nodes"][0]["createdAt"] = Value::Null;
         let cases: Vec<(&str, Answer, ErrorCode, Pacing)> = vec![
@@ -13317,8 +13317,8 @@ mod drift_store {
     //! read leaves the stored facts and PRs as they were.
 
     use super::*;
-    use ngt_core::cache::{Cache, Owner};
-    use ngt_core::drift::{Drift, Moved, Target};
+    use gic_core::cache::{Cache, Owner};
+    use gic_core::drift::{Drift, Moved, Target};
 
     const ID: &str = "PR_kwDOAAsO6M7tndJQ";
     const HEAD: &str = "44927e567a0b359bba9467368ccb97da4a9d7ddb";
@@ -13378,11 +13378,11 @@ mod drift_store {
     /// A cache that holds the open PR with its files.
     async fn scratch(name: &str) -> (Cache, Target) {
         let dir =
-            std::env::temp_dir().join(format!("ngt-github-drift-{name}-{}", std::process::id()));
+            std::env::temp_dir().join(format!("gic-github-drift-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let owner = Owner {
-            account: ngt_proto::AccountId {
-                host: ngt_proto::Host::github_com(),
+            account: gic_proto::AccountId {
+                host: gic_proto::Host::github_com(),
                 user_db_id: 1,
             },
             login: "user1".into(),
@@ -13409,12 +13409,12 @@ mod drift_store {
             .await;
         let d = client(&server, fast()).pr_detail(ID).await.unwrap();
         cache.record_pr_detail(NOW - 1_000, d).await.unwrap();
-        let files = ngt_core::files::FileList {
+        let files = gic_core::files::FileList {
             head_oid: HEAD.into(),
             base_ref: "main".into(),
             files: FILES
                 .iter()
-                .map(|p| ngt_core::files::ChangedFile {
+                .map(|p| gic_core::files::ChangedFile {
                     path: (*p).into(),
                     additions: 1,
                     deletions: 1,
@@ -13491,7 +13491,7 @@ mod drift_store {
                     .json_body(fixture("drift_merged_rust_main.json"));
             })
             .await;
-        let out = ngt_core::drift::read(&client(&server, fast()), &cache, &target, clock, None)
+        let out = gic_core::drift::read(&client(&server, fast()), &cache, &target, clock, None)
             .await
             .unwrap();
         assert_eq!((out.pages, out.complete, out.error), (1, true, None));
@@ -13507,7 +13507,7 @@ mod drift_store {
             (m.prs.total, m.prs.complete, m.prs.own_files),
             (Some(30), true, true)
         );
-        let numbers = |it: &mut dyn Iterator<Item = &ngt_core::drift::DriftPr>| {
+        let numbers = |it: &mut dyn Iterator<Item = &gic_core::drift::DriftPr>| {
             it.map(|p| p.number).collect::<Vec<_>>()
         };
         let touching = numbers(&mut m.prs.touching());
@@ -13538,7 +13538,7 @@ mod drift_store {
                     .json_body(fixture("drift_merged_rust_main.json"));
             })
             .await;
-        ngt_core::drift::read(&client(&server, fast()), &cache, &target, clock, None)
+        gic_core::drift::read(&client(&server, fast()), &cache, &target, clock, None)
             .await
             .unwrap();
         let first = read_of(moved(&cache, &target).await);
@@ -13593,7 +13593,7 @@ mod drift_store {
                 })
                 .await;
             let out =
-                ngt_core::drift::read(&client(&server, slow.clone()), &cache, &target, later, None)
+                gic_core::drift::read(&client(&server, slow.clone()), &cache, &target, later, None)
                     .await
                     .unwrap();
             assert_eq!(out.error, Some(*code), "{name}");
@@ -13622,7 +13622,7 @@ mod drift_store {
                 })
                 .await;
             let out =
-                ngt_core::drift::read(&client(&server, slow.clone()), &cache, &target, later, None)
+                gic_core::drift::read(&client(&server, slow.clone()), &cache, &target, later, None)
                     .await
                     .unwrap();
             assert_eq!(out.error, Some(*code), "{name}");
@@ -13645,7 +13645,7 @@ mod drift_store {
                     .json_body(json!({ "message": "Not Found" }));
             })
             .await;
-        let out = ngt_core::drift::read(&client(&server, fast()), &cache, &target, later, None)
+        let out = gic_core::drift::read(&client(&server, fast()), &cache, &target, later, None)
             .await
             .unwrap();
         assert_eq!(out.error, Some(ErrorCode::NotFound));
@@ -13667,9 +13667,9 @@ mod drift_store {
 /// a live read of astral-sh/uv (`triage_issues_uv.json`).
 mod triage_send {
     use super::*;
-    use ngt_core::cache::{Cache, Owner};
-    use ngt_core::triage::{CloseWhy, Outcome, RepoAsk, Write};
-    use ngt_proto::{AccountId, Host, IssueId};
+    use gic_core::cache::{Cache, Owner};
+    use gic_core::triage::{CloseWhy, Outcome, RepoAsk, Write};
+    use gic_proto::{AccountId, Host, IssueId};
     use std::sync::{Arc, Mutex};
 
     const UV: u64 = 699_532_645;
@@ -13765,7 +13765,7 @@ mod triage_send {
         let (server, gh) = setup().await;
         let mutations = Arc::new(Mutex::new(Vec::new()));
         let _mock = fake(&server, mutations.clone()).await;
-        let dir = std::env::temp_dir().join(format!("ngt-triage-send-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("gic-triage-send-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let owner = Owner {
             account: AccountId {
@@ -13822,8 +13822,8 @@ mod triage_send {
                 .unwrap();
         }
         let staged = cache.triage_staged().await.unwrap();
-        let clock: ngt_core::session::Clock = || 1_790_000_000_000;
-        let prepared = ngt_core::triage::send::prepare(
+        let clock: gic_core::session::Clock = || 1_790_000_000_000;
+        let prepared = gic_core::triage::send::prepare(
             &gh,
             &cache,
             staged,
@@ -13851,9 +13851,9 @@ mod triage_send {
         let held = vec![issue_id(2658)];
         let seen = Arc::new(Mutex::new(Vec::new()));
         let log = seen.clone();
-        let progress = move |s: &ngt_core::triage::Sent| log.lock().unwrap().push(s.issues.len());
+        let progress = move |s: &gic_core::triage::Sent| log.lock().unwrap().push(s.issues.len());
         let sent =
-            ngt_core::triage::send::send(&gh, &cache, &prepared.plans, &held, clock, &progress)
+            gic_core::triage::send::send(&gh, &cache, &prepared.plans, &held, clock, &progress)
                 .await;
         // The comment went; the close's answer was lost: never sent
         // again, and the lock after it never went.
@@ -13900,7 +13900,7 @@ mod triage_send {
 /// astral-sh/uv (`triage_issues_uv.json`).
 mod triage_walk {
     use super::*;
-    use ngt_core::triage::{RepoAsk, RepoRead};
+    use gic_core::triage::{RepoAsk, RepoRead};
 
     /// The fixture's issues, newest update first.
     fn nodes() -> Vec<Value> {
@@ -14156,9 +14156,9 @@ mod triage_walk {
 /// (`triage_issues_uv.json`).
 mod triage_states {
     use super::*;
-    use ngt_core::cache::{Cache, Owner, QueueAsk};
-    use ngt_core::triage::{Known, Queue, TriageConfig, TriageRepo};
-    use ngt_proto::{AccountId, Host};
+    use gic_core::cache::{Cache, Owner, QueueAsk};
+    use gic_core::triage::{Known, Queue, TriageConfig, TriageRepo};
+    use gic_proto::{AccountId, Host};
     use std::collections::BTreeMap;
     use std::sync::atomic::{AtomicI64, Ordering};
     use std::sync::{Arc, Mutex};
@@ -14342,7 +14342,7 @@ mod triage_states {
             }));
             serve(&server, fake.clone()).await;
             let dir = std::env::temp_dir()
-                .join(format!("ngt-triage-states-{name}-{}", std::process::id()));
+                .join(format!("gic-triage-states-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             let cache = Cache::open(
                 &dir,
@@ -14357,7 +14357,7 @@ mod triage_states {
             )
             .unwrap();
             let repo = TriageRepo {
-                repo: ngt_core::cache::RepoRecord {
+                repo: gic_core::cache::RepoRecord {
                     db_id: UV,
                     node_id: "R_kgDOKbIFZQ".into(),
                     full_name: "astral-sh/uv".into(),
@@ -14387,18 +14387,18 @@ mod triage_states {
             bench
         }
 
-        async fn sync(&self) -> Result<(), ngt_core::Error> {
+        async fn sync(&self) -> Result<(), gic_core::Error> {
             self.sync_at(clock).await
         }
 
-        async fn sync_at(&self, clock: ngt_core::session::Clock) -> Result<(), ngt_core::Error> {
-            ngt_core::triage::sync(
+        async fn sync_at(&self, clock: gic_core::session::Clock) -> Result<(), gic_core::Error> {
+            gic_core::triage::sync(
                 &self.gh,
                 &self.cache,
                 &config(),
                 clock,
                 0,
-                ngt_core::issues::Asked::user(),
+                gic_core::issues::Asked::user(),
                 None,
             )
             .await
@@ -14556,7 +14556,7 @@ mod triage_states {
         ] {
             let b = Bench::new(&format!("old-{name}")).await;
             let members = || async {
-                let key = ngt_core::cache::triage_key(UV);
+                let key = gic_core::cache::triage_key(UV);
                 let tab = b.cache.issue_tab(key, 1000).await.unwrap().issues;
                 let old = tab.iter().filter(|i| i.record.number <= 10).count();
                 (tab.len(), old)
@@ -14622,7 +14622,7 @@ mod triage_states {
         assert_eq!(known(&b.queue().await, 130), Some(Known::NotRead));
     }
 
-    /// One part ngt cannot read makes one issue not known; a failed batch
+    /// One part gic cannot read makes one issue not known; a failed batch
     /// stops no other batch (review of #655).
     #[tokio::test]
     async fn one_bad_state_stops_no_other() {
@@ -14692,23 +14692,23 @@ mod triage_states {
                     .build()
             });
             let (pages, mut shown) = tokio::sync::mpsc::unbounded_channel();
-            let showing = ngt_core::issues::Showing {
+            let showing = gic_core::issues::Showing {
                 store: Arc::default(),
                 pages,
                 screen: Arc::default(),
                 tab: 3,
-                walk: ngt_core::provider::Walk::default(),
+                walk: gic_core::provider::Walk::default(),
                 first_pages: Arc::default(),
                 claimed: Arc::default(),
             };
             let config = config();
-            let sync = ngt_core::triage::sync(
+            let sync = gic_core::triage::sync(
                 &b.gh,
                 &b.cache,
                 &config,
                 clock,
                 0,
-                ngt_core::issues::Asked::user(),
+                gic_core::issues::Asked::user(),
                 Some(&showing),
             );
             // What the first event finds: the state read was asked.
@@ -14785,9 +14785,9 @@ mod triage_states {
 /// `triage_issues_uv.json`).
 mod triage_lost {
     use super::*;
-    use ngt_core::cache::{Cache, Owner};
-    use ngt_core::triage::{TriageConfig, TriageRepo};
-    use ngt_proto::{AccountId, Host};
+    use gic_core::cache::{Cache, Owner};
+    use gic_core::triage::{TriageConfig, TriageRepo};
+    use gic_proto::{AccountId, Host};
     use std::sync::atomic::{AtomicI64, Ordering};
     use std::sync::{Arc, Mutex};
 
@@ -14912,7 +14912,7 @@ mod triage_lost {
             let cli_issues = Arc::new(Mutex::new(true));
             serve(&server, cli.clone(), cli_issues.clone()).await;
             let dir =
-                std::env::temp_dir().join(format!("ngt-triage-lost-{name}-{}", std::process::id()));
+                std::env::temp_dir().join(format!("gic-triage-lost-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             let owner = Owner {
                 account: AccountId {
@@ -14924,7 +14924,7 @@ mod triage_lost {
             };
             let cache = Cache::open(&dir, &owner).unwrap();
             let repos = [UV, CLI].map(|(db_id, node_id, full_name)| TriageRepo {
-                repo: ngt_core::cache::RepoRecord {
+                repo: gic_core::cache::RepoRecord {
                     db_id,
                     node_id: node_id.into(),
                     full_name: full_name.into(),
@@ -14952,26 +14952,26 @@ mod triage_lost {
             b
         }
 
-        async fn sync(&self, repos: &[&str]) -> Result<(), ngt_core::Error> {
+        async fn sync(&self, repos: &[&str]) -> Result<(), gic_core::Error> {
             self.sync_at(repos, clock).await
         }
 
         async fn sync_at(
             &self,
             repos: &[&str],
-            clock: ngt_core::session::Clock,
-        ) -> Result<(), ngt_core::Error> {
+            clock: gic_core::session::Clock,
+        ) -> Result<(), gic_core::Error> {
             let config = TriageConfig {
                 repos: repos.iter().map(|r| (*r).to_owned()).collect(),
                 ..TriageConfig::default()
             };
-            ngt_core::triage::sync(
+            gic_core::triage::sync(
                 &self.gh,
                 &self.cache,
                 &config,
                 clock,
                 0,
-                ngt_core::issues::Asked::user(),
+                gic_core::issues::Asked::user(),
                 None,
             )
             .await
@@ -14984,7 +14984,7 @@ mod triage_lost {
         async fn shown(&self) -> ([usize; 2], usize, Option<String>) {
             let q = self
                 .cache
-                .triage_queue(ngt_core::cache::QueueAsk {
+                .triage_queue(gic_core::cache::QueueAsk {
                     repos: vec![UV.0, CLI.0],
                     unknown: 0,
                     config: TriageConfig::default(),
@@ -15006,7 +15006,7 @@ mod triage_lost {
         async fn stored(&self) -> [usize; 2] {
             let mut out = [0; 2];
             for (i, r) in [UV, CLI].into_iter().enumerate() {
-                let key = ngt_core::cache::triage_key(r.0);
+                let key = gic_core::cache::triage_key(r.0);
                 out[i] = self.cache.issue_tab(key, 10).await.unwrap().issues.len();
             }
             out
@@ -15040,7 +15040,7 @@ mod triage_lost {
             let b = Bench::new(&format!("unknown-{name}")).await;
             b.cache
                 .record_repo(
-                    ngt_core::cache::RepoRecord {
+                    gic_core::cache::RepoRecord {
                         db_id: NEW.0,
                         node_id: NEW.1.into(),
                         full_name: NEW.2.into(),
@@ -15054,7 +15054,7 @@ mod triage_lost {
             b.sync(&[NEW.2]).await.unwrap();
             let q = b
                 .cache
-                .triage_queue(ngt_core::cache::QueueAsk {
+                .triage_queue(gic_core::cache::QueueAsk {
                     repos: vec![NEW.0],
                     unknown: 0,
                     config: TriageConfig::default(),
@@ -15256,10 +15256,10 @@ mod triage_lost {
 /// (`triage_issues_uv.json`); cli/cli's are copies of them.
 mod triage_batch {
     use super::*;
-    use ngt_core::cache::{Cache, Owner};
-    use ngt_core::triage::send::Prepared;
-    use ngt_core::triage::{Outcome, RepoAsk, Sent, Write};
-    use ngt_proto::{AccountId, Host, IssueId};
+    use gic_core::cache::{Cache, Owner};
+    use gic_core::triage::send::Prepared;
+    use gic_core::triage::{Outcome, RepoAsk, Sent, Write};
+    use gic_proto::{AccountId, Host, IssueId};
     use std::sync::{Arc, Mutex};
 
     /// A repo: database ID, node ID, name.
@@ -15447,7 +15447,7 @@ mod triage_batch {
         let moved: Arc<Mutex<Vec<(u64, String)>>> = Arc::default();
         // The mock answers as long as the server runs.
         fake(&server, seen.clone(), reply, moved.clone()).await;
-        let dir = std::env::temp_dir().join(format!("ngt-triage-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("gic-triage-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let cache = Cache::open(&dir, &owner()).unwrap();
         for repo in [UV, CLI] {
@@ -15482,11 +15482,11 @@ mod triage_batch {
         }
     }
 
-    const CLOCK: ngt_core::session::Clock = || 1_790_000_000_000;
+    const CLOCK: gic_core::session::Clock = || 1_790_000_000_000;
 
     async fn prepare(b: &Bench) -> Prepared {
         let staged = b.cache.triage_staged().await.unwrap();
-        ngt_core::triage::send::prepare(
+        gic_core::triage::send::prepare(
             &b.gh,
             &b.cache,
             staged,
@@ -15498,7 +15498,7 @@ mod triage_batch {
     }
 
     async fn send(b: &Bench, cache: &Cache, p: &Prepared) -> Sent {
-        ngt_core::triage::send::send(&b.gh, cache, &p.plans, &[], CLOCK, &|_| {}).await
+        gic_core::triage::send::send(&b.gh, cache, &p.plans, &[], CLOCK, &|_| {}).await
     }
 
     fn outcomes(sent: &Sent, number: u64) -> Vec<&'static str> {
@@ -15520,7 +15520,7 @@ mod triage_batch {
         vec![Write::Lock]
     }
 
-    /// Two sends of one batch on one cache file (two ngt; review of
+    /// Two sends of one batch on one cache file (two gic; review of
     /// #610): each decision is claimed once, so each write goes out once.
     #[tokio::test]
     async fn two_sends_on_one_cache_send_each_write_once() {
@@ -15703,7 +15703,7 @@ mod triage_batch {
 /// commit, from real answers of public repos.
 mod line_to_pr {
     use super::*;
-    use ngt_proto::AuthorKind;
+    use gic_proto::AuthorKind;
 
     /// cli/cli's trunk on 2026-11-17.
     const AT: &str = "42d52b4c1a70bd2f8ec34cb1533df2487a2165d9";
@@ -16045,8 +16045,8 @@ mod review_waits {
     //! keeps the read before.
 
     use super::*;
-    use ngt_core::cache::{Cache, Owner, RepoRecord};
-    use ngt_core::review_wait::{self, One, Wait};
+    use gic_core::cache::{Cache, Owner, RepoRecord};
+    use gic_core::review_wait::{self, One, Wait};
 
     /// 2026-11-24T00:00:00Z: the fixture's window ends here.
     const NOW: i64 = 1_795_478_400_000;
@@ -16076,13 +16076,13 @@ mod review_waits {
 
     async fn scratch(name: &str) -> (Cache, std::path::PathBuf) {
         let dir = std::env::temp_dir().join(format!(
-            "ngt-github-review-waits-{name}-{}",
+            "gic-github-review-waits-{name}-{}",
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&dir);
         let owner = Owner {
-            account: ngt_proto::AccountId {
-                host: ngt_proto::Host::github_com(),
+            account: gic_proto::AccountId {
+                host: gic_proto::Host::github_com(),
                 user_db_id: 1,
             },
             login: "user1".into(),
@@ -16137,7 +16137,7 @@ mod review_waits {
         );
         assert_eq!((draft.switches_total, draft.reviews_total), (1, 2));
         // The bot's review came first; the person's counts.
-        assert_eq!(draft.reviews[0].kind, ngt_proto::AuthorKind::Bot);
+        assert_eq!(draft.reviews[0].kind, gic_proto::AuthorKind::Bot);
         assert_eq!(
             review_wait::one(draft),
             One::Waited(ms("2026-11-18T17:25:05Z") - ms("2026-11-17T12:42:36Z"))

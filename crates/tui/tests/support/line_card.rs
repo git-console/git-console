@@ -1,13 +1,13 @@
 //! The card under a line of the diff (NEX-234 part 2).
 
 use super::*;
-use ngt_core::grammar::PrTarget;
-use ngt_core::landed::{Placement, PrLink, Release, RevertLink};
-use ngt_core::xray::line::{
+use gic_core::grammar::PrTarget;
+use gic_core::landed::{Placement, PrLink, Release, RevertLink};
+use gic_core::xray::line::{
     Ask, BlameCommit, Blamed, CommitPr, CommitPrs, Linked, Origin, Part, Stands, StandsOf, Thread,
     Threads,
 };
-use ngt_proto::AuthorKind;
+use gic_proto::AuthorKind;
 
 /// Beside the other snapshots, not beside this file.
 fn in_snapshots(assert: impl FnOnce()) {
@@ -183,11 +183,11 @@ fn a_git_name_is_never_you_and_a_cut_bot_stays_one() {
         let bot = || Some("copilot-pull-request-reviewer-of-org".to_owned());
         if let Part::Known(prs, _) = &mut o.prs {
             prs.prs[0].author = bot();
-            prs.prs[0].author_kind = ngt_proto::AuthorKind::Bot;
+            prs.prs[0].author_kind = gic_proto::AuthorKind::Bot;
         }
         if let Part::Known(t, _) = &mut o.threads {
             t.on_path[0].author = bot();
-            t.on_path[0].author_kind = ngt_proto::AuthorKind::Bot;
+            t.on_path[0].author_kind = gic_proto::AuthorKind::Bot;
         }
         send(&mut h, o);
         let screen = h.screen(w, 30);
@@ -525,7 +525,7 @@ fn its_keys_act_on_its_pr() {
     h.press(KeyCode::Char('o'));
     assert!(commands_of(&mut h).iter().any(|c| matches!(
         c,
-        Command::Browse(ngt_core::web::Page::Pr {
+        Command::Browse(gic_core::web::Page::Pr {
             number: 4311,
             files: false,
             ..
@@ -580,7 +580,7 @@ fn only_its_own_answer_shows() {
     assert!(!h.screen(80, 24).contains("#4311"));
     send(&mut h, whole(ask.clone()));
     assert!(h.screen(80, 24).contains("#4311"));
-    let diff = std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(diff_view::sample()));
+    let diff = std::sync::Arc::new(gic_core::diff::rows::DiffRows::new(diff_view::sample()));
     h.app.update(&Update::Diff {
         id: ask.id.clone(),
         diff,
@@ -599,7 +599,7 @@ fn the_card_has_room() {
     let binary = d.files[3].clone();
     let last = d.files[0].clone();
     d.files = (0..7)
-        .map(|i| ngt_core::diff::FileDiff {
+        .map(|i| gic_core::diff::FileDiff {
             path: format!("assets/logo{i}.png"),
             ..binary.clone()
         })
@@ -709,7 +709,7 @@ fn a_new_size_keeps_the_whole_card() {
     let binary = d.files[3].clone();
     let last = d.files[0].clone();
     d.files = (0..7)
-        .map(|i| ngt_core::diff::FileDiff {
+        .map(|i| gic_core::diff::FileDiff {
             path: format!("assets/logo{i}.png"),
             ..binary.clone()
         })
@@ -771,7 +771,7 @@ fn a_card_that_still_reads_asks_again_on_back() {
         let pr = with_detail(MIN).summary;
         for leave in [KeyCode::Null, KeyCode::Char('A')] {
             h.app
-                .handle_action(ngt_tui::action::Action::Open(Box::new(pr.clone())));
+                .handle_action(gic_tui::action::Action::Open(Box::new(pr.clone())));
             if leave != KeyCode::Null {
                 h.press(leave);
                 h.press(KeyCode::Char('-'));
@@ -804,7 +804,7 @@ fn closing_the_card_stops_its_read() {
     h.press(KeyCode::Esc);
     assert_eq!(left(&mut h), 0, "nothing was read");
     let (mut h, ask) = pressed(diff_view::diff_open(IconSet::Unicode), 80, 24);
-    let diff = std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(diff_view::sample()));
+    let diff = std::sync::Arc::new(gic_core::diff::rows::DiffRows::new(diff_view::sample()));
     h.app.update(&Update::Diff {
         id: ask.id,
         diff,

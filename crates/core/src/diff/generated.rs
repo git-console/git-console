@@ -4,8 +4,8 @@
 //! The names come from GitHub Linguist's `lib/linguist/generated.rb`
 //! (commit 7678534, 2026-07-27): only its rules that look at the path.
 //! Linguist also reads the file (`// Code generated`, minified lines,
-//! protobuf headers); ngt has only the path, so those rules are left out,
-//! except for the name conventions marked "ngt" below. A repo's own
+//! protobuf headers); gic has only the path, so those rules are left out,
+//! except for the name conventions marked "gic" below. A repo's own
 //! `linguist-generated` marks in `.gitattributes` are not read.
 
 /// Whole file names (the last part of the path).
@@ -37,7 +37,7 @@ const NAMES: &[&str] = &[
     "gradlew.bat",
     "mvnw",
     "mvnw.cmd",
-    // ngt: lock files Linguist does not list, written by their tools.
+    // gic: lock files Linguist does not list, written by their tools.
     "yarn.lock",
     "Gemfile.lock",
     "go.sum",
@@ -55,7 +55,7 @@ const ENDS: &[&str] = &[
     ".zep.c",
     ".zep.h",
     ".zep.php",
-    // ngt: minified files (Linguist's `vendor.yml`) and protobuf output
+    // gic: minified files (Linguist's `vendor.yml`) and protobuf output
     // by its usual names (Linguist reads the header instead).
     ".min.js",
     ".min.css",

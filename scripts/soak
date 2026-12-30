@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Run ngt in tmux for a long time and record how it holds up (NEX-211).
+# Run gic in tmux for a long time and record how it holds up (NEX-211).
 # Local only: CI has no account and no hour to spare.
 #
-#   scripts/soak [minutes] [ngt binary]     (default: 60, target/release/ngt)
+#   scripts/soak [minutes] [gic binary]     (default: 60, target/release/gic)
 #
 # A minute opens the views a reviewer uses and goes back: in even minutes
 # the list, a PR, its diff, activity, landed, :next and :ci (report 56),
 # in odd minutes the views that came later (a PR's x-ray, the diff's line
 # card, a scope on and off, the issues and the Triage tab). The last
-# minutes (NGT_SOAK_QUIET, 5; none in a run under 10) get no key. Once a
+# minutes (GIC_SOAK_QUIET, 5; none in a run under 10) get no key. Once a
 # minute it writes a row to soak.csv: RSS, the memory footprint (macOS),
 # CPU time, context switches in 10 idle seconds, the size of the cache and
 # of its WAL, the largest WAL seen in that minute (sampled each second),
@@ -20,11 +20,11 @@
 # the session reads your own account, which can hold private repos.
 #
 # The CLI uses the same cache while the TUI runs (#413): once a minute
-# `ngt next` and `ngt pr list` (the cache only) and `ngt doctor --full`
-# (SQLite's integrity_check and foreign_key_check, and ngt's own times),
-# each 5 minutes `ngt pr list --sync` (a second writer). cli.csv gets each
+# `gic next` and `gic pr list` (the cache only) and `gic doctor --full`
+# (SQLite's integrity_check and foreign_key_check, and gic's own times),
+# each 5 minutes `gic pr list --sync` (a second writer). cli.csv gets each
 # exit status and time; the output goes to files, never to the screen.
-# After the TUI quits, `ngt doctor --full --verify` compares a sample of
+# After the TUI quits, `gic doctor --full --verify` compares a sample of
 # the cache with GitHub. The run fails when a doctor run fails. At the end
 # it prints the growth per minute after the warm-up.
 #
@@ -35,15 +35,15 @@
 set -euo pipefail
 
 minutes=${1:-60}
-ngt=${2:-target/release/ngt}
-[ -x "$ngt" ] || { echo "no ngt at $ngt: cargo build --release --locked -p ngt" >&2; exit 1; }
+gic=${2:-target/release/gic}
+[ -x "$gic" ] || { echo "no gic at $gic: cargo build --release --locked -p git-console" >&2; exit 1; }
 command -v tmux >/dev/null || { echo "tmux is needed" >&2; exit 1; }
 
-dir=$(mktemp -d "${TMPDIR:-/tmp}/ngt-soak.XXXXXX")
+dir=$(mktemp -d "${TMPDIR:-/tmp}/gic-soak.XXXXXX")
 mkdir -p "$dir/config" "$dir/cache" "$dir/state" "$dir/bin" "$dir/cli"
 # A copy: another build can replace or remove the binary during the run.
-cp "$ngt" "$dir/bin/ngt"
-ngt=$dir/bin/ngt
+cp "$gic" "$dir/bin/gic"
+gic=$dir/bin/gic
 cat >"$dir/config/config.toml" <<'EOF'
 [[sections]]
 title = "cli"
@@ -73,7 +73,7 @@ EOF
 printf '#!/bin/sh\necho "$@" >> "%s/browser.log"\n' "$dir" >"$dir/bin/browser"
 chmod +x "$dir/bin/browser"
 
-session=ngt-soak-$$
+session=gic-soak-$$
 # Clear every marker checked by cli::output::agent (NEX-82).
 # Do this in the pane: an existing tmux server can retain these variables.
 run="env -u AI_AGENT -u AGENT -u CURSOR_EXTENSION_HOST_ROLE \
@@ -81,8 +81,8 @@ run="env -u AI_AGENT -u AGENT -u CURSOR_EXTENSION_HOST_ROLE \
    -u GEMINI_CLI -u COPILOT_CLI -u COPILOT_AGENT_SESSION_ID -u OPENCODE \
    -u ANTIGRAVITY_AGENT -u AUGMENT_AGENT -u CLAUDE_CODE_IS_COWORK \
    -u CLAUDECODE -u CLAUDE_CODE -u CURSOR_AGENT \
-   NGT_CONFIG_DIR='$dir/config' NGT_CACHE_DIR='$dir/cache' NGT_STATE_DIR='$dir/state' \
-   COLORTERM=truecolor GH_TELEMETRY=0 GH_BROWSER='$dir/bin/browser' NGT_NO_UPDATE_NOTIFIER=1 '$ngt'"
+   GIC_CONFIG_DIR='$dir/config' GIC_CACHE_DIR='$dir/cache' GIC_STATE_DIR='$dir/state' \
+   COLORTERM=truecolor GH_TELEMETRY=0 GH_BROWSER='$dir/bin/browser' GIC_NO_UPDATE_NOTIFIER=1 '$gic'"
 # Its own tmux server: no other session's options, and the kill at the
 # end stops nothing else.
 tm() { tmux -f /dev/null -L "$session" "$@"; }
@@ -109,8 +109,8 @@ trap 'tm kill-server 2>/dev/null || true; kill "${sampler:-}" 2>/dev/null || tru
 tm pipe-pane -t "$session" -o "'$dir/bin/count-frames' >> '$frames'"
 sleep 3
 pid=$(tm list-panes -t "$session" -F '#{pane_pid}')
-# tmux starts a shell for the command on some systems: take ngt itself.
-child=$(pgrep -P "$pid" ngt || true)
+# tmux starts a shell for the command on some systems: take gic itself.
+child=$(pgrep -P "$pid" gic || true)
 [ -n "$child" ] && pid=$child
 
 keys() { for k in "$@"; do tm send-keys -t "$session" "$k"; sleep 1; done; }
@@ -130,7 +130,7 @@ later_cycle() {
   keys k
 }
 
-# Context switches while ngt idles, over 10 seconds, on both systems: top's
+# Context switches while gic idles, over 10 seconds, on both systems: top's
 # count and /proc's are totals, so the difference of two samples. macOS's
 # own idle wakeups (top's IDLEW) stayed 0 in a whole run on a busy Mac.
 idle_switches() {
@@ -197,11 +197,11 @@ frames_between() {
 csv="$dir/soak.csv"
 echo "minute,keys,rss_kb,footprint_kb,cpu_time,context_switches_10s,cache_bytes,wal_bytes,wal_max_bytes,idle_ms,idle_frames,idle_burst_ms" >"$csv"
 end=$(( $(date +%s) + minutes * 60 ))
-quiet=${NGT_SOAK_QUIET:-5}
+quiet=${GIC_SOAK_QUIET:-5}
 [ "$minutes" -ge 10 ] || quiet=0
 minute=0
 while [ "$(date +%s)" -lt "$end" ]; do
-  kill -0 "$pid" 2>/dev/null || { echo "ngt ended early; see $dir/state/logs" >&2; exit 1; }
+  kill -0 "$pid" 2>/dev/null || { echo "gic ended early; see $dir/state/logs" >&2; exit 1; }
   started=$(date +%s)
   keyed=1
   if [ "$minute" -ge $(( minutes - quiet )) ]; then keyed=0

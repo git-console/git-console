@@ -22,7 +22,7 @@ class Score(unittest.TestCase):
     def test_forms_of_the_same_answer_are_right(self):
         q, answers = expected()
         answers["q01"] = "7"
-        answers["q02"] = "https://github.com/Ochre-Labs/infra/pull/311"
+        answers["q02"] = "https://github.com/Ochre_Labs/infra/pull/311"
         answers["q06"] = "@Lena-Ochre"
         answers["q08"] = list(reversed(answers["q08"]))
         answers["q09"] = "`Test (Linux)`"
@@ -32,7 +32,7 @@ class Score(unittest.TestCase):
 
     def test_a_wrong_or_missing_answer_is_not_right(self):
         q, answers = expected()
-        answers["q03"] = "ochre-labs/web-app#9921"
+        answers["q03"] = "ochre_labs/web-app#9921"
         answers["q08"] = answers["q08"][:1]
         answers["q10"] = True
         del answers["q11"]
@@ -47,7 +47,7 @@ class Score(unittest.TestCase):
             self.assertEqual(bench.refused_reads(d), 0)
             logs = Path(d) / "state" / "logs"
             logs.mkdir(parents=True)
-            (logs / "ngt.log").write_text('a code="auth"\nb code="auth"\nc code="other"\n')
+            (logs / "gic.log").write_text('a code="auth"\nb code="auth"\nc code="other"\n')
             self.assertEqual(bench.refused_reads(d), 2)
 
 

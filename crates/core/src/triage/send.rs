@@ -10,7 +10,7 @@
 //! permission stops the rest of its repo's issues; another refusal stops
 //! only its issue.
 
-use ngt_proto::IssueId;
+use gic_proto::IssueId;
 
 use super::{Batch, BatchIssue, CloseWhy, Outcome, Sent, SentIssue, Staged, Write};
 use crate::cache::Cache;
@@ -234,7 +234,7 @@ fn what_changed(
 ) -> Option<String> {
     use crate::text::clean;
     let i = &detail.issue;
-    if i.state == ngt_proto::IssueState::Closed && i.closed_at_ms > Some(since_ms) {
+    if i.state == gic_proto::IssueState::Closed && i.closed_at_ms > Some(since_ms) {
         let by = i
             .closer
             .as_ref()
@@ -248,7 +248,7 @@ fn what_changed(
         .rev()
         .find(|c| c.created_at_ms > since_ms)?;
     let who = match (c.author_kind, c.author_association.as_str()) {
-        (ngt_proto::AuthorKind::Bot, _) => "bot",
+        (gic_proto::AuthorKind::Bot, _) => "bot",
         (_, "OWNER" | "MEMBER" | "COLLABORATOR") => "member",
         _ if c.author_login == i.author_login => "reporter",
         _ => "other",
@@ -429,10 +429,10 @@ async fn give_back(cache: &Cache, plan: &Plan) {
 
 /// Send the prepared plans once each, in order, without the issues in
 /// `held`. Before an issue's first write its decision is claimed in the
-/// cache (`Cache::claim_triage`): one another send (another ngt on the
+/// cache (`Cache::claim_triage`): one another send (another gic on the
 /// same cache) claimed, sent, dropped or changed is not sent. After each
 /// issue: a decision of which anything went out leaves for good (also
-/// after a lost answer: ngt never sends it again by itself); one of which
+/// after a lost answer: gic never sends it again by itself); one of which
 /// nothing went out is staged again. A send that stops between the two
 /// (a crash, a quit) leaves the claim: the tab shows it as "may have gone
 /// out", never as staged. The issue is read again so the views show what
@@ -564,7 +564,7 @@ pub async fn send<P: Provider>(
             .iter()
             .any(|o| matches!(o, Outcome::Sent | Outcome::Unknown(_)));
         // The decision leaves for good once anything of it went out:
-        // never sent twice by ngt. A decision nothing of which applied is
+        // never sent twice by gic. A decision nothing of which applied is
         // staged again, with the error, to edit or send again.
         if tried
             && let Err(e) = cache

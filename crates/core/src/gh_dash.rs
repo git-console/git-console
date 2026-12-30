@@ -1,10 +1,10 @@
-//! `ngt config import-gh-dash` (#673, ADR 0039): the PR and issue
-//! sections of a gh-dash config, as ngt's `[[sections]]` and
+//! `gic config import-gh-dash` (#673, ADR 0039): the PR and issue
+//! sections of a gh-dash config, as gic's `[[sections]]` and
 //! `[[issues.tabs]]`.
 //!
 //! The YAML is read with a budget (`options`): a file over
 //! [`MAX_BYTES`], deep nesting, an alias bomb or too many nodes is
-//! refused before ngt builds anything from it. What ngt cannot map is
+//! refused before gic builds anything from it. What gic cannot map is
 //! named in [`Skipped`], with why: nothing is dropped in silence.
 //!
 //! The import adds sections and never changes one. A title that the
@@ -22,7 +22,7 @@ use crate::issues::Tab;
 use crate::session::Section;
 use crate::{Error, Result};
 
-/// The largest gh-dash config ngt reads. gh-dash's documented example
+/// The largest gh-dash config gic reads. gh-dash's documented example
 /// is about 1.6 KiB.
 pub const MAX_BYTES: usize = 256 * 1024;
 
@@ -54,7 +54,7 @@ pub struct Skipped {
     pub why: String,
 }
 
-/// What a gh-dash config holds for ngt.
+/// What a gh-dash config holds for gic.
 #[derive(Debug, Default)]
 pub struct Found {
     pub sections: Vec<Section>,
@@ -63,11 +63,11 @@ pub struct Found {
 }
 
 /// Read a gh-dash config. An error says why the file cannot be read as
-/// one; a part that ngt cannot map is in `Found::skipped`.
+/// one; a part that gic cannot map is in `Found::skipped`.
 pub fn read(text: &str) -> std::result::Result<Found, String> {
     if text.len() > MAX_BYTES {
         return Err(format!(
-            "the file has {} bytes; ngt reads a gh-dash config of at most {} KiB",
+            "the file has {} bytes; gic reads a gh-dash config of at most {} KiB",
             text.len(),
             MAX_BYTES / 1024
         ));
@@ -110,15 +110,15 @@ enum Kind {
 
 fn top_why(key: &str) -> &'static str {
     match key {
-        "notificationsSections" => "ngt has no notifications view",
-        "keybindings" => "ngt has its own keys; it imports sections only",
-        "theme" => "ngt has its own themes (`[ui] theme`); it imports sections only",
+        "notificationsSections" => "gic has no notifications view",
+        "keybindings" => "gic has its own keys; it imports sections only",
+        "theme" => "gic has its own themes (`[ui] theme`); it imports sections only",
         "defaults" => {
-            "ngt has no gh-dash defaults (view, layout, limits, preview, refetch); it imports \
+            "gic has no gh-dash defaults (view, layout, limits, preview, refetch); it imports \
              sections only"
         }
-        "repoPaths" => "ngt does not map repos to local folders",
-        _ => "not a section; ngt imports sections only",
+        "repoPaths" => "gic does not map repos to local folders",
+        _ => "not a section; gic imports sections only",
     }
 }
 
@@ -148,9 +148,9 @@ fn read_list(key: &str, value: &Value, kind: Kind, found: &mut Found) {
         for field in fields.keys() {
             let why = match field.as_str() {
                 "title" | "filters" => continue,
-                "layout" => "ngt has no columns per section",
-                "limit" => "ngt reads every page of a section; it has no limit per section",
-                _ => "not a section field that ngt knows",
+                "layout" => "gic has no columns per section",
+                "limit" => "gic reads every page of a section; it has no limit per section",
+                _ => "not a section field that gic knows",
             };
             found.skipped.push(Skipped {
                 name: format!("{name}.{field}"),
@@ -178,7 +178,7 @@ fn read_list(key: &str, value: &Value, kind: Kind, found: &mut Found) {
             skip(
                 found,
                 format!(
-                    "`{title}` uses a Go template (`{{{{ … }}}}`); ngt does not run templates: \
+                    "`{title}` uses a Go template (`{{{{ … }}}}`); gic does not run templates: \
                      write the date or value in the filters, then import again"
                 ),
             );
@@ -217,8 +217,8 @@ fn hidden(text: &str, filters: bool) -> Option<String> {
     ))
 }
 
-/// gh-dash's filters as ngt's query: gh-dash adds `archived:false`
-/// unless the filters say `archived:` (its PR section docs); ngt adds
+/// gh-dash's filters as gic's query: gh-dash adds `archived:false`
+/// unless the filters say `archived:` (its PR section docs); gic adds
 /// `is:pr` or `is:issue` itself. `-archived:` and `(archived:` count.
 fn query(filters: &str) -> String {
     let words: Vec<&str> = filters.split_whitespace().collect();
@@ -314,7 +314,7 @@ impl Plan {
 
 /// Merge `new` into `have` by title: the same title with another query
 /// is a clash. The same query is already there, also under another
-/// title: ngt keeps one section per query.
+/// title: gic keeps one section per query.
 fn merge(
     kind: &'static str,
     have: &mut Vec<(String, String)>,

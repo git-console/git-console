@@ -13,7 +13,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
-use ngt_proto::AccountId;
+use gic_proto::AccountId;
 use serde::{Deserialize, Serialize};
 
 use crate::{Result, paths};
@@ -40,7 +40,7 @@ pub struct Entry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub looked: Option<Looked>,
     /// The PR view's last visit (NEX-315). Absent in files written
-    /// before; an older ngt reads the file and leaves it out.
+    /// before; an older gic reads the file and leaves it out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opened: Option<Opened>,
 }
@@ -60,7 +60,7 @@ pub struct Looked {
 }
 
 /// The user's last visit of a PR's view (NEX-315). Two clocks: `at_ms`
-/// is ngt's, for "since you looked 2h ago"; `data_ms` is how new the
+/// is gic's, for "since you looked 2h ago"; `data_ms` is how new the
 /// newest detail the view showed was (`data_of`). GitHub had every
 /// comment and review made before it, so what GitHub dates after it is
 /// new (`is_new`).
@@ -92,7 +92,7 @@ impl Opened {
     /// Of `commits` (oldest first, after `from`), how many come before
     /// the first one new since the visit: the place after the head seen.
     /// `None` when the head seen is neither `from` nor in the list (a
-    /// force push, or a head older than `from`): ngt cannot place it, so
+    /// force push, or a head older than `from`): gic cannot place it, so
     /// no commit is called new.
     pub fn first_new_commit(&self, from: &str, commits: &[&str]) -> Option<usize> {
         let head = self.head.as_deref()?;
@@ -223,7 +223,7 @@ pub fn save(path: &Path, seen: &Seen) -> Result<()> {
 }
 
 /// Change the stored seen hunks: read, `change`, save, under the file's
-/// lock (`paths::locked`), so another ngt's change in between is kept.
+/// lock (`paths::locked`), so another gic's change in between is kept.
 /// Each change sets one PR's entry, so two windows that change two PRs
 /// both keep theirs; for one PR, [`put`] merges. A file that cannot be
 /// read is not written over: a save would lose every PR's marks
@@ -373,7 +373,7 @@ mod tests {
     /// last writer saved the file it read before the other's change.
     #[test]
     fn windows_at_once_keep_each_others_marks() {
-        let d = std::env::temp_dir().join(format!("ngt-seen-race-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("gic-seen-race-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         let path = d.join("seen").join("github.com-1.json");
         crate::paths::tests::writers_at_once(4, 10, |w, r| {
@@ -392,7 +392,7 @@ mod tests {
     /// with its window's set, and the last one won.
     #[test]
     fn two_windows_on_one_pr_keep_both_halves() {
-        let d = std::env::temp_dir().join(format!("ngt-seen-halves-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("gic-seen-halves-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         let path = d.join("seen").join("github.com-1.json");
         let shown = [1, 2, 3, 4];
@@ -493,7 +493,7 @@ mod tests {
         assert!(s["pr"].opened.is_some() && !s.contains_key("other"));
         let text = serde_json::to_string(&s).unwrap();
         assert_eq!(serde_json::from_str::<Seen>(&text).unwrap(), s);
-        // A file written now still reads in an ngt that knows no visits:
+        // A file written now still reads in a gic that knows no visits:
         // serde leaves the field out.
         #[derive(Deserialize)]
         struct OldEntry {
@@ -611,7 +611,7 @@ mod tests {
         use crate::cache::{CommentRecord, PrDetailView, ReviewRecord, ThreadRecord};
         let review = |at| ReviewRecord {
             author_login: Some("lena".into()),
-            author_kind: ngt_proto::AuthorKind::User,
+            author_kind: gic_proto::AuthorKind::User,
             state: "COMMENTED".into(),
             submitted_at_ms: at,
             body: None,
@@ -620,7 +620,7 @@ mod tests {
         let comment = |at| CommentRecord {
             db_id: 1,
             author_login: Some("sam".into()),
-            author_kind: ngt_proto::AuthorKind::User,
+            author_kind: gic_proto::AuthorKind::User,
             body: String::new(),
             created_at_ms: at,
             published_at_ms: None,
@@ -675,7 +675,7 @@ mod tests {
         let said = |who: &str, at| ConversationComment {
             db_id: at as u64,
             author_login: Some(who.into()),
-            author_kind: ngt_proto::AuthorKind::User,
+            author_kind: gic_proto::AuthorKind::User,
             body: String::new(),
             created_at_ms: at,
             minimized: false,

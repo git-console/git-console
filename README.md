@@ -1,25 +1,25 @@
 <div align="center">
 
-<h1>ngt</h1>
+<h1>Git Console</h1>
 
 **Follow every change, from review to release, for you and your agents.**
 
 A terminal UI, a CLI and an MCP server for GitHub pull requests, CI and releases, across all your repos.
 
-[Quick start](#quick-start) · [What it does](#what-waits-on-you) · [For agents](#ask-from-your-agent) · [How it compares](#how-ngt-compares) · [Changelog](CHANGELOG.md)
+[Quick start](#quick-start) · [What it does](#what-waits-on-you) · [For agents](#ask-from-your-agent) · [How it compares](#how-git-console-compares) · [Changelog](CHANGELOG.md)
 
-<img alt="ngt: the review queue, the reason each PR waits on you, one PR, its diff with threads, what landed on main, what is red, and search" src="docs/demo/media/hero-dark.gif" width="900">
+<img alt="Git Console: the review queue, the reason each PR waits on you, one PR, its diff with threads, what landed on main, what is red, and search" src="docs/demo/media/hero-dark.gif" width="900">
 
 <sub><kbd>:next</kbd> what waits on you · <kbd>⏎</kbd> open · <kbd>d</kbd> diff · <kbd>L</kbd> landed · <kbd>:ci</kbd> what is red · <kbd>:search</kbd> search. Demo data.</sub>
 
 </div>
 
-A pull request is not done when it merges. Its CI on main can fail, and
-it can wait for a release. ngt shows where each change is: which PRs wait
-on you and why, what merged, what broke main, and what reached a
-release. Each view comes from a local cache, so it opens in milliseconds
-and keeps working while GitHub is slow or down. What it does not know, it
-calls "unknown". It never guesses.
+A pull request is not done when it merges. Its CI on main can fail, and it can
+wait for a release. Git Console shows where each change is: which PRs wait on
+you and why, what merged, what broke main, and what reached a release. Each
+view comes from a local cache, so it opens in milliseconds and keeps working
+while GitHub is slow or down. What it does not know, it calls "unknown". It
+never guesses.
 
 - **One queue, with reasons.** Every PR that needs you, across all
   your repos, with the reason: a review request, a reply in your thread,
@@ -35,7 +35,7 @@ calls "unknown". It never guesses.
   Old data says how old it is.
 
 > [!NOTE]
-> ngt is pre-alpha, and `ngt` is a working name. It works for daily use
+> Git Console is pre-alpha. It works for daily use
 > on github.com. Names, keys and JSON output can change before 1.0.
 > GitHub Enterprise Server is not yet tested on a live server.
 
@@ -43,22 +43,22 @@ calls "unknown". It never guesses.
 
 ```sh
 # macOS and Linux, with Homebrew
-brew install torbenlabs97/ngt/ngt
+brew install git-console/tap/git-console
 
 # macOS and Linux, without it
-curl --proto '=https' --tlsv1.2 -LsSf https://github.com/torbenlabs97/next-gen-tui/releases/latest/download/ngt-installer.sh | sh
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/git-console/git-console/releases/latest/download/git-console-installer.sh | sh
 
 # Windows
-powershell -ExecutionPolicy Bypass -c "irm https://github.com/torbenlabs97/next-gen-tui/releases/latest/download/ngt-installer.ps1 | iex"
+powershell -ExecutionPolicy Bypass -c "irm https://github.com/git-console/git-console/releases/latest/download/git-console-installer.ps1 | iex"
 ```
 
-Look around first: `ngt demo` opens the app on demo data. It reads no
+Look around first: `gic demo` opens the app on demo data. It reads no
 token, opens no connection and leaves no file behind. Then sign in once
 with the [GitHub CLI](https://cli.github.com/), and start:
 
 ```sh
-gh auth login   # ngt takes the token from gh
-ngt
+gh auth login   # gic takes the token from gh
+gic
 ```
 
 <details>
@@ -70,37 +70,38 @@ install it) and a C compiler (on macOS: `xcode-select --install`). The
 first build takes several minutes.
 
 ```sh
-git clone https://github.com/torbenlabs97/next-gen-tui && cd next-gen-tui
-cargo install --locked --path crates/ngt
+git clone https://github.com/git-console/git-console && cd git-console
+cargo install --locked --path crates/gic
 ```
 
 To run a checkout without installing it, see
 [Test a checkout](docs/test-a-checkout.md).
 
-**Check a download.** Each [release](https://github.com/torbenlabs97/next-gen-tui/releases)
+**Check a download.** Each [release](https://github.com/git-console/git-console/releases)
 has archives with checksums and a signed build provenance. With `gh`
 2.102.0 or later, this passes only for an archive that our release
 workflow built from that tag:
 
 ```sh
-gh attestation verify <archive> --repo torbenlabs97/next-gen-tui \
-  --signer-workflow torbenlabs97/next-gen-tui/.github/workflows/release.yml \
+gh attestation verify <archive> --repo git-console/git-console \
+  --signer-workflow git-console/git-console/.github/workflows/release.yml \
   --source-ref refs/tags/<tag>
 ```
 
-`gh release verify-asset <tag> <file> --repo torbenlabs97/next-gen-tui`
+`gh release verify-asset <tag> <file> --repo git-console/git-console`
 checks any file of a release, the installers too.
 
-**Shell completion.** Homebrew installs it. Else `ngt completions zsh`
+**Shell completion.** Homebrew installs it. Else `gic completions zsh`
 (or bash, fish, powershell, elvish) prints the script, and
-`ngt completions --help` says where to save it.
+`gic completions --help` says where to save it.
 
 </details>
 
-`ngt` opens your PR sections: GitHub searches such as "Needs my
+`gic` opens your PR sections (`git console` does the same when Homebrew or an
+installer installed it): GitHub searches such as "Needs my
 review" and "My PRs". `:next` is the queue of what waits on you. `?`
 shows every key in the view you are in, `q` goes back (and quits at
-the list), and `ngt doctor` checks the setup. ngt needs no config file
+the list), and `gic doctor` checks the setup. Git Console needs no config file
 and no Nerd Font. The first start fetches from GitHub: the lists fill
 in seconds, `:landed` within a minute.
 
@@ -133,7 +134,7 @@ the PR and where each thread was written.
 The diff shows word changes and syntax colour, and each review thread
 under its line. `n` and `N` go to the open threads. From 160 columns the
 diff is side by side. You can approve, comment, reply, resolve, merge
-and re-run. ngt shows each write and sends it only after you confirm.
+and re-run. Git Console shows each write and sends it only after you confirm.
 
 <img alt="A PR's diff with threads under their lines, then the approve dialog that shows what will be sent" src="docs/demo/media/review-dark.gif" width="900">
 
@@ -143,20 +144,20 @@ Your own PRs are followed by themselves. `*` follows another change, or
 mutes one of yours. `F` opens Following, tab 3 of `:next`: each followed
 change is off track, on the way or arrived. Four cells show where it is
 on its path: the PR (its review and CI), merge, CI on main and release.
-The PR view shows the same path in one line. While you are away, ngt
+The PR view shows the same path in one line. While you are away, Git Console
 tells you when main is red since your change landed, and when a change
-left the merge queue, was reverted or was released. `ngt shipped --json`
+left the merge queue, was reverted or was released. `gic shipped --json`
 counts the PRs you opened in a window: merged, released, reverted, closed
-and still open. A count that ngt cannot prove says so.
+and still open. A count that Git Console cannot prove says so.
 
 ## What landed, and when main turned red
 
 `:landed` (`L`) lists the landings: the commits that landed on the
-default branches of the repos ngt knows. These are the repos of the PRs
+default branches of the repos Git Console knows. These are the repos of the PRs
 in your sections and in `:next`, and the repos you add under
 `[changes] repos` in the [config](docs/specs/config.md). Each row has
 its PR, its CI and the first release that holds it. When main is red,
-ngt says since when. It names the first landing that failed after the
+Git Console says since when. It names the first landing that failed after the
 last green run, and the changes between them. `n` goes
 to the next landing whose CI failed. `C` opens its workflow runs, and
 Enter opens the failed job's log at its first error. `:ci` (`M`)
@@ -167,78 +168,79 @@ shows everything that is red in your work.
 ## Ask from your agent
 
 The CLI takes the same commands as the TUI's `:` bar. It prints JSON
-when piped, with stable IDs, and `ngt schema` prints the JSON Schema of every
-record. `ngt mcp` serves the agent commands to coding agents as MCP
+when piped, with stable IDs, and `gic schema` prints the JSON Schema of every
+record. `gic mcp` serves the agent commands to coding agents as MCP
 tools, read-only unless you allow writes. Text from GitHub (titles,
 comments, logs) is tagged untrusted.
 
-Most commands read the local cache and spend no API calls: open `ngt`
-once, or run `ngt sync`, first. `ci failures`, `watch pr`, `watch mine`
+Most commands read the local cache and spend no API calls: open `gic`
+once, or run `gic sync`, first. `ci failures`, `watch pr`, `watch mine`
 and the writes read GitHub.
 
 ```sh
 # What waits on me, and why (needs jq)
-ngt next | jq -r '.items[] | select(.snoozed|not) | "\(.repo)#\(.number)  \(.lane)  \([.reasons[].code] | join(","))"'
+gic next | jq -r '.items[] | select(.snoozed|not) | "\(.repo)#\(.number)  \(.lane)  \([.reasons[].code] | join(","))"'
 
 # What landed in the last day, with its CI (red streaks in meta.red_streaks)
-ngt landed
+gic landed
 
 # Claude Code: the skill and the read-only MCP server, as one plugin.
-claude plugin marketplace add torbenlabs97/next-gen-tui
-claude plugin install ngt@ngt
+claude plugin marketplace add git-console/git-console
+claude plugin install git-console@git-console
 
 # Or one by one: the MCP server (-e PATH gives it your PATH, so it finds gh),
 # and the skill for each agent you have.
-claude mcp add --transport stdio --scope user -e PATH="$PATH" ngt -- "$(command -v ngt)" mcp
-ngt skill install
+claude mcp add --transport stdio --scope user -e PATH="$PATH" gic -- "$(command -v gic)" mcp
+gic skill install
 ```
 
 Read-only stops writes. It does not limit what the agent reads: the
 agent reads the same local cache as you, whatever token it has. To give
-an agent less, give it its own `NGT_CACHE_DIR`, `NGT_STATE_DIR` and
+an agent less, give it its own `GIC_CACHE_DIR`, `GIC_STATE_DIR` and
 `GH_TOKEN` (see [SECURITY.md](SECURITY.md)).
 
 Agent commands include `next`, `agent-context`, `activity`, `landed`,
 `search`, `pr status`, `pr threads`, `pr overlap`, `xray pr` and
-`ci failures`; `ngt --help` lists them all. `ngt watch pr` prints a
+`ci failures`; `gic --help` lists them all. `gic watch pr` prints a
 line each time a PR's checks or reviews change, and stops at the state
-you ask for, so an agent waits on one command. `ngt watch mine` prints
+you ask for, so an agent waits on one command. `gic watch mine` prints
 what happens to every change you follow, for 8 hours at most. See
 [docs/specs/cli.md](docs/specs/cli.md).
 
 ## Good to know
 
-- **Accounts.** ngt takes the token from the GitHub CLI (or
+- **Accounts.** Git Console takes the token from the GitHub CLI (or
   `GH_TOKEN`). It never stores the token, and sends it only to the
   account's GitHub host. With several accounts, pick one with
   `--account login@host`. As in gh, `GH_HOST` picks the host, and in a
-  clone `ngt pr show 123` takes the repo from its git remote (or
+  clone `gic pr show 123` takes the repo from its git remote (or
   `GH_REPO`).
-- **Config.** ngt needs none. `ngt config example` prints every key
+- **Config.** Git Console needs none. `gic config example` prints every key
   with its default; `[[sections]]` in the file replace the default PR
   lists, so copy the ones you want to keep.
-- **Terminals.** ngt works from 80×24, without a Nerd Font, and without
+- **Terminals.** Git Console works from 80×24, without a Nerd Font, and without
   colour (`NO_COLOR`). It runs on macOS and Linux; on Windows the
   tests run each week.
-- **Data.** The config is in `~/.config/ngt`, the cache in
-  `~/.cache/ngt`, and logs in `~/.local/state/ngt`. `ngt --help` names
+- **Data.** The config is in `~/.config/gic`, the cache in
+  `~/.cache/gic`, and logs in `~/.local/state/gic`. `gic --help` names
   the variables that move them.
-- **Uninstall.** Run `ngt skill uninstall` if you installed the skill,
-  and `claude mcp remove ngt` if you added the MCP server. Remove the
-  binary as you installed it (`cargo uninstall ngt`; an installer puts it
-  in `~/.cargo/bin`), then delete the three folders above (Windows: `%APPDATA%\ngt`
-  and `%LOCALAPPDATA%\ngt`). Details:
-  [docs/specs/cli.md](docs/specs/cli.md#uninstall-nex-245).
-- **Problems.** `ngt doctor` checks the setup and says what is wrong;
-  `ngt doctor --online` also asks GitHub for each token's scopes. An
+- **Uninstall.** Run `gic skill uninstall` if you installed the skill,
+  and `claude mcp remove gic` if you added the MCP server. Remove the
+  binary as you installed it (`cargo uninstall git-console`; an installer puts
+  `gic` and `git-console` in `~/.cargo/bin`), then delete the three folders above and
+  the installer's receipt in `~/.config/git-console` (Windows: `%APPDATA%\gic`
+  `%LOCALAPPDATA%\gic` and `%LOCALAPPDATA%\git-console`). Details:
+  [docs/specs/cli.md](docs/specs/cli.md#uninstall).
+- **Problems.** `gic doctor` checks the setup and says what is wrong;
+  `gic doctor --online` also asks GitHub for each token's scopes. An
   org's PRs missing: authorize the token for the org's SSO, or run
   `gh auth refresh --scopes repo`. `:landed` empty: wait for the first
   sync, or add repos under `[changes] repos`. Report a bug in a GitHub
   issue.
 
-## How ngt compares
+## How Git Console compares
 
-| | ngt | [gh-dash] | [github.com][pulls] (PR dashboard) | [GitHub MCP server][mcp] |
+| | Git Console | [gh-dash] | [github.com][pulls] (PR dashboard) | [GitHub MCP server][mcp] |
 |---|---|---|---|---|
 | PRs across all your repos | ✓ in lanes | ✓ sections | ✓ sections | through search tools |
 | A reason per PR | ✓ | – (the section only) | – (the section only) | – |
@@ -260,13 +262,13 @@ filter.
 
 ## Privacy and safety
 
-- **No telemetry.** ngt sends no usage data, crash reports or analytics.
+- **No telemetry.** Git Console sends no usage data, crash reports or analytics.
   It runs gh with telemetry off.
 - **One daily check for a new version**, from the TUI only: one GET to
-  api.github.com with no token and no identifiers. Off with `NGT_NO_UPDATE_NOTIFIER` or
+  api.github.com with no token and no identifiers. Off with `GIC_NO_UPDATE_NOTIFIER` or
   `DO_NOT_TRACK`; never in the CLI or CI.
 - **Reads change nothing.** Every write is shown and confirmed first.
-  `NGT_READ_ONLY=1` turns all writes off.
+  `GIC_READ_ONLY=1` turns all writes off.
 - **Host text is data.** Titles, bodies, comments and logs are cleaned
   of escape sequences and hidden characters before they reach the
   screen, and tagged untrusted in agent output.
@@ -278,17 +280,17 @@ filter.
 ## Hosts
 
 github.com, GHE.com and GitHub Enterprise Server, through the accounts
-`gh auth` knows. Each week CI checks every GraphQL query ngt sends
+`gh auth` knows. Each week CI checks every GraphQL query Git Console sends
 against the schemas of github.com, GHE.com and each supported GitHub
 Enterprise Server. Other code hosts come later through a provider protocol.
 
-Not in scope: local git (lazygit and gitui do that well; ngt does not
+Not in scope: local git (lazygit and gitui do that well; Git Console does not
 touch your repository), deployment
 control, AI review, and a paid tier.
 
 ## How it is built
 
-One person builds ngt with coding agents (Claude Code and Codex). Each
+One person builds Git Console with coding agents (Claude Code and Codex). Each
 pull request runs the tests and lints in CI. The speed gates run daily
 on main, and on pull requests labelled `speed` (those that change the
 render path, the cache or sync): a start from a warm cache under 100 ms
@@ -304,12 +306,12 @@ The demos above are recorded from the real app with demo data:
 [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your choice.
 Unless you say otherwise, a contribution you submit is licensed the same
 way, with no other terms. The licences and copyright notices of the
-work in ngt by others are in two files, and every release archive
+work in Git Console by others are in two files, and every release archive
 carries both: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for the
-Rust crates used to build ngt and the theme palettes, and
+Rust crates used to build Git Console and the theme palettes, and
 [THIRD-PARTY-NOTICES-SYNTAXES.md](THIRD-PARTY-NOTICES-SYNTAXES.md) for
 the syntax definitions and themes that colour code in diffs.
 
-ngt is an independent project. GitHub, Inc. and the Git project do not
+Git Console is an independent project. GitHub, Inc. and the Git project do not
 make, sponsor or endorse it. GitHub is a trademark of GitHub, Inc. Git is
 a trademark of Software Freedom Conservancy, Inc.

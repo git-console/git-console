@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "hidden_shot(IconSet::Unicode, 80, 24)"
 ---
-" ngt · #4812 › diff                                               synced 2m ago "
+" gic · #4812 › diff                                               synced 2m ago "
 " org/api-gateway#4812 · 1 file · +2 −1 · on 3f7d57f · 0/1 seen · unified (auto) "
 "─ M src/rules.rs  +2 −1 · 3 hidden characters · not seen · file 1/1 ────────────"
 "       ⋯ 9 unchanged lines · lines 10-13 · fn load() { · ◦ not seen             "

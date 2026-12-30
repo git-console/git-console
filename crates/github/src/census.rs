@@ -11,10 +11,10 @@
 //! organization's SAML or IP rule): it is counted, never dropped in
 //! silence. The search reads `ISSUE` (plain qualifiers, as `paths.rs`).
 
-use ngt_core::cache::RepoRecord;
-use ngt_core::shipped::{CensusPage, CensusPr, Kind};
-use ngt_core::{Error, Result};
-use ngt_proto::PrState;
+use gic_core::cache::RepoRecord;
+use gic_core::shipped::{CensusPage, CensusPr, Kind};
+use gic_core::{Error, Result};
+use gic_proto::PrState;
 use serde::Deserialize;
 
 use crate::client::Client;
@@ -177,7 +177,7 @@ fn parse(
             hidden += 1;
             continue;
         };
-        // `is:pr` lists only PRs; anything else is an answer ngt does not
+        // `is:pr` lists only PRs; anything else is an answer gic does not
         // know, never a row.
         if n.typename != "PullRequest" {
             return Err(bad(client, "row type"));
@@ -260,7 +260,7 @@ mod tests {
 
     fn client() -> Client {
         Client::new(
-            ngt_proto::Host::github_com(),
+            gic_proto::Host::github_com(),
             secrecy::SecretString::from("x".to_owned()),
         )
         .unwrap()

@@ -1,23 +1,23 @@
-//! `ngt issue list|show|status` and the issue writes (NEX-425): records
-//! from `ngt_core::issue_records`, as JSON, NDJSON or lines for people.
+//! `gic issue list|show|status` and the issue writes (NEX-425): records
+//! from `gic_core::issue_records`, as JSON, NDJSON or lines for people.
 
-use ngt_core::Result;
-use ngt_core::issue_records as ir;
-use ngt_core::triage::Known;
+use gic_core::Result;
+use gic_core::issue_records as ir;
+use gic_core::triage::Known;
 use serde_json::Value;
 
 use crate::feeds::{Source, records_out};
 use crate::output::OutputMode;
 
 fn text(v: &Value, k: &str) -> String {
-    ngt_core::text::clean(v[k].as_str().unwrap_or_default())
+    gic_core::text::clean(v[k].as_str().unwrap_or_default())
 }
 
 /// A field that can be a number or `"unknown"`, as words.
 fn num(v: &Value) -> String {
     match v {
         Value::Number(n) => n.to_string(),
-        Value::String(s) => ngt_core::text::clean(s),
+        Value::String(s) => gic_core::text::clean(s),
         _ => "?".into(),
     }
 }
@@ -31,7 +31,7 @@ fn fix_words(r: &Value) -> String {
     ) {
         (Some("no_linked_pr"), ..) => "no PR links it".into(),
         (Some("unknown"), _, Some(why)) => format!("fix not known ({})", why.replace('_', " ")),
-        (Some(state), Some(pr), _) => format!("fix {} {state}", ngt_core::text::clean(pr)),
+        (Some(state), Some(pr), _) => format!("fix {} {state}", gic_core::text::clean(pr)),
         _ => "fix not known".into(),
     }
 }
@@ -41,7 +41,7 @@ fn fix_words(r: &Value) -> String {
 fn ship_repo(r: &Value) -> Option<String> {
     let pr = r["ship_pr"].as_str()?;
     let repo = pr.rsplit_once('#')?.0;
-    (!repo.eq_ignore_ascii_case(r["repo"].as_str()?)).then(|| ngt_core::text::clean(repo))
+    (!repo.eq_ignore_ascii_case(r["repo"].as_str()?)).then(|| gic_core::text::clean(repo))
 }
 
 /// The release with its repo when that is another, and " (pre-release)".
@@ -117,18 +117,18 @@ fn ship_words(r: &Value) -> Option<String> {
             format!("{what}; the issue was {standing}")
         }
         _ => {
-            let why = ngt_core::issues::ShipUnknown::ALL
+            let why = gic_core::issues::ShipUnknown::ALL
                 .into_iter()
                 .find(|w| r["ship_unknown"] == w.key())
-                .map_or("no reason given", ngt_core::issues::ShipUnknown::words);
+                .map_or("no reason given", gic_core::issues::ShipUnknown::words);
             format!("not known ({why})")
         }
     })
 }
 
-/// `ngt issue list`: the tab's stored rows.
+/// `gic issue list`: the tab's stored rows.
 pub async fn list(
-    args: &ngt_core::grammar::IssueListArgs,
+    args: &gic_core::grammar::IssueListArgs,
     limit: Option<usize>,
     out: OutputMode,
     src: &Source,
@@ -153,7 +153,7 @@ pub async fn list(
     let synced = meta["synced_at_ms"]
         .as_i64()
         .map_or("never synced".to_owned(), |at| {
-            format!("synced {}", ngt_core::time::ago(src.now_ms, at))
+            format!("synced {}", gic_core::time::ago(src.now_ms, at))
         });
     let mut lines = vec![format!(
         "{} · {} · {}",
@@ -186,7 +186,7 @@ pub async fn list(
 /// is not known says so first, with no wait (#645).
 fn triage_line(r: &Value, now_ms: i64) -> String {
     let wait = match r["waiting_since_ms"].as_i64() {
-        Some(at) => ngt_core::time::ago(now_ms, at).replace(" ago", ""),
+        Some(at) => gic_core::time::ago(now_ms, at).replace(" ago", ""),
         None if r["wait_level"] == "unknown" => "?".into(),
         None => "-".into(),
     };
@@ -206,7 +206,7 @@ fn triage_line(r: &Value, now_ms: i64) -> String {
         .chain(r["tags"].as_array().into_iter().flatten())
         .filter_map(|v| {
             v.as_str()
-                .map(|s| ngt_core::text::clean(&s.replace('_', " ")))
+                .map(|s| gic_core::text::clean(&s.replace('_', " ")))
         })
         .collect();
     format!(
@@ -218,18 +218,18 @@ fn triage_line(r: &Value, now_ms: i64) -> String {
     )
 }
 
-/// `ngt issue triage`: the triage queue as stored (NEX-424).
+/// `gic issue triage`: the triage queue as stored (NEX-424).
 pub async fn triage(
-    args: &ngt_core::grammar::IssueTriageArgs,
+    args: &gic_core::grammar::IssueTriageArgs,
     limit: Option<usize>,
     out: OutputMode,
     src: &Source,
 ) -> Result<String> {
     let (repos, unknown) =
-        ngt_core::triage::shown_repos(&src.cache, &src.triage, src.now_ms).await?;
+        gic_core::triage::shown_repos(&src.cache, &src.triage, src.now_ms).await?;
     let q = src
         .cache
-        .triage_queue(ngt_core::cache::QueueAsk {
+        .triage_queue(gic_core::cache::QueueAsk {
             repos,
             unknown,
             config: src.triage.clone(),
@@ -255,7 +255,7 @@ pub async fn triage(
     let synced = meta["synced_at_ms"]
         .as_i64()
         .map_or("never synced".to_owned(), |at| {
-            format!("synced {}", ngt_core::time::ago(src.now_ms, at))
+            format!("synced {}", gic_core::time::ago(src.now_ms, at))
         });
     let triaged = meta["repos"]
         .as_array()
@@ -275,7 +275,7 @@ pub async fn triage(
     }
     if records.len() == 2 {
         lines.push(if let Some(hint) = meta["repo_hint"].as_str() {
-            ngt_core::text::clean(hint)
+            gic_core::text::clean(hint)
         } else if triaged == 0 {
             "no repo here that you can triage; add one under [issues.triage] repos, or add \
              --sync to read the repos' permissions"
@@ -284,7 +284,7 @@ pub async fn triage(
             "nothing waits on you".into()
         });
         // A read cut at the limit: older issues are not known. A small repo
-        // has none: its issues changed while ngt read them.
+        // has none: its issues changed while gic read them.
         let part = |small: bool| {
             meta["repos"].as_array().map_or(0, |r| {
                 r.iter()
@@ -292,7 +292,7 @@ pub async fn triage(
                     .filter(|x| {
                         x["total"]
                             .as_u64()
-                            .is_some_and(|t| t <= ngt_core::triage::REPO_LIMIT as u64)
+                            .is_some_and(|t| t <= gic_core::triage::REPO_LIMIT as u64)
                             == small
                     })
                     .count()
@@ -308,16 +308,16 @@ pub async fn triage(
             lines.push(format!(
                 "{cut} repo(s) read in part: the newest {} open issues each; older ones are not \
                  known",
-                ngt_core::triage::REPO_LIMIT
+                gic_core::triage::REPO_LIMIT
             ));
         }
     }
     Ok(lines.join("\n"))
 }
 
-/// `ngt issue status`: the fix chain from the stored issue.
+/// `gic issue status`: the fix chain from the stored issue.
 pub async fn status(
-    target: &ngt_core::grammar::IssueTarget,
+    target: &gic_core::grammar::IssueTarget,
     out: OutputMode,
     src: &Source,
 ) -> Result<String> {
@@ -350,7 +350,7 @@ pub async fn status(
             ", closed by {}, no PR or commit visible",
             s["closed_by_actor"].as_str().map_or(
                 "an account GitHub does not name".into(),
-                ngt_core::text::clean
+                gic_core::text::clean
             )
         )),
         Some("project") => state.push_str(", closed by a project's automation"),
@@ -377,14 +377,14 @@ pub async fn status(
     }
     lines.push(format!(
         "read {}",
-        ngt_core::time::ago(src.now_ms, records[0]["synced_at_ms"].as_i64().unwrap_or(0))
+        gic_core::time::ago(src.now_ms, records[0]["synced_at_ms"].as_i64().unwrap_or(0))
     ));
     Ok(lines.join("\n"))
 }
 
-/// `ngt issue show`: the description and the newest comments.
+/// `gic issue show`: the description and the newest comments.
 pub async fn show(
-    target: &ngt_core::grammar::IssueTarget,
+    target: &gic_core::grammar::IssueTarget,
     budget: (usize, bool),
     out: OutputMode,
     src: &Source,
@@ -423,7 +423,7 @@ pub async fn show(
                         .map(|l| {
                             l.iter()
                                 .filter_map(Value::as_str)
-                                .map(ngt_core::text::clean)
+                                .map(gic_core::text::clean)
                                 .collect::<Vec<_>>()
                                 .join(", ")
                         })
@@ -442,7 +442,7 @@ pub async fn show(
                     text(r, "author_association").to_ascii_lowercase(),
                     r["created_at_ms"]
                         .as_i64()
-                        .map_or("?".into(), |at| ngt_core::time::ago(src.now_ms, at))
+                        .map_or("?".into(), |at| gic_core::time::ago(src.now_ms, at))
                 ));
                 lines.push(text(r, "body"));
             }
@@ -454,17 +454,17 @@ pub async fn show(
 
 /// An issue write's records, or its lines for people.
 pub fn write(
-    report: &ngt_core::issue_writes::Report,
+    report: &gic_core::issue_writes::Report,
     out: OutputMode,
     src: &Source,
-    vis: &ngt_core::records::Visibility,
+    vis: &gic_core::records::Visibility,
 ) -> String {
     let mut records = ir::issue_write_records(&src.account, report, src.now_ms, vis);
     crate::feeds::note_repo_from(&mut records[0], src.repo_from.as_deref());
     if out != OutputMode::Human {
         return records_out(&records, out == OutputMode::Ndjson);
     }
-    let clean = ngt_core::text::clean;
+    let clean = gic_core::text::clean;
     let p = &report.planned;
     let mut lines: Vec<String> = p.lines.iter().map(|l| clean(l)).collect();
     lines.extend(p.skipped.iter().map(|l| format!("not sent: {}", clean(l))));
@@ -517,7 +517,7 @@ mod tests {
             ),
             (
                 row("open", false, None, "unknown"),
-                "     ?  o/r#7  t  (updated since ngt read it · new · 1 link)",
+                "     ?  o/r#7  t  (updated since gic read it · new · 1 link)",
             ),
             (
                 row("unknown", false, None, "unknown"),

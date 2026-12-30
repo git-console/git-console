@@ -1,5 +1,5 @@
 //! CODEOWNERS (NEX-234): which rule of a repo's CODEOWNERS file matches
-//! a path. GitHub has no API that names a file's owners, so ngt matches
+//! a path. GitHub has no API that names a file's owners, so gic matches
 //! the rules itself, by GitHub's documented syntax:
 //!
 //! - One rule per line: a pattern, then its owners (`@login`,
@@ -9,7 +9,7 @@
 //!   literal `#`. A backslash escapes any character, a space too.
 //! - The last rule that matches wins. Paths are case-sensitive.
 //! - Patterns follow `.gitignore`, with GitHub's exceptions: no `!`
-//!   negation and no `[ ]` ranges. A line ngt cannot take is skipped and
+//!   negation and no `[ ]` ranges. A line gic cannot take is skipped and
 //!   named, and the owners are then not known: GitHub may read it
 //!   another way.
 //! - A pattern with a `/` at its start or in its middle is anchored at
@@ -47,7 +47,7 @@ pub struct Rule {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct File {
     pub rules: Vec<Rule>,
-    /// Lines with a rule ngt cannot take (a `!` or `[`), from 1.
+    /// Lines with a rule gic cannot take (a `!` or `[`), from 1.
     pub skipped: Vec<usize>,
 }
 
@@ -211,7 +211,7 @@ fn pieces(pattern: &str) -> Option<Vec<Piece>> {
     // Anchored: a `/` at the start or in the middle.
     let anchored = leading || parts.len() > 1;
     if parts.iter().any(String::is_empty) {
-        // `a//b` or a bare `/`: not a pattern ngt reads the same as GitHub.
+        // `a//b` or a bare `/`: not a pattern gic reads the same as GitHub.
         return None;
     }
     if trailing {
@@ -525,7 +525,7 @@ mod tests {
     }
 
     /// `!` and `[ ]` do not work in CODEOWNERS, and `**/` (a `**` before
-    /// a trailing `/`) is not documented: ngt skips such a line and names
+    /// a trailing `/`) is not documented: gic skips such a line and names
     /// it, so the owners read as not known, never as a rule that drops.
     #[test]
     fn lines_github_does_not_take_are_skipped_and_named() {

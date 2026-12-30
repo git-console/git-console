@@ -8,7 +8,7 @@
 //! `scheduled.yml` runs it weekly and opens a GitHub issue from the
 //! report; it never runs in PR CI. By hand (the token comes from `GH_TOKEN`,
 //! `GITHUB_TOKEN` or gh):
-//! `cargo test -p ngt-github --lib -- --ignored --exact contract::tests::fixtures_match_github`
+//! `cargo test -p gic-github --lib -- --ignored --exact contract::tests::fixtures_match_github`
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -286,7 +286,7 @@ fn cases() -> Vec<Case> {
             fixtures: &["issue_write_label_uv_missing.json"],
             replay: Replay::Graphql(
                 crate::issue_write::LABEL.into(),
-                json!({ "owner": "astral-sh", "name": "uv", "label": "no-such-label-ngt" }),
+                json!({ "owner": "astral-sh", "name": "uv", "label": "no-such-label-gic" }),
             ),
         },
         Case {
@@ -1210,7 +1210,7 @@ fn cases() -> Vec<Case> {
         // NEX-233: two versions compared. Both heads' trees; each head's
         // merge base from the undocumented page 2 of a REST compare (no
         // files); a push's files with GitHub's counts (one with a binary);
-        // a tree pair, four trees of a new base, and the blobs ngt counts.
+        // a tree pair, four trees of a new base, and the blobs gic counts.
         Case {
             fixtures: &["compare_start_ratatui_v2_v3.json"],
             replay: Replay::Graphql(
@@ -1890,12 +1890,12 @@ mod tests {
     }
 
     /// The weekly job. It fails only when it cannot run; differences go to
-    /// the report (`NGT_CONTRACT_REPORT`), which the workflow turns into a
+    /// the report (`GIC_CONTRACT_REPORT`), which the workflow turns into a
     /// GitHub issue.
     #[tokio::test]
     #[ignore = "asks GitHub; run weekly by scheduled.yml"]
     async fn fixtures_match_github() {
-        use ngt_proto::Host;
+        use gic_proto::Host;
         let token = crate::auth::resolve(
             &Host::github_com(),
             None,
@@ -1950,7 +1950,7 @@ mod tests {
             let _ = writeln!(text, "- `{name}`: {why}");
         }
         println!("{text}");
-        if let Ok(path) = std::env::var("NGT_CONTRACT_REPORT") {
+        if let Ok(path) = std::env::var("GIC_CONTRACT_REPORT") {
             std::fs::write(path, text).unwrap();
         }
     }

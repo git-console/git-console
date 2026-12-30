@@ -45,7 +45,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 
-use ngt_proto::{AccountId, PrId};
+use gic_proto::{AccountId, PrId};
 use rusqlite::{Connection, OptionalExtension};
 
 use crate::{Error, Result, paths};
@@ -251,9 +251,9 @@ impl Cache {
     }
 
     /// `open` (`Rebuild::Allowed`) or `open_existing` (`Rebuild::Refused`).
-    /// The session opens with `Refused` after another ngt rebuilt the cache
-    /// (NEX-129): rebuilding it back would delete the other ngt's rows, and
-    /// two ngt windows would delete each other's in turn.
+    /// The session opens with `Refused` after another gic rebuilt the cache
+    /// (NEX-129): rebuilding it back would delete the other gic's rows, and
+    /// two gic windows would delete each other's in turn.
     pub fn open_with(cache_root: &Path, owner: &Owner, rebuild: Rebuild) -> Result<Self> {
         let path = Self::file_path(cache_root, &owner.account);
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
@@ -276,7 +276,7 @@ impl Cache {
         let (reader_tx, reader_rx) = mpsc::sync_channel::<std::thread::JoinHandle<()>>(1);
         #[cfg_attr(not(test), allow(unused_variables))]
         let writer = std::thread::Builder::new()
-            .name("ngt-cache".into())
+            .name("gic-cache".into())
             .spawn(move || {
                 write::WAL_GATE.with(|g| *g.borrow_mut() = Some(writer_gate));
                 let opened = open_connection(&thread_path, &thread_owner, rebuild)
@@ -312,7 +312,7 @@ impl Cache {
         let read_built = built.clone();
         let read_replaced = replaced.clone();
         let reader = std::thread::Builder::new()
-            .name("ngt-cache-read".into())
+            .name("gic-cache-read".into())
             .spawn(move || match connect_reader(&read_path) {
                 Ok(mut conn) => {
                     let _ = read_ready_tx.send(Ok(()));
@@ -713,7 +713,7 @@ impl Cache {
     /// Stage a triage decision on an issue; returns the one it replaced.
     pub async fn stage_triage(
         &self,
-        id: ngt_proto::IssueId,
+        id: gic_proto::IssueId,
         seen_updated: String,
         writes: Vec<crate::triage::Write>,
         now_ms: i64,
@@ -744,7 +744,7 @@ impl Cache {
     /// none, in one commit.
     pub async fn unstage_triage(
         &self,
-        items: Vec<(ngt_proto::IssueId, Option<crate::triage::Staged>)>,
+        items: Vec<(gic_proto::IssueId, Option<crate::triage::Staged>)>,
     ) -> Result<()> {
         self.durable(move |conn| triage::unstage(conn, &items))
             .await
@@ -755,7 +755,7 @@ impl Cache {
     /// more.
     pub async fn claim_triage(
         &self,
-        id: ngt_proto::IssueId,
+        id: gic_proto::IssueId,
         seq: i64,
         decided_at_ms: i64,
     ) -> Result<bool> {
@@ -766,7 +766,7 @@ impl Cache {
     /// The send of a claimed decision ended (`triage::release`).
     pub async fn release_triage(
         &self,
-        id: ngt_proto::IssueId,
+        id: gic_proto::IssueId,
         seq: i64,
         applied: bool,
     ) -> Result<()> {
@@ -777,7 +777,7 @@ impl Cache {
     /// Snooze an issue of the Triage tab until a time, or end its snooze.
     pub async fn snooze_triage(
         &self,
-        id: ngt_proto::IssueId,
+        id: gic_proto::IssueId,
         until: Option<(i64, String)>,
         now_ms: i64,
     ) -> Result<()> {
@@ -785,8 +785,8 @@ impl Cache {
             .await
     }
 
-    /// ngt sent a "needs info" decision on an issue.
-    pub async fn record_triage_ask(&self, id: ngt_proto::IssueId, at_ms: i64) -> Result<()> {
+    /// gic sent a "needs info" decision on an issue.
+    pub async fn record_triage_ask(&self, id: gic_proto::IssueId, at_ms: i64) -> Result<()> {
         self.durable(move |conn| triage::asked(conn, &id, at_ms))
             .await
     }
@@ -809,7 +809,7 @@ impl Cache {
     /// Stored issues of the issue's repo with a similar title.
     pub async fn similar_issues(
         &self,
-        id: ngt_proto::IssueId,
+        id: gic_proto::IssueId,
         title: String,
     ) -> Result<Vec<crate::triage::Similar>> {
         let host = self.account.host.clone();
@@ -899,7 +899,7 @@ impl Cache {
 
     /// What the issues view's preview shows of issue `id` (NEX-422);
     /// `None`: not in the cache.
-    pub async fn issue_preview(&self, id: ngt_proto::IssueId) -> Result<Option<IssuePreview>> {
+    pub async fn issue_preview(&self, id: gic_proto::IssueId) -> Result<Option<IssuePreview>> {
         let host = self.account.host.clone();
         self.read(move |conn| issues::preview(conn, &host, &id))
             .await
@@ -910,7 +910,7 @@ impl Cache {
     /// that may name the repo's intake label.
     pub async fn issue_page(
         &self,
-        id: ngt_proto::IssueId,
+        id: gic_proto::IssueId,
         triage: crate::triage::TriageConfig,
     ) -> Result<Option<IssuePage>> {
         let host = self.account.host.clone();
@@ -923,7 +923,7 @@ impl Cache {
     pub async fn record_issue_related(
         &self,
         started_ms: i64,
-        id: ngt_proto::IssueId,
+        id: gic_proto::IssueId,
         related: crate::issues::IssueRelated,
     ) -> Result<()> {
         let host = self.account.host.clone();
@@ -935,7 +935,7 @@ impl Cache {
     /// PR's own stored closing links for its last update.
     pub async fn issues_closed_by(
         &self,
-        pr: ngt_proto::PrId,
+        pr: gic_proto::PrId,
         links: Option<crate::links::Links>,
     ) -> Result<Vec<ClosedIssue>> {
         let host = self.account.host.clone();
@@ -944,13 +944,13 @@ impl Cache {
     }
 
     /// One stored issue by its stable ID, a moved one too.
-    pub async fn issue(&self, id: ngt_proto::IssueId) -> Result<Option<StoredIssue>> {
+    pub async fn issue(&self, id: gic_proto::IssueId) -> Result<Option<StoredIssue>> {
         let host = self.account.host.clone();
         self.read(move |conn| issues::issue(conn, &host, &id)).await
     }
 
     /// One issue's last detail read; `None`: not read yet.
-    pub async fn issue_detail(&self, id: ngt_proto::IssueId) -> Result<Option<StoredIssueDetail>> {
+    pub async fn issue_detail(&self, id: gic_proto::IssueId) -> Result<Option<StoredIssueDetail>> {
         self.read(move |conn| issues::detail(conn, &id)).await
     }
 
@@ -961,7 +961,7 @@ impl Cache {
         &self,
         started_ms: i64,
         detail: crate::issues::IssueDetailRecord,
-        asked: Option<ngt_proto::IssueId>,
+        asked: Option<gic_proto::IssueId>,
     ) -> Result<()> {
         let host = self.account.host.clone();
         self.call(move |conn| {
@@ -1151,7 +1151,7 @@ impl Cache {
         section_key: String,
         node_ids: Vec<String>,
         started_ms: i64,
-        states: Vec<(String, ngt_proto::PrState)>,
+        states: Vec<(String, gic_proto::PrState)>,
         asked: Vec<(String, i64)>,
         read_ms: i64,
     ) -> Result<usize> {
@@ -1191,7 +1191,7 @@ impl Cache {
     pub async fn record_left_states(
         &self,
         asked: Vec<(String, i64)>,
-        states: Vec<(String, ngt_proto::PrState)>,
+        states: Vec<(String, gic_proto::PrState)>,
         read_ms: i64,
     ) -> Result<usize> {
         self.call(move |conn| write::record_left_states(conn, &asked, &states, read_ms))
@@ -1291,7 +1291,7 @@ impl Cache {
             .await
     }
 
-    /// The `[changes] repos` GitHub did not find, with when ngt looked
+    /// The `[changes] repos` GitHub did not find, with when gic looked
     /// (NEX-312).
     pub async fn config_not_found(&self) -> Result<Vec<(String, i64)>> {
         self.read(|conn| read::config_not_found(conn)).await
@@ -2411,7 +2411,7 @@ impl Cache {
         now_ms: i64,
         per_sync: usize,
         per_hour: usize,
-    ) -> Result<Vec<ngt_proto::IssueId>> {
+    ) -> Result<Vec<gic_proto::IssueId>> {
         let host = self.account.host.clone();
         let login = self.login.clone();
         let ids = self
@@ -2431,7 +2431,7 @@ impl Cache {
         .await
     }
 
-    /// A page of the change log for a reader (`ngt next --following`):
+    /// A page of the change log for a reader (`gic next --following`):
     /// news only, after `after` or seen since `since_ms`, at most `limit`.
     /// See [`read::change_log`].
     pub async fn change_log(
@@ -2468,7 +2468,7 @@ impl Cache {
         Ok(view)
     }
 
-    /// What is followed, for `ngt status` (NEX-440): rows without their
+    /// What is followed, for `gic status` (NEX-440): rows without their
     /// `waits`, and when `:next`'s search for my PRs last read. See
     /// [`read::followed_for_status`].
     pub async fn followed_for_status(
@@ -2782,7 +2782,7 @@ pub enum Rebuild {
 /// Why an open emptied the cache and built it again (NEX-431).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Rebuilt {
-    /// Another cache version: most often a newer ngt's, after a downgrade.
+    /// Another cache version: most often a newer gic's, after a downgrade.
     Version,
     /// Another owner: the token's scopes changed.
     Owner,
@@ -2829,16 +2829,16 @@ fn open_file(
     let owned = owner_matches(&conn, owner)?;
     let mut rebuilt = None;
     if fit == schema::Fit::Rebuild || !owned {
-        // A newer ngt's cache is rebuilt too: this build cannot write its
+        // A newer gic's cache is rebuilt too: this build cannot write its
         // newer tables and rules (NEX-53, `docs/specs/cache-schema.md`).
         let why = if owned {
-            "another cache version, or a newer ngt"
+            "another cache version, or a newer gic"
         } else {
             "another account or token scopes"
         };
         if rebuild == Rebuild::Refused {
             return Err(Error::not_cached(format!(
-                "the local cache is from {why}: this ngt builds it again when it reads GitHub"
+                "the local cache is from {why}: this gic builds it again when it reads GitHub"
             )));
         }
         tracing::warn!(path = %path.display(), "rebuilding the cache: {why}");
@@ -2930,7 +2930,7 @@ fn statistics_due(conn: &Connection) -> Result<bool> {
 /// days 26 → 64 ms and the CI board 13 → 34 ms (NEX-223).
 const GROWING: &[&str] = &["pull_requests", "events", "landed_commits"];
 
-/// The tables of `GROWING` that took in more rows since ngt last analyzed
+/// The tables of `GROWING` that took in more rows since gic last analyzed
 /// them than their statistics count: they may hold more than twice as
 /// many. Each holds rowids that only grow, so the inserts are the rowids
 /// above the largest one at that analysis (the mark in `meta`). Never the
@@ -2975,7 +2975,7 @@ fn grown_tables(conn: &Connection) -> Result<Vec<&'static str>> {
     Ok(grown)
 }
 
-/// The `meta` key of a `GROWING` table's largest rowid when ngt last
+/// The `meta` key of a `GROWING` table's largest rowid when gic last
 /// analyzed it.
 fn rowid_key(table: &str) -> String {
     format!("optimized_rowid_{table}")
@@ -3105,7 +3105,7 @@ fn look_again(looks: i32) -> bool {
     if say {
         tracing::warn!(
             waited_ms = waited.as_millis() as u64,
-            "waiting for another ngt that writes to the cache"
+            "waiting for another gic that writes to the cache"
         );
     }
     BUSY_SINCE.set(Some((since, said || say)));

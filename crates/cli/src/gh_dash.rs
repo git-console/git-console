@@ -1,13 +1,13 @@
-//! `ngt config import-gh-dash` (#673): read a gh-dash config, show what
+//! `gic config import-gh-dash` (#673): read a gh-dash config, show what
 //! the import adds, and write it with `--confirm`.
 
 use std::io::Read;
 use std::path::Path;
 
-use ngt_core::gh_dash::{self, Report, Row};
-use ngt_core::grammar::ImportGhDashArgs;
-use ngt_core::text::clean;
-use ngt_core::{Error, Result};
+use gic_core::gh_dash::{self, Report, Row};
+use gic_core::grammar::ImportGhDashArgs;
+use gic_core::text::clean;
+use gic_core::{Error, Result};
 
 use crate::output::OutputMode;
 use crate::{Cli, Printed};
@@ -69,7 +69,7 @@ fn read(path: &Path) -> Result<String> {
         .map_err(io)?;
     if bytes.len() > gh_dash::MAX_BYTES {
         return Err(refuse(format!(
-            "it has more than {} KiB; ngt reads a gh-dash config of at most that",
+            "it has more than {} KiB; gic reads a gh-dash config of at most that",
             gh_dash::MAX_BYTES / 1024
         )));
     }
@@ -85,7 +85,7 @@ pub fn render(report: &Report, out: OutputMode) -> String {
     }
     let mut lines = vec![
         format!("gh-dash config: {}", clean(&report.source)),
-        format!("ngt config:     {}", clean(&report.config)),
+        format!("gic config:     {}", clean(&report.config)),
     ];
     for (heading, rows) in [
         ("Sections", &report.sections),

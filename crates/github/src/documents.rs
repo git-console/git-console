@@ -5,7 +5,7 @@
 //! to. Built queries are written with two parts each (aliases, oids).
 //!
 //! By hand:
-//! `NGT_QUERY_DIR=<dir> cargo test -p ngt-github --lib -- --ignored --exact documents::tests::write_every_document`
+//! `GIC_QUERY_DIR=<dir> cargo test -p gic-github --lib -- --ignored --exact documents::tests::write_every_document`
 
 /// The hosts a document goes to. Its file name starts with the code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,7 +17,7 @@ pub(crate) enum Hosts {
     /// GitHub Enterprise Server, which has none.
     Server,
     /// The GitHub Enterprise Server versions (major, minor) from `from`
-    /// and below `below` (#614): a document ngt sends only there.
+    /// and below `below` (#614): a document gic sends only there.
     ServerVersions {
         from: (u32, u32),
         below: Option<(u32, u32)>,
@@ -513,12 +513,12 @@ mod tests {
         }
     }
 
-    /// Writes each document to `NGT_QUERY_DIR`, one file each:
+    /// Writes each document to `GIC_QUERY_DIR`, one file each:
     /// `<hosts>.<name>.graphql`.
     #[test]
     #[ignore = "writes files for the weekly schema check"]
     fn write_every_document() {
-        let dir = std::env::var_os("NGT_QUERY_DIR").expect("set NGT_QUERY_DIR");
+        let dir = std::env::var_os("GIC_QUERY_DIR").expect("set GIC_QUERY_DIR");
         let dir = std::path::Path::new(&dir);
         std::fs::create_dir_all(dir).unwrap();
         for (hosts, name, text) in documents() {

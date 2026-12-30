@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(80, 24)"
 ---
-" ngt  [PRs]  Q queue            ✗ main red · org/api-gateway 2h · synced 1m ago "
+" gic  [PRs]  Q queue            ✗ main red · org/api-gateway 2h · synced 1m ago "
 " [1 Needs my review 7]  2 My PRs ?   3 ?   4 ?   ── sort: updated ▾ ────────────"
 " C R  REPO               # TITLE                                AUTHOR      UPD "
 "›✗ ◦  api-gateway    #4812 Fix token refresh race in session m⋯ mkoenig     12m "

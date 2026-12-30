@@ -1,10 +1,10 @@
-# next-gen tui — Build Handoff Brief
+# Git Console — Build Handoff Brief
 
 2026-09-20 · @Someone · decisions and roadmap current to 2026-11-30
 
 ## The product in one page
 
-next-gen tui is a keyboard-driven terminal UI, in the style of k9s, for navigating repositories, pull requests, commits, review threads and CI across code hosts, backed by a local cache so navigation never waits on the network.
+Git Console is a keyboard-driven terminal UI, in the style of k9s, for navigating repositories, pull requests, commits, review threads and CI across code hosts, backed by a local cache so navigation never waits on the network.
 
 **Problem.** Agentic coding has multiplied the number and size of pull requests while human review capacity has not grown. Reviewers lose the overview of what needs them, what is failing and what is flowing through the system. Existing terminal tools split this work across host dashboards and local Git clients. Several already run slow work in the background; a speed advantage must be measured on comparable tasks.
 
@@ -33,16 +33,16 @@ Five decisions are locked, two are explicitly open, and the rest are defaults th
 | Language and UI stack | Locked | Rust, ratatui, crossterm, tokio | Precedent: Codex CLI; avoids the Ink flicker class of bugs |
 | Local storage | Locked | rusqlite, SQLite WAL, FTS5 | Cache is the source of truth for rendering; network only updates the cache |
 | First host | Locked | GitHub, via existing `gh` auth | GitLab second through the provider protocol; Azure DevOps, GHE, Gitea later |
-| Human-first, agent-usable | Locked | TUI, CLI and MCP share one core and one command grammar | The CLI is built. `ngt skill install` writes the agent skill for Claude Code, Codex and Copilot (NEX-164) |
-| MCP server | Decided 2026-10-05 | Not deferred: a small MCP server over the same core follows soon after the CLI work (NEX-174) | Founder, NEX-164. rmcp, stdio only, read-only by default, writes through the plan and `--confirm` rule. `ngt skill install` prints the client setup lines; it never edits other tools' config. Built (ADR 0028): `ngt mcp` exposes read tools and `pr_write_plan`; `--allow-writes` adds `pr_write_send`. The current tool list is in `docs/specs/cli.md` |
-| Name | Open | Working title "next-gen tui" | Needs: short, lowercase, non-host-specific; crates.io, GitHub org and domain free together |
+| Human-first, agent-usable | Locked | TUI, CLI and MCP share one core and one command grammar | The CLI is built. `gic skill install` writes the agent skill for Claude Code, Codex and Copilot (NEX-164) |
+| MCP server | Decided 2026-10-05 | Not deferred: a small MCP server over the same core follows soon after the CLI work (NEX-174) | Founder, NEX-164. rmcp, stdio only, read-only by default, writes through the plan and `--confirm` rule. `gic skill install` prints the client setup lines; it never edits other tools' config. Built (ADR 0028): `gic mcp` exposes read tools and `pr_write_plan`; `--allow-writes` adds `pr_write_send`. The current tool list is in `docs/specs/cli.md` |
+| Name | Decided 2026-12-30 | Git Console; the command is `gic`, the package `git-console` | ADR 0043. `ngt` in older ADRs, research and reviews means `gic` |
 | Licence | Decided 2026-11-24 | MIT OR Apache-2.0 | No CLA, no DCO sign-off at the start (ADR 0035, NEX-8) |
 | Multi-host as core wedge vs later delighter | Open | Design for it, ship GitHub only | Validate demand before investing in a second provider |
 | Config format | Default until changed | TOML | YAML acceptable if it eases k9s-style skins |
 | Telemetry | Default until changed | None by default, opt-in only | No-telemetry is a selling point in this category |
 | Polling vs webhooks | Decided 2026-10-29 | 15 s for feeds and open PR detail while focused, 30 s for section/search syncs, also without keys; slower while unfocused; ETags where available | ADR 0007; current rules in research 37. Search has no ETag; CI does not change `updated_at`. Webhooks need a public endpoint
 | Provider extensibility | Default until changed | Built-in GitHub, others as stdio provider processes (NDJSON-RPC) | rootle's pattern; no Lua or WASM plugins in v1 |
-| Writes | Decided 2026-10-24 | Read-only by default; writes need a plan and `--confirm`; in agent mode the CLI also needs `NGT_ALLOW_WRITES=1` or `[safety] agent_writes = true` (founder, 2026-10-24, NEX-230); MCP needs `--allow-writes` | Bulk writes always show a dry-run first. A person in a terminal is not asked; read-only mode wins over all |
+| Writes | Decided 2026-10-24 | Read-only by default; writes need a plan and `--confirm`; in agent mode the CLI also needs `GIC_ALLOW_WRITES=1` or `[safety] agent_writes = true` (founder, 2026-10-24, NEX-230); MCP needs `--allow-writes` | Bulk writes always show a dry-run first. A person in a terminal is not asked; read-only mode wins over all |
 | Lead feature and launch line | Decided 2026-11-24 | Follow every change, from review to release, for you and your agents | Founder. Follow (doc 69, NEX-438), Shipped and numbers in place (doc 72, NEX-440), one UI (doc 73, NEX-441). Build contract: `docs/specs/follow.md` |
 | Who acted (NEX-80) | Decided 2026-10-24 | Host facts only: author kind user/bot/unknown from the host's own type; bot approvals counted apart from people's; no agent detection, no trailer badges | founder |
 | Timestamps | Decided 2026-09-24 | INTEGER Unix milliseconds, UTC, in STRICT tables; host timestamp string kept verbatim for sync watermarks | ADR 0004. Hosts give second precision; nanoseconds add nothing |
@@ -98,7 +98,7 @@ Every front-end goes through core; providers are the only code that talks to a h
 
 | Concern | Choice | Why |
 | --- | --- | --- |
-| Workspace | `core`, `proto`, `github`, `ngt` (the one binary, ADR 0011), `tui`, `cli`, `mcp` crates (`github` added by ADR 0008) | Shared types in `proto`; front-ends stay thin and testable |
+| Workspace | `core`, `proto`, `github`, `gic` (the one binary, ADR 0011), `tui`, `cli`, `mcp` crates (`github` added by ADR 0008) | Shared types in `proto`; front-ends stay thin and testable |
 | Runtime | tokio multi-thread; main thread renders; `tokio::select!` over crossterm events, worker results and a render tick | Never block the render loop on I/O |
 | UI | ratatui 0.30+, crossterm backend, small internal component trait | Immediate mode with an Elm-style state store; mitigates the known composability pain |
 | Widgets | tui-input for one-line inputs (command bar, filter); `$EDITOR` for comment text (ADR 0018); lists, scrolling and text are our own components | Few dependencies; a widget crate is added only with an ADR when a view needs it |
@@ -110,7 +110,7 @@ Every front-end goes through core; providers are the only code that talks to a h
 | Providers | GitHub in-tree; others as child processes speaking NDJSON-RPC over stdio | Out-of-tree hosts without touching core |
 | Testing | ratatui TestBackend + insta snapshots for views; golden JSON for CLI; schema drift check for MCP and JSON output; VHS tapes for demos | Same approach as Codex CLI |
 | Distribution | dist 0.33 (ADR 0009): static binaries with shell completion scripts, shell and PowerShell installers, a Homebrew formula (built, not published, NEX-225). The Homebrew tap, winget and Nix come at open-sourcing (NEX-19) | One-line install on every platform |
-| Updates and crashes | No self-update (`install-updater = false`). The TUI says when a newer release exists: at most one tokenless check a day, a header message and a line after quit, off with `NGT_NO_UPDATE_NOTIFIER` or `DO_NOT_TRACK`, never in the CLI or CI (NEX-165, NEX-191). macOS binaries are not notarized (founder, 2026-10-19; 14 of 16 popular CLIs ship so). The panic hook restores the terminal, then writes a local log that keeps quoted host text out (NEX-190); nothing is uploaded | Never leave a broken terminal |
+| Updates and crashes | No self-update (`install-updater = false`). The TUI says when a newer release exists: at most one tokenless check a day, a header message and a line after quit, off with `GIC_NO_UPDATE_NOTIFIER` or `DO_NOT_TRACK`, never in the CLI or CI (NEX-165, NEX-191). macOS binaries are not notarized (founder, 2026-10-19; 14 of 16 popular CLIs ship so). The panic hook restores the terminal, then writes a local log that keeps quoted host text out (NEX-190); nothing is uploaded | Never leave a broken terminal |
 
 ## Command grammar
 
@@ -152,7 +152,7 @@ One grammar, three surfaces: what a human types after `:` in the TUI is what an 
 | none | `tool skill install` (built, NEX-164) | none | local; writes the skill files |
 | none | `tool mcp [--allow-writes]` (built, NEX-174, ADR 0028) | the tools above | server on stdio |
 
-Merge is back as one guarded key (founder, 2026-10-04, NEX-163; built in NEX-167): `m` merges only when the merge line says ready, the repo's way, bound to the head shown. This replaces NEX-30's "merge is dropped". Labels and assignees stay out (NEX-163). Checkout waits for P2, with worktree-per-PR (NEX-34); it needs another key than `c`, which is comment. Key rule (founder, 2026-10-04, NEX-158): a lowercase letter acts on the chosen item, Shift and a letter opens a view (`A`, `L`, `C`); Ctrl and a letter switches something on or off (Ctrl-D drafts; founder, 2026-10-05, NEX-159). This table is the plan; what exists today, with its flags, JSON and exit statuses, is in `docs/specs/cli.md` and `ngt --help`. Each MCP tool runs its CLI command and returns its `--json` object (`docs/specs/cli.md`, "ngt mcp").
+Merge is back as one guarded key (founder, 2026-10-04, NEX-163; built in NEX-167): `m` merges only when the merge line says ready, the repo's way, bound to the head shown. This replaces NEX-30's "merge is dropped". Labels and assignees stay out (NEX-163). Checkout waits for P2, with worktree-per-PR (NEX-34); it needs another key than `c`, which is comment. Key rule (founder, 2026-10-04, NEX-158): a lowercase letter acts on the chosen item, Shift and a letter opens a view (`A`, `L`, `C`); Ctrl and a letter switches something on or off (Ctrl-D drafts; founder, 2026-10-05, NEX-159). This table is the plan; what exists today, with its flags, JSON and exit statuses, is in `docs/specs/cli.md` and `gic --help`. Each MCP tool runs its CLI command and returns its `--json` object (`docs/specs/cli.md`, "Git Console mcp").
 
 Output rules for the CLI: human text on a TTY, JSON when piped; `--json` everywhere, `--ndjson` on the record commands, `--fields` on `activity`, `landed` and `search`; `NO_COLOR` turns colour off; errors as JSON on stderr with `code` and `remediation`; exit statuses in `docs/specs/cli.md`. The MCP tool list stays small and lazy-loaded; a short skill file and `AGENTS.md` teach agents the entry point and progressive `--help` discovery.
 
@@ -181,9 +181,9 @@ Each box ends with a gate; the dogfood phase is the one that decides whether the
 
 **P0 — MVP, GitHub only (weeks 5–10).**
 
-P0 order (founder, 2026-09-25, after `docs/research/engineering/19-change-flow-and-correlation.md`; Linear is the source of truth). Next, in order (founder, 2026-09-26, after `20-flow-market-and-inbox.md`): `:landed` (NEX-50), correlation links (NEX-51), `ngt activity|landed --ndjson` with an agent skill (NEX-62, moved from P1), then diff highlighting (NEX-47).
+P0 order (founder, 2026-09-25, after `docs/research/engineering/19-change-flow-and-correlation.md`; Linear is the source of truth). Next, in order (founder, 2026-09-26, after `20-flow-market-and-inbox.md`): `:landed` (NEX-50), correlation links (NEX-51), `gic activity|landed --ndjson` with an agent skill (NEX-62, moved from P1), then diff highlighting (NEX-47).
 
-Direction (founder, 2026-09-25): ngt is not a full review tool. Its focus is a stellar overview of change flow: what changed, merged, was committed or pushed, when, and how it correlates, designed for an agentic future. Line comments stay in the browser; merge came back as one guarded key (NEX-163, NEX-167).
+Direction (founder, 2026-09-25): Git Console is not a full review tool. Its focus is a stellar overview of change flow: what changed, merged, was committed or pushed, when, and how it correlates, designed for an agentic future. Line comments stay in the browser; merge came back as one guarded key (NEX-163, NEX-167).
 
 - Sync worker with backoff and a shared schedule, "last synced" indicator (done: ADR 0015)
 - PR detail: checks, reviews, review threads with code context (done: ADR 0017)
@@ -193,20 +193,20 @@ Direction (founder, 2026-09-25): ngt is not a full review tool. Its focus is a s
 - Changes since my last review (done: NEX-38)
 - Diff view (done: NEX-29); word-level and syntax highlighting (NEX-47). Line comments: dropped (NEX-30); merge: back as one guarded key (NEX-167); approve, comment, reply and resolve from the diff, through the same dialog (NEX-231)
 - Change flow: event store (done: NEX-48), `:activity` (done: NEX-49), `:landed` (done: NEX-50; its release column: done, NEX-65), correlation links PR ↔ merge commit ↔ CI ↔ release (NEX-51; "what broke main" is NEX-68, reverts NEX-69). A release is a published GitHub Release, else a tag; CI on main is GitHub's rollup of every check and commit status (NEX-333), with the `push` and `merge_group` workflow runs for retries, run links and the red line.
-- `ngt activity|landed --ndjson` with a cursor, and an agent skill (NEX-62)
+- `gic activity|landed --ndjson` with a cursor, and an agent skill (NEX-62)
 - CI: runs, jobs, logs of finished jobs, re-run (NEX-31; GitHub has no live log API)
 - FTS5 search over titles, bodies, comments and commit messages (NEX-32), after the change-flow work
 - `:xray pr` tree: built (NEX-33; founder decision 2026-10-23). Checkout: P2 with worktree-per-PR (NEX-34)
-- Core API shaped so the CLI can be added after launch without rework (stable IDs, serializable state). History: done; the CLI and `ngt mcp` were built before launch (NEX-62, NEX-174)
+- Core API shaped so the CLI can be added after launch without rework (stable IDs, serializable state). History: done; the CLI and `gic mcp` were built before launch (NEX-62, NEX-174)
 - Plain-Unicode fallback, no Nerd Font requirement
 
 **Dogfood (2 weeks).** Daily use by the founder before anyone else sees it. Exit criterion: reaching for it instead of the browser for the review queue on most days.
 
-**Before launch: Follow, Shipped and one UI (founder, 2026-11-24).** The lead feature and the launch line: follow every change, from review to release (doc 69, NEX-438). Built by 2026-11-30: a change's standing in core, `*` to follow or mute, the Following tab of `:next` (`F`), the Path block in the PR view, the follow file and the event log with its pass after a sync. Open: the star in every list, alerts from the log, `ngt changes` and the headless loop (slice 8). Shipped and numbers in place (doc 72, NEX-440): `stats::Measure`, attempt 1's times, the census with `ngt shipped --json`, and "usually done by" beside what waits; the Shipped tab and `history.db` are open. One UI (doc 73, NEX-441): one contract for every view, go-to on the dot, one form per fact. Bets done before launch: checked on this commit, `ngt demo`, the herdr plugin, quick wins. After launch: stacks, PR triage for maintainers.
+**Before launch: Follow, Shipped and one UI (founder, 2026-11-24).** The lead feature and the launch line: follow every change, from review to release (doc 69, NEX-438). Built by 2026-11-30: a change's standing in core, `*` to follow or mute, the Following tab of `:next` (`F`), the Path block in the PR view, the follow file and the event log with its pass after a sync. Open: the star in every list, alerts from the log, `gic changes` and the headless loop (slice 8). Shipped and numbers in place (doc 72, NEX-440): `stats::Measure`, attempt 1's times, the census with `gic shipped --json`, and "usually done by" beside what waits; the Shipped tab and `history.db` are open. One UI (doc 73, NEX-441): one contract for every view, go-to on the dot, one form per fact. Bets done before launch: checked on this commit, `gic demo`, the herdr plugin, quick wins. After launch: stacks, PR triage for maintainers.
 
 **Launch.** The first public release.
 
-**P1.** History: much of this list was built before launch: the headless CLI, `agent-context`, the skill and `ngt skill install`, `ngt mcp`, `:next`, themes, and "changes since I last looked". Still open: `:pulse`, GitLab, a watch mode with notifications. The original list: The matching MCP tools first, then "what broke main" and a watch mode on the event store; headless CLI (pr list/show/diff/comments, ci failures/log, search, agent-context, stable IDs, --fields, JSON errors); GitLab provider via the stdio protocol; the skill file and `ngt skill install` (NEX-164), then the MCP server soon after, not deferred (NEX-174, founder 2026-10-05); `:next`, what waits on me: a derived action queue with a reason per PR and snooze until the PR changes, not a notifications inbox (NEX-64, doc 20); `:pulse`; `w` watch mode with notifications; themes and skins; tmux, zellij and OSC 52 polish; untrusted-text tagging in `agent-context`; "changes since I last looked" per PR.
+**P1.** History: much of this list was built before launch: the headless CLI, `agent-context`, the skill and `gic skill install`, `gic mcp`, `:next`, themes, and "changes since I last looked". Still open: `:pulse`, GitLab, a watch mode with notifications. The original list: The matching MCP tools first, then "what broke main" and a watch mode on the event store; headless CLI (pr list/show/diff/comments, ci failures/log, search, agent-context, stable IDs, --fields, JSON errors); GitLab provider via the stdio protocol; the skill file and `gic skill install` (NEX-164), then the MCP server soon after, not deferred (NEX-174, founder 2026-10-05); `:next`, what waits on me: a derived action queue with a reason per PR and snooze until the PR changes, not a notifications inbox (NEX-64, doc 20); `:pulse`; `w` watch mode with notifications; themes and skins; tmux, zellij and OSC 52 polish; untrusted-text tagging in `agent-context`; "changes since I last looked" per PR.
 
 **P2.** `:fleet` bulk operations with dry-run, per-repo results and undo where the API allows; deployments in the change flow (many teams do not use GitHub Deployments); worktree-per-PR and "send thread to local agent"; Azure DevOps, GitHub Enterprise, Gitea and Forgejo providers; a stack map with review and CI per layer (read-only stack position moved to P1 and shipped: NEX-39).
 

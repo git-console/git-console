@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: screen
 ---
-" ngt · Needs my review › #2210                                                                                                                                                 STALE · data from 2m ago "
+" gic · Needs my review › #2210                                                                                                                                                 STALE · data from 2m ago "
 "                                                                                                                                                                                                        "
 "  CONTEXT                               NAVIGATE                        ACT                             VIEW                            GO TO                           MORE                            "
 "  account  torben@github.com            j/k scroll                      o open in browser               r      sync                     : command       L landed        S scope                         "

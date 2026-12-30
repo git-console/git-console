@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "filtered(IconSet::Unicode).screen(200, 50)"
 ---
-" ngt · Needs my review › #4812 checks                                                                                                                                                     synced 1m ago "
+" gic · Needs my review › #4812 checks                                                                                                                                                     synced 1m ago "
 "                                                                                                                                                                                                        "
 "  CONTEXT                               NAVIGATE                        ACT                             VIEW                            GO TO                           MORE                            "
 "  account  torben@github.com            esc clear filter                R re-run failed jobs            /      filter                   enter log       A activity      I issues                        "

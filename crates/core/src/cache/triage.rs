@@ -9,7 +9,7 @@
 
 use std::collections::HashMap;
 
-use ngt_proto::{Host, IssueId};
+use gic_proto::{Host, IssueId};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use super::FetchResult;
@@ -247,7 +247,7 @@ pub(super) fn record_states(
     Ok(left)
 }
 
-/// What ngt knows of one member of a triage repo, and when it last read
+/// What gic knows of one member of a triage repo, and when it last read
 /// that it is open. `synced`: the repo's last good read. With none yet, no
 /// read can have missed the member.
 fn known_of(m: &Member, synced: Option<i64>, issue_updated: i64) -> (Known, i64) {
@@ -1222,7 +1222,7 @@ impl Drop for Full<'_> {
 }
 
 /// One write of `writes_json`: the write's own fields, and `leaves` beside
-/// them, which an ngt from before #747 does not read.
+/// them, which a gic from before #747 does not read.
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 struct StoredWrite {
     #[serde(flatten)]
@@ -1235,7 +1235,7 @@ struct StoredWrite {
     leaves: Vec<String>,
 }
 
-/// Another shape (a newer ngt's) is no `leaves`: it must not make the
+/// Another shape (a newer gic's) is no `leaves`: it must not make the
 /// decision unreadable.
 fn leaves_or_none<'de, D>(d: D) -> std::result::Result<Vec<String>, D::Error>
 where
@@ -1352,7 +1352,7 @@ pub(super) fn unstage(conn: &mut Connection, items: &[(IssueId, Option<Staged>)]
 
 /// Claim issue `id`'s staged decision `seq` (decided at `decided_at_ms`)
 /// for a send, before its first write (review of #610): it becomes
-/// `sending` in one statement, so of two sends (two ngt on one cache)
+/// `sending` in one statement, so of two sends (two gic on one cache)
 /// only one gets it. `false`: it is not staged as planned any more (sent,
 /// claimed, dropped or decided again), or a decision of the issue a send
 /// left behind is still there: nothing may be sent.
@@ -1426,7 +1426,7 @@ pub(super) fn snooze(
     Ok(())
 }
 
-/// ngt sent a "needs info" decision on issue `id` (rule 2's local
+/// gic sent a "needs info" decision on issue `id` (rule 2's local
 /// state).
 pub(super) fn asked(conn: &Connection, id: &IssueId, at_ms: i64) -> Result<()> {
     conn.execute(

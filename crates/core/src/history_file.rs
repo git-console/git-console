@@ -14,7 +14,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
-use ngt_proto::AccountId;
+use gic_proto::AccountId;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 
 use crate::{Error, Result, paths};
@@ -37,9 +37,9 @@ pub const RULE: i64 = 1;
 const DAY_MS: i64 = 86_400_000;
 const HOUR_MS: i64 = crate::landed::HOUR_MS;
 
-/// How long a write waits for another ngt that holds the file. The file
+/// How long a write waits for another gic that holds the file. The file
 /// is never on the render path: a short wait is no harm, and a longer
-/// one means the other ngt is stuck.
+/// one means the other gic is stuck.
 #[cfg(not(test))]
 const BUSY_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 #[cfg(test)]
@@ -137,7 +137,7 @@ pub struct Landing {
     pub position: u32,
     pub pr: crate::landed::PrLink,
     /// Its PR's author's kind. `None` with no PR.
-    pub author_kind: Option<ngt_proto::AuthorKind>,
+    pub author_kind: Option<gic_proto::AuthorKind>,
     /// Its CI as the landed feed says it (newest attempts, all checks).
     pub ci: crate::landed::Ci,
     /// `ci` is the tip's of the push it came inside (NEX-335).
@@ -156,7 +156,7 @@ pub struct Landing {
     pub released_at_ms: Option<i64>,
     /// When the commit that reverts it landed.
     pub reverted_at_ms: Option<i64>,
-    /// A revert stored before does not hold any more (#987): ngt knows
+    /// A revert stored before does not hold any more (#987): gic knows
     /// that none stands, that its revert was itself reverted, or that a
     /// later commit may have undone it. `false`: one stands, or the cache
     /// lost what it knew of it; a revert stored before stays then.
@@ -171,7 +171,7 @@ pub struct Landing {
 pub enum First {
     /// Its CI is its push tip's: it has no runs of its own.
     PushTip,
-    /// ngt did not see a first attempt start and end.
+    /// gic did not see a first attempt start and end.
     NotSeen,
     /// The rule's outcome (`Actions::key`) with its time: the time is
     /// there for `green` and `failed` only.
@@ -213,7 +213,7 @@ pub struct Written {
     pub deleted: usize,
 }
 
-/// A file that a newer ngt wrote: this one does not read or write it, and
+/// A file that a newer gic wrote: this one does not read or write it, and
 /// never rebuilds it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Newer {
@@ -371,7 +371,7 @@ macro_rules! keep_released {
 /// "Not yet" is no such answer: CI that runs or waits, `unreleased`,
 /// `no_releases`, and `prerelease` 1 (no stable release yet) are true as
 /// of their read only. Kept past it, they would say in a sealed row that
-/// a change was never released when ngt does not know.
+/// a change was never released when gic does not know.
 const UPSERT_SQL: &str = concat!(
     "INSERT INTO landings (repo_db_id, oid, landed_at_ms, kind, position, pr,
    pr_number, author_kind, ci, ci_of, first, first_took_ms, first_ended_ms, queued_ms, attempts,
@@ -456,7 +456,7 @@ pub fn write(conn: &mut Connection, rows: &RepoRows, now_ms: i64) -> Result<Writ
             };
             let author_kind = (pr == "pr").then(|| {
                 l.author_kind
-                    .unwrap_or(ngt_proto::AuthorKind::Unknown)
+                    .unwrap_or(gic_proto::AuthorKind::Unknown)
                     .as_str()
             });
             let (took, ended, queued) = match l.first {
@@ -600,7 +600,7 @@ const FIRST_KEYS: &[&str] = &[
 /// older step, which the next write migrates, is read as it is (#973): its
 /// queries use columns of step 1 only. `Ok(None)`: no file, or nothing
 /// written in it yet. An error: not read (a lock, a broken file, a newer
-/// ngt's file, or another account's).
+/// gic's file, or another account's).
 pub fn kept_first_attempts(
     path: &Path,
     account: &AccountId,
@@ -625,7 +625,7 @@ pub fn kept_first_attempts(
         1..=VERSION => {}
         _ => {
             return Err(Error::Internal(
-                "the history file is from a newer ngt: this ngt does not read it".into(),
+                "the history file is from a newer gic: this gic does not read it".into(),
             ));
         }
     }
@@ -829,13 +829,13 @@ struct Worker {
     account: AccountId,
     cache_path: PathBuf,
     history: Option<Connection>,
-    /// A newer ngt's file: never opened again by this process.
+    /// A newer gic's file: never opened again by this process.
     refused: Option<Newer>,
     cache: Option<Connection>,
 }
 
 impl Worker {
-    /// The open file. `None`: a newer ngt's file, which this one leaves
+    /// The open file. `None`: a newer gic's file, which this one leaves
     /// as it is.
     fn history(&mut self) -> Result<Option<&mut Connection>> {
         if self.refused.is_some() {
@@ -848,7 +848,7 @@ impl Worker {
                     tracing::warn!(
                         version = newer.version,
                         known = newer.known,
-                        "the history file is from a newer ngt: this ngt does not read or write it"
+                        "the history file is from a newer gic: this gic does not read or write it"
                     );
                     self.refused = Some(newer);
                     return Ok(None);
@@ -916,7 +916,7 @@ impl HistoryFile {
             cache: None,
         };
         std::thread::Builder::new()
-            .name("ngt-history".into())
+            .name("gic-history".into())
             .spawn(move || {
                 while let Ok(job) = rx.recv() {
                     job(&mut worker);
@@ -992,7 +992,7 @@ impl HistoryFile {
     }
 }
 
-/// What `ngt doctor` says of a history file. Read-only: it never creates,
+/// What `gic doctor` says of a history file. Read-only: it never creates,
 /// migrates or changes the file.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Info {
@@ -1000,7 +1000,7 @@ pub struct Info {
     pub exists: bool,
     /// Its schema version; `None` when it cannot be read.
     pub version: Option<i64>,
-    /// A newer ngt wrote it: this ngt does not read or write it.
+    /// A newer gic wrote it: this gic does not read or write it.
     pub newer: bool,
     /// Landed commits kept, and of how many repos.
     pub landings: Option<u64>,
@@ -1041,7 +1041,7 @@ pub fn inspect(path: &Path) -> Info {
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
         // Doctor never waits long: a read-only WAL reader waits only
-        // for a file another ngt is opening.
+        // for a file another gic is opening.
         conn.busy_timeout(std::time::Duration::from_secs(1))?;
         let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         if version == 0 || version > VERSION {
@@ -1072,7 +1072,7 @@ pub fn inspect(path: &Path) -> Info {
     info
 }
 
-/// One account's history file, as `ngt stats forget` lists it: counts
+/// One account's history file, as `gic stats forget` lists it: counts
 /// and paths, never a repo name.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Found {
@@ -1087,7 +1087,7 @@ pub struct Found {
     pub removed: Vec<String>,
 }
 
-/// What `ngt stats forget` found and did.
+/// What `gic stats forget` found and did.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct ForgetReport {
     /// `preview` (nothing removed), `removed`, or `nothing` (no file).
@@ -1123,7 +1123,7 @@ pub fn forget_all(
                 Ok(entries) => {
                     let mut dirs: Vec<PathBuf> = entries
                         .filter_map(std::io::Result::ok)
-                        // Not through a link: its files are not ngt's.
+                        // Not through a link: its files are not gic's.
                         .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
                         .map(|e| e.path())
                         .collect();
@@ -1175,8 +1175,8 @@ pub fn forget_all(
 }
 
 /// Remove the file at `path` and its side files. Returns the paths that
-/// were there. Another ngt that still has it open writes only to the
-/// removed file, which is gone when that ngt closes it.
+/// were there. Another gic that still has it open writes only to the
+/// removed file, which is gone when that gic closes it.
 pub fn forget(path: &Path) -> Result<Vec<PathBuf>> {
     let mut removed = Vec::new();
     for p in [
@@ -1205,7 +1205,7 @@ mod tests {
 
     impl Dir {
         fn new(name: &str) -> Self {
-            let p = std::env::temp_dir().join(format!("ngt-history-{name}-{}", std::process::id()));
+            let p = std::env::temp_dir().join(format!("gic-history-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&p);
             Self(p)
         }
@@ -1219,7 +1219,7 @@ mod tests {
 
     fn account(user: u64) -> AccountId {
         AccountId {
-            host: ngt_proto::Host::github_com(),
+            host: gic_proto::Host::github_com(),
             user_db_id: user,
         }
     }
@@ -1239,7 +1239,7 @@ mod tests {
             kind: "pr_merge".into(),
             position: 0,
             pr: PrLink::Pr(7),
-            author_kind: Some(ngt_proto::AuthorKind::User),
+            author_kind: Some(gic_proto::AuthorKind::User),
             ci: Ci::Pass,
             ci_on_tip: false,
             first: First::Ran {
@@ -1423,13 +1423,13 @@ mod tests {
         assert_eq!((got.3.as_str(), got.4.as_str()), ("fail", "push_tip"));
         // The author's kind alone is not known.
         let unkind = Landing {
-            author_kind: Some(ngt_proto::AuthorKind::Unknown),
+            author_kind: Some(gic_proto::AuthorKind::Unknown),
             ..released(false)
         };
         assert_eq!(after(vec![released(false), unkind]), whole);
 
         let place = |k: Kept| (k.5, k.6, k.7, k.8);
-        // A revert stays while ngt does not know, and goes when it does.
+        // A revert stays while gic does not know, and goes when it does.
         let kept = ("reverted".into(), None, None, Some(at + 5_000));
         assert_eq!(place(after(vec![reverted(), lost()])), kept);
         let timeless = Landing {
@@ -1585,7 +1585,7 @@ mod tests {
     }
 
     /// The schema refuses what the code must never write: a title in the
-    /// kind, a branch name for a commit, a word ngt does not know, a time
+    /// kind, a branch name for a commit, a word gic does not know, a time
     /// for a run that did not end.
     #[test]
     fn the_schema_refuses_bad_rows() {
@@ -1625,7 +1625,7 @@ mod tests {
         let file = path(&dir.0, &account(1));
         paths::ensure_private_dir(file.parent().unwrap()).unwrap();
         crate::cache::create_private_file(&file).unwrap();
-        // A file of step 1, as an ngt before #946 wrote it: two released
+        // A file of step 1, as a gic before #946 wrote it: two released
         // rows, one sealed and one open.
         let conn = Connection::open(&file).unwrap();
         conn.execute_batch(STEPS[0]).unwrap();
@@ -1678,7 +1678,7 @@ mod tests {
         );
     }
 
-    /// A newer ngt's file is not read, written or rebuilt; another
+    /// A newer gic's file is not read, written or rebuilt; another
     /// account's file is refused.
     #[test]
     fn a_newer_or_foreign_file_is_left_as_it_is() {
@@ -1763,7 +1763,7 @@ mod tests {
         assert_eq!(inspect(&file).landings, Some(1));
     }
 
-    /// An ngt that still has the file open when it is removed writes to
+    /// A gic that still has the file open when it is removed writes to
     /// the removed file only: when it closes, nothing of it is left, and
     /// no file comes back. (Windows refuses the removal of an open file
     /// instead.)
@@ -1915,7 +1915,7 @@ mod tests {
         assert_eq!((none.landings.len(), none.covered_from_ms), (0, None));
     }
 
-    /// Rows of another rule end the walk (review of #936): a newer ngt
+    /// Rows of another rule end the walk (review of #936): a newer gic
     /// writes its rule on the newest rows, and the rows past them are not
     /// the newest. Two rules are never compared.
     #[test]
@@ -1997,7 +1997,7 @@ mod tests {
     }
 
     /// A file the read cannot use is "not read", at once: a lock, a broken
-    /// file, a newer ngt's file, another account's. No file is nothing
+    /// file, a newer gic's file, another account's. No file is nothing
     /// kept. The read changes nothing in the file.
     #[test]
     fn a_file_the_read_cannot_use_is_not_read_at_once() {
@@ -2026,7 +2026,7 @@ mod tests {
                 .unwrap()
                 .is_some()
         );
-        // A newer ngt's file: not read, and left byte for byte.
+        // A newer gic's file: not read, and left byte for byte.
         let conn = Connection::open(&file).unwrap();
         conn.execute_batch(&format!("PRAGMA user_version = {};", VERSION + 1))
             .unwrap();

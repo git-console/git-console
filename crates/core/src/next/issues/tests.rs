@@ -5,7 +5,7 @@ use super::*;
 use crate::cache::{RepoRecord, StoredIssue, StoredIssueDetail, SyncStatus};
 use crate::issues::{FixPr, Fixes, IssueComment, IssueLinkRepo, IssueRecord, Ship, Timeline};
 use crate::next::{NextQueue, NextRow, Reason, Source, Unknown};
-use ngt_proto::{AuthorKind, CiState, Host, IssueId, IssueState, PrState, ReviewDecision};
+use gic_proto::{AuthorKind, CiState, Host, IssueId, IssueState, PrState, ReviewDecision};
 
 const ME: &str = "torben";
 

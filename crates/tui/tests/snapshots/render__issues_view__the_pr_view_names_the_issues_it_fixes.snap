@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: screen
 ---
-" ngt · Needs my review › #4812                                   STALE · 2m ago "
+" gic · Needs my review › #4812                                   STALE · 2m ago "
 " Fix token refresh race in session middleware                                   "
 " org/api-gateway#4812 · open · by mkoenig · opened 5d ago, updated 12m ago      "
 " (as of 2m ago)                                                                 "
@@ -12,7 +12,7 @@ expression: screen
 " CI      ✗ failing · as of 2m ago                                               "
 " Review  ◦ review required · as of 2m ago                                       "
 " Journey ? not read yet                                                         "
-" Fixes   ◦ ochre-labs/api-gateway#4788 Sessions drop after token refresh under  "
+" Fixes   ◦ ochre_labs/api-gateway#4788 Sessions drop after token refresh under  "
 "         load · bug · 4 +1 · reported by you                                    "
 "         ? acme/web#12 (not in the cache)                                       "
 " Size    ? lines, areas, shared files not known (not read for this head yet)    "

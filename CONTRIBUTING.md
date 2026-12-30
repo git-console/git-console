@@ -1,7 +1,7 @@
 # Contributing
 
-Thank you for your interest. One person maintains ngt, so this page is short
-and the rules are few. They are the same for people and for agents.
+Thank you for your interest. One person maintains Git Console, so this page is
+short and the rules are few. They are the same for people and for agents.
 
 ## Before you open a pull request
 
@@ -26,8 +26,8 @@ You need [rustup](https://rustup.rs/), a C compiler and the
 [GitHub CLI](https://cli.github.com/). `rust-toolchain.toml` pins the Rust version.
 
 ```sh
-cargo run -p ngt -- demo   # the app on demo data: no token, no network
-cargo test -p ngt-tui      # the tests of one crate
+cargo run -p git-console -- demo   # the app on demo data: no token, no network
+cargo test -p gic-tui      # the tests of one crate
 
 # before you push: what CI runs
 cargo fmt --all --check
@@ -43,7 +43,7 @@ To run your build against GitHub with your own or with empty data, see
 | `crates/core` | state, cache, sync, the command grammar |
 | `crates/github` | the GitHub client |
 | `crates/tui`, `crates/cli`, `crates/mcp` | the three front-ends |
-| `crates/ngt` | the binary, and the end-to-end tests |
+| `crates/gic` | the binary, and the end-to-end tests |
 | `docs/specs` | the contracts: CLI, config, keys, design |
 | `docs/adr` | one record per architectural decision |
 
@@ -54,8 +54,8 @@ your agent, and read the one of the crate you change.
 
 - It is small and does one thing.
 - It has a test that fails without it.
-- It never shows a guess: what ngt does not know is "unknown". A failed fetch
-  leaves the cached data as it was.
+- It never shows a guess: what Git Console does not know is "unknown". A failed
+  fetch leaves the cached data as it was.
 - It waits for no network and no disk on the render path.
 - It updates the spec, and `CHANGELOG.md` under `## Unreleased`, when behaviour changes.
 - It adds an ADR when it adds a dependency.
@@ -67,7 +67,7 @@ You do not need them.)
 
 ## AI assistance
 
-AI tools are welcome here; ngt itself is built with them.
+AI tools are welcome here; Git Console itself is built with them.
 
 - Say in the pull request which tools you used, and add a `Co-authored-by:`
   trailer for the tool to each commit it helped with, for example
@@ -80,7 +80,7 @@ AI tools are welcome here; ngt itself is built with them.
 
 - Everyone here follows the [code of conduct](CODE_OF_CONDUCT.md).
 - Report a security problem as [SECURITY.md](SECURITY.md) says, never in an issue.
-- ngt is licensed under MIT OR Apache-2.0
+- Git Console is licensed under MIT OR Apache-2.0
   ([ADR 0035](docs/adr/0035-licence.md)). Unless you say otherwise, a contribution
   you submit is licensed the same way, with no other terms. There is no CLA and
   no sign-off.

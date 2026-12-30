@@ -93,7 +93,7 @@ pub fn utc_minute(ms: i64) -> String {
 
 /// A host timestamp, `YYYY-MM-DDTHH:MM:SS[.fff]Z` as UTC, in Unix
 /// milliseconds (ADR 0004). Anything else is `None`, never a guessed time.
-/// Its tests are in `ngt_github::time`.
+/// Its tests are in `gic_github::time`.
 pub fn parse_ms(text: &str) -> Option<i64> {
     let b = text.as_bytes();
     if b.len() < 20

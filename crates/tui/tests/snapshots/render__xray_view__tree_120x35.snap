@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "unfolded(IconSet::Unicode).screen(120, 35)"
 ---
-" ngt · Needs my review › #4812 › x-ray                                                                    synced 1m ago "
+" gic · Needs my review › #4812 › x-ray                                                                    synced 1m ago "
 "                                                                                                                        "
 "  CONTEXT                       NAVIGATE              ACT             VIEW             GO TO           MORE             "
 "  account  torben@github.com    j/k   move            o browser       /      filter    : command       A activity       "
@@ -23,7 +23,7 @@ expression: "unfolded(IconSet::Unicode).screen(120, 35)"
 " ▾     9999999 no longer in the PR (force push or rebase)                                                            ✓ 1"
 "     ▾ src/client.rs                                                                                                 ✓ 1"
 "         ✓ :12 lena-s · 2h ago (resolved, outdated)  nit                                                                "
-"›▾     commit not known: stored before ngt read thread commits; the next read tells                             ◉ 1 open"
+"›▾     commit not known: stored before gic read thread commits; the next read tells                             ◉ 1 open"
 "     ▾ src/old.rs                                                                                               ◉ 1 open"
 "         ◉ :84 lena-s · 1h ago · 1 reply  let guard = lock.lock();                                                      "
 "                                                                                                                        "

@@ -1,9 +1,9 @@
 //! Update notice (NEX-191, founder decisions in NEX-165).
 //!
-//! The TUI asks once a day whether a newer ngt was released: one GET of
+//! The TUI asks once a day whether a newer gic was released: one GET of
 //! the latest release, with no token and no identifiers. A newer version
 //! shows as a message in the header, and as a line on stderr after the
-//! TUI quits. Never in the CLI, JSON, agent mode or CI. ngt never updates
+//! TUI quits. Never in the CLI, JSON, agent mode or CI. gic never updates
 //! itself.
 //!
 //! The words come from the parsed version numbers and a fixed URL, never
@@ -16,20 +16,20 @@ use serde::{Deserialize, Serialize};
 
 use crate::name::{COMMAND, PACKAGE, installer_var};
 
-/// The repository whose releases are ngt's. Renamed with the name (NEX-7).
-pub const RELEASES_REPO: &str = "torbenlabs97/next-gen-tui";
+/// The repository whose releases are gic's. Renamed with the name (NEX-7).
+pub const RELEASES_REPO: &str = "git-console/git-console";
 
 /// At most one check a day.
 pub const CHECK_EVERY_MS: i64 = 24 * 60 * 60 * 1000;
 
 const FILE: &str = "update-check.json";
 
-/// Whether the check may run: not with `NGT_NO_UPDATE_NOTIFIER` or
+/// Whether the check may run: not with `GIC_NO_UPDATE_NOTIFIER` or
 /// `DO_NOT_TRACK` set (any value but empty or `0`), and not in CI.
 pub fn enabled(env: impl Fn(&str) -> Option<String>) -> bool {
     let set = |k: &str| env(k).is_some_and(|v| !v.trim().is_empty() && v.trim() != "0");
     ![
-        "NGT_NO_UPDATE_NOTIFIER",
+        "GIC_NO_UPDATE_NOTIFIER",
         "DO_NOT_TRACK",
         "CI",
         "BUILD_NUMBER",
@@ -143,7 +143,7 @@ pub enum Channel {
     /// An installer put this binary where it is on Windows: run the
     /// PowerShell installer again.
     PowerShellInstaller,
-    /// Release archives, `cargo install`, or ngt cannot tell: get the
+    /// Release archives, `cargo install`, or gic cannot tell: get the
     /// new release.
     Release,
 }
@@ -166,7 +166,7 @@ impl Channel {
     /// else `Release`. Reads files: not on the render path.
     ///
     /// The shell and PowerShell installers of dist write the same
-    /// receipt, so on Windows (`windows`) ngt cannot tell which one ran;
+    /// receipt, so on Windows (`windows`) gic cannot tell which one ran;
     /// the PowerShell installer is the one every Windows has.
     ///
     /// The command takes no folder: it installs where the installer
@@ -219,11 +219,11 @@ fn receipt_dirs(env: &impl Fn(&str) -> Option<OsString>, windows: bool) -> Vec<P
 }
 
 /// The folder dist 0.33's installers would install to now, as both
-/// scripts choose it: `NGT_INSTALL_DIR`, then
+/// scripts choose it: `GIT_CONSOLE_INSTALL_DIR`, then
 /// `CARGO_DIST_FORCE_INSTALL_DIR`, then `CARGO_HOME`, each if not
 /// empty, then `.cargo` in the home folder (`USERPROFILE` is
-/// PowerShell's `$HOME`). None when ngt cannot tell: with
-/// `NGT_UNMANAGED_INSTALL` the installer writes elsewhere and no
+/// PowerShell's `$HOME`). None when gic cannot tell: with
+/// `GIT_CONSOLE_UNMANAGED_INSTALL` the installer writes elsewhere and no
 /// receipt, and a relative folder depends on where the command runs.
 fn installer_prefix(env: &impl Fn(&str) -> Option<OsString>, windows: bool) -> Option<PathBuf> {
     let set = |key: &str| env(key).filter(|v| !v.is_empty()).map(PathBuf::from);
@@ -243,7 +243,7 @@ fn installer_prefix(env: &impl Fn(&str) -> Option<OsString>, windows: bool) -> O
 /// A receipt is a few hundred bytes; a larger file is not one.
 const RECEIPT_CAP: u64 = 64 * 1024;
 
-/// The parts of a dist install receipt that ngt checks.
+/// The parts of a dist install receipt that gic checks.
 #[derive(Deserialize)]
 struct Receipt {
     install_prefix: PathBuf,
@@ -267,7 +267,7 @@ struct ReceiptSource {
     release_type: String,
 }
 
-/// Whether the receipt in `file` says that ngt's own installer put
+/// Whether the receipt in `file` says that gic's own installer put
 /// `exe` at `version` where it is, in `now`, the folder it would install
 /// to now. Any other case is "cannot tell": no receipt, one that does
 /// not parse, or one for another place, app, repo or version (a later
@@ -310,8 +310,8 @@ fn installed_by(file: &Path, exe: &Path, version: &str, now: &Path) -> bool {
         && receipt.source.app_name == PACKAGE
         && format!("{}/{}", receipt.source.owner, receipt.source.name) == RELEASES_REPO
         && receipt.version == version
-        // `NGT_INSTALL_DIR` and the default both give this layout; an
-        // install without a receipt (`NGT_UNMANAGED_INSTALL`) is flat.
+        // `GIT_CONSOLE_INSTALL_DIR` and the default both give this layout; an
+        // install without a receipt (`GIT_CONSOLE_UNMANAGED_INSTALL`) is flat.
         && receipt.install_layout == "cargo-home"
         && receipt.install_prefix.is_absolute()
         && receipt.binaries.iter().any(|b| name == b.as_str());
@@ -365,9 +365,9 @@ impl Notice {
                 format!("{COMMAND} {} is out: brew upgrade {PACKAGE}", self.latest)
             }
             Channel::ShellInstaller | Channel::PowerShellInstaller => {
-                format!("ngt {} is out; quit to see the update command", self.latest)
+                format!("gic {} is out; quit to see the update command", self.latest)
             }
-            Channel::Release => format!("ngt {} is out; quit to see the link", self.latest),
+            Channel::Release => format!("gic {} is out; quit to see the link", self.latest),
         }
     }
 
@@ -377,7 +377,7 @@ impl Notice {
     pub fn after_quit(&self) -> String {
         let with_installer = |command: String| {
             format!(
-                "ngt {} is out (you have {}). Update with the installer:\n{command}\n\
+                "gic {} is out (you have {}). Update with the installer:\n{command}\n\
                  Release notes: {}",
                 self.latest,
                 self.current,
@@ -400,7 +400,7 @@ impl Notice {
                 self.installer("ps1")
             )),
             Channel::Release => format!(
-                "ngt {} is out (you have {}). Get it from {}",
+                "gic {} is out (you have {}). Get it from {}",
                 self.latest,
                 self.current,
                 self.url()
@@ -427,8 +427,8 @@ mod tests {
         assert!(enabled(env(&[])));
         assert!(enabled(env(&[("DO_NOT_TRACK", "0"), ("CI", "")])));
         for off in [
-            &[("NGT_NO_UPDATE_NOTIFIER", "1")][..],
-            &[("NGT_NO_UPDATE_NOTIFIER", "yes")],
+            &[("GIC_NO_UPDATE_NOTIFIER", "1")][..],
+            &[("GIC_NO_UPDATE_NOTIFIER", "yes")],
             &[("DO_NOT_TRACK", "1")],
             &[("CI", "true")],
             &[("BUILD_NUMBER", "42")],
@@ -496,28 +496,28 @@ mod tests {
 
     #[test]
     fn the_hint_follows_the_install() {
-        let brew = Path::new("/opt/homebrew/Cellar/ngt/0.3.1/bin/ngt");
+        let brew = Path::new("/opt/homebrew/Cellar/git-console/0.3.1/bin/gic");
         assert_eq!(Channel::of(brew), Channel::Homebrew);
-        let linuxbrew = Path::new("/home/linuxbrew/.linuxbrew/Cellar/ngt/0.3.1/bin/ngt");
+        let linuxbrew = Path::new("/home/linuxbrew/.linuxbrew/Cellar/git-console/0.3.1/bin/gic");
         assert_eq!(Channel::of(linuxbrew), Channel::Homebrew);
         assert_eq!(
-            Channel::of(Path::new("/home/a/.cargo/bin/ngt")),
+            Channel::of(Path::new("/home/a/.cargo/bin/gic")),
             Channel::Release
         );
 
         let n = Notice::new("0.4.0", "0.3.1", Channel::Homebrew).unwrap();
-        assert_eq!(n.header(), "ngt 0.4.0 is out: brew upgrade ngt");
+        assert_eq!(n.header(), "gic 0.4.0 is out: brew upgrade git-console");
         assert_eq!(
             n.after_quit(),
-            "ngt 0.4.0 is out (you have 0.3.1). Update: brew upgrade ngt\n\
-             Release notes: https://github.com/torbenlabs97/next-gen-tui/releases/tag/v0.4.0"
+            "gic 0.4.0 is out (you have 0.3.1). Update: brew upgrade git-console\n\
+             Release notes: https://github.com/git-console/git-console/releases/tag/v0.4.0"
         );
         let n = Notice::new("v0.4.0", "0.4.0-rc.2", Channel::Release).unwrap();
-        assert_eq!(n.header(), "ngt 0.4.0 is out; quit to see the link");
+        assert_eq!(n.header(), "gic 0.4.0 is out; quit to see the link");
         assert_eq!(
             n.after_quit(),
-            "ngt 0.4.0 is out (you have 0.4.0 pre-release). Get it from \
-             https://github.com/torbenlabs97/next-gen-tui/releases/tag/v0.4.0"
+            "gic 0.4.0 is out (you have 0.4.0 pre-release). Get it from \
+             https://github.com/git-console/git-console/releases/tag/v0.4.0"
         );
     }
 
@@ -528,31 +528,31 @@ mod tests {
         let n = Notice::new("0.4.0", "0.3.1", Channel::ShellInstaller).unwrap();
         assert_eq!(
             n.header(),
-            "ngt 0.4.0 is out; quit to see the update command"
+            "gic 0.4.0 is out; quit to see the update command"
         );
         assert_eq!(
             n.after_quit(),
-            "ngt 0.4.0 is out (you have 0.3.1). Update with the installer:\n\
+            "gic 0.4.0 is out (you have 0.3.1). Update with the installer:\n\
              curl --proto '=https' --tlsv1.2 -LsSf \
-             https://github.com/torbenlabs97/next-gen-tui/releases/download/v0.4.0/ngt-installer.sh | sh\n\
-             Release notes: https://github.com/torbenlabs97/next-gen-tui/releases/tag/v0.4.0"
+             https://github.com/git-console/git-console/releases/download/v0.4.0/git-console-installer.sh | sh\n\
+             Release notes: https://github.com/git-console/git-console/releases/tag/v0.4.0"
         );
         let n = Notice::new("0.4.0", "0.3.1", Channel::PowerShellInstaller).unwrap();
         assert_eq!(
             n.header(),
-            "ngt 0.4.0 is out; quit to see the update command"
+            "gic 0.4.0 is out; quit to see the update command"
         );
         assert_eq!(
             n.after_quit(),
-            "ngt 0.4.0 is out (you have 0.3.1). Update with the installer:\n\
+            "gic 0.4.0 is out (you have 0.3.1). Update with the installer:\n\
              powershell -ExecutionPolicy Bypass -c \"irm \
-             https://github.com/torbenlabs97/next-gen-tui/releases/download/v0.4.0/ngt-installer.ps1 | iex\"\n\
-             Release notes: https://github.com/torbenlabs97/next-gen-tui/releases/tag/v0.4.0"
+             https://github.com/git-console/git-console/releases/download/v0.4.0/git-console-installer.ps1 | iex\"\n\
+             Release notes: https://github.com/git-console/git-console/releases/tag/v0.4.0"
         );
     }
 
     /// NEX-432: the receipt that dist 0.33's installers write (taken from
-    /// a generated `ngt-installer.sh`), for `prefix` at `version`.
+    /// a generated `git-console-installer.sh`), for `prefix` at `version`.
     fn receipt(prefix: &Path, version: &str) -> serde_json::Value {
         let (owner, name) = RELEASES_REPO.split_once('/').unwrap();
         serde_json::json!({
@@ -570,7 +570,7 @@ mod tests {
     /// the release link, never a `curl | sh`.
     #[test]
     fn an_installer_is_known_only_from_its_receipt() {
-        let root = std::env::temp_dir().join(format!("ngt-update-receipt-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("gic-update-receipt-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let home = root.join("home");
         // The installer's default folder: `$HOME/.cargo`.
@@ -643,7 +643,7 @@ mod tests {
         write(&receipt(&custom, "0.3.1"));
         assert_eq!(find(&custom_exe), Channel::Release, "not the default");
         for key in [
-            "NGT_INSTALL_DIR",
+            "GIT_CONSOLE_INSTALL_DIR",
             "CARGO_DIST_FORCE_INSTALL_DIR",
             "CARGO_HOME",
         ] {
@@ -655,10 +655,10 @@ mod tests {
         }
         write(&receipt(&cargo, "0.3.1"));
         for (key, value) in [
-            ("NGT_INSTALL_DIR", custom.as_path()),
+            ("GIT_CONSOLE_INSTALL_DIR", custom.as_path()),
             ("CARGO_HOME", custom.as_path()),
             ("CARGO_HOME", Path::new("cargo")),
-            ("NGT_UNMANAGED_INSTALL", custom.as_path()),
+            ("GIT_CONSOLE_UNMANAGED_INSTALL", custom.as_path()),
         ] {
             assert_eq!(
                 Channel::find(&exe, with(key, value), false, "0.3.1"),
@@ -709,7 +709,7 @@ mod tests {
 
     #[test]
     fn the_check_is_stored_and_read_back() {
-        let dir = std::env::temp_dir().join(format!("ngt-update-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("gic-update-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(load(&dir), None);
         let c = Checked {

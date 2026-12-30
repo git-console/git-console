@@ -8,8 +8,8 @@
 
 use serde::Deserialize;
 
-use ngt_core::drift::MergeBase;
-use ngt_core::{Error, Result};
+use gic_core::drift::MergeBase;
+use gic_core::{Error, Result};
 
 use crate::client::Client;
 

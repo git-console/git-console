@@ -1,0 +1,89 @@
+---
+source: crates/gic/tests/cli.rs
+expression: "doctor_json(&sb, &out)"
+---
+{
+  "accounts": [],
+  "arch": "[arch]",
+  "checked_at_ms": "[time]",
+  "checks": [
+    {
+      "id": "config",
+      "message": "no config file; defaults in use",
+      "status": "ok"
+    },
+    {
+      "code": "auth",
+      "id": "token:github.com",
+      "message": "no GitHub token found and the gh CLI is not installed",
+      "remediation": "Install gh (https://cli.github.com), then run `gh auth login`, or set GH_TOKEN.",
+      "status": "fail"
+    },
+    {
+      "id": "gh",
+      "message": "gh is not installed; only tokens from environment variables work",
+      "remediation": "Install gh from https://cli.github.com and run `gh auth login`.",
+      "status": "warn"
+    },
+    {
+      "id": "cache",
+      "message": "no cached accounts yet; `gic` or `gic sync` creates one",
+      "status": "ok"
+    }
+  ],
+  "config": {
+    "error": null,
+    "exists": false,
+    "read_only": false,
+    "unknown_keys": []
+  },
+  "gh": {
+    "installed": false,
+    "version": null
+  },
+  "gh_host": null,
+  "hosts": [
+    {
+      "check": null,
+      "gh_active_login": null,
+      "host": "github.com",
+      "token_error": {
+        "code": "auth",
+        "message": "no GitHub token found and the gh CLI is not installed",
+        "remediation": "Install gh (https://cli.github.com), then run `gh auth login`, or set GH_TOKEN."
+      },
+      "token_source": null
+    }
+  ],
+  "last_account": null,
+  "last_run": null,
+  "ok": false,
+  "online": false,
+  "os": "[os]",
+  "paths": {
+    "cache_dir": "[root]/cache",
+    "config_file": "[root]/config/config.toml",
+    "log_dir": "[root]/state/logs",
+    "state_dir": "[root]/state"
+  },
+  "sections": [
+    {
+      "key": "is:pr is:open review-requested:@me archived:false",
+      "title": "Needs my review"
+    },
+    {
+      "key": "is:pr is:open author:@me archived:false",
+      "title": "My PRs"
+    },
+    {
+      "key": "is:pr is:open author:@me status:failure archived:false",
+      "title": "My failing PRs"
+    },
+    {
+      "key": "is:pr is:open involves:@me -author:@me archived:false",
+      "title": "Involved"
+    }
+  ],
+  "selected_account": null,
+  "version": "[version]"
+}

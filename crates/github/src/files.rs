@@ -7,8 +7,8 @@
 //! 1 point): on cli/cli it took 499 to 657 ms, REST `pulls/{n}` 832 to
 //! 1,015 ms, with the same values.
 
-use ngt_core::diff::{FileDiff, FileStatus, PrDiff};
-use ngt_core::{Error, Result};
+use gic_core::diff::{FileDiff, FileStatus, PrDiff};
+use gic_core::{Error, Result};
 use serde::Deserialize;
 use serde_json::json;
 

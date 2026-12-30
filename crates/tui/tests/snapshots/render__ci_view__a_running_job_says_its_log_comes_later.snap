@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(80, 24)"
 ---
-" ngt · #4812 checks › log test (macos)                               no log yet "
+" gic · #4812 checks › log test (macos)                               no log yet "
 " test (macos) org/api-gateway#4812 · CI                                         "
 " The job still runs: GitHub writes its log when it ends. r syncs.               "
 "                                                                                "

@@ -1,5 +1,5 @@
 //! Why a PR waits (NEX-79). GitHub gives a merge state (`mergeStateStatus`)
-//! but never the rule that blocks: BLOCKED is all it says. ngt keeps what
+//! but never the rule that blocks: BLOCKED is all it says. gic keeps what
 //! GitHub said verbatim (`MergeFacts`) and explains a blocked state from
 //! what else it reads: draft, conflicts, the base branch's required checks
 //! and approvals, waiting workflows, the review decision and unresolved
@@ -10,12 +10,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::cache::CheckRecord;
 use crate::checks::{Outcome, newest, outcome};
-use ngt_proto::ReviewDecision;
+use gic_proto::ReviewDecision;
 
 /// GitHub computes a merge state lazily (NEX-79): 11 of 25 PRs said
 /// UNKNOWN on the first read and had a value 8 s later. A PR whose state
 /// is UNKNOWN is read again after `RETRY`, at most `RETRIES` times in a
-/// row: by the open PR view and by `ngt pr status --sync`.
+/// row: by the open PR view and by `gic pr status --sync`.
 pub const RETRY: std::time::Duration = std::time::Duration::from_secs(5);
 pub const RETRIES: u32 = 3;
 
@@ -181,9 +181,9 @@ pub enum Source {
     /// as `CheckRecord::app_id` holds it. A check whose app is known and
     /// differs never counts; one whose app is not known counts by name.
     App(u64),
-    /// The rule can name an app, but ngt did not read it: branch
+    /// The rule can name an app, but gic did not read it: branch
     /// protection (GraphQL gives its app to admins only; REST would cost
-    /// one more request per read) and rules stored before #631. ngt
+    /// one more request per read) and rules stored before #631. gic
     /// matches by name, as for `Any`.
     Unknown,
 }
@@ -209,7 +209,7 @@ impl BaseRules {
     /// decide (#631): false when no rule names it, or when every rule that
     /// names it takes another app and the check's app is known. A check
     /// whose app is not known (a commit status, a private app, a check
-    /// stored before ngt read apps) is matched by name, as rule 85 does.
+    /// stored before gic read apps) is matched by name, as rule 85 does.
     pub fn requires(&self, c: &CheckRecord) -> bool {
         c.is_required
             .unwrap_or_else(|| self.takes(&c.name, c.app_id))
@@ -245,7 +245,7 @@ pub enum Verdict {
     /// BLOCKED, BEHIND or DIRTY; the blockers say why.
     Blocked,
     InQueue(QueueEntry),
-    /// GitHub has not computed it yet, or said something ngt does not
+    /// GitHub has not computed it yet, or said something gic does not
     /// know.
     Unknown,
     /// Not asked (a detail stored before NEX-79), or not fetched yet.
@@ -277,7 +277,7 @@ pub enum Blocker {
         number: u64,
         why: LayerWhy,
     },
-    /// GitHub says blocked, and nothing ngt reads says why.
+    /// GitHub says blocked, and nothing gic reads says why.
     Unexplained,
 }
 
@@ -429,8 +429,8 @@ fn ordinal(n: u32) -> String {
     format!("{n}{suffix}")
 }
 
-/// What ngt knows about the PR besides the merge facts. Each part is
-/// `None` when ngt does not know it for the current head.
+/// What gic knows about the PR besides the merge facts. Each part is
+/// `None` when gic does not know it for the current head.
 #[derive(Debug, Clone, Default)]
 pub struct Context<'a> {
     pub is_draft: bool,
@@ -542,10 +542,10 @@ fn blockers(f: &MergeFacts, cx: &Context<'_>) -> Vec<Blocker> {
 /// name must both pass (GitHub docs). Skipped and neutral pass.
 ///
 /// Which checks count: GitHub's `isRequired` for the PR, where the read
-/// asked it (#634). A check it marks `true` counts, also when no rule ngt
-/// read names it (a rule ngt cannot read, rules listed in part); one it
+/// asked it (#634). A check it marks `true` counts, also when no rule gic
+/// read names it (a rule gic cannot read, rules listed in part); one it
 /// marks `false` never counts. A check not asked counts by the rules
-/// (#631): a rule that takes any source (or whose app ngt did not read)
+/// (#631): a rule that takes any source (or whose app gic did not read)
 /// counts each app's newest run, and a failure of any fails it
 /// (NEX-396); a rule bound to one app never counts a run of another
 /// known app; a check whose app is not known (a status, a private app)
@@ -659,7 +659,7 @@ pub fn of(
 }
 
 /// The required checks of the row's head that have not finished (#692):
-/// those that never reported, and those that run. `None`: ngt cannot
+/// those that never reported, and those that run. `None`: gic cannot
 /// tell. It can tell when GitHub's merge state says that no rule holds
 /// the PR (then both are empty), or when the detail is for the row's
 /// head and holds every check and the base's rules, read whole.
@@ -684,7 +684,7 @@ pub fn required_open(
     Some((missing, pending))
 }
 
-/// Whether ngt sees every blocker it can know for the row's head
+/// Whether gic sees every blocker it can know for the row's head
 /// (NEX-180): the base's rules read whole, every check, the review, and
 /// the threads when the rules ask for them. A `null` review decision
 /// counts only when the rules ask for no approval (NEX-151). Auto-merge
@@ -713,11 +713,11 @@ pub fn sees_all(pr: &crate::cache::PrSummary, detail: Option<&crate::cache::PrDe
 /// that read it (NEX-160). The list and the detail both write it to the
 /// row, and the newest fetch wins there. A stored detail for the same head
 /// counts only while the row has none (a cache from before NEX-160).
-/// `None`: not read for this head, or a value new to ngt.
+/// `None`: not read for this head, or a value new to gic.
 pub fn mergeable(
     pr: &crate::cache::PrSummary,
     detail: Option<&crate::cache::PrDetailView>,
-) -> Option<(ngt_proto::Mergeable, i64)> {
+) -> Option<(gic_proto::Mergeable, i64)> {
     let row = pr.details.as_ref()?;
     if let Some(m) = row.mergeable {
         return Some(m);
@@ -725,7 +725,7 @@ pub fn mergeable(
     let d = detail.filter(|d| d.head_sha.is_some() && d.head_sha == row.head_sha)?;
     let value = d.merge.as_ref()?.mergeable.as_deref()?;
     Some((
-        ngt_proto::Mergeable::parse(&value.to_ascii_lowercase())?,
+        gic_proto::Mergeable::parse(&value.to_ascii_lowercase())?,
         d.fetched_at_ms,
     ))
 }
@@ -926,7 +926,7 @@ mod tests {
         assert_eq!(ready("UNKNOWN"), Verdict::Unknown);
         assert_eq!(ready("SOMETHING_NEW"), Verdict::Unknown);
         assert_eq!(waits(None, &cx), (Verdict::NotRead, vec![]));
-        // BLOCKED with nothing ngt can see: unexplained, never ready.
+        // BLOCKED with nothing gic can see: unexplained, never ready.
         assert_eq!(
             waits(Some(&facts("BLOCKED", &[])), &cx),
             (Verdict::Blocked, vec![Blocker::Unexplained])
@@ -1053,7 +1053,7 @@ mod tests {
         assert_eq!(check_blockers(&rule, &fails), [failing]);
         let other = [by_app(2, "build", Some(2), "SUCCESS")];
         assert_eq!(check_blockers(&rule, &other), [missing]);
-        // Per check, as `ngt ci` marks them.
+        // Per check, as `gic ci` marks them.
         let r = rule.rules.as_ref().unwrap();
         assert!(r.takes("build", Some(1)));
         assert!(!r.takes("build", Some(2)));
@@ -1095,7 +1095,7 @@ mod tests {
         assert_eq!(check_blockers(&both, &checks), [failing]);
     }
 
-    /// #631: a rule takes app 1's `build`, and a `build` has no app ngt
+    /// #631: a rule takes app 1's `build`, and a `build` has no app gic
     /// knows: a commit status (GraphQL gives none; grafana's
     /// `policy-bot`, home-assistant's `ha-bot`), or a private app's run.
     /// It counts by name, as before #631: a pending status still reads
@@ -1139,7 +1139,7 @@ mod tests {
         }
     }
 
-    /// #634: branch protection names `build` but not its app (ngt reads
+    /// #634: branch protection names `build` but not its app (gic reads
     /// no app there, `Source::Unknown`). GitHub's `isRequired` says
     /// which check the rule takes. App 2's run that GitHub marks `false`
     /// never counts, failed or passed; a status it marks `true` decides.
@@ -1166,14 +1166,14 @@ mod tests {
             check_blockers(&rule, &alone),
             [named(Blocker::RequiredChecksMissing)]
         );
-        // Per check, as `ngt ci` marks them.
+        // Per check, as `gic ci` marks them.
         let r = rule.rules.as_ref().unwrap();
         assert!(r.requires(&marked(status(1, "build", "SUCCESS"), true)));
         assert!(!r.requires(&marked(by_app(2, "build", Some(2), "SUCCESS"), false)));
     }
 
     /// #634: a rule bound to app 1, and another source posts a status of
-    /// the same name. ngt knows no app for a status, so the rules alone
+    /// the same name. gic knows no app for a status, so the rules alone
     /// count it (#631); GitHub marks it `false`, and it does not count.
     #[test]
     fn a_check_github_marks_not_required_never_counts() {
@@ -1187,8 +1187,8 @@ mod tests {
         assert!(!r.requires(&checks[1]));
     }
 
-    /// #634: GitHub marks a check required that no rule ngt read names
-    /// (a rule ngt cannot read, or rules listed in part). It counts: its
+    /// #634: GitHub marks a check required that no rule gic read names
+    /// (a rule gic cannot read, or rules listed in part). It counts: its
     /// failure fails the PR, and it runs while pending. It reported, so
     /// it is never "not reported yet".
     #[test]
@@ -1244,7 +1244,7 @@ mod tests {
         }
     }
 
-    /// #634: a check stored before ngt asked GitHub (`is_required:
+    /// #634: a check stored before gic asked GitHub (`is_required:
     /// None`) falls back to the rules, as #631 matches them, also next
     /// to checks GitHub marked.
     #[test]
@@ -1266,7 +1266,7 @@ mod tests {
         assert!(r.requires(&checks[2]));
     }
 
-    /// What ngt does not know for this head claims nothing.
+    /// What gic does not know for this head claims nothing.
     #[test]
     fn unknown_parts_claim_nothing() {
         let mut partial = facts("BLOCKED", &["build"]);

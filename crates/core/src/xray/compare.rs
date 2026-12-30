@@ -18,7 +18,7 @@
 //!   their counts (at most 300).
 //! - `Rewritten`: one merge base, but the history was rewritten (an
 //!   amend or a squash). GitHub's three-dot compare would diff from the
-//!   merge base, so the files come from the two trees, and ngt counts
+//!   merge base, so the files come from the two trees, and gic counts
 //!   the lines of the two blobs with `similar` (ADR 0021), in the
 //!   background lane.
 //! - `NewBase`: the merge bases differ. The four trees (each head and
@@ -139,7 +139,7 @@ pub enum Lines {
     Binary,
     /// Larger than GitHub sends as text, or too slow to diff.
     TooLarge,
-    /// Not a text blob GitHub gave: a submodule, or an answer ngt does
+    /// Not a text blob GitHub gave: a submodule, or an answer gic does
     /// not know.
     NotText,
     /// GitHub's compare gave no count: no patch and 0/0 (a binary, or a
@@ -163,7 +163,7 @@ impl Lines {
         }
     }
 
-    /// From the stored columns. `None`: a stored word ngt does not know,
+    /// From the stored columns. `None`: a stored word gic does not know,
     /// or columns that do not fit together.
     pub fn from_columns(
         additions: Option<u64>,
@@ -251,7 +251,7 @@ pub struct Compare {
     pub complete: bool,
     /// After a new base (NEX-247): GitHub listed each version's whole own
     /// change (`false`: a list stopped at `MAX_FILES`). `None` for one
-    /// merge base, and for a compare stored before ngt read them.
+    /// merge base, and for a compare stored before gic read them.
     pub own_complete: Option<bool>,
     pub fetched_at_ms: i64,
 }
@@ -286,7 +286,7 @@ impl Compare {
         (0..self.files.len()).filter(|&i| self.files[i].from_base == Some(true))
     }
 
-    /// The files ngt counts itself: a rewritten history's files that are
+    /// The files gic counts itself: a rewritten history's files that are
     /// not counted yet. After a new base GitHub counts the PR's own change
     /// (NEX-247).
     pub fn to_count(&self) -> Vec<usize> {
@@ -301,7 +301,7 @@ impl Compare {
             .collect()
     }
 
-    /// ngt counts file `i` itself: a rewritten history's file that is not
+    /// gic counts file `i` itself: a rewritten history's file that is not
     /// a directory.
     fn counts_itself(&self, i: usize) -> bool {
         self.how == How::Rewritten && !self.files[i].dir
@@ -309,7 +309,7 @@ impl Compare {
 
     /// The sum of the counts over the PR's files, and how many paths
     /// have no count (a directory, a binary, a large file, no count from
-    /// GitHub, a base not checked), when every file ngt counts is
+    /// GitHub, a base not checked), when every file gic counts is
     /// counted. After a new base the sums are of the PR's own change
     /// (NEX-247), with its size at the older version in `was`. `None`
     /// before that, when a head is in the base, and after a new base when
@@ -922,7 +922,7 @@ pub fn is_oid(s: &str) -> bool {
 pub async fn read<P: crate::provider::Provider>(
     provider: &P,
     cache: &crate::cache::Cache,
-    id: &ngt_proto::PrId,
+    id: &gic_proto::PrId,
     a: &str,
     b: &str,
     clock: crate::session::Clock,
@@ -983,7 +983,7 @@ pub struct Counted {
 pub async fn count_step<P: crate::provider::Provider>(
     provider: &P,
     cache: &crate::cache::Cache,
-    id: &ngt_proto::PrId,
+    id: &gic_proto::PrId,
     a: &str,
     b: &str,
     skip: &BTreeSet<usize>,
@@ -1439,7 +1439,7 @@ mod tests {
         }
     }
 
-    /// Only a rewritten history is counted by ngt; totals come only when
+    /// Only a rewritten history is counted by gic; totals come only when
     /// every file is counted, and never for a new base.
     #[test]
     fn counting_and_totals_follow_the_kind_of_compare() {

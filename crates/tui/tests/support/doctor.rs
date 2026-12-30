@@ -5,12 +5,12 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use ngt_core::doctor::{
+use gic_core::doctor::{
     Account, CacheState, ConfigState, ConfiguredSection, Gh, HostAuth, OnlineCheck, Paths, Report,
     Runner, SectionState, Shown,
 };
-use ngt_core::grammar::DoctorArgs;
-use ngt_core::session::Section;
+use gic_core::grammar::DoctorArgs;
+use gic_core::session::Section;
 
 const MIN: i64 = 60_000;
 
@@ -55,7 +55,7 @@ pub fn report(accounts: usize, now: i64) -> Report {
         Account {
             account: format!("{login}@github.com"),
             cache: CacheState {
-                path: format!("/home/u/.cache/ngt/github.com/{i}/cache.db"),
+                path: format!("/home/u/.cache/gic/github.com/{i}/cache.db"),
                 bytes: 2_400_000 + i as u64 * 4096,
                 schema: Some("current"),
                 sections: states,
@@ -74,9 +74,9 @@ pub fn report(accounts: usize, now: i64) -> Report {
         os: "macos",
         arch: "aarch64",
         paths: Paths::new(
-            &home.join(".config/ngt/config.toml"),
-            &home.join(".cache/ngt"),
-            &home.join(".local/state/ngt"),
+            &home.join(".config/gic/config.toml"),
+            &home.join(".cache/gic"),
+            &home.join(".local/state/gic"),
         ),
         config: ConfigState {
             exists: true,
@@ -106,7 +106,7 @@ pub fn report(accounts: usize, now: i64) -> Report {
         ok: false,
         checked_at_ms: 0,
     };
-    ngt_core::doctor::evaluate(&mut report, now - 2 * MIN);
+    gic_core::doctor::evaluate(&mut report, now - 2 * MIN);
     report
 }
 

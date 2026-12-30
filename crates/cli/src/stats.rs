@@ -1,12 +1,12 @@
-//! `ngt stats forget` (ADR 0037): list the history files, and remove them
+//! `gic stats forget` (ADR 0037): list the history files, and remove them
 //! with `--confirm`.
 
 use std::path::Path;
 
-use ngt_core::grammar::StatsForgetArgs;
-use ngt_core::history_file::{self, ForgetReport};
-use ngt_core::{Error, Result};
-use ngt_proto::AccountId;
+use gic_core::grammar::StatsForgetArgs;
+use gic_core::history_file::{self, ForgetReport};
+use gic_core::{Error, Result};
+use gic_proto::AccountId;
 
 use crate::output::OutputMode;
 use crate::{Cli, Printed};
@@ -59,7 +59,7 @@ pub fn render(report: &ForgetReport, out: OutputMode) -> String {
             "Nothing was removed. Run the command again with --confirm to remove these files."
                 .into()
         }
-        _ => "Removed. ngt starts a new history file at its next sync.".into(),
+        _ => "Removed. gic starts a new history file at its next sync.".into(),
     });
     lines.join("\n")
 }

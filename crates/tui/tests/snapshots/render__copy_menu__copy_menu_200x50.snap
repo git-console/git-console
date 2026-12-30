@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(200, 50)"
 ---
-" ngt  [PRs]    queue    issues    landed    CI    activity                                                                                                                                synced 1m ago "
+" gic  [PRs]    queue    issues    landed    CI    activity                                                                                                                                synced 1m ago "
 "                                                                                                                                                                                                        "
 "  CONTEXT                                                                                                                                                                                               "
 "  account  torben@github.com                                                                                                                                                                            "
@@ -33,7 +33,7 @@ expression: "h.screen(200, 50)"
 "                                                                │ ref           org/api-gateway#4812                                   │                                                                "
 "                                                                │ checkout      gh pr checkout 4812 -R org/api-gateway                 │                                                                "
 "                                                                │ title         Fix token refresh race in session middleware           │                                                                "
-"                                                                │ agent context ngt agent-context 'https://github.com/org/api-gateway/⋯│                                                                "
+"                                                                │ agent context gic agent-context 'https://github.com/org/api-gateway/⋯│                                                                "
 "                                                                └ j/k move · g/G ends · enter copy · esc/q close ──────────────────────┘                                                                "
 "                                                                                                                       │                                                                                "
 "                                                                                                                       │                                                                                "

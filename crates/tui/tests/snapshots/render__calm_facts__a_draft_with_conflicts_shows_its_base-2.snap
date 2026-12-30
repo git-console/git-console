@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "open(draft_with_conflicts(), IconSet::Ascii).screen(80, 24)"
 ---
-" ngt · Needs my review > #4812                                  synced just now "
+" gic · Needs my review > #4812                                  synced just now "
 " Fix token refresh race in session middleware                                   "
 " org/api-gateway#4812 · open, draft · by mkoenig · opened 5d ago, updated       "
 " 12m ago                                                                        "

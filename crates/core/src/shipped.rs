@@ -13,16 +13,16 @@
 //!
 //! What came of a merged PR is its standing (`standing::of`): release,
 //! revert and main CI come from Landed for repos in my world; for other
-//! repos they are not known, and the row says why. ngt never guesses who
+//! repos they are not known, and the row says why. gic never guesses who
 //! typed the code and never estimates cost.
 
-use ngt_proto::{PrId, PrState};
+use gic_proto::{PrId, PrState};
 
 use crate::cache::RepoRecord;
 use crate::standing::{Off, Stage, Standing, Track, Unknown};
 use crate::{Error, Result};
 
-/// The windows `ngt shipped --since` takes, in days.
+/// The windows `gic shipped --since` takes, in days.
 pub const SINCE_DAYS: [u32; 3] = [7, 30, 90];
 /// The default window, in days.
 pub const DEFAULT_DAYS: u32 = 30;
@@ -129,7 +129,7 @@ pub struct Census {
     pub days: u32,
     pub from_ms: i64,
     pub to_ms: i64,
-    /// When the read started (ngt's clock).
+    /// When the read started (gic's clock).
     pub read_at_ms: i64,
     pub kinds: Vec<KindRead>,
 }
@@ -237,7 +237,7 @@ where
     Ok(read)
 }
 
-/// `ngt shipped --sync`: read the census of `days` from the host and
+/// `gic shipped --sync`: read the census of `days` from the host and
 /// store it whole. A stored rate limit sends nothing; a limit the read
 /// meets holds the account; a failed read keeps the stored census.
 pub async fn sync<P: crate::provider::Provider>(
@@ -293,18 +293,18 @@ pub struct Row {
     pub listed: Listed,
     /// For a merged PR, from its landing; for an open one, from its
     /// stored row and detail; for one closed without a merge, `closed`.
-    /// `None`: not known, an open PR ngt holds no row of (`not_held`).
+    /// `None`: not known, an open PR gic holds no row of (`not_held`).
     pub standing: Option<Standing>,
     /// A merged PR's landing does not place its release (the placement's
     /// unknown reasons: not placed, a revert of a revert, …), whatever
     /// its track says. Then whether a release holds it is not known.
     pub release_unknown: bool,
-    /// The title of the PR ngt holds, for the Shipped tab (host text).
-    /// `None`: ngt holds no row of it; the census does not read titles.
+    /// The title of the PR gic holds, for the Shipped tab (host text).
+    /// `None`: gic holds no row of it; the census does not read titles.
     pub title: Option<String>,
     /// The stored row of an open PR, which `standing` rests on: its review
     /// says whether it is approved, as Following says it. `None`: merged,
-    /// closed, or ngt holds no open row of it.
+    /// closed, or gic holds no open row of it.
     pub open_row: Option<Box<crate::cache::PrSummary>>,
 }
 
@@ -353,7 +353,7 @@ impl Stored {
 }
 
 /// Which rows count: by repo, head branch prefix, or label. Agents use
-/// these to tell their own PRs apart; ngt never guesses who typed the
+/// these to tell their own PRs apart; gic never guesses who typed the
 /// code.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Filter {
@@ -827,7 +827,7 @@ pub const UNTRUSTED: &[&str] = &[
     "standing",
 ];
 
-/// The records of `ngt shipped`: meta, each count with its rows, each PR
+/// The records of `gic shipped`: meta, each count with its rows, each PR
 /// that passes the filter, end.
 pub fn records(
     stored: &Stored,
@@ -852,8 +852,8 @@ pub fn records(
     // could hold control characters or name another site (#925). A repo
     // name that does not pass the check keeps the host's URL, cleaned.
     let host = (account.rsplit_once('@'))
-        .and_then(|(_, h)| ngt_proto::Host::parse(h).ok())
-        .unwrap_or_else(ngt_proto::Host::github_com);
+        .and_then(|(_, h)| gic_proto::Host::parse(h).ok())
+        .unwrap_or_else(gic_proto::Host::github_com);
     let link = |row: &Row| {
         let page = crate::web::Page::Pr {
             repo: row.pr.repo.full_name.clone(),

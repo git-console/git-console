@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "moved_in(Theme::new(IconSet::Unicode, false)).screen(80, 24)"
 ---
-" ngt · #4812 › diff                                               synced 2m ago "
+" gic · #4812 › diff                                               synced 2m ago "
 " org/api-gateway#4812 · 2 files · +16 −8 · on 3f7d57f · 0/2 seen                "
 "─ A src/lock.rs  +13 −0 · not seen · file 1/2 ─────────────────────────────────┃"
 "         new file · 13 lines · ◦ not seen                                      ┃"

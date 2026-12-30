@@ -6,7 +6,7 @@
 
 use std::cell::Cell;
 
-use ngt_core::complete::{Candidate, Completion};
+use gic_core::complete::{Candidate, Completion};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};

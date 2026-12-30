@@ -109,7 +109,7 @@ pub struct FileColours {
 /// A whole-compare read between its steps.
 #[derive(Debug)]
 pub struct Job {
-    pub id: ngt_proto::PrId,
+    pub id: gic_proto::PrId,
     pub a: String,
     pub b: String,
     /// The files, in the compare's order. Host text.
@@ -138,7 +138,7 @@ pub struct Job {
 impl Job {
     /// Read `paths` of the compare of `a` and `b`, from file `first` on.
     pub fn new(
-        id: ngt_proto::PrId,
+        id: gic_proto::PrId,
         a: String,
         b: String,
         paths: Vec<String>,
@@ -533,8 +533,8 @@ mod tests {
 
     fn job(n: usize, first: usize) -> Job {
         let paths = (0..n).map(|i| format!("f{i}.rs")).collect();
-        let id = ngt_proto::PrId {
-            host: ngt_proto::Host::github_com(),
+        let id = gic_proto::PrId {
+            host: gic_proto::Host::github_com(),
             repo_db_id: 1,
             number: 1,
         };

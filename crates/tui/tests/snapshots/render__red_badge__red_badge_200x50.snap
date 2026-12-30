@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(200, 50)"
 ---
-" ngt  [PRs]  Q queue  I issues  L landed  M CI  A activity                                                                                              ✗ main red · org/api-gateway 2h · synced 1m ago "
+" gic  [PRs]  Q queue  I issues  L landed  M CI  A activity                                                                                              ✗ main red · org/api-gateway 2h · synced 1m ago "
 "                                                                                                                                                                                                        "
 "  CONTEXT                               NAVIGATE                        ACT                             VIEW                            GO TO                           MORE                            "
 "  account  torben@github.com            enter   open                    o open in browser               /      filter   f      values   : command       T x-ray         J/K scroll preview              "

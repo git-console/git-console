@@ -1,11 +1,11 @@
 //! The Checked block of the PR view (#672, doc 68 bet 3): what the host
 //! says was checked on the head, and what was not. Facts only, from
-//! `ngt_core::checked`: no score, no ranking of people. A fact ngt did
+//! `gic_core::checked`: no score, no ranking of people. A fact gic did
 //! not read says not known, with why. The fold (`b`) has the whole block;
 //! else the view shows only what it adds to the facts above it (`adds`,
 //! NEX-449).
 
-use ngt_core::checked::{Checked, Fact, On, Reviewer, Since, Why};
+use gic_core::checked::{Checked, Fact, On, Reviewer, Since, Why};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
@@ -68,7 +68,7 @@ pub fn block(
     out
 }
 
-/// One row for a block ngt knows nothing of yet, for `why`.
+/// One row for a block gic knows nothing of yet, for `why`.
 fn with_none(mut out: Vec<Line<'static>>, why: Why, t: &Theme) -> Vec<Line<'static>> {
     out.push(labelled("", not_known(why, t), t));
     out
@@ -84,7 +84,7 @@ pub struct Said {
 }
 
 /// "Nothing that landed touches your files" is said by no row, so its age
-/// has no place: past this ngt says that it does not know. The session
+/// has no place: past this gic says that it does not know. The session
 /// reads the base again only when the user asks.
 const BASE_OLD_MS: i64 = 3_600_000;
 
@@ -179,7 +179,7 @@ pub fn adds(
 /// The reviews that say more than the Review line and REVIEWS: an
 /// approval or a change request on another commit than the head, or by an
 /// account without write access. Then who did approve the head.
-fn reviews_add(r: &ngt_core::checked::Reviews, me: Option<&str>, t: &Theme) -> Rows {
+fn reviews_add(r: &gic_core::checked::Reviews, me: Option<&str>, t: &Theme) -> Rows {
     let opinion = |x: &&Reviewer| matches!(x.state.as_str(), "APPROVED" | "CHANGES_REQUESTED");
     let other: Vec<&Reviewer> = (r.rows.iter())
         .filter(opinion)
@@ -267,7 +267,7 @@ fn on_spans(r: &Reviewer, t: &Theme) -> Vec<Span<'static>> {
 }
 
 fn reviews(
-    f: &Fact<ngt_core::checked::Reviews>,
+    f: &Fact<gic_core::checked::Reviews>,
     me: Option<&str>,
     t: &Theme,
 ) -> Vec<Line<'static>> {
@@ -293,7 +293,7 @@ fn reviewer_rows(all: &[&Reviewer], me: Option<&str>, t: &Theme) -> Rows {
     let shown = &all[..all.len().min(REVIEWERS_SHOWN)];
     let who_w = (shown.iter())
         .map(|x| match (&x.login, x.kind) {
-            (Some(l), ngt_proto::AuthorKind::Bot) => width(&clean(l)) + super::text::BOT.len(),
+            (Some(l), gic_proto::AuthorKind::Bot) => width(&clean(l)) + super::text::BOT.len(),
             _ => width(&author(x.login.as_deref(), x.kind, me)),
         })
         .max()
@@ -347,7 +347,7 @@ fn cut_reviews(t: &Theme) -> Vec<Span<'static>> {
 
 /// Who approved the head, people apart from bots: a bot's approval is
 /// never a person's.
-fn approvals(h: ngt_core::checked::OnHead, t: &Theme) -> Vec<Span<'static>> {
+fn approvals(h: gic_core::checked::OnHead, t: &Theme) -> Vec<Span<'static>> {
     let mut said = match (h.people, h.bots) {
         (0, 0) => vec![Span::styled("no approval of the head", t.notable)],
         (0, b) => vec![Span::styled(
@@ -400,7 +400,7 @@ fn approvals(h: ngt_core::checked::OnHead, t: &Theme) -> Vec<Span<'static>> {
     said
 }
 
-fn checks(f: &Fact<ngt_core::checked::Checks>, t: &Theme) -> Vec<Line<'static>> {
+fn checks(f: &Fact<gic_core::checked::Checks>, t: &Theme) -> Vec<Line<'static>> {
     let c = match f {
         Fact::NotKnown(why) => {
             let mut spans = vec![Span::styled("required checks ", t.muted)];
@@ -426,7 +426,7 @@ fn checks(f: &Fact<ngt_core::checked::Checks>, t: &Theme) -> Vec<Line<'static>> 
     }
     let mut out = vec![first];
     out.extend(passed_after_failing(c, t));
-    // Every job of a run shares its attempt: of these ngt knows only
+    // Every job of a run shares its attempt: of these gic knows only
     // that their run ran again, never that they failed first.
     if !c.run_ran_again.is_empty() {
         let jobs: Vec<String> = (c.run_ran_again.iter())
@@ -451,7 +451,7 @@ fn checks(f: &Fact<ngt_core::checked::Checks>, t: &Theme) -> Vec<Line<'static>> 
 
 /// The required checks that failed on the head and then passed when they
 /// ran again, a row each.
-fn passed_after_failing(c: &ngt_core::checked::Checks, t: &Theme) -> Rows {
+fn passed_after_failing(c: &gic_core::checked::Checks, t: &Theme) -> Rows {
     let mut out: Rows = (c.passed_after_failing.iter().take(NAMES_SHOWN))
         .map(|(name, attempt)| {
             vec![Span::styled(
@@ -468,7 +468,7 @@ fn passed_after_failing(c: &ngt_core::checked::Checks, t: &Theme) -> Rows {
     out
 }
 
-fn tests(f: &Fact<ngt_core::checked::Tests>, t: &Theme) -> Vec<Span<'static>> {
+fn tests(f: &Fact<gic_core::checked::Tests>, t: &Theme) -> Vec<Span<'static>> {
     match f {
         Fact::NotKnown(why) => not_known(*why, t),
         Fact::Known(x) if x.test_files == 0 => {
@@ -483,7 +483,7 @@ fn tests(f: &Fact<ngt_core::checked::Tests>, t: &Theme) -> Vec<Span<'static>> {
 }
 
 /// Who owns the files. `whole`: also how many files have no owner.
-fn owners(o: &ngt_core::checked::Owners, whole: bool, view: &ViewAge, t: &Theme) -> Rows {
+fn owners(o: &gic_core::checked::Owners, whole: bool, view: &ViewAge, t: &Theme) -> Rows {
     let age = view.within(o.read_at_ms, t);
     if !o.file {
         let mut spans = vec![Span::styled("the base has no CODEOWNERS file", t.muted)];
@@ -540,7 +540,7 @@ fn owners(o: &ngt_core::checked::Owners, whole: bool, view: &ViewAge, t: &Theme)
 
 /// The base as the Base line's drift says it: merged branches' commits
 /// counted when GitHub counted them, and the read's age.
-fn base(f: &Fact<ngt_core::checked::Base>, age: &ViewAge, t: &Theme) -> Vec<Span<'static>> {
+fn base(f: &Fact<gic_core::checked::Base>, age: &ViewAge, t: &Theme) -> Vec<Span<'static>> {
     let b = match f {
         Fact::NotKnown(why) => return not_known(*why, t),
         Fact::Known(b) => b,
@@ -595,9 +595,9 @@ fn base(f: &Fact<ngt_core::checked::Base>, age: &ViewAge, t: &Theme) -> Vec<Span
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ngt_core::checked::{Base, Checks, OnHead, Owner, Owners, Reviews, Tests};
-    use ngt_core::config::IconSet;
-    use ngt_proto::AuthorKind::{Bot, User};
+    use gic_core::checked::{Base, Checks, OnHead, Owner, Owners, Reviews, Tests};
+    use gic_core::config::IconSet;
+    use gic_proto::AuthorKind::{Bot, User};
 
     /// The time every block is drawn at.
     const NOW: i64 = 1_800_000_000_000;
@@ -607,7 +607,7 @@ mod tests {
         c.to_string().repeat(40)
     }
 
-    fn reviewer(who: &str, kind: ngt_proto::AuthorKind, state: &str, on: On) -> Reviewer {
+    fn reviewer(who: &str, kind: gic_proto::AuthorKind, state: &str, on: On) -> Reviewer {
         Reviewer {
             login: Some(who.into()),
             kind,
@@ -692,7 +692,7 @@ mod tests {
     }
 
     /// Each case of the issue: the mockup, a bot's approval alone, no
-    /// approval, a cut read, and a block ngt has not read.
+    /// approval, a cut read, and a block gic has not read.
     fn cases() -> Vec<(&'static str, Option<Checked>)> {
         let mut bot = mockup();
         bot.reviews = Fact::Known(Reviews {

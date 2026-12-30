@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(40, 12)"
 ---
-" ngt · torben@github.com  synced 1m ago "
+" gic · torben@github.com  synced 1m ago "
 " [1 Needs my review 7]  2  3  4  ───────"
 " C R      # TITLE                   UPD "
 "›✗ ◦  #4812 Fix token refresh rac⋯  12m "

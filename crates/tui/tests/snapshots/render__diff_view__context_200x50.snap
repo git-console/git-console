@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: screen
 ---
-" ngt · Needs my review › #4812 › diff                                                                                                                                                     synced 2m ago "
+" gic · Needs my review › #4812 › diff                                                                                                                                                     synced 2m ago "
 "                                                                                                                                                                                                        "
 "  CONTEXT                               NAVIGATE                        ACT                             VIEW                            GO TO                           MORE                            "
 "  account  torben@github.com            j/k   scroll                    o browser       p why this      / filter        s split         : command       T path          _      whitespace               "

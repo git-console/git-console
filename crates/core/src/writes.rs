@@ -1,4 +1,4 @@
-//! Review writes from the command line (NEX-45): `ngt pr approve`,
+//! Review writes from the command line (NEX-45): `gic pr approve`,
 //! `comment`, `reply`, `resolve` and the others. The three steps of ADR
 //! 0019 (prepare, confirm, send once), with the confirmation bound to the
 //! dry run through its plan ID (`plan.rs`).
@@ -8,7 +8,7 @@ use crate::grammar::PrTarget;
 use crate::provider::Provider;
 use crate::review::{self, Write, WriteContext, WriteKind, WriteTarget};
 use crate::{Error, Result};
-use ngt_proto::{AccountId, PrRef};
+use gic_proto::{AccountId, PrRef};
 
 /// What the command asks for, before the host is read.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,7 +72,7 @@ pub enum Outcome {
 pub struct Report {
     pub pr_ref: PrRef,
     /// The PR's stable ID (NEX-230).
-    pub pr_id: ngt_proto::PrId,
+    pub pr_id: gic_proto::PrId,
     /// The PR's head when the write was planned.
     pub head: String,
     pub kind: WriteKind,
@@ -243,7 +243,7 @@ pub async fn run<P: Provider>(
             (_, None) => {
                 let (listed, total) = detail.map_or((0, 0), |d| (d.threads.len(), d.threads_total));
                 let partial = if (listed as u64) < total {
-                    format!(" (ngt read {listed} of its {total} threads)")
+                    format!(" (gic read {listed} of its {total} threads)")
                 } else {
                     String::new()
                 };
@@ -336,7 +336,7 @@ pub async fn run<P: Provider>(
 mod tests {
     use super::*;
     use crate::review::{PendingReview, Reviewer};
-    use ngt_proto::{Host, PrId};
+    use gic_proto::{Host, PrId};
 
     fn target(thread: Option<&str>) -> WriteTarget {
         WriteTarget {
@@ -372,7 +372,7 @@ mod tests {
 
     fn account(host: &str, user_db_id: u64) -> AccountId {
         AccountId {
-            host: ngt_proto::Host::parse(host).unwrap(),
+            host: gic_proto::Host::parse(host).unwrap(),
             user_db_id,
         }
     }

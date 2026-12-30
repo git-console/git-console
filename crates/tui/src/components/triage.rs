@@ -16,12 +16,12 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ngt_core::session::{Command, Update};
-use ngt_core::triage::{
+use gic_core::session::{Command, Update};
+use gic_core::triage::{
     Batch, CloseWhy, Known, Lane, Minimize, Outcome, Queue, Reply, RepoState, Row, Sent, Staged,
     StagedNow, Who, Write,
 };
-use ngt_proto::IssueId;
+use gic_proto::IssueId;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
@@ -224,7 +224,7 @@ pub const KEYS: &[Entry] = &[
     crate::keys::COPY,
     crate::keys::PREVIEW,
     crate::keys::SCROLL_PREVIEW,
-    // NEX-441: the PR that closes the issue, when ngt read one.
+    // NEX-441: the PR that closes the issue, when gic read one.
     crate::keys::DIFF,
     crate::keys::CHECKS,
     crate::keys::ROW_XRAY,
@@ -398,7 +398,7 @@ struct Picker {
 struct DupPicker {
     targets: Vec<IssueId>,
     title: String,
-    similar: Vec<ngt_core::triage::Similar>,
+    similar: Vec<gic_core::triage::Similar>,
     choice: Choice,
     input: LineInput,
     comment: bool,
@@ -590,7 +590,7 @@ pub struct TriageTab {
     edit: Option<EditFor>,
     pane: Pane,
     pub(super) read_only: bool,
-    /// `ngt demo`: `w` and the snooze picker say so in the demo's words.
+    /// `gic demo`: `w` and the snooze picker say so in the demo's words.
     pub(super) demo: bool,
     /// The viewer's login, for "you".
     pub(super) viewer: Option<String>,
@@ -618,7 +618,7 @@ impl Inverse {
     fn is(&self, d: &StagedNow) -> bool {
         self.id == d.id
             && self.updated == d.seen_updated
-            && ngt_core::triage::ordered(self.writes.clone()) == d.writes
+            && gic_core::triage::ordered(self.writes.clone()) == d.writes
     }
 }
 
@@ -990,7 +990,7 @@ impl TriageTab {
     /// Whether entry `index` acts now.
     pub fn available(&self, index: usize) -> bool {
         let row = self.selected();
-        let can = |f: fn(&ngt_core::triage::Can) -> Option<bool>| {
+        let can = |f: fn(&gic_core::triage::Can) -> Option<bool>| {
             row.is_some_and(|r| f(&r.facts.can) != Some(false))
         };
         match index {
@@ -1008,7 +1008,7 @@ impl TriageTab {
 
     fn browse(&self) -> Action {
         self.selected().map_or(Action::Consumed, |r| {
-            Action::Send(Command::Browse(ngt_core::web::Page::Issue {
+            Action::Send(Command::Browse(gic_core::web::Page::Issue {
                 repo: r.issue.record.repo.full_name.clone(),
                 number: r.issue.record.number,
             }))
@@ -1023,7 +1023,7 @@ impl TriageTab {
         };
         let Some(staged) = row.staged.clone() else {
             return Action::OpenIssue(
-                Box::new(ngt_core::grammar::IssueTarget::Id(row.issue.id.clone())),
+                Box::new(gic_core::grammar::IssueTarget::Id(row.issue.id.clone())),
                 Some(Box::new(row.issue.clone())),
             );
         };
@@ -1069,7 +1069,7 @@ impl TriageTab {
             self.staging = Some(inverse.clone());
             self.not_staged = None;
             return Action::Send(Command::TriageStage {
-                items: vec![ngt_core::triage::Stage {
+                items: vec![gic_core::triage::Stage {
                     id: inverse.id,
                     seen_updated: inverse.updated,
                     writes: inverse.writes,
@@ -1099,7 +1099,7 @@ impl TriageTab {
     fn snooze_picker(&mut self) {
         let targets = self.targets();
         let now = self.now_ms.get();
-        let at = |days: i64| ngt_core::time::utc_minute(now + days * DAY_MS);
+        let at = |days: i64| gic_core::time::utc_minute(now + days * DAY_MS);
         let opts = vec![
             Opt::new("1 day", Value::Days(1)).note(at(1)),
             Opt::new("3 days", Value::Days(3)).note(at(3)),
@@ -1348,10 +1348,10 @@ impl TriageTab {
         let mut unread = false;
         let mut low = true;
         for row in targets.iter().filter_map(|id| self.row_of(id)) {
-            let (ids, older) = ngt_core::triage::reporter_comments(&row.issue.record, &row.facts);
+            let (ids, older) = gic_core::triage::reporter_comments(&row.issue.record, &row.facts);
             hidden += ids.len();
             unread |= older;
-            low &= ngt_core::triage::minimize_kinds(&row.facts).contains(&Minimize::LowQuality);
+            low &= gic_core::triage::minimize_kinds(&row.facts).contains(&Minimize::LowQuality);
         }
         let comments = count(hidden as u64, "comment", "comments");
         let mut opts = vec![
@@ -1416,7 +1416,7 @@ impl TriageTab {
                             all.push(w);
                         }
                     }
-                    cmds.push(ngt_core::triage::Stage {
+                    cmds.push(gic_core::triage::Stage {
                         id: id.clone(),
                         seen_updated: row.issue.record.host_updated_at.clone(),
                         writes: all,
@@ -1481,11 +1481,11 @@ fn writes(d: &Decision, row: &Row, repo: Option<&RepoState>) -> Result<Vec<Write
                 out.push(Write::AddLabels { names: add });
             }
             // By the issue's own labels when the repo's is not known.
-            if let Some(intake) = ngt_core::triage::label_on(
+            if let Some(intake) = gic_core::triage::label_on(
                 i,
                 repo.and_then(|r| r.intake.as_deref()),
                 repo.is_some_and(|r| r.intake_unknown),
-                ngt_core::triage::INTAKE_LABELS,
+                gic_core::triage::INTAKE_LABELS,
             ) {
                 out.push(Write::RemoveLabels {
                     names: vec![intake.to_owned()],
@@ -1599,7 +1599,7 @@ fn writes(d: &Decision, row: &Row, repo: Option<&RepoState>) -> Result<Vec<Write
         } => {
             let mut out = Vec::new();
             if let Some(why) = minimize {
-                let (comments, _) = ngt_core::triage::reporter_comments(i, &row.facts);
+                let (comments, _) = gic_core::triage::reporter_comments(i, &row.facts);
                 if !comments.is_empty() {
                     out.push(Write::Minimize {
                         comments,
@@ -1752,7 +1752,7 @@ impl TriageTab {
         }
         let seen_updated = staged.seen_updated.clone();
         Action::Send(Command::TriageStage {
-            items: vec![ngt_core::triage::Stage {
+            items: vec![gic_core::triage::Stage {
                 id,
                 seen_updated,
                 writes,
@@ -1777,7 +1777,7 @@ impl TriageTab {
                 self.remember(p.kind, &p.opts[at].label);
                 self.decide(&p.targets, &Decision::Assign(text.to_owned()))
             }
-            Some(Value::Date) => match ngt_core::triage::parse_day(text) {
+            Some(Value::Date) => match gic_core::triage::parse_day(text) {
                 Some(day_ms) => {
                     self.remember(p.kind, &p.opts[at].label);
                     self.snooze(&p.targets, day_ms + 9 * 3_600_000)
@@ -1796,7 +1796,7 @@ impl TriageTab {
         let mut items = Vec::new();
         for id in targets {
             if let Some(r) = self.row_of(id) {
-                let activity = ngt_core::triage::activity(&r.issue.record, &r.facts);
+                let activity = gic_core::triage::activity(&r.issue.record, &r.facts);
                 items.push((id.clone(), until_ms, activity));
             }
         }
@@ -1804,7 +1804,7 @@ impl TriageTab {
         self.marks.clear();
         self.note = Some(Message::info(format!(
             "snoozed until {} UTC; it comes back early on new activity that is not a bot's",
-            ngt_core::time::utc_minute(until_ms)
+            gic_core::time::utc_minute(until_ms)
         )));
         Action::Send(Command::TriageSnooze { items })
     }
@@ -1941,7 +1941,7 @@ impl TriageTab {
                                 .and_then(|id| self.row_of(id))
                                 .map(|r| r.issue.record.repo.full_name.clone())
                                 .unwrap_or_default();
-                            ngt_core::triage::fill(
+                            gic_core::triage::fill(
                                 &r.body,
                                 reporter.clone().flatten().as_deref(),
                                 &repo,
@@ -1998,7 +1998,7 @@ impl TriageTab {
                         .first()
                         .and_then(|id| self.row_of(id))
                         .map(|r| format!("{}#{n}", r.issue.record.repo.full_name))
-                } else if ngt_core::grammar::IssueTarget::parse(&typed).is_ok() {
+                } else if gic_core::grammar::IssueTarget::parse(&typed).is_ok() {
                     Some(typed.clone())
                 } else {
                     d.problem = Some("type a number, #123 or owner/repo#123".into());
@@ -2120,7 +2120,7 @@ impl TriageTab {
                 return Action::Consumed;
             }
         };
-        let body = match ngt_core::review::check_body(&text) {
+        let body = match gic_core::review::check_body(&text) {
             Ok(b) => b.text,
             Err(e) => {
                 self.note = Some(Message::failure(format!("{e}; nothing was staged")));
@@ -2290,7 +2290,7 @@ impl TriageTab {
 
 fn dummy_id() -> IssueId {
     IssueId {
-        host: ngt_proto::Host::github_com(),
+        host: gic_proto::Host::github_com(),
         repo_db_id: 1,
         number: 1,
     }
@@ -2404,7 +2404,7 @@ fn host_text(
             cut = true;
             break;
         }
-        let hidden = ngt_core::text::hidden_chars(l, false);
+        let hidden = gic_core::text::hidden_chars(l, false);
         let (wrapped, more) = first_rows(l, left, cols, mark(hidden));
         out.extend(wrapped);
         if more {
@@ -2458,21 +2458,21 @@ fn pane_text(row: &Row, ctx: &Ctx<'_>, cols: usize) -> (Vec<Line<'static>>, i64)
     } else {
         host_text(&mut lines, body, (BODY_LINES, BODY_ROWS), cols, t);
     }
-    let words: Vec<(&ngt_core::triage::Said, &str)> = row
+    let words: Vec<(&gic_core::triage::Said, &str)> = row
         .facts
         .recent
         .iter()
         .filter_map(|(id, body)| {
             let s = row.facts.said.iter().find(|s| s.node_id == *id)?;
-            (s.kind != ngt_proto::AuthorKind::Bot).then_some((s, body.as_str()))
+            (s.kind != gic_proto::AuthorKind::Bot).then_some((s, body.as_str()))
         })
         .collect();
     if !words.is_empty() {
         lines.push(Line::raw(""));
         lines.push(section_head("LAST WORDS", "", cols, t));
         for (s, body) in words {
-            until = until.min(ngt_core::time::age_changes_at(now, s.at_ms));
-            let who = ngt_core::triage::Who::word(match s.association.as_str() {
+            until = until.min(gic_core::time::age_changes_at(now, s.at_ms));
+            let who = gic_core::triage::Who::word(match s.association.as_str() {
                 "OWNER" | "MEMBER" | "COLLABORATOR" => Who::Member,
                 _ if s.login == r.author_login => Who::Reporter,
                 _ => Who::Other,
@@ -2550,7 +2550,7 @@ fn why_text(row: &Row) -> (String, bool) {
     }
     let mut parts: Vec<String> = row.known.words().map(str::to_owned).into_iter().collect();
     parts.extend(row.judged.rules.iter().map(|r| r.words().to_owned()));
-    parts.extend(row.tags.iter().map(ngt_core::triage::Tag::words));
+    parts.extend(row.tags.iter().map(gic_core::triage::Tag::words));
     (parts.join(" \u{b7} "), false)
 }
 
@@ -2586,7 +2586,7 @@ impl TriageTab {
     }
 
     /// The tab's sync, for the header's freshness.
-    pub fn sync(&self) -> Option<&ngt_core::cache::SyncStatus> {
+    pub fn sync(&self) -> Option<&gic_core::cache::SyncStatus> {
         self.queue.as_ref().and_then(|q| q.sync.as_ref())
     }
 
@@ -2813,13 +2813,13 @@ impl TriageTab {
                     out.push(super::form::loading("which repos you can triage", t));
                 }
                 _ => {
-                    // What ngt knows of each repo, never more (#776): a
+                    // What gic knows of each repo, never more (#776): a
                     // permission it did not read is not known.
                     let known = q.repos.iter().filter_map(|r| r.permission.as_deref());
                     let low = (known.clone())
-                        .filter(|p| !ngt_core::triage::can_triage(p))
+                        .filter(|p| !gic_core::triage::can_triage(p))
                         .count();
-                    let off = known.filter(|p| ngt_core::triage::can_triage(p)).count();
+                    let off = known.filter(|p| gic_core::triage::can_triage(p)).count();
                     let mut parts = Vec::new();
                     if low > 0 {
                         parts.push(format!(
@@ -2838,7 +2838,7 @@ impl TriageTab {
                     }
                     out.push(says(
                         if q.unknown_repos > 0 {
-                            "No repo that ngt knows you can triage"
+                            "No repo that gic knows you can triage"
                         } else {
                             "No repo here that you can triage"
                         },
@@ -2846,8 +2846,8 @@ impl TriageTab {
                     ));
                     let looked = count(q.repos.len() as u64, "repo", "repos");
                     let said = match parts.is_empty() {
-                        true => format!("ngt looked at {looked}."),
-                        false => format!("ngt looked at {looked}: {}.", parts.join(", ")),
+                        true => format!("gic looked at {looked}."),
+                        false => format!("gic looked at {looked}: {}.", parts.join(", ")),
                     };
                     out.push(says(&said, &[]));
                     out.push(Line::raw(""));
@@ -2893,12 +2893,12 @@ impl TriageTab {
                 .filter(|s| s.complete == Some(false))
                 .filter(|s| {
                     s.total
-                        .is_some_and(|t| t <= ngt_core::triage::REPO_LIMIT as u64)
+                        .is_some_and(|t| t <= gic_core::triage::REPO_LIMIT as u64)
                         == small
                 })
                 .count()
         };
-        // A small repo has no older issues: its issues changed while ngt
+        // A small repo has no older issues: its issues changed while gic
         // read them (#645).
         let moved = part(true);
         if moved > 0 {
@@ -2916,7 +2916,7 @@ impl TriageTab {
                 &format!(
                     "{} read in part: the newest {} open issues each; older ones are not known",
                     count(cut as u64, "repo", "repos"),
-                    ngt_core::triage::REPO_LIMIT
+                    gic_core::triage::REPO_LIMIT
                 ),
                 t,
             ));
@@ -2980,7 +2980,7 @@ impl TriageTab {
             },
             reporter.clone(),
         ];
-        if row.tags.contains(&ngt_core::triage::Tag::FirstTime) {
+        if row.tags.contains(&gic_core::triage::Tag::FirstTime) {
             parts.push("first-time contributor".into());
         }
         parts.push(ago(now, r.created_at_ms));
@@ -2999,7 +2999,7 @@ impl TriageTab {
                     ago(now, row.open_at_ms)
                 ),
                 Known::Left => "Not open now: it closed, moved or was deleted.".into(),
-                _ => "GitHub updated it since ngt read it: who spoke last is not known.".into(),
+                _ => "GitHub updated it since gic read it: who spoke last is not known.".into(),
             };
             lines.extend(padded(&Line::styled(words, t.warn), whole));
             if !below {
@@ -3018,19 +3018,19 @@ impl TriageTab {
                 "member reply: not known (older comments or events not read)",
                 t.muted,
             )],
-            (ngt_core::triage::FirstReply::Yes { login, at_ms }, _) => {
+            (gic_core::triage::FirstReply::Yes { login, at_ms }, _) => {
                 // In half a pane the two fit one row without the words.
                 let after = if below { "" } else { " after it opened" };
                 let mut s = vec![Span::raw(format!(
                     "first {} +{}{after}",
-                    super::text::author(Some(login), ngt_proto::AuthorKind::Unknown, ctx.me),
+                    super::text::author(Some(login), gic_proto::AuthorKind::Unknown, ctx.me),
                     age(*at_ms, r.created_at_ms)
                 ))];
                 if let Some((Some(l), at)) = &j.last_member {
                     s.push(Span::styled(
                         format!(
                             " \u{b7} last {} {}",
-                            super::text::author(Some(l), ngt_proto::AuthorKind::Unknown, ctx.me),
+                            super::text::author(Some(l), gic_proto::AuthorKind::Unknown, ctx.me),
                             ago(now, *at)
                         ),
                         t.muted,
@@ -3038,7 +3038,7 @@ impl TriageTab {
                 }
                 s
             }
-            (ngt_core::triage::FirstReply::No, _) => match &j.last_member {
+            (gic_core::triage::FirstReply::No, _) => match &j.last_member {
                 Some((Some(l), at)) => vec![Span::raw(format!(
                     "no reply \u{b7} {} acted {}",
                     clean(l),
@@ -3052,7 +3052,7 @@ impl TriageTab {
                     s
                 }
             },
-            (ngt_core::triage::FirstReply::NotKnown, _) => {
+            (gic_core::triage::FirstReply::NotKnown, _) => {
                 let mut s = vec![Span::styled(
                     "first: not known (older comments not read)",
                     t.muted,
@@ -3061,7 +3061,7 @@ impl TriageTab {
                     s.push(Span::styled(
                         format!(
                             " \u{b7} last {} {}",
-                            super::text::author(Some(l), ngt_proto::AuthorKind::Unknown, ctx.me),
+                            super::text::author(Some(l), gic_proto::AuthorKind::Unknown, ctx.me),
                             ago(now, *at)
                         ),
                         t.muted,
@@ -3156,7 +3156,7 @@ impl TriageTab {
             ));
         }
         for (i, s) in row.facts.suggestions.iter().flatten().enumerate() {
-            let mut v = vec![Span::raw(ngt_core::triage::suggestion_words(s))];
+            let mut v = vec![Span::raw(gic_core::triage::suggestion_words(s))];
             if let Some(why) = &s.rationale {
                 v.push(Span::styled(format!(" \u{b7} {}", clean(why)), t.muted));
             }

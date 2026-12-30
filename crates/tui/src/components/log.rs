@@ -17,15 +17,15 @@ use std::cell::Cell;
 use std::sync::Arc;
 
 use crossterm::event::KeyCode;
+use gic_core::cache::CheckRecord;
+use gic_core::ci_log::{Kind, LogRows};
+use gic_core::complete::Values;
+use gic_core::landed::WorkflowRun;
+use gic_core::rerun::{JobInfo, JobList};
+use gic_core::session::{Command, Update};
+use gic_core::web::Page;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
-use ngt_core::cache::CheckRecord;
-use ngt_core::ci_log::{Kind, LogRows};
-use ngt_core::complete::Values;
-use ngt_core::landed::WorkflowRun;
-use ngt_core::rerun::{JobInfo, JobList};
-use ngt_core::session::{Command, Update};
-use ngt_core::web::Page;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
@@ -506,7 +506,7 @@ impl LogView {
     /// Where a new log opens: a failed job's first error (the first one
     /// `/` shows), else the end.
     fn place(&mut self) {
-        let failed = ngt_core::checks::outcome(&self.check) == ngt_core::checks::Outcome::Failed;
+        let failed = gic_core::checks::outcome(&self.check) == gic_core::checks::Outcome::Failed;
         if failed && self.errors_shown() > 0 {
             self.go_to_error(self.error_shown(0));
         } else {
@@ -515,7 +515,7 @@ impl LogView {
         }
     }
 
-    /// The job ended, as ngt last read it.
+    /// The job ended, as gic last read it.
     fn ended(&self) -> bool {
         self.check.status.as_deref() == Some("COMPLETED")
     }
@@ -638,7 +638,7 @@ impl LogView {
             .char_indices()
             .nth(kept)
             .map_or(fitted.len(), |(b, _)| b);
-        let marks = ngt_core::diff::find::marks_in(query, &fitted[..end]);
+        let marks = gic_core::diff::find::marks_in(query, &fitted[..end]);
         if marks.is_empty() {
             return vec![Span::styled(fitted, style)];
         }

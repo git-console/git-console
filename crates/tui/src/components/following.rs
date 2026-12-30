@@ -7,12 +7,12 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use crossterm::event::KeyCode;
-use ngt_core::followed::{FollowedRow, FollowedView, LIMIT, What};
-use ngt_core::issues::Fix;
-use ngt_core::scope::{Active, People, Scope, Who};
-use ngt_core::session::PrNumber;
-use ngt_core::standing::Follow;
-use ngt_proto::{IssueId, PrId};
+use gic_core::followed::{FollowedRow, FollowedView, LIMIT, What};
+use gic_core::issues::Fix;
+use gic_core::scope::{Active, People, Scope, Who};
+use gic_core::session::PrNumber;
+use gic_core::standing::Follow;
+use gic_proto::{IssueId, PrId};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
@@ -224,7 +224,7 @@ fn tone(row: &FollowedRow, t: &Theme) -> ratatui::style::Style {
 
 /// The row's cells. An issue that no PR closes has no path: `None`.
 fn cells(row: &FollowedRow, now_ms: i64, t: &Theme) -> Option<Vec<Span<'static>>> {
-    // The rule of every view (`ngt_core::followed::has_path`).
+    // The rule of every view (`gic_core::followed::has_path`).
     row.has_path()
         .then(|| follow::path(row.standing.as_ref(), now_ms, t).to_vec())
 }
@@ -584,15 +584,15 @@ impl Following {
     }
 
     /// The change of the chosen row, also when it is not stored (NEX-438).
-    pub fn chosen_key(&self) -> Option<ngt_core::follows::Key> {
+    pub fn chosen_key(&self) -> Option<gic_core::follows::Key> {
         Some(match &self.chosen()?.what {
-            What::Pr(id, _) => ngt_core::follows::Key::Pr(id.clone()),
-            What::Issue(id, _) => ngt_core::follows::Key::Issue(id.clone()),
+            What::Pr(id, _) => gic_core::follows::Key::Pr(id.clone()),
+            What::Issue(id, _) => gic_core::follows::Key::Issue(id.clone()),
         })
     }
 
     /// The stored PR of the chosen row.
-    pub fn chosen_pr(&self) -> Option<&ngt_core::cache::PrSummary> {
+    pub fn chosen_pr(&self) -> Option<&gic_core::cache::PrSummary> {
         match &self.chosen()?.what {
             What::Pr(_, pr) => pr.as_deref(),
             What::Issue(..) => None,
@@ -654,9 +654,9 @@ impl Following {
     }
 
     /// The values of the rows that show, for the picker.
-    pub fn facets(&self) -> ngt_core::filter::Facets {
+    pub fn facets(&self) -> gic_core::filter::Facets {
         let rows = self.passing.iter().map(|&i| &self.view.rows[i]);
-        ngt_core::filter::Facets::for_rows(rows, 0)
+        gic_core::filter::Facets::for_rows(rows, 0)
     }
 
     /// How many rows `/` shows, of how many.
@@ -970,7 +970,7 @@ fn usual_wait(
     tz: &jiff::tz::TimeZone,
     t: &Theme,
 ) -> Option<Vec<Vec<Span<'static>>>> {
-    use ngt_core::followed::Waits;
+    use gic_core::followed::Waits;
     let usual = match row.waits.as_ref()? {
         Waits::MainCi { expected, branch } => super::waits::Usual {
             main_ci: Some(&**expected),
@@ -990,15 +990,15 @@ fn usual_wait(
 }
 
 /// The row's page on the host.
-pub fn page(row: &FollowedRow) -> ngt_core::web::Page {
+pub fn page(row: &FollowedRow) -> gic_core::web::Page {
     let (repo, number) = (row.repo.clone(), row.number());
     match row.what {
-        What::Pr(..) => ngt_core::web::Page::Pr {
+        What::Pr(..) => gic_core::web::Page::Pr {
             repo,
             number,
             files: false,
         },
-        What::Issue(..) => ngt_core::web::Page::Issue { repo, number },
+        What::Issue(..) => gic_core::web::Page::Issue { repo, number },
     }
 }
 
@@ -1015,11 +1015,11 @@ pub fn no_fix(row: &FollowedRow) -> Option<&'static str> {
 mod tests {
     use super::super::text::line_width;
     use super::*;
-    use ngt_core::cache::{PrSummary, StoredIssue};
-    use ngt_core::config::IconSet;
-    use ngt_core::issues::{FixPr, Fixes, IssueRecord, Ship, StateReason};
-    use ngt_core::standing::{MainCi, Off, Stage, Standing, Track, Unknown};
-    use ngt_proto::{AuthorKind, Host, IssueState, PrRef, PrState};
+    use gic_core::cache::{PrSummary, StoredIssue};
+    use gic_core::config::IconSet;
+    use gic_core::issues::{FixPr, Fixes, IssueRecord, Ship, StateReason};
+    use gic_core::standing::{MainCi, Off, Stage, Standing, Track, Unknown};
+    use gic_proto::{AuthorKind, Host, IssueState, PrRef, PrState};
 
     const NOW: i64 = 1_800_000_000_000;
     const MIN: i64 = 60_000;
@@ -1071,7 +1071,7 @@ mod tests {
     fn fix(repo: &str, number: u64, state: PrState) -> FixPr {
         FixPr {
             node_id: format!("PR_{number}"),
-            repo: ngt_core::issues::IssueLinkRepo {
+            repo: gic_core::issues::IssueLinkRepo {
                 full_name: repo.into(),
                 db_id: 1,
             },
@@ -1111,7 +1111,7 @@ mod tests {
             number,
         };
         let record = IssueRecord {
-            repo: ngt_core::cache::RepoRecord {
+            repo: gic_core::cache::RepoRecord {
                 db_id: 1,
                 node_id: String::new(),
                 full_name: "org/api-gateway".into(),
@@ -1183,7 +1183,7 @@ mod tests {
             old_ms: None,
             old_after_ms: None,
             release: (stage == Stage::Released).then(|| "v6.14.0".into()),
-            via: (stage == Stage::Queue).then_some(ngt_core::standing::Via::MergeQueue),
+            via: (stage == Stage::Queue).then_some(gic_core::standing::Via::MergeQueue),
             prerelease: None,
         })
     }
@@ -1363,7 +1363,7 @@ mod tests {
     }
 
     fn scope(filter: &str) -> Active {
-        let scope = ngt_core::scope::Scope::parse(None, filter).expect("a scope");
+        let scope = gic_core::scope::Scope::parse(None, filter).expect("a scope");
         Active::On(Arc::new(scope))
     }
 
@@ -1421,7 +1421,7 @@ mod tests {
         // with none known is kept by a hide and not shown by a show.
         let mut some = rows();
         if let What::Pr(_, Some(pr)) = &mut some[0].what {
-            pr.labels = vec![ngt_core::cache::Label {
+            pr.labels = vec![gic_core::cache::Label {
                 name: "wip".into(),
                 color: "ededed".into(),
             }];
@@ -1699,10 +1699,10 @@ mod tests {
     /// read of the closing PRs is from another time.
     #[test]
     fn an_issues_fix_is_approved_only_by_its_own_row() {
-        use ngt_core::review::{Bots, Opinions};
-        use ngt_proto::ReviewDecision::{Approved, ReviewRequired};
+        use gic_core::review::{Bots, Opinions};
+        use gic_proto::ReviewDecision::{Approved, ReviewRequired};
         let t = Theme::new(IconSet::Unicode, false);
-        let said = |listed, own: Option<(ngt_proto::ReviewDecision, u64)>| {
+        let said = |listed, own: Option<(gic_proto::ReviewDecision, u64)>| {
             let mut link = fix("org/api-gateway", 4801, PrState::Open);
             link.review_decision = Some(listed);
             let review = at(Stage::Review, Track::On, HOUR);
@@ -1711,7 +1711,7 @@ mod tests {
                 let What::Pr(_, Some(mut pr)) = pr(4801, "api-gateway", "Fix", review).what else {
                     unreachable!("a stored PR")
                 };
-                pr.details = Some(ngt_core::cache::PrDetailsView {
+                pr.details = Some(gic_core::cache::PrDetailsView {
                     review_decision: Some(decision),
                     review_known: true,
                     opinions: Some(Opinions {

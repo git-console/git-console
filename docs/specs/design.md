@@ -37,7 +37,7 @@ contract where the two differ; the table says where.
 | `round3.html` | 3 Effects that earn their place | NEX-255, NEX-268 | built: the ✓ tint after a write, the wait label, the main red badge (NEX-292) its pulse and the count arrows (NEX-268); the OS motion setting is NEX-268 |
 | `round3.html` | 4 Calm data views | NEX-262 (landed per hour: built), NEX-263 (the others) | built: people and bots apart under the PR view's Review line, the activity heatmap, CI bars against a 30-day median, the PR life line (since NEX-385 the Journey line) |
 | `themes.html` | Themes and the `:theme` picker | NEX-256 | built: palettes and picker A (docked); its variant and background rows name the config keys instead of `tab` and `b` keys |
-| `cendre.html` | Cendre in real frames: hard, medium, soft, and light hard, medium, soft | NEX-306 | built: written by the shots test (`NGT_SHOTS_THEME`), not by hand. The founder checks it, then the theme in a real terminal |
+| `cendre.html` | Cendre in real frames: hard, medium, soft, and light hard, medium, soft | NEX-306 | built: written by the shots test (`GIC_SHOTS_THEME`), not by hand. The founder checks it, then the theme in a real terminal |
 | `landed.html` | Landed at 120x35 | NEX-262, NEX-255 | built: strip, hourly bar, red line, tabs, rows, `n`/`N`, change marks |
 | `landed-health.html` | Landed: main health over the window (options A, B, C) | NEX-316 | built: option B, the Health tab (founder 2026-11-12). A pass on retry ends a streak, not the frames' NEX-335 rule. `→` and `×` are East Asian Ambiguous: the rows count streaks with a number (`2`, not `2×`), the preview says `red 2 times`, and a streak reads `#16722 · fixed by #16729`. Enter lists the check's landings through a new `/` term, `check:` |
 | `launch-ux.html` | 1 The preview at 120 to 149 columns (real frames at 120x35) | #642 | built: option B, the pane below the rows, also in the issues view. The pane keeps two facts the frames leave out: the failing checks by name, and how old the data is, in its last row. The Merge words are the PR view's, at the whole width when long. From 120 columns, not 100 |
@@ -45,7 +45,7 @@ contract where the two differ; the table says where.
 | `67-mockups/issues.html` | Issues: the `I` view, the Flow row, the issue view (v2), triage (v2), links in the PR view and Landed | NEX-420 | chosen 2026-11-16: own view, Flow row, all in phase 1; triage v2 (decide fast, send once) chosen; the issue view v2 proposed |
 | `68-mockups/bets.html` | Checked on this commit: the block in the PR view | #672 | built: the block under the Path, `CHECKED ON <head>`. Versions are short commit IDs, not `v4`: the PR view reads no version numbers (the x-ray does). No footer line. At most 10 reviewers (REVIEWS lists all). `:next` says the approval facts as row tags (`[approval old]`, `[bot approval only]`) and `/` terms (`approval:old`, `approval:bot`, `approval:unknown`), not as the mockup's CHECKED ON HEAD column: `:next` reads no tests, owners or runs, and a tag stays at 80 columns |
 | `last-changes.html` | A Checks, B CI board (today and proposed) | NEX-418 | built (founder 2026-12-10): passing checks fold, the CHECKS line, no bar without a median, the cursor's whole row, checks that are gone, counts on the board. The CHECKS line counts all 42 passed checks, a commit status too; `1 check gone` follows the skipped ones as in the frame. The counts stand in the STATE column |
-| `last-changes.html` | C Queue, D Viewed marks, E `ngt landed` | NEX-251 | see their own issues |
+| `last-changes.html` | C Queue, D Viewed marks, E `gic landed` | NEX-251 | see their own issues |
 
 Real frames of built views, with the terminal's tones, come from the
 shots tool (`crates/tui/AGENTS.md`); compare them with these mockups
@@ -108,7 +108,7 @@ Rules:
 
 ## Colour tiers
 
-The default theme `terminal` follows the terminal's colours. ngt reads
+The default theme `terminal` follows the terminal's colours. Git Console reads
 the text and background colours (OSC 10 and 11) at start, without
 waiting on the first frame (doc 31), and again when the window gains
 focus, so a switch of the OS between dark and light shows when you come
@@ -153,7 +153,7 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
 `catppuccin` (mocha and latte). Cendre (NEX-306, founder 2026-11-05)
 has three depths under upstream's names, `cendre` (hard),
 `cendre-medium` and `cendre-soft`. Its dark depths are upstream's; its
-light depths are ngt's own: the same hues on ash paper, derived in
+light depths are Git Console's own: the same hues on ash paper, derived in
 OKLCH. Light hard is the brightest paper with the strongest ink;
 medium and soft are warmer, darker paper. Values and sources
 are in `crates/tui/src/themes.rs`; the MIT notices are in
@@ -185,7 +185,7 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   a glyph); notable is its purple. The colour-blind palette draws passes
   and added lines in the theme's blue, also where the accent is no blue.
 - Syntax colour (NEX-306): core gives each run of code a role (comment,
-  keyword, function, type, literal, field; `ngt_core::syntax::Role`)
+  keyword, function, type, literal, field; `gic_core::syntax::Role`)
   besides its palette index. A built-in theme colours the roles with
   upstream's own syntax colours; comments take muted. Code never takes
   the pass, fail or hunk colour: where upstream's colour for a role is
@@ -260,14 +260,14 @@ is the form for a column or a cut line; wide is the form for text.
   says it. When the PR view's data is past its limit (`STALE`), or its
   last read failed, each fact of it says its age, also while a new read
   runs and the header says `updating`: until the read ends no fact is
-  newer (`Fresh::past_due`). A fact ngt does not know says so and why.
+  newer (`Fresh::past_due`). A fact Git Console does not know says so and why.
   The CI fact is as old as the older of its state and its counts.
 - AGE is always the time since the PR or issue was opened.
 - `:next` shows WAIT: since your review was asked, or since the reply.
   `?` when GitHub gave no time. One cause with no known time gives `?`,
   never a shorter wait. WORKING and MERGING rows show no wait (#797).
-- Times come from `ngt_core::time::ago`. Words for a standing come from
-  core (`ngt_core::standing`), never from a view.
+- Times come from `gic_core::time::ago`. Words for a standing come from
+  core (`gic_core::standing`), never from a view.
 - Filter words keep all their aliases. The same term means the same in
   every view (#868).
 
@@ -279,7 +279,7 @@ is the form for a column or a cut line; wide is the form for text.
   on screen is marked as a tab is: underlined, in brackets without
   colour, and without its key.
   ```
-  ngt  PRs  Q queue  I issues  L landed  M CI  A activity   F 4 off track · synced 3m ago
+  gic  PRs  Q queue  I issues  L landed  M CI  A activity   F 4 off track · synced 3m ago
   ```
   The places take only what the rest of the line leaves: the demo mark,
   the scope, the account, the freshness's room, the red branch and what
@@ -303,7 +303,7 @@ is the form for a column or a cut line; wide is the form for text.
   its Following tab, `F`) or the help opens. It takes a row only where the
   view keeps 11, and never beside a problem that stops every read. A start
   counts when a frame showed the line. The count is in the prefs file; with
-  a file that cannot be read the line does not show. `ngt demo` has no
+  a file that cannot be read the line does not show. `gic demo` has no
   such line.
 - After Ctrl-E, on large terminals (120x35 and up): a context block and
   a hint grid grouped by purpose (navigate, act, view, go to), then a
@@ -340,7 +340,7 @@ is the form for a column or a cut line; wide is the form for text.
   (founder, 2026-11-03, NEX-280).
   Ctrl-E hides the grid again; the choice is saved per account.
 - The breadcrumb (NEX-282, founder 2026-11-03) is on the top line,
-  after `ngt`: one step per view, joined by `›`. Each step names its
+  after `gic`: one step per view, joined by `›`. Each step names its
   view with one short noun (`queue`, `ci`, `x-ray`, `diff`, `doctor`);
   the list's step is its section's title. A step that shows a PR adds
   the PR's number before its noun (`#4812 checks`), unless the step
@@ -353,15 +353,15 @@ is the form for a column or a cut line; wide is the form for text.
   one `:xray pr` or `:pr` opens: the breadcrumb does not say it came
   from there (NEX-349).
   ```
-  wide:   ngt · queue › #4812 › diff
-          ngt · ci › #4812 checks › log Tests
-          ngt · ci › landed › a1b2c3d runs › log Tests
-          ngt · doctor
-  narrow: ngt · #4812 › diff
+  wide:   gic · queue › #4812 › diff
+          gic · ci › #4812 checks › log Tests
+          gic · ci › landed › a1b2c3d runs › log Tests
+          gic · doctor
+  narrow: gic · #4812 › diff
   ```
   From 120 columns it shows every step. When the room is short, it
   leaves out whole steps from the start and puts `⋯ ›` in their place
-  (`ngt · ⋯ › #4812 x-ray › compare v2..v3 › diff`); it never cuts a
+  (`gic · ⋯ › #4812 x-ray › compare v2..v3 › diff`); it never cuts a
   word (NEX-349). Only the last step alone is cut in the middle, when
   even it does not fit. Narrower, it shows the last two steps, else the
   last one, each whole; the first step shown keeps its PR's number. A message
@@ -387,16 +387,16 @@ is the form for a column or a cut line; wide is the form for text.
   my world is red now, with the repo and how long. More than one: how
   many, with no repo and no time.
   ```
-  ngt · queue                    ✗ main red · org/api-gateway 2h · synced 3m ago
-  ngt · queue                              ✗ main red · 3 repos · synced 3m ago
-  ngt · #4812 checks › log Tests                  ✗ main red · synced 3m ago
+  gic · queue                    ✗ main red · org/api-gateway 2h · synced 3m ago
+  gic · queue                              ✗ main red · 3 repos · synced 3m ago
+  gic · #4812 checks › log Tests                  ✗ main red · synced 3m ago
   ```
   My world is every repo with a PR in my sections or in `:next`'s
   searches, and those in `[changes] repos` (`config.md`).
   The facts are the `:ci` board's: `ci::branches` over the same stored
   rows, for the same repos. A branch is red when its newest settled
   commit failed CI. A commit whose CI runs, that has no run, or whose CI
-  is not known settles nothing: ngt looks at the commit before it. So an
+  is not known settles nothing: Git Console looks at the commit before it. So an
   older red stays until a newer commit passes, and a branch with no
   settled commit in reach shows no badge.
   How long comes from when the first red commit landed, of the workflow
@@ -415,13 +415,13 @@ is the form for a column or a cut line; wide is the form for text.
   and only while a branch is red. The first known sync time goes out
   at once.
   A stale badge (founder, 2026-11-05) says `main was red`, in `warn`
-  with the same glyph. Its time is when ngt last saw the branch red,
+  with the same glyph. Its time is when Git Console last saw the branch red,
   the age of that sync, not how long it is red. With no good sync it
   shows no time. A count shows none either.
   ```
-  ngt · queue                ✗ main was red · org/api 14h ago · synced 3m ago
-  ngt · queue                      ✗ main was red · 3 repos · synced 3m ago
-  ngt · #4812 checks › log Tests        ✗ main was red · synced 3m ago
+  gic · queue                ✗ main was red · org/api 14h ago · synced 3m ago
+  gic · queue                      ✗ main was red · 3 repos · synced 3m ago
+  gic · #4812 checks › log Tests        ✗ main was red · synced 3m ago
   ```
   It turns stale as time passes, with no new read: the frame compares
   the sync time with the limit. A newer sync takes it back.
@@ -447,7 +447,7 @@ is the form for a column or a cut line; wide is the form for text.
   The app draws it apart from the view's `status` line, so it never
   reads as a failed sync: only that line sets the wide room.
   Room on the top line, first served first:
-  1. `ngt`.
+  1. `gic`.
   2. The freshness: its room is fixed, and the badge never takes from
      it. A failed sync keeps its words and its wide room. Every view
      says how old its data is, also at 40 columns (NEX-224). With no
@@ -461,7 +461,7 @@ is the form for a column or a cut line; wide is the form for text.
      minute old is never STALE, in any view: its age says `just now`,
      and ages repaint by the minute. The age shown is always the
      data's: a feed's stalest repo read, a section's sync start.
-  3. The scope (NEX-321), after `ngt`: whole, or cut at the end when
+  3. The scope (NEX-321), after `gic`: whole, or cut at the end when
      more than 8 cells are free, or not at all.
   4. The account where it shows. After an account switch on a narrow
      terminal, `(was old@host)` goes first, then the login is cut; the
@@ -492,19 +492,19 @@ is the form for a column or a cut line; wide is the form for text.
      track (2h ago)`, in `warn` with `alert`'s bold, as a stale badge.
      In Following it has no key: it is open.
   ```
-  ngt · queue  3 off track · ✗ main red · org/api-gateway 2h · synced 3m ago
+  gic · queue  3 off track · ✗ main red · org/api-gateway 2h · synced 3m ago
   ```
   It is in `alert`, bold without colour, and has no glyph: the words say
   it. `F` opens the changes. Which ones count: `follow.md`, section 4.
 - The scope (NEX-321, founder 2026-11-08) is on the top line, right
-  after `ngt`, so a long breadcrumb never hides it. It names the scope
+  after `gic`, so a long breadcrumb never hides it. It names the scope
   in `accent`; while the views on screen show what the user asked for
   outside it, it says `outside scope` in `warn`. A saved scope that
   cannot apply (its name left the config) says `scope work?` in
   `alert`, and a message says why: views then show all they read.
   ```
-  ngt · scope work · queue › #4812 › diff         synced 3m ago
-  ngt · outside scope work · #9001 › diff        synced 3m ago
+  gic · scope work · queue › #4812 › diff         synced 3m ago
+  gic · outside scope work · #9001 › diff        synced 3m ago
   ```
   Outside means: a `/` filter with a full `repo:owner/name` the scope
   does not hold, or a PR view, its checks or its diff for a PR outside
@@ -560,7 +560,7 @@ is the form for a column or a cut line; wide is the form for text.
   word is a part of its own (`only label:bug|ui · only label:p1`). Each row counts what it would show and hide in the view under
   it, and the counts never give way: the words are cut first. While the
   user types, the line itself is a row with its own counts, and the
-  word being typed lists up to six repos, orgs, people and labels ngt
+  word being typed lists up to six repos, orgs, people and labels Git Console
   knows (`org · 12 repos`, `repo`, `hide repo`, `person`, `label`, or
   `hide 2 people` when the login is a part of another); when no name holds the word, the names
   an edit or two from it (`org · did you mean it?`). With nothing typed,
@@ -596,7 +596,7 @@ is the form for a column or a cut line; wide is the form for text.
   line, the older head, the cut list and the lines in the header of the
   checks, the diff and the x-ray. Facts come from what the view holds; a fact
   the view does not know says `not known`, never 0 or a likely value.
-  Inside a count, a part ngt does not know is `?` (`1 red, 2 green,
+  Inside a count, a part Git Console does not know is `?` (`1 red, 2 green,
   1 ?`). Data for an older head, which the view warns about, says
   `old head` after its first part, in warn (`3, old head`); an x-ray
   commit list for an older base says `old base` (NEX-382). The block
@@ -752,19 +752,18 @@ is the form for a column or a cut line; wide is the form for text.
   list shows only what makes the list incomplete (and the account when
   narrow); the count is in the tab.
 - No connection (not logged in, refused, no network; NEX-224, #774): one
-  banner, the app's, over every view but doctor, above its tabs: the one
-  place that says the cause and what helps. With no rows in the view it
-  shows whole, on the lines it needs; the view says only the key
-  (`Not read yet · r retries`; no key after a rate limit: ngt connects by
-  itself when it ends, and `r` waits for it too), never that it reads.
-  With rows it takes at most three lines; if it needs more, the cause is
-  cut to the first line and what helps has the others. A wide header says
-  `not connected`, a narrow one `failed`, beside the age. `r` connects
-  again in every view, and a view opened before the account came reads
-  then. A failed read of the cache while ngt is connected has the banner in
-  the list alone, and the header says `read failed`; a connect that cannot
-  open the cache is not connected. The banner never takes more than half of
-  the view.
+  banner, the app's, over every view but doctor, above its tabs: the one place
+  that says the cause and what helps. With no rows in the view it shows whole,
+  on the lines it needs; the view says only the key (`Not read yet · r
+  retries`; no key after a rate limit: Git Console connects by itself when it
+  ends, and `r` waits for it too), never that it reads. With rows it takes at
+  most three lines; if it needs more, the cause is cut to the first line and
+  what helps has the others. A wide header says `not connected`, a narrow one
+  `failed`, beside the age. `r` connects again in every view, and a view opened
+  before the account came reads then. A failed read of the cache while
+  Git Console is connected has the banner in the list alone, and the header
+  says `read failed`; a connect that cannot open the cache is not connected.
+  The banner never takes more than half of the view.
 - An empty list says why and names the keys that help.
 - Where the preview is (founder, 2026-11-24, #642): one rule for every
   view with a pane (`preview::place`), by the terminal's width. From 150
@@ -810,7 +809,7 @@ is the form for a column or a cut line; wide is the form for text.
   row again at the first width. The Triage tab (#735) leaves its
   WHO SPOKE head and the words "after it opened" out here, and has Type
   and Assign in one row: with eight rows of facts or fewer, one row of
-  the issue's text shows in the smallest pane. What ngt does not know of
+  the issue's text shows in the smallest pane. What Git Console does not know of
   the issue is a row above its facts. Its WHY takes its widest value
   here, up to half of what it shares with the title.
 - Preview pane on the PR list from 120 columns and 30 rows: the
@@ -977,7 +976,7 @@ is the form for a column or a cut line; wide is the form for text.
     age, in the PR view's words (`↯ conflicts with main · 2m ago`,
     `✓ no conflicts with main`, `? GitHub is still checking for
     conflicts`, `? not known (not read for this head yet)`; the stored
-    detail of the row's head answers when the row holds no state; ngt
+    detail of the row's head answers when the row holds no state; Git Console
     does not guess a conflict between two PRs); With, the other PRs of the row's group (three,
     then a count); Shared, how many files and the first three, then a
     count; then when the files were read. A PR whose files are not
@@ -1005,10 +1004,10 @@ is the form for a column or a cut line; wide is the form for text.
   Enter or `C` on a landed commit with no PR number, or `C` on a red
   landing with a PR, whose failing `push` run sits on the merge commit.
   The hints say `enter CI runs` and `C runs` on those rows, in the cells
-  of `open PR` and `checks`. A red landing ends in ngt, not in the
+  of `open PR` and `checks`. A red landing ends in Git Console, not in the
   browser: one path from the CI board to the failing log.
   ```
-  ngt · ci › landed › a1b2c3d runs
+  gic · ci › landed › a1b2c3d runs
 
     a1b2c3d Fix the header · org/web-app
     RUNS 1 failing, 2 passing
@@ -1027,7 +1026,7 @@ is the form for a column or a cut line; wide is the form for text.
   so a row and the landing agree. Older runs are counted in the head.
   RUN and STATE size to the rows; the event goes first when room is
   short, then the time. TIME is the run's own, up to the last read while
-  it runs, and blank when the host gave no times. A conclusion ngt does
+  it runs, and blank when the host gave no times. A conclusion Git Console does
   not know says what the host sent (`not known (action_required)`). The
   age on the top line is the repo's last landed sync; when that sync
   failed the top line says so, the view says the rows may be old, and
@@ -1172,7 +1171,7 @@ is the form for a column or a cut line; wide is the form for text.
   that failed since (alert), as the PR list does; a branch that newly
   turned red tints the red line. A wider read (`m`) marks nothing.
   "New since you looked" (NEX-380, founder 2026-11-13, option B): a
-  landing ngt mapped after your last look has the tag `new`, in the
+  landing Git Console mapped after your last look has the tag `new`, in the
   `new` tone. `◉` never means new, and `✦` is on the rows that a read
   changed (NEX-451). No column moves. The header says it in
   activity's words, first after the title: `3 new since you looked
@@ -1191,7 +1190,7 @@ is the form for a column or a cut line; wide is the form for text.
   known`: the check at its newest result), REPO (left out when the feed
   reads one repo), CHECK, RED (its streaks in the window), RED FOR (their
   time in the window), RETRY (landings in the window that passed on a
-  re-run; `?` outside Actions: ngt reads re-runs of Actions only, never
+  re-run; `?` outside Actions: Git Console reads re-runs of Actions only, never
   0) and LAST FIX (the newest landing that passed again after a streak,
   never a re-run, with its age). Red now first, then the most streaks,
   then the longest red, then by repo and name. The tab counts the rows;
@@ -1199,7 +1198,7 @@ is the form for a column or a cut line; wide is the form for text.
   marks mean: `+ red before the window: at least this long` (a time
   with `+` counts from the window's start), `+ at least: the stored data
   does not reach every landing` (a count with `+`, or a time not known),
-  `? not known: ngt reads re-runs of Actions only`, how many landings in
+  `? not known: gic reads re-runs of Actions only`, how many landings in
   the window are not settled (`at least` when the rows read stop at the
   row limit), and the repos the scope hides. The preview (or the detail
   below the rows) says where the check stands (`Now ✓ green since
@@ -1296,8 +1295,8 @@ is the form for a column or a cut line; wide is the form for text.
     counts.
   - `? not known · why` when a count could be false: `releases not read
     yet`; `releases not read since the last landing` (the newest landing
-    in reach is not on the stored chain, or ngt fetched its event after
-    the last good read of releases, both on ngt's clock: a read failed
+    in reach is not on the stored chain, or Git Console fetched its event after
+    the last good read of releases, both on Git Console's clock: a read failed
     after it, or a walk below the chain moved the chain without a read);
     `v2.104.0 not placed on main yet` (a release not placed, and
     published after the oldest waiting commit landed, may hold more);
@@ -1306,8 +1305,8 @@ is the form for a column or a cut line; wide is the form for text.
     not stored: pruned, or never listed by GitHub, while the list never
     holds a release from before the reach); `no release in 30 days holds
     a commit of main` (no release in reach holds a commit of the chain:
-    the newest that does is older than ngt reads, as on neovim). A repo
-    with no release and no tag, or where nothing landed in 30 days (ngt
+    the newest that does is older than Git Console reads, as on neovim). A repo
+    with no release and no tag, or where nothing landed in 30 days (Git Console
     no longer reads its releases then), has no line.
   - With more repos in scope: `Unreleased cli/cli 18 commits since
     v2.103.3 (13d ago), 17 in this window, oldest 12d · org/api 2
@@ -1347,10 +1346,10 @@ is the form for a column or a cut line; wide is the form for text.
   tab, the overlap map and search name what helps (`z`, `tab`, `r`,
   fewer words).
 - CI words (NEX-259, founder 2026-11-02): every view says passing,
-  failing, running, and "not known" when ngt cannot tell; "expected"
+  failing, running, and "not known" when Git Console cannot tell; "expected"
   stays for checks that never reported; cancelled and skipped are
   their own. GitHub's words (SUCCESS, FAILURE) appear only as the raw
-  state of a check ngt cannot read: `not known (COMPLETED/X)`. The
+  state of a check Git Console cannot read: `not known (COMPLETED/X)`. The
   CHECKS line counts what the checks did (founder, 2026-12-10): `2
   failed`, `41 passed`; a check's own row says its state, `failing`,
   `passing`.
@@ -1394,7 +1393,7 @@ is the form for a column or a cut line; wide is the form for text.
   read whose head is not known, a list that GitHub cut and a failed read
   make no check gone.
 - The CI view and the CI board (NEX-259, part 1) take the list's look:
-  the `›` cursor in the accent on the chosen row; ngt's own group heads
+  the `›` cursor in the accent on the chosen row; Git Console's own group heads
   in faint capitals (`COMMIT STATUSES`, `OTHER CHECKS`, `MY PRS`,
   `DEFAULT BRANCHES`, `MERGE QUEUE`), a workflow's name faint as GitHub
   has it; in the CI view faint column heads (NAME, STATE, TIME, AGAINST
@@ -1411,7 +1410,7 @@ is the form for a column or a cut line; wide is the form for text.
   KIND, REF, WHO, COMMITS, PR, TITLE, SIZE) and faint day heads, as landed;
   TITLE (NEX-339, founder 2026-11-10) is the PR's stored title, from
   100 columns when some row has one, and when it has `TITLE_MIN` cells
-  (#643). A PR whose title ngt did not store says `title not
+  (#643). A PR whose title Git Console did not store says `title not
   known`, muted; a row with no PR known has none. Without the column, a
   merge row says its PR's title in REF's cell (its ref is the default
   branch); the detail still names the ref, as the row says it (`trunk`,
@@ -1428,9 +1427,9 @@ is the form for a column or a cut line; wide is the form for text.
   known (NEX-280: activity cannot tell "no PR" from "not known");
   SIZE is the whole PR's size at the event (founder report 2026-11-06):
   a landing's merged PR, as the landed sync reads it; a push's PR at
-  the push's head, as the PR list or the events sync read it. When ngt
+  the push's head, as the PR list or the events sync read it. When Git Console
   read the PR only at a later head, SIZE gives that size muted and the
-  detail says `PR later +12 −3 · 2 files`: the newest size ngt read,
+  detail says `PR later +12 −3 · 2 files`: the newest size Git Console read,
   not a live one; the preview's Size fact says `later` and is muted
   too. GitHub's size is a three-dot diff from the base: at
   one head it stays while the base branch moves on, but it changes when
@@ -1446,7 +1445,7 @@ is the form for a column or a cut line; wide is the form for text.
   cursor). WHO marks a bot as the list does (NEX-376): `name b`, as
   GitHub types the account (the activity answer's `type`). It drops REST's `[bot]` from the login (`dependabot[bot]`
   reads `dependabot b`), as GraphQL names the same account. A person,
-  and an actor of an event stored before ngt read kinds, keep the
+  and an actor of an event stored before Git Console read kinds, keep the
   plain login: not known is never marked as a person or a bot. The
   detail's `by`, the preview's Actor, By PR's Who and its WHAT HAPPENED
   say `dependabot (bot)`. Activity's detail is muted and names the day as landed's
@@ -1458,7 +1457,7 @@ is the form for a column or a cut line; wide is the form for text.
   ref and when; the facts are Event (the kind as the row says it, and
   the ref), Before and After (`none` for all zeros), Commits (when
   known) and Actor, then `Compare  i shows what changed` on a push or
-  force push to the head branch of a PR ngt knows (NEX-314), the key in
+  force push to the head branch of a PR Git Console knows (NEX-314), the key in
   the key tone. A push to another branch whose commit a PR holds (a
   landing, a fast-forward of main) is no step between two versions:
   no `i`. `i` sits below `o` in the footer: a key that works never
@@ -1476,7 +1475,7 @@ is the form for a column or a cut line; wide is the form for text.
   by each PR's newest event and faint column heads REPO, PR, TITLE,
   WHAT HAPPENED and SIZE. A row: the `›` cursor, the new mark when an
   event of it is new, the repo, `#14437`, the stored title (`title not
-  known`, muted, when ngt stored none; a merge's stored title first),
+  known`, muted, when Git Console stored none; a merge's stored title first),
   then muted `sam-k · 4 pushes (1 force) · merged 11:51` (who acted,
   newest first, `+1` for more; the merge's day when it is not the
   row's; `3 merges`, with no time, when a row holds more than one, as a
@@ -1611,13 +1610,13 @@ is the form for a column or a cut line; wide is the form for text.
   2026-12-10), worst first, each mark in its tone: `failing  ✗ 2 ◉ 1
   ✓ 41`. `✗` failed, `◉` runs, waits or is pending, `?` not known, `-`
   cancelled, `✓` passed; a skipped check has no result and no number.
-  They are the numbers of `ngt ci <PR>`, from the stored detail: no new
+  They are the numbers of `gic ci <PR>`, from the stored detail: no new
   read. They show only for checks of the head and the CI state that the
   row shows (as the preview's counts), and never for a list that GitHub
   cut. While CI is pending, a read older than the row's CI counts
   nothing, as it does not make the row say `running`. The counts of a
   read older than a minute say its age in warn, `failing  ✗ 1 ◉ 40 ✓ 2
-  (1h ago)`: GitHub can finish checks without a change that makes ngt
+  (1h ago)`: GitHub can finish checks without a change that makes Git Console
   read the detail again. Where the age does not fit, the counts go with
   it. STATE grows to 37 cells for them, else to 26 (no age), only where
   no other column gives a cell and the title keeps 40; under that, no
@@ -1634,7 +1633,7 @@ is the form for a column or a cut line; wide is the form for text.
   labels (Merge, Base, CI, Review, Stack, Path or Journey, Fixes, Size,
   Areas, Shared, Labels, Head, Looked, Landed) are faint, as the preview's; the size line
   has its label too. A value
-  ngt does not know says "not known", with why in brackets, in every
+  Git Console does not know says "not known", with why in brackets, in every
   fact, also the preview's and the Merge line's (`not known (not read
   for this head yet)`; NEX-285: the JSON keeps core's words). A bot is
   `name (bot)` in the PR line and the reviews, and `name b` in the path
@@ -1659,7 +1658,7 @@ is the form for a column or a cut line; wide is the form for text.
   that has nothing to say has no line.
   - The PR's line names the branch it merges into, `open · into
     release/2 · by mkoenig`, when that is not the repo's default branch,
-    or when ngt does not know the default yet (the drift read of an open
+    or when Git Console does not know the default yet (the drift read of an open
     PR and Landed's read of a merged one give it). It says how old the PR
     is and when it changed last, with
     `(as of 3h ago)` when the PR's row was read at another time than the
@@ -1672,7 +1671,7 @@ is the form for a column or a cut line; wide is the form for text.
     text is in the preview (`checks::ci_spans`).
   - Review has the glyphs of people and bots in its row when they fit.
   - Base shows when GitHub says the PR conflicts, when it has not said
-    yet or ngt has not read it, when the merge waits for an update
+    yet or Git Console has not read it, when the merge waits for an update
     from the base, when a PR that landed since touches the PR's files or
     may (a file list is cut), and when a read of what landed failed
     (`drift::matters`).
@@ -1691,7 +1690,7 @@ is the form for a column or a cut line; wide is the form for text.
     write access, and then who approved the head; a required check that
     never reported when Merge does not name it; `e2e failed, then passed
     on attempt 2`; `no test file changed` (Size counts the ones that
-    did); the code owners (how many files have none is in the fold). What ngt does not know, and no other fact
+    did); the code owners (how many files have none is in the fold). What Git Console does not know, and no other fact
     says, is one muted row with why: `? not known: required checks (the
     base's rules not read whole) · what landed since (not read for this
     head)`. A CODEOWNERS that was never read is on most PRs: only the
@@ -1723,7 +1722,7 @@ is the form for a column or a cut line; wide is the form for text.
   line's words: `merged branches' commits too` for GitHub's count, and
   the read's age; `no PR that landed since changed its files` only when
   each of their file lists is whole, else `1 PR that landed since may
-  have changed its files`). Facts only, no score. A fact ngt did not read says
+  have changed its files`). Facts only, no score. A fact Git Console did not read says
   `not known (why)`; facts read for an older head say only that. The
   Review facts need the detail read at or after the PR's last update
   (#856): a newer review can be missing from an older read, so they say
@@ -1731,7 +1730,7 @@ is the form for a column or a cut line; wide is the form for text.
   never `no person approved the head`. The owners' approvals are then
   not known too. No
   block before a read fills it, as the Path. A known limit: GitHub lists
-  at most 100 latest reviews, and ngt keeps no count of them, so a
+  at most 100 latest reviews, and Git Console keeps no count of them, so a
   reviewer past 100 is not flagged.
 - The PR view's layout (NEX-294, founder 2026-11-03: facts left, text
   right). Every fact label takes 9 cells (` Journey `, the longest), as
@@ -1787,7 +1786,7 @@ is the form for a column or a cut line; wide is the form for text.
   the name gets shorter first, then the workflow column is removed. A
   name is cut in the middle, so a matrix job keeps its end
   (`integration te⋯buntu-latest, 3.11)`). Rows whose cut names still
-  read the same show the whole name under them. A state ngt does not
+  read the same show the whole name under them. A state Git Console does not
   know shows `not known`, and what the host sent after the row
   (`(COMPLETED/X)`), or under the name when the row has no room.
   Under the first failing check of an Actions workflow, one muted line
@@ -1798,8 +1797,8 @@ is the form for a column or a cut line; wide is the form for text.
   The checks view puts the same words on the workflow's own row; at 80
   columns the source goes first, then the window, and the count stays.
   The rule is `core::run_again`: the push runs of the repo's default
-  branch in the 30 days before ngt last read that list (fewer when the
-  stored list starts later); only runs whose first attempt ngt saw end
+  branch in the 30 days before Git Console last read that list (fewer when the
+  stored list starts later); only runs whose first attempt Git Console saw end
   (schema step 98); of those that failed first and ran again, the ones
   whose latest attempt passed, of those that passed or failed. A
   cancelled re-run is counted apart. Under 10, two workflows of the
@@ -1809,7 +1808,7 @@ is the form for a column or a cut line; wide is the form for text.
   fails.
   REVIEWS has one row per reviewer: a glyph from the theme (`✓`
   approved in good, `✗` changes requested in alert, `-` commented or
-  dismissed, muted; `◦` pending, muted; `?` for a state ngt does not
+  dismissed, muted; `◦` pending, muted; `?` for a state Git Console does not
   know), the name (a bot `name (bot)`, cut in the middle when it does not
   fit), the state in the glyph's tone, and the age. Their text shows
   under their row. Each reviewer still asked has a row with `◦` and
@@ -1827,7 +1826,7 @@ is the form for a column or a cut line; wide is the form for text.
   or your unsent review on any PR that does not ask your review, #676:
   WHY says `your unsent review · 3 comments`, from the stored detail,
   as the PR view says it; with no stored detail, or one read before
-  ngt asked, ngt does not know and says nothing;
+  Git Console asked, Git Console does not know and says nothing;
   or a PR you follow that is off track after its merge or left the merge
   queue, #670: WHY is its standing, `main is red since it landed`),
   RETURNED TO YOU (review threads wait on your reply, NEX-343, or a
@@ -1925,7 +1924,7 @@ is the form for a column or a cut line; wide is the form for text.
   Known limits of the rule, in both lanes (YOUR ISSUES too): a word
   counts at the time it was written, so a comment edited after my last
   word to add `@me` asks nothing; `@me` in a quote of someone else, or
-  inside an HTML comment, asks me (ngt leaves out only code). On a PR,
+  inside an HTML comment, asks me (Git Console leaves out only code). On a PR,
   GitHub lists reviews by when they were started: when the reviews are
   cut, a review started before every held one and sent later is not
   seen.
@@ -1936,7 +1935,7 @@ is the form for a column or a cut line; wide is the form for text.
   `ISSUE_ADVANCED` search: GHES 3.19 is the floor for this lane
   (github.com, GHE.com and GHES 3.19 to 3.22 have it; schemas of
   2026-11-18). On an older host the basic search would answer 0 rows
-  with no error, so ngt refuses the query there with an error that says
+  with no error, so Git Console refuses the query there with an error that says
   the host does not support it. That failure is stored with the search,
   and the rest of the `:next` sync goes on. A PR I only commented on
   gives no re-review and no thread reason (a thread comment makes a
@@ -1993,7 +1992,7 @@ is the form for a column or a cut line; wide is the form for text.
   its widest reason, at most 80 cells, while the title keeps 40 (#643);
   the org of a long PR ref gives its cells first, then the reasons, then
   the repo's name, and WHO shows only with room for
-  both. The tabs line counts the PRs ngt could not
+  both. The tabs line counts the PRs Git Console could not
   tell, each once, in warn, with what it could not tell in brackets
   (`1 not known (merge, CI or review)`, also `your review`, and
   `threads` when a PR's threads were not read since its last update,
@@ -2004,7 +2003,7 @@ is the form for a column or a cut line; wide is the form for text.
   unknown after a sync. While a stored rate limit holds
   the searches, `r` is not offered, and an empty queue says `Rate
   limited: wait 1m.` When every search was read whole and GitHub gave no
-  PR at all, the empty queue names `ngt demo` in a second line (NEX-452).
+  PR at all, the empty queue names `gic demo` in a second line (NEX-452).
   A row whose issue other open PRs also close has a line under it per
   such issue (founder 2026-11-02): `≃ 3 open PRs link issue #4402 · 1
   by bots`, the glyph in the accent under the PR column, the words
@@ -2067,7 +2066,7 @@ is the form for a column or a cut line; wide is the form for text.
     sent after it is new (NEX-318). Its age, here and in every view,
     says when it was sent: the later of `publishedAt` and `createdAt`,
     as GitHub can date `publishedAt` before the comment was written
-    (MeshMC#9). A comment stored before ngt read `publishedAt`, or a
+    (MeshMC#9). A comment stored before Git Console read `publishedAt`, or a
     pending one, counts by `createdAt`. The data
     the last visit showed is the newest
     detail drawn then, as of the start of its fetch, or of the newest
@@ -2099,8 +2098,8 @@ is the form for a column or a cut line; wide is the form for text.
     head is the reviewed commit or one of the commits listed since; a
     force push leaves it out of the list, and then no commit is called
     new.
-  - A first visit, or one ngt no longer keeps, marks nothing. The visit
-    is local state (`config.md`), one file per account; ngt keeps the
+  - A first visit, or one Git Console no longer keeps, marks nothing. The visit
+    is local state (`config.md`), one file per account; Git Console keeps the
     500 latest visits apart from the diffs' seen hunks.
   - Not `:next`'s rule: `:next`'s `changed since you looked` compares
     with the head of the diff the user last opened (NEX-261).
@@ -2165,13 +2164,13 @@ is the form for a column or a cut line; wide is the form for text.
   and until then it is `CI on the default branch`, never the base,
   and the release (`v2.102.0 +3d` in good, `not released yet` in
   pending, `no releases`). A PR merged into another branch says
-  `merged into <base>, not <default branch>`. A stage ngt does not know
+  `merged into <base>, not <default branch>`. A stage Git Console does not know
   says so with why, once per reason, where its last stage is, so the
   words keep the track's order: `first review +1d · ? ready,
   approved, queued not known (not read yet)`, `? first review not
   known (more than 50 reviews)`, `? CI on main, release not known (not
   in :landed, which holds 30 days)`, `? CI on main not known (:landed
-  has not read it yet)`. A detail read before ngt read these facts says
+  has not read it yet)`. A detail read before Git Console read these facts says
   `? not read yet`. The help (`?`) names the stages.
   While no release holds the PR, the line says how many commits wait on
   the default branch since the last release (NEX-407, the mockup's own
@@ -2301,38 +2300,35 @@ is the form for a column or a cut line; wide is the form for text.
   The tree's head row says `FILES 7` and `order path`; in another order
   the tree is a flat list of whole paths in that order. The order is
   kept per account with the other view choices.
-- The diff's files pane (NEX-258, diff v2 mockup; founder 2026-11-02):
-  from 140 columns it shows on the left of a PR's diff, a third of the
-  width (24 to 48 cells); `t` hides it, says so, and the choice is
-  kept per account, also for the next diff. Narrower, `t` opens it as
-  before: beside the diff from 100 columns; below that it shows in
-  place of the diff, and only while it has the keys (see below). A
-  versions diff has no pane; `t` opens its tree as before. With
-  the pane, the header line keeps the PR, the head and the layout;
-  the pane holds the file count, the Viewed count and each file's
-  counts. Its head: `FILES 7 · 2 viewed, 1 not known`, then `order
-  path` when it fits (a fact before a mode, which `O`'s note says).
-  GitHub's Viewed marks say their age (#977, founder 2026-12-10), in
-  the pane's head and, without the pane, in the header: `1/5 viewed (as
-  of 2h ago)`, the age in `warn`. It shows when the oldest mark is more
-  than a minute older than the diff (the limit of the PR list's rows),
-  and after a failed read of the marks, whatever their age. `at least 1/5
-  viewed` says that the marks are not whole (GitHub's list was cut, or
-  holds a state new to ngt); then no `not known` count follows. Where the
-  row is short, the age is `(2h ago)`, then `1 not known` is `1 ?`. A
-  fresh, whole set says neither. Each file: its status
-  letter in the file header's tone, its seen mark (B1: `✓` good, `◒`
-  notable, `◦` accent; none for a file with no hunk), the name, `+N`
-  `−N`, `◉N` threads, then GitHub's Viewed as `V` (faint; warn when the
-  file changed since it was viewed; `?` when the marks for this head do
-  not say). Folders are quiet: a muted name, no sums. Generated files
-  leave their folders for one faint group at the end, `▸ generated · 2
-  files` with their counts; `z` opens it (`▾`) and lists them by whole
-  path. While the group is folded, a generated file in view chooses
-  the group. A faint legend closes the pane: `✓ seen  ◒ partly  ◦ not
-  yet  V viewed`. The auto split needs 160 columns for the diff
-  itself: with the pane, a 200-column screen shows unified lines until
-  `t` hides the pane or `s` splits.
+- The diff's files pane (NEX-258, diff v2 mockup; founder 2026-11-02): from 140
+  columns it shows on the left of a PR's diff, a third of the width (24 to 48
+  cells); `t` hides it, says so, and the choice is kept per account, also for
+  the next diff. Narrower, `t` opens it as before: beside the diff from 100
+  columns; below that it shows in place of the diff, and only while it has the
+  keys (see below). A versions diff has no pane; `t` opens its tree as before.
+  With the pane, the header line keeps the PR, the head and the layout; the
+  pane holds the file count, the Viewed count and each file's counts. Its head:
+  `FILES 7 · 2 viewed, 1 not known`, then `order path` when it fits (a fact
+  before a mode, which `O`'s note says). GitHub's Viewed marks say their age
+  (#977, founder 2026-12-10), in the pane's head and, without the pane, in the
+  header: `1/5 viewed (as of 2h ago)`, the age in `warn`. It shows when the
+  oldest mark is more than a minute older than the diff (the limit of the PR
+  list's rows), and after a failed read of the marks, whatever their age. `at
+  least 1/5 viewed` says that the marks are not whole (GitHub's list was cut,
+  or holds a state new to Git Console); then no `not known` count follows.
+  Where the row is short, the age is `(2h ago)`, then `1 not known` is `1 ?`. A
+  fresh, whole set says neither. Each file: its status letter in the file
+  header's tone, its seen mark (B1: `✓` good, `◒` notable, `◦` accent; none for
+  a file with no hunk), the name, `+N` `−N`, `◉N` threads, then GitHub's Viewed
+  as `V` (faint; warn when the file changed since it was viewed; `?` when the
+  marks for this head do not say). Folders are quiet: a muted name, no sums.
+  Generated files leave their folders for one faint group at the end, `▸
+  generated · 2 files` with their counts; `z` opens it (`▾`) and lists them by
+  whole path. While the group is folded, a generated file in view chooses the
+  group. A faint legend closes the pane: `✓ seen  ◒ partly  ◦ not yet  V
+  viewed`. The auto split needs 160 columns for the diff itself: with the pane,
+  a 200-column screen shows unified lines until `t` hides the pane or `s`
+  splits.
 - The pane's focus (NEX-298, D5; diff v3 mockup): Tab gives the pane
   the keys. `FILES` goes from faint to bold, the chosen row has the
   `›` cursor in its first cell and the selection, and the header
@@ -2380,7 +2376,7 @@ is the form for a column or a cut line; wide is the form for text.
   own commit). `C` asks for the PR's commits; the PR's diff stays, its
   header ending `· reading the commits⋯`, until the first comes: the
   chosen thread's commit, else the first that is not a merge (a line has
-  no commit ngt knows). Then the header is the commit's: `commit 1/3`
+  no commit Git Console knows). Then the header is the commit's: `commit 1/3`
   in the accent, its short oid, its headline as the title, then author,
   age, file count and `+N −N`; `reading⋯ ·` after the place while the
   next comes; `· 2 threads not in this commit` when the PR has threads
@@ -2453,7 +2449,7 @@ is the form for a column or a cut line; wide is the form for text.
      title gives way, the number does not; under the title when they do
      not fit. The PR is GitHub's answer, or the stored merged PR whose
      merge commit the commit is; a stored landing's link is one choice of
-     several. When GitHub's answer was not read, a row says `ngt's landed
+     several. When GitHub's answer was not read, a row says `gic's landed
      history links #7 …` (or `links no PR`) ` · it can miss some` and its
      age; Enter then opens nothing.
   2. `a41c9e2 · in v2.9.0 · blame at 46ac200 (this PR's merge base) ·
@@ -2463,7 +2459,7 @@ is the form for a column or a cut line; wide is the form for text.
      `reverted by #4400`, `in v2.9.0 · reverted by #4400`, `? reverted by
      #4400`, `release not known: a later commit may revert it`, or
      `release not known` (also for every commit older than the landed
-     history ngt stores). A commit with no landing of its own takes that
+     history Git Console stores). A commit with no landing of its own takes that
      of its PR's merge commit, said of the PR: `#4311 in v2.9.0` (a squash
      puts another commit on the branch). No word while a part that can
      name it is still read.
@@ -2542,33 +2538,33 @@ is the form for a column or a cut line; wide is the form for text.
   blank. The counts come from core, in the feed's transaction, over the
   last 28 days whatever window the feed shows; an hour is read as
   landed's are.
-  No hour read at all (a repo not read yet, or one ngt does not read):
+  No hour read at all (a repo not read yet, or one Git Console does not read):
   no heatmap (NEX-337); a grid of `⋅` says nothing. Landed's hour bar
   follows the same rule.
 - Feeds whose repos are not read (NEX-337). An empty Activity or Landed
-  says what waits and what ngt reads first, in two muted lines at most,
+  says what waits and what Git Console reads first, in two muted lines at most,
   each within 80 columns:
   ```
      Nothing read yet: 3 repos wait.
-     ngt reads the newest events of each repo first, then their history.
+     gic reads the newest events of each repo first, then their history.
 
      Nothing stored for this window yet: 2 of 9 repos wait to be read.
 
      No events yet.
-     ngt reads the repos of your sections, of :next and of [changes] repos.
+     gic reads the repos of your sections, of :next and of [changes] repos.
   ```
   Landed says `then what landed` in place of `then their history`. A
   `--repo` that the feed covers no repo of says why, and the header
   says `not read` in place of `not all synced`, with no history line
   (never `reading history: 0 of 0 repos`):
   ```
-     ngt does not read astral-sh/uv.
-     To read it, add it to [changes] repos in the config (:doctor shows where), then start ngt again.
+     gic does not read astral-sh/uv.
+     To read it, add it to [changes] repos in the config (:doctor shows where), then start gic again.
 
      astral-sh/uv is in [changes] repos: the next sync reads it.
 
      GitHub did not find org/gone, or this account cannot see it.
-     Check its name in [changes] repos in the config (:doctor shows where), then start ngt again.
+     Check its name in [changes] repos in the config (:doctor shows where), then start gic again.
   ```
   The summary counts the repos that wait: `Activity · 3 repos`, not
   `0 repos`. A scope that hides repos keeps its own line (NEX-321).
@@ -2591,20 +2587,20 @@ is the form for a column or a cut line; wide is the form for text.
   main CI's time:
   ```
    CHECKS 1 running · 14 passed · as of 1m ago
-     ends last: e2e, 4m so far · half end by 7m, 9 of 10 by 10m (23 runs, 30 days, PRs you opened in ngt)
+     ends last: e2e, 4m so far · half end by 7m, 9 of 10 by 10m (23 runs, 30 days, PRs you opened in gic)
   ```
   It is the running check whose 90th percentile ends last, or one that
   runs longer than 9 of 10 runs (`… 14m so far · longer than 9 of 10
   runs (10m)`); never a negative time left. The time so far is as of
   the read; a time "by" rounds up to the minute. The runs are the
   check's passing runs on other heads in 30 days, from the PRs whose
-  detail ngt read: the words say "PRs you opened in ngt". At 80
+  detail Git Console read: the words say "PRs you opened in Git Console". At 80
   columns the source goes first, then the window; the count stays. No
   line while any running check has no number (under 10 runs, a 90th
   percentile over 3 times the median, a commit status, a run with no
   start), while a workflow waits for approval, while GitHub cut the
   list, or for checks of an older head. `time_left` in `core` is the
-  rule; `ngt ci <PR>` and `pr status` give the same numbers.
+  rule; `gic ci <PR>` and `pr status` give the same numbers.
 - Expected main CI time (#669 item 1, doc 72 section 3): when a PR has
   merged and its stage is `main_ci`, the PR view says when CI on the
   default branch is usually done, beside the thing that waits, with its
@@ -2622,14 +2618,14 @@ is the form for a column or a cut line; wide is the form for text.
   it reads from the wrong start. No commit waits (`done_by_ms` is
   `null`): no row. At 80 columns the source goes first, then the
   window; the count stays. The rule is `core::main_ci_time`: the repo's push runs of the
-  default branch in the 30 days before ngt last read that list, one
+  default branch in the 30 days before Git Console last read that list, one
   landing per commit, its time as #663's (`landed::CiTiming::of`, from
   its first run's creation to its last workflow's end) over the first
-  attempts that ngt saw (schema step 98). Only landings whose first
+  attempts that Git Console saw (schema step 98). Only landings whose first
   attempts all passed are samples; the newest 20 count (`stats::Measure`,
   nearest rank), and "usually done by" is 1.25 times their 90th
   percentile, from the commit's first run (doc 72: true for 90 to 98%
-  of later runs in six repos). A run whose first attempt ngt did not
+  of later runs in six repos). A run whose first attempt Git Console did not
   see leaves its landing out, as not known; it is never filled in with
   a re-run. When the cache's 30 days hold under 20, the history file
   answers by the same rule (ADR 0037, `docs/specs/history.md`): its
@@ -2682,7 +2678,7 @@ is the form for a column or a cut line; wide is the form for text.
   release on them is in the window for one more day, and its places are
   not GitHub's counts. Rows stay keyed on stable IDs; the name only
   decides the line. A line starts at its first stable release. The gaps
-  are between line starts, by publish time, in the part of the list ngt
+  are between line starts, by publish time, in the part of the list Git Console
   read whole. A line whose first release may be before that part is
   not known and is left out, never guessed: a semver line whose first
   release there is not its `.0`, and a branch point dated up to the
@@ -2708,7 +2704,7 @@ is the form for a column or a cut line; wide is the form for text.
   before its 6th line, so it has too few. The median, by nearest rank
   (`stats::Measure`, rule `release_gap`), from 4 gaps (5 line starts).
   Prereleases are left out and counted apart: a line starts at its
-  first stable release; ngt never stores a draft. A moving tag is left out too.
+  first stable release; Git Console never stores a draft. A moving tag is left out too.
   Line starts within an hour of the one before are one batch (doc 70:
   grafana's "16 m" was patch batches).
   The time since the last line start is as of the read, never now. No
@@ -2720,7 +2716,7 @@ is the form for a column or a cut line; wide is the form for text.
   tag's time is its commit's, not a release's). A repo with no release
   and no tag says nothing. At 80 columns the source goes first, then
   the window; the count stays. `release_rhythm` in `core` is the rule;
-  `pr status` and `ngt landed`'s `branch` records give the same
+  `pr status` and `gic landed`'s `branch` records give the same
   numbers. Landed says it on its "Unreleased" line. The PR view says it
   on a muted row under the Path's words, only while the stage is
   `unreleased`:
@@ -2933,7 +2929,7 @@ is the form for a column or a cut line; wide is the form for text.
   `moves not checked (too large)`. When a file's lines are not here or
   GitHub cut the file list, the header says `moves partial`, last and
   only where it fits whole; each file GitHub counts and sends no lines
-  for says `not checked for moves`. ngt never says that nothing moved. A
+  for says `not checked for moves`. Git Console never says that nothing moved. A
   patch of patches has no moves. The mockup counted the line that closes
   the block (`}`) as moved and said `added` for the edit; the rule marks
   it only next to a line that is not repeated, and the edit is

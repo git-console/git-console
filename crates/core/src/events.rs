@@ -65,14 +65,14 @@ pub struct EventRecord {
     pub actor_db_id: Option<u64>,
     /// The actor's account type as the host gives it (NEX-376): REST's
     /// `type`, read as GraphQL's `__typename` (NEX-237). `Unknown` for an
-    /// event stored before ngt read it, and with no actor.
-    pub actor_kind: ngt_proto::AuthorKind,
+    /// event stored before gic read it, and with no actor.
+    pub actor_kind: gic_proto::AuthorKind,
     /// The host's timestamp, verbatim.
     pub occurred_at: String,
     pub occurred_at_ms: i64,
 }
 
-/// A push to a branch whose PR ngt reads (founder report 2026-11-06):
+/// A push to a branch whose PR gic reads (founder report 2026-11-06):
 /// the event, its pushed commit, and its branch without `refs/heads/`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PushToRead {
@@ -81,7 +81,7 @@ pub struct PushToRead {
     pub branch: String,
 }
 
-/// What the host said of a push's PR when ngt read it.
+/// What the host said of a push's PR when gic read it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PushPr {
     pub event_key: String,
@@ -507,13 +507,13 @@ pub enum RepoAsked {
     /// In `[changes] repos`, and GitHub did not find it, or this account
     /// cannot see it.
     NotFound,
-    /// Not in my world: ngt does not read it.
+    /// Not in my world: gic does not read it.
     NotRead,
 }
 
 impl RepoAsked {
     /// Why a feed that asks for `repo` by name is not read, if it is not
-    /// (NEX-337): the one rule of the TUI, the CLI and `ngt mcp`
+    /// (NEX-337): the one rule of the TUI, the CLI and `gic mcp`
     /// (NEX-362). `covered`: the repos of my world the feed covers;
     /// `config`: `[changes] repos`; `not_found`: the config repos GitHub
     /// did not find (`Cache::config_not_found`). Names compare in any
@@ -554,7 +554,7 @@ impl RepoAsked {
 pub struct ConfigFailed {
     pub name: String,
     pub fault: ConfigFault,
-    /// The error, with what helps where ngt knows it. For `Renamed` the
+    /// The error, with what helps where gic knows it. For `Renamed` the
     /// repo's name now.
     pub why: String,
 }
@@ -564,7 +564,7 @@ pub struct ConfigFailed {
 pub enum ConfigFault {
     /// GitHub did not find it, or this account cannot see it.
     NotFound,
-    /// GitHub has it under another name. ngt reads it, and looks the old
+    /// GitHub has it under another name. gic reads it, and looks the old
     /// name up again at each sync.
     Renamed,
     /// Nothing: the network or the host failed, and can work next time.
@@ -752,7 +752,7 @@ async fn world<P: crate::provider::Provider>(
     }
     let mut unknown_config = Vec::new();
     // What the lookups learned, stored for later runs (NEX-312): a name
-    // found, or one GitHub did not find and when ngt looked.
+    // found, or one GitHub did not find and when gic looked.
     let mut found = Vec::new();
     let mut not_found = Vec::new();
     for name in extra {
@@ -1133,7 +1133,7 @@ pub(crate) struct DetailsRead {
     /// The PRs GitHub answered for: their detail is stored, or GitHub has
     /// none for this token (gone, or an organization keeps it). Every other
     /// PR asked for has no answer yet (#670).
-    pub answered: Vec<ngt_proto::PrId>,
+    pub answered: Vec<gic_proto::PrId>,
 }
 
 /// Read and store the details of followed PRs in one batch request (at
@@ -1143,13 +1143,13 @@ pub(crate) struct DetailsRead {
 pub(crate) async fn read_details<P: crate::provider::Provider>(
     provider: &P,
     cache: &crate::cache::Cache,
-    picked: Vec<(ngt_proto::PrId, String)>,
+    picked: Vec<(gic_proto::PrId, String)>,
     clock: crate::session::Clock,
 ) -> crate::Result<DetailsRead> {
     if picked.is_empty() {
         return Ok(DetailsRead::default());
     }
-    let (ids, nodes): (Vec<ngt_proto::PrId>, Vec<String>) = picked.into_iter().unzip();
+    let (ids, nodes): (Vec<gic_proto::PrId>, Vec<String>) = picked.into_iter().unzip();
     let started = clock();
     let details = match provider.pr_details(&nodes).await {
         Ok(details) => details,
@@ -1592,7 +1592,7 @@ mod tests {
             after_oid: None,
             actor_login: Some("a".into()),
             actor_db_id: Some(1),
-            actor_kind: ngt_proto::AuthorKind::Unknown,
+            actor_kind: gic_proto::AuthorKind::Unknown,
             occurred_at: String::new(),
             occurred_at_ms: NOW - age_ms,
         }
@@ -1907,7 +1907,7 @@ impl Since {
         let d = Duration::from_secs(secs);
         if d > RETENTION {
             return Err(format!(
-                "`{text}` is longer than the {} days ngt keeps",
+                "`{text}` is longer than the {} days gic keeps",
                 RETENTION.as_secs() / 86_400
             ));
         }
@@ -2026,7 +2026,7 @@ pub struct FeedRow {
     /// These describe the whole PR, not the lines changed by this push.
     pub pr_size: Option<crate::cache::Size>,
     /// `pr_size` is the PR's size at a later head than this push's: the
-    /// newest size ngt read after the push (founder report 2026-11-06).
+    /// newest size gic read after the push (founder report 2026-11-06).
     /// `false`: the size at this event's head, or no size.
     pub pr_size_later: bool,
     /// The linked PR's title as stored (NEX-314): a landing's is the
@@ -2354,7 +2354,7 @@ pub const MAX_FEED_LIMIT: usize = 5_000;
 pub mod looked {
     use std::path::{Path, PathBuf};
 
-    use ngt_proto::AccountId;
+    use gic_proto::AccountId;
 
     use super::{Looks, Mark};
 
@@ -2425,7 +2425,7 @@ pub mod looked {
 
     /// Move each repo's mark to its cursor in `marks`, at `at_ms`, under
     /// the file's lock (`paths::locked`). A mark never moves back in one
-    /// cache: another ngt may have saved a later one, and the user saw
+    /// cache: another gic may have saved a later one, and the user saw
     /// those events in that window. A look in another cache (a rebuild)
     /// replaces every mark. The other repos' marks stay. A file that
     /// cannot be read is an error, and nothing is written over it; a
@@ -2475,7 +2475,7 @@ mod feed_tests {
     use super::*;
 
     fn scratch(name: &str) -> std::path::PathBuf {
-        let d = std::env::temp_dir().join(format!("ngt-{name}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("gic-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         d.join("looked").join("github.com-1")
     }
@@ -2558,7 +2558,7 @@ mod feed_tests {
                 after_oid: None,
                 actor_login: None,
                 actor_db_id: None,
-                actor_kind: ngt_proto::AuthorKind::Unknown,
+                actor_kind: gic_proto::AuthorKind::Unknown,
                 occurred_at: String::new(),
                 occurred_at_ms: 0,
             },

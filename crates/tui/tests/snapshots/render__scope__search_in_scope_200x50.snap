@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "search_scoped(IconSet::Unicode).screen(200, 50)"
 ---
-" ngt · scope work · search                                                                                                                                                                synced 3m ago "
+" gic · scope work · search                                                                                                                                                                synced 3m ago "
 "                                                                                                                                                                                                        "
 "  CONTEXT                               NAVIGATE                                                                                                                                                        "
 "  account  torben@github.com            esc   leave the input                                                                                                                                           "

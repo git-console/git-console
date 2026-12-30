@@ -5,8 +5,8 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use ngt_core::session::{Command, CopyWhat};
-use ngt_core::web::Page;
+use gic_core::session::{Command, CopyWhat};
+use gic_core::web::Page;
 
 use crate::action::{Action, Goal};
 use crate::components::Component;
@@ -463,7 +463,7 @@ pub fn dispatch<C: Component + ?Sized>(view: &mut C, key: KeyEvent) -> Action {
 }
 
 /// `page` is `pr`'s page or its checks: the menu may offer its title.
-fn names(page: &Page, pr: &ngt_core::cache::PrSummary) -> bool {
+fn names(page: &Page, pr: &gic_core::cache::PrSummary) -> bool {
     match page {
         Page::Pr { repo, number, .. }
         | Page::Checks { repo, number, .. }

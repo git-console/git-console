@@ -14,12 +14,12 @@
 //! head's CI and the reviews given on it. A version GitHub no longer
 //! lists starts folded; unfolded, it says why, with the threads written
 //! on its head. The view opens on the version I last reviewed, else on
-//! the newest (NEX-348). A list stored before ngt read versions shows
+//! the newest (NEX-348). A list stored before gic read versions shows
 //! the commits flat and says so.
 //!
 //! A base change (NEX-401) is one line between the versions, at its
 //! time: the branch names GitHub gave and its age, from stored facts
-//! only. One stored before ngt read the names says only that the base
+//! only. One stored before gic read the names says only that the base
 //! changed.
 
 use std::cell::Cell;
@@ -27,18 +27,18 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use crossterm::event::KeyCode;
-use ngt_core::cache::{PrSummary, ThreadRecord};
-use ngt_core::filter::{Query, Shown};
-use ngt_core::session::{Command, Update};
-use ngt_core::web::Page;
-use ngt_core::xray::compare::Step;
-use ngt_core::xray::line::short;
-use ngt_core::xray::pair::Named;
-use ngt_core::xray::versions::{
+use gic_core::cache::{PrSummary, ThreadRecord};
+use gic_core::filter::{Query, Shown};
+use gic_core::session::{Command, Update};
+use gic_core::web::Page;
+use gic_core::xray::compare::Step;
+use gic_core::xray::line::short;
+use gic_core::xray::pair::Named;
+use gic_core::xray::versions::{
     CiState, Commits, EventKind, How, ReviewState, TimelineEvent, Version,
 };
-use ngt_core::xray::{Differs, Kind, SeenBase, Stored, Tree, Unknown};
-use ngt_proto::AuthorKind;
+use gic_core::xray::{Differs, Kind, SeenBase, Stored, Tree, Unknown};
+use gic_proto::AuthorKind;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
@@ -462,7 +462,7 @@ pub fn version_label(v: &Version) -> String {
 }
 
 /// Who wrote a thread's first comment.
-fn author_of(first: Option<&ngt_core::cache::CommentRecord>, me: Option<&str>) -> String {
+fn author_of(first: Option<&gic_core::cache::CommentRecord>, me: Option<&str>) -> String {
     let (login, kind) = first.map_or((None, AuthorKind::Unknown), |c| {
         (c.author_login.as_deref(), c.author_kind)
     });
@@ -472,7 +472,7 @@ fn author_of(first: Option<&ngt_core::cache::CommentRecord>, me: Option<&str>) -
 impl XrayView {
     /// `threads`: the PR's detail, when the opener has it; the session
     /// sends it again on open.
-    pub fn new(pr: PrSummary, detail: Option<&ngt_core::cache::PrDetailView>) -> Self {
+    pub fn new(pr: PrSummary, detail: Option<&gic_core::cache::PrDetailView>) -> Self {
         let head = pr.details.as_ref().and_then(|d| d.head_sha.clone());
         let mut v = Self {
             pr,
@@ -539,7 +539,7 @@ impl XrayView {
             return;
         };
         let versions = self.stored.as_ref().and_then(|s| s.versions.as_ref());
-        match ngt_core::xray::pair::pair(&a, &b, versions, synced) {
+        match gic_core::xray::pair::pair(&a, &b, versions, synced) {
             Ok((a, b)) => self.then = Some(self.compare_heads(&a, &b)),
             Err(e) => self.message = Some(Message::failure(e.to_string())),
         }
@@ -549,13 +549,13 @@ impl XrayView {
     /// both are versions, else by their short oids (no thread places).
     fn compare_heads(
         &self,
-        a: &ngt_core::xray::pair::Picked,
-        b: &ngt_core::xray::pair::Picked,
+        a: &gic_core::xray::pair::Picked,
+        b: &gic_core::xray::pair::Picked,
     ) -> Action {
         if let (Some(older), Some(newer)) = (a.place, b.place) {
             return self.compare(older, newer);
         }
-        let side = |p: &ngt_core::xray::pair::Picked, version| super::compare::Side {
+        let side = |p: &gic_core::xray::pair::Picked, version| super::compare::Side {
             head: p.head.clone(),
             label: p.head.chars().take(7).collect(),
             version,
@@ -580,7 +580,7 @@ impl XrayView {
         self
     }
 
-    fn take_detail(&mut self, d: &ngt_core::cache::PrDetailView) {
+    fn take_detail(&mut self, d: &gic_core::cache::PrDetailView) {
         self.threads = d.threads.clone();
         self.thread_commits = d.thread_commits.clone();
         self.threads_total = d.threads_total;
@@ -602,11 +602,11 @@ impl XrayView {
     }
 
     /// How the list differs from the PR as last read (NEX-382).
-    fn differs(&self, l: &ngt_core::xray::CommitList) -> Option<Differs> {
+    fn differs(&self, l: &gic_core::xray::CommitList) -> Option<Differs> {
         l.against(self.head.as_deref(), self.seen_base())
     }
 
-    fn list(&self) -> Option<&ngt_core::xray::CommitList> {
+    fn list(&self) -> Option<&gic_core::xray::CommitList> {
         self.stored.as_ref().and_then(|s| s.commits.as_ref())
     }
 
@@ -885,12 +885,12 @@ impl XrayView {
     /// With the viewer, who a git name never is.
     fn author<'a>(
         &'a self,
-        c: &'a ngt_core::xray::Commit,
+        c: &'a gic_core::xray::Commit,
     ) -> (Option<&'a str>, AuthorKind, Option<&'a str>) {
         let name = c.author_name.as_deref();
         let app = name.and_then(|n| n.strip_suffix("[bot]"));
         if c.author_login.is_none()
-            && self.pr.author_kind == ngt_proto::AuthorKind::Bot
+            && self.pr.author_kind == gic_proto::AuthorKind::Bot
             && app.is_some()
             && app == self.pr.author_login.as_deref()
         {
@@ -903,12 +903,12 @@ impl XrayView {
     }
 
     /// `+12 −3`; `minus`: the theme's minus sign.
-    fn size(c: &ngt_core::xray::Commit, minus: &str) -> String {
+    fn size(c: &gic_core::xray::Commit, minus: &str) -> String {
         format!("+{} {minus}{}", c.additions, c.deletions)
     }
 
     /// `2 files`; `unknown`: the theme's glyph for a count not known.
-    fn files(c: &ngt_core::xray::Commit, unknown: &str) -> String {
+    fn files(c: &gic_core::xray::Commit, unknown: &str) -> String {
         match c.changed_files {
             Some(n) => plural(n, "file", "files"),
             None => format!("{unknown} files"),
@@ -1537,7 +1537,7 @@ impl XrayView {
         q: &super::filter_line::Literal,
     ) {
         let t = ctx.theme;
-        let values = ngt_core::complete::Values::default();
+        let values = gic_core::complete::Values::default();
         if q.editing() {
             q.render_row(frame, area, t, &values, self.passing);
             return;
@@ -1750,7 +1750,7 @@ impl XrayView {
                 out.push(Line::styled(said, t.muted));
             }
         }
-        // NEX-233: a list stored before ngt read versions shows flat.
+        // NEX-233: a list stored before gic read versions shows flat.
         if self.list().is_some() {
             match self.stored.as_ref().and_then(|s| s.versions.as_ref()) {
                 None if self.reading => {}
@@ -2632,7 +2632,7 @@ impl Component for XrayView {
                 let Some(path) = self.path_here() else {
                     return Action::Consumed;
                 };
-                return ngt_core::xray::path::Ask::new(&self.pr.pr_ref.full_name, &path, None)
+                return gic_core::xray::path::Ask::new(&self.pr.pr_ref.full_name, &path, None)
                     .map_or(Action::Consumed, |ask| {
                         Action::Push(Box::new(super::xray_path::PathView::new(ask)))
                     });
@@ -2648,7 +2648,7 @@ impl Component for XrayView {
         }
         match self.query.as_mut().filter(|q| q.editing()) {
             Some(q) => {
-                let step = q.key(key, &ngt_core::complete::Values::default());
+                let step = q.key(key, &gic_core::complete::Values::default());
                 self.filter_step(step)
             }
             None => crate::keys::dispatch(self, key),

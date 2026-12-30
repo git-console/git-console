@@ -23,7 +23,7 @@ use crate::issues::{
 };
 use crate::landed::Placement;
 use crate::markdown::Doc;
-use ngt_proto::{Host, IssueId, IssueState, PrState};
+use gic_proto::{Host, IssueId, IssueState, PrState};
 
 /// Two people from outside the org.
 const IRIS: &str = "iris-parcelo";

@@ -29,7 +29,7 @@
 
 use std::collections::BTreeMap;
 
-use ngt_proto::AuthorKind;
+use gic_proto::AuthorKind;
 
 use crate::journey::{self, Kind, State};
 use crate::life::{Item, ItemKind, JourneyFacts, Life};
@@ -202,7 +202,7 @@ pub fn one(pr: &MergedPr) -> One {
     };
     let j = journey::of(&journey::Input {
         created_at_ms: pr.created_at_ms,
-        state: ngt_proto::PrState::Merged,
+        state: gic_proto::PrState::Merged,
         author: pr.author.as_deref(),
         life: Some(&life),
         landing: None,
@@ -226,7 +226,7 @@ pub fn one(pr: &MergedPr) -> One {
     }
 }
 
-/// What ngt can say about how long the repo's merged PRs waited.
+/// What gic can say about how long the repo's merged PRs waited.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Wait {
     /// The repo's merged PRs into this branch were never read.
@@ -306,8 +306,8 @@ impl Wait {
 /// Whether a PR at `stage` waits for review: in review, and neither
 /// approved nor sent back with changes requested (then it waits on its
 /// author).
-pub fn waits(stage: crate::standing::Stage, decision: Option<ngt_proto::ReviewDecision>) -> bool {
-    use ngt_proto::ReviewDecision as D;
+pub fn waits(stage: crate::standing::Stage, decision: Option<gic_proto::ReviewDecision>) -> bool {
+    use gic_proto::ReviewDecision as D;
     stage == crate::standing::Stage::Review
         && !matches!(decision, Some(D::Approved | D::ChangesRequested))
 }

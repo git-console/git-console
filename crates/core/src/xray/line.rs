@@ -18,7 +18,7 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use ngt_proto::{AuthorKind, PrId};
+use gic_proto::{AuthorKind, PrId};
 
 use crate::cache::Cache;
 use crate::landed::{Placement, RevertLink};
@@ -545,7 +545,7 @@ async fn read_threads<P: crate::provider::Provider>(
         let end = |d: &crate::cache::PrDetailView| {
             (d.life.as_ref().and_then(|l| l.merged_at_ms)).or(pr.merged_at_ms)
         };
-        v.summary.state == ngt_proto::PrState::Merged
+        v.summary.state == gic_proto::PrState::Merged
             && (v.detail.as_ref()).is_some_and(|d| end(d).is_some_and(|at| d.fetched_at_ms >= at))
     };
     if let Some(view) = cache.get_pr(id.clone()).await?.filter(whole) {

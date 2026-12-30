@@ -11,7 +11,7 @@
 //! - A commit with no run of that workflow, or only a cancelled run, is
 //!   skipped: it settles nothing and is never green.
 //! - A streak that crosses commits the stored runs do not reach is not
-//!   known: no time is shown for the part ngt cannot see.
+//!   known: no time is shown for the part gic cannot see.
 //! - A streak open at the window's start is "red before the window".
 //! - A red that is no longer current ends no streak, and is never green
 //!   (#905, #907, review of the #905/#907 plan): a newer rollup that does
@@ -53,7 +53,7 @@ pub enum Skip {
     NoRun,
     /// Its newest run was cancelled.
     Cancelled,
-    /// It runs or waits, or ended in a way ngt does not know.
+    /// It runs or waits, or ended in a way gic does not know.
     NotSettled,
     /// A check outside Actions that a failed rollup does not name: it
     /// passed or did not run, which is not known.
@@ -342,10 +342,10 @@ pub struct Check {
     /// Its streaks that reach into the window, newest first.
     pub streaks: Vec<Streak>,
     /// Landings in the window that passed on a re-run. `None` outside
-    /// Actions: ngt reads re-runs of Actions only.
+    /// Actions: gic reads re-runs of Actions only.
     pub retries: Option<u32>,
     /// Every landing in the window up to its newest result has a result
-    /// ngt can read: else a streak may be missing, and its counts are
+    /// gic can read: else a streak may be missing, and its counts are
     /// "at least".
     pub complete: bool,
 }

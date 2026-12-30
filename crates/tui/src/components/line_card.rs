@@ -3,15 +3,15 @@
 //! and the commit the blame is of. Founder, 2026-11-24 (mockup
 //! `launch-ux.html`, 5 A): a card, any key closes it.
 //!
-//! It words what `ngt_core::xray::line` read. What is not read says so,
+//! It words what `gic_core::xray::line` read. What is not read says so,
 //! and what was read at another time than the blame says its own age.
 
 use std::sync::Arc;
 
-use ngt_core::landed::{Placement, Release, RevertLink};
-use ngt_core::session::Command;
-use ngt_core::web::Page;
-use ngt_core::xray::line::{Ask, Blamed, CommitPr, Linked, Origin, Part, Stands, StandsOf, short};
+use gic_core::landed::{Placement, Release, RevertLink};
+use gic_core::session::Command;
+use gic_core::web::Page;
+use gic_core::xray::line::{Ask, Blamed, CommitPr, Linked, Origin, Part, Stands, StandsOf, short};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
@@ -315,7 +315,7 @@ impl Card {
             // It can be a git name, who the viewer never is.
             let who = author(
                 commit.author.as_deref(),
-                ngt_proto::AuthorKind::Unknown,
+                gic_proto::AuthorKind::Unknown,
                 None,
             );
             let headline = clean(&commit.headline);
@@ -517,7 +517,7 @@ fn pr_rows(
     packed(&parts, room, t)
 }
 
-/// What ngt's landed history links, when GitHub's answer was not read: it
+/// What gic's landed history links, when GitHub's answer was not read: it
 /// is one choice, so never the PR of the line.
 fn linked_rows(o: &Origin, room: usize, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
     let t = ctx.theme;
@@ -529,9 +529,9 @@ fn linked_rows(o: &Origin, room: usize, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
             let title = title
                 .as_deref()
                 .map_or(String::new(), |t| format!(" {}", clean(t)));
-            format!("ngt's landed history links #{number}{title}")
+            format!("gic's landed history links #{number}{title}")
         }
-        Linked::None => "ngt's landed history links no PR".into(),
+        Linked::None => "gic's landed history links no PR".into(),
     };
     packed(
         &[
@@ -569,7 +569,7 @@ fn stands_words(of: StandsOf, s: &Stands, t: &Theme) -> Vec<Words> {
 }
 
 fn thread_rows(
-    threads: &ngt_core::xray::line::Threads,
+    threads: &gic_core::xray::line::Threads,
     pr: &CommitPr,
     (path, renamed): (&str, bool),
     age: Option<Words>,
@@ -653,9 +653,9 @@ fn thread_rows(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ngt_core::config::IconSet;
-    use ngt_core::xray::line::{BlameCommit, CommitPrs, Thread, Threads};
-    use ngt_proto::{AuthorKind, Host, PrId};
+    use gic_core::config::IconSet;
+    use gic_core::xray::line::{BlameCommit, CommitPrs, Thread, Threads};
+    use gic_proto::{AuthorKind, Host, PrId};
 
     /// Host text is cleaned in the rows themselves (a screen test cannot
     /// see it: ratatui drops controls), and no row is wider than its room
@@ -730,7 +730,7 @@ mod tests {
                     }),
                     reverted_by: RevertLink::Commit {
                         oid: "e".repeat(40),
-                        pr: ngt_core::landed::PrLink::Pr(9),
+                        pr: gic_core::landed::PrLink::Pr(9),
                     },
                     releases_at_ms: Some(1),
                 },

@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(149, 40)"
 ---
-" ngt  PRs  Q queue  [issues]  L landed  M CI  A activity                                                                               synced 1m ago "
+" gic  PRs  Q queue  [issues]  L landed  M CI  A activity                                                                               synced 1m ago "
 "                                                                                                                                                     "
 "  CONTEXT                       NAVIGATE                    ACT                   VIEW                   GO TO                 MORE                  "
 "  account  torben@github.com    J/K scroll preview          a accept              p      preview         : command             = duplicate           "
@@ -33,7 +33,7 @@ expression: "h.screen(149, 40)"
 "                                                                                                                                                     "
 "                                                                                                                                                     "
 "─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────"
-" Dark mode: chart labels are unreadable   ochre-labs/web-app#9940 · open · o-hart · 9d ago                                                           "
+" Dark mode: chart labels are unreadable   ochre_labs/web-app#9940 · open · o-hart · 9d ago                                                           "
 " Member   first lena-ochre +3d · last lena-ochre 6d ago                    Type     not set · assign nobody                                          "
 " Reporter last spoke 2h ago                                                Similar  none stored                                                      "
 " Comments 1 member · 2 reporter · 0 bot · 0 other                          Repo     anyone can open issues                                           "

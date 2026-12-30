@@ -13,21 +13,21 @@ use std::cell::Cell;
 use std::sync::Arc;
 
 use crossterm::event::KeyCode;
-use jiff::tz::TimeZone;
-use ngt_core::cache::CheckRecord;
-use ngt_core::changes::Change;
-use ngt_core::checks::Outcome;
-use ngt_core::checks::Runs;
-use ngt_core::ci::{
+use gic_core::cache::CheckRecord;
+use gic_core::changes::Change;
+use gic_core::checks::Outcome;
+use gic_core::checks::Runs;
+use gic_core::ci::{
     BoardRow, BranchRow, CiBoard, CiNow, QueueRow, QuietBranch, RedSince, Unfinished,
 };
-use ngt_core::filter::{BoardItem, Query, QuietItem};
-use ngt_core::landed::PrLink;
-use ngt_core::records::CheckCounts;
-use ngt_core::scope::People;
-use ngt_core::session::{Command, Update};
-use ngt_core::web::Page;
-use ngt_proto::CiState;
+use gic_core::filter::{BoardItem, Query, QuietItem};
+use gic_core::landed::PrLink;
+use gic_core::records::CheckCounts;
+use gic_core::scope::People;
+use gic_core::session::{Command, Update};
+use gic_core::web::Page;
+use gic_proto::CiState;
+use jiff::tz::TimeZone;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
@@ -422,7 +422,7 @@ const QUIET_LINES: usize = 5;
 /// The item the cursor is on, to keep it there when the board changes.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum Kept {
-    Pr(ngt_proto::PrId, bool),
+    Pr(gic_proto::PrId, bool),
     Branch(String),
 }
 
@@ -449,18 +449,18 @@ pub struct CiBoardView {
     query: Option<FilterLine<BoardItem<'static>>>,
     facets: facets::Picker,
     /// The values the session sent, for the filter's popup (NEX-179).
-    values: std::sync::Arc<ngt_core::complete::Values>,
+    values: std::sync::Arc<gic_core::complete::Values>,
     /// The scope (NEX-321): the session reads the board under it.
-    scope: ngt_core::scope::Active,
+    scope: gic_core::scope::Active,
     /// The scope the board on screen was read under.
-    read_under: ngt_core::scope::Active,
+    read_under: gic_core::scope::Active,
     passing: (usize, usize),
     /// Items a new read changed, not chosen yet, and their tints (NEX-259,
     /// founder 2026-11-02: the list's change marks, NEX-255).
     marks: std::collections::HashSet<Kept>,
     tints: std::collections::HashMap<Kept, (Change, Cell<Option<i64>>)>,
     /// The last known conflict answer of each PR's head (NEX-412).
-    merges: ngt_core::changes::Merges,
+    merges: gic_core::changes::Merges,
     /// The last read changed more items than `TINTS_AT_MOST`.
     burst: bool,
     /// The first read on its way (NEX-259).
@@ -519,7 +519,7 @@ impl CiBoardView {
             .is_some_and(|s| s.last_synced_at_ms.is_some())
         {
             changed.extend(
-                ngt_core::changes::of(
+                gic_core::changes::of(
                     old.mine.iter().map(|r| &r.pr),
                     board.mine.iter().map(|r| &r.pr),
                     self.now_ms.get(),
@@ -612,8 +612,8 @@ impl CiBoardView {
             query: None,
             facets: facets::Picker::default(),
             values: std::sync::Arc::default(),
-            scope: ngt_core::scope::Active::Off,
-            read_under: ngt_core::scope::Active::Off,
+            scope: gic_core::scope::Active::Off,
+            read_under: gic_core::scope::Active::Off,
             passing: (0, 0),
             marks: Default::default(),
             tints: Default::default(),
@@ -667,7 +667,7 @@ impl CiBoardView {
                 // reads them, so the two never disagree; none when they
                 // no longer put the PR on the board.
                 let ci = r.pr.details.as_ref().map(|d| d.ci(now));
-                if let Some((_, ci)) = ci.and_then(ngt_core::ci::board_rank) {
+                if let Some((_, ci)) = ci.and_then(gic_core::ci::board_rank) {
                     let runs = r.pr.details.as_ref().and_then(|d| d.runs);
                     let (_, word) = Self::pr_state(ci, runs);
                     let (mark, style) = Self::pr_mark(ci, runs, t);
@@ -762,13 +762,13 @@ impl CiBoardView {
                 let tip = &br.tip;
                 let short: String = tip.oid.chars().take(7).collect();
                 let mut head = vec![match tip.pr {
-                    ngt_core::landed::PrLink::Pr(n) => format!("{}#{n}", clean(&tip.repo)),
+                    gic_core::landed::PrLink::Pr(n) => format!("{}#{n}", clean(&tip.repo)),
                     _ => format!("{} {short}", clean(&tip.repo)),
                 }];
                 // The PR's author as landed names it, and its kind (NEX-376):
                 // a commit's author without PR facts is not known.
                 let (who, kind) = tip.pr_facts.as_ref().map_or(
-                    (tip.author_login.as_deref(), ngt_proto::AuthorKind::Unknown),
+                    (tip.author_login.as_deref(), gic_proto::AuthorKind::Unknown),
                     |f| (f.author_login.as_deref(), f.author_kind),
                 );
                 head.push(super::text::author(who, kind, ctx.me));
@@ -838,7 +838,7 @@ impl CiBoardView {
         }
     }
 
-    fn facet_data(&self) -> ngt_core::filter::Facets {
+    fn facet_data(&self) -> gic_core::filter::Facets {
         let mut items = Vec::new();
         if let Some(b) = &self.board {
             for row in &self.rows {
@@ -858,7 +858,7 @@ impl CiBoardView {
                 items.push(item);
             }
         }
-        ngt_core::filter::Facets::for_rows(&items, self.now_ms.get())
+        gic_core::filter::Facets::for_rows(&items, self.now_ms.get())
     }
 
     /// A step of the `/` filter (NEX-159).
@@ -879,7 +879,7 @@ impl CiBoardView {
         self.rows.get(self.list.at()).copied().filter(|r| r.item())
     }
 
-    fn pr_of(&self, row: Row) -> Option<&ngt_core::cache::PrSummary> {
+    fn pr_of(&self, row: Row) -> Option<&gic_core::cache::PrSummary> {
         let b = self.board.as_ref()?;
         match row {
             Row::Mine(i) => b.mine.get(i).map(|r| &r.pr),
@@ -1296,7 +1296,7 @@ impl CiBoardView {
     /// of other checks, or of a part of them, is not the PR's. While CI is
     /// pending the checks move, so a read older than the row's CI counts
     /// none, as the cache then does not say `running` (`runs_of_head!`).
-    fn counted(row: &BoardRow) -> Option<&ngt_core::cache::PrDetailView> {
+    fn counted(row: &BoardRow) -> Option<&gic_core::cache::PrDetailView> {
         let facts = row.pr.details.as_ref()?;
         let pending = facts.ci_state == Some(CiState::Pending);
         super::preview::current(&row.pr, row.detail.as_ref())
@@ -1305,7 +1305,7 @@ impl CiBoardView {
     }
 
     /// `✗ 2 ◉ 1 ✓ 41`, worst first: the checks by their marks, the
-    /// numbers that `ngt ci <PR>` gives. Checks that run, wait or are
+    /// numbers that `gic ci <PR>` gives. Checks that run, wait or are
     /// pending share a mark and a number; a skipped check has no result
     /// and no number. What does not fit `room` cells is a `⋯`. `age`: the
     /// counts of an old read end in ` (1h ago)`, in warn; where it does
@@ -1361,7 +1361,7 @@ impl CiBoardView {
     }
 
     /// `failed 2m ago`, `running, started 2m ago`.
-    fn status(o: Outcome, c: &ngt_core::cache::CheckRecord, now: i64) -> String {
+    fn status(o: Outcome, c: &gic_core::cache::CheckRecord, now: i64) -> String {
         let (word, when) = (checks::word(o, c), checks::when(o, c, now));
         match (o, when.is_empty()) {
             (_, true) => word,
@@ -1374,7 +1374,7 @@ impl CiBoardView {
     /// `waiting` only where a check run's own status says so (#876);
     /// else `pending`.
     fn pr_state(ci: CiState, runs: Option<Runs>) -> (bool, &'static str) {
-        match (ci, ngt_core::ci::unfinished(CiNow::Known(Some(ci)), runs)) {
+        match (ci, gic_core::ci::unfinished(CiNow::Known(Some(ci)), runs)) {
             (CiState::Failure | CiState::Error, _) => (true, "failing"),
             (_, Some(u)) => (false, u.word()),
             (_, None) => (false, "pending"),
@@ -1383,7 +1383,7 @@ impl CiBoardView {
 
     /// The mark of a PR's CI on the board: waiting has its own (#876).
     fn pr_mark(ci: CiState, runs: Option<Runs>, t: &crate::theme::Theme) -> (&'static str, Style) {
-        match ngt_core::ci::unfinished(CiNow::Known(Some(ci)), runs) {
+        match gic_core::ci::unfinished(CiNow::Known(Some(ci)), runs) {
             _ if Self::pr_state(ci, runs).0 => (t.icons.bad, t.alert),
             Some(Unfinished::Waiting) => (t.icons.expected, t.pending),
             _ => (t.icons.pending, t.pending),
@@ -1528,7 +1528,7 @@ impl CiBoardView {
     /// known, and how old its tip is says why. The tip's commit time, as
     /// the host said it: not when it was pushed.
     fn quiet_line(q: &QuietBranch, ctx: &Ctx<'_>) -> Line<'static> {
-        let days = ngt_core::landed::REACH.as_secs() / 86_400;
+        let days = gic_core::landed::REACH.as_secs() / 86_400;
         Line::styled(
             format!(
                 "   {} · not known: no landing in {days} days · last commit {}",
@@ -1550,7 +1550,7 @@ impl CiBoardView {
         if let Some(eta) = q.entry.eta_secs {
             state.push_str(&format!(
                 " · about {}",
-                ngt_core::time::age(eta.saturating_mul(1000) as i64, 0)
+                gic_core::time::age(eta.saturating_mul(1000) as i64, 0)
             ));
         }
         state
@@ -1799,7 +1799,7 @@ impl Component for CiBoardView {
         })
     }
 
-    fn place_note(&self, now_ms: i64, scope: &ngt_core::scope::Active) -> Option<String> {
+    fn place_note(&self, now_ms: i64, scope: &gic_core::scope::Active) -> Option<String> {
         let b = self.board.as_ref().filter(|_| self.read_under == *scope)?;
         let at = super::status::whole(b.mine_sync.as_ref())?;
         let failing = (b.mine.iter())
@@ -1820,7 +1820,7 @@ impl Component for CiBoardView {
         Some(VIEW_KEY.to_owned())
     }
 
-    fn chosen_pr(&self) -> Option<&ngt_core::cache::PrSummary> {
+    fn chosen_pr(&self) -> Option<&gic_core::cache::PrSummary> {
         self.chosen().and_then(|r| self.pr_of(r))
     }
 
@@ -1886,7 +1886,7 @@ impl Component for CiBoardView {
     /// The chosen row and the rows ahead of it, PRs only (NEX-94, #460):
     /// a branch row has no PR to read.
     fn wants_prefetch(&mut self) -> Option<Command> {
-        use ngt_core::cache::PrefetchWant;
+        use gic_core::cache::PrefetchWant;
         let ahead = self.prefetch.rows(Some(self.list.at()), self.rows.len());
         let want: Vec<PrefetchWant> = ahead
             .into_iter()

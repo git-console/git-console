@@ -8,7 +8,7 @@ actionable.
 ## Learned so far
 - `--after` and `--limit` are global flags (`Cli` in
   `crates/cli/src/lib.rs`): a command that pages (`pr threads`, `xray
-  pr`) reads them in `ngt_cli::run` and refuses the ones it does not
+  pr`) reads them in `gic_cli::run` and refuses the ones it does not
   take. An MCP read that can pass 64 KiB needs a paging argument; the
   refusal names only the tool's own arguments (`too_large_remediation`,
   NEX-228). `xray pr` cursors bind to the head, the last oid printed and the
@@ -17,7 +17,7 @@ actionable.
   `format!("{:>3}", v["n"])` does not pad. Take the number out first.
 - Every command of the grammar runs in the shell since `ci` and `ci
   <PR>` did (NEX-403): no CLI command returns `not_implemented` now.
-  A test that needs a command that fails without a cache uses `ngt ci
+  A test that needs a command that fails without a cache uses `gic ci
   <PR>` (no cache and no token: `auth`, 3).
 - The feed flags live in `FeedFlags` (flattened into `Cli`, global and
   hidden on the root). `place_feed_flags` gives every command its own
@@ -41,7 +41,7 @@ actionable.
 - A new command gets 1 to 3 examples in `after_long_help` (NEX-245):
   `every_command_has_examples_that_parse` parses each one. A review
   write shows the dry run, then `--confirm PLAN_ID`. Never `after_help`:
-  the TUI bar's short help would show `ngt …` lines.
+  the TUI bar's short help would show `gic …` lines.
 - A new command that names one PR goes into `Command::pr_arg_mut`
   (bare numbers take their repo from `GH_REPO` or the folder, NEX-245),
   and its meta gets `repo_from` (`feeds::note_repo_from`). One that

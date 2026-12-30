@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "job_log(IconSet::Unicode).screen(80, 24)"
 ---
-" ngt · ccccccc runs › log test (linux)                             job finished "
+" gic · ccccccc runs › log test (linux)                             job finished "
 " test (linux) org/web-app@ccccccc · Tests · failing job 1 of 3 · next: test (ma⋯"
 " 29 lines · error 1 of 3                                                        "
 "                                                                                "

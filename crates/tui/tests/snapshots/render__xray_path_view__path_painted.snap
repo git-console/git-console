@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "super::diff_view::painted(&h, 120, 40)"
 ---
- ngt · path src/session/refresh.rs                                                                       synced 20m ago
+ gic · path src/session/refresh.rs                                                                       synced 20m ago
 ccccc
 
   CONTEXT                       NAVIGATE              ACT             VIEW             GO TO           MORE

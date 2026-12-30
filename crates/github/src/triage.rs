@@ -10,12 +10,12 @@
 //! that walk is cut at the repo's limit, a second walk reads those with
 //! the intake label at any age, with a limit of its own.
 
-use ngt_core::issues::Actor;
-use ngt_core::triage::{
+use gic_core::issues::Actor;
+use gic_core::triage::{
     Act, Can, RepoAsk, RepoNow, RepoRead, Said, Suggestion, TriageFacts, TriageIssue,
 };
-use ngt_core::{Error, Result};
-use ngt_proto::Host;
+use gic_core::{Error, Result};
+use gic_proto::Host;
 use serde::Deserialize;
 
 use crate::search::{PageInfo, author_kind};
@@ -99,7 +99,7 @@ macro_rules! issues_server {
 }
 
 /// `ISSUES` for a GitHub Enterprise Server with no issue fields (3.19,
-/// 3.20) or whose version ngt does not know.
+/// 3.20) or whose version gic does not know.
 pub const ISSUES_SERVER: &str = issues_server!("");
 /// `ISSUES` for GHES 3.21: issue fields with no multi select (#614).
 pub const ISSUES_GHES_3_21: &str = issues_server!(" ...IssueFields", "issue_fields_3_21.graphql");
@@ -267,7 +267,7 @@ async fn batch(
         .collect()
 }
 
-fn repo_of(host: &Host, n: RepoNode) -> Result<ngt_core::triage::TriageRepo> {
+fn repo_of(host: &Host, n: RepoNode) -> Result<gic_core::triage::TriageRepo> {
     let bad = |what: &str| bad(host, what);
     let labels = n.labels.ok_or_else(|| bad("labels"))?;
     let mut names: Vec<String> = labels.nodes.into_iter().flatten().map(|l| l.name).collect();
@@ -276,8 +276,8 @@ fn repo_of(host: &Host, n: RepoNode) -> Result<ngt_core::triage::TriageRepo> {
             names.push(l.name);
         }
     }
-    Ok(ngt_core::triage::TriageRepo {
-        repo: ngt_core::cache::RepoRecord {
+    Ok(gic_core::triage::TriageRepo {
+        repo: gic_core::cache::RepoRecord {
             db_id: n.database_id.ok_or_else(|| bad("repo ID"))?,
             node_id: n.id.ok_or_else(|| bad("repo node ID"))?,
             full_name: n.name_with_owner.ok_or_else(|| bad("repo name"))?,
@@ -454,7 +454,7 @@ fn facts(host: &Host, n: &mut TriageNode) -> Result<TriageFacts> {
             })
         })
         .collect::<Result<Vec<_>>>()?;
-    // An event of a kind ngt does not know, or with no time, is left out:
+    // An event of a kind gic does not know, or with no time, is left out:
     // the count then says more were not read.
     let act_list: Vec<Act> = acts
         .nodes
@@ -726,8 +726,8 @@ mod tests {
         let found = repo(&answer);
         assert_eq!((found.labels_total, found.labels.len()), (747, 102));
         assert!(!found.labels_whole());
-        let rules = |r: &ngt_core::triage::TriageRepo| {
-            ngt_core::triage::Rules::of(&ngt_core::triage::TriageConfig::default(), r, None)
+        let rules = |r: &gic_core::triage::TriageRepo| {
+            gic_core::triage::Rules::of(&gic_core::triage::TriageConfig::default(), r, None)
         };
         let r = rules(&found);
         assert_eq!(r.intake.as_deref(), Some("triage-needed"));
@@ -751,9 +751,9 @@ mod tests {
             .match_indices("label(name: \"")
             .map(|(at, lead)| REPOS[at + lead.len()..].split('"').next().unwrap())
             .collect();
-        let known: Vec<&str> = ngt_core::triage::INTAKE_LABELS
+        let known: Vec<&str> = gic_core::triage::INTAKE_LABELS
             .iter()
-            .chain(ngt_core::triage::NEEDS_INFO_LABELS)
+            .chain(gic_core::triage::NEEDS_INFO_LABELS)
             .copied()
             .collect();
         assert_eq!(asked, known);

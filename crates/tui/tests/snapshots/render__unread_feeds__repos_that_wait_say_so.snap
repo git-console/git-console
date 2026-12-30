@@ -2,11 +2,11 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(80, 24)"
 ---
-" ngt  PRs  Q queue  I issues  L landed  M CI  [activity]         not all synced "
+" gic  PRs  Q queue  I issues  L landed  M CI  [activity]         not all synced "
 " Activity · 3 repos · last 7 days · 0 events                                    "
 " [1 Events 0]  2 By PR 0   ──────────────────────────────────────────────────── "
 "   Nothing read yet: 3 repos wait.                                              "
-"   ngt reads the newest events of each repo first, then their history.          "
+"   gic reads the newest events of each repo first, then their history.          "
 "                                                                                "
 "                                                                                "
 "                                                                                "

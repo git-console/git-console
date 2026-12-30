@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Soak of Follow on public repos (NEX-438, docs/specs/follow.md, section 6).
 
-    scripts/follow_soak.py run    NGT DIR [--days 7]   follow, watch, compare
+    scripts/follow_soak.py run    GIC DIR [--days 7]   follow, watch, compare
     scripts/follow_soak.py report DIR                  what it found
 
-`run` keeps `ngt watch mine` going on a scratch cache, follows new public
+`run` keeps `gic watch mine` going on a scratch cache, follows new public
 PRs a few times a day, and compares each event of the change log with
 GitHub. The comparison asks GitHub itself (`gh api`) and shares no code
-with ngt. It also looks for what ngt missed: merges, closes, queue
+with gic. It also looks for what gic missed: merges, closes, queue
 events, releases and CI on main that GitHub knows and the log does not.
 It does not look for missed reverts.
 
@@ -52,11 +52,11 @@ CHECK_MS = HOUR // 4
 MISSING_MS = 6 * HOUR
 # An event is compared once this old: GitHub's own answers settle.
 SETTLE_MS = 10 * 60_000
-# How late ngt may be before a fact counts as missed: someone else's PR
+# How late gic may be before a fact counts as missed: someone else's PR
 # has its details read once an hour, under a cap (section 2).
 LATE_MS = 4 * HOUR
 OPEN_MAX = 120
-# How often ngt reads the detail of a followed PR that no list reads.
+# How often gic reads the detail of a followed PR that no list reads.
 DETAIL_MS = HOUR
 GOOD = {"SUCCESS", "NEUTRAL", "SKIPPED"}
 BAD = {"FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ACTION_REQUIRED", "ERROR"}
@@ -77,7 +77,7 @@ def iso(at):
 
 
 class NotNow(Exception):
-    """GitHub did not answer. Says nothing about ngt."""
+    """GitHub did not answer. Says nothing about gic."""
 
 
 # An answer of another shape than asked for: a deleted PR, a moved repo.
@@ -274,7 +274,7 @@ def compare(event, repo, number):
         if every is None:
             return LOOK, "the commit is gone"
         # A commit inside a push of several has no run of its own: CI ran on
-        # the push's newest commit, and ngt takes that one's (cli.md, NEX-335;
+        # the push's newest commit, and gic takes that one's (cli.md, NEX-335;
         # astral-sh/uv 20b5dd7, 2026-12-16).
         tip = subject
         if kind.startswith("main") and not every and rollup(repo, subject) is None:
@@ -285,18 +285,18 @@ def compare(event, repo, number):
                     every, tip = found, c["sha"]
                     break
         want = "failed" if kind.endswith("failed") else "passed"
-        # ngt saw the state at its last read, up to 5 minutes before the
+        # gic saw the state at its last read, up to 5 minutes before the
         # pass for its own reads and up to an hour for a detail.
         said = {ci_at(every, seen - back)[0] for back in (0, 60_000, 180_000, 360_000, 900_000, HOUR)}
         ends = [e for _, _, e, _ in every if e]
         if want in said and kind.startswith("main") and ends and max(ends) < event["began_ms"] - OLD_MS:
             return WRONG, f"old news: its checks ended {iso(max(ends))}, followed {iso(event['began_ms'])}"
         # A PR's own checks: GitHub's rollup counts a cancelled one as a
-        # failure, and ngt says what GitHub says (renovatebot/renovate#48853).
+        # failure, and gic says what GitHub says (renovatebot/renovate#48853).
         # CI on main has the founder's rule: a cancelled check is no failure.
         if kind == "checks_failed" and "cancelled" in said:
             return OK, "cancelled checks, as GitHub's rollup counts them"
-        # A PR's head: GitHub's rollup is what ngt shows, and a rollup of a
+        # A PR's head: GitHub's rollup is what gic shows, and a rollup of a
         # fixed commit changes only by a re-run.
         if kind.startswith("checks") and rollup(repo, subject) == {"failed": "FAILURE", "passed": "SUCCESS"}[want]:
             return OK, "as GitHub's rollup says"
@@ -391,11 +391,11 @@ def missing(change, repo, number, have, began, now):
 
 
 class Soak:
-    def __init__(self, ngt, dir_):
-        self.ngt, self.dir = ngt, dir_
-        self.env = {k: os.environ[k] for k in ("PATH", "HOME", "USER", "LANG", "TMPDIR", "NGT_LOG") if k in os.environ}
-        self.env |= {f"NGT_{k.upper()}_DIR": str(dir_ / k) for k in ("config", "cache", "state")}
-        self.env |= {"GH_BROWSER": "/usr/bin/true", "NGT_NO_UPDATE_NOTIFIER": "1", "GH_TELEMETRY": "0"}
+    def __init__(self, gic, dir_):
+        self.gic, self.dir = gic, dir_
+        self.env = {k: os.environ[k] for k in ("PATH", "HOME", "USER", "LANG", "TMPDIR", "GIC_LOG") if k in os.environ}
+        self.env |= {f"GIC_{k.upper()}_DIR": str(dir_ / k) for k in ("config", "cache", "state")}
+        self.env |= {"GH_BROWSER": "/usr/bin/true", "GIC_NO_UPDATE_NOTIFIER": "1", "GH_TELEMETRY": "0"}
         self.db = sqlite3.connect(dir_ / "soak.db")
         self.db.executescript(
             """CREATE TABLE IF NOT EXISTS verdicts (seq INTEGER PRIMARY KEY, pr TEXT, kind TEXT, subject TEXT,
@@ -414,7 +414,7 @@ class Soak:
             f.write(line + "\n")
 
     def call(self, *args):
-        return subprocess.run([self.ngt, *args], env=self.env, capture_output=True, text=True, timeout=300)
+        return subprocess.run([self.gic, *args], env=self.env, capture_output=True, text=True, timeout=300)
 
     def cache(self):
         found = sorted(self.dir.glob("cache/**/cache.db"))
@@ -451,7 +451,7 @@ class Soak:
                     self.cursor = record["next"]
         args = ["watch", "mine", "--timeout", "7200"] + (["--after", self.cursor] if self.cursor else [])
         with open(last, "a") as out, open(self.dir / "watch.err", "a") as err:
-            self.watch = subprocess.Popen([self.ngt, *args], env=self.env, stdout=out, stderr=err)
+            self.watch = subprocess.Popen([self.gic, *args], env=self.env, stdout=out, stderr=err)
         self.log("watch mine started" + (" from its last cursor" if self.cursor else ""))
 
     def feed(self):
@@ -588,7 +588,7 @@ class Soak:
             config.write_text("[changes]\nrepos = []\n\n[alerts]\non = []\n\n[safety]\nread_only = true\n")
             first = self.call("pr", "show", "cli/cli#1", "--sync", "--json")
             if first.returncode:
-                raise SystemExit(f"ngt cannot read GitHub: exit {first.returncode}")
+                raise SystemExit(f"gic cannot read GitHub: exit {first.returncode}")
             self.did("start")
         start = self.db.execute("SELECT at_ms FROM done WHERE what = 'start'").fetchone()[0]
         steps = [("feed", FEED_MS, self.feed), ("check", CHECK_MS, self.check),
@@ -642,7 +642,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="what", required=True)
     run = sub.add_parser("run")
-    run.add_argument("ngt", type=Path)
+    run.add_argument("gic", type=Path)
     run.add_argument("dir", type=Path)
     run.add_argument("--days", type=float, default=7)
     sub.add_parser("report").add_argument("dir", type=Path)
@@ -650,7 +650,7 @@ def main():
     if args.what == "report":
         return report(args.dir)
     args.dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-    return Soak(str(args.ngt.resolve()), args.dir.resolve()).run(args.days)
+    return Soak(str(args.gic.resolve()), args.dir.resolve()).run(args.days)
 
 
 if __name__ == "__main__":

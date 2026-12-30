@@ -117,7 +117,7 @@ impl<P: Provider + Send + Sync> Session<P> {
     /// Take back staged decisions, and restore the ones they replaced.
     pub(super) async fn triage_unstage(
         &mut self,
-        items: Vec<(ngt_proto::IssueId, Option<crate::triage::Staged>)>,
+        items: Vec<(gic_proto::IssueId, Option<crate::triage::Staged>)>,
     ) -> bool {
         let Some((cache, _)) = self.shown.clone() else {
             return true;
@@ -133,7 +133,7 @@ impl<P: Provider + Send + Sync> Session<P> {
     /// Snooze issues, each at its activity.
     pub(super) async fn triage_snooze(
         &self,
-        items: Vec<(ngt_proto::IssueId, i64, String)>,
+        items: Vec<(gic_proto::IssueId, i64, String)>,
     ) -> bool {
         let Some((cache, _)) = self.shown.clone() else {
             return true;
@@ -149,7 +149,7 @@ impl<P: Provider + Send + Sync> Session<P> {
     }
 
     /// "Needs info" was sent on an issue.
-    pub(super) async fn triage_asked(&self, id: ngt_proto::IssueId) -> bool {
+    pub(super) async fn triage_asked(&self, id: gic_proto::IssueId) -> bool {
         let Some((cache, _)) = self.shown.clone() else {
             return true;
         };
@@ -213,7 +213,7 @@ impl<P: Provider + Send + Sync> Session<P> {
     /// not read.
     pub(super) async fn triage_prepare<'a>(
         &mut self,
-        only: Option<ngt_proto::IssueId>,
+        only: Option<gic_proto::IssueId>,
     ) -> std::result::Result<Pending<'a, P>, Box<Update>>
     where
         P: 'a,
@@ -300,7 +300,7 @@ impl<P: Provider + Send + Sync> Session<P> {
     pub(super) fn triage_send<'a>(
         &mut self,
         batch: Arc<crate::triage::Batch>,
-        held: Vec<ngt_proto::IssueId>,
+        held: Vec<gic_proto::IssueId>,
     ) -> std::result::Result<Pending<'a, P>, Box<Update>>
     where
         P: 'a,

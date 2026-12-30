@@ -16,7 +16,10 @@ installers = ["shell", "powershell", "homebrew"]
 # the shell completions and skips when the tap's token is not set
 # (docs/releasing.md).
 publish-jobs = ["./publish-homebrew"]
-tap = "torbenlabs97/homebrew-ngt"
+tap = "git-console/homebrew-tap"
+# `git console` runs the same binary: git looks for `git-console` on the
+# PATH (ADR 0043).
+bin-aliases = { gic = ["git-console"] }
 # Target platforms to build apps for (Rust target-triple syntax)
 targets = ["aarch64-apple-darwin", "x86_64-apple-darwin", "aarch64-unknown-linux-musl", "x86_64-unknown-linux-musl", "x86_64-pc-windows-msvc"]
 # Path that installers should place binaries in

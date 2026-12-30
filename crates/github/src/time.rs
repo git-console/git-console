@@ -3,12 +3,12 @@
 
 /// Unix milliseconds as `YYYY-MM-DDTHH:MM:SSZ`, UTC; the fraction is cut.
 pub fn format_ms(ms: i64) -> String {
-    let (day, start) = ngt_core::landed::utc_day(ms);
+    let (day, start) = gic_core::landed::utc_day(ms);
     let s = (ms - start) / 1000;
     format!("{day}T{:02}:{:02}:{:02}Z", s / 3600, s / 60 % 60, s % 60)
 }
 
-pub use ngt_core::time::parse_ms;
+pub use gic_core::time::parse_ms;
 
 #[cfg(test)]
 mod tests {

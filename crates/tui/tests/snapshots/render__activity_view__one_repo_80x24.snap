@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "one_repo(IconSet::Unicode, \"\").screen(80, 24)"
 ---
-" ngt · activity                                               ✗ failed · 2m ago "
+" gic · activity                                               ✗ failed · 2m ago "
 " Activity · ✦ 4 new since you looked 3h ago · repo cli/cli · last 7 days · 2    "
 " events                                                                         "
 " ✗ 1 repo failed to sync · 312 branch events hidden (--type branch)             "

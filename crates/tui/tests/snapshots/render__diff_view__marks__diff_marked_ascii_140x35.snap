@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "two_marked(Theme::new(IconSet::Ascii, false)).screen(140, 35)"
 ---
-" ngt · Needs my review > #4812 > diff   marked here · sent on leave                                                           synced 2m ago "
+" gic · Needs my review > #4812 > diff   marked here · sent on leave                                                           synced 2m ago "
 "                                                                                                                                            "
 "  CONTEXT                       NAVIGATE                  ACT                 VIEW                 GO TO               MORE                 "
 "  account  torben@github.com    j/k scroll                a thread            /   filter           : command           n/N   threads        "

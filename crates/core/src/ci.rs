@@ -2,12 +2,12 @@
 //! (NEX-75). From 2026-10-01 GitHub deletes checks, runs and statuses
 //! older than a repo's retention (default 90 days; any repo, public or
 //! private, can set down to 1 day). After that, "no checks" for an old
-//! commit is not a fact: the history may be gone. ngt says "unknown".
+//! commit is not a fact: the history may be gone. gic says "unknown".
 
 /// A day, in ms.
 pub const DAY_MS: i64 = 86_400_000;
 
-/// A repo's retention as far as ngt knows it. The default: not read.
+/// A repo's retention as far as gic knows it. The default: not read.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Retention {
     /// Read from the host; `None` when it could not be read.
@@ -33,12 +33,12 @@ impl Retention {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CiNow {
     /// The host's rollup; `None`: no checks.
-    Known(Option<ngt_proto::CiState>),
+    Known(Option<gic_proto::CiState>),
     Unknown(Why),
 }
 
 /// CI that has not finished, in the words of `ci:` (#876). Running and
-/// waiting come only from what ngt read: a check run's own status, or
+/// waiting come only from what gic read: a check run's own status, or
 /// the workflows that wait for approval.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unfinished {
@@ -70,7 +70,7 @@ impl Unfinished {
 /// `PrDetailsView::runs`). `None`: CI finished, or is not known.
 pub fn unfinished(ci: CiNow, runs: Option<crate::checks::Runs>) -> Option<Unfinished> {
     use crate::checks::Runs;
-    use ngt_proto::CiState;
+    use gic_proto::CiState;
     match ci {
         CiNow::Known(Some(CiState::Expected)) => Some(Unfinished::Waiting),
         CiNow::Known(Some(CiState::Pending)) => Some(match runs {
@@ -86,7 +86,7 @@ pub fn unfinished(ci: CiNow, runs: Option<crate::checks::Runs>) -> Option<Unfini
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HeadCi {
     /// The host's rollup; `None` with `known`: no checks.
-    pub state: Option<ngt_proto::CiState>,
+    pub state: Option<gic_proto::CiState>,
     /// The last answer said what the head's CI is.
     pub known: bool,
     /// Workflows that wait for approval on the head; `None`: not read for
@@ -105,7 +105,7 @@ impl HeadCi {
     /// "expected": their checks never ran (NEX-89). With no answer about
     /// them for this head, passing and "no checks" are unknown (#658).
     pub fn at(&self, now_ms: i64) -> CiNow {
-        use ngt_proto::CiState;
+        use gic_proto::CiState;
         match self.state {
             _ if !self.known => CiNow::Unknown(Why::NotRead),
             Some(CiState::Success) | None if self.waits() => CiNow::Known(Some(CiState::Expected)),
@@ -131,7 +131,7 @@ impl HeadCi {
 /// name (#766). The newer read decides. A rollup with no such check for
 /// workflows that wait for approval is never "passing" or "no checks".
 pub fn linked(
-    rollup: Option<Option<ngt_proto::CiState>>,
+    rollup: Option<Option<gic_proto::CiState>>,
     row: Option<&HeadCi>,
     now_ms: i64,
 ) -> CiNow {
@@ -140,7 +140,7 @@ pub fn linked(
     }
     match rollup {
         None => CiNow::Unknown(Why::NotRead),
-        Some(Some(ngt_proto::CiState::Success) | None) => CiNow::Unknown(Why::NotChecked),
+        Some(Some(gic_proto::CiState::Success) | None) => CiNow::Unknown(Why::NotChecked),
         Some(Some(s)) => CiNow::Known(Some(s)),
     }
 }
@@ -148,12 +148,12 @@ pub fn linked(
 /// Why CI is unknown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Why {
-    /// The last answer did not say (not for the head, or a value ngt does
+    /// The last answer did not say (not for the head, or a value gic does
     /// not know).
     NotRead,
     /// No checks, but the head is older than the repo keeps CI history.
     MayHaveExpired,
-    /// The rollup says passing or no checks, and ngt did not read the
+    /// The rollup says passing or no checks, and gic did not read the
     /// workflows that wait for approval on this head yet (#658).
     NotChecked,
     /// As `NotChecked`, but the read could not count them (more check
@@ -241,7 +241,7 @@ pub struct CiBoard {
     /// first.
     pub red: Vec<BranchRow>,
     /// Default branches whose newest settled CI passed only on a retry
-    /// that ngt saw: green now, with evidence of a failure first.
+    /// that gic saw: green now, with evidence of a failure first.
     pub retried: Vec<BranchRow>,
     /// Repos of my world with a landed sync, and those whose default
     /// branch has no settled CI in its newest landings.
@@ -272,7 +272,7 @@ pub struct CiBoard {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoardRow {
     pub pr: crate::cache::PrSummary,
-    pub ci: ngt_proto::CiState,
+    pub ci: gic_proto::CiState,
     /// The last detail read: its checks name what fails.
     pub detail: Option<crate::cache::PrDetailView>,
 }
@@ -416,8 +416,8 @@ pub struct QueueRow {
 
 /// Whether a PR's CI belongs on the board, and its group: failing, then
 /// running, then waiting for approval.
-pub fn board_rank(ci: CiNow) -> Option<(u8, ngt_proto::CiState)> {
-    use ngt_proto::CiState::{Error, Expected, Failure, Pending};
+pub fn board_rank(ci: CiNow) -> Option<(u8, gic_proto::CiState)> {
+    use gic_proto::CiState::{Error, Expected, Failure, Pending};
     match ci {
         CiNow::Known(Some(s @ (Failure | Error))) => Some((0, s)),
         CiNow::Known(Some(s @ Pending)) => Some((1, s)),
@@ -438,7 +438,7 @@ pub const BRANCH_ROWS_DEEP: usize = 200;
 /// update first) and their stored details.
 pub fn mine(
     prs: Vec<crate::cache::PrSummary>,
-    details: &std::collections::HashMap<ngt_proto::PrId, crate::cache::PrDetailView>,
+    details: &std::collections::HashMap<gic_proto::PrId, crate::cache::PrDetailView>,
     now_ms: i64,
 ) -> (Vec<BoardRow>, usize, Vec<QueueRow>) {
     let mut unknown = 0;
@@ -630,7 +630,7 @@ mod board_tests {
     use super::*;
     use crate::cache::{PrDetailView, PrDetailsView, PrSummary};
     use crate::landed::{Ci, LandedRow, PrLink, RedWorkflow, Release, RevertLink};
-    use ngt_proto::{CiState, Host, PrId, PrRef, PrState};
+    use gic_proto::{CiState, Host, PrId, PrRef, PrState};
     use std::collections::HashMap;
 
     const NOW: i64 = 1_790_000_000_000;
@@ -723,7 +723,7 @@ mod board_tests {
             },
             title: format!("PR {number}"),
             author_login: Some("me".into()),
-            author_kind: ngt_proto::AuthorKind::User,
+            author_kind: gic_proto::AuthorKind::User,
             state: PrState::Open,
             is_draft: false,
             labels: vec![],
@@ -942,7 +942,7 @@ mod board_tests {
     /// first red commit of the workflow red the longest; with no green
     /// run stored, since at least the runs' reach. Running and unknown CI
     /// settle nothing; a branch with none settled is not known, never
-    /// green. A green tip that passed on a retry ngt saw is apart.
+    /// green. A green tip that passed on a retry gic saw is apart.
     #[test]
     fn red_branches_say_since_when_and_unknown_is_never_green() {
         let mut tip = landed("o/app", 'b', NOW - HOUR, Ci::Fail);

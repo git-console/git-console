@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use ngt_proto::{Host, PrId, PrRef};
+use gic_proto::{Host, PrId, PrRef};
 
 use super::*;
 use crate::landed::PrLink;

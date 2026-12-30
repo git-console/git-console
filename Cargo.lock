@@ -765,6 +765,128 @@ dependencies = [
 ]
 
 [[package]]
+name = "gic-cli"
+version = "0.0.0"
+dependencies = [
+ "clap",
+ "gic-core",
+ "gic-proto",
+ "insta",
+ "jiff",
+ "serde_json",
+ "tracing",
+]
+
+[[package]]
+name = "gic-core"
+version = "0.0.0"
+dependencies = [
+ "clap",
+ "gic-proto",
+ "insta",
+ "proptest",
+ "pulldown-cmark",
+ "rusqlite",
+ "rustix",
+ "schemars",
+ "serde",
+ "serde-saphyr",
+ "serde_ignored",
+ "serde_json",
+ "shlex",
+ "similar 2.7.0",
+ "syntect",
+ "thiserror",
+ "tokio",
+ "toml",
+ "toml_edit",
+ "tracing",
+ "two-face",
+]
+
+[[package]]
+name = "gic-github"
+version = "0.0.0"
+dependencies = [
+ "gic-core",
+ "gic-proto",
+ "httpmock",
+ "reqwest",
+ "rustls",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "gic-mcp"
+version = "0.0.0"
+dependencies = [
+ "clap",
+ "gic-cli",
+ "gic-core",
+ "insta",
+ "rmcp",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "gic-proto"
+version = "0.0.0"
+dependencies = [
+ "thiserror",
+]
+
+[[package]]
+name = "gic-tui"
+version = "0.0.0"
+dependencies = [
+ "crossterm",
+ "futures-core",
+ "gic-core",
+ "gic-proto",
+ "gungraun",
+ "insta",
+ "jiff",
+ "ratatui",
+ "rustix",
+ "tokio",
+ "tracing",
+ "tui-input",
+]
+
+[[package]]
+name = "git-console"
+version = "0.0.0"
+dependencies = [
+ "clap",
+ "clap_complete",
+ "crossterm",
+ "futures-core",
+ "gic-cli",
+ "gic-core",
+ "gic-github",
+ "gic-mcp",
+ "gic-proto",
+ "gic-tui",
+ "httpmock",
+ "insta",
+ "jiff",
+ "ratatui",
+ "rustix",
+ "secrecy",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "vt100",
+]
+
+[[package]]
 name = "granit-parser"
 version = "3.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1421,128 +1543,6 @@ name = "multiversion_no_op"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
-
-[[package]]
-name = "ngt"
-version = "0.0.0"
-dependencies = [
- "clap",
- "clap_complete",
- "crossterm",
- "futures-core",
- "httpmock",
- "insta",
- "jiff",
- "ngt-cli",
- "ngt-core",
- "ngt-github",
- "ngt-mcp",
- "ngt-proto",
- "ngt-tui",
- "ratatui",
- "rustix",
- "secrecy",
- "serde_json",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "vt100",
-]
-
-[[package]]
-name = "ngt-cli"
-version = "0.0.0"
-dependencies = [
- "clap",
- "insta",
- "jiff",
- "ngt-core",
- "ngt-proto",
- "serde_json",
- "tracing",
-]
-
-[[package]]
-name = "ngt-core"
-version = "0.0.0"
-dependencies = [
- "clap",
- "insta",
- "ngt-proto",
- "proptest",
- "pulldown-cmark",
- "rusqlite",
- "rustix",
- "schemars",
- "serde",
- "serde-saphyr",
- "serde_ignored",
- "serde_json",
- "shlex",
- "similar 2.7.0",
- "syntect",
- "thiserror",
- "tokio",
- "toml",
- "toml_edit",
- "tracing",
- "two-face",
-]
-
-[[package]]
-name = "ngt-github"
-version = "0.0.0"
-dependencies = [
- "httpmock",
- "ngt-core",
- "ngt-proto",
- "reqwest",
- "rustls",
- "secrecy",
- "serde",
- "serde_json",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "ngt-mcp"
-version = "0.0.0"
-dependencies = [
- "clap",
- "insta",
- "ngt-cli",
- "ngt-core",
- "rmcp",
- "serde_json",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "ngt-proto"
-version = "0.0.0"
-dependencies = [
- "thiserror",
-]
-
-[[package]]
-name = "ngt-tui"
-version = "0.0.0"
-dependencies = [
- "crossterm",
- "futures-core",
- "gungraun",
- "insta",
- "jiff",
- "ngt-core",
- "ngt-proto",
- "ratatui",
- "rustix",
- "tokio",
- "tracing",
- "tui-input",
-]
 
 [[package]]
 name = "nix"

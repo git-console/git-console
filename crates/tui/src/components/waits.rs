@@ -3,10 +3,10 @@
 //! view and the Following tab's preview draw it through this one
 //! function, so the words are the same in both.
 
-use ngt_core::main_ci_time::{self as main_ci, Expected};
-use ngt_core::release_rhythm::{self as rhythm, Rhythm};
-use ngt_core::review_wait::{self as review, Wait};
-use ngt_core::standing::Stage;
+use gic_core::main_ci_time::{self as main_ci, Expected};
+use gic_core::release_rhythm::{self as rhythm, Rhythm};
+use gic_core::review_wait::{self as review, Wait};
+use gic_core::standing::Stage;
 use ratatui::text::Span;
 
 use super::text::{clean, width};

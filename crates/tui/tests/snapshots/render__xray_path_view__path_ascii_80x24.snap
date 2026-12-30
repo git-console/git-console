@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "shown(IconSet::Ascii).screen(80, 24)"
 ---
-" ngt · path src/session/refresh.rs                               synced 20m ago "
+" gic · path src/session/refresh.rs                               synced 20m ago "
 " org/api-gateway src/session/refresh.rs                                         "
 " a file on main · renames are not followed                                      "
 "                                                                                "

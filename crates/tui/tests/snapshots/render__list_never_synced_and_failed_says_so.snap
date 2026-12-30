@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "Harness::new(IconSet::Unicode).with(view).screen(80, 12)"
 ---
-" ngt  [PRs]  Q queue  I issues  L landed  M CI  A activity             ✗ failed "
+" gic  [PRs]  Q queue  I issues  L landed  M CI  A activity             ✗ failed "
 " [1 Needs my review ?]  2 My PRs ?   3 ?   4 ?   ── sort: updated ▾ ────────────"
 " ! sync failed 1m ago: cannot reach github.com: timed out                       "
 "   Not read yet · the last sync failed · r retries                              "

@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "shown(IconSet::Unicode).screen(80, 24)"
 ---
-" ngt · landed › ccccccc runs                                    synced just now "
+" gic · landed › ccccccc runs                                    synced just now "
 " ccccccc Hotfix: header height · org/web-app                                    "
 " RUNS 1 failing, 1 running, 1 not known, 3 passing                              "
 "                                                                                "

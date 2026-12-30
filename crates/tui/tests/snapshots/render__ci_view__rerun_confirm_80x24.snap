@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "asked().screen(80, 24)"
 ---
-" ngt · Needs my review › #4812 checks                             synced 1m ago "
+" gic · Needs my review › #4812 checks                             synced 1m ago "
 " org/api-gateway#4812 Fix token refresh race in session middleware              "
 " CHECKS 1 failed, 1 running · 2 passed · 2 skipped · 1 replaced run not         "
 "        counted · as of 1m ago                                                  "

@@ -1,6 +1,6 @@
 use super::*;
 use crate::standing::Stage;
-use ngt_proto::ReviewDecision;
+use gic_proto::ReviewDecision;
 
 const MIN: i64 = 60_000;
 const HOUR: i64 = 3_600_000;

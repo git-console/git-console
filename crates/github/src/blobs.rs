@@ -10,9 +10,9 @@
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
-use ngt_core::diff::Blob;
-use ngt_core::xray::version_diff::{BlobAt, Fetched};
-use ngt_core::{Error, Result};
+use gic_core::diff::Blob;
+use gic_core::xray::version_diff::{BlobAt, Fetched};
+use gic_core::{Error, Result};
 use serde::Deserialize;
 
 use crate::client::Client;
@@ -64,7 +64,7 @@ pub async fn blobs(
     Ok(out)
 }
 
-/// A blob node as ngt knows it; `None`: not a blob, or a shape ngt does
+/// A blob node as gic knows it; `None`: not a blob, or a shape gic does
 /// not know (unknown, never empty).
 fn blob_of(n: Node) -> Option<Blob> {
     match (n.is_truncated, n.is_binary, n.text) {
@@ -111,7 +111,7 @@ struct TreeEntry {
 /// encoding as text with replacement characters and `isBinary: false`
 /// (git/git `t/t3900/ISO8859-1.txt`: 15 bytes, 24 bytes of text): a
 /// text whose length is not the blob's size is not UTF-8 text. CRLF
-/// files keep their size. `None`: not a blob, or a shape ngt does not
+/// files keep their size. `None`: not a blob, or a shape gic does not
 /// know.
 fn fetched_of(n: AtNode) -> Option<Fetched> {
     match (n.is_truncated, n.is_binary, n.text, n.byte_size) {

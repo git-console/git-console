@@ -122,11 +122,11 @@ jobs:
         # Valgrind 3.22 can load no symbols for the bench (#410, report
         # 51). A count of 0 means Valgrind measured nothing; the caps
         # would pass it, so fail here.
-        # `-p ngt` too: Cargo then gives the dependencies the features of
+        # `-p git-console` too: Cargo then gives the dependencies the features of
         # the wall-time step, and that step uses this build (NEX-359).
         run: |
           set -o pipefail
-          bin=$(cargo bench --locked -p ngt-tui -p ngt --bench frame --no-run --message-format=json \
+          bin=$(cargo bench --locked -p gic-tui -p git-console --bench frame --no-run --message-format=json \
             | jq -r 'select(.reason == "compiler-artifact" and .target.name == "frame") | .executable // empty' \
             | tail -1)
           rw=$(readelf -lW "$bin" | grep -cE '^ +LOAD .* RW ' || true)
@@ -134,7 +134,7 @@ jobs:
             echo "::error::the bench binary has $rw RW segments, not 1 (#410)"
             exit 1
           fi
-          cargo bench --locked -p ngt-tui -p ngt --bench frame 2>&1 | tee bench.txt
+          cargo bench --locked -p gic-tui -p git-console --bench frame 2>&1 | tee bench.txt
           if grep -E 'Instructions: +0\|' bench.txt; then
             echo "::error::a benchmark measured 0 instructions"
             exit 1
@@ -172,6 +172,6 @@ jobs:
       # The bench profile, not release: it reuses the build above. It is
       # release that keeps its symbols (NEX-359, ADR 0014).
       - name: Wall time (16 ms per key and frame, key to screen), cold start, terminal smoke in tmux
-        run: cargo test --locked --profile bench -p ngt-tui -p ngt --test frame_budget --test terminal -- --nocapture
+        run: cargo test --locked --profile bench -p gic-tui -p git-console --test frame_budget --test terminal -- --nocapture
         env:
-          NGT_REQUIRE_TMUX: "1"
+          GIC_REQUIRE_TMUX: "1"

@@ -3,8 +3,8 @@
 //! PR's merge base, those that touch the PR's files first.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ngt_core::complete::Values;
-use ngt_core::drift::{Drift, DriftPr, Moved, NotKnown, Touch};
+use gic_core::complete::Values;
+use gic_core::drift::{Drift, DriftPr, Moved, NotKnown, Touch};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
@@ -601,7 +601,7 @@ fn row(p: &DriftPr, cols: usize, ctx: &Ctx<'_>) -> Line<'static> {
 /// the cache may not hold it.
 pub fn open(full_name: &str, number: u64, goal: Goal) -> Action {
     Action::Find(
-        ngt_core::grammar::PrTarget::Ref {
+        gic_core::grammar::PrTarget::Ref {
             host: None,
             full_name: full_name.to_owned(),
             number,

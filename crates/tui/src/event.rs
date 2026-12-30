@@ -14,7 +14,7 @@ use tokio::sync::mpsc;
 use tokio::time::Instant;
 
 /// Results that workers post to the UI: the session's updates (NEX-11).
-pub type AppEvent = ngt_core::session::Update;
+pub type AppEvent = gic_core::session::Update;
 
 /// Ages on screen change as time passes. A frame every 30 s keeps them true;
 /// nothing else moves (healthy state stays static).
@@ -168,7 +168,7 @@ where
     }
 
     /// Drop a SIGINT that came while an editor ran: Ctrl-C there stops the
-    /// editor, not ngt. SIGTERM and SIGHUP still count.
+    /// editor, not gic. SIGTERM and SIGHUP still count.
     pub fn discard_interrupt(&mut self) {
         self.signals.discard_interrupt();
     }
@@ -263,7 +263,7 @@ where
     }
 }
 
-/// How long ngt watches for a late background answer after a probe that
+/// How long gic watches for a late background answer after a probe that
 /// was not answered in time (NEX-61).
 pub const LATE_REPLY_WINDOW: Duration = Duration::from_secs(10);
 /// How long a key that may start such an answer waits for the next key.
@@ -384,7 +384,7 @@ impl LateReply {
                 self.fg = crate::terminal::colour(text.as_bytes()).map(|(rgb, _)| rgb);
             }
             Some((_, text)) => {
-                // Unreadable: no colour, and the one ngt has stays.
+                // Unreadable: no colour, and the one gic has stays.
                 self.heard = crate::terminal::background_colour(text.as_bytes())
                     .map(|b| crate::theme::Backdrop { fg: self.fg, ..b });
                 self.fg = None;
@@ -805,7 +805,7 @@ mod tests {
     /// NEX-284: the guard reads the colours from the answer's keys, in
     /// either form, with either end and in either case: the text colour
     /// goes with the background after it. An answer it cannot read gives
-    /// none, so the colours ngt has stay.
+    /// none, so the colours gic has stay.
     #[tokio::test]
     async fn the_guard_reads_the_colours_from_the_answer() {
         let dark = crate::theme::Backdrop {

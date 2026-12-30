@@ -6,7 +6,7 @@
 //!    merge times (30 days by default), with CI on the branch, reverts
 //!    and the release from the landed feed when it holds the merge
 //!    commit. The merged PRs of the whole repo come from GitHub's search
-//!    with their first 100 files; ngt stores them, so the other sections
+//!    with their first 100 files; gic stores them, so the other sections
 //!    read the cache.
 //! 3. Owners: the CODEOWNERS rule that matches (`codeowners`), then the
 //!    recent hands: who wrote and who reviewed those merged PRs, with
@@ -44,7 +44,7 @@ pub const PAGE_SIZE: u64 = 50;
 /// about `SLICE_PAGES`, each stored on its own: a read that stops early
 /// keeps what it read, and the next one goes on from there (#1054).
 const SLICE_PAGES: u64 = 3;
-/// A merged PR's files ngt reads, and its reviews (each person's last).
+/// A merged PR's files gic reads, and its reviews (each person's last).
 pub const FILES_LISTED: u64 = 100;
 pub const REVIEWS_LISTED: u64 = 20;
 /// The smallest slice of a window: one that still holds more than
@@ -202,7 +202,7 @@ pub enum OwnersFile {
     None,
     /// The file that applies (`place`) and its text: host text.
     Text { place: String, text: String },
-    /// A file that applies, which ngt cannot read: `too_large` (GitHub
+    /// A file that applies, which gic cannot read: `too_large` (GitHub
     /// cut the text, or the file is over GitHub's 3 MB) or `binary`.
     Unreadable { place: String, why: &'static str },
 }
@@ -228,7 +228,7 @@ pub struct Review {
     /// `ghost` user (NEX-237).
     pub login: Option<String>,
     /// How GitHub types the account (NEX-237).
-    pub kind: ngt_proto::AuthorKind,
+    pub kind: gic_proto::AuthorKind,
     /// GitHub's state, verbatim: `APPROVED`, `CHANGES_REQUESTED`,
     /// `COMMENTED`, `DISMISSED`.
     pub state: String,
@@ -242,7 +242,7 @@ pub struct MergedPr {
     pub title: String,
     pub author: Option<String>,
     /// How GitHub types the author (NEX-237).
-    pub author_kind: ngt_proto::AuthorKind,
+    pub author_kind: gic_proto::AuthorKind,
     pub merged_at_ms: i64,
     /// The commit its merge put on the branch; `None`: GitHub names none.
     pub merge_oid: Option<String>,
@@ -328,7 +328,7 @@ pub struct StoredFacts {
 /// How whole a section is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
-    /// Every item ngt looked at is known.
+    /// Every item gic looked at is known.
     Complete,
     /// Known only from a later time than asked (`covered_from_ms`), or to
     /// an earlier one than the last read (`covered_to_ms`), or some items
@@ -336,7 +336,7 @@ pub enum State {
     Partial,
     /// Whole in time, but some PRs' file lists are cut.
     Cut,
-    /// Read, but ngt cannot tell.
+    /// Read, but gic cannot tell.
     Unknown,
     NotRead,
 }
@@ -374,7 +374,7 @@ pub struct Open {
     pub state: State,
     pub prs: Vec<OpenPr>,
     pub not_known: Vec<OpenNotKnown>,
-    /// The repo's open PRs in my sections that ngt looked at.
+    /// The repo's open PRs in my sections that gic looked at.
     pub looked_at: usize,
     /// The oldest file list among the PRs looked at; `None` with none.
     pub read_at_ms: Option<i64>,
@@ -419,7 +419,7 @@ pub enum Verdict {
         place: String,
         why: &'static str,
     },
-    /// GitHub reports errors in the file: lines it skips. ngt cannot
+    /// GitHub reports errors in the file: lines it skips. gic cannot
     /// tell how they change the result.
     Errors {
         place: String,
@@ -429,7 +429,7 @@ pub enum Verdict {
     ErrorsNotRead {
         place: String,
     },
-    /// Lines ngt cannot read as GitHub does (`!`, `[ ]`).
+    /// Lines gic cannot read as GitHub does (`!`, `[ ]`).
     Skipped {
         place: String,
         lines: Vec<usize>,
@@ -505,7 +505,7 @@ pub struct Hand {
     pub login: String,
     /// How GitHub types the account (NEX-237): a bot's hand is a fact
     /// too, but never a person's.
-    pub kind: ngt_proto::AuthorKind,
+    pub kind: gic_proto::AuthorKind,
     /// PRs they wrote: number and merge time, newest first.
     pub wrote: Vec<(u64, i64)>,
     /// PRs they reviewed: number, GitHub's state and when, newest first.
@@ -771,7 +771,7 @@ fn hands(rows: &[MergedRow]) -> (Vec<Hand>, usize) {
     fn hand<'a>(
         by: &'a mut BTreeMap<String, Hand>,
         login: &str,
-        kind: ngt_proto::AuthorKind,
+        kind: gic_proto::AuthorKind,
     ) -> &'a mut Hand {
         let h = by
             .entry(login.to_ascii_lowercase())
@@ -782,7 +782,7 @@ fn hands(rows: &[MergedRow]) -> (Vec<Hand>, usize) {
                 reviewed: Vec::new(),
                 last_at_ms: i64::MIN,
             });
-        if h.kind == ngt_proto::AuthorKind::Unknown {
+        if h.kind == gic_proto::AuthorKind::Unknown {
             h.kind = kind;
         }
         h
@@ -1078,14 +1078,14 @@ mod tests {
             number,
             title: format!("PR {number}"),
             author: Some(format!("a{}", number % 3)),
-            author_kind: ngt_proto::AuthorKind::User,
+            author_kind: gic_proto::AuthorKind::User,
             merged_at_ms: at,
             merge_oid: None,
             files: files.iter().map(|f| (*f).to_owned()).collect(),
             files_total: total,
             reviews: vec![Review {
                 login: Some("Rev".into()),
-                kind: ngt_proto::AuthorKind::Bot,
+                kind: gic_proto::AuthorKind::Bot,
                 state: "APPROVED".into(),
                 at_ms: Some(at - 1),
             }],
@@ -1186,7 +1186,7 @@ mod tests {
         a.author = Some("Lena".into());
         a.reviews.push(Review {
             login: Some("lena".into()),
-            kind: ngt_proto::AuthorKind::User,
+            kind: gic_proto::AuthorKind::User,
             state: "COMMENTED".into(),
             at_ms: Some(101),
         });
@@ -1195,7 +1195,7 @@ mod tests {
         b.author = Some("sam".into());
         b.reviews = vec![Review {
             login: Some("LENA".into()),
-            kind: ngt_proto::AuthorKind::User,
+            kind: gic_proto::AuthorKind::User,
             state: "APPROVED".into(),
             at_ms: Some(150),
         }];
@@ -1207,8 +1207,8 @@ mod tests {
         assert_eq!(hands[1].wrote, vec![(1, 100)]);
         assert_eq!(hands[1].reviewed, vec![(2, "APPROVED".into(), Some(150))]);
         // GitHub's type, never read from a login.
-        assert_eq!(hands[2].kind, ngt_proto::AuthorKind::Bot);
-        assert_eq!(hands[0].kind, ngt_proto::AuthorKind::User);
+        assert_eq!(hands[2].kind, gic_proto::AuthorKind::Bot);
+        assert_eq!(hands[0].kind, gic_proto::AuthorKind::User);
         assert_eq!(cut, 23);
     }
 
@@ -1223,7 +1223,7 @@ mod tests {
     }
 
     #[test]
-    fn owners_say_unknown_unless_github_and_ngt_both_read_the_file() {
+    fn owners_say_unknown_unless_github_and_gic_both_read_the_file() {
         let text = |t: &str| OwnersFile::Text {
             place: ".github/CODEOWNERS".into(),
             text: t.into(),

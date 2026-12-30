@@ -80,7 +80,7 @@ pub enum RevertRead {
     /// object IDs, lowercase, in the order the message names them. A
     /// squash of several reverts writes this.
     Commits(Vec<String>),
-    /// It names a revert that ngt cannot read for sure: an abbreviated
+    /// It names a revert that gic cannot read for sure: an abbreviated
     /// ID, or a PR ("Reverts owner/repo#12"). Not known, never "reverts
     /// nothing".
     NotKnown,
@@ -186,7 +186,7 @@ fn names_a_reverted_pr(line: &str) -> bool {
 /// A revert link between two commits of one branch (NEX-69).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RevertLink {
-    /// Not known: stored before ngt read commit messages.
+    /// Not known: stored before gic read commit messages.
     Unknown,
     None,
     /// That commit, on the branch, with its PR as stored.
@@ -554,13 +554,13 @@ pub struct PrFacts {
     /// `ghost` user (NEX-237).
     pub author_login: Option<String>,
     /// As GitHub types the account (NEX-237, NEX-262): a bot, a person,
-    /// or not known (stored before ngt read it).
-    pub author_kind: ngt_proto::AuthorKind,
+    /// or not known (stored before gic read it).
+    pub author_kind: gic_proto::AuthorKind,
     /// A person reviewed the PR (#676): a review by a person's account
     /// that is not the PR's author, in any state (approved, changes
     /// asked, commented, dismissed). `Some(false)`: the host listed every
     /// review, and each is a bot's or the author's own. `None`: not known
-    /// (stored before ngt read it, not read with these facts, or more
+    /// (stored before gic read it, not read with these facts, or more
     /// reviews than one read holds).
     pub person_reviewed: Option<bool>,
 }
@@ -776,8 +776,8 @@ pub enum Ci {
     /// No newest run is in progress, and one is `queued`, `waiting` (for
     /// an approval), `requested` or `pending` (#870).
     Waiting,
-    /// Not finished, and ngt does not know whether it runs or waits
-    /// (#870): a run status ngt does not know, or GitHub's rollup says
+    /// Not finished, and gic does not know whether it runs or waits
+    /// (#870): a run status gic does not know, or GitHub's rollup says
     /// pending where no stored run says why. Never `Running` or
     /// `Waiting` on a guess.
     Pending,
@@ -827,7 +827,7 @@ pub fn ci_of<R: Ran>(runs: &[&R], complete: bool) -> Ci {
         Ci::Running
     } else if newest.iter().any(|r| r.status() != "completed") {
         // Waiting only when every run that has not finished says that it
-        // waits: a status ngt does not know can be a run that runs.
+        // waits: a status gic does not know can be a run that runs.
         let waits = |r: &&R| r.status() == "completed" || WAITS.contains(&r.status());
         if newest.iter().all(waits) {
             Ci::Waiting
@@ -877,7 +877,7 @@ pub enum Rollup {
     /// here, but it is no failure of the commit (founder, 2026-11-30
     /// (#900)): `ci_with` asks the stored checks.
     Failure,
-    /// A state ngt does not know.
+    /// A state gic does not know.
     Other,
 }
 
@@ -1332,7 +1332,7 @@ pub fn ci_with(actions: Ci, cancelled: bool, rollup: Rollup, checks: Checks) -> 
         _ if actions == Ci::Fail => Ci::Fail,
         // A run in progress says CI runs (#870). Runs that wait do not
         // say that the rollup waits (#876): it also holds other apps'
-        // checks and commit statuses, and ngt stores no run status for
+        // checks and commit statuses, and gic stores no run status for
         // those. One of them can run. Elsewhere the rollup says only that
         // CI has not finished.
         Rollup::Pending => match actions {
@@ -1634,7 +1634,7 @@ pub struct LandedRow {
     /// repo's list holds a prerelease. `None`: it holds none, so
     /// `release`, `revert` and `released_after_ms` are the stable ones.
     pub stable: Option<Box<Stable>>,
-    /// When ngt fetched its landing's event, on ngt's clock: the tip's is
+    /// When gic fetched its landing's event, on gic's clock: the tip's is
     /// compared with the last good read of releases (NEX-313).
     pub fetched_at_ms: i64,
     /// Its red workflows and what changed since each was green (NEX-68).
@@ -1666,17 +1666,17 @@ pub struct LandedRow {
     /// The workflows whose newest run was cancelled, by name, when `ci`
     /// is `Cancelled` (NEX-335): why it did not pass.
     pub cancelled: Vec<String>,
-    /// Workflows whose newest run passed after ngt saw an earlier attempt
+    /// Workflows whose newest run passed after gic saw an earlier attempt
     /// of the same run fail: "passed on retry" (NEX-162). The only
-    /// evidence is that failed attempt; ngt never says "flaky".
+    /// evidence is that failed attempt; gic never says "flaky".
     pub passed_on_retry: Vec<String>,
-    /// A workflow's newest run passed at an attempt above 1, and ngt has
+    /// A workflow's newest run passed at an attempt above 1, and gic has
     /// not read how the attempt before it ended (#870): whether it passed
     /// on retry is not known yet. `ci:retried` is then on neither side.
     pub retry_not_known: bool,
     /// The checks its CI names (NEX-316), as `ci` counts them: each
     /// workflow with a run on it, and each other check that failed. A
-    /// check outside Actions is named only where it failed: ngt reads
+    /// check outside Actions is named only where it failed: gic reads
     /// those names only then.
     pub checks: Vec<String>,
     /// How long its CI took and waited to start (NEX-162).
@@ -1687,7 +1687,7 @@ pub struct LandedRow {
     pub failed_checks: Vec<FailedCheck>,
     /// Its repo's ID: marks of "since you looked" are per repo (NEX-380).
     pub repo_db_id: u64,
-    /// When ngt mapped it (NEX-380): the store's mapping order, which
+    /// When gic mapped it (NEX-380): the store's mapping order, which
     /// only grows. A commit mapped again keeps its number.
     pub mapped_seq: i64,
     /// Mapped after my last look at its repo (NEX-380): by mapping, not
@@ -1730,7 +1730,7 @@ pub enum Actions {
     NotSettled,
     /// The host can have deleted some of its runs (`CiTiming::kept`).
     Expired,
-    /// The host gave no time, or a conclusion ngt does not know.
+    /// The host gave no time, or a conclusion gic does not know.
     NoTime,
 }
 
@@ -1754,7 +1754,7 @@ impl NoTime {
 /// How long after a landing its runs can still appear in the host's list.
 /// Measured 2026-11-25 on 9 public repos (review of #711): 2 to 25 s after
 /// the push event, and once 252 s (cli/cli). Twice that, and room for the
-/// two clocks: the landing's time is the host's, the read's is ngt's.
+/// two clocks: the landing's time is the host's, the read's is gic's.
 pub const RUNS_APPEAR_MS: i64 = 10 * 60 * 1000;
 
 /// A repo's stored runs list of one event (`landed_sync`).
@@ -2064,14 +2064,14 @@ pub fn newest_runs<'a>(runs: &[&'a WorkflowRun]) -> Vec<&'a WorkflowRun> {
 
 impl WorkflowRun {
     /// How this run stands, by the rule of `ci_of`, so a run's row agrees
-    /// with its landing's CI: a conclusion ngt does not know (such as
+    /// with its landing's CI: a conclusion gic does not know (such as
     /// `action_required`) is `Unknown`, never a pass (NEX-290).
     pub fn outcome(&self) -> crate::checks::Outcome {
         use crate::checks::Outcome;
         match (self.status.as_str(), self.conclusion.as_deref()) {
             (_, Some("failure" | "timed_out" | "startup_failure")) => Outcome::Failed,
             // As `ci_of` (#870, #876): only the run's own status says
-            // whether it runs or waits; a status ngt does not know says
+            // whether it runs or waits; a status gic does not know says
             // neither.
             ("in_progress", _) => Outcome::Running,
             (status, _) if WAITS.contains(&status) => Outcome::Waiting,
@@ -2287,7 +2287,7 @@ impl LandedRow {
     /// Its newest attempt passed after a failed attempt on the same
     /// commit, as the `:ci` board's `ci:retried` (#870): it passes, and
     /// a workflow passed on retry. `None`: its CI is not known, or it
-    /// passes and a re-run that passed has an earlier attempt ngt has not
+    /// passes and a re-run that passed has an earlier attempt gic has not
     /// read.
     pub fn retried(&self, now_ms: i64) -> Option<bool> {
         match self.ci_at(now_ms) {
@@ -2380,7 +2380,7 @@ pub struct Streak {
     /// reach no green one.
     pub last_green: Option<i64>,
     /// The first green run after this commit that passed at its first
-    /// attempt, or after a failed attempt ngt does not know of.
+    /// attempt, or after a failed attempt gic does not know of.
     pub green_again: Option<i64>,
     /// The first run after this commit, before `green_again`, that passed
     /// only on a re-run (NEX-335): not "green again".
@@ -2442,7 +2442,7 @@ pub fn streak(
 /// the #905/#907 plan): its red no longer counts. Measured 2026-11-30 on
 /// three repos: a workflow that runs on every push never went more than
 /// 0.9 days without a run while other workflows ran; path-filtered ones
-/// went 1 to 15 days; ngt's `CI` and `Audit`, moved to a schedule, 19
+/// went 1 to 15 days; gic's `CI` and `Audit`, moved to a schedule, 19
 /// days. A week is about 8 times the longest gap of a workflow that runs
 /// on every push.
 pub const STALE_AFTER_MS: i64 = 7 * 24 * HOUR_MS;
@@ -2529,7 +2529,7 @@ impl RedWorkflow {
         self.still_red && !self.lapsed(now_ms)
     }
 
-    /// Its newest result is red, as far as ngt knows, and that red is
+    /// Its newest result is red, as far as gic knows, and that red is
     /// current.
     fn red_still(&self, now_ms: i64) -> bool {
         self.green_again.is_none() && !self.lapsed(now_ms)
@@ -2552,7 +2552,7 @@ pub struct PrLanding {
     /// From when to when the stored events of the repo are whole and each
     /// landing event is mapped to its commits (#1016): only there does no
     /// landed commit mean that the PR did not land on the default branch.
-    /// ngt maps the landings of `REACH`, so it starts after the newest
+    /// gic maps the landings of `REACH`, so it starts after the newest
     /// one that is not mapped. `None`: never read whole.
     pub whole: Option<(i64, i64)>,
     /// When the last read of the repo's releases that ended well started
@@ -2576,7 +2576,7 @@ pub struct PrLanding {
 impl PrLanding {
     /// Landed holds every landing on the default branch around a merge at
     /// `merged_ms` (#1016). GitHub lists an event some seconds after it,
-    /// and its clock is not ngt's: a merge in the last minute before the
+    /// and its clock is not gic's: a merge in the last minute before the
     /// read is not covered yet.
     pub fn covers(&self, merged_ms: i64) -> bool {
         (self.whole).is_some_and(|(from, to)| from <= merged_ms && merged_ms + 60_000 <= to)
@@ -3549,8 +3549,8 @@ pub fn stable_tags(tags: &[StoredTag]) -> Option<Vec<StoredTag>> {
 }
 
 /// The first release that holds a commit with chain number `seq`, landed
-/// at `landed_ms` (GitHub's clock) and whose event ngt fetched at
-/// `fetched_ms` (ngt's clock, as `TagState::synced_ms`). `tags` are the
+/// at `landed_ms` (GitHub's clock) and whose event gic fetched at
+/// `fetched_ms` (gic's clock, as `TagState::synced_ms`). `tags` are the
 /// repo's tags, earliest first.
 pub fn first_release(
     seq: Option<i64>,
@@ -3600,7 +3600,7 @@ fn release_in(
         }
     }
     // A release published after the last read may hold it. Both times
-    // are ngt's: GitHub's clock can run ahead of this one (review of #472).
+    // are gic's: GitHub's clock can run ahead of this one (review of #472).
     let bare = (state.bare.as_ref()).is_some_and(|t| t.may_hold(seq, landed_ms));
     if fetched_ms > synced || bare {
         Release::Unknown
@@ -3652,7 +3652,7 @@ pub struct Waiting {
 pub enum NotKnown {
     /// Releases were never read.
     NotRead,
-    /// Nothing landed in reach: ngt does not read this branch.
+    /// Nothing landed in reach: gic does not read this branch.
     Quiet,
     /// The newest landing is not on the stored chain: a read of releases
     /// failed after it landed, so the chain stops below the tip.
@@ -3662,7 +3662,7 @@ pub enum NotKnown {
     /// The list of releases is cut: an older one may hold more.
     Cut,
     /// No release in reach holds a commit of the chain: the newest that
-    /// does is older than ngt reads.
+    /// does is older than gic reads.
     NoneInReach,
 }
 
@@ -3694,7 +3694,7 @@ pub fn newest_holding(tags: &[StoredTag]) -> Option<&StoredTag> {
 
 /// What waits to ship (NEX-313). `top`: the highest stored chain number;
 /// `tip`: the newest landing in reach (`None`: none), as its chain number
-/// if it is on the chain and when ngt fetched its event (ngt's clock, as
+/// if it is on the chain and when gic fetched its event (gic's clock, as
 /// `TagState::synced_ms`); `oldest_landed_ms`: when the
 /// commit numbered one above `newest_holding`'s place landed, if stored.
 pub fn unreleased(
@@ -3810,7 +3810,7 @@ pub struct RepoReleases {
 /// down; a row off the stored chain places nothing. A release that holds
 /// the first row of its repo shown heads it only when it sits on that
 /// row: else its place is among rows not shown. One rule for the TUI's
-/// release heads and `ngt landed`'s `release` records (#614).
+/// release heads and `gic landed`'s `release` records (#614).
 pub struct Heads<'a> {
     /// Per repo: its index in the facts, its releases newest place first
     /// (with their index), the next to place, and the place of the last
@@ -3909,7 +3909,7 @@ pub struct ChainCommit {
 }
 
 impl ChainCommit {
-    /// `landing`: its PR link and the landing's times (GitHub's, ngt's).
+    /// `landing`: its PR link and the landing's times (GitHub's, gic's).
     pub fn new(
         oid: &str,
         seq: i64,
@@ -5578,7 +5578,7 @@ mod tests {
     }
 
     /// #726: a revert is read only at indent 0, after the squash body's
-    /// `* ` bullet, or at its indent of 2 spaces. There, one that ngt
+    /// `* ` bullet, or at its indent of 2 spaces. There, one that gic
     /// cannot read is not known; elsewhere a line names no revert.
     #[test]
     fn a_revert_is_read_only_where_git_and_github_write_it() {
@@ -5624,7 +5624,7 @@ mod tests {
         }
     }
 
-    /// #726: a message that names a revert ngt cannot read for sure makes
+    /// #726: a message that names a revert gic cannot read for sure makes
     /// the commit not known, never "reverts nothing" or only some of them.
     #[test]
     fn a_revert_that_is_not_one_whole_id_is_not_known() {
@@ -5667,7 +5667,7 @@ mod tests {
 
     /// #831: a squash of several reverts names two or more whole IDs: it
     /// reverts each, in the order the message names them. One ID that
-    /// ngt cannot read beside them still makes the whole message not known.
+    /// gic cannot read beside them still makes the whole message not known.
     #[test]
     fn a_squash_of_several_reverts_reverts_each_commit() {
         let oid = "38316c1c4f275030e3df6666382922e75410d68b";
@@ -5724,7 +5724,7 @@ mod tests {
             after_oid: Some(after.into()),
             actor_login: None,
             actor_db_id: None,
-            actor_kind: ngt_proto::AuthorKind::Unknown,
+            actor_kind: gic_proto::AuthorKind::Unknown,
             occurred_at: String::new(),
             occurred_at_ms: at,
         }
@@ -5897,7 +5897,7 @@ mod tests {
     }
 
     /// NEX-290: a run's row and its landing's CI never disagree: one run
-    /// alone gives the CI its outcome says, and a conclusion ngt does
+    /// alone gives the CI its outcome says, and a conclusion gic does
     /// not know is not a pass. A run that has not finished runs, waits,
     /// or is pending on its row, as its landing says (#870, #876).
     #[test]
@@ -5980,7 +5980,7 @@ mod tests {
     /// #870: a landing runs when the newest run of a workflow is
     /// `in_progress`, and waits when none is and one waits to start
     /// (`queued`, `waiting` for an approval, `requested`, `pending`). A
-    /// status ngt does not know is not finished, and never says runs or
+    /// status gic does not know is not finished, and never says runs or
     /// waits: `pending`.
     #[test]
     fn a_landing_runs_or_waits_by_its_runs_status() {
@@ -6007,7 +6007,7 @@ mod tests {
         again.attempt = 2;
         assert_eq!(ci_of(&[&failed], true), Ci::Fail);
         assert_eq!(ci_of(&[&failed, &again], true), Ci::Running);
-        // A status ngt does not know, or none stored: not finished only.
+        // A status gic does not know, or none stored: not finished only.
         let odd = run(8, 8, "something_new", None);
         assert_eq!(ci_of(&[&pass, &odd], true), Ci::Pending);
         let blank = run(8, 8, "", None);
@@ -6055,7 +6055,7 @@ mod tests {
     /// Actions runs keep what they explain. A failing rollup fails it only
     /// where a failure explains it: a cancelled check, of any workflow or
     /// app, is no failure (founder, 2026-11-30 (#900), extending NEX-335).
-    /// A pass needs a read; a state ngt does not know is unknown.
+    /// A pass needs a read; a state gic does not know is unknown.
     #[test]
     fn the_rollup_decides_whether_a_landing_passed() {
         use Ci::*;
@@ -6720,7 +6720,7 @@ mod tests {
         assert_eq!(first(10, 60), Release::NotYet, "only nightly holds it");
         // Landed after the last read: a newer release may hold it.
         assert_eq!(first(10, 120), Release::Unknown);
-        // Review of #472: GitHub's clock 20 ahead of ngt's. The event was
+        // Review of #472: GitHub's clock 20 ahead of gic's. The event was
         // fetched at 90, before the read at 100, though GitHub dates it
         // 110: the read saw every release up to it.
         assert_eq!(
@@ -7033,7 +7033,7 @@ mod tests {
         assert_eq!(waiting(&got), Some(("v16.5.0-canary.38", true, 5)));
     }
 
-    /// renovatebot/renovate releases several times a day: ngt's 200
+    /// renovatebot/renovate releases several times a day: gic's 200
     /// releases reach back only to 2026-10-13, so the list is complete from
     /// then. A release missing from it cannot hold a commit that landed
     /// later, so the count stands; one that landed before the cut may be
@@ -7077,7 +7077,7 @@ mod tests {
         );
     }
 
-    /// git/git has no GitHub Release: ngt uses its tags, whose time is a
+    /// git/git has no GitHub Release: gic uses its tags, whose time is a
     /// commit time, not a release time. The count stands; the time goes.
     #[test]
     fn a_repo_with_tags_only_has_no_release_time() {

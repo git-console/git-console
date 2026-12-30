@@ -4,9 +4,9 @@
 
 use std::collections::HashMap;
 
-use ngt_core::cache::{CheckRecord, PrDetailView as Detail, PrDetailsView, PrSummary};
-use ngt_core::checks::{Outcome, raw};
-use ngt_core::run_again::{Fit, ForCheck, RunAgain, for_check};
+use gic_core::cache::{CheckRecord, PrDetailView as Detail, PrDetailsView, PrSummary};
+use gic_core::checks::{Outcome, raw};
+use gic_core::run_again::{Fit, ForCheck, RunAgain, for_check};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
@@ -17,18 +17,18 @@ use crate::theme::Theme;
 /// The newest run of each check, worst first, then by name; and how many
 /// replaced runs were left out.
 pub(crate) fn newest_sorted(d: &Detail) -> (Vec<(Outcome, &CheckRecord)>, usize) {
-    ngt_core::checks::worst_first(&d.checks, d.events_known)
+    gic_core::checks::worst_first(&d.checks, d.events_known)
 }
 
 /// For each of `checks`, whether it must pass before the PR can merge
-/// (#676), by the rule `ngt ci` has (`agent::required_of`). `None`: not
+/// (#676), by the rule `gic ci` has (`agent::required_of`). `None`: not
 /// known, never "not required".
 pub(crate) fn required(
     pr: &PrSummary,
     d: &Detail,
     checks: &[(Outcome, &CheckRecord)],
 ) -> Vec<Option<bool>> {
-    let of = ngt_core::agent::required_of(pr, d);
+    let of = gic_core::agent::required_of(pr, d);
     checks
         .iter()
         .map(|(_, c)| of(c).map(|(is, _)| is))
@@ -51,7 +51,7 @@ pub(crate) fn notes(required: Option<bool>, c: &CheckRecord) -> String {
     .join(" · ")
 }
 
-/// `   required: not known for 3 of 14 checks`, when ngt cannot say it
+/// `   required: not known for 3 of 14 checks`, when gic cannot say it
 /// for each check (#676): no mark on a row is then not "not required".
 pub(crate) fn required_unknown(required: &[Option<bool>], t: &Theme) -> Option<Line<'static>> {
     let unknown = required.iter().filter(|r| r.is_none()).count();
@@ -93,7 +93,7 @@ fn counted(o: Outcome) -> &'static str {
 /// count in its tone, then the rest, muted.
 /// `age` is when they were read, for a view that does not say it.
 /// `required` is `required()` of `checks`. The failed count says how
-/// many of them block the merge (#676) only when ngt knows it: for each
+/// many of them block the merge (#676) only when gic knows it: for each
 /// failed check, or for at least one that is required.
 pub(crate) fn summary_line(
     checks: &[(Outcome, &CheckRecord)],
@@ -186,7 +186,7 @@ pub(crate) fn summary_line(
 /// cut says so. With when it was seen: the older of the state's read and
 /// the counts'.
 pub(crate) fn ci_spans(
-    state: Option<ngt_proto::CiState>,
+    state: Option<gic_proto::CiState>,
     row: &PrDetailsView,
     detail: Option<&Detail>,
     outcomes: &[Outcome],
@@ -289,14 +289,14 @@ pub(crate) fn head_note(
 
 /// While checks run (#669): the running check that usually ends last and
 /// its time against its passing runs (`time_left::last`), at three
-/// lengths, the longest first. `None`: no check runs, or ngt has no
+/// lengths, the longest first. `None`: no check runs, or gic has no
 /// number (too few runs, a check it cannot time, a missing read): no line.
 pub(crate) fn last_words(
     checks: &[(Outcome, &CheckRecord)],
     d: &Detail,
     row: Option<&PrDetailsView>,
 ) -> Option<[String; 3]> {
-    use ngt_core::time_left::{Fit, Last, last};
+    use gic_core::time_left::{Fit, Last, last};
     let head = row.and_then(|x| x.head_sha.as_deref());
     let Last::Known(c, u) = last(d, checks, head, row.and_then(|x| x.waiting))? else {
         return None;
@@ -429,7 +429,7 @@ fn row_widths(rows: &[(Outcome, &CheckRecord)], now: i64, cols: usize) -> RowWid
 ///
 /// Under the first failing check of a workflow, what its runs on the
 /// default branch say about running it again (#669, `run_again`), from
-/// the detail read: no line when ngt cannot say it.
+/// the detail read: no line when gic cannot say it.
 pub(crate) fn rows(
     checks: &[(Outcome, &CheckRecord)],
     required: &[Option<bool>],
@@ -501,7 +501,7 @@ pub(crate) fn run_again_words(
 }
 
 /// One check as a row of columns (NEX-294): its mark, `name`, state in
-/// its tone, workflow faint and when, muted. A state ngt does not know
+/// its tone, workflow faint and when, muted. A state gic does not know
 /// says what the host sent after the row, so the columns stay in place;
 /// on a second row under the name when the row has no room for it.
 /// `note` (`notes`: required, the attempt) comes after the row the same

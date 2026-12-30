@@ -1,4 +1,4 @@
-# AGENTS.md — next-gen tui (working title)
+# AGENTS.md — Git Console
 
 ## What this is
 A k9s-style terminal UI plus a headless CLI and MCP server for navigating
@@ -27,15 +27,17 @@ decisions, the non-negotiables, the architecture and the roadmap.
 - `crates/core`   state, cache (rusqlite, WAL, FTS5), sync, providers, command grammar
 - `crates/proto`  shared types and stable IDs
 - `crates/github` GitHub provider: our own HTTP client (ADR 0008)
-- `crates/ngt`    the one binary: picks TUI or CLI, logging, panic hook (ADR 0011)
+- `crates/gic`    the one binary: picks TUI or CLI, logging, panic hook (ADR 0011)
 - `crates/tui`    ratatui + crossterm front-end (library; never prints)
 - `crates/cli`    JSON / NDJSON front-end (library; same grammar as the TUI `:` bar)
-- `crates/mcp`    `ngt mcp`: the agent commands as MCP tools over stdio (library, ADR 0028)
+- `crates/mcp`    `gic mcp`: the agent commands as MCP tools over stdio (library, ADR 0028)
 - `docs/adr`      one ADR per architectural decision; add one for any new dependency
-- `integrations/herdr` the herdr plugin: a POSIX sh script on `ngt`'s JSON (NEX-195)
+- `integrations/herdr` the herdr plugin: a POSIX sh script on `gic`'s JSON (NEX-195)
 - `docs/research/engineering` research per topic; a number that is missing was a private note
 
-Crate and binary names carry the placeholder prefix `ngt` until the name is decided.
+The product is Git Console. The command, the crates' prefix and the variables are
+`gic`; the package is `git-console` (ADR 0043). `ngt` in older ADRs, research and
+reviews means `gic`.
 
 ## How we work
 - Linear is the source of truth for all work. Every task, bug and decision is an
@@ -116,28 +118,28 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
 - The TUI draws only through `terminal::draw_synced`, which wraps each frame in
   synchronized output markers. ratatui does not send them.
 - New CLI command: golden JSON test, exit codes documented, readable `--help`.
-- End-to-end tests run the real binary (`CARGO_BIN_EXE_ngt`) with a cleared
-  environment and temporary `NGT_*_DIR`s; see `crates/ngt/tests/cli.rs`.
-  Debug builds panic on purpose when `NGT_DEBUG_PANIC` is set, to test the crash path
+- End-to-end tests run the real binary (`CARGO_BIN_EXE_gic`) with a cleared
+  environment and temporary `GIC_*_DIR`s; see `crates/gic/tests/cli.rs`.
+  Debug builds panic on purpose when `GIC_DEBUG_PANIC` is set, to test the crash path
   (`1`: a literal message; any other value: a message that quotes it, which
   must stay out of the log),
-  and fail with a host error whose message is `NGT_DEBUG_HOST_ERROR`, to test
-  that host text stays out of the log. `NGT_DEBUG_FRAME_BUDGET_MS` sets the
-  slow-frame budget (0 logs every frame). `NGT_DEBUG_GITHUB_URL`
+  and fail with a host error whose message is `GIC_DEBUG_HOST_ERROR`, to test
+  that host text stays out of the log. `GIC_DEBUG_FRAME_BUDGET_MS` sets the
+  slow-frame budget (0 logs every frame). `GIC_DEBUG_GITHUB_URL`
   (`http://127.0.0.1:<port>/graphql`) sends a debug build's GitHub
   requests to a fake host, with no waits or retries: the `FakeGitHub`
-  in `crates/ngt/tests/cli.rs` serves writes and failures end to end
-  (NEX-174). `NGT_DEBUG_RELEASES_URL` does the same for the update
-  check (NEX-191; `release_server` in `crates/ngt/tests/terminal.rs`).
-  `NGT_DEBUG_READ_AGAIN_MS` sets how often the TUI looks at the cache
+  in `crates/gic/tests/cli.rs` serves writes and failures end to end
+  (NEX-174). `GIC_DEBUG_RELEASES_URL` does the same for the update
+  check (NEX-191; `release_server` in `crates/gic/tests/terminal.rs`).
+  `GIC_DEBUG_READ_AGAIN_MS` sets how often the TUI looks at the cache
   after a failure, or while a wait holds, when the user is here (15 s
   otherwise): `fault_soak` uses 1 s, so it does not wait 15 s for each
   recovery (#939). `watch mine` takes it for each of its waits (#670).
   A backoff after an error still lasts a minute: test a recovery on the
   paused clock (`session/tests/mine.rs`).
-- Speed gates (ADR 0014): `crates/ngt/tests/terminal.rs` (cold start, smoke,
+- Speed gates (ADR 0014): `crates/gic/tests/terminal.rs` (cold start, smoke,
   tmux), `crates/tui/tests/frame_budget.rs` (optimized builds only:
-  `cargo test --profile bench -p ngt-tui --test frame_budget`, as the
+  `cargo test --profile bench -p gic-tui --test frame_budget`, as the
   speed job; `--release` gives the same times, NEX-359) and
   `crates/tui/benches/frame.rs` (Linux with Valgrind only). A change that needs
   more instructions raises the cap in the bench in the same PR and says why.
@@ -158,7 +160,7 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   (`timed_in_fresh_views`, #660) and gate each step alone: one timing of
   a step, or the max over steps, lets one stalled frame decide.
   The wall-clock cache test is `#[ignore]`d; CI runs it alone:
-  `cargo test -p ngt-core --lib -- --ignored --exact cache::tests::opening_and_listing_two_thousand_prs_is_fast`.
+  `cargo test -p gic-core --lib -- --ignored --exact cache::tests::opening_and_listing_two_thousand_prs_is_fast`.
 - Snapshots: `INSTA_UPDATE=always cargo test`, then read every new `.snap` before committing.
 - New provider capability: extend the provider protocol, never special-case a host in core.
 - Run `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test` before proposing changes.
@@ -198,10 +200,10 @@ nearest one.
 - `crates/github/AGENTS.md`: GitHub API behaviour and the client.
 - `crates/tui/AGENTS.md`: terminal, crossterm and ratatui, views, keys,
   the header.
-- `crates/ngt/AGENTS.md`: the binary, end-to-end and terminal tests,
+- `crates/gic/AGENTS.md`: the binary, end-to-end and terminal tests,
   agent mode, speed in live runs.
 - `crates/cli/AGENTS.md`: CLI flags and output.
-- `crates/mcp/AGENTS.md`: `ngt mcp`.
+- `crates/mcp/AGENTS.md`: `gic mcp`.
 - `docs/AGENTS.md`: launch text and the public history.
 
 ## Learned so far
@@ -248,14 +250,14 @@ nearest one.
   The check job builds with line tables only
   (`CARGO_PROFILE_DEV_DEBUG`, #939): a test there must not need more
   debug info than a file and line.
-  PR runs are light (`NGT_TEST_SCALE=quarter`, founder 2026-12-06,
+  PR runs are light (`GIC_TEST_SCALE=quarter`, founder 2026-12-06,
   #939): the size sweep `no_view_panics_at_any_size_or_under_random_keys`
   draws about a quarter of its sizes (`crates/tui/tests/support/scale.rs`)
-  and ngt-core's property tests run a quarter of their cases, at least
+  and gic-core's property tests run a quarter of their cases, at least
   32 (`crates/core/src/test_scale.rs`). The daily run on `main`,
   `workflow_dispatch` and a local `cargo test` leave it unset and run
   the whole suite (`gh workflow run CI --ref <branch>` runs it on a
-  branch); `NGT_TEST_SCALE=quarter cargo test` runs a PR's light suite.
+  branch); `GIC_TEST_SCALE=quarter cargo test` runs a PR's light suite.
   A new slow sweep or property test takes its size from these helpers,
   never from a random choice per run, so a failure comes back. A
   failure on the daily run names its size (`{w}x{rows}`) or its smallest
@@ -263,7 +265,7 @@ nearest one.
   The speed gates run on a PR only with the `speed` label
   (`speed.yml`, founder 2026-11-11). Add it to a PR that changes the
   render path, the cache, sync timing or the bench; run
-  `cargo test --profile bench -p ngt-tui --test frame_budget` locally anyway.
+  `cargo test --profile bench -p gic-tui --test frame_budget` locally anyway.
 - `ci.yml` skips changes to docs and markdown only, except `skills/**`,
   `docs/specs/schema.json` and `THIRD-PARTY-NOTICES-SYNTAXES.md`: the
   binary builds the skill in, and tests read the other two (NEX-204,
@@ -275,15 +277,15 @@ nearest one.
 - A test that feeds a fixture's fixed times to code that reads the real
   clock fails one day by itself (3 days, 30 days or 90 days later), and
   no CI run on an old commit shows it. Move the fixture's times with now
-  (`shift_times` in `crates/ngt/tests/cli.rs`) or pass a fixed now. To
-  find such tests, add 120 days in `ngt_core::time::now_ms`, run the
+  (`shift_times` in `crates/gic/tests/cli.rs`) or pass a fixed now. To
+  find such tests, add 120 days in `gic_core::time::now_ms`, run the
   suite, and restore the file from a copy.
 - macOS has no `timeout` command. A hung session test ends through its own
   30 s watchdog.
 - `INSTA_UPDATE=always` can leave `.snap.new` files from an earlier failing
   run. Delete them before you commit; read every changed `.snap`.
 - `cargo test` stops at the first test binary that fails: a golden
-  failure in `ngt` hid two failing `render` snapshots, and CI found them
+  failure in `gic` hid two failing `render` snapshots, and CI found them
   (NEX-261). Run the gate with `--no-fail-fast`.
 - A test that passes on the first run proves nothing. Break the code on
   purpose and watch the test fail before you trust it.
@@ -316,7 +318,7 @@ nearest one.
   wall-clock tests as coarse smoke gates (doc 25, NEX-74). The cold start
   gates its median at the 100 ms budget; its p95 over 30 runs is the
   second slowest start, one runner hiccup, so it is a 500 ms stall gate.
-- `ngt` prints one JSON line when stdout is not a terminal, so `tail -1`
+- `gic` prints one JSON line when stdout is not a terminal, so `tail -1`
   or `head` prints all of it. In live checks on the founder's account,
   read counts and states with python; never print the output (NEX-64
   printed private titles once).
@@ -334,15 +336,15 @@ nearest one.
   that keeps cargo's test filter in a variable needs `${=var}`; else
   cargo reads one bad argument and the probe proves nothing.
 - Two checkouts that share one `CARGO_TARGET_DIR` (an exported `main`
-  and a worktree) gave the same `ngt` binary: cargo found the other
+  and a worktree) gave the same `gic` binary: cargo found the other
   checkout's build fresh. Build a before/after pair in separate target
   dirs and compare their checksums.
 - `scripts/rename/rename.py` changes the product's name in the whole
   checkout (ADR 0043). Keep that mechanical: never hardcode the name's
-  length (`"ngt ".len()`, not 4) or its sort order against other names in
+  length (`"gic ".len()`, not 4) or its sort order against other names in
   a test. A command of 4 letters or more changes the header layout (doc
   29). In Markdown, put a command in backticks: the script reads the name
-  outside them as the product. Write "two ngt windows", not "two ngt".
+  outside them as the product. Write "two gic windows", not "two gic".
 - Windows (NEX-165): the tests run only in the `Scheduled` workflow
   (weekly, or `gh workflow run Scheduled --ref <branch>`; about 35 min,
   2x minutes). Read its result: it failed or stopped at its limit all of
@@ -392,10 +394,10 @@ outside author references the GitHub issue, such as `(#775)`.
 4. **Test first where you can**, then fix. Prove each test: copy the file to
    the scratchpad, break the fix, run the test, copy the file back. Never
    `git checkout` or `git stash` to undo a probe.
-5. **Live check** data paths: build release, run `ngt` in tmux with scratch
-   `NGT_STATE_DIR`, `NGT_CACHE_DIR`, `NGT_CONFIG_DIR` (a config with public
+5. **Live check** data paths: build release, run `gic` in tmux with scratch
+   `GIC_STATE_DIR`, `GIC_CACHE_DIR`, `GIC_CONFIG_DIR` (a config with public
    repos such as `cli/cli` in `[changes] repos`), then read the cache with
-   `sqlite3 "file:…/cache.db?mode=ro"` (after ngt quit, `mode=ro` once
+   `sqlite3 "file:…/cache.db?mode=ro"` (after gic quit, `mode=ro` once
    failed with "unable to open database file"; `immutable=1` worked,
    NEX-335; `immutable=1` skips the WAL, so after a run that left rows
    in it, it read "malformed" and `mode=ro` worked, NEX-379). Compare
@@ -437,7 +439,7 @@ outside author references the GitHub issue, such as `(#775)`.
   file; the Notices workflow fails otherwise. Edit the palette notices
   in `about.hbs`, never in the file. A two-face update also changes
   `THIRD-PARTY-NOTICES-SYNTAXES.md` (bat's syntaxes and themes):
-  `UPDATE_NOTICES=1 cargo test -p ngt-core --lib syntax::tests`.
+  `UPDATE_NOTICES=1 cargo test -p gic-core --lib syntax::tests`.
 - A Dependabot cargo PR fails the Notices check until someone runs
   `scripts/notices.sh` on its branch and pushes the file. After that
   push, Dependabot stops rebasing the PR: merge it soon, or close it
@@ -470,7 +472,7 @@ accepted issue are closed by default.
 
 ## Learned since the notes moved (2026-10-29)
 
-- `scripts/run-ngt` uses `cargo run`. Do not force `--target-dir`: it
+- `scripts/run-gic` uses `cargo run`. Do not force `--target-dir`: it
   disables mbx target recovery after collection. Let Cargo launch its
   chosen artifact; configured output can differ from `target/release`.
 
@@ -533,7 +535,7 @@ accepted issue are closed by default.
   `glyphs` and `marks` helpers in `render.rs` read cells by position.
 
 - PR descriptions (NEX-161): the cache read parses the body into
-  `PrView::doc` (`ngt_core::markdown`, off the UI loop). A test that
+  `PrView::doc` (`gic_core::markdown`, off the UI loop). A test that
   changes `PrView::body` must set `doc` too, or the view shows the old
   text. Hidden text (HTML comments, `<details>`) stays in the doc as
   folds; never drop it.
@@ -596,14 +598,14 @@ accepted issue are closed by default.
   Delete the `target/` of a worktree whose PR merged (`rm -rf
   <worktree>/target`); keep its source.
 
-- mbx can remove `target/release/ngt` minutes after a build (NEX-336):
+- mbx can remove `target/release/gic` minutes after a build (NEX-336):
   a tmux session then exits at once with "no such file". For a live
-  check with scratch `NGT_*_DIR`s, copy the binary to the scratchpad
+  check with scratch `GIC_*_DIR`s, copy the binary to the scratchpad
   right after `cargo build --release` and run the copy.
 - Two cargo commands share a build only when they select the same
   packages: Cargo unifies dependency features over the selection
-  (NEX-359: `-p ngt-tui` alone gives `tokio` and `serde` fewer
-  features than `-p ngt-tui -p ngt`, so every crate on them builds
+  (NEX-359: `-p gic-tui` alone gives `tokio` and `serde` fewer
+  features than `-p gic-tui -p git-console`, so every crate on them builds
   again). To test what Cargo
   reuses, run plain cargo (`$HOME/.cargo/bin` first in `PATH`): mbx
   collected a live scratch target directory during such a test.
@@ -637,7 +639,7 @@ accepted issue are closed by default.
 - unicode-width stays at 0.2.2 and tui-input at 0.15.5 until ratatui
   counts halfwidth sound marks as unicode-width 0.2.3 does
   (`.github/dependabot.yml`). A plain `cargo update` moves them: two
-  width tests in `ngt-tui` then fail.
+  width tests in `gic-tui` then fail.
   `scripts/notices.sh` needs no build of cargo-about: its GitHub release
   has binaries with checksums.
 - A yanked crate fails `cargo deny` on every Rust PR and on `main`.

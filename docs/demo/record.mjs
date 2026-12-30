@@ -117,13 +117,13 @@ async function record(page, base, film, mode, fps, extra) {
 
 // Frames must never show a real account or repo. Every `owner/repo` is
 // in the demo org, every `repo#N` names a repo of the demo world, no text
-// holds a github.com path, and no text holds a name from NGT_DEMO_DENY
+// holds a github.com path, and no text holds a name from GIC_DEMO_DENY
 // (comma-separated, for example your login), this checkout's git user
 // or the fixtures' viewer. Checks the takes and the words in films.js.
-const ORG = "ochre-labs";
+const ORG = "ochre_labs";
 
 async function check() {
-  const deny = ["torben", ...(process.env.NGT_DEMO_DENY || "").split(",")];
+  const deny = ["torben", ...(process.env.GIC_DEMO_DENY || "").split(",")];
   for (const key of ["user.name", "user.email"]) {
     try {
       deny.push(execFileSync("git", ["config", key], { encoding: "utf8" }).trim().split("@")[0].replace(/^\d+\+/, ""));
@@ -185,7 +185,7 @@ async function labels(files) {
 async function main() {
   if (flag("takes")) {
     const root = join(HERE, "..", "..");
-    run("cargo", ["test", "--manifest-path", join(root, "Cargo.toml"), "-p", "ngt-tui", "--test", "render", "--", "--ignored", "--exact", "shots::demo::demo"], { NGT_DEMO: join(OUT, "takes"), NGT_SHOTS_THEME: "cendre" });
+    run("cargo", ["test", "--manifest-path", join(root, "Cargo.toml"), "-p", "gic-tui", "--test", "render", "--", "--ignored", "--exact", "shots::demo::demo"], { GIC_DEMO: join(OUT, "takes"), GIC_SHOTS_THEME: "cendre" });
     await check();
     console.log("takes: written and checked");
     return;

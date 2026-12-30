@@ -19,7 +19,7 @@
 
 use std::collections::BTreeMap;
 
-use ngt_proto::{AuthorKind, IssueId, IssueState};
+use gic_proto::{AuthorKind, IssueId, IssueState};
 use serde::{Deserialize, Serialize};
 
 use crate::cache::RepoRecord;
@@ -48,8 +48,8 @@ pub const SIMILAR: usize = 3;
 
 const DAY_MS: i64 = 86_400_000;
 
-/// ngt's own "needs info" ask holds while it is the last member action:
-/// its comment lands on GitHub a moment after ngt notes the ask.
+/// gic's own "needs info" ask holds while it is the last member action:
+/// its comment lands on GitHub a moment after gic notes the ask.
 const ASKED_SLACK_MS: i64 = 60_000;
 
 /// A permission that can triage: label, assign, close another's issue.
@@ -62,7 +62,7 @@ pub fn can_triage(permission: &str) -> bool {
     )
 }
 
-/// The labels ngt takes as a repo's intake label, in this order, compared
+/// The labels gic takes as a repo's intake label, in this order, compared
 /// without case and without a leading `~` (research 67 and the label
 /// lists of kubernetes, vscode, rust, cli/cli, 2026-11-17).
 pub const INTAKE_LABELS: &[&str] = &[
@@ -76,7 +76,7 @@ pub const INTAKE_LABELS: &[&str] = &[
     "untriaged",
 ];
 
-/// The labels ngt takes as a repo's "needs info" label, in this order.
+/// The labels gic takes as a repo's "needs info" label, in this order.
 pub const NEEDS_INFO_LABELS: &[&str] = &[
     "needs-info",
     "needs info",
@@ -286,7 +286,7 @@ pub struct Said {
 
 /// An account kind in stored JSON (`user`, `bot`, or `null`).
 mod kind_text {
-    use ngt_proto::AuthorKind;
+    use gic_proto::AuthorKind;
     use serde::{Deserialize, Deserializer, Serializer};
 
     pub fn serialize<S: Serializer>(kind: &AuthorKind, s: S) -> Result<S::Ok, S::Error> {
@@ -395,7 +395,7 @@ pub enum StateNow {
     Gone,
 }
 
-/// What ngt knows of a row since its repo's last good read (#645).
+/// What gic knows of a row since its repo's last good read (#645).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Known {
     /// The read returned it, or its state was read after it: open, and not
@@ -417,14 +417,14 @@ impl Known {
     pub fn words(self) -> Option<&'static str> {
         match self {
             Self::Current => None,
-            Self::Changed => Some("updated since ngt read it"),
+            Self::Changed => Some("updated since gic read it"),
             Self::NotRead => Some("open? not read again"),
             Self::Left => Some("not open on GitHub now"),
         }
     }
 }
 
-/// What ngt asks a repo's issues for.
+/// What gic asks a repo's issues for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepoAsk {
     pub node_id: String,
@@ -472,7 +472,7 @@ pub enum Rule {
     /// 5: someone who is not a member reopened it.
     Reopened,
     /// The stored comments or events do not reach back to the last
-    /// member action: ngt cannot tell whether a member answered.
+    /// member action: gic cannot tell whether a member answered.
     MemberUnknown,
 }
 
@@ -671,7 +671,7 @@ pub fn label_on<'a>(
 }
 
 /// The queue rule for one open issue (docs/specs/issues.md "The queue
-/// rule"). `asked_ms`: ngt sent a "needs info" decision then (local
+/// rule"). `asked_ms`: gic sent a "needs info" decision then (local
 /// state). Pure: the facts and the time only.
 pub fn judge(
     issue: &IssueRecord,
@@ -1346,7 +1346,7 @@ pub struct Row {
     pub facts_at_ms: i64,
     /// Whether its state and facts hold since the repo's last good read.
     pub known: Known,
-    /// When ngt last read that it is open.
+    /// When gic last read that it is open.
     pub open_at_ms: i64,
 }
 

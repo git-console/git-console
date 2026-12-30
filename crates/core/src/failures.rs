@@ -1,4 +1,4 @@
-//! Why a PR's CI failed, for agents (NEX-81, `ngt ci failures`): the
+//! Why a PR's CI failed, for agents (NEX-81, `gic ci failures`): the
 //! failed checks of the PR's head, their file annotations, and from each
 //! failed job's log the lines around its errors, then its tail, inside a
 //! byte budget.

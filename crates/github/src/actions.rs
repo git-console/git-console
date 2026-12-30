@@ -3,8 +3,8 @@
 //! attempt, status, conclusion and head; `filter=latest` lists the jobs of
 //! the latest attempt.
 
-use ngt_core::rerun::{JobInfo, RunInfo, did_not_pass};
-use ngt_core::{Error, Result};
+use gic_core::rerun::{JobInfo, RunInfo, did_not_pass};
+use gic_core::{Error, Result};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
@@ -96,7 +96,7 @@ fn too_many(client: &Client, what: &str) -> Error {
     Error::Host {
         host: client.host().to_string(),
         message: format!(
-            "more than {} {what}; ngt does not read them all",
+            "more than {} {what}; gic does not read them all",
             MAX_PAGES * 100
         ),
     }
@@ -137,9 +137,9 @@ pub async fn failed_jobs(client: &Client, full_name: &str, run_id: u64) -> Resul
         .collect())
 }
 
-/// One attempt's jobs (NEX-290), never "the latest": ngt shows them under
+/// One attempt's jobs (NEX-290), never "the latest": gic shows them under
 /// the attempt it stored (NEX-304). A job with no ID or status is an
-/// answer ngt cannot judge: it fails the read. A time that does not
+/// answer gic cannot judge: it fails the read. A time that does not
 /// parse is `None`: the host did not say.
 pub async fn run_jobs(
     client: &Client,
@@ -226,7 +226,7 @@ pub async fn check_annotations(
     client: &Client,
     full_name: &str,
     check_run_id: u64,
-) -> Result<Vec<ngt_core::failures::Annotation>> {
+) -> Result<Vec<gic_core::failures::Annotation>> {
     let name = checked_name(full_name)?;
     let (rows, _) = client
         .rest_get::<Vec<AnnotationJson>>(&format!(
@@ -235,7 +235,7 @@ pub async fn check_annotations(
         .await?;
     Ok(rows
         .into_iter()
-        .map(|a| ngt_core::failures::Annotation {
+        .map(|a| gic_core::failures::Annotation {
             path: a.path.unwrap_or_default(),
             start_line: a.start_line.unwrap_or(0),
             end_line: a.end_line.or(a.start_line).unwrap_or(0),

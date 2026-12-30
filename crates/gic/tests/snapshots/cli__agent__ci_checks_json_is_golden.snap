@@ -1,0 +1,297 @@
+---
+source: crates/gic/tests/cli.rs
+expression: v
+---
+{
+  "end": {
+    "count": 11,
+    "more": false,
+    "next": null,
+    "type": "end"
+  },
+  "items": [
+    {
+      "attempt": null,
+      "completed_at_ms": "[time]",
+      "conclusion": "FAILURE",
+      "description": null,
+      "event": null,
+      "kind": "run",
+      "name": "build (macos-latest)",
+      "required": null,
+      "required_from": null,
+      "run_again": "unknown",
+      "run_again_unknown": "not_read",
+      "started_at_ms": "[time]",
+      "state": "failing",
+      "status": "COMPLETED",
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "check",
+      "url": "https://github.com/cli/cli/actions/runs/28656994029/job/84988385092",
+      "workflow": "Unit and Integration Tests"
+    },
+    {
+      "attempt": null,
+      "completed_at_ms": "[time]",
+      "conclusion": "FAILURE",
+      "description": null,
+      "event": null,
+      "kind": "run",
+      "name": "build (ubuntu-latest)",
+      "required": null,
+      "required_from": null,
+      "run_again": "unknown",
+      "run_again_unknown": "not_read",
+      "started_at_ms": "[time]",
+      "state": "failing",
+      "status": "COMPLETED",
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "check",
+      "url": "https://github.com/cli/cli/actions/runs/28656994029/job/84988385122",
+      "workflow": "Unit and Integration Tests"
+    },
+    {
+      "attempt": null,
+      "completed_at_ms": "[time]",
+      "conclusion": "FAILURE",
+      "description": null,
+      "event": null,
+      "kind": "run",
+      "name": "build (windows-latest)",
+      "required": null,
+      "required_from": null,
+      "run_again": "unknown",
+      "run_again_unknown": "not_read",
+      "started_at_ms": "[time]",
+      "state": "failing",
+      "status": "COMPLETED",
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "check",
+      "url": "https://github.com/cli/cli/actions/runs/28656994029/job/84988385108",
+      "workflow": "Unit and Integration Tests"
+    },
+    {
+      "attempt": null,
+      "completed_at_ms": "[time]",
+      "conclusion": "SUCCESS",
+      "description": null,
+      "event": null,
+      "kind": "run",
+      "name": "CodeQL",
+      "required": null,
+      "required_from": null,
+      "started_at_ms": "[time]",
+      "state": "passing",
+      "status": "COMPLETED",
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "check",
+      "url": "https://github.com/cli/cli/runs/84988484163",
+      "workflow": null
+    },
+    {
+      "attempt": null,
+      "completed_at_ms": "[time]",
+      "conclusion": "SUCCESS",
+      "description": null,
+      "event": null,
+      "kind": "run",
+      "name": "CodeQL-Build (actions)",
+      "required": null,
+      "required_from": null,
+      "started_at_ms": "[time]",
+      "state": "passing",
+      "status": "COMPLETED",
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "check",
+      "url": "https://github.com/cli/cli/actions/runs/28656994018/job/84988385082",
+      "workflow": "Code Scanning"
+    },
+    {
+      "attempt": null,
+      "completed_at_ms": "[time]",
+      "conclusion": "SUCCESS",
+      "description": null,
+      "event": null,
+      "kind": "run",
+      "name": "CodeQL-Build (go)",
+      "required": null,
+      "required_from": null,
+      "started_at_ms": "[time]",
+      "state": "passing",
+      "status": "COMPLETED",
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "check",
+      "url": "https://github.com/cli/cli/actions/runs/28656994018/job/84988385114",
+      "workflow": "Code Scanning"
+    },
+    {
+      "attempt": null,
+      "completed_at_ms": "[time]",
+      "conclusion": "SUCCESS",
+      "description": null,
+      "event": null,
+      "kind": "run",
+      "name": "govulncheck",
+      "required": null,
+      "required_from": null,
+      "started_at_ms": "[time]",
+      "state": "passing",
+      "status": "COMPLETED",
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "check",
+      "url": "https://github.com/cli/cli/actions/runs/28656994013/job/84988385210",
+      "workflow": "Lint"
+    },
+    {
+      "attempt": null,
+      "completed_at_ms": "[time]",
+      "conclusion": "SUCCESS",
+      "description": null,
+      "event": null,
+      "kind": "run",
+      "name": "integration-tests (macos-latest)",
+      "required": null,
+      "required_from": null,
+      "started_at_ms": "[time]",
+      "state": "passing",
+      "status": "COMPLETED",
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "check",
+      "url": "https://github.com/cli/cli/actions/runs/28656994029/job/84988385124",
+      "workflow": "Unit and Integration Tests"
+    },
+    {
+      "attempt": null,
+      "completed_at_ms": "[time]",
+      "conclusion": "SUCCESS",
+      "description": null,
+      "event": null,
+      "kind": "run",
+      "name": "integration-tests (ubuntu-latest)",
+      "required": null,
+      "required_from": null,
+      "started_at_ms": "[time]",
+      "state": "passing",
+      "status": "COMPLETED",
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "check",
+      "url": "https://github.com/cli/cli/actions/runs/28656994029/job/84988385117",
+      "workflow": "Unit and Integration Tests"
+    },
+    {
+      "attempt": null,
+      "completed_at_ms": "[time]",
+      "conclusion": "SUCCESS",
+      "description": null,
+      "event": null,
+      "kind": "run",
+      "name": "integration-tests (windows-latest)",
+      "required": null,
+      "required_from": null,
+      "started_at_ms": "[time]",
+      "state": "passing",
+      "status": "COMPLETED",
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "check",
+      "url": "https://github.com/cli/cli/actions/runs/28656994029/job/84988385080",
+      "workflow": "Unit and Integration Tests"
+    },
+    {
+      "attempt": null,
+      "completed_at_ms": "[time]",
+      "conclusion": "SUCCESS",
+      "description": null,
+      "event": null,
+      "kind": "run",
+      "name": "lint",
+      "required": null,
+      "required_from": null,
+      "started_at_ms": "[time]",
+      "state": "passing",
+      "status": "COMPLETED",
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "check",
+      "url": "https://github.com/cli/cli/actions/runs/28656994013/job/84988385189",
+      "workflow": "Lint"
+    }
+  ],
+  "meta": {
+    "account": "speed@github.com",
+    "checks_at_ms": "[time]",
+    "checks_complete": true,
+    "checks_head": "2537a3b6931a787d6b4b0ab686cd4cf7eda0dfda",
+    "checks_stale": false,
+    "checks_total": 11,
+    "ci": "failure",
+    "ci_at_ms": "[time]",
+    "ci_unknown": null,
+    "command": "ci checks",
+    "counts": {
+      "cancelled": 0,
+      "failing": 3,
+      "passing": 8,
+      "pending": 0,
+      "running": 0,
+      "skipped": 0,
+      "unknown": 0,
+      "waiting": 0
+    },
+    "head": "2537a3b6931a787d6b4b0ab686cd4cf7eda0dfda",
+    "left_out": 0,
+    "needs_look": false,
+    "pr": "cli/cli#13788",
+    "pr_id": "pr:gh:212613049:13788",
+    "read_at_ms": "[time]",
+    "replaced": 0,
+    "schema": 1,
+    "synced_at_ms": "[time]",
+    "trust": {
+      "confidentiality": "public",
+      "integrity": "untrusted"
+    },
+    "type": "meta",
+    "untrusted_fields": [
+      "pr",
+      "name",
+      "workflow",
+      "url",
+      "description",
+      "branch",
+      "checks_end"
+    ],
+    "waiting": null
+  }
+}

@@ -2,7 +2,7 @@
 //! really leads to, from what the view holds.
 
 use super::*;
-use ngt_core::grammar::{IssueTarget, PrTarget};
+use gic_core::grammar::{IssueTarget, PrTarget};
 
 /// Beside the other snapshots, not beside this file.
 fn in_snapshots(assert: impl FnOnce()) {
@@ -50,8 +50,8 @@ fn landed(icons: IconSet) -> Harness {
 /// The PR view of a merged PR in a stack, with its landing, its issue
 /// read two hours ago and its layers read a minute ago.
 fn pr_view(icons: IconSet) -> Harness {
-    use ngt_core::links::{Issue, Links};
-    use ngt_core::stack::{Layer, Layers};
+    use gic_core::links::{Issue, Links};
+    use gic_core::stack::{Layer, Layers};
     let mut v = with_detail(MIN);
     v.summary.details.as_mut().unwrap().links = Some((
         Links {
@@ -81,11 +81,11 @@ fn pr_view(icons: IconSet) -> Harness {
         ],
     });
     let mut f = super::landed_view::feed();
-    f.rows[1].reverts = ngt_core::landed::RevertLink::Commit {
+    f.rows[1].reverts = gic_core::landed::RevertLink::Commit {
         oid: "9".repeat(40),
-        pr: ngt_core::landed::PrLink::Pr(4700),
+        pr: gic_core::landed::PrLink::Pr(4700),
     };
-    v.landing = Some(ngt_core::landed::PrLanding {
+    v.landing = Some(gic_core::landed::PrLanding {
         commits: vec![f.rows[1].clone()],
         branch: Some("main".into()),
         synced: true,
@@ -140,10 +140,10 @@ fn nothing_unknown_is_listed() {
     let mut h = super::landed_view::opened(IconSet::Unicode).no_preview();
     let mut f = super::landed_view::feed();
     let mut r = f.rows[3].clone();
-    r.reverts = ngt_core::landed::RevertLink::Unknown;
+    r.reverts = gic_core::landed::RevertLink::Unknown;
     r.pr_facts = None;
     r.author_login = None;
-    r.ci = ngt_core::landed::Ci::Unknown;
+    r.ci = gic_core::landed::Ci::Unknown;
     f.rows = vec![r];
     h.app.update(&Update::Landed(Box::new(f.clone())));
     h.screen(120, 34);
@@ -195,9 +195,9 @@ fn an_issue_goes_to_its_fix_and_its_links() {
 }
 
 /// The issue view's page, with the landing of its fix.
-fn issue_with(landing: Vec<ngt_core::landed::LandedRow>) -> Harness {
+fn issue_with(landing: Vec<gic_core::landed::LandedRow>) -> Harness {
     let mut p = super::issue_view::sessions();
-    p.landing = Some(ngt_core::landed::PrLanding {
+    p.landing = Some(gic_core::landed::PrLanding {
         commits: landing,
         branch: Some("main".into()),
         synced: true,
@@ -207,10 +207,10 @@ fn issue_with(landing: Vec<ngt_core::landed::LandedRow>) -> Harness {
 }
 
 /// A landed row of the issue's fix, in another repo than the issue.
-fn fix_landing(oid: char) -> ngt_core::landed::LandedRow {
+fn fix_landing(oid: char) -> gic_core::landed::LandedRow {
     let mut r = super::landed_view::feed().rows[1].clone();
     r.oid = oid.to_string().repeat(40);
-    r.repo = "ochre-labs/billing".into();
+    r.repo = "ochre_labs/billing".into();
     r
 }
 
@@ -218,7 +218,7 @@ fn fix_landing(oid: char) -> ngt_core::landed::LandedRow {
 /// and what reverted it reverted the fix.
 #[test]
 fn an_issue_never_goes_to_itself_and_its_fix_is_named() {
-    use ngt_core::landed::{PrLink, RevertLink};
+    use gic_core::landed::{PrLink, RevertLink};
     let p = super::issue_view::sessions();
     let mut r = fix_landing('a');
     r.closes = vec![(p.issue.record.repo.full_name.clone(), p.issue.record.number)];
@@ -235,11 +235,11 @@ fn an_issue_never_goes_to_itself_and_its_fix_is_named() {
     assert!(!has("issue it fixes"), "{listed:#?}");
     // Of the landing's repo, not of the issue's.
     assert!(
-        has("v fix reverts ochre-labs/billing#4700 in 9999999"),
+        has("v fix reverts ochre_labs/billing#4700 in 9999999"),
         "{listed:#?}"
     );
     assert!(
-        has("r fix reverted ochre-labs/billing#4701 in 8888888"),
+        has("r fix reverted ochre_labs/billing#4701 in 8888888"),
         "{listed:#?}"
     );
 }
@@ -271,7 +271,7 @@ fn the_runs_of_one_push_are_one_entry() {
 /// that a later read did not find is not "open".
 #[test]
 fn a_linked_issue_stands_as_the_issue_view_says() {
-    use ngt_core::cache::{SaidNow, StateRead};
+    use gic_core::cache::{SaidNow, StateRead};
     let with = |said: SaidNow, ago: i64| {
         let mut p = super::issue_view::sessions();
         let related = p.related.as_mut().expect("links");

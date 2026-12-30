@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: screen
 ---
-" ngt · activity                                                                                                                                                        ✗ data from 2m ago · sync failed "
+" gic · activity                                                                                                                                                        ✗ data from 2m ago · sync failed "
 "                                                                                                                                                                                                        "
 "  CONTEXT                               NAVIGATE                        ACT                             VIEW                            GO TO                           MORE                            "
 "  account  torben@github.com            j/k     move                    i what changed                  r sync          p      preview  : command                       J/K scroll preview              "

@@ -8,12 +8,12 @@
 //! would take the first letter of every typed word.
 
 use crossterm::event::KeyEvent;
+use gic_core::cache::StoredIssue;
+use gic_core::grammar::IssueTarget;
+use gic_core::issues::{FixState, Standing};
+use gic_core::landed::{Ci, LandedRow, PrLink, RevertLink};
+use gic_proto::PrState;
 use jiff::tz::TimeZone;
-use ngt_core::cache::StoredIssue;
-use ngt_core::grammar::IssueTarget;
-use ngt_core::issues::{FixState, Standing};
-use ngt_core::landed::{Ci, LandedRow, PrLink, RevertLink};
-use ngt_proto::PrState;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
@@ -105,10 +105,10 @@ enum Open {
     Runs(String, String, String),
     Pr(String, u64, Goal),
     /// A PR the row holds.
-    Row(Box<ngt_core::cache::PrSummary>, Goal),
+    Row(Box<gic_core::cache::PrSummary>, Goal),
     Issue(String, u64),
     Search(String),
-    Path(ngt_core::xray::path::Ask),
+    Path(gic_core::xray::path::Ask),
 }
 
 #[derive(Debug, Clone)]
@@ -186,7 +186,7 @@ pub fn leads(s: &Subject<'_>, view: &str) -> bool {
         || (s.landed_at.is_some() && view != LANDED)
         || s.holds.is_some_and(|(_, prs, _)| !prs.is_empty())
         || s.path
-            .is_some_and(|(repo, path)| ngt_core::xray::path::Ask::takes(repo, path))
+            .is_some_and(|(repo, path)| gic_core::xray::path::Ask::takes(repo, path))
         || s.author.is_some_and(searchable)
         || matches!(s.pr, Some(PrAt::Row(pr)) if s.issue.is_none() && closes(pr))
         || s.detail
@@ -203,7 +203,7 @@ pub fn leads(s: &Subject<'_>, view: &str) -> bool {
 }
 
 /// The PR closes an issue, as its links were read.
-fn closes(pr: &ngt_core::cache::PrSummary) -> bool {
+fn closes(pr: &gic_core::cache::PrSummary) -> bool {
     let links = pr.details.as_ref().and_then(|d| d.links.as_ref());
     links.is_some_and(|(l, _)| !l.issues.is_empty())
 }
@@ -238,7 +238,7 @@ fn entries(s: &Subject<'_>, view: &str, viewer: Option<&str>) -> (Vec<Entry>, Cu
         }
     };
     let held = s.holds.into_iter().flat_map(|(repo, prs, wrote)| {
-        let of = move |p: &&ngt_core::xray::line::CommitPr| Some(p.number) == wrote;
+        let of = move |p: &&gic_core::xray::line::CommitPr| Some(p.number) == wrote;
         let first = prs.iter().filter(of).map(|p| (Kind::Wrote, p));
         let rest = prs.iter().filter(move |p| !of(p));
         first
@@ -421,11 +421,11 @@ fn entries(s: &Subject<'_>, view: &str, viewer: Option<&str>) -> (Vec<Entry>, Cu
         add(Kind::Author, what, None, None, open);
     }
     if let Some((repo, path)) = s.path
-        && let Ok(ask) = ngt_core::xray::path::Ask::new(repo, path, None)
+        && let Ok(ask) = gic_core::xray::path::Ask::new(repo, path, None)
     {
         add(Kind::Path, clean(path), None, None, Open::Path(ask));
     }
-    // What the host counts and ngt did not read.
+    // What the host counts and gic did not read.
     let mut unread = |kind, total: u64, read: usize| {
         let n = usize::try_from(total)
             .unwrap_or(usize::MAX)

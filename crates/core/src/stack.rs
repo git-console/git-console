@@ -4,7 +4,7 @@
 //! in the stack and count in its size, so "layer 2 of 7" alone can hide a
 //! merged layer below: the PR view counts the layers below by state.
 
-use ngt_proto::PrState;
+use gic_proto::PrState;
 
 /// A PR's place in its stack, as the host said.
 #[derive(Debug, Clone, PartialEq, Eq)]

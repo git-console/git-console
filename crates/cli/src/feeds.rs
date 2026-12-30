@@ -1,17 +1,17 @@
-//! `ngt activity` and `ngt landed` for agents and scripts (NEX-62).
+//! `gic activity` and `gic landed` for agents and scripts (NEX-62).
 //!
 //! Cache only by default: fast, inert, and the `meta` record says how old
 //! the data is. `--sync` reads the host first (the binary does that before
 //! it hands over the cache). Records: `docs/specs/cli.md`.
 
-use ngt_core::agent::{self, Cursor};
-use ngt_core::cache::Cache;
-use ngt_core::events::{self, Since};
-use ngt_core::filter::{Fields, Query};
-use ngt_core::grammar::{ActivityArgs, LandedArgs};
-use ngt_core::records::Visibility;
-use ngt_core::text::UNKNOWN_AUTHOR;
-use ngt_core::{Error, Result, landed};
+use gic_core::agent::{self, Cursor};
+use gic_core::cache::Cache;
+use gic_core::events::{self, Since};
+use gic_core::filter::{Fields, Query};
+use gic_core::grammar::{ActivityArgs, LandedArgs};
+use gic_core::records::Visibility;
+use gic_core::text::UNKNOWN_AUTHOR;
+use gic_core::{Error, Result, landed};
 use serde_json::Value;
 
 use crate::output::OutputMode;
@@ -32,13 +32,13 @@ pub struct Source {
     pub rerun: Option<agent::RerunReport>,
     /// What a review write planned and did (NEX-45); `None` for other
     /// commands.
-    pub write: Option<ngt_core::writes::Report>,
+    pub write: Option<gic_core::writes::Report>,
     /// What `ci failures` read (NEX-81); `None` for other commands.
     pub failures: Option<agent::FailuresReport>,
     /// Where the TUI keeps local state: `next` reads its snoozes.
     pub state_dir: std::path::PathBuf,
     /// The configured sections: `pr list --section` names one (NEX-236).
-    pub sections: Vec<ngt_core::session::Section>,
+    pub sections: Vec<gic_core::session::Section>,
     /// The config file: where a repo joins my world (NEX-224).
     pub config_file: std::path::PathBuf,
     /// `[changes] repos` of the config: in my world before their first
@@ -49,14 +49,14 @@ pub struct Source {
     /// cache, so a run without `--sync` knows it too.
     pub config_not_found: Vec<(String, i64)>,
     /// The issue tabs: the config's, else the defaults (NEX-425).
-    pub issue_tabs: Vec<ngt_core::issues::Tab>,
+    pub issue_tabs: Vec<gic_core::issues::Tab>,
     /// `[issues.triage]` (NEX-424): the triage queue's rules.
-    pub triage: ngt_core::triage::TriageConfig,
+    pub triage: gic_core::triage::TriageConfig,
     /// What an issue write planned and did (NEX-425); `None` for other
     /// commands.
-    pub issue_write: Option<ngt_core::issue_writes::Report>,
+    pub issue_write: Option<gic_core::issue_writes::Report>,
     /// Where the repo of a bare PR or issue number came from (NEX-245,
-    /// NEX-425), for `meta.repo_from`; `ngt_cli::run` sets it from the
+    /// NEX-425), for `meta.repo_from`; `gic_cli::run` sets it from the
     /// command line.
     pub repo_from: Option<String>,
     /// Why the follow file could not be read (NEX-438), with no path.
@@ -90,7 +90,7 @@ fn ms(d: std::time::Duration) -> i64 {
 pub fn query<R: Fields + ?Sized>(line: Option<&str>) -> Result<Option<Query<R>>> {
     line.map(|l| {
         Query::parse(l)
-            .map_err(|e| Error::Usage(format!("--filter: {}", ngt_core::text::clean(&e))))
+            .map_err(|e| Error::Usage(format!("--filter: {}", gic_core::text::clean(&e))))
     })
     .transpose()
 }
@@ -254,12 +254,12 @@ pub async fn landed(
             .is_some_and(|f| f.contains("followed"))
         {
             let (view, _) = followed(src).await?;
-            let Some(refs) = ngt_core::followed::Refs::of(&view) else {
+            let Some(refs) = gic_core::followed::Refs::of(&view) else {
                 let why = (view.problem)
                     .unwrap_or_else(|| "you follow more than the limit holds".to_owned());
                 return Err(Error::Usage(format!(
                     "--filter: is:followed does not apply: {}",
-                    ngt_core::text::clean(&why)
+                    gic_core::text::clean(&why)
                 )));
             };
             feed.mark_followed(Some(&refs));
@@ -286,12 +286,12 @@ pub async fn landed(
 /// The cached PRs that hold every term (NEX-32), best first. Only the
 /// cache; `--limit` caps the list at `search::LIMIT`.
 pub async fn search(
-    args: &ngt_core::grammar::SearchArgs,
+    args: &gic_core::grammar::SearchArgs,
     opts: &Options,
     out: OutputMode,
     src: &Source,
 ) -> Result<String> {
-    use ngt_core::text::clean;
+    use gic_core::text::clean;
     if opts.after.is_some() {
         return Err(Error::Usage(
             "`search` lists the best matches first: --after works only with `activity`".into(),
@@ -302,8 +302,8 @@ pub async fn search(
     }
     let limit = opts
         .limit
-        .unwrap_or(ngt_core::search::LIMIT)
-        .min(ngt_core::search::LIMIT);
+        .unwrap_or(gic_core::search::LIMIT)
+        .min(gic_core::search::LIMIT);
     let query = args.query();
     let found = src
         .cache
@@ -355,20 +355,20 @@ pub async fn search(
     Ok(render(out, meta, rows, end, None))
 }
 
-/// The last line of `ngt next` for people: what waits, the notes, and how
+/// The last line of `gic next` for people: what waits, the notes, and how
 /// old the oldest of its searches is (#776). No age when one has no good
 /// sync: the notes say that.
 fn next_footer<'a>(
     waits: &str,
     notes: &[String],
-    searches: impl Iterator<Item = Option<&'a ngt_core::cache::SyncStatus>>,
+    searches: impl Iterator<Item = Option<&'a gic_core::cache::SyncStatus>>,
     now_ms: i64,
     account: &str,
 ) -> String {
     let all: Option<Vec<i64>> = searches.map(|s| s?.last_synced_at_ms).collect();
     let synced = all
         .and_then(|all| all.into_iter().min())
-        .map(|at| format!(" · synced {}", ngt_core::time::ago(now_ms, at)))
+        .map(|at| format!(" · synced {}", gic_core::time::ago(now_ms, at)))
         .unwrap_or_default();
     let notes = match notes {
         [] => String::new(),
@@ -377,11 +377,11 @@ fn next_footer<'a>(
     format!("{waits} on you{notes}{synced} · from the cache · {account}")
 }
 
-/// Whether `ngt next --sync` can tell more (NEX-372): a search that never
+/// Whether `gic next --sync` can tell more (NEX-372): a search that never
 /// ran or failed, a merge state, threads (NEX-343) or words not read, or
 /// old facts. CI or reviews GitHub did not give, and a list GitHub cut,
 /// stay unknown after a sync.
-fn sync_helps(u: &ngt_core::next::Unknown, never: usize, old: usize, failed: usize) -> bool {
+fn sync_helps(u: &gic_core::next::Unknown, never: usize, old: usize, failed: usize) -> bool {
     never > 0
         || u.merge_not_read > 0
         || u.threads_not_read > 0
@@ -393,30 +393,30 @@ fn sync_helps(u: &ngt_core::next::Unknown, never: usize, old: usize, failed: usi
 /// The PRs that wait on me (NEX-64), others first; with `limit`, only
 /// the first rows (NEX-230: an MCP result must stay small).
 pub async fn next(limit: Option<usize>, out: OutputMode, src: &Source) -> Result<String> {
-    use ngt_core::next::snooze;
-    use ngt_core::text::clean;
+    use gic_core::next::snooze;
+    use gic_core::text::clean;
     if limit.is_some_and(|n| !(1..=agent::MAX_LIMIT).contains(&n)) {
         return Err(Error::Usage(format!(
             "--limit must be 1 to {}",
             agent::MAX_LIMIT
         )));
     }
-    let mut inputs = src.cache.next_inputs(ngt_core::session::LIST_LIMIT).await?;
+    let mut inputs = src.cache.next_inputs(gic_core::session::LIST_LIMIT).await?;
     // What I follow that is off track (NEX-438), as the TUI's queue.
     inputs.followed = Some(std::sync::Arc::new(followed(src).await?.0));
-    let mut q = ngt_core::next::derive(inputs, src.now_ms);
+    let mut q = gic_core::next::derive(inputs, src.now_ms);
     // The heads of the diffs the user opened in the TUI (NEX-261): read,
     // never changed here.
     let seen =
-        ngt_core::seen::load_async(ngt_core::seen::file(&src.state_dir, src.cache.account())).await;
-    ngt_core::next::looked_at(q.rows.iter_mut(), &seen);
+        gic_core::seen::load_async(gic_core::seen::file(&src.state_dir, src.cache.account())).await;
+    gic_core::next::looked_at(q.rows.iter_mut(), &seen);
     // The rows in lane order, as the TUI's: YOUR ISSUES after WAITING ON
     // ME (NEX-426).
     enum Item<'a> {
-        Pr(&'a ngt_core::next::NextRow),
-        Issue(&'a ngt_core::next::IssueRow),
+        Pr(&'a gic_core::next::NextRow),
+        Issue(&'a gic_core::next::IssueRow),
     }
-    let before = |r: &&ngt_core::next::NextRow| r.lane() < ngt_core::next::Lane::YourIssues;
+    let before = |r: &&gic_core::next::NextRow| r.lane() < gic_core::next::Lane::YourIssues;
     let json = out != OutputMode::Human;
     let items: Vec<Item<'_>> = q
         .rows
@@ -444,7 +444,7 @@ pub async fn next(limit: Option<usize>, out: OutputMode, src: &Source) -> Result
             Err(e) => (snooze::Snoozes::new(), Some(e.to_string())),
         };
     if out == OutputMode::Human {
-        let issue_line = |r: &ngt_core::next::IssueRow| {
+        let issue_line = |r: &gic_core::next::IssueRow| {
             let i = &r.issue.record;
             format!(
                 // Its wait as the TUI's WAIT (NEX-441).
@@ -454,7 +454,7 @@ pub async fn next(limit: Option<usize>, out: OutputMode, src: &Source) -> Result
                 clean(&i.title),
                 r.codes().join(", "),
                 r.wait_words(src.now_ms),
-                if ngt_core::next::issues::holds(&snoozes, r) {
+                if gic_core::next::issues::holds(&snoozes, r) {
                     "  (snoozed)"
                 } else {
                     ""
@@ -473,13 +473,13 @@ pub async fn next(limit: Option<usize>, out: OutputMode, src: &Source) -> Result
                     .reasons
                     .iter()
                     .map(|x| match x {
-                        ngt_core::next::Reason::Replies(w) => format!("{} {}", x.code(), w.threads),
+                        gic_core::next::Reason::Replies(w) => format!("{} {}", x.code(), w.threads),
                         _ => x.code().to_owned(),
                     })
                     .collect();
                 // What else the host says (NEX-261), with its count.
                 reasons.extend(r.gates.iter().map(|g| {
-                    use ngt_core::next::Gate;
+                    use gic_core::next::Gate;
                     match *g {
                         Gate::WorkflowsWaiting(n) | Gate::CommitsSince(n) => {
                             format!("{} {n}", g.code())
@@ -506,7 +506,7 @@ pub async fn next(limit: Option<usize>, out: OutputMode, src: &Source) -> Result
                     match r.not_seen_since_ms {
                         Some(at) => format!(
                             "  (not in last sync; seen {})",
-                            ngt_core::time::ago(src.now_ms, at)
+                            gic_core::time::ago(src.now_ms, at)
                         ),
                         None => String::new(),
                     },
@@ -516,7 +516,7 @@ pub async fn next(limit: Option<usize>, out: OutputMode, src: &Source) -> Result
                         ""
                     },
                     match r.old_facts(src.now_ms) {
-                        Some(at) => format!("  (facts {})", ngt_core::time::ago(src.now_ms, at)),
+                        Some(at) => format!("  (facts {})", gic_core::time::ago(src.now_ms, at)),
                         None => String::new(),
                     },
                     if snooze::holds_row(&snoozes, r) {
@@ -624,14 +624,14 @@ pub async fn next(limit: Option<usize>, out: OutputMode, src: &Source) -> Result
 
 /// The system zone's UTC offsets at the two ends of a window (ADR 0020);
 /// UTC when the zone cannot be read.
-fn local_offsets(from_ms: i64, to_ms: i64) -> ngt_core::shipped::text::Local {
+fn local_offsets(from_ms: i64, to_ms: i64) -> gic_core::shipped::text::Local {
     let tz = jiff::tz::TimeZone::try_system().unwrap_or(jiff::tz::TimeZone::UTC);
     let at = |ms: i64| {
         jiff::Timestamp::from_millisecond(ms)
             .map(|t| tz.to_offset(t).seconds())
             .unwrap_or(0)
     };
-    ngt_core::shipped::text::Local {
+    gic_core::shipped::text::Local {
         from_offset_s: at(from_ms),
         to_offset_s: at(to_ms),
     }
@@ -648,8 +648,8 @@ pub async fn following(
     out: OutputMode,
     src: &Source,
 ) -> Result<String> {
-    use ngt_core::follow_log::NEWS_WINDOW_MS;
-    use ngt_core::text::clean;
+    use gic_core::follow_log::NEWS_WINDOW_MS;
+    use gic_core::text::clean;
     let limit = limit.unwrap_or(agent::DEFAULT_LIMIT);
     if !(1..=agent::MAX_LIMIT).contains(&limit) {
         return Err(Error::Usage(format!(
@@ -671,13 +671,13 @@ pub async fn following(
         };
         let mut lines: Vec<String> = (page.rows.iter())
             .map(|row| {
-                let at = ngt_core::time::ago(src.now_ms, row.host_ms.unwrap_or(row.seen_ms));
+                let at = gic_core::time::ago(src.now_ms, row.host_ms.unwrap_or(row.seen_ms));
                 let place = match &row.repo {
                     Some(repo) => format!("{}#{}", clean(repo), row.pr.number),
                     None => format!("{} (repo not stored)", row.pr),
                 };
                 let stands = row.standing.as_ref().map_or(String::new(), |s| {
-                    let stage = ngt_core::standing::stage_word(&s.stage);
+                    let stage = gic_core::standing::stage_word(&s.stage);
                     format!("  ({stage} · {})", s.track)
                 });
                 format!(
@@ -691,7 +691,7 @@ pub async fn following(
             lines.push(format!("{}: no pass ran", clean(e)));
         }
         let pass = match page.passed_ms {
-            Some(at) => format!("last pass {}", ngt_core::time::ago(src.now_ms, at)),
+            Some(at) => format!("last pass {}", gic_core::time::ago(src.now_ms, at)),
             None => "no pass yet: the TUI runs one after each sync, or pass --sync".to_owned(),
         };
         let mut footer = vec![count(page.rows.len() as u64, "change", "changes"), pass];
@@ -728,15 +728,15 @@ pub async fn following(
     ))
 }
 
-/// `ngt shipped` (NEX-440): the stored census of `--since`, its counts
+/// `gic shipped` (NEX-440): the stored census of `--since`, its counts
 /// and its PRs. Without a census of that window: `not_found`, with the
 /// hint to pass `--sync`.
 pub async fn shipped(
-    args: &ngt_core::grammar::ShippedArgs,
+    args: &gic_core::grammar::ShippedArgs,
     out: OutputMode,
     src: &Source,
 ) -> Result<String> {
-    use ngt_core::shipped::{self, Filter, Kind};
+    use gic_core::shipped::{self, Filter, Kind};
     let stored = shipped::Stored::of_days(src.cache.census(src.now_ms).await?, args.since)?;
     let filter = Filter {
         repo: args.repo.clone(),
@@ -746,7 +746,7 @@ pub async fn shipped(
     };
     // Text to share: `--format md` and `--receipt` print it whatever the
     // terminal (`run` refuses them with --json and --ndjson).
-    if args.format == Some(ngt_core::grammar::ShippedFormat::Md) {
+    if args.format == Some(gic_core::grammar::ShippedFormat::Md) {
         let view = shipped::View::of(&stored, &filter);
         // The links are the account's host's (`login@host`).
         let host = (src.account.rsplit_once('@')).map_or("github.com", |(_, h)| h);
@@ -822,7 +822,7 @@ pub async fn shipped(
         "{} · last {} days · read {}",
         src.account,
         stored.days,
-        ngt_core::time::ago(src.now_ms, stored.read_at_ms)
+        gic_core::time::ago(src.now_ms, stored.read_at_ms)
     ));
     Ok(lines.join("\n"))
 }
@@ -831,9 +831,9 @@ pub async fn shipped(
 /// them, and when `:next`'s search for my PRs last read. A follow file
 /// that cannot be read leaves my PRs alone followed: `problem` says why,
 /// in words that name no path.
-async fn followed(src: &Source) -> Result<(ngt_core::followed::FollowedView, Option<i64>)> {
-    let file = ngt_core::follows::file(&src.state_dir, src.cache.account());
-    let (choices, problem) = match ngt_core::follows::read(file).await {
+async fn followed(src: &Source) -> Result<(gic_core::followed::FollowedView, Option<i64>)> {
+    let file = gic_core::follows::file(&src.state_dir, src.cache.account());
+    let (choices, problem) = match gic_core::follows::read(file).await {
         Ok(c) => (c, None),
         Err(e) => {
             tracing::warn!("{}", e.log_text());
@@ -845,17 +845,17 @@ async fn followed(src: &Source) -> Result<(ngt_core::followed::FollowedView, Opt
     Ok((view, mine_read_ms))
 }
 
-/// `ngt status` (NEX-440): what I follow that is off track, my PRs that
+/// `gic status` (NEX-440): what I follow that is off track, my PRs that
 /// wait on me and my merged PRs not released, from the cache only. The
 /// follow file as the TUI reads it: one that cannot be read leaves my PRs
 /// alone followed, and the count says it is a floor.
 pub async fn status(
-    args: &ngt_core::grammar::StatusArgs,
+    args: &gic_core::grammar::StatusArgs,
     out: OutputMode,
     src: &Source,
 ) -> Result<String> {
-    use ngt_core::records::{Confidentiality, Integrity, Trust};
-    use ngt_core::status::{self, Status};
+    use gic_core::records::{Confidentiality, Integrity, Trust};
+    use gic_core::status::{self, Status};
     let (followed, mine_read_ms) = followed(src).await?;
     let census = src.cache.census(src.now_ms).await?;
     let st = Status::of(&followed, mine_read_ms, census.as_ref());
@@ -865,7 +865,7 @@ pub async fn status(
     if out == OutputMode::Human {
         return Ok(st.human(src.now_ms));
     }
-    // Counts only, in ngt's words; they say something of the repos they
+    // Counts only, in gic's words; they say something of the repos they
     // count, so they are as private as the most private of them.
     let vis = src.cache.visibility().await?;
     let repos = (followed.followed().map(|r| r.repo.as_str())).chain(
@@ -897,15 +897,15 @@ pub async fn status(
 /// or per thread its place and comments in human output. Without a
 /// stored detail: `not_found`, with the hint to pass `--sync`.
 pub async fn threads(
-    target: &ngt_core::grammar::PrTarget,
-    args: &ngt_core::grammar::PrThreadsArgs,
-    after: Option<ngt_core::threads::Cursor>,
+    target: &gic_core::grammar::PrTarget,
+    args: &gic_core::grammar::PrThreadsArgs,
+    after: Option<gic_core::threads::Cursor>,
     out: OutputMode,
     src: &Source,
 ) -> Result<String> {
     let pr = agent::pr_for_status(&src.cache, target).await?;
     let stored = pr.detail.as_ref().map_or(&[][..], |d| d.threads.as_slice());
-    let shown = ngt_core::threads::select(stored, args.unresolved, after, args.max_bytes);
+    let shown = gic_core::threads::select(stored, args.unresolved, after, args.max_bytes);
     let vis = src.cache.visibility().await?;
     let mut records = agent::threads_records(
         &src.account,
@@ -980,7 +980,7 @@ fn threads_human(records: &[Value], pr_ref: &str, account: &str, now_ms: i64) ->
                 .or_else(|| c["created_at_ms"].as_i64());
             lines.push(format!(
                 "  {who} ({tie}) · {}{mark}",
-                ngt_core::time::ago(now_ms, sent.unwrap_or(0))
+                gic_core::time::ago(now_ms, sent.unwrap_or(0))
             ));
             for l in c["body"].as_str().unwrap_or_default().lines() {
                 lines.push(format!("    {l}"));
@@ -1003,13 +1003,13 @@ fn threads_human(records: &[Value], pr_ref: &str, account: &str, now_ms: i64) ->
     lines.join("\n")
 }
 
-/// `ngt xray pr` (NEX-33): a PR's commits with the threads written on
+/// `gic xray pr` (NEX-33): a PR's commits with the threads written on
 /// each, from the cache: the commits after `after`, at most `limit`
 /// (NEX-228). Without a stored detail or commit list: `not_found`, with
 /// the hint to pass `--sync`.
 pub async fn xray(
-    target: &ngt_core::grammar::PrTarget,
-    page: (Option<&ngt_core::xray::Cursor>, Option<usize>),
+    target: &gic_core::grammar::PrTarget,
+    page: (Option<&gic_core::xray::Cursor>, Option<usize>),
     out: OutputMode,
     src: &Source,
 ) -> Result<String> {
@@ -1026,12 +1026,12 @@ pub async fn xray(
     Ok(xray_human(meta, &rows, end, src.now_ms, &src.account))
 }
 
-/// `ngt xray compare` (NEX-345): two versions of a PR compared, from the
+/// `gic xray compare` (NEX-345): two versions of a PR compared, from the
 /// stored compare. Without one: `not_found`, with the hint to pass
 /// `--sync`. `synced`: `--sync` read the versions in this run.
 pub async fn xray_compare(
-    target: &ngt_core::grammar::PrTarget,
-    args: &ngt_core::grammar::XrayCompareArgs,
+    target: &gic_core::grammar::PrTarget,
+    args: &gic_core::grammar::XrayCompareArgs,
     page: (Option<&agent::CompareCursor>, Option<usize>),
     synced: bool,
     out: OutputMode,
@@ -1200,7 +1200,7 @@ fn xray_compare_human(meta: &Value, rows: &[Value], end: &Value, now_ms: i64) ->
     }
     lines.push(format!(
         "compared {} · heads {} {} · {}",
-        ngt_core::time::ago(now_ms, meta["compared_at_ms"].as_i64().unwrap_or_default()),
+        gic_core::time::ago(now_ms, meta["compared_at_ms"].as_i64().unwrap_or_default()),
         meta["a_head"].as_str().unwrap_or_default(),
         meta["b_head"].as_str().unwrap_or_default(),
         meta["account"].as_str().unwrap_or_default()
@@ -1208,10 +1208,10 @@ fn xray_compare_human(meta: &Value, rows: &[Value], end: &Value, now_ms: i64) ->
     lines.join("\n")
 }
 
-/// `ngt xray path` (NEX-234): the records, or the four sections for
+/// `gic xray path` (NEX-234): the records, or the four sections for
 /// people. Cache only; `--sync` read the host before.
 pub async fn xray_path(
-    ask: &ngt_core::xray::path::Ask,
+    ask: &gic_core::xray::path::Ask,
     out: OutputMode,
     src: &Source,
 ) -> Result<String> {
@@ -1271,7 +1271,7 @@ pub(crate) fn reverted_by(r: &Value) -> Option<String> {
 /// `xray path` for people: each section's heading with its state and
 /// age, then its rows. Values are cleaned already.
 fn xray_path_human(meta: &Value, rows: &[Value], now_ms: i64) -> String {
-    let ago = |v: &Value| v.as_i64().map(|at| ngt_core::time::ago(now_ms, at));
+    let ago = |v: &Value| v.as_i64().map(|at| gic_core::time::ago(now_ms, at));
     let s = |v: &Value| v.as_str().unwrap_or_default().to_owned();
     let branch = meta["branch"].as_str().unwrap_or("the default branch");
     let kind = match meta["path_kind"].as_str() {
@@ -1309,7 +1309,7 @@ fn xray_path_human(meta: &Value, rows: &[Value], now_ms: i64) -> String {
         };
         format!("{read}{state}")
     };
-    let since = ngt_core::xray::path::since_text(meta["since_ms"].as_i64().unwrap_or_default());
+    let since = gic_core::xray::path::since_text(meta["since_ms"].as_i64().unwrap_or_default());
     for r in rows {
         match r["type"].as_str().unwrap_or_default() {
             "section" => {
@@ -1389,7 +1389,7 @@ fn xray_path_human(meta: &Value, rows: &[Value], now_ms: i64) -> String {
                     ));
                     parts.extend(placement_words(r));
                 } else {
-                    parts.push("CI, reverts and release not known (not in `ngt landed`)".into());
+                    parts.push("CI, reverts and release not known (not in `gic landed`)".into());
                 }
                 lines.push(format!("  {}", parts.join(" · ")));
             }
@@ -1424,7 +1424,7 @@ fn xray_path_human(meta: &Value, rows: &[Value], now_ms: i64) -> String {
                     format!("  unknown: GitHub gave no error list for {}", s(&r["file"]))
                 }
                 "lines_not_read" => format!(
-                    "  unknown: ngt cannot read lines {} of {} as GitHub does",
+                    "  unknown: gic cannot read lines {} of {} as GitHub does",
                     r["lines"],
                     s(&r["file"])
                 ),
@@ -1527,7 +1527,7 @@ fn version_human(r: &Value, now_ms: i64) -> String {
         parts.extend(
             r["pushed_at_ms"]
                 .as_i64()
-                .map(|at| ngt_core::time::ago(now_ms, at)),
+                .map(|at| gic_core::time::ago(now_ms, at)),
         );
     }
     let replaced = r["replaced"] == true;
@@ -1642,7 +1642,7 @@ fn xray_human(meta: &Value, rows: &[Value], end: &Value, now_ms: i64, account: &
                     r["position"].as_u64().unwrap_or_default(),
                     short(&r["oid"]),
                     r["headline"].as_str().unwrap_or_default(),
-                    ngt_core::time::ago(now_ms, at),
+                    gic_core::time::ago(now_ms, at),
                     r["additions"],
                     r["deletions"],
                     threads(r)
@@ -1656,7 +1656,7 @@ fn xray_human(meta: &Value, rows: &[Value], end: &Value, now_ms: i64, account: &
             "version" => lines.push(version_human(r, now_ms)),
             _ => {
                 let why = match r["why"].as_str().unwrap_or_default() {
-                    "not_read" => "stored before ngt read thread commits; --sync tells",
+                    "not_read" => "stored before gic read thread commits; --sync tells",
                     "no_commit" => "GitHub names none",
                     "old_list" => "the commits were read for an older head; --sync tells",
                     _ => "beyond the 250 commits GitHub lists",
@@ -1668,14 +1668,14 @@ fn xray_human(meta: &Value, rows: &[Value], end: &Value, now_ms: i64, account: &
     let synced = meta["synced_at_ms"]
         .as_i64()
         .map_or("threads not read".to_owned(), |at| {
-            format!("threads read {}", ngt_core::time::ago(now_ms, at))
+            format!("threads read {}", gic_core::time::ago(now_ms, at))
         });
     let mut head = if meta["commits_current"] == false {
         " · the PR has a newer head or base: run with --sync".to_owned()
     } else {
         String::new()
     };
-    // NEX-233: commits stored before ngt read versions.
+    // NEX-233: commits stored before gic read versions.
     if meta.get("versions_read_at_ms").is_some_and(Value::is_null) {
         head.push_str(" · versions not read: run with --sync");
     }
@@ -1686,7 +1686,7 @@ fn xray_human(meta: &Value, rows: &[Value], end: &Value, now_ms: i64, account: &
     }
     lines.push(format!(
         "commits read {} · {synced}{head} · {account}",
-        ngt_core::time::ago(now_ms, meta["commits_read_at_ms"].as_i64().unwrap_or(0)),
+        gic_core::time::ago(now_ms, meta["commits_read_at_ms"].as_i64().unwrap_or(0)),
     ));
     lines.join("\n")
 }
@@ -1695,7 +1695,7 @@ fn xray_human(meta: &Value, rows: &[Value], end: &Value, now_ms: i64, account: &
 /// state and what blocks it. Without a stored detail: `not_found`, with
 /// the hint to pass `--sync`.
 pub async fn pr_status(
-    target: &ngt_core::grammar::PrTarget,
+    target: &gic_core::grammar::PrTarget,
     out: OutputMode,
     src: &Source,
 ) -> Result<String> {
@@ -1711,7 +1711,7 @@ pub async fn pr_status(
             let checked = meta["synced_at_ms"]
                 .as_i64()
                 .map_or("not read yet".to_owned(), |at| {
-                    format!("read {}", ngt_core::time::ago(src.now_ms, at))
+                    format!("read {}", gic_core::time::ago(src.now_ms, at))
                 });
             format!(
                 "{}#{}  {}\n{checked} · {}",
@@ -1742,11 +1742,11 @@ pub(crate) fn records_out(records: &[Value], ndjson: bool) -> String {
     .to_string()
 }
 
-/// `ngt pr show` (NEX-236): a PR's body, reviews and conversation from
+/// `gic pr show` (NEX-236): a PR's body, reviews and conversation from
 /// the stored detail. Without one: `not_found`, with the hint to pass
 /// `--sync`.
 pub async fn pr_show(
-    target: &ngt_core::grammar::PrTarget,
+    target: &gic_core::grammar::PrTarget,
     budget: (usize, bool),
     out: OutputMode,
     src: &Source,
@@ -1764,7 +1764,7 @@ pub async fn pr_show(
 /// `pr show` for people: the PR, its description, reviews and comments.
 fn pr_show_human(records: &[Value], now_ms: i64, account: &str) -> String {
     let ago =
-        |at: Option<i64>| at.map_or("unknown".to_owned(), |at| ngt_core::time::ago(now_ms, at));
+        |at: Option<i64>| at.map_or("unknown".to_owned(), |at| gic_core::time::ago(now_ms, at));
     let text = |v: &Value, k: &str| v[k].as_str().unwrap_or_default().to_owned();
     let mut lines = Vec::new();
     for r in records {
@@ -1859,7 +1859,7 @@ fn pr_show_human(records: &[Value], now_ms: i64, account: &str) -> String {
             .as_i64()
             .map_or("not read".to_owned(), |at| format!(
                 "read {}",
-                ngt_core::time::ago(now_ms, at)
+                gic_core::time::ago(now_ms, at)
             )),
         account
     ));
@@ -1875,15 +1875,15 @@ fn ci_words(r: &Value) -> String {
     }
 }
 
-/// `ngt pr list` (NEX-236): the rows of one section from the cache,
+/// `gic pr list` (NEX-236): the rows of one section from the cache,
 /// newest update first, with `--head-prefix` and `--limit`.
 pub async fn pr_list(
-    args: &ngt_core::grammar::PrListArgs,
+    args: &gic_core::grammar::PrListArgs,
     opts: &Options,
     out: OutputMode,
     src: &Source,
 ) -> Result<String> {
-    use ngt_core::text::clean;
+    use gic_core::text::clean;
     let (of, section) = agent::list_section(args, &src.sections)?;
     if opts
         .limit
@@ -1896,9 +1896,9 @@ pub async fn pr_list(
     }
     let view = src
         .cache
-        .section(section.key.clone(), ngt_core::session::LIST_LIMIT)
+        .section(section.key.clone(), gic_core::session::LIST_LIMIT)
         .await?;
-    // A branch ngt does not know may match: counted, never shown as a
+    // A branch gic does not know may match: counted, never shown as a
     // match or a miss.
     let mut head_unknown = 0;
     let mut matching = Vec::new();
@@ -1928,7 +1928,7 @@ pub async fn pr_list(
                     format!("review {}", word("review")),
                 ];
                 if let Some(at) = r["head_at_ms"].as_i64() {
-                    facts.push(format!("head {}", ngt_core::time::age(src.now_ms, at)));
+                    facts.push(format!("head {}", gic_core::time::age(src.now_ms, at)));
                 }
                 if r["draft"] == true {
                     facts.push("draft".into());
@@ -1966,7 +1966,7 @@ pub async fn pr_list(
             },
             synced.map_or("never synced: run with --sync".to_owned(), |at| format!(
                 "synced {}",
-                ngt_core::time::ago(src.now_ms, at)
+                gic_core::time::ago(src.now_ms, at)
             )),
             src.account
         ));
@@ -2011,18 +2011,18 @@ pub enum ContextOut {
 /// The text budget `agent-context --sync` gives the CI failures: a
 /// quarter of the document, at least what `ci failures` takes.
 pub fn context_failures_budget(max_bytes: usize) -> usize {
-    (max_bytes / 4).max(ngt_core::failures::MIN_MAX_BYTES)
+    (max_bytes / 4).max(gic_core::failures::MIN_MAX_BYTES)
 }
 
-/// `ngt agent-context` (NEX-236): one bounded document about a PR, from
+/// `gic agent-context` (NEX-236): one bounded document about a PR, from
 /// the cache and, after `--sync`, the CI failures read now.
 pub async fn agent_context(
-    target: &ngt_core::grammar::PrTarget,
-    args: &ngt_core::grammar::AgentContextArgs,
+    target: &gic_core::grammar::PrTarget,
+    args: &gic_core::grammar::AgentContextArgs,
     out: ContextOut,
     src: &Source,
 ) -> Result<String> {
-    use ngt_core::context::{self, Document, Format};
+    use gic_core::context::{self, Document, Format};
     let pr = agent::pr_for_status(&src.cache, target).await?;
     let pr = src.cache.with_main_ci_history(pr).await;
     let stored = src.cache.xray(pr.summary.id.clone()).await?;
@@ -2058,12 +2058,12 @@ pub async fn agent_context(
 /// Open PRs that change the same files (NEX-173), from the cache: the
 /// groups, then the PRs whose files are not known.
 pub async fn overlap(
-    args: &ngt_core::grammar::PrOverlapArgs,
+    args: &gic_core::grammar::PrOverlapArgs,
     out: OutputMode,
     src: &Source,
 ) -> Result<String> {
-    use ngt_core::text::clean;
-    let map = ngt_core::overlap::read(&src.cache, args.repo.as_deref(), None, src.now_ms).await?;
+    use gic_core::text::clean;
+    let map = gic_core::overlap::read(&src.cache, args.repo.as_deref(), None, src.now_ms).await?;
     if out == OutputMode::Human {
         let mut lines = Vec::new();
         for g in &map.groups {
@@ -2071,7 +2071,7 @@ pub async fn overlap(
                 .prs
                 .iter()
                 .map(|m| {
-                    let conflict = match ngt_core::merge::mergeable(&m.pr, None) {
+                    let conflict = match gic_core::merge::mergeable(&m.pr, None) {
                         Some((m, _)) if m.as_str() == "conflicting" => " (conflicts with base)",
                         _ => "",
                     };
@@ -2099,7 +2099,7 @@ pub async fn overlap(
             let cut = map
                 .not_known
                 .iter()
-                .filter(|n| matches!(n.why, ngt_core::overlap::Why::Cut { .. }))
+                .filter(|n| matches!(n.why, gic_core::overlap::Why::Cut { .. }))
                 .count();
             lines.push(format!(
                 "{} not known ({cut} with more than 100 files): they may overlap",
@@ -2110,7 +2110,7 @@ pub async fn overlap(
             lines.push(format!("the last file read failed: {}", clean(p)));
         }
         let read = map.oldest_files_ms.map_or(String::new(), |at| {
-            format!(" · files read {}", ngt_core::time::ago(src.now_ms, at))
+            format!(" · files read {}", gic_core::time::ago(src.now_ms, at))
         });
         lines.push(format!(
             "{} · {} of {} {}{read} · from the cache · {}",
@@ -2138,7 +2138,7 @@ pub async fn overlap(
     ))
 }
 
-/// `ngt ci` (NEX-403): the CI board from the cache, as the TUI's `:ci`
+/// `gic ci` (NEX-403): the CI board from the cache, as the TUI's `:ci`
 /// reads it: my PRs, my world's default branches, my merge queue.
 pub async fn ci_board(out: OutputMode, src: &Source) -> Result<String> {
     let board = src
@@ -2146,7 +2146,7 @@ pub async fn ci_board(out: OutputMode, src: &Source) -> Result<String> {
         .ci_board(
             src.world.clone(),
             None,
-            ngt_core::session::LIST_LIMIT,
+            gic_core::session::LIST_LIMIT,
             src.now_ms,
         )
         .await?;
@@ -2188,10 +2188,10 @@ fn check_human(c: &Value) -> String {
     )
 }
 
-/// `ngt ci` for people: one line per row, the checks under each PR.
+/// `gic ci` for people: one line per row, the checks under each PR.
 /// `synced`: `--sync` ran, so another one now helps no more.
 fn ci_board_human(records: &[Value], now_ms: i64, account: &str, synced: bool) -> String {
-    let ago = |v: &Value| v.as_i64().map(|at| ngt_core::time::ago(now_ms, at));
+    let ago = |v: &Value| v.as_i64().map(|at| gic_core::time::ago(now_ms, at));
     let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
     let mut lines = Vec::new();
     for r in records {
@@ -2226,7 +2226,7 @@ fn ci_board_human(records: &[Value], now_ms: i64, account: &str, synced: bool) -
                 // NEX-416: as the TUI's board says "and N more".
                 if let Some(n) = r["checks_left_out"].as_u64().filter(|n| *n > 0) {
                     lines.push(format!(
-                        "    and {n} more: ngt ci {}#{}",
+                        "    and {n} more: gic ci {}#{}",
                         text(&r["repo"]),
                         r["number"]
                     ));
@@ -2318,11 +2318,11 @@ fn ci_board_human(records: &[Value], now_ms: i64, account: &str, synced: bool) -
     lines.join("\n")
 }
 
-/// `ngt ci <PR>` (NEX-403): the PR's stored checks, as the TUI's checks
+/// `gic ci <PR>` (NEX-403): the PR's stored checks, as the TUI's checks
 /// view shows them. Without a stored detail: `not_found`, with the hint
 /// to pass `--sync`.
 pub async fn ci_checks(
-    target: &ngt_core::grammar::PrTarget,
+    target: &gic_core::grammar::PrTarget,
     needs_look: bool,
     out: OutputMode,
     src: &Source,
@@ -2413,7 +2413,7 @@ pub async fn ci_checks(
     }
     let read = meta["checks_at_ms"]
         .as_i64()
-        .map_or(String::new(), |at| ngt_core::time::ago(src.now_ms, at));
+        .map_or(String::new(), |at| gic_core::time::ago(src.now_ms, at));
     notes.push(format!("read {read}"));
     lines.push(format!(
         "{} checks · {} · from the cache · {}",
@@ -2424,7 +2424,7 @@ pub async fn ci_checks(
     Ok(lines.join("\n"))
 }
 
-/// `ngt ci failures` (NEX-81): the records, or per failed check its
+/// `gic ci failures` (NEX-81): the records, or per failed check its
 /// annotations and log lines in human output.
 pub fn failures(
     report: &agent::FailuresReport,
@@ -2505,11 +2505,11 @@ pub fn failures(
     }
 }
 
-/// `ngt ci rerun` (NEX-31, ADR 0024): the records, or a line per run in
+/// `gic ci rerun` (NEX-31, ADR 0024): the records, or a line per run in
 /// human output. A dry run ends with how to send.
 /// A review write's records (NEX-45): `meta`, one `write`, `end`.
 pub fn write(
-    report: &ngt_core::writes::Report,
+    report: &gic_core::writes::Report,
     out: OutputMode,
     (account, repo_from): (&str, Option<&str>),
     now_ms: i64,
@@ -2530,8 +2530,8 @@ pub fn write(
         })
         .to_string(),
         OutputMode::Human => {
-            use ngt_core::writes::Outcome;
-            let clean = ngt_core::text::clean;
+            use gic_core::writes::Outcome;
+            let clean = gic_core::text::clean;
             let mut lines: Vec<String> = report.lines.iter().map(|l| clean(l)).collect();
             if let Some(body) = &report.body {
                 lines.push(format!("text: {} characters", body.chars().count()));
@@ -2568,8 +2568,8 @@ pub fn rerun(
         })
         .to_string(),
         OutputMode::Human => {
-            use ngt_core::rerun::RerunOutcome as O;
-            let clean = ngt_core::text::clean;
+            use gic_core::rerun::RerunOutcome as O;
+            let clean = gic_core::text::clean;
             let mut lines: Vec<String> = report
                 .runs
                 .iter()
@@ -2621,24 +2621,24 @@ pub fn rerun(
     }
 }
 
-/// The line `ngt sync` prints on a terminal's stderr before each step
+/// The line `gic sync` prints on a terminal's stderr before each step
 /// (NEX-224): a sync can take a minute. The title is config text.
-pub fn sync_step(step: &ngt_core::agent::SyncStep<'_>) -> String {
-    use ngt_core::agent::SyncStep as S;
+pub fn sync_step(step: &gic_core::agent::SyncStep<'_>) -> String {
+    use gic_core::agent::SyncStep as S;
     match step {
         S::Section { at, of, title } => format!(
             "reading section {at} of {of} from GitHub: {}",
-            ngt_core::text::clean(title)
+            gic_core::text::clean(title)
         ),
         S::World => "reading my world from GitHub: the events and landings of its repos".into(),
         S::Resync { repo: None } => "reading the history of my world again".into(),
         S::Resync { repo: Some(r) } => {
-            format!("reading the history of {} again", ngt_core::text::clean(r))
+            format!("reading the history of {} again", gic_core::text::clean(r))
         }
     }
 }
 
-/// `ngt sync` (NEX-92): the records, or a line per section and one for my
+/// `gic sync` (NEX-92): the records, or a line per section and one for my
 /// world in human output.
 pub fn sync(
     report: &agent::SyncReport,
@@ -2665,12 +2665,12 @@ pub fn sync(
                 format!(
                     "failed ({}): {}",
                     f.code.as_str(),
-                    ngt_core::text::clean(&f.message)
+                    gic_core::text::clean(&f.message)
                 )
             };
             // The titles are config text, which an import can bring
             // from another file (#673).
-            let title = |s: &agent::SectionSynced| ngt_core::text::clean(&s.title);
+            let title = |s: &agent::SectionSynced| gic_core::text::clean(&s.title);
             let mut lines: Vec<String> = report
                 .sections
                 .iter()
@@ -2708,14 +2708,14 @@ pub fn sync(
                         line.push_str(&format!(" · {failed} failed to sync"));
                     }
                     if let Some(problem) = w.config_problem() {
-                        line.push_str(&format!(" · {}", ngt_core::text::clean(&problem)));
+                        line.push_str(&format!(" · {}", gic_core::text::clean(&problem)));
                     }
                     line
                 }
                 Err(f) => format!("my world: {}", failed(f)),
             });
             for r in &report.resync {
-                let repo = ngt_core::text::clean(&r.repo);
+                let repo = gic_core::text::clean(&r.repo);
                 lines.push(match &r.result {
                     Ok((events, landed)) => {
                         format!("resync {repo}: {events} events, {landed} landed")
@@ -2744,7 +2744,7 @@ fn code_hidden_words(n: u64) -> String {
     format!("{n} hidden {what} left out of its code")
 }
 
-/// With `--repo` (NEX-224): whether the repo is in my world, whether ngt
+/// With `--repo` (NEX-224): whether the repo is in my world, whether gic
 /// reads it and why not (`meta`'s `repo_in_world`, `repo_status`,
 /// `repo_hint`), and, when the feed covers none of my world's repos
 /// (`covered`), the one line that says why. The feed's own gaps say
@@ -2780,7 +2780,7 @@ fn repo_scope(
                 "{repo} is in [changes] repos, but GitHub did not find it{} (a wrong name, or a \
                  repo this token cannot see): check the name in {path}, then run again with \
                  --sync",
-                at.map(|at| format!(" {}", ngt_core::time::ago(now_ms, at)))
+                at.map(|at| format!(" {}", gic_core::time::ago(now_ms, at)))
                     .unwrap_or_default()
             ))
         }
@@ -2793,8 +2793,8 @@ fn repo_scope(
             "{repo} is in [changes] repos but has not synced yet: run again with --sync"
         )),
         RepoAsked::NotRead => Some(format!(
-            "{repo} is not in your repos: ngt reads the repos of the PRs in your sections \
-             and in `ngt next`'s searches, and the repos in [changes] repos. To add it, put \
+            "{repo} is not in your repos: gic reads the repos of the PRs in your sections \
+             and in `gic next`'s searches, and the repos in [changes] repos. To add it, put \
              it in [changes] repos in {path}, then run again with --sync"
         )),
     };
@@ -2835,7 +2835,7 @@ fn gaps(meta: &Value, since_ms: Option<i64>, synced: bool) -> Option<String> {
     match (meta["complete_since_ms"].as_i64(), since_ms) {
         (Some(from), Some(since)) if from > since => notes.push(format!(
             "complete only from {}",
-            ngt_core::time::ago(now, from)
+            gic_core::time::ago(now, from)
         )),
         // Of a landed feed; while no repo was read, the count above says it.
         (None, Some(_)) if meta["command"] == "landed" && n("repos") > 0 => {
@@ -2886,7 +2886,7 @@ fn render(
                 _ if uncovered => String::new(),
                 // Said over it, with how to sync them (#776).
                 None if !none("unsynced_repos") => String::new(),
-                Some(at) => format!(" · synced {}", ngt_core::time::ago(now, at)),
+                Some(at) => format!(" · synced {}", gic_core::time::ago(now, at)),
                 None => " · not all repos synced yet".to_owned(),
             };
             // Say what the count counts: `landed` also prints a `tip`
@@ -2931,14 +2931,14 @@ fn human(r: &Value, now_ms: i64) -> String {
         Some("event") => {
             let at = r["at_ms"]
                 .as_i64()
-                .map_or_else(|| s("at"), |at| ngt_core::time::ago(now_ms, at));
+                .map_or_else(|| s("at"), |at| gic_core::time::ago(now_ms, at));
             let kind = s("kind");
-            let kind = ngt_core::filter::event_kind(&kind).map_or(kind.clone(), str::to_owned);
+            let kind = gic_core::filter::event_kind(&kind).map_or(kind.clone(), str::to_owned);
             let git_ref = s("ref");
             let mut line = format!(
                 "{at}  {}  {kind}  {}  {}",
                 s("repo"),
-                ngt_core::filter::short_ref(&git_ref),
+                gic_core::filter::short_ref(&git_ref),
                 r["actor"].as_str().unwrap_or(UNKNOWN_AUTHOR)
             );
             // Its PR and commit count, when known (NEX-162).
@@ -3009,7 +3009,7 @@ fn human(r: &Value, now_ms: i64) -> String {
                     ) {
                         line.push_str(&format!(
                             " (releases read {})",
-                            ngt_core::time::ago(now_ms, at)
+                            gic_core::time::ago(now_ms, at)
                         ));
                     }
                 }
@@ -3051,14 +3051,14 @@ mod tests {
     /// with --sync"; words not read since the PR's update are.
     #[test]
     fn a_cut_list_is_no_reason_to_sync() {
-        let cut = ngt_core::next::Unknown {
+        let cut = gic_core::next::Unknown {
             asks_not_known: 2,
             asks_cut: 2,
             prs: 2,
             ..Default::default()
         };
         assert!(!sync_helps(&cut, 0, 0, 0));
-        let unread = ngt_core::next::Unknown {
+        let unread = gic_core::next::Unknown {
             asks_cut: 1,
             ..cut.clone()
         };
@@ -3073,10 +3073,10 @@ mod tests {
         assert_eq!(reverted_by(&r).as_deref(), Some("reverted by aaaaaa\u{e9}"));
     }
 
-    /// NEX-224: one line per step of `ngt sync`, the title cleaned.
+    /// NEX-224: one line per step of `gic sync`, the title cleaned.
     #[test]
     fn sync_says_each_step() {
-        use ngt_core::agent::SyncStep as S;
+        use gic_core::agent::SyncStep as S;
         let lines: Vec<String> = [
             S::Section {
                 at: 2,
@@ -3151,7 +3151,7 @@ mod tests {
              \x20 1 aaaaaaa  Fix the lock  lena · 3h ago · +4 −5 · files unknown · 1 thread, 1 open\n\
              \x20 2 bbbbbbb  Docs  Lena · 1h ago · +1 −0 · 1 file\n\
              \x20   9999999  no longer in the PR · 1 thread, 0 open\n\
-             \x20   commit not known (stored before ngt read thread commits; --sync tells) · 1 thread, 1 open\n\
+             \x20   commit not known (stored before gic read thread commits; --sync tells) · 1 thread, 1 open\n\
              248 more commits: --after x1.2.cc\n\
              commits read 1h ago · threads read 2h ago · the PR has a newer head or base: run with --sync · me@github.com"
         );
@@ -3202,7 +3202,7 @@ mod tests {
             "o/r#8  Fix  [failing · checks read 1h ago]\n\
              \x20   failing  test (1) · pull\n\
              \x20   failing  test (2) · pull\n\
-             \x20   and 398 more: ngt ci o/r#8\n\
+             \x20   and 398 more: gic ci o/r#8\n\
              o/r#9  Docs  [failing · checks read 1h ago]\n\
              \x20   failing  lint · pull\n\
              2 of 2 open PRs of mine fail, run or wait (0 not known) · 0 of 0 default branches red (0 not known) · my PRs synced 1h ago · branches synced 1h ago · from the cache · me@github.com"
@@ -3271,7 +3271,7 @@ mod tests {
                 "· in v2.0.0-rc.1 (pre-release), also in a stable release · reverted by #12\n",
                 "  v2.0.0-rc.1 (pre-release), also in a stable release  Old  reverted",
             ),
-            // No stable release holds it yet, or ngt does not know.
+            // No stable release holds it yet, or gic does not know.
             (
                 serde_json::json!(true),
                 Value::Null,
@@ -3512,12 +3512,12 @@ mod tests {
 
     /// NEX-224: a `--repo` the feed does not cover says why: outside my
     /// world (and how to add it), in `[changes] repos` but not synced yet,
-    /// or not found by GitHub, with when ngt looked (NEX-312: stored, so
+    /// or not found by GitHub, with when gic looked (NEX-312: stored, so
     /// a run without `--sync` says it too). Never "history not complete
     /// yet" or "not all repos synced yet" for it.
     #[test]
     fn a_repo_the_feed_does_not_cover_says_why() {
-        let config = std::path::Path::new("/home/u/.config/ngt/config.toml");
+        let config = std::path::Path::new("/home/u/.config/gic/config.toml");
         let listed = vec!["CLI/cli".to_owned()];
         let gone = vec![("cli/CLI".to_owned(), NOW - 2 * HOUR)];
         // The human text and `repo_in_world` for `--repo cli/cli`, when
@@ -3552,8 +3552,8 @@ mod tests {
             (
                 Some(false),
                 format!(
-                    "cli/cli is not in your repos: ngt reads the repos of the PRs in your \
-                     sections and in `ngt next`'s searches, and the repos in [changes] repos. \
+                    "cli/cli is not in your repos: gic reads the repos of the PRs in your \
+                     sections and in `gic next`'s searches, and the repos in [changes] repos. \
                      To add it, put it in [changes] repos in {}, then run again with --sync\n\
                      0 landed commits · 0 repos · speed@github.com",
                     config.display()
@@ -3631,12 +3631,12 @@ mod tests {
         );
     }
 
-    /// #776: `ngt next` says how old its oldest search is; a search never
+    /// #776: `gic next` says how old its oldest search is; a search never
     /// synced has its own words, and no age then.
     #[test]
     fn next_says_how_old_its_searches_are() {
         let sync = |at: i64| {
-            Some(ngt_core::cache::SyncStatus {
+            Some(gic_core::cache::SyncStatus {
                 last_attempt_at_ms: at,
                 last_synced_at_ms: Some(at),
                 last_synced_end_ms: None,
@@ -3652,7 +3652,7 @@ mod tests {
                 links_error: None,
             })
         };
-        let of = |sources: [Option<ngt_core::cache::SyncStatus>; 2], notes: &[String]| {
+        let of = |sources: [Option<gic_core::cache::SyncStatus>; 2], notes: &[String]| {
             let searches = sources.iter().map(Option::as_ref);
             next_footer("8 PRs wait", notes, searches, NOW, "me@github.com")
         };
@@ -3665,7 +3665,7 @@ mod tests {
             of([sync(NOW), sync(NOW - 2 * HOUR)], &["2 shown".into()]),
             format!("8 PRs wait on you · 2 shown · synced 2h ago · {cache} · {me}")
         );
-        let failed = sync(NOW).map(|s| ngt_core::cache::SyncStatus {
+        let failed = sync(NOW).map(|s| gic_core::cache::SyncStatus {
             last_synced_at_ms: None,
             ..s
         });
@@ -3868,10 +3868,10 @@ mod tests {
     /// that names it.
     #[test]
     fn sync_cleans_section_titles_for_a_terminal() {
-        use ngt_core::agent::{Failed, SectionSynced, SyncReport};
+        use gic_core::agent::{Failed, SectionSynced, SyncReport};
         let title = "Mine\u{1b}]8;;http://x\u{7}\u{0}\u{202e}evil\u{200b}";
         let failed = || Failed {
-            code: ngt_core::ErrorCode::Network,
+            code: gic_core::ErrorCode::Network,
             message: "cannot reach github.com".into(),
         };
         let section = |result, stopped| SectionSynced {
@@ -3902,12 +3902,12 @@ mod tests {
         assert_eq!(text.matches("Mine").count(), 3, "{text}");
     }
 
-    /// NEX-92: `ngt sync` prints every section, my world and `end`; a
+    /// NEX-92: `gic sync` prints every section, my world and `end`; a
     /// failed part keeps the others and sets the exit status.
     #[test]
     fn sync_prints_each_part_and_the_first_failure_sets_the_status() {
-        use ngt_core::agent::{Failed, SectionSynced, SyncReport};
-        use ngt_core::events::WorldSync;
+        use gic_core::agent::{Failed, SectionSynced, SyncReport};
+        use gic_core::events::WorldSync;
         let report = SyncReport {
             sections: vec![
                 SectionSynced {
@@ -3920,7 +3920,7 @@ mod tests {
                     key: "is:pr is:open author:@me".into(),
                     title: "My PRs".into(),
                     result: Err(Failed {
-                        code: ngt_core::ErrorCode::RateLimited,
+                        code: gic_core::ErrorCode::RateLimited,
                         message: "rate limited by github.com; retry in 60 s".into(),
                     }),
                     stopped: None,
@@ -3939,14 +3939,14 @@ mod tests {
                 history_left: 0,
             }),
             resync: vec![
-                ngt_core::agent::RepoResynced {
+                gic_core::agent::RepoResynced {
                     repo: "cli/cli".into(),
                     result: Ok((1000, 249)),
                 },
-                ngt_core::agent::RepoResynced {
+                gic_core::agent::RepoResynced {
                     repo: "org/app".into(),
                     result: Err(Failed {
-                        code: ngt_core::ErrorCode::Network,
+                        code: gic_core::ErrorCode::Network,
                         message: "cannot reach github.com".into(),
                     }),
                 },
@@ -4003,8 +4003,8 @@ mod tests {
     /// a dry run ends with how to send. Golden output, human and JSON.
     #[test]
     fn rerun_prints_each_run_and_how_to_send() {
-        use ngt_core::rerun::{RerunOutcome, RerunPlan, RunInfo};
-        use ngt_proto::{Host, PrId, PrRef};
+        use gic_core::rerun::{RerunOutcome, RerunPlan, RunInfo};
+        use gic_proto::{Host, PrId, PrRef};
         let pr_ref = PrRef {
             host: Host::github_com(),
             full_name: "o/r".into(),
@@ -4030,8 +4030,8 @@ mod tests {
         };
         let report = |confirm: bool, outcomes: [Option<RerunOutcome>; 2]| agent::RerunReport {
             pr_ref: pr_ref.clone(),
-            pr_id: ngt_proto::PrId {
-                host: ngt_proto::Host::github_com(),
+            pr_id: gic_proto::PrId {
+                host: gic_proto::Host::github_com(),
                 repo_db_id: 1,
                 number: 7,
             },

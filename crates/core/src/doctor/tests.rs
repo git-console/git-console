@@ -350,7 +350,7 @@ fn online_checks_judge_the_token() {
 fn doctor_for_a_person_holds_no_escape_sequence() {
     let mut r = base();
     r.config.unknown_keys = vec!["x\u{1b}]0;y\u{7}".into()];
-    let text = human(&run(r), None, "ngt doctor");
+    let text = human(&run(r), None, "gic doctor");
     assert!(text.contains("x ]0;y"), "{text}");
     assert!(
         !text.chars().any(|c| c.is_control() && c != '\n'),
@@ -359,16 +359,16 @@ fn doctor_for_a_person_holds_no_escape_sequence() {
 }
 
 /// NEX-165: paths show with the system's separator only. Windows
-/// showed the log folder as `~/AppData\Local\ngt\state\logs`.
+/// showed the log folder as `~/AppData\Local\gic\state\logs`.
 #[test]
 fn paths_use_one_separator() {
     let home = std::env::temp_dir().join("u");
-    let state = home.join("local").join("ngt");
+    let state = home.join("local").join("gic");
     let mut r = base();
     r.paths = Paths::new(&home.join("config.toml"), &home, &state);
-    let text = human(&r, Some(&home), "ngt doctor");
+    let text = human(&r, Some(&home), "gic doctor");
     let sep = std::path::MAIN_SEPARATOR;
-    let logs = format!("  logs   ~{sep}local{sep}ngt{sep}logs\n");
+    let logs = format!("  logs   ~{sep}local{sep}gic{sep}logs\n");
     assert!(text.contains(&logs), "{text}");
     assert!(
         text.contains(&format!("  config ~{sep}config.toml")),
@@ -599,7 +599,7 @@ fn verify_warns_on_drift_and_names_the_fields() {
         c.remediation
             .as_deref()
             .unwrap()
-            .contains("ngt sync --full")
+            .contains("gic sync --full")
     );
     assert!(r.ok);
 
@@ -648,11 +648,11 @@ fn history(newer: bool, error: Option<&str>, landings: Option<u64>) -> crate::hi
     }
 }
 
-/// ADR 0037: the history file warns only when this ngt cannot use it (a
-/// newer ngt's file, or one it cannot read), and never fails a check.
+/// ADR 0037: the history file warns only when this gic cannot use it (a
+/// newer gic's file, or one it cannot read), and never fails a check.
 /// A file that does not exist yet, or a good one, adds no check.
 #[test]
-fn a_history_file_warns_only_when_ngt_cannot_use_it() {
+fn a_history_file_warns_only_when_gic_cannot_use_it() {
     let with = |h: Option<crate::history_file::Info>| {
         let mut r = base();
         r.accounts[0].history = h;
@@ -675,7 +675,7 @@ fn a_history_file_warns_only_when_ngt_cannot_use_it() {
     let r = with(Some(history(true, None, None)));
     let c = check(&r, "history:me@github.com");
     assert_eq!(c.status, Status::Warn);
-    assert!(c.message.contains("newer ngt"), "{}", c.message);
+    assert!(c.message.contains("newer gic"), "{}", c.message);
     assert!(r.ok);
     assert_eq!(exit_status(&r), 0);
     let r = with(Some(history(false, Some("file is not a database"), None)));
@@ -685,7 +685,7 @@ fn a_history_file_warns_only_when_ngt_cannot_use_it() {
         c.remediation
             .as_deref()
             .unwrap()
-            .contains("ngt stats forget --confirm")
+            .contains("gic stats forget --confirm")
     );
 }
 
@@ -697,7 +697,7 @@ fn the_history_line_says_counts_only() {
         let mut r = base();
         r.accounts[0].history = h;
         let r = run(r);
-        human(&r, Some(Path::new("/state")), "ngt doctor")
+        human(&r, Some(Path::new("/state")), "gic doctor")
             .lines()
             .find(|l| l.trim_start().starts_with("history "))
             .map(str::to_owned)
@@ -720,6 +720,6 @@ fn the_history_line_says_counts_only() {
     assert!(
         line(Some(history(true, None, None)))
             .unwrap()
-            .ends_with("from a newer ngt; not read or written")
+            .ends_with("from a newer gic; not read or written")
     );
 }

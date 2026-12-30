@@ -1,14 +1,14 @@
-//! Review writes on GitHub (NEX-37, `ngt_core::review`).
+//! Review writes on GitHub (NEX-37, `gic_core::review`).
 //!
 //! Every mutation goes through `Client::mutate`: sent once, never retried.
 //! A mutation that answers `null` without an error made no change (seen
 //! with `convertPullRequestToDraft` on a draft); that is an error too.
 
-use ngt_core::review::{
+use gic_core::review::{
     MergeContext, MergeHow, MergeMethod, PendingReview, Reviewer, Write, WriteContext, WriteKind,
 };
-use ngt_core::{Error, Result};
-use ngt_proto::{Host, PrState};
+use gic_core::{Error, Result};
+use gic_proto::{Host, PrState};
 use serde::Deserialize;
 
 /// 1 point (`rateLimit(dryRun: true)`, NEX-167): the PR's head and
@@ -344,7 +344,7 @@ pub fn mutation(w: &Write) -> Result<(&'static str, serde_json::Value, &'static 
         // Bound to the head the user saw (NEX-167): GitHub refuses it
         // when the head moved ("Head branch was modified").
         (WriteKind::Merge, _) => {
-            let how = ngt_core::review::merge_how(&w.context)
+            let how = gic_core::review::merge_how(&w.context)
                 .map_err(|why| Error::WriteRefused(format!("{why}; nothing was sent")))?;
             let head = &w.context.head_oid;
             match how {

@@ -1,7 +1,7 @@
 //! A landing's workflow runs (NEX-290): Enter or `C` on a landed commit
 //! with no PR, or `C` on a red one. The newest run of each workflow, from the cache, worst
 //! first. Enter on a run that did not pass opens its first failing job's
-//! log, so a red direct push ends in ngt, not in the browser. Under a
+//! log, so a red direct push ends in gic, not in the browser. Under a
 //! failing run are its failing jobs (NEX-304), as the cache holds them;
 //! Enter on one opens its log. The jobs of a run are read once for each
 //! attempt and stored; until then its row says they are not known. A PR's
@@ -12,12 +12,12 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crossterm::event::KeyCode;
+use gic_core::checks::Outcome;
+use gic_core::landed::{Ci, LandingRuns, RUNS_APPEAR_MS, RunJobs, WorkflowRun};
+use gic_core::rerun::{JobInfo, JobList};
+use gic_core::session::{Command, Update};
+use gic_core::web::Page;
 use jiff::tz::TimeZone;
-use ngt_core::checks::Outcome;
-use ngt_core::landed::{Ci, LandingRuns, RUNS_APPEAR_MS, RunJobs, WorkflowRun};
-use ngt_core::rerun::{JobInfo, JobList};
-use ngt_core::session::{Command, Update};
-use ngt_core::web::Page;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};

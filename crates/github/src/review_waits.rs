@@ -1,4 +1,4 @@
-//! The review wait in place (#891, `ngt_core::review_wait`): a repo's
+//! The review wait in place (#891, `gic_core::review_wait`): a repo's
 //! merged PRs with their creation, their first ready and draft events
 //! and their first reviews.
 //!
@@ -10,8 +10,8 @@
 //! many. `reviews(first: 10)` cut 6 of 50 next.js PRs (bots review
 //! often), `first: 25` cut 1.
 
-use ngt_core::review_wait::{MergedPr, Page, Review, Switch};
-use ngt_core::{Error, Result};
+use gic_core::review_wait::{MergedPr, Page, Review, Switch};
+use gic_core::{Error, Result};
 use serde::Deserialize;
 
 use crate::client::Client;

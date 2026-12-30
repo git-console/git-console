@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use ngt_proto::{IssueId, IssueState, PrState};
+use gic_proto::{IssueId, IssueState, PrState};
 
 use super::*;
 use crate::cache::{IssuePage, IssueTabView, PrView, StoredIssue};

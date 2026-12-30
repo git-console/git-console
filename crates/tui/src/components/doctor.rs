@@ -1,4 +1,4 @@
-//! `:doctor` (NEX-153): the shell's `ngt doctor` report in the TUI. The
+//! `:doctor` (NEX-153): the shell's `gic doctor` report in the TUI. The
 //! session runs it on the blocking pool and sends the report and its
 //! text; this view shows the text, each check's status word in colour,
 //! with how old it is. `r` runs it again, `y` copies the text. The text
@@ -9,9 +9,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use crossterm::event::KeyCode;
-use ngt_core::doctor::{Shown, Status};
-use ngt_core::grammar::{self, DoctorArgs};
-use ngt_core::session::{Command, Update};
+use gic_core::doctor::{Shown, Status};
+use gic_core::grammar::{self, DoctorArgs};
+use gic_core::session::{Command, Update};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
@@ -217,7 +217,7 @@ fn with_theme(report: &str, t: &Theme) -> String {
     // (review of #422).
     let draws = if !t.has_colour() {
         "no: NO_COLOR is set".to_owned()
-    } else if name == ngt_core::config::ThemeName::Terminal {
+    } else if name == gic_core::config::ThemeName::Terminal {
         "the terminal's own colours".to_owned()
     } else if !t.can_paint() {
         "no: needs 24-bit colour (COLORTERM=truecolor)".to_owned()
@@ -250,7 +250,7 @@ fn with_theme(report: &str, t: &Theme) -> String {
 /// copied report keeps its text), a check's status word in its colour, a
 /// hint dim. Rows after the first start under the text they continue.
 fn styled_rows(line: &str, room: usize, t: &Theme) -> Vec<Line<'static>> {
-    let head = !line.starts_with(' ') && !line.starts_with("ngt ");
+    let head = !line.starts_with(' ') && !line.starts_with("gic ");
     let text = if head {
         line.to_uppercase()
     } else {

@@ -1,0 +1,75 @@
+---
+source: crates/gic/tests/cli.rs
+expression: masked_times(&out)
+---
+{
+  "end": {
+    "sent": false,
+    "type": "end"
+  },
+  "items": [
+    {
+      "action": "transfer",
+      "add": [],
+      "body": null,
+      "duplicate_of": null,
+      "lines": [
+        "MOVE astral-sh/uv#22579 to astral-sh/ruff",
+        "the issue leaves astral-sh/uv: it gets a new number in astral-sh/ruff, and its old URL redirects there for people who can read astral-sh/ruff",
+        "comments and assignees move with it; labels move only where astral-sh/ruff has one of the same name, milestones only where it has one of the same name and due date",
+        "readers of astral-sh/ruff can read it",
+        "as speed · the issue is open, updated 2026-10-15T02:06:25Z"
+      ],
+      "moved_to": null,
+      "moves": true,
+      "outcome": "would_send",
+      "reason": null,
+      "remove": [],
+      "skipped": [],
+      "spaces_replaced": 0,
+      "steps": [
+        {
+          "message": null,
+          "mutation": "transferIssue",
+          "outcome": "would_send"
+        }
+      ],
+      "to": "astral-sh/ruff",
+      "trust": {
+        "confidentiality": "private",
+        "integrity": "untrusted"
+      },
+      "type": "write"
+    }
+  ],
+  "meta": {
+    "account": "speed@github.com",
+    "command": "issue transfer",
+    "confirm": false,
+    "issue": "astral-sh/uv#22579",
+    "issue_id": "issue:gh:699532645:22579",
+    "plan_id": "i1.1a482fb5100e1c45.76d440364dae5edf",
+    "read_at_ms": "[time]",
+    "schema": 1,
+    "state": "open",
+    "trust": {
+      "confidentiality": "private",
+      "integrity": "untrusted"
+    },
+    "type": "meta",
+    "untrusted_fields": [
+      "issue",
+      "updated_at",
+      "body",
+      "add",
+      "remove",
+      "duplicate_of",
+      "to",
+      "moved_to",
+      "lines",
+      "skipped",
+      "message"
+    ],
+    "updated_at": "2026-10-15T02:06:25Z"
+  }
+}

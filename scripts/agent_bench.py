@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""The ngt agent benchmark (docs/agent-bench.md).
+"""The gic agent benchmark (docs/agent-bench.md).
 
-  agent_bench.py world DIR [--ngt BINARY]   write the demo world and DIR/ngt
+  agent_bench.py world DIR [--gic BINARY]   write the demo world and DIR/gic
   agent_bench.py questions                  print the questions for the agent
   agent_bench.py check DIR ANSWERS [--json] score an answers file
 
 Python 3.9 or later, standard library only. `world` needs Rust (cargo).
-The world has no token: ngt answers from its cache and spends no API
+The world has no token: gic answers from its cache and spends no API
 point. The report counts correct answers and the reads that needed
-GitHub, which ngt refused. It makes no claim about tokens.
+GitHub, which gic refused. It makes no claim about tokens.
 """
 
 import argparse
@@ -24,7 +24,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 QUESTIONS = HERE / "agent_bench_questions.json"
-# ngt logs each refused read with its error code (crates/ngt/tests/cli.rs,
+# gic logs each refused read with its error code (crates/gic/tests/cli.rs,
 # `failed_commands_are_in_the_log`). Without a token, a read that needs
 # GitHub fails with `auth`.
 REFUSED = 'code="auth"'
@@ -108,7 +108,7 @@ def refused_reads(world):
 def report(questions, rows, refused):
     right = sum(r["result"] == "right" for r in rows)
     return {
-        "benchmark": "ngt agent benchmark",
+        "benchmark": "gic agent benchmark",
         "version": questions["version"],
         "correct": right,
         "questions": len(rows),
@@ -127,13 +127,13 @@ def print_report(rep):
             line += f": given {json.dumps(r['given'])}, expected {json.dumps(r['expected'])}"
         print(line)
     print(f"reads that needed GitHub (refused, no token): {rep['reads_refused']}")
-    print("API points spent: 0 (the world has no token; ngt read its cache)")
+    print("API points spent: 0 (the world has no token; gic read its cache)")
 
 
 def cmd_questions(_args):
     q = load_questions()
-    print(f"Answer with ngt on the world ({q['world']}).")
-    print("Run ngt only through the world's wrapper, `<world>/ngt`.")
+    print(f"Answer with gic on the world ({q['world']}).")
+    print("Run gic only through the world's wrapper, `<world>/gic`.")
     print('Write a JSON object: {"q01": <answer>, ...}. A count is a number; a list is a JSON array.')
     print()
     for item in q["questions"]:
@@ -157,9 +157,9 @@ def cmd_check(args):
     return 0 if rep["correct"] == rep["questions"] else 1
 
 
-def build_ngt():
+def build_gic():
     out = subprocess.run(
-        ["cargo", "build", "-p", "ngt", "--locked", "--message-format=json-render-diagnostics"],
+        ["cargo", "build", "-p", "gic", "--locked", "--message-format=json-render-diagnostics"],
         cwd=ROOT,
         check=True,
         stdout=subprocess.PIPE,
@@ -167,16 +167,16 @@ def build_ngt():
     ).stdout
     for line in out.splitlines():
         msg = json.loads(line)
-        if msg.get("reason") == "compiler-artifact" and msg["target"]["name"] == "ngt" and msg.get("executable"):
+        if msg.get("reason") == "compiler-artifact" and msg["target"]["name"] == "gic" and msg.get("executable"):
             return Path(msg["executable"])
-    sys.exit("cargo built no ngt binary")
+    sys.exit("cargo built no gic binary")
 
 
 WRAPPER = """#!/bin/sh
-# ngt on the benchmark's world: a clean environment, no token, no gh.
+# gic on the benchmark's world: a clean environment, no token, no gh.
 W={world}
-exec env -i HOME="$W/home" PATH="$W/empty-bin" NGT_CONFIG_DIR="$W/config" \\
-  NGT_CACHE_DIR="$W/cache" NGT_STATE_DIR="$W/state" "$W/bin/ngt" "$@"
+exec env -i HOME="$W/home" PATH="$W/empty-bin" GIC_CONFIG_DIR="$W/config" \\
+  GIC_CACHE_DIR="$W/cache" GIC_STATE_DIR="$W/state" "$W/bin/gic" "$@"
 """
 
 
@@ -184,24 +184,24 @@ def cmd_world(args):
     world = Path(args.dir).resolve()
     if world.exists():
         sys.exit(f"{world} exists: give a new folder")
-    env = dict(os.environ, NGT_BENCH_DIR=str(world))
+    env = dict(os.environ, GIC_BENCH_DIR=str(world))
     subprocess.run(
-        ["cargo", "test", "-p", "ngt", "--locked", "--test", "agent_bench", "--",
+        ["cargo", "test", "-p", "gic", "--locked", "--test", "agent_bench", "--",
          "--ignored", "--exact", "write_the_world"],
         cwd=ROOT,
         env=env,
         check=True,
     )
-    binary = Path(args.ngt).resolve() if args.ngt else build_ngt()
+    binary = Path(args.gic).resolve() if args.gic else build_gic()
     for sub in ["bin", "home", "empty-bin"]:
         (world / sub).mkdir(parents=True, exist_ok=True)
     # A copy: a later build can remove or change the built binary.
-    shutil.copy2(binary, world / "bin" / "ngt")
-    wrapper = world / "ngt"
+    shutil.copy2(binary, world / "bin" / "gic")
+    wrapper = world / "gic"
     wrapper.write_text(WRAPPER.format(world=shlex.quote(str(world))), encoding="utf-8")
     wrapper.chmod(0o755)
     print(f"world: {world}")
-    print(f"run ngt as: {shlex.quote(str(wrapper))} <command>   (MCP: {shlex.quote(str(wrapper))} mcp)")
+    print(f"run gic as: {shlex.quote(str(wrapper))} <command>   (MCP: {shlex.quote(str(wrapper))} mcp)")
     print("next: give the agent the output of `agent_bench.py questions`")
     return 0
 
@@ -209,9 +209,9 @@ def cmd_world(args):
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="command", required=True)
-    w = sub.add_parser("world", help="write the demo world and its ngt wrapper into a new folder")
+    w = sub.add_parser("world", help="write the demo world and its gic wrapper into a new folder")
     w.add_argument("dir")
-    w.add_argument("--ngt", help="an ngt binary to use (default: cargo build -p ngt)")
+    w.add_argument("--gic", help="a gic binary to use (default: cargo build -p git-console)")
     w.set_defaults(run=cmd_world)
     q = sub.add_parser("questions", help="print the questions for the agent")
     q.set_defaults(run=cmd_questions)

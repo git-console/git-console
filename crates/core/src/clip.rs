@@ -1,4 +1,4 @@
-//! Copy a page's URL or ref to the clipboard (NEX-84). Text ngt builds
+//! Copy a page's URL or ref to the clipboard (NEX-84). Text gic builds
 //! from checked parts (`web::url`, `web::label`), so a paste cannot carry
 //! a newline or an escape into a shell. Host text only after a check or a
 //! clean (`web::copy_text`): a PR's title is cleaned, a branch name is
@@ -12,12 +12,12 @@
 //! 52, which the TUI writes: only the UI loop writes to the terminal. In
 //! tmux, `tmux load-buffer -w -` sets tmux's buffer and sends it on to the
 //! terminal; tmux drops an app's own OSC 52 unless `set-clipboard on`.
-//! OSC 52 is write only: ngt never asks the terminal for the clipboard.
+//! OSC 52 is write only: gic never asks the terminal for the clipboard.
 
 use std::process::Command;
 use std::time::Duration;
 
-/// Longest text ngt copies. Refs and URLs are far shorter.
+/// Longest text gic copies. Refs and URLs are far shorter.
 pub const MAX_BYTES: usize = 100_000;
 
 /// How the text reached the clipboard.
@@ -252,7 +252,7 @@ mod tests {
     }
 
     /// NEX-133: a tool that does not finish is stopped and reaped: no
-    /// child of ngt is left behind.
+    /// child of gic is left behind.
     #[cfg(unix)]
     #[test]
     fn a_tool_that_hangs_is_stopped_and_reaped() {

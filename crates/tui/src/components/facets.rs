@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crossterm::event::KeyEvent;
-use ngt_core::filter::{Facets, facet_word};
+use gic_core::filter::{Facets, facet_word};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
@@ -141,9 +141,9 @@ impl Picker {
         let Some((facets, filter)) = &self.open else {
             return;
         };
-        let active: Vec<_> = ngt_core::filter::words(active)
+        let active: Vec<_> = gic_core::filter::words(active)
             .iter()
-            .map(|w| ngt_core::filter::quote(w))
+            .map(|w| gic_core::filter::quote(w))
             .collect();
         let mut lines = Vec::new();
         let mut last = "";

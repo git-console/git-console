@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "harness.screen(w, h)"
 ---
-" ngt   drafts hidden · ctrl-d shows them                          synced 1m ago "
+" gic   drafts hidden · ctrl-d shows them                          synced 1m ago "
 " [1 Needs my review 7]  2 ?   3 ?   4 ?   drafts hidden (1) -- sort: updated v -"
 " C R  REPO               # TITLE                                AUTHOR      UPD "
 ">x o  api-gateway    #4812 Fix token refresh race in session m~ mkoenig     12m "

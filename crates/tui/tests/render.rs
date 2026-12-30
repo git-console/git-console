@@ -19,17 +19,17 @@ use std::io::{self, Write};
 use std::rc::Rc;
 
 use crossterm::event::{KeyCode, KeyEvent};
-use ngt_core::cache::{
+use gic_core::cache::{
     CheckKind, CheckRecord, CommentRecord, Label, PrDetailView, PrDetailsView, PrSummary, PrView,
     PrefetchWant, ReviewRecord, SectionView, SyncError, SyncStatus, ThreadRecord,
 };
-use ngt_core::config::{IconSet, Palette};
-use ngt_core::session::{Command, LIST_LIMIT, Update};
-use ngt_core::sort::{By, Order};
-use ngt_proto::{CiState, Host, PrId, PrRef, PrState, ReviewDecision};
-use ngt_tui::app::App;
-use ngt_tui::terminal::draw_synced;
-use ngt_tui::theme::Theme;
+use gic_core::config::{IconSet, Palette};
+use gic_core::session::{Command, LIST_LIMIT, Update};
+use gic_core::sort::{By, Order};
+use gic_proto::{CiState, Host, PrId, PrRef, PrState, ReviewDecision};
+use gic_tui::app::App;
+use gic_tui::terminal::draw_synced;
+use gic_tui::theme::Theme;
 use ratatui::backend::{CrosstermBackend, TestBackend};
 use ratatui::layout::Rect;
 use ratatui::{Terminal, TerminalOptions, Viewport};
@@ -62,7 +62,7 @@ fn pr(
         },
         title: title.into(),
         author_login: author.map(str::to_owned),
-        author_kind: ngt_proto::AuthorKind::User,
+        author_kind: gic_proto::AuthorKind::User,
         state: PrState::Open,
         is_draft: false,
         labels: vec![],
@@ -90,9 +90,9 @@ fn pr(
             since: None,
             links: None,
             head_at_ms: Some(NOW - 2 * MIN),
-            retention: ngt_core::ci::Retention::default(),
+            retention: gic_core::ci::Retention::default(),
             review_known: true,
-            opinions: Some(ngt_core::review::Opinions {
+            opinions: Some(gic_core::review::Opinions {
                 approved: 0,
                 changes_requested: 0,
                 bots: None,
@@ -126,7 +126,7 @@ fn queue() -> Vec<PrSummary> {
         5 * HOUR,
         Some((Some(Success), Some(ReviewRequired))),
     );
-    bot.author_kind = ngt_proto::AuthorKind::Bot;
+    bot.author_kind = gic_proto::AuthorKind::Bot;
     bot.labels = vec![Label {
         name: "dependencies".into(),
         color: "0366d6".into(),
@@ -232,10 +232,10 @@ struct Harness {
 /// The harness has them, so each view's large snapshots test the grid;
 /// `one_line_header` gives the default. The user knows the queue:
 /// the line of a new account has its own test (NEX-452).
-fn grid_prefs() -> ngt_core::prefs::Prefs {
-    ngt_core::prefs::Prefs {
+fn grid_prefs() -> gic_core::prefs::Prefs {
+    gic_core::prefs::Prefs {
         large_header: true,
-        first_starts: ngt_core::prefs::FIRST_STARTS,
+        first_starts: gic_core::prefs::FIRST_STARTS,
         ..Default::default()
     }
 }
@@ -251,7 +251,7 @@ impl Harness {
 
     fn themed(theme: Theme) -> Self {
         let (tx, commands) = mpsc::channel(8);
-        let mut app = App::new(theme, ngt_core::session::Section::defaults(), tx);
+        let mut app = App::new(theme, gic_core::session::Section::defaults(), tx);
         app.set_now(NOW);
         app.update(&Update::Account {
             label: "torben@github.com".into(),
@@ -264,7 +264,7 @@ impl Harness {
     /// The header as a new account has it: one line, with no grid of
     /// keys on a large terminal (NEX-450).
     fn one_line_header(mut self) -> Self {
-        self.app.update(&Update::Prefs(ngt_core::prefs::Prefs {
+        self.app.update(&Update::Prefs(gic_core::prefs::Prefs {
             large_header: false,
             ..grid_prefs()
         }));
@@ -280,7 +280,7 @@ impl Harness {
     /// founder 2026-11-05): for tests of a list's own columns and of the
     /// detail lines under it on wide screens.
     fn no_preview(mut self) -> Self {
-        self.app.update(&Update::Prefs(ngt_core::prefs::Prefs {
+        self.app.update(&Update::Prefs(gic_core::prefs::Prefs {
             hide_preview: true,
             ..grid_prefs()
         }));
@@ -309,7 +309,7 @@ impl Harness {
     fn waited(&mut self, width: u16, height: u16) -> String {
         self.drawn(width, height);
         self.app
-            .set_now(NOW + ngt_tui::components::status::QUIET_MS);
+            .set_now(NOW + gic_tui::components::status::QUIET_MS);
         let screen = self.screen(width, height);
         self.app.set_now(NOW);
         screen
@@ -368,7 +368,7 @@ fn facts_column(screen: &str) -> Vec<String> {
 
 fn normal() -> SectionView {
     SectionView {
-        key: ngt_core::session::Section::review_queue().key,
+        key: gic_core::session::Section::review_queue().key,
         sync: Some(synced(MIN, None)),
         prs: queue(),
     }
@@ -471,8 +471,8 @@ fn list_ascii_80x24() {
 }
 
 /// The Actions time that a landed commit of this CI can have (#663).
-fn timing_of(ci: ngt_core::landed::Ci) -> ngt_core::landed::CiTiming {
-    use ngt_core::landed::{Actions, Ci, CiTiming};
+fn timing_of(ci: gic_core::landed::Ci) -> gic_core::landed::CiTiming {
+    use gic_core::landed::{Actions, Ci, CiTiming};
     let (actions, took) = match ci {
         Ci::Pass => (Actions::Green, Some(6 * MIN)),
         Ci::Fail => (Actions::Failed, Some(9 * MIN)),
@@ -592,7 +592,7 @@ fn emoji_list() -> Harness {
         .map(|(i, t)| pr("org/web", 10 + i as u64, t, Some("lena"), HOUR, None))
         .collect();
     Harness::new(IconSet::Unicode).with(SectionView {
-        key: ngt_core::session::Section::review_queue().key,
+        key: gic_core::session::Section::review_queue().key,
         sync: Some(synced(MIN, None)),
         prs,
     })
@@ -636,7 +636,7 @@ fn a_first_sync_with_rows_says_not_synced_yet() {
     sync.last_synced_at_ms = None;
     sync.complete = None;
     let mut h = Harness::new(IconSet::Unicode).with(SectionView {
-        key: ngt_core::session::Section::review_queue().key,
+        key: gic_core::session::Section::review_queue().key,
         sync: Some(sync),
         prs: queue(),
     });
@@ -651,7 +651,7 @@ fn a_first_sync_with_rows_says_not_synced_yet() {
 #[test]
 fn list_empty_after_a_successful_sync() {
     let view = SectionView {
-        key: ngt_core::session::Section::review_queue().key,
+        key: gic_core::session::Section::review_queue().key,
         sync: Some(synced(MIN, None)),
         prs: vec![],
     };
@@ -683,7 +683,7 @@ fn a_list_without_rows_offers_no_row_keys() {
 #[test]
 fn list_failed_sync_keeps_stale_data_with_its_age() {
     let view = SectionView {
-        key: ngt_core::session::Section::review_queue().key,
+        key: gic_core::session::Section::review_queue().key,
         sync: Some(synced(
             47 * MIN,
             Some("rate limited by github.com; retry in 60 s"),
@@ -696,7 +696,7 @@ fn list_failed_sync_keeps_stale_data_with_its_age() {
 #[test]
 fn list_never_synced_and_failed_says_so() {
     let view = SectionView {
-        key: ngt_core::session::Section::review_queue().key,
+        key: gic_core::session::Section::review_queue().key,
         sync: Some(SyncStatus {
             last_attempt_at_ms: NOW - MIN,
             last_synced_at_ms: None,
@@ -732,7 +732,7 @@ fn list_blocked_without_data() {
     insta::assert_snapshot!(h.screen(80, 12));
 }
 
-/// What a real login failure says (`ngt_github::auth`): longer than a
+/// What a real login failure says (`gic_github::auth`): longer than a
 /// row of 80 cells.
 fn not_logged_in() -> Update {
     Update::Blocked {
@@ -753,9 +753,9 @@ fn not_logged_in() -> Update {
 /// when the tab was synced before and is empty.
 #[test]
 fn a_blocked_view_with_no_rows_says_why_once_and_whole() {
-    use ngt_core::cache::IssueTabView;
+    use gic_core::cache::IssueTabView;
     let list = |sync| SectionView {
-        key: ngt_core::session::Section::review_queue().key,
+        key: gic_core::session::Section::review_queue().key,
         sync,
         prs: vec![],
     };
@@ -779,7 +779,7 @@ fn a_blocked_view_with_no_rows_says_why_once_and_whole() {
     let mut issues = Harness::new(IconSet::Unicode);
     issues.press(KeyCode::Char('I'));
     issues.app.update(&Update::IssueTab {
-        key: ngt_core::issues::Tab::defaults()[0].key.clone(),
+        key: gic_core::issues::Tab::defaults()[0].key.clone(),
         view: std::sync::Arc::new(IssueTabView {
             sync: None,
             issues: vec![],
@@ -837,14 +837,14 @@ fn a_blocked_view_with_no_rows_says_why_once_and_whole() {
     let mut h = Harness::new(IconSet::Unicode);
     h.press(KeyCode::Char('I'));
     h.app.update(&Update::IssueTab {
-        key: ngt_core::issues::Tab::defaults()[0].key.clone(),
+        key: gic_core::issues::Tab::defaults()[0].key.clone(),
         view: std::sync::Arc::new(IssueTabView {
             sync: None,
             issues: vec![],
         }),
     });
     h.app.update(&not_logged_in());
-    let connecting = Update::Reading(ngt_core::session::Reading {
+    let connecting = Update::Reading(gic_core::session::Reading {
         connecting: true,
         ..Default::default()
     });
@@ -999,7 +999,7 @@ fn a_failed_cache_read_is_not_a_lost_connection() {
 }
 
 /// Review of #778: a connect that cannot open the cache (locked, the disk
-/// full, rebuilt by another ngt) has code `cache` too. It is no failed
+/// full, rebuilt by another gic) has code `cache` too. It is no failed
 /// read: it stays for the views that open later, and it is not connected.
 #[test]
 fn a_connect_that_cannot_open_the_cache_is_not_connected() {
@@ -1041,7 +1041,7 @@ fn after_a_rate_limit_no_key_is_offered() {
         cache_read: false,
     };
     let empty = SectionView {
-        key: ngt_core::session::Section::review_queue().key,
+        key: gic_core::session::Section::review_queue().key,
         sync: Some(synced(MIN, None)),
         prs: vec![],
     };
@@ -1076,7 +1076,7 @@ fn after_a_rate_limit_no_key_is_offered() {
 fn a_blocked_view_still_says_its_own_failures() {
     // The last sync's failure and its wait do not hold the next connect.
     let held = SectionView {
-        key: ngt_core::session::Section::review_queue().key,
+        key: gic_core::session::Section::review_queue().key,
         sync: Some(SyncStatus {
             last_synced_at_ms: None,
             next_allowed_at_ms: Some(NOW + 5 * MIN),
@@ -1094,7 +1094,7 @@ fn a_blocked_view_still_says_its_own_failures() {
     let mut h = Harness::new(IconSet::Unicode);
     h.press(KeyCode::Char('I'));
     h.app.update(&Update::IssueTabFailed {
-        key: ngt_core::issues::Tab::defaults()[0].key.clone(),
+        key: gic_core::issues::Tab::defaults()[0].key.clone(),
         message: "disk I/O error".into(),
     });
     let screen = h.screen(120, 30);
@@ -1182,7 +1182,7 @@ fn list_incomplete_result_says_how_many() {
     sync.complete = Some(false);
     sync.total = Some(1_500);
     let view = SectionView {
-        key: ngt_core::session::Section::review_queue().key,
+        key: gic_core::session::Section::review_queue().key,
         sync: Some(sync),
         prs: queue()[..2].to_vec(),
     };
@@ -1195,7 +1195,7 @@ fn list_incomplete_result_says_how_many() {
 fn list_marks_data_stale_after_two_missed_polls() {
     let fresh = Harness::new(IconSet::Unicode)
         .with(SectionView {
-            key: ngt_core::session::Section::review_queue().key,
+            key: gic_core::session::Section::review_queue().key,
             sync: Some(synced(MIN, None)),
             prs: queue(),
         })
@@ -1203,7 +1203,7 @@ fn list_marks_data_stale_after_two_missed_polls() {
     assert!(!fresh.contains("STALE"), "{fresh}");
     let old = Harness::new(IconSet::Unicode)
         .with(SectionView {
-            key: ngt_core::session::Section::review_queue().key,
+            key: gic_core::session::Section::review_queue().key,
             sync: Some(synced(MIN + 1_000, None)),
             prs: queue(),
         })
@@ -1220,7 +1220,7 @@ fn list_marks_data_stale_after_two_missed_polls() {
     // in the banner over the rows, which stay (NEX-254).
     let failed = Harness::new(IconSet::Unicode)
         .with(SectionView {
-            key: ngt_core::session::Section::review_queue().key,
+            key: gic_core::session::Section::review_queue().key,
             sync: Some(synced(MIN, Some("timed out"))),
             prs: queue(),
         })
@@ -1238,7 +1238,7 @@ fn list_marks_data_stale_after_two_missed_polls() {
 #[test]
 fn an_empty_list_after_a_failed_sync_never_claims_nothing_is_waiting() {
     let view = SectionView {
-        key: ngt_core::session::Section::review_queue().key,
+        key: gic_core::session::Section::review_queue().key,
         sync: Some(synced(47 * MIN, Some("timed out"))),
         prs: vec![],
     };
@@ -1260,7 +1260,7 @@ fn a_new_list_keeps_the_same_pr_selected() {
     let moved = prs.remove(2);
     prs.insert(0, moved);
     h.app.update(&Update::Section(SectionView {
-        key: ngt_core::session::Section::review_queue().key,
+        key: gic_core::session::Section::review_queue().key,
         sync: Some(synced(0, None)),
         prs,
     }));
@@ -1292,7 +1292,7 @@ fn detail_80x24_with_body() {
         summary,
         body: "The refresh path races when two requests\nexpire at once.\n\n- adds a mutex\n- adds a test".into(),
         code: Default::default(),
-        doc: std::sync::Arc::new(ngt_core::markdown::Doc::parse("The refresh path races when two requests\nexpire at once.\n\n- adds a mutex\n- adds a test")),
+        doc: std::sync::Arc::new(gic_core::markdown::Doc::parse("The refresh path races when two requests\nexpire at once.\n\n- adds a mutex\n- adds a test")),
         node_id: "PR_1".into(),
         since_review: None,
         detail: None,
@@ -1324,7 +1324,7 @@ fn escape_sequences_in_titles_never_reach_the_terminal() {
     let mut evil = queue();
     evil[0].title = "fix\u{1b}[2J\u{1b}]52;c;cHduZWQ=\u{7} bug".into();
     let h = Harness::new(IconSet::Unicode).with(SectionView {
-        key: ngt_core::session::Section::review_queue().key,
+        key: gic_core::session::Section::review_queue().key,
         sync: Some(synced(0, None)),
         prs: evil,
     });
@@ -1401,7 +1401,7 @@ fn an_incomplete_list_with_a_lagging_total_says_more_may_exist() {
     sync.complete = Some(false);
     sync.total = Some(1);
     let view = SectionView {
-        key: ngt_core::session::Section::review_queue().key,
+        key: gic_core::session::Section::review_queue().key,
         sync: Some(sync),
         prs: queue()[..3].to_vec(),
     };
@@ -1416,7 +1416,7 @@ fn an_incomplete_list_with_a_lagging_total_says_more_may_exist() {
 fn an_empty_list_from_old_data_or_while_blocked_speaks_in_the_past() {
     let old = Harness::new(IconSet::Unicode)
         .with(SectionView {
-            key: ngt_core::session::Section::review_queue().key,
+            key: gic_core::session::Section::review_queue().key,
             sync: Some(synced(10 * MIN, None)),
             prs: vec![],
         })
@@ -1428,7 +1428,7 @@ fn an_empty_list_from_old_data_or_while_blocked_speaks_in_the_past() {
     );
 
     let mut blocked = Harness::new(IconSet::Unicode).with(SectionView {
-        key: ngt_core::session::Section::review_queue().key,
+        key: gic_core::session::Section::review_queue().key,
         sync: Some(synced(MIN, None)),
         prs: vec![],
     });
@@ -1447,7 +1447,7 @@ fn an_empty_list_from_old_data_or_while_blocked_speaks_in_the_past() {
 #[test]
 fn a_list_with_no_rows_says_what_is_so() {
     let list = |sync: Option<SyncStatus>| SectionView {
-        key: ngt_core::session::Section::review_queue().key,
+        key: gic_core::session::Section::review_queue().key,
         sync,
         prs: vec![],
     };
@@ -1562,7 +1562,7 @@ fn a_list_cut_at_the_limit_shows_the_real_total() {
         })
         .collect();
     let view = SectionView {
-        key: ngt_core::session::Section::review_queue().key,
+        key: gic_core::session::Section::review_queue().key,
         sync: Some(sync),
         prs,
     };
@@ -1578,7 +1578,7 @@ fn a_host_count_above_a_short_complete_list_claims_no_hidden_rows() {
     let mut sync = synced(MIN, None);
     sync.total = Some(8);
     let view = SectionView {
-        key: ngt_core::session::Section::review_queue().key,
+        key: gic_core::session::Section::review_queue().key,
         sync: Some(sync),
         prs: queue(),
     };
@@ -1595,7 +1595,7 @@ fn a_hold_without_a_failure_says_it_is_rate_limited() {
     sync.next_allowed_at_ms = Some(NOW + 150_000);
     let screen = Harness::new(IconSet::Unicode)
         .with(SectionView {
-            key: ngt_core::session::Section::review_queue().key,
+            key: gic_core::session::Section::review_queue().key,
             sync: Some(sync.clone()),
             prs: queue(),
         })
@@ -1604,7 +1604,7 @@ fn a_hold_without_a_failure_says_it_is_rate_limited() {
     sync.next_allowed_at_ms = Some(NOW - 1_000);
     let screen = Harness::new(IconSet::Unicode)
         .with(SectionView {
-            key: ngt_core::session::Section::review_queue().key,
+            key: gic_core::session::Section::review_queue().key,
             sync: Some(sync),
             prs: queue(),
         })
@@ -1622,7 +1622,7 @@ fn a_backoff_shows_when_the_next_try_is() {
     let mut sync = synced(10 * MIN, Some("rate limited by github.com"));
     sync.next_allowed_at_ms = Some(NOW + 42_000);
     let view = SectionView {
-        key: ngt_core::session::Section::review_queue().key,
+        key: gic_core::session::Section::review_queue().key,
         sync: Some(sync.clone()),
         prs: queue(),
     };
@@ -1633,7 +1633,7 @@ fn a_backoff_shows_when_the_next_try_is() {
     sync.next_allowed_at_ms = Some(NOW + 150_000);
     let screen = Harness::new(IconSet::Unicode)
         .with(SectionView {
-            key: ngt_core::session::Section::review_queue().key,
+            key: gic_core::session::Section::review_queue().key,
             sync: Some(sync.clone()),
             prs: queue(),
         })
@@ -1642,7 +1642,7 @@ fn a_backoff_shows_when_the_next_try_is() {
     sync.next_allowed_at_ms = Some(NOW - 1_000);
     let screen = Harness::new(IconSet::Unicode)
         .with(SectionView {
-            key: ngt_core::session::Section::review_queue().key,
+            key: gic_core::session::Section::review_queue().key,
             sync: Some(sync),
             prs: queue(),
         })
@@ -1693,7 +1693,7 @@ fn comment(id: u64, who: &str, body: &str, ago: i64) -> CommentRecord {
     CommentRecord {
         db_id: id,
         author_login: Some(who.into()),
-        author_kind: ngt_proto::AuthorKind::User,
+        author_kind: gic_proto::AuthorKind::User,
         body: body.into(),
         created_at_ms: NOW - ago,
         published_at_ms: None,
@@ -1713,7 +1713,7 @@ fn with_detail(fetched_ago: i64) -> PrView {
         summary: queue()[0].clone(),
         body: "Adds a mutex around the refresh.".into(),
         code: Default::default(),
-        doc: std::sync::Arc::new(ngt_core::markdown::Doc::parse(
+        doc: std::sync::Arc::new(gic_core::markdown::Doc::parse(
             "Adds a mutex around the refresh.",
         )),
         node_id: "PR_1".into(),
@@ -1756,7 +1756,7 @@ fn with_detail(fetched_ago: i64) -> PrView {
             merge: None,
             reviews: vec![ReviewRecord {
                 author_login: Some("lena-s".into()),
-                author_kind: ngt_proto::AuthorKind::User,
+                author_kind: gic_proto::AuthorKind::User,
                 state: "CHANGES_REQUESTED".into(),
                 submitted_at_ms: Some(NOW - HOUR),
                 body: None,
@@ -1802,11 +1802,11 @@ fn with_detail(fetched_ago: i64) -> PrView {
             opinions: None,
             conversation: None,
             // A bot's comment 9 hours in, then lena-s asks for changes.
-            life: Some(ngt_core::life::Life {
+            life: Some(gic_core::life::Life {
                 reviews: vec![
                     ReviewRecord {
                         author_login: Some("coderabbitai".into()),
-                        author_kind: ngt_proto::AuthorKind::Bot,
+                        author_kind: gic_proto::AuthorKind::Bot,
                         state: "COMMENTED".into(),
                         submitted_at_ms: Some(NOW - 5 * DAY + 9 * HOUR),
                         body: None,
@@ -1814,7 +1814,7 @@ fn with_detail(fetched_ago: i64) -> PrView {
                     },
                     ReviewRecord {
                         author_login: Some("lena-s".into()),
-                        author_kind: ngt_proto::AuthorKind::User,
+                        author_kind: gic_proto::AuthorKind::User,
                         state: "CHANGES_REQUESTED".into(),
                         submitted_at_ms: Some(NOW - HOUR),
                         body: None,
@@ -1852,7 +1852,7 @@ fn opened_with(view: PrView) -> Harness {
 
 mod merged_pr {
     use super::*;
-    use ngt_core::landed::{Ci, LandedRow, PrLanding, PrLink, Release};
+    use gic_core::landed::{Ci, LandedRow, PrLanding, PrLink, Release};
 
     pub(super) fn landed(oid: char, ci: Ci, release: Release) -> LandedRow {
         LandedRow {
@@ -1883,11 +1883,11 @@ mod merged_pr {
             ci,
             release,
             red: vec![],
-            reverts: ngt_core::landed::RevertLink::None,
+            reverts: gic_core::landed::RevertLink::None,
             reverts_also: Vec::new(),
-            reverted_by: ngt_core::landed::RevertLink::None,
-            revert: ngt_core::landed::RevertState::None,
-            retention: ngt_core::ci::Retention::default(),
+            reverted_by: gic_core::landed::RevertLink::None,
+            revert: gic_core::landed::RevertState::None,
+            retention: gic_core::ci::Retention::default(),
             pr_facts: None,
             size: None,
             ci_on: None,
@@ -1946,7 +1946,7 @@ mod merged_pr {
     #[test]
     fn merged_pr_200x50() {
         let mut row = landed('a', Ci::Pass, tagged());
-        row.reverted_by = ngt_core::landed::RevertLink::Commit {
+        row.reverted_by = gic_core::landed::RevertLink::Commit {
             oid: "f".repeat(40),
             pr: PrLink::Pr(4815),
         };
@@ -1965,9 +1965,9 @@ mod merged_pr {
         // In the prerelease only, as the cache places it (#945): no
         // stable release holds it yet, so the journey waits on.
         let mut row = landed('a', Ci::Fail, pre);
-        row.stable = Some(Box::new(ngt_core::landed::Stable {
+        row.stable = Some(Box::new(gic_core::landed::Stable {
             release: Release::NotYet,
-            revert: ngt_core::landed::RevertState::None,
+            revert: gic_core::landed::RevertState::None,
             released_after_ms: None,
             only_prereleases: false,
         }));
@@ -1979,7 +1979,7 @@ mod merged_pr {
     #[test]
     fn reverted_by_is_notable() {
         let mut row = landed('a', Ci::Pass, tagged());
-        row.reverted_by = ngt_core::landed::RevertLink::Commit {
+        row.reverted_by = gic_core::landed::RevertLink::Commit {
             oid: "f".repeat(40),
             pr: PrLink::Pr(4815),
         };
@@ -1994,10 +1994,10 @@ mod merged_pr {
     /// known. One reverted after its release is in that release.
     #[test]
     fn a_reverted_pr_is_in_no_release() {
-        use ngt_core::landed::RevertState;
+        use gic_core::landed::RevertState;
         let shown = |revert| {
             let mut row = landed('a', Ci::Pass, tagged());
-            row.reverted_by = ngt_core::landed::RevertLink::Commit {
+            row.reverted_by = gic_core::landed::RevertLink::Commit {
                 oid: "f".repeat(40),
                 pr: PrLink::Pr(4815),
             };
@@ -2118,9 +2118,9 @@ fn checking_ends_when_the_read_fails() {
     let mut view = with_detail(MIN);
     let d = view.summary.details.as_mut().unwrap();
     d.ci_state = Some(CiState::Success);
-    d.waiting_not_known = Some(ngt_core::ci::Why::NotChecked);
+    d.waiting_not_known = Some(gic_core::ci::Why::NotChecked);
     let mut h = opened_with(view);
-    h.app.update(&Update::Reading(ngt_core::session::Reading {
+    h.app.update(&Update::Reading(gic_core::session::Reading {
         pr: Some(queue()[0].id.clone()),
         ..Default::default()
     }));
@@ -2130,7 +2130,7 @@ fn checking_ends_when_the_read_fails() {
         "{screen}"
     );
     h.app
-        .update(&Update::Reading(ngt_core::session::Reading::default()));
+        .update(&Update::Reading(gic_core::session::Reading::default()));
     h.app.update(&Update::DetailFailed {
         id: queue()[0].id.clone(),
         code: "host",
@@ -2170,10 +2170,10 @@ fn checks_of_an_older_head_say_so() {
 /// with a mark per stage, then the stages and their waits in words.
 mod journey_line {
     use super::*;
-    use ngt_core::landed::{Ci, PrLanding, Release};
-    use ngt_core::life::{Actor, Item, ItemKind, JourneyFacts, Life};
+    use gic_core::landed::{Ci, PrLanding, Release};
+    use gic_core::life::{Actor, Item, ItemKind, JourneyFacts, Life};
 
-    fn reviewed(login: &str, kind: ngt_proto::AuthorKind, state: &str, at: i64) -> ReviewRecord {
+    fn reviewed(login: &str, kind: gic_proto::AuthorKind, state: &str, at: i64) -> ReviewRecord {
         ReviewRecord {
             author_login: Some(login.into()),
             author_kind: kind,
@@ -2185,11 +2185,11 @@ mod journey_line {
     }
 
     fn person(state: &str, at: i64) -> ReviewRecord {
-        reviewed("lena-s", ngt_proto::AuthorKind::User, state, at)
+        reviewed("lena-s", gic_proto::AuthorKind::User, state, at)
     }
 
     fn bot(at: i64) -> ReviewRecord {
-        reviewed("coderabbitai", ngt_proto::AuthorKind::Bot, "COMMENTED", at)
+        reviewed("coderabbitai", gic_proto::AuthorKind::Bot, "COMMENTED", at)
     }
 
     fn item(kind: ItemKind, at_ms: i64) -> Item {
@@ -2263,7 +2263,7 @@ mod journey_line {
                 approvals_total: 1,
                 merged_by: Some(Actor {
                     login: "alice".into(),
-                    kind: ngt_proto::AuthorKind::User,
+                    kind: gic_proto::AuthorKind::User,
                 }),
             }),
         };
@@ -2309,7 +2309,7 @@ mod journey_line {
                 approvals_total: 1,
                 merged_by: Some(Actor {
                     login: "lena-s".into(),
-                    kind: ngt_proto::AuthorKind::User,
+                    kind: gic_proto::AuthorKind::User,
                 }),
             }),
         };
@@ -2670,7 +2670,7 @@ mod journey_line {
     /// Re-check of #711, C: CI on main with no Actions time says why.
     #[test]
     fn ci_on_main_with_no_time_says_why() {
-        use ngt_core::landed::{Actions, CiTiming};
+        use gic_core::landed::{Actions, CiTiming};
         for (actions, why) in [
             (Actions::ReRun, "re-run"),
             (Actions::Cancelled, "cancelled"),
@@ -2679,7 +2679,7 @@ mod journey_line {
         ] {
             for (mut v, state) in [(released(), "✓"), (merged_red(), "✗")] {
                 let tip = &mut v.landing.as_mut().unwrap().commits[0];
-                tip.retention = ngt_core::ci::Retention { days: Some(90) };
+                tip.retention = gic_core::ci::Retention { days: Some(90) };
                 tip.timing = CiTiming {
                     actions,
                     ..Default::default()
@@ -2695,7 +2695,7 @@ mod journey_line {
     /// as Landed says it; it is never "no CI".
     #[test]
     fn ci_on_main_that_has_not_finished_says_how() {
-        use ngt_core::landed::{Actions, Ci, CiTiming};
+        use gic_core::landed::{Actions, Ci, CiTiming};
         for (ci, word) in [
             (Ci::Running, "running"),
             (Ci::Waiting, "waiting"),
@@ -2723,7 +2723,7 @@ mod journey_line {
     // NEX-438: the Path block takes the place of the Journey's track and
     // the Landed line where the standing is known.
 
-    use ngt_core::standing::{MainCi, Off, Stage, Standing, Track, Unknown};
+    use gic_core::standing::{MainCi, Off, Stage, Standing, Track, Unknown};
 
     fn on_path(mut v: PrView, stage: Stage, track: Track) -> PrView {
         v.standing = Some(Standing {
@@ -2740,7 +2740,7 @@ mod journey_line {
             old_ms: None,
             old_after_ms: None,
             release: (stage == Stage::Released).then(|| "v2.102.0".into()),
-            via: (stage == Stage::Queue).then_some(ngt_core::standing::Via::MergeQueue),
+            via: (stage == Stage::Queue).then_some(gic_core::standing::Via::MergeQueue),
             prerelease: None,
         });
         v
@@ -2829,7 +2829,7 @@ mod journey_line {
     /// fail on it, what reverted it; each once.
     #[test]
     fn the_path_keeps_the_facts_of_the_landing() {
-        use ngt_core::landed::{PrLink, RevertLink};
+        use gic_core::landed::{PrLink, RevertLink};
         let words = |v: &PrView| {
             let rows = path_rows(&screen_of(IconSet::Unicode, v, 200, 50));
             rows.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -2907,12 +2907,12 @@ mod journey_line {
     /// release stage is not done, and its words do not say it again.
     #[test]
     fn a_prerelease_on_the_path_is_said_once() {
-        use ngt_core::journey::{Kind, State};
-        use ngt_core::landed::{RevertState, Stable};
+        use gic_core::journey::{Kind, State};
+        use gic_core::landed::{RevertState, Stable};
         let mut v = on_path(merged_red(), Stage::Prereleased, Track::On);
         let s = v.standing.as_mut().expect("known");
         s.ci = MainCi::Passed;
-        s.prerelease = Some(ngt_core::standing::Prerelease {
+        s.prerelease = Some(gic_core::standing::Prerelease {
             name: "v2.102.0-rc.1".into(),
             at_ms: Some(NOW - HOUR),
             only: false,
@@ -2932,7 +2932,7 @@ mod journey_line {
             released_after_ms: None,
             only_prereleases: false,
         }));
-        let j = ngt_core::journey::of_view(&v, NOW);
+        let j = gic_core::journey::of_view(&v, NOW);
         assert_eq!(j.stage(Kind::Release).state, State::None);
         assert!(j.prerelease.is_some());
         let rows = path_rows(&screen_of(IconSet::Unicode, &v, 200, 50));
@@ -3019,7 +3019,7 @@ mod journey_line {
     /// release, in the issue view's words.
     #[test]
     fn a_reverted_change_has_no_release_in_the_journey() {
-        use ngt_core::landed::{Release, RevertState};
+        use gic_core::landed::{Release, RevertState};
         for (revert, want) in [
             (RevertState::Reverted, "· reverted"),
             (
@@ -3053,7 +3053,7 @@ mod journey_line {
         let l = v.landing.as_mut().unwrap();
         l.branch = Some("master".into());
         l.commits[0].ci = Ci::NoRuns;
-        l.commits[0].retention = ngt_core::ci::Retention { days: Some(90) };
+        l.commits[0].retention = gic_core::ci::Retention { days: Some(90) };
         let words = words(&v, 120);
         assert!(
             words.ends_with("· no CI on master · not released yet"),
@@ -3082,8 +3082,8 @@ mod journey_line {
     // #669 items 1 and 2: when the thing that waits usually comes, on a
     // muted row of its own under the Path's words.
 
-    use ngt_core::main_ci_time::{Expected, PushList, PushRun, Waiting};
-    use ngt_core::release_rhythm::Rhythm;
+    use gic_core::main_ci_time::{Expected, PushList, PushRun, Waiting};
+    use gic_core::release_rhythm::Rhythm;
 
     /// The push runs list's last read.
     const READ: i64 = NOW - MIN;
@@ -3124,7 +3124,7 @@ mod journey_line {
         let list = PushList {
             start_ms: Some(READ - 40 * DAY),
             read_ms: Some(READ),
-            retention: ngt_core::ci::Retention { days: Some(90) },
+            retention: gic_core::ci::Retention { days: Some(90) },
         };
         let waiting = Waiting {
             ci_oid: oid.into(),
@@ -3136,7 +3136,7 @@ mod journey_line {
     /// How often the repo releases, from `n` stable releases a week apart,
     /// the last 2 days before the read; the list read whole for 31 days.
     fn usual_releases(n: i64) -> Rhythm {
-        use ngt_core::landed::{StoredTag, Tag, TagSource, TagState};
+        use gic_core::landed::{StoredTag, Tag, TagSource, TagState};
         let tags: Vec<StoredTag> = (0..n)
             .map(|i| StoredTag {
                 tag: Tag {
@@ -3158,12 +3158,12 @@ mod journey_line {
             complete_from_ms: Some(READ - 31 * DAY),
             only_prereleases: false,
         };
-        ngt_core::release_rhythm::of(tags.iter().map(|t| (1, t)), &state)
+        gic_core::release_rhythm::of(tags.iter().map(|t| (1, t)), &state)
     }
 
     /// Merged 14m ago; CI on main runs on its commit.
     fn at_main_ci(ci: Option<Expected>, rhythm: Option<Rhythm>) -> PrView {
-        use ngt_core::landed::{Actions, Ci, CiTiming};
+        use gic_core::landed::{Actions, Ci, CiTiming};
         let mut v = on_path(merged_red(), Stage::MainCi, Track::On);
         let l = v.landing.as_mut().expect("landed");
         let tip = &mut l.commits[0];
@@ -3180,7 +3180,7 @@ mod journey_line {
 
     /// CI on main passed; no release holds it yet.
     fn unreleased(ci: Option<Expected>, rhythm: Option<Rhythm>) -> PrView {
-        use ngt_core::landed::Ci;
+        use gic_core::landed::Ci;
         let mut v = on_path(merged_red(), Stage::Unreleased, Track::On);
         v.standing.as_mut().expect("known").ci = MainCi::Passed;
         let l = v.landing.as_mut().expect("landed");
@@ -3195,7 +3195,7 @@ mod journey_line {
     /// `v` with `commits` waiting on its branch since `tag` (NEX-407), as
     /// of the releases read 2h ago.
     fn with_waiting(mut v: PrView, commits: u64, tag: &str, read_failed: bool) -> PrView {
-        use ngt_core::landed::{BranchUnreleased, Unreleased, Waiting};
+        use gic_core::landed::{BranchUnreleased, Unreleased, Waiting};
         v.landing.as_mut().expect("landed").unreleased = Some(BranchUnreleased {
             unreleased: Unreleased::Known(Waiting {
                 tag: tag.into(),
@@ -3258,7 +3258,7 @@ mod journey_line {
     /// releases says how old the count is, as Landed does.
     #[test]
     fn the_count_that_waits_is_never_a_guess() {
-        use ngt_core::landed::{NotKnown, RevertLink, RevertState, Unreleased};
+        use gic_core::landed::{NotKnown, RevertLink, RevertState, Unreleased};
         let on = || unreleased(None, None);
         let said = path_words(&with_waiting(on(), 1, "v2.101.4\u{202e}", false), 120);
         assert!(
@@ -3530,7 +3530,7 @@ mod journey_line {
     // #891 item 5: how long the repo's merged PRs waited for a first
     // review, beside a PR that waits for one.
 
-    use ngt_core::review_wait::{self as review_wait, Wait};
+    use gic_core::review_wait::{self as review_wait, Wait};
 
     /// The repo's merged PRs: `n` that a person reviewed 7m, 14m, …
     /// after they were ready, and 8 that no person reviewed, in 30 days.
@@ -3550,7 +3550,7 @@ mod journey_line {
                     reviews: (wait.into_iter())
                         .map(|w| Review {
                             login: Some("reviewer".into()),
-                            kind: ngt_proto::AuthorKind::User,
+                            kind: gic_proto::AuthorKind::User,
                             state: "COMMENTED".into(),
                             at_ms: Some(created + w),
                         })
@@ -3563,7 +3563,7 @@ mod journey_line {
         prs.extend((n + 1..=n + 8).map(|i| pr(i, None)));
         let read = Read {
             branch: "main".into(),
-            window: Some(ngt_core::stats::Window {
+            window: Some(gic_core::stats::Window {
                 from_ms: NOW - 30 * DAY,
                 to_ms: NOW,
             }),
@@ -3652,7 +3652,7 @@ fn detail_with_checks_and_threads_200x50() {
     );
     // NEX-449: the header says the view's age, not each part of it.
     assert!(!screen.contains("as of just now"), "{screen}");
-    // NEX-294: rows in columns; a state ngt does not know says what
+    // NEX-294: rows in columns; a state gic does not know says what
     // the host sent after the row.
     assert!(
         screen.contains("✗ test (linux)    failing    CI  2m ago"),
@@ -3703,7 +3703,7 @@ fn with_sound_mark_paths() -> PrView {
     view
 }
 
-/// #688: a thread's row keeps ngt's own words after such a path. The
+/// #688: a thread's row keeps gic's own words after such a path. The
 /// row was measured as fitting and drawn 160 cells wider: the widget
 /// dropped `(outdated) resolved · hidden (spam)` at the screen's edge.
 /// It wraps by drawn cells now.
@@ -3771,14 +3771,14 @@ const SUGGESTION: &str = "Hold it here:\n\n```suggestion\n    let _guard = lock.
 fn with_suggestion() -> PrView {
     let mut view = with_detail(20_000);
     view.body = "Adds a mutex.\n\n```rust\nlet a\u{200B} = 1;\nlet who = \"\u{1F469}\u{200D}\u{1F4BB}\";\n```".into();
-    view.doc = std::sync::Arc::new(ngt_core::markdown::Doc::parse(&view.body));
+    view.doc = std::sync::Arc::new(gic_core::markdown::Doc::parse(&view.body));
     view.detail.as_mut().unwrap().threads[0].comments[0].body = SUGGESTION.into();
     coded(view)
 }
 
 /// `view` with its comments' hidden code found, as the cache read does.
 fn coded(mut view: PrView) -> PrView {
-    view.code = std::sync::Arc::new(ngt_core::cache::bodies_code(view.detail.as_ref()));
+    view.code = std::sync::Arc::new(gic_core::cache::bodies_code(view.detail.as_ref()));
     view
 }
 
@@ -3852,11 +3852,11 @@ fn hidden_characters_in_code_blocks_painted() {
 #[test]
 fn a_conversation_comments_hidden_code_is_marked() {
     let mut view = with_suggestion();
-    view.detail.as_mut().unwrap().conversation = Some(ngt_core::cache::Conversation {
-        comments: vec![ngt_core::cache::ConversationComment {
+    view.detail.as_mut().unwrap().conversation = Some(gic_core::cache::Conversation {
+        comments: vec![gic_core::cache::ConversationComment {
             db_id: 40,
             author_login: Some("mkoenig".into()),
-            author_kind: ngt_proto::AuthorKind::User,
+            author_kind: gic_proto::AuthorKind::User,
             body: "Try:\n\n```\nrun --fast\u{E0041}\u{E0042}\n```".into(),
             created_at_ms: NOW - HOUR,
             minimized: false,
@@ -3923,9 +3923,9 @@ fn detail_with_checks_and_threads_ascii() {
 /// NEX-315: the PR view marks what came since the user's last visit.
 mod since_you_looked {
     use super::*;
-    use ngt_core::cache::{Conversation, ConversationComment};
-    use ngt_core::review::{CommitLine, ReviewedAt, SinceReview};
-    use ngt_core::seen::Opened;
+    use gic_core::cache::{Conversation, ConversationComment};
+    use gic_core::review::{CommitLine, ReviewedAt, SinceReview};
+    use gic_core::seen::Opened;
 
     /// The last visit, 40 minutes ago, showed data from 45 minutes ago,
     /// at another head.
@@ -3941,7 +3941,7 @@ mod since_you_looked {
         ConversationComment {
             db_id: id,
             author_login: Some(who.into()),
-            author_kind: ngt_proto::AuthorKind::User,
+            author_kind: gic_proto::AuthorKind::User,
             body: body.into(),
             created_at_ms: NOW - ago,
             minimized: false,
@@ -3959,7 +3959,7 @@ mod since_you_looked {
         let d = v.detail.as_mut().unwrap();
         d.reviews.push(ReviewRecord {
             author_login: Some("jdoe".into()),
-            author_kind: ngt_proto::AuthorKind::User,
+            author_kind: gic_proto::AuthorKind::User,
             state: "APPROVED".into(),
             submitted_at_ms: Some(NOW - 20 * MIN),
             body: None,
@@ -4123,7 +4123,7 @@ mod since_you_looked {
     }
 
     /// A first visit, or one the session has not said yet, marks nothing:
-    /// ngt cannot say what is new to the user.
+    /// gic cannot say what is new to the user.
     #[test]
     fn a_first_visit_marks_nothing() {
         let first = visited(IconSet::Unicode, None).screen(150, 90);
@@ -4247,7 +4247,7 @@ mod since_you_looked {
         let (tx, mut rx) = mpsc::channel(8);
         let mut app = App::new(
             Theme::new(IconSet::Unicode, false),
-            ngt_core::session::Section::defaults(),
+            gic_core::session::Section::defaults(),
             tx.clone(),
         );
         app.set_now(NOW);
@@ -4388,7 +4388,7 @@ mod since_you_looked {
         let (tx, commands) = mpsc::channel(8);
         let mut app = App::new(
             Theme::new(IconSet::Unicode, false),
-            ngt_core::session::Section::defaults(),
+            gic_core::session::Section::defaults(),
             tx.clone(),
         );
         app.set_now(NOW);
@@ -4490,7 +4490,7 @@ mod since_you_looked {
         h.app.set_now(NOW);
     }
 
-    /// Commits after the head seen at the last visit are new, when ngt
+    /// Commits after the head seen at the last visit are new, when gic
     /// can place that head among the commits since the viewer's review;
     /// else none is called new.
     #[test]
@@ -4770,7 +4770,7 @@ fn the_end_of_a_body_of_long_words_is_reachable() {
     let mut body: Vec<String> = (0..30).map(|_| format!("{word} {word} {word}")).collect();
     body.push("How to test: run the suite.".into());
     view.body = body.join("\n");
-    view.doc = std::sync::Arc::new(ngt_core::markdown::Doc::parse(&view.body));
+    view.doc = std::sync::Arc::new(gic_core::markdown::Doc::parse(&view.body));
     let mut h = opened_with(view);
     let _ = h.screen(80, 24);
     // NEX-161: the description folds after 12 rows; `b` shows all. It
@@ -5025,7 +5025,7 @@ fn prefetched_by_number(h: &mut Harness) -> Vec<Vec<(String, u64)>> {
 }
 
 /// The pages `o` asked the session to open (NEX-70).
-fn browsed(h: &mut Harness) -> Vec<ngt_core::web::Page> {
+fn browsed(h: &mut Harness) -> Vec<gic_core::web::Page> {
     commands_of(h)
         .into_iter()
         .filter_map(|c| match c {
@@ -5039,7 +5039,7 @@ fn browsed(h: &mut Harness) -> Vec<ngt_core::web::Page> {
 /// Files tab); what happened shows where each view shows its notes.
 #[test]
 fn o_opens_the_pr_and_says_so() {
-    use ngt_core::web::Page;
+    use gic_core::web::Page;
     let pr = |files| Page::Pr {
         repo: "org/api-gateway".into(),
         number: 4812,
@@ -5083,7 +5083,7 @@ fn o_opens_the_pr_and_says_so() {
 
 fn mine_view(prs: Vec<PrSummary>) -> SectionView {
     SectionView {
-        key: ngt_core::session::Section::defaults()[1].key.clone(),
+        key: gic_core::session::Section::defaults()[1].key.clone(),
         sync: Some(synced(MIN, None)),
         prs,
     }
@@ -5160,7 +5160,7 @@ fn a_single_section_has_no_tabs() {
     let (tx, mut rx) = tokio::sync::mpsc::channel(8);
     let mut app = App::new(
         Theme::new(IconSet::Unicode, false),
-        vec![ngt_core::session::Section::review_queue()],
+        vec![gic_core::session::Section::review_queue()],
         tx,
     );
     app.set_now(NOW);
@@ -5187,7 +5187,7 @@ fn a_row_that_is_no_longer_open_says_so() {
     prs[1].state = PrState::Closed;
     let screen = Harness::new(IconSet::Unicode)
         .with(SectionView {
-            key: ngt_core::session::Section::review_queue().key,
+            key: gic_core::session::Section::review_queue().key,
             sync: Some(synced(MIN, None)),
             prs,
         })
@@ -5288,7 +5288,7 @@ fn cut_cells(screen: &str, start: &str) -> usize {
         .find(|l| l.contains(start))
         .unwrap_or_else(|| panic!("no row {start:?} in\n{screen}"));
     let from = &line[line.find(start).unwrap_or(0)..];
-    let ell = ngt_tui::theme::Icons::for_set(IconSet::Unicode).ellipsis;
+    let ell = gic_tui::theme::Icons::for_set(IconSet::Unicode).ellipsis;
     let end = from
         .find(ell)
         .unwrap_or_else(|| panic!("{start:?} is not cut in {line}"));
@@ -5487,7 +5487,7 @@ fn ctrl_d_hides_drafts_and_counts_them() {
 #[test]
 fn the_saved_draft_choice_applies_per_account() {
     let mut h = Harness::new(IconSet::Unicode).with(normal());
-    h.app.update(&Update::Prefs(ngt_core::prefs::Prefs {
+    h.app.update(&Update::Prefs(gic_core::prefs::Prefs {
         hide_drafts: true,
         ..grid_prefs()
     }));
@@ -5569,7 +5569,7 @@ fn s_sorts_the_section_and_saves_it_per_section() {
         "{screen}"
     );
     assert!(screen.contains("sort: ci ▾"), "{screen}");
-    let key = ngt_core::session::Section::review_queue().key;
+    let key = gic_core::session::Section::review_queue().key;
     let ci = Order {
         by: By::Ci,
         reverse: false,
@@ -5616,9 +5616,9 @@ fn s_sorts_the_section_and_saves_it_per_section() {
 #[test]
 fn a_saved_order_applies_to_its_section() {
     let mut h = Harness::new(IconSet::Unicode).with(normal());
-    let mut prefs = ngt_core::prefs::Prefs::default();
+    let mut prefs = gic_core::prefs::Prefs::default();
     prefs.set_sort(
-        &ngt_core::session::Section::review_queue().key,
+        &gic_core::session::Section::review_queue().key,
         Order {
             by: By::Created,
             reverse: true,
@@ -6057,7 +6057,7 @@ fn old_ci_history_reads_unknown_and_kept_states_their_age() {
     };
     let list = |p: PrSummary| {
         let view = SectionView {
-            key: ngt_core::session::Section::review_queue().key,
+            key: gic_core::session::Section::review_queue().key,
             sync: Some(synced(MIN, None)),
             prs: vec![p],
         };
@@ -6109,10 +6109,10 @@ fn old_ci_history_reads_unknown_and_kept_states_their_age() {
     );
 }
 
-/// NEX-90: a review decision ngt could not read is `?` in the list and
+/// NEX-90: a review decision gic could not read is `?` in the list and
 /// "unknown" in the PR view, never "no review required".
 #[test]
-fn a_review_ngt_could_not_read_is_unknown() {
+fn a_review_gic_could_not_read_is_unknown() {
     let mut p = pr(
         "org/app",
         7,
@@ -6123,7 +6123,7 @@ fn a_review_ngt_could_not_read_is_unknown() {
     );
     p.details.as_mut().unwrap().review_known = false;
     let view = SectionView {
-        key: ngt_core::session::Section::review_queue().key,
+        key: gic_core::session::Section::review_queue().key,
         sync: Some(synced(MIN, None)),
         prs: vec![p.clone()],
     };
@@ -6145,7 +6145,7 @@ fn a_review_ngt_could_not_read_is_unknown() {
 #[test]
 fn hidden_prs_are_said_with_what_to_do() {
     let hidden = |n| {
-        ngt_core::provider::Hidden {
+        gic_core::provider::Hidden {
         count: n,
         why: "an organization on github.com requires SAML single sign-on for this token".into(),
         hint: "Authorize the token in the browser (the link works for 1 hour): https://github.com/orgs/acme/sso".into(),
@@ -6155,7 +6155,7 @@ fn hidden_prs_are_said_with_what_to_do() {
     sync.complete = Some(false);
     sync.hidden = Some(hidden(2));
     let view = |prs| SectionView {
-        key: ngt_core::session::Section::review_queue().key,
+        key: gic_core::session::Section::review_queue().key,
         sync: Some(sync.clone()),
         prs,
     };
@@ -6187,7 +6187,7 @@ fn a_failed_waiting_read_is_said() {
     let mut sync = synced(MIN, None);
     sync.waiting_error = Some("GitHub's rate limit is used up; it resets in 10m".into());
     let view = SectionView {
-        key: ngt_core::session::Section::review_queue().key,
+        key: gic_core::session::Section::review_queue().key,
         sync: Some(sync),
         prs: queue(),
     };
@@ -6216,7 +6216,7 @@ fn list_states_80x24() {
     insta::assert_snapshot!("list_syncing_80x24", h.screen(80, 24));
 
     let h = Harness::new(IconSet::Unicode).with(SectionView {
-        key: ngt_core::session::Section::review_queue().key,
+        key: gic_core::session::Section::review_queue().key,
         sync: Some(synced(30 * MIN, None)),
         prs: queue(),
     });
@@ -6511,7 +6511,7 @@ fn the_chosen_row_stays_above_the_help() {
 
 /// NEX-159: values the session sent (never a cache read on a key).
 fn bar_values() -> Update {
-    Update::Values(std::sync::Arc::new(ngt_core::complete::Values {
+    Update::Values(std::sync::Arc::new(gic_core::complete::Values {
         repos: vec!["org/api-gateway".into(), "org/billing".into()],
         logins: vec!["mkoenig".into(), "jdoe".into()],
         prs: vec![
@@ -6571,7 +6571,7 @@ fn the_palette_finds_a_pr_by_number() {
     assert!(boxed.clone().all(|l| !l.contains("#1204")), "{screen}");
     let _ = commands_of(&mut h);
     h.press(KeyCode::Enter);
-    let target = ngt_core::grammar::PrTarget::Ref {
+    let target = gic_core::grammar::PrTarget::Ref {
         host: None,
         full_name: "org/api-gateway".into(),
         number: 4812,
@@ -6589,7 +6589,7 @@ fn the_palette_finds_a_pr_by_number() {
 fn the_palette_is_truthful_about_cached_prs() {
     let mut h = Harness::new(IconSet::Unicode).with(normal());
     h.app.update(&Update::Values(std::sync::Arc::new(
-        ngt_core::complete::Values {
+        gic_core::complete::Values {
             prs: vec![
                 ("org/api-gateway#48".into(), "Ours".into()),
                 ("fork/api-gateway#48".into(), "Theirs".into()),
@@ -6725,7 +6725,7 @@ fn billing_paths() -> Update {
     .map(str::to_owned)
     .to_vec();
     paths.sort_unstable();
-    Update::RepoPaths(std::sync::Arc::new(ngt_core::complete::RepoPaths {
+    Update::RepoPaths(std::sync::Arc::new(gic_core::complete::RepoPaths {
         repo: "org/billing".into(),
         paths,
         cut: false,
@@ -6770,7 +6770,7 @@ fn bar_paths_waiting() -> Harness {
 }
 
 fn no_paths(failed: bool) -> Update {
-    Update::RepoPaths(std::sync::Arc::new(ngt_core::complete::RepoPaths {
+    Update::RepoPaths(std::sync::Arc::new(gic_core::complete::RepoPaths {
         repo: "org/billing".into(),
         failed,
         known: true,
@@ -6809,7 +6809,7 @@ fn bar_paths_none_stored_200x50() {
 fn bar_paths_of_a_repo_not_in_the_cache() {
     let mut h = bar_paths_waiting();
     h.app.update(&Update::RepoPaths(std::sync::Arc::new(
-        ngt_core::complete::RepoPaths {
+        gic_core::complete::RepoPaths {
             repo: "org/billing".into(),
             ..Default::default()
         },
@@ -6867,7 +6867,7 @@ fn the_bar_completes_a_path_one_folder_at_a_time() {
     assert_eq!(asked(&mut h), ["org/billing"]);
     h.app.update(&billing_paths());
     h.app.update(&Update::RepoPaths(std::sync::Arc::new(
-        ngt_core::complete::RepoPaths {
+        gic_core::complete::RepoPaths {
             repo: "org/api-gateway".into(),
             paths: vec!["gateway.rs".into()],
             cut: false,
@@ -7386,7 +7386,7 @@ fn a_pr_that_left_the_list_under_its_view_is_reported_after_back() {
 
 mod writes {
     use super::*;
-    use ngt_core::review::{Reviewer, WriteContext, WriteKind};
+    use gic_core::review::{Reviewer, WriteContext, WriteKind};
 
     pub(super) fn context(reviewers: Vec<Reviewer>) -> WriteContext {
         WriteContext {
@@ -7422,7 +7422,7 @@ mod writes {
         kind
     }
 
-    fn writes(h: &mut Harness) -> Vec<ngt_core::review::Write> {
+    fn writes(h: &mut Harness) -> Vec<gic_core::review::Write> {
         commands_of(h)
             .into_iter()
             .filter_map(|c| match c {
@@ -8196,7 +8196,7 @@ mod writes {
     fn fill(h: &mut Harness) {
         for _ in 0..16 {
             h.app
-                .handle_action(ngt_tui::action::Action::Send(Command::Active));
+                .handle_action(gic_tui::action::Action::Send(Command::Active));
         }
     }
 
@@ -8211,7 +8211,7 @@ mod writes {
         h.press(KeyCode::Char('y'));
         let screen = h.screen(200, 50);
         assert!(
-            screen.contains("ngt is busy; nothing was sent, try again"),
+            screen.contains("gic is busy; nothing was sent, try again"),
             "{screen}"
         );
         assert!(writes(&mut h).is_empty());
@@ -8223,7 +8223,7 @@ mod writes {
         let _ = commands_of(&mut h);
         fill(&mut h);
         h.press(KeyCode::Char('s'));
-        assert!(h.screen(200, 50).contains("ngt is busy; nothing was sent"));
+        assert!(h.screen(200, 50).contains("gic is busy; nothing was sent"));
         let _ = commands_of(&mut h);
         h.press(KeyCode::Char('s'));
         assert_eq!(prepared(&mut h, context(vec![])), WriteKind::Resolve);
@@ -8254,7 +8254,7 @@ mod writes {
 
 mod since_review {
     use super::*;
-    use ngt_core::review::{CommitLine, FileChange, FileChangeKind, ReviewedAt, SinceReview};
+    use gic_core::review::{CommitLine, FileChange, FileChangeKind, ReviewedAt, SinceReview};
 
     const REVIEWED: &str = "e1e28e4fbeb92c8201c578cc3cb00877c4d0fad7";
     const HEAD: &str = "3f7d57f23ba50c5c93879881cfeb27835e4934b6";
@@ -8358,7 +8358,7 @@ mod since_review {
     /// capitals, with its detail muted after it.
     #[test]
     fn the_head_is_faint_with_a_muted_detail() {
-        use ngt_tui::theme::{Background, Colours};
+        use gic_tui::theme::{Background, Colours};
         let t = Theme::new(IconSet::Unicode, true)
             .truecolor(true)
             .with_background(
@@ -8415,7 +8415,7 @@ mod since_review {
                 since: None,
                 links: None,
                 head_at_ms: Some(NOW),
-                retention: ngt_core::ci::Retention::default(),
+                retention: gic_core::ci::Retention::default(),
                 review_known: true,
                 opinions: None,
                 size: None,
@@ -8445,7 +8445,7 @@ mod since_review {
 
 mod diff_view {
     use super::*;
-    use ngt_core::diff::{FileDiff, FileStatus, PrDiff};
+    use gic_core::diff::{FileDiff, FileStatus, PrDiff};
 
     fn file(path: &str, status: &str, adds: u64, dels: u64, patch: Option<&str>) -> FileDiff {
         FileDiff {
@@ -8528,7 +8528,7 @@ mod diff_view {
             .expect("d asks for the diff");
         h.app.update(&Update::Diff {
             id,
-            diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(d)),
+            diff: std::sync::Arc::new(gic_core::diff::rows::DiffRows::new(d)),
             current: true,
         });
         h
@@ -8633,7 +8633,7 @@ mod diff_view {
     }
 
     /// NEX-301: a hunk's lines link to the file at the diff's head, and a
-    /// thread's author rows to their comments, by the IDs ngt stored. A
+    /// thread's author rows to their comments, by the IDs gic stored. A
     /// removed file has no lines at the head, and a sticky hunk head links
     /// as the head it stands for.
     #[test]
@@ -8875,8 +8875,8 @@ mod diff_view {
     /// The `V` marks (NEX-297).
     pub(super) mod marks {
         use super::*;
-        use ngt_core::review::WriteKind;
-        use ngt_core::viewed::{Mark, Outcome, Plan, Sent};
+        use gic_core::review::WriteKind;
+        use gic_core::viewed::{Mark, Outcome, Plan, Sent};
 
         /// The diff with GitHub's marks, the files pane shown.
         fn diff(theme: Theme) -> Harness {
@@ -8976,7 +8976,7 @@ mod diff_view {
             h.press(KeyCode::Char('d'));
             h.app.update(&Update::Diff {
                 id: queue()[0].id.clone(),
-                diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(generated_sample())),
+                diff: std::sync::Arc::new(gic_core::diff::rows::DiffRows::new(generated_sample())),
                 current: true,
             });
             h.screen(140, 35)
@@ -9102,12 +9102,12 @@ mod diff_view {
 
         /// A diff of `files` files, all marked with `V`.
         fn many(files: &[String]) -> Harness {
-            use ngt_core::diff::{Viewed, ViewedFiles};
+            use gic_core::diff::{Viewed, ViewedFiles};
             let mut d = generated_sample();
             let one = d.files[0].clone();
             d.files = files
                 .iter()
-                .map(|path| ngt_core::diff::FileDiff {
+                .map(|path| gic_core::diff::FileDiff {
                     path: path.clone(),
                     ..one.clone()
                 })
@@ -9138,14 +9138,14 @@ mod diff_view {
         }
 
         /// The approve's context: the PR at the head of the marks.
-        fn at_head() -> ngt_core::review::WriteContext {
+        fn at_head() -> gic_core::review::WriteContext {
             let mut c = crate::writes::context(vec![]);
             c.head_oid = generated_sample().head_oid;
             c
         }
 
-        fn pending(commit: Option<&str>) -> ngt_core::review::PendingReview {
-            ngt_core::review::PendingReview {
+        fn pending(commit: Option<&str>) -> gic_core::review::PendingReview {
+            gic_core::review::PendingReview {
                 id: "R_1".into(),
                 comments: 1,
                 commit_oid: commit.map(str::to_owned),
@@ -9156,7 +9156,7 @@ mod diff_view {
         /// frame showed the answer yet.
         fn answered_unseen(
             icons: IconSet,
-            pending: Option<ngt_core::review::PendingReview>,
+            pending: Option<gic_core::review::PendingReview>,
         ) -> Harness {
             let mut h = two_marked(Theme::new(icons, false));
             let _ = commands_of(&mut h);
@@ -9166,7 +9166,7 @@ mod diff_view {
         }
 
         /// What the prepare on its way asks about.
-        fn prepare_of(h: &mut Harness) -> ngt_core::review::WriteTarget {
+        fn prepare_of(h: &mut Harness) -> gic_core::review::WriteTarget {
             let sent = commands_of(h);
             let target = sent.iter().find_map(|c| match c {
                 Command::Prepare { target, kind } => {
@@ -9180,8 +9180,8 @@ mod diff_view {
 
         fn answer_to(
             h: &mut Harness,
-            target: ngt_core::review::WriteTarget,
-            pending: Option<ngt_core::review::PendingReview>,
+            target: gic_core::review::WriteTarget,
+            pending: Option<gic_core::review::PendingReview>,
         ) {
             let mut context = at_head();
             context.pending = pending;
@@ -9193,7 +9193,7 @@ mod diff_view {
         }
 
         /// The answer of the prepare.
-        fn answer(h: &mut Harness, pending: Option<ngt_core::review::PendingReview>) {
+        fn answer(h: &mut Harness, pending: Option<gic_core::review::PendingReview>) {
             let target = prepare_of(h);
             answer_to(h, target, pending);
         }
@@ -9218,7 +9218,7 @@ mod diff_view {
         }
 
         /// `y`: the approve goes out, alone.
-        pub(crate) fn approve(h: &mut Harness) -> ngt_core::review::WriteTarget {
+        pub(crate) fn approve(h: &mut Harness) -> gic_core::review::WriteTarget {
             h.press(KeyCode::Char('y'));
             let sent = sends(h);
             let [Command::Write(w)] = &sent[..] else {
@@ -9228,7 +9228,7 @@ mod diff_view {
             w.target.clone()
         }
 
-        pub(crate) fn confirmed(h: &mut Harness, target: ngt_core::review::WriteTarget) {
+        pub(crate) fn confirmed(h: &mut Harness, target: gic_core::review::WriteTarget) {
             h.app.update(&Update::Written {
                 target,
                 kind: WriteKind::Approve,
@@ -9238,7 +9238,7 @@ mod diff_view {
 
         pub(crate) fn refused(
             h: &mut Harness,
-            target: ngt_core::review::WriteTarget,
+            target: gic_core::review::WriteTarget,
             unknown: bool,
         ) {
             h.app.update(&Update::WriteFailed {
@@ -9754,7 +9754,7 @@ mod diff_view {
             d.head_oid = "c".repeat(40);
             Update::Diff {
                 id: queue()[0].id.clone(),
-                diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(d)),
+                diff: std::sync::Arc::new(gic_core::diff::rows::DiffRows::new(d)),
                 current: true,
             }
         }
@@ -9793,7 +9793,7 @@ mod diff_view {
             assert_eq!(sends(&mut h), [Command::PrepareViewed(two())]);
             h.app.update(&Update::ViewedRefused {
                 pr: two().pr,
-                message: ngt_core::viewed::moved(&two(), &"c".repeat(40)),
+                message: gic_core::viewed::moved(&two(), &"c".repeat(40)),
             });
             assert_eq!(sends(&mut h), []);
             let screen = h.screen(120, 30);
@@ -9933,9 +9933,9 @@ mod diff_view {
             let plan = two();
             let mut context = at_head();
             context.pending = Some(pending(Some(&head)));
-            assert!(ngt_core::viewed::goes_with(&plan, &context));
+            assert!(gic_core::viewed::goes_with(&plan, &context));
             context.head_oid = "c".repeat(40);
-            assert!(!ngt_core::viewed::goes_with(&plan, &context));
+            assert!(!gic_core::viewed::goes_with(&plan, &context));
             // The PR view saw that head: it offers no marks of the other.
             let mut h = asked(Theme::new(IconSet::Unicode, false), true);
             h.press(KeyCode::Char('n'));
@@ -9997,7 +9997,7 @@ mod diff_view {
             let queue_full = |h: &mut Harness| {
                 for _ in 0..16 {
                     h.app
-                        .handle_action(ngt_tui::action::Action::Send(Command::Active));
+                        .handle_action(gic_tui::action::Action::Send(Command::Active));
                 }
             };
             // The approve.
@@ -10005,7 +10005,7 @@ mod diff_view {
             queue_full(&mut h);
             h.press(KeyCode::Char('y'));
             let screen = h.screen(160, 35);
-            assert!(screen.contains("ngt is busy; nothing was sent"), "{screen}");
+            assert!(screen.contains("gic is busy; nothing was sent"), "{screen}");
             assert_eq!(sends(&mut h), []);
             h.press(KeyCode::Esc);
             assert_eq!(sends(&mut h), [Command::PrepareViewed(two())], "they wait");
@@ -10027,7 +10027,7 @@ mod diff_view {
                 let text = dialog(&screen);
                 for words in [
                     "done: approve org/api-gateway#4812 · no Viewed mark was sent",
-                    "ngt is busy",
+                    "gic is busy",
                 ] {
                     assert!(text.contains(words), "{checked}: {words}\n{screen}");
                 }
@@ -10205,7 +10205,7 @@ mod diff_view {
                 d.head_oid = head.into();
                 h.app.update(&Update::Diff {
                     id: queue()[0].id.clone(),
-                    diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(d)),
+                    diff: std::sync::Arc::new(gic_core::diff::rows::DiffRows::new(d)),
                     current,
                 });
             };
@@ -10248,14 +10248,14 @@ mod diff_view {
                 steps: std::sync::Arc::new(steps()),
                 at: 2,
                 total: 3,
-                diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(generated_sample())),
+                diff: std::sync::Arc::new(gic_core::diff::rows::DiffRows::new(generated_sample())),
             });
             assert!(!h.screen(200, 50).contains("to send"), "the last commit");
             h.press(KeyCode::Esc);
             assert!(h.screen(200, 50).contains("· 1 to send"));
             h.app.update(&Update::Diff {
                 id: queue()[0].id.clone(),
-                diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(generated_sample())),
+                diff: std::sync::Arc::new(gic_core::diff::rows::DiffRows::new(generated_sample())),
                 current: false,
             });
             assert!(!offered(&h), "an older head");
@@ -10310,7 +10310,7 @@ mod diff_view {
             d.head_oid = moved.clone();
             let diff = |current| Update::Diff {
                 id: queue()[0].id.clone(),
-                diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(d.clone())),
+                diff: std::sync::Arc::new(gic_core::diff::rows::DiffRows::new(d.clone())),
                 current,
             };
             for confirm in [false, true] {
@@ -10410,13 +10410,13 @@ mod diff_view {
             let mut other = with_detail(MIN).summary;
             other.id.number = 7;
             other.pr_ref.number = 7;
-            let view = ngt_tui::components::diff::DiffView::new(other.clone(), &[])
+            let view = gic_tui::components::diff::DiffView::new(other.clone(), &[])
                 .with_node_id(Some("PR_7".into()));
             h.app
-                .handle_action(ngt_tui::action::Action::Push(Box::new(view)));
+                .handle_action(gic_tui::action::Action::Push(Box::new(view)));
             h.app.update(&Update::Diff {
                 id: other.id.clone(),
-                diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(generated_sample())),
+                diff: std::sync::Arc::new(gic_core::diff::rows::DiffRows::new(generated_sample())),
                 current: true,
             });
             let _ = h.screen(140, 35);
@@ -10445,9 +10445,9 @@ mod diff_view {
             let head = sample().head_oid;
             h.app.update(&Update::Viewed {
                 id: queue()[0].id.clone(),
-                viewed: std::sync::Arc::new(ngt_core::diff::ViewedFiles {
+                viewed: std::sync::Arc::new(gic_core::diff::ViewedFiles {
                     head_oid: head.clone(),
-                    files: vec![("src/session.rs".into(), ngt_core::diff::Viewed::Unviewed)],
+                    files: vec![("src/session.rs".into(), gic_core::diff::Viewed::Unviewed)],
                     complete: true,
                     fetched_at_ms: NOW,
                 }),
@@ -10462,10 +10462,10 @@ mod diff_view {
                 id: queue()[0].id.clone(),
                 from: REVIEWED.into(),
                 to: head.clone(),
-                since: std::sync::Arc::new(ngt_core::xray::since::Since {
-                    shown: ngt_core::xray::since::Shown::Rows {
-                        how: ngt_core::xray::compare::How::Pushed,
-                        rows: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(d)),
+                since: std::sync::Arc::new(gic_core::xray::since::Since {
+                    shown: gic_core::xray::since::Shown::Rows {
+                        how: gic_core::xray::compare::How::Pushed,
+                        rows: std::sync::Arc::new(gic_core::diff::rows::DiffRows::new(d)),
                     },
                     pushes: None,
                 }),
@@ -10549,7 +10549,7 @@ mod diff_view {
         }
     }
 
-    /// NEX-332: an unfolded thread that ngt read only in part says how
+    /// NEX-332: an unfolded thread that gic read only in part says how
     /// much, and the key that opens the PR on GitHub, where the whole
     /// thread is.
     fn cut_thread_open() -> Harness {
@@ -10606,7 +10606,7 @@ mod diff_view {
             .expect("d asks for the diff");
         h.app.update(&Update::Diff {
             id,
-            diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(sample())),
+            diff: std::sync::Arc::new(gic_core::diff::rows::DiffRows::new(sample())),
             current: true,
         });
         h.press(KeyCode::Char('n'));
@@ -10708,7 +10708,7 @@ mod diff_view {
         // and is not sent twice.
         h.app.update(&Update::Diff {
             id,
-            diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(changed_in_place())),
+            diff: std::sync::Arc::new(gic_core::diff::rows::DiffRows::new(changed_in_place())),
             current: true,
         });
         let _ = h.screen(120, 30);
@@ -10766,7 +10766,7 @@ mod diff_view {
     /// tests of the diff's own rows draw it on its own. The pane's tests
     /// (`files_pane`) start without it.
     pub(super) fn no_pane(h: &mut Harness) {
-        h.app.update(&Update::Prefs(ngt_core::prefs::Prefs {
+        h.app.update(&Update::Prefs(gic_core::prefs::Prefs {
             hide_diff_files: true,
             ..grid_prefs()
         }));
@@ -10797,7 +10797,7 @@ mod diff_view {
             .expect("d asks for the diff");
         h.app.update(&Update::Diff {
             id,
-            diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(diff)),
+            diff: std::sync::Arc::new(gic_core::diff::rows::DiffRows::new(diff)),
             current: true,
         });
         h
@@ -10898,8 +10898,8 @@ mod diff_view {
     /// The colours the session would send for `changed_in_place`.
     fn config_colours(id: &PrId, head: &str) -> Update {
         let patch = changed_in_place().files[0].patch.clone().unwrap();
-        let hunks = ngt_core::diff::parse_patch(&patch).unwrap();
-        let lines = ngt_core::syntax::colour_file("src/config.rs", &hunks, Some(CONFIG_RS))
+        let hunks = gic_core::diff::parse_patch(&patch).unwrap();
+        let lines = gic_core::syntax::colour_file("src/config.rs", &hunks, Some(CONFIG_RS))
             .unwrap()
             .unwrap();
         Update::Colours {
@@ -11040,8 +11040,8 @@ mod diff_view {
     /// file that stays plain sends nothing.
     fn colour_arrives(h: &mut Harness, path: &str, patch: &str, text: &str) {
         let (id, _) = colour_requests(h).remove(0);
-        let hunks = ngt_core::diff::parse_patch(patch).unwrap();
-        let files = ngt_core::syntax::colour_file(path, &hunks, Some(text))
+        let hunks = gic_core::diff::parse_patch(patch).unwrap();
+        let files = gic_core::syntax::colour_file(path, &hunks, Some(text))
             .unwrap()
             .map(|lines| (path.to_owned(), lines))
             .into_iter()
@@ -11160,7 +11160,7 @@ mod diff_view {
     /// the diff looks as before: no tint, changed words reversed.
     #[test]
     fn changed_lines_take_a_tint_only_when_the_background_is_known() {
-        use ngt_tui::theme::Background;
+        use gic_tui::theme::Background;
         use ratatui::style::Color;
         let rgb = |v: u32| Color::Rgb((v >> 16) as u8, (v >> 8) as u8, v as u8);
         let d = PrDiff {
@@ -11313,7 +11313,7 @@ mod diff_view {
         // After the comment line, which takes syntax colour.
         let long = format!(
             "const banner = \"{}\"",
-            "=".repeat(ngt_core::syntax::LINE_MAX)
+            "=".repeat(gic_core::syntax::LINE_MAX)
         );
         let text = BROWSE_GO.replace("func NewCmdBrowse", &format!("{long}\nfunc NewCmdBrowse"));
         let patch = BROWSE_GO_PATCH
@@ -11440,7 +11440,7 @@ mod diff_view {
             id,
             head_oid: sample().head_oid,
             path: path.into(),
-            text: std::sync::Arc::new(ngt_core::diff::FileText::new(
+            text: std::sync::Arc::new(gic_core::diff::FileText::new(
                 path,
                 &format!("{BLOCK_RS}{more}"),
                 asked,
@@ -11517,7 +11517,7 @@ mod diff_view {
         ));
         h.app.update(&Update::Diff {
             id: queue()[0].id.clone(),
-            diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(d)),
+            diff: std::sync::Arc::new(gic_core::diff::rows::DiffRows::new(d)),
             current: true,
         });
         h
@@ -11548,7 +11548,7 @@ mod diff_view {
     #[test]
     fn a_diff_opened_later_keeps_the_saved_wrap_choice() {
         let mut h = Harness::new(IconSet::Unicode).with(normal());
-        h.app.update(&Update::Prefs(ngt_core::prefs::Prefs {
+        h.app.update(&Update::Prefs(gic_core::prefs::Prefs {
             diff_no_wrap: true,
             ..grid_prefs()
         }));
@@ -11560,7 +11560,7 @@ mod diff_view {
         ));
         h.app.update(&Update::Diff {
             id: queue()[0].id.clone(),
-            diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(d)),
+            diff: std::sync::Arc::new(gic_core::diff::rows::DiffRows::new(d)),
             current: true,
         });
         // Wide enough for the header's end, narrow enough for one view.
@@ -11581,7 +11581,7 @@ mod diff_view {
         d.files[0].patch = Some(format!("@@ -1,0 +1,1 @@\n{long}"));
         h.app.update(&Update::Diff {
             id: queue()[0].id.clone(),
-            diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(d)),
+            diff: std::sync::Arc::new(gic_core::diff::rows::DiffRows::new(d)),
             current: true,
         });
         let narrow = h.screen(80, 24);
@@ -11874,7 +11874,7 @@ mod diff_view {
             id,
             head_oid: sample().head_oid,
             path: "src/rules.rs".into(),
-            text: std::sync::Arc::new(ngt_core::diff::FileText::new("src/rules.rs", head, false)),
+            text: std::sync::Arc::new(gic_core::diff::FileText::new("src/rules.rs", head, false)),
         });
         let shot = h.screen(80, 24);
         assert!(shot.contains(" · 4 hidden characters · "), "{shot}");
@@ -11958,7 +11958,7 @@ mod diff_view {
     fn generated_viewed(mut h: Harness) -> Harness {
         let d = generated_sample();
         let id = queue()[0].id.clone();
-        use ngt_core::diff::{Viewed, ViewedFiles};
+        use gic_core::diff::{Viewed, ViewedFiles};
         h.app.update(&Update::Viewed {
             id,
             viewed: std::sync::Arc::new(ViewedFiles {
@@ -12049,7 +12049,7 @@ mod diff_view {
     /// first `marked` files, read at `at_ms`: `src/session.rs` is viewed.
     /// `whole`: that read held every file GitHub lists.
     fn marks_at(t: Theme, pane: bool, marked: usize, at_ms: i64, whole: bool) -> Harness {
-        use ngt_core::diff::{Viewed, ViewedFiles};
+        use gic_core::diff::{Viewed, ViewedFiles};
         let d = generated_sample();
         let mark = |path: &str| match path {
             "src/session.rs" => Viewed::Viewed,
@@ -12367,7 +12367,7 @@ mod diff_view {
         let mut h = Harness::new(IconSet::Unicode).with(normal());
         // The session sends the account's choices when it loads.
         h.app
-            .update(&Update::Prefs(ngt_core::prefs::Prefs::default()));
+            .update(&Update::Prefs(gic_core::prefs::Prefs::default()));
         h.press(KeyCode::Enter);
         h.app.update(&Update::Pr(Box::new(with_detail(MIN))));
         let open_diff = |h: &mut Harness| {
@@ -12381,7 +12381,7 @@ mod diff_view {
                 .expect("d asks for the diff");
             h.app.update(&Update::Diff {
                 id,
-                diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(generated_sample())),
+                diff: std::sync::Arc::new(gic_core::diff::rows::DiffRows::new(generated_sample())),
                 current: true,
             });
         };
@@ -12484,7 +12484,7 @@ mod diff_view {
         assert!(h.screen(120, 30).contains("let guard = lock.lock();"));
         // The account's saved choice folds them at once.
         let mut h = open_pane(Theme::new(IconSet::Unicode, false), space_sample(), false);
-        h.app.update(&Update::Prefs(ngt_core::prefs::Prefs {
+        h.app.update(&Update::Prefs(gic_core::prefs::Prefs {
             hide_diff_files: true,
             diff_hide_space: true,
             ..grid_prefs()
@@ -12530,7 +12530,7 @@ mod diff_view {
     #[test]
     fn a_thread_on_a_folded_line_opens_at_its_hunk() {
         let mut h = Harness::new(IconSet::Unicode).with(normal());
-        h.app.update(&Update::Prefs(ngt_core::prefs::Prefs {
+        h.app.update(&Update::Prefs(gic_core::prefs::Prefs {
             hide_diff_files: true,
             diff_hide_space: true,
             ..grid_prefs()
@@ -12549,7 +12549,7 @@ mod diff_view {
             .expect("Enter opens the diff");
         h.app.update(&Update::Diff {
             id,
-            diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(space_sample())),
+            diff: std::sync::Arc::new(gic_core::diff::rows::DiffRows::new(space_sample())),
             current: true,
         });
         let screen = h.screen(120, 30);
@@ -12589,7 +12589,7 @@ mod diff_view {
             id,
             head_oid: sample().head_oid,
             path: path.clone(),
-            text: std::sync::Arc::new(ngt_core::diff::FileText::new(&path, &text, false)),
+            text: std::sync::Arc::new(gic_core::diff::FileText::new(&path, &text, false)),
         });
         h.press(KeyCode::Char('_'));
         // The rows near the fold: line 82, then the head.
@@ -12641,8 +12641,8 @@ mod diff_view {
 
     /// NEX-258 (founder 2026-11-02, F3): a PR of three commits; the
     /// second is a merge. The PR's thread T_1 was written on the first.
-    fn steps() -> Vec<ngt_core::xray::commit_diff::Step> {
-        let step = |c: char, headline: &str, merge| ngt_core::xray::commit_diff::Step {
+    fn steps() -> Vec<gic_core::xray::commit_diff::Step> {
+        let step = |c: char, headline: &str, merge| gic_core::xray::commit_diff::Step {
             oid: super::xray_view::oid(c),
             headline: headline.into(),
             author: Some("mkoenig".into()),
@@ -12660,8 +12660,8 @@ mod diff_view {
     }
 
     /// The first commit's own diff: one file, the thread's line in it.
-    fn commit_rows() -> ngt_core::diff::rows::DiffRows {
-        ngt_core::diff::rows::DiffRows::new(PrDiff {
+    fn commit_rows() -> gic_core::diff::rows::DiffRows {
+        gic_core::diff::rows::DiffRows::new(PrDiff {
             head_oid: super::xray_view::oid('a'),
             files: vec![file(
                 "src/session.rs",
@@ -12899,7 +12899,7 @@ mod diff_view {
         if review {
             let mut view = with_detail(MIN);
             view.summary.details.as_mut().expect("detail").my_review =
-                Some(Some(ngt_core::review::ReviewedAt {
+                Some(Some(gic_core::review::ReviewedAt {
                     commit_oid: REVIEWED.into(),
                     submitted_at_ms: NOW - 3 * HOUR,
                 }));
@@ -12909,8 +12909,8 @@ mod diff_view {
     }
 
     /// The change since `REVIEWED`: one push to `src/session.rs`.
-    fn since_rows() -> std::sync::Arc<ngt_core::diff::rows::DiffRows> {
-        std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(PrDiff {
+    fn since_rows() -> std::sync::Arc<gic_core::diff::rows::DiffRows> {
+        std::sync::Arc::new(gic_core::diff::rows::DiffRows::new(PrDiff {
             base_oid: REVIEWED.into(),
             files: vec![file(
                 "src/session.rs",
@@ -12929,12 +12929,12 @@ mod diff_view {
     /// The answer to `i` from `from`: rows of a plain push with two
     /// commits, or why the range is not known.
     fn since_arrives(h: &mut Harness, from: &str, not_known: bool) {
-        use ngt_core::xray::since::{NotKnown, Pushes, Shown, Since};
+        use gic_core::xray::since::{NotKnown, Pushes, Shown, Since};
         let shown = if not_known {
             Shown::NotKnown(NotKnown::ForcePush)
         } else {
             Shown::Rows {
-                how: ngt_core::xray::compare::How::Pushed,
+                how: gic_core::xray::compare::How::Pushed,
                 rows: since_rows(),
             }
         };
@@ -13016,7 +13016,7 @@ mod diff_view {
         let mut h = since_diff(Theme::new(IconSet::Unicode, false), false);
         let looked = |head: &str, at_ms| Update::DiffLooked {
             id: queue()[0].id.clone(),
-            looked: Some(ngt_core::seen::Looked {
+            looked: Some(gic_core::seen::Looked {
                 head: head.into(),
                 at_ms,
             }),
@@ -13076,7 +13076,7 @@ mod diff_view {
         // The review was on the head shown: nothing changed since.
         let mut view = with_detail(MIN);
         view.summary.details.as_mut().expect("detail").my_review =
-            Some(Some(ngt_core::review::ReviewedAt {
+            Some(Some(gic_core::review::ReviewedAt {
                 commit_oid: HEAD.into(),
                 submitted_at_ms: NOW - HOUR,
             }));
@@ -13221,7 +13221,7 @@ mod diff_view {
             id,
             head_oid: HEAD.into(),
             path: path.clone(),
-            text: std::sync::Arc::new(ngt_core::diff::FileText::new(&path, &text, false)),
+            text: std::sync::Arc::new(gic_core::diff::FileText::new(&path, &text, false)),
         });
         assert!(h.screen(120, 30).contains("// line 5"), "E shows the file");
         h.press(KeyCode::Char('i'));
@@ -13253,7 +13253,7 @@ mod diff_view {
         let detail = view.detail.as_mut().expect("detail");
         detail.threads[0].diff_side = Some("LEFT".into());
         view.summary.details.as_mut().expect("detail").my_review =
-            Some(Some(ngt_core::review::ReviewedAt {
+            Some(Some(gic_core::review::ReviewedAt {
                 commit_oid: REVIEWED.into(),
                 submitted_at_ms: NOW - 3 * HOUR,
             }));
@@ -13272,12 +13272,12 @@ mod diff_view {
         );
         assert!(screen.contains("2 threads not in this range"), "{screen}");
         let before = painted(&h, 160, 20);
-        let run = ngt_core::syntax::Run {
+        let run = gic_core::syntax::Run {
             start: 0,
             end: 40,
-            colour: ngt_core::syntax::Colour {
+            colour: gic_core::syntax::Colour {
                 index: Some(3),
-                role: ngt_core::syntax::Role::Keyword,
+                role: gic_core::syntax::Role::Keyword,
             },
         };
         h.app.update(&Update::Colours {
@@ -13301,7 +13301,7 @@ mod diff_view {
         pushed.files_total = 2;
         h.app.update(&Update::Diff {
             id: queue()[0].id.clone(),
-            diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(pushed)),
+            diff: std::sync::Arc::new(gic_core::diff::rows::DiffRows::new(pushed)),
             current: true,
         });
         let screen = h.screen(160, 30);
@@ -13360,7 +13360,7 @@ mod diff_view {
         since_arrives(&mut h, REVIEWED, true);
         h.app.update(&Update::Diff {
             id: queue()[0].id.clone(),
-            diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(changed_in_place())),
+            diff: std::sync::Arc::new(gic_core::diff::rows::DiffRows::new(changed_in_place())),
             current: true,
         });
         let _ = h.screen(120, 40);
@@ -13384,8 +13384,8 @@ mod diff_view {
     /// had 84 in the base (review of #421).
     #[test]
     fn a_rewritten_range_puts_a_thread_on_its_head_line() {
-        use ngt_core::xray::interdiff::{interdiff, rows_of};
-        let hunks = |patch: &str| ngt_core::diff::parse_patch(patch).unwrap();
+        use gic_core::xray::interdiff::{interdiff, rows_of};
+        let hunks = |patch: &str| gic_core::diff::parse_patch(patch).unwrap();
         let older = hunks(
             "@@ -83,3 +83,3 @@\n         let token = cache.get();\n-        let held_old = lock.lock();\n+        let first_try = lock.lock();\n         token.check();",
         );
@@ -13393,7 +13393,7 @@ mod diff_view {
             "@@ -83,3 +83,3 @@\n         let token = cache.get();\n-        let held_old = lock.lock();\n+        let moved_out = guard();\n         token.check();",
         );
         let d = interdiff(&older, &newer, std::time::Duration::from_secs(5)).unwrap();
-        let rows = ngt_core::diff::rows::DiffRows::with_rows(
+        let rows = gic_core::diff::rows::DiffRows::with_rows(
             PrDiff {
                 base_oid: REVIEWED.into(),
                 files: vec![file("src/session.rs", "modified", 1, 1, None)],
@@ -13408,9 +13408,9 @@ mod diff_view {
             id: queue()[0].id.clone(),
             from: REVIEWED.into(),
             to: HEAD.into(),
-            since: std::sync::Arc::new(ngt_core::xray::since::Since {
-                shown: ngt_core::xray::since::Shown::Rows {
-                    how: ngt_core::xray::compare::How::Rewritten,
+            since: std::sync::Arc::new(gic_core::xray::since::Since {
+                shown: gic_core::xray::since::Shown::Rows {
+                    how: gic_core::xray::compare::How::Rewritten,
                     rows: std::sync::Arc::new(rows),
                 },
                 pushes: None,
@@ -13461,7 +13461,7 @@ mod diff_view {
                 _ => None,
             })
             .expect("the diff asks for a search");
-        let found = ngt_core::diff::find::search(&rows, &threads, &query);
+        let found = gic_core::diff::find::search(&rows, &threads, &query);
         h.app.update(&Update::DiffSearched {
             seq,
             found: Ok(std::sync::Arc::new(found)),
@@ -13724,7 +13724,7 @@ mod diff_view {
     /// the added lines' blue.
     #[test]
     fn moved_code_has_its_own_tint() {
-        use ngt_tui::theme::Background;
+        use gic_tui::theme::Background;
         use ratatui::style::Color;
         let cell = |h: &Harness, text: &str, x: u16| {
             let mut terminal = Terminal::new(TestBackend::new(100, 50)).unwrap();
@@ -13785,7 +13785,7 @@ mod diff_view {
             "{screen}"
         );
         assert!(!screen.contains("binary file · not"), "{screen}");
-        let n = ngt_core::diff::moves::MAX_CHANGED + 1;
+        let n = gic_core::diff::moves::MAX_CHANGED + 1;
         let lines: String = (0..n).map(|i| format!("\n+line {i}")).collect();
         let patch = format!("@@ -0,0 +1,{n} @@{lines}");
         let d = PrDiff {
@@ -14283,8 +14283,8 @@ mod diff_view {
     /// cursor on its file; a file that is gone gives the row in its place.
     #[test]
     fn the_panes_cursor_follows_its_file_into_a_new_diff() {
-        use ngt_core::diff::order::Order;
-        use ngt_core::diff::rows::DiffRows;
+        use gic_core::diff::order::Order;
+        use gic_core::diff::rows::DiffRows;
         let mut h = focused(IconSet::Unicode);
         h.press(KeyCode::Char('k'));
         h.app.update(&Update::Diff {
@@ -14464,7 +14464,7 @@ mod diff_view {
     /// does not take the cursor from the pane that has the keys.
     #[test]
     fn the_terminal_cursor_stays_on_the_panes_row() {
-        use ngt_core::config::Cursor;
+        use gic_core::config::Cursor;
         let mut h = with_pane(Theme::new(IconSet::Unicode, false));
         h.press(KeyCode::Char('n'));
         h.press(KeyCode::Tab);
@@ -14480,7 +14480,7 @@ mod diff_view {
     /// files last; its head names the order. The file on top stays.
     #[test]
     fn the_order_key_lists_the_largest_files_first() {
-        use ngt_core::diff::order::Order;
+        use gic_core::diff::order::Order;
         let mut h = with_tree(IconSet::Unicode);
         let before = h.screen(140, 35);
         assert!(before.contains("order path"), "{before}");
@@ -14495,7 +14495,7 @@ mod diff_view {
         assert_eq!(asked, [Order::Largest]);
         h.app.update(&Update::Diff {
             id: queue()[0].id.clone(),
-            diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::ordered(
+            diff: std::sync::Arc::new(gic_core::diff::rows::DiffRows::ordered(
                 generated_sample(),
                 Order::Largest,
             )),
@@ -14521,7 +14521,7 @@ mod diff_view {
         assert_eq!(h.app.depth(), 2);
         h.app.update(&Update::Diff {
             id,
-            diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(sample())),
+            diff: std::sync::Arc::new(gic_core::diff::rows::DiffRows::new(sample())),
             current: true,
         });
         // Narrower than the split view (NEX-177): one line per row.
@@ -14559,7 +14559,7 @@ mod diff_view {
         let id = queue()[0].id.clone();
         h.app.update(&Update::Diff {
             id: id.clone(),
-            diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(sample())),
+            diff: std::sync::Arc::new(gic_core::diff::rows::DiffRows::new(sample())),
             current: false,
         });
         let screen = h.screen(200, 50);
@@ -14583,7 +14583,7 @@ mod diff_view {
 
 mod activity_view {
     use super::*;
-    use ngt_core::events::{EventRecord, Feed, FeedRow, Filter, Since};
+    use gic_core::events::{EventRecord, Feed, FeedRow, Filter, Since};
 
     fn row(id: u64, repo: &str, kind: &str, git_ref: &str, who: &str, ago: i64) -> FeedRow {
         FeedRow {
@@ -14600,7 +14600,7 @@ mod activity_view {
                 }),
                 actor_login: Some(who.into()),
                 actor_db_id: Some(1),
-                actor_kind: ngt_proto::AuthorKind::Unknown,
+                actor_kind: gic_proto::AuthorKind::Unknown,
                 occurred_at: String::new(),
                 occurred_at_ms: NOW - ago,
             },
@@ -14615,7 +14615,7 @@ mod activity_view {
             on_default: false,
             pr_merged: false,
             // Stored after my last look: the newest ones, and event 3,
-            // which GitHub timed earlier but ngt stored late.
+            // which GitHub timed earlier but gic stored late.
             new: id >= 7 || id == 3,
         }
     }
@@ -14624,7 +14624,7 @@ mod activity_view {
         let mut f = Feed {
             outside: 0,
             events_outside: 0,
-            asked: ngt_core::events::RepoAsked::Read,
+            asked: gic_core::events::RepoAsked::Read,
             filter: Default::default(),
             rows: vec![
                 row(
@@ -14694,12 +14694,12 @@ mod activity_view {
             complete_since_ms: Some(NOW - 90 * 24 * HOUR),
             history: Default::default(),
             since_ms: Some(NOW - 7 * 24 * HOUR),
-            last_looked: Some(ngt_core::events::Looks {
+            last_looked: Some(gic_core::events::Looks {
                 cache_id: "c1".into(),
                 base: None,
                 repos: [(
                     1,
-                    ngt_core::events::Mark {
+                    gic_core::events::Mark {
                         at_ms: NOW - 3 * HOUR,
                         cursor: 6,
                     },
@@ -14720,7 +14720,7 @@ mod activity_view {
         // NEX-162: a landing with its PR and commits, a force push on a
         // PR's branch, and a branch push linked by its head.
         (f.rows[1].pr, f.rows[1].commits) = (Some(14437), Some(3));
-        f.rows[1].pr_size = Some(ngt_core::cache::Size {
+        f.rows[1].pr_size = Some(gic_core::cache::Size {
             additions: 120,
             deletions: 30,
             changed_files: 4,
@@ -14761,7 +14761,7 @@ mod activity_view {
     #[test]
     fn activity_sizes_say_how_they_relate_to_the_push() {
         let t = Theme::new(IconSet::Unicode, true);
-        let size = |additions, deletions, changed_files| ngt_core::cache::Size {
+        let size = |additions, deletions, changed_files| gic_core::cache::Size {
             additions,
             deletions,
             changed_files,
@@ -14879,7 +14879,7 @@ mod activity_view {
         let _ = commands_of(&mut h);
         h.press(KeyCode::Enter);
         assert!(
-            commands_of(&mut h).contains(&Command::Find(ngt_core::grammar::PrTarget::Ref {
+            commands_of(&mut h).contains(&Command::Find(gic_core::grammar::PrTarget::Ref {
                 host: None,
                 full_name: "cli/cli".into(),
                 number: 14437
@@ -14931,7 +14931,7 @@ mod activity_view {
         h.press(KeyCode::Char('o'));
         let urls: Vec<_> = browsed(&mut h)
             .iter()
-            .map(|p| ngt_core::web::url(p, &Host::github_com()).unwrap())
+            .map(|p| gic_core::web::url(p, &Host::github_com()).unwrap())
             .collect();
         assert_eq!(
             urls,
@@ -14977,7 +14977,7 @@ mod activity_view {
         h.press(KeyCode::Char('o'));
         let urls: Vec<String> = browsed(&mut h)
             .iter()
-            .map(|p| ngt_core::web::url(p, &Host::github_com()).unwrap())
+            .map(|p| gic_core::web::url(p, &Host::github_com()).unwrap())
             .collect();
         assert_eq!(
             urls,
@@ -15080,7 +15080,7 @@ mod activity_view {
         // again, since the session holds another view's rows.
         h.press(KeyCode::Enter);
         h.app.update(&Update::Found {
-            target: ngt_core::grammar::PrTarget::Ref {
+            target: gic_core::grammar::PrTarget::Ref {
                 host: None,
                 full_name: "org/api-gateway".into(),
                 number: 4790,
@@ -15384,7 +15384,7 @@ mod activity_view {
         h.press(KeyCode::Enter);
         assert!(
             commands_of(&mut h).iter().any(|c| matches!(c,
-                Command::Find(ngt_core::grammar::PrTarget::Ref { full_name, number: 4812, .. })
+                Command::Find(gic_core::grammar::PrTarget::Ref { full_name, number: 4812, .. })
                     if full_name == "org/api-gateway"
             )),
             "the selected force push stays selected"
@@ -15417,7 +15417,7 @@ mod activity_view {
             })
             .collect();
         let mut f = feed();
-        f.heat = ngt_core::events::Heat {
+        f.heat = gic_core::events::Heat {
             first_ms: first * HOUR,
             hours,
         };
@@ -15531,9 +15531,9 @@ mod activity_view {
 
     /// NEX-376: the feed with each kind of actor: a bot (`github-actions[bot]`
     /// pushed the tag), a person (lena-s's force push), and actors of
-    /// events stored before ngt read kinds. `theme` draws the styles.
+    /// events stored before gic read kinds. `theme` draws the styles.
     fn with_kinds(theme: Theme) -> Harness {
-        use ngt_proto::AuthorKind;
+        use gic_proto::AuthorKind;
         let mut f = feed();
         f.rows[6].event.actor_login = Some("github-actions[bot]".into());
         f.rows[6].event.actor_kind = AuthorKind::Bot;
@@ -15667,7 +15667,7 @@ mod activity_view {
         insta::assert_snapshot!(screen);
     }
 
-    /// NEX-314: `i` on a force push to a PR ngt knows finds the PR, then
+    /// NEX-314: `i` on a force push to a PR gic knows finds the PR, then
     /// opens the versions compare from the head before the push to the
     /// head after it: those heads go to the session, nothing else. Esc
     /// comes back to the feed.
@@ -15677,7 +15677,7 @@ mod activity_view {
         let depth = h.app.depth();
         let _ = commands_of(&mut h);
         h.press(KeyCode::Char('i'));
-        let want = ngt_core::grammar::PrTarget::Ref {
+        let want = gic_core::grammar::PrTarget::Ref {
             host: None,
             full_name: "org/api-gateway".into(),
             number: 4812,
@@ -15714,7 +15714,7 @@ mod activity_view {
             id: pr.id.clone(),
             a: "7".repeat(40),
             b: "8".repeat(40),
-            message: ngt_core::xray::compare::OLD_HEAD_GONE_TEXT.into(),
+            message: gic_core::xray::compare::OLD_HEAD_GONE_TEXT.into(),
             counting: false,
         });
         let screen = h.screen(120, 30);
@@ -15844,7 +15844,7 @@ mod activity_view {
         assert!(commands_of(&mut h).is_empty());
         // #4812.
         h.press(KeyCode::Char('j'));
-        let want = ngt_core::grammar::PrTarget::Ref {
+        let want = gic_core::grammar::PrTarget::Ref {
             host: None,
             full_name: "org/api-gateway".into(),
             number: 4812,
@@ -15894,13 +15894,13 @@ mod activity_view {
         h.press(KeyCode::Char('o'));
         assert!(matches!(
             commands_of(&mut h).as_slice(),
-            [Command::Browse(ngt_core::web::Page::Range { .. })]
+            [Command::Browse(gic_core::web::Page::Range { .. })]
         ));
         h.press(KeyCode::Char('j'));
         h.press(KeyCode::Char('o'));
         assert_eq!(
             commands_of(&mut h),
-            [Command::Browse(ngt_core::web::Page::Pr {
+            [Command::Browse(gic_core::web::Page::Pr {
                 repo: "cli/cli".into(),
                 number: 14437,
                 files: false,
@@ -15993,7 +15993,7 @@ mod activity_view {
         h.press(KeyCode::Char('j'));
         assert!(h.screen(200, 34).contains("#4812"));
         h.press(KeyCode::Char('i'));
-        let target = ngt_core::grammar::PrTarget::Ref {
+        let target = gic_core::grammar::PrTarget::Ref {
             host: None,
             full_name: "org/api-gateway".into(),
             number: 4812,
@@ -16169,7 +16169,7 @@ mod activity_view {
             !h.app
                 .hints()
                 .iter()
-                .any(|(e, hint)| e.hint == "i" && *hint == ngt_tui::keys::Hint::Plain)
+                .any(|(e, hint)| e.hint == "i" && *hint == gic_tui::keys::Hint::Plain)
         );
         let _ = commands_of(&mut h);
         h.press(KeyCode::Char('i'));
@@ -16182,7 +16182,7 @@ mod activity_view {
         );
     }
 
-    /// NEX-314: `i` is offered only on a push to a PR ngt knows. On
+    /// NEX-314: `i` is offered only on a push to a PR gic knows. On
     /// another row its cell stays blank while such a push shows, and the
     /// key says why; a PR not known leaves `o`.
     #[test]
@@ -16234,7 +16234,7 @@ mod activity_view {
         let mut h = opened(IconSet::Unicode);
         let mut f = feed();
         f.complete_since_ms = Some(NOW - 2 * 24 * HOUR);
-        f.history = ngt_core::events::History {
+        f.history = gic_core::events::History {
             repos: 5,
             done: 4,
             behind: Some(("cli/cli".into(), Some(NOW - 2 * 24 * HOUR))),
@@ -16355,7 +16355,7 @@ mod activity_view {
         assert_eq!(
             filter,
             Filter {
-                limit: ngt_core::events::FEED_LIMIT,
+                limit: gic_core::events::FEED_LIMIT,
                 repo: Some("cli/cli".into()),
                 actor: None,
                 kinds: vec!["pr_merge".into(), "merge_queue_merge".into()],
@@ -16392,11 +16392,11 @@ mod activity_view {
         assert!(
             asked.contains(&Command::Activity {
                 filter: Filter {
-                    limit: ngt_core::events::FEED_LIMIT,
+                    limit: gic_core::events::FEED_LIMIT,
                     repo: None,
                     actor: None,
                     kinds: vec![],
-                    since: Since::Ago(ngt_core::events::DEFAULT_SINCE),
+                    since: Since::Ago(gic_core::events::DEFAULT_SINCE),
                 },
                 pinned: Some(feed().last_looked),
             }),
@@ -16564,7 +16564,7 @@ mod activity_view {
     }
 
     /// The reads of the feed in `asked`, by their marks.
-    fn feed_reads(asked: &[Command]) -> Vec<Option<Option<ngt_core::events::Looks>>> {
+    fn feed_reads(asked: &[Command]) -> Vec<Option<Option<gic_core::events::Looks>>> {
         asked
             .iter()
             .filter_map(|c| match c {
@@ -16593,12 +16593,12 @@ mod activity_view {
         assert_eq!(feed_reads(&commands_of(&mut h)), [None], "saved marks");
         assert_eq!(h.screen(200, 50), place, "its place stays");
         // The saved marks moved when the user left.
-        let saved = ngt_core::events::Looks {
+        let saved = gic_core::events::Looks {
             cache_id: "c1".into(),
             base: None,
             repos: [(
                 1,
-                ngt_core::events::Mark {
+                gic_core::events::Mark {
                     at_ms: NOW - MIN,
                     cursor: 9,
                 },
@@ -16644,12 +16644,12 @@ mod activity_view {
 }
 
 /// NEX-290: a red direct push: its workflow runs, then its failing
-/// job's log, inside ngt.
+/// job's log, inside gic.
 mod runs_view {
     use super::*;
-    use ngt_core::landed::{Ci, LandingRuns, WorkflowRun};
-    use ngt_core::rerun::{JobInfo, JobList};
-    use ngt_core::web::Page;
+    use gic_core::landed::{Ci, LandingRuns, WorkflowRun};
+    use gic_core::rerun::{JobInfo, JobList};
+    use gic_core::web::Page;
     use std::sync::Arc;
 
     const REPO: &str = "org/web-app";
@@ -16690,7 +16690,7 @@ mod runs_view {
             ci,
             landed_at_ms: Some(NOW - 3 * HOUR),
             headline: Some("Hotfix: header height".into()),
-            retention: ngt_core::ci::Retention { days: Some(90) },
+            retention: gic_core::ci::Retention { days: Some(90) },
             synced_at_ms: Some(NOW - 10_000),
             complete: true,
             settled: true,
@@ -16712,7 +16712,7 @@ mod runs_view {
     }
 
     /// The issue's three runs, one still running and one whose
-    /// conclusion ngt does not know.
+    /// conclusion gic does not know.
     pub(super) fn red() -> Arc<LandingRuns> {
         let mut merge = run(5, "Merge checks", Some("success"), 3 * MIN);
         merge.event = "merge_group".into();
@@ -16766,7 +16766,7 @@ mod runs_view {
     fn other_failed_checks_show_above_the_runs() {
         let bun = |runs: Vec<WorkflowRun>| {
             Arc::new(LandingRuns {
-                failed_checks: vec![ngt_core::landed::FailedCheck {
+                failed_checks: vec![gic_core::landed::FailedCheck {
                     name: "buildkite/bun".into(),
                     failed: 1,
                 }],
@@ -16880,7 +16880,7 @@ mod runs_view {
             job(72, "test (macos)", "failure"),
             job(73, "e2e", "timed_out"),
         ];
-        let stored = |run_id, total, failed| ngt_core::landed::RunJobs {
+        let stored = |run_id, total, failed| gic_core::landed::RunJobs {
             run_id,
             total,
             failed,
@@ -16919,7 +16919,7 @@ mod runs_view {
     fn log_of(job_id: u64) -> Update {
         Update::JobLog {
             job_id,
-            log: Arc::new(ngt_core::ci_log::LogRows::new(&super::ci_view::job_log(0))),
+            log: Arc::new(gic_core::ci_log::LogRows::new(&super::ci_view::job_log(0))),
         }
     }
 
@@ -17674,7 +17674,7 @@ mod runs_view {
     }
 
     /// The first run is the failing one; worst first, as the cache sends
-    /// them. A conclusion ngt does not know says what the host sent, and
+    /// them. A conclusion gic does not know says what the host sent, and
     /// a running run is never "passing".
     #[test]
     fn each_run_says_what_the_host_said() {
@@ -17965,7 +17965,7 @@ mod runs_view {
         // A failed job's log opens at its first error.
         h.app.update(&Update::JobLog {
             job_id: 71,
-            log: Arc::new(ngt_core::ci_log::LogRows::new(&super::ci_view::job_log(0))),
+            log: Arc::new(gic_core::ci_log::LogRows::new(&super::ci_view::job_log(0))),
         });
         let screen = h.screen(200, 50);
         assert!(screen.contains("error 1 of"), "{screen}");
@@ -18045,7 +18045,7 @@ mod runs_view {
         assert!(
             keys(&h)
                 .iter()
-                .any(|(e, hint)| { e.hint == "enter" && *hint == ngt_tui::keys::Hint::Blank })
+                .any(|(e, hint)| { e.hint == "enter" && *hint == gic_tui::keys::Hint::Blank })
         );
         let _ = commands_of(&mut h);
         h.press(KeyCode::Enter);
@@ -18155,7 +18155,7 @@ mod runs_view {
             repo: "org/other".into(),
             run_id: 1,
             attempt: 1,
-            list: ngt_core::rerun::JobList::Final,
+            list: gic_core::rerun::JobList::Final,
             jobs: Arc::new(vec![job(71, "test", "failure")]),
         });
         h.app.update(&Update::RunJobsFailed {
@@ -18198,7 +18198,7 @@ mod runs_view {
         let mut h = shown(IconSet::Unicode);
         asks_jobs(&mut h, 1);
         let pr = Box::new(queue()[0].clone());
-        h.app.handle_action(ngt_tui::action::Action::Open(pr));
+        h.app.handle_action(gic_tui::action::Action::Open(pr));
         h.app.update(&jobs(1, vec![job(71, "test", "failure")]));
         assert!(!top(&h).contains("log"), "{}", top(&h));
         h.press(KeyCode::Esc);
@@ -18237,7 +18237,7 @@ mod runs_view {
                     run_id: 2,
                     job: None,
                 },
-                what: ngt_core::session::CopyWhat::Label,
+                what: gic_core::session::CopyWhat::Label,
             }]
         );
     }
@@ -18438,7 +18438,7 @@ mod runs_view {
     /// on one with a PR `C`; Enter to the log.
     #[test]
     fn one_path_from_the_board_to_the_failing_log() {
-        use ngt_core::landed::PrLink;
+        use gic_core::landed::PrLink;
         for (link, key) in [
             (PrLink::None, KeyCode::Enter),
             (PrLink::Pr(4812), KeyCode::Char('C')),
@@ -18494,7 +18494,7 @@ mod runs_view {
                 repo: repo.clone(),
                 run_id: 1,
                 attempt: 1,
-                list: ngt_core::rerun::JobList::Final,
+                list: gic_core::rerun::JobList::Final,
                 jobs: Arc::new(vec![job(71, "test", "failure")]),
             });
             assert_eq!(commands_of(&mut h), [Command::JobLog { repo, job_id: 71 }]);
@@ -18509,15 +18509,15 @@ mod landed_view {
     use super::*;
 
     /// How long Actions took on green first attempts.
-    fn took_of(times: impl Iterator<Item = i64>) -> ngt_core::landed::Took {
-        let green = |ms| ngt_core::landed::CiTiming {
+    fn took_of(times: impl Iterator<Item = i64>) -> gic_core::landed::Took {
+        let green = |ms| gic_core::landed::CiTiming {
             took_ms: Some(ms),
-            actions: ngt_core::landed::Actions::Green,
+            actions: gic_core::landed::Actions::Green,
             ..Default::default()
         };
-        ngt_core::landed::Took::of(1, &times.map(green).collect::<Vec<_>>())
+        gic_core::landed::Took::of(1, &times.map(green).collect::<Vec<_>>())
     }
-    use ngt_core::landed::{Ci, Feed, Filter, LandedRow, PrLink, Release};
+    use gic_core::landed::{Ci, Feed, Filter, LandedRow, PrLink, Release};
 
     fn tag(name: &str, prerelease: bool) -> Release {
         Release::Tag {
@@ -18566,11 +18566,11 @@ mod landed_view {
             },
             red: if ci == Ci::Fail { red() } else { vec![] },
             release,
-            reverts: ngt_core::landed::RevertLink::None,
+            reverts: gic_core::landed::RevertLink::None,
             reverts_also: Vec::new(),
-            reverted_by: ngt_core::landed::RevertLink::None,
-            revert: ngt_core::landed::RevertState::None,
-            retention: ngt_core::ci::Retention::default(),
+            reverted_by: gic_core::landed::RevertLink::None,
+            revert: gic_core::landed::RevertState::None,
+            retention: gic_core::ci::Retention::default(),
             pr_facts: None,
             size: None,
             ci_on: None,
@@ -18586,8 +18586,8 @@ mod landed_view {
 
     /// NEX-68: Lint turned red on this commit; Tests was red before and is
     /// still red; a third workflow has no green run stored.
-    fn red() -> Vec<ngt_core::landed::RedWorkflow> {
-        use ngt_core::landed::{Change, RedWorkflow};
+    fn red() -> Vec<gic_core::landed::RedWorkflow> {
+        use gic_core::landed::{Change, RedWorkflow};
         let sha = |c: char| c.to_string().repeat(40);
         vec![
             RedWorkflow {
@@ -18657,12 +18657,12 @@ mod landed_view {
 
     /// NEX-262: the window by hour, as in the mockup: two hours not read
     /// (`-1`), a quiet hour (0), two red hours.
-    pub(super) fn hours() -> ngt_core::landed::Hours {
-        use ngt_core::landed::{HOUR_MS, Hour};
+    pub(super) fn hours() -> gic_core::landed::Hours {
+        use gic_core::landed::{HOUR_MS, Hour};
         let counts = [
             1, 2, 1, -1, -1, 3, 5, 7, 8, 6, 5, 3, 2, 3, 5, 6, 4, 3, 2, 1, 0, 1, 2, 3, 1,
         ];
-        ngt_core::landed::Hours {
+        gic_core::landed::Hours {
             first_ms: (NOW - DAY).div_euclid(HOUR_MS) * HOUR_MS,
             hours: counts
                 .iter()
@@ -18683,56 +18683,56 @@ mod landed_view {
         // NEX-162: the merge commit's headline, the PR's own title and
         // author, its size, a re-run that passed, and how long CI took.
         f.rows[0].headline = "Merge pull request #14437 from lena-s/lock".into();
-        f.rows[0].pr_facts = Some(ngt_core::landed::PrFacts {
+        f.rows[0].pr_facts = Some(gic_core::landed::PrFacts {
             title: "Fix the lock in refresh".into(),
             author_login: Some("sam-k".into()),
-            author_kind: ngt_proto::AuthorKind::User,
+            author_kind: gic_proto::AuthorKind::User,
             person_reviewed: None,
         });
-        f.rows[0].size = Some(ngt_core::cache::Size {
+        f.rows[0].size = Some(gic_core::cache::Size {
             additions: 120,
             deletions: 30,
             changed_files: 4,
         });
         // Run again: it has no time of its own (#663).
         f.rows[1].passed_on_retry = vec!["Build".into()];
-        f.rows[1].timing = ngt_core::landed::CiTiming {
-            actions: ngt_core::landed::Actions::ReRun,
+        f.rows[1].timing = gic_core::landed::CiTiming {
+            actions: gic_core::landed::Actions::ReRun,
             ..Default::default()
         };
-        f.rows[0].timing = ngt_core::landed::CiTiming {
+        f.rows[0].timing = gic_core::landed::CiTiming {
             took_ms: Some(12 * MIN),
             queued_ms: Some(2 * MIN),
             ended_at_ms: None,
-            actions: ngt_core::landed::Actions::Green,
+            actions: gic_core::landed::Actions::Green,
         };
-        f.rows[1].pr_facts = Some(ngt_core::landed::PrFacts {
+        f.rows[1].pr_facts = Some(gic_core::landed::PrFacts {
             title: "Bump the TLS crate to 0.24".into(),
             author_login: Some("renovate".into()),
-            author_kind: ngt_proto::AuthorKind::Bot,
+            author_kind: gic_proto::AuthorKind::Bot,
             person_reviewed: None,
         });
-        f.rows[0].reverted_by = ngt_core::landed::RevertLink::Commit {
+        f.rows[0].reverted_by = gic_core::landed::RevertLink::Commit {
             oid: "f".repeat(40),
             pr: PrLink::Pr(14462),
         };
-        f.rows[3].reverts = ngt_core::landed::RevertLink::Commit {
+        f.rows[3].reverts = gic_core::landed::RevertLink::Commit {
             oid: f.rows[2].oid.clone(),
             pr: PrLink::None,
         };
         // NEX-262: the window's facts, as the cache gives them. One
         // landing reverted; CI times; org/api-gateway's main red for 2h.
-        let mut facts = ngt_core::landed::WindowFacts {
+        let mut facts = gic_core::landed::WindowFacts {
             reverted: 1,
             took: [("cli/cli".to_owned(), took_of((1..=12).map(|m| m * MIN)))].into(),
             hours: hours(),
             ..Default::default()
         };
-        facts.main = ngt_core::landed::MainState {
-            red: vec![ngt_core::ci::BranchRow {
+        facts.main = gic_core::landed::MainState {
+            red: vec![gic_core::ci::BranchRow {
                 tip: f.rows[1].clone(),
                 newer: 1,
-                red_since: ngt_core::ci::RedSince::Commit {
+                red_since: gic_core::ci::RedSince::Commit {
                     oid: f.rows[1].oid.clone(),
                     at_ms: Some(NOW - 2 * HOUR),
                 },
@@ -18749,7 +18749,7 @@ mod landed_view {
     /// so uv's CI is three streaks. org/infra's Deploy crosses landings
     /// the stored runs do not reach: its time is not known.
     pub(super) fn health_feed() -> Feed {
-        use ngt_core::landed::health::{Check, Health, How, Now, Point, Skip, Streak};
+        use gic_core::landed::health::{Check, Health, How, Now, Point, Skip, Streak};
         let at = |pr: u64, ago: i64| Point {
             oid: format!("{pr:040x}"),
             pr: PrLink::Pr(pr),
@@ -18932,7 +18932,7 @@ mod landed_view {
             "{screen}"
         );
         assert!(
-            screen.contains("? not known: ngt reads re-runs of Actions only"),
+            screen.contains("? not known: gic reads re-runs of Actions only"),
             "{screen}"
         );
         let keys = h.screen(80, 24);
@@ -18985,7 +18985,7 @@ mod landed_view {
         let text = h.screen(200, 34);
         assert!(text.contains("#16720 not named, skipped"), "{text}");
         assert!(
-            text.contains("retry ? · ngt reads re-runs of Actions only"),
+            text.contains("retry ? · gic reads re-runs of Actions only"),
             "{text}"
         );
     }
@@ -19019,7 +19019,7 @@ mod landed_view {
     /// A window with no landing: every hour and repo read, every main
     /// green (NEX-287: landed's empty state in the shots).
     pub(super) fn quiet() -> Feed {
-        use ngt_core::landed::{Hour, Hours, MainState, WindowFacts};
+        use gic_core::landed::{Hour, Hours, MainState, WindowFacts};
         let hours = hours();
         Feed {
             rows: vec![],
@@ -19142,9 +19142,9 @@ mod landed_view {
         assert!(
             asked.contains(&Command::Landed {
                 filter: Filter {
-                    limit: ngt_core::landed::FEED_LIMIT,
+                    limit: gic_core::landed::FEED_LIMIT,
                     repo: None,
-                    since: ngt_core::events::Since::Ago(ngt_core::landed::DEFAULT_SINCE),
+                    since: gic_core::events::Since::Ago(gic_core::landed::DEFAULT_SINCE),
                 },
                 pinned: None
             }),
@@ -19180,7 +19180,7 @@ mod landed_view {
     }
 
     /// #870: a landing whose runs wait to start says "waiting", not
-    /// "running"; one whose CI has not finished where ngt does not know
+    /// "running"; one whose CI has not finished where gic does not know
     /// which says "pending". Narrow, where the CI column is a glyph that
     /// they share with "running", the word follows the title.
     #[test]
@@ -19229,7 +19229,7 @@ mod landed_view {
         // Enter opens #4812 over the feed: back on top, it asks again.
         h.press(KeyCode::Enter);
         h.app.update(&Update::Found {
-            target: ngt_core::grammar::PrTarget::Ref {
+            target: gic_core::grammar::PrTarget::Ref {
                 host: None,
                 full_name: "org/api-gateway".into(),
                 number: 4812,
@@ -19245,14 +19245,14 @@ mod landed_view {
         assert_eq!(ask(&mut h), [vec![]], "Health");
         // Review of #550: a PR opened over Health; back on top, Health
         // says it wants nothing, or the session reads the old rows on.
-        let target = ngt_core::grammar::PrTarget::Ref {
+        let target = gic_core::grammar::PrTarget::Ref {
             host: None,
             full_name: "cli/cli".into(),
             number: 14437,
         };
-        h.app.handle_action(ngt_tui::action::Action::Find(
+        h.app.handle_action(gic_tui::action::Action::Find(
             target.clone(),
-            ngt_tui::action::Goal::Pr,
+            gic_tui::action::Goal::Pr,
         ));
         h.app.update(&Update::Found {
             target,
@@ -19278,12 +19278,12 @@ mod landed_view {
         f.cursor = 9;
         f.cache_id = "c1".into();
         f.looked_at_ms = Some(NOW - 2 * HOUR);
-        f.last_looked = Some(ngt_core::events::Looks {
+        f.last_looked = Some(gic_core::events::Looks {
             cache_id: "c1".into(),
             base: None,
             repos: [(
                 1,
-                ngt_core::events::Mark {
+                gic_core::events::Mark {
                     at_ms: NOW - 2 * HOUR,
                     cursor: 0,
                 },
@@ -19323,7 +19323,7 @@ mod landed_view {
         }
         // With the terminal's tones, the tag is in the `new` tone, as
         // `retry` is in the pending one.
-        use ngt_tui::theme::{Background, Colours};
+        use gic_tui::theme::{Background, Colours};
         let toned = Theme::new(IconSet::Unicode, true)
             .truecolor(true)
             .with_background(
@@ -19372,7 +19372,7 @@ mod landed_view {
                 })
                 .collect()
         };
-        let reads = |asked: &[Command]| -> Vec<Option<Option<ngt_core::events::Looks>>> {
+        let reads = |asked: &[Command]| -> Vec<Option<Option<gic_core::events::Looks>>> {
             asked
                 .iter()
                 .filter_map(|c| match c {
@@ -19481,7 +19481,7 @@ mod landed_view {
     /// NEX-70: `o` opens the commit's PR, or the commit when it has none.
     #[test]
     fn o_opens_the_pr_or_the_commit() {
-        use ngt_core::web::Page;
+        use gic_core::web::Page;
         let mut h = opened(IconSet::Unicode);
         let _ = commands_of(&mut h);
         h.press(KeyCode::Char('o'));
@@ -19584,7 +19584,7 @@ mod landed_view {
     /// same. Its row stays without.
     #[test]
     fn a_landing_with_no_actions_time_says_why() {
-        use ngt_core::landed::{Actions, CiTiming};
+        use gic_core::landed::{Actions, CiTiming};
         let said = |ci: Ci, actions: Actions, ago: i64, days: Option<u32>, preview: bool| {
             let mut h = opened(IconSet::Unicode);
             if !preview {
@@ -19593,7 +19593,7 @@ mod landed_view {
             let mut f = feed();
             f.rows[0].ci = ci;
             f.rows[0].landed_at_ms = NOW - ago;
-            f.rows[0].retention = ngt_core::ci::Retention { days };
+            f.rows[0].retention = gic_core::ci::Retention { days };
             f.rows[0].timing = CiTiming {
                 actions,
                 ..Default::default()
@@ -19732,7 +19732,7 @@ mod landed_view {
 
     /// NEX-162: a landing shows its PR's title, not the merge commit's
     /// headline; wide, its author, size and CI time. A direct push and a
-    /// force push say "no PR"; a re-run that ngt saw fail and pass says
+    /// force push say "no PR"; a re-run that gic saw fail and pass says
     /// "passed on retry", never "flaky".
     #[test]
     fn rows_show_the_pr_title_and_mark_changes_without_a_pr() {
@@ -19785,7 +19785,7 @@ mod landed_view {
         let mut h = Harness::new(IconSet::Unicode).with(normal());
         h.press(KeyCode::Char('L'));
         let mut f = feed();
-        f.rows[1].size = Some(ngt_core::cache::Size {
+        f.rows[1].size = Some(gic_core::cache::Size {
             additions: 8,
             deletions: 5,
             changed_files: 2,
@@ -19966,7 +19966,7 @@ mod landed_view {
         let mut h = opened(icons);
         let mut f = feed();
         f.complete_since_ms = Some(NOW - 5 * HOUR);
-        f.history = ngt_core::events::History {
+        f.history = gic_core::events::History {
             repos: 4,
             done: 2,
             behind: Some(("microsoft/vscode".into(), Some(NOW - 5 * HOUR))),
@@ -20003,7 +20003,7 @@ mod landed_view {
         let mut h = opened(IconSet::Unicode);
         let mut f = feed();
         f.complete_since_ms = None;
-        f.history = ngt_core::events::History {
+        f.history = gic_core::events::History {
             repos: 1,
             done: 0,
             behind: Some(("cli/cli".into(), None)),
@@ -20023,7 +20023,7 @@ mod landed_view {
     /// is not known. `is:unreleased` and `is:released` leave it out.
     #[test]
     fn a_reverted_change_is_in_no_release() {
-        use ngt_core::landed::RevertState;
+        use gic_core::landed::RevertState;
         let shown = |revert, preview: bool, icons, cols| {
             let mut h = opened(icons);
             if !preview {
@@ -20157,9 +20157,9 @@ mod landed_view {
         h.press(KeyCode::Enter);
         let want = Command::Landed {
             filter: Filter {
-                limit: ngt_core::landed::FEED_LIMIT,
+                limit: gic_core::landed::FEED_LIMIT,
                 repo: Some("cli/cli".into()),
-                since: ngt_core::events::Since::Ago(std::time::Duration::from_secs(7 * 24 * 3600)),
+                since: gic_core::events::Since::Ago(std::time::Duration::from_secs(7 * 24 * 3600)),
             },
             pinned: None,
         };
@@ -20175,9 +20175,9 @@ mod landed_view {
         h.press(KeyCode::Enter);
         assert!(commands_of(&mut h).contains(&Command::Landed {
             filter: Filter {
-                limit: ngt_core::landed::FEED_LIMIT,
+                limit: gic_core::landed::FEED_LIMIT,
                 repo: None,
-                since: ngt_core::events::Since::LastLooked,
+                since: gic_core::events::Since::LastLooked,
             },
             pinned: None,
         }));
@@ -20193,8 +20193,8 @@ mod landed_view {
         h.press(KeyCode::Esc);
     }
 
-    fn target(repo: &str, number: u64) -> ngt_core::grammar::PrTarget {
-        ngt_core::grammar::PrTarget::Ref {
+    fn target(repo: &str, number: u64) -> gic_core::grammar::PrTarget {
+        gic_core::grammar::PrTarget::Ref {
             host: None,
             full_name: repo.into(),
             number,
@@ -20230,9 +20230,9 @@ mod landed_view {
         assert!(
             asked.contains(&Command::Landed {
                 filter: Filter {
-                    limit: ngt_core::landed::FEED_LIMIT,
+                    limit: gic_core::landed::FEED_LIMIT,
                     repo: None,
-                    since: ngt_core::events::Since::Ago(ngt_core::landed::DEFAULT_SINCE),
+                    since: gic_core::events::Since::Ago(gic_core::landed::DEFAULT_SINCE),
                 },
                 // NEX-380: pinned to the looks it opened with.
                 pinned: Some(None)
@@ -20420,11 +20420,11 @@ mod landed_view {
         }
         f.rows[0].ci = Ci::Fail;
         f.rows[0].failed_checks = vec![
-            ngt_core::landed::FailedCheck {
+            gic_core::landed::FailedCheck {
                 name: "CodSpeed".into(),
                 failed: 1,
             },
-            ngt_core::landed::FailedCheck {
+            gic_core::landed::FailedCheck {
                 name: "buildkite/bun".into(),
                 failed: 2,
             },
@@ -20623,7 +20623,7 @@ mod landed_view {
         long.release = Release::NoReleases;
         let push = &mut f.rows[4];
         push.pr = PrLink::Pr(77);
-        push.size = Some(ngt_core::cache::Size {
+        push.size = Some(gic_core::cache::Size {
             additions: 9,
             deletions: 4,
             changed_files: 1,
@@ -20635,7 +20635,7 @@ mod landed_view {
                 .lines()
                 .find(|l| l.contains("A very long"))
                 .unwrap_or_else(|| panic!("{w}: {screen}"));
-            let ell = ngt_tui::theme::Icons::for_set(IconSet::Unicode).ellipsis;
+            let ell = gic_tui::theme::Icons::for_set(IconSet::Unicode).ellipsis;
             assert!(!row.contains(&format!("{ell}#")), "{w}: {row}");
             assert!(!row.contains("[bot]A"), "{w}: {row}");
             assert!(!row.contains(&format!("{ell}no releases")), "{w}: {row}");
@@ -20691,7 +20691,7 @@ mod landed_view {
         let mut f = feed();
         let facts = f.facts.as_mut().unwrap();
         facts.hours.hours = (0..721)
-            .map(|i| ngt_core::landed::Hour {
+            .map(|i| gic_core::landed::Hour {
                 landed: (i % 5) as u32,
                 red: i == 700,
                 // In the red hour's group: the group is not read whole.
@@ -20867,7 +20867,7 @@ mod landed_view {
     /// marks stay until selected. A first read marks nothing.
     #[test]
     fn a_new_read_marks_new_landings_and_new_failures() {
-        use ngt_tui::theme::{Background, Colours};
+        use gic_tui::theme::{Background, Colours};
         let toned = Theme::new(IconSet::Unicode, true)
             .truecolor(true)
             .with_background(
@@ -20928,7 +20928,7 @@ mod landed_view {
         assert!(h.app.next_frame_ms().is_some());
 
         h.app
-            .set_now(NOW + ngt_tui::fx::ESCALATION_HOLD_MS + ngt_tui::fx::FADE_MS);
+            .set_now(NOW + gic_tui::fx::ESCALATION_HOLD_MS + gic_tui::fx::FADE_MS);
         let after = h.drawn(120, 34).buffer().clone();
         assert_eq!(
             after[(30, row_of(&after, "Hotfix: header").unwrap())].bg,
@@ -20995,7 +20995,7 @@ mod landed_view {
     /// once.
     #[test]
     fn a_main_red_in_another_check_names_it_once() {
-        use ngt_core::landed::{Change, FailedCheck, RedWorkflow};
+        use gic_core::landed::{Change, FailedCheck, RedWorkflow};
         let mut f = feed();
         let mut tip = f.rows[1].clone();
         tip.failed = vec![];
@@ -21125,7 +21125,7 @@ mod landed_view {
         // The revert landed later, in the same repo.
         f.rows[0].repo = f.rows[1].repo.clone();
         let revert = f.rows[0].oid.clone();
-        f.rows[1].reverted_by = ngt_core::landed::RevertLink::Commit {
+        f.rows[1].reverted_by = gic_core::landed::RevertLink::Commit {
             oid: revert,
             pr: PrLink::Pr(14437),
         };
@@ -21172,7 +21172,7 @@ mod landed_view {
     /// moving `nightly` is never placed. Four commits wait, the oldest
     /// since 27 landed.
     pub(super) fn released() -> Feed {
-        use ngt_core::landed::{
+        use gic_core::landed::{
             RepoReleases, StoredTag, Tag, TagSource, Unreleased, Waiting, WindowFacts,
         };
         let ago = [
@@ -21256,10 +21256,10 @@ mod landed_view {
                 }),
                 read_failed: false,
                 tip: None,
-                rhythm: ngt_core::release_rhythm::Rhythm::NotRead,
+                rhythm: gic_core::release_rhythm::Rhythm::NotRead,
                 fixed: Vec::new(),
             }],
-            main: ngt_core::landed::MainState {
+            main: gic_core::landed::MainState {
                 repos: 1,
                 ..Default::default()
             },
@@ -21268,7 +21268,7 @@ mod landed_view {
         Feed {
             filter: Filter {
                 repo: Some("cli/cli".into()),
-                since: ngt_core::events::Since::Ago(std::time::Duration::from_secs(3 * 86_400)),
+                since: gic_core::events::Since::Ago(std::time::Duration::from_secs(3 * 86_400)),
                 ..Filter::default()
             },
             total: rows.len() as u64,
@@ -21328,7 +21328,7 @@ mod landed_view {
     /// whole, with four issues (one in another repo); v2.103.2 with one
     /// known and more not known.
     fn released_with_fixes() -> Feed {
-        use ngt_core::landed::ReleaseFixes;
+        use gic_core::landed::ReleaseFixes;
         let mut f = released();
         let cli = |n: u64| ("cli/cli".to_owned(), n);
         f.facts.as_mut().unwrap().releases[0].fixed = vec![
@@ -21366,7 +21366,7 @@ mod landed_view {
     /// fit. Never a second line.
     #[test]
     fn landed_release_rhythm_fits_the_unreleased_line() {
-        use ngt_core::landed::{StoredTag, Tag, TagSource, TagState};
+        use gic_core::landed::{StoredTag, Tag, TagSource, TagState};
         let mut f = released();
         let read = NOW - 2 * MIN;
         let tags: Vec<StoredTag> = (0..5)
@@ -21391,7 +21391,7 @@ mod landed_view {
             only_prereleases: false,
         };
         f.facts.as_mut().unwrap().releases[0].rhythm =
-            ngt_core::release_rhythm::of(tags.iter().map(|t| (1, t)), &state);
+            gic_core::release_rhythm::of(tags.iter().map(|t| (1, t)), &state);
         let at = |cols: u16, rows: u16| {
             let screen = fixes_opened(Harness::new(IconSet::Unicode).with(normal()), f.clone())
                 .screen(cols, rows);
@@ -21459,7 +21459,7 @@ mod landed_view {
     /// with none says nothing, never "none" or 0.
     #[test]
     fn a_release_head_names_the_issues_it_fixed() {
-        use ngt_core::landed::ReleaseFixes;
+        use gic_core::landed::ReleaseFixes;
         let screen = |fixed: Vec<Option<ReleaseFixes>>| {
             let mut f = released();
             f.facts.as_mut().unwrap().releases[0].fixed = fixed;
@@ -21582,9 +21582,9 @@ mod landed_view {
         );
         let mut f = released();
         let w = f.facts.as_mut().unwrap();
-        w.releases[0].source = Some(ngt_core::landed::TagSource::Tags);
+        w.releases[0].source = Some(gic_core::landed::TagSource::Tags);
         w.releases[0].placed[1].tag.prerelease = true;
-        if let ngt_core::landed::Unreleased::Known(k) = &mut w.releases[0].unreleased {
+        if let gic_core::landed::Unreleased::Known(k) = &mut w.releases[0].unreleased {
             k.released_at_ms = None;
             k.prerelease = true;
         }
@@ -21610,7 +21610,7 @@ mod landed_view {
     fn the_count_and_the_rows_listed_are_named_apart() {
         let mut h = releases_opened(IconSet::Unicode).no_preview();
         let mut f = released();
-        if let ngt_core::landed::Unreleased::Known(k) =
+        if let gic_core::landed::Unreleased::Known(k) =
             &mut f.facts.as_mut().unwrap().releases[0].unreleased
         {
             k.commits = 5;
@@ -21645,7 +21645,7 @@ mod landed_view {
         let mut h = releases_opened(IconSet::Unicode).no_preview();
         let mut f = released();
         f.total = f.rows.len() as u64 + 200;
-        if let ngt_core::landed::Unreleased::Known(k) =
+        if let gic_core::landed::Unreleased::Known(k) =
             &mut f.facts.as_mut().unwrap().releases[0].unreleased
         {
             k.commits = 9;
@@ -21676,7 +21676,7 @@ mod landed_view {
     /// says nothing. With more repos, the oldest wait comes first.
     #[test]
     fn the_unreleased_line_says_why_it_is_not_known() {
-        use ngt_core::landed::{NotKnown, RepoReleases, Unreleased};
+        use gic_core::landed::{NotKnown, RepoReleases, Unreleased};
         let mut h = releases_opened(IconSet::Unicode).no_preview();
         let line = |h: &Harness| {
             h.screen(200, 34)
@@ -21779,7 +21779,7 @@ mod landed_view {
             std::iter::from_fn(|| h.commands.try_recv().ok()).any(|c| {
                 matches!(c,
                 Command::OpenIssue {
-                    target: ngt_core::grammar::IssueTarget::Ref { full_name, number: 12, .. },
+                    target: gic_core::grammar::IssueTarget::Ref { full_name, number: 12, .. },
                     ..
                 } if full_name == "cli/go-gh")
             })
@@ -21849,7 +21849,7 @@ mod landed_view {
         assert!(
             asked.iter().any(|c| matches!(c,
                 Command::OpenIssue {
-                    target: ngt_core::grammar::IssueTarget::Ref { full_name, number: 12, .. },
+                    target: gic_core::grammar::IssueTarget::Ref { full_name, number: 12, .. },
                     ..
                 } if full_name == "cli/go-gh")),
             "{asked:?}"
@@ -22000,7 +22000,7 @@ fn the_colorblind_palette_draws_passing_ci_blue() {
 /// hides it. The diff's changed words are reversed too, but no selection.
 #[test]
 fn the_cursor_sits_on_the_selection() {
-    use ngt_core::config::Cursor;
+    use gic_core::config::Cursor;
     use ratatui::style::Modifier;
     let draw = |h: &Harness| {
         let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
@@ -22022,7 +22022,7 @@ fn the_cursor_sits_on_the_selection() {
                 })
                 .collect();
             let mut h = Harness::new(IconSet::Unicode).with(SectionView {
-                key: ngt_core::session::Section::review_queue().key,
+                key: gic_core::session::Section::review_queue().key,
                 sync: Some(synced(MIN, None)),
                 prs,
             });
@@ -22051,7 +22051,7 @@ fn the_cursor_sits_on_the_selection() {
         ("reviewers", {
             let mut h = writes::loaded();
             h.press(KeyCode::Char('R'));
-            let r = |login: &str| ngt_core::review::Reviewer {
+            let r = |login: &str| gic_core::review::Reviewer {
                 login: login.into(),
                 id: format!("U_{login}"),
             };
@@ -22115,7 +22115,7 @@ fn the_cursor_sits_on_the_selection() {
 #[test]
 fn the_cursor_glyph_is_in_the_first_cell() {
     use crossterm::event::KeyModifiers;
-    use ngt_core::config::Cursor;
+    use gic_core::config::Cursor;
     let views = [
         ("list", Harness::new(IconSet::Unicode).with(normal())),
         ("landed", landed_view::opened(IconSet::Unicode)),
@@ -22224,7 +22224,7 @@ fn every_view_draws_on_tiny_terminals() {
 
 /// NEX-78: no view panics at any size from 0x0 to 120x40, nor under a
 /// fixed, seeded run of keys with the size changing between them. ratatui
-/// fixed several panics at edge sizes in 0.30.1; this keeps ngt's own
+/// fixed several panics at edge sizes in 0.30.1; this keeps gic's own
 /// layout code honest. PR runs draw about a quarter of the sizes, the
 /// daily run on main all of them (`scale::sizes`, #939).
 #[test]
@@ -22360,7 +22360,7 @@ fn the_header_offers_no_letter_key_while_typing() {
 /// so, NEX-278) and ctrl-c (a key of every view, in the help).
 #[test]
 fn every_key_an_overlay_takes_is_in_its_hints() {
-    use ngt_core::review::Reviewer;
+    use gic_core::review::Reviewer;
     let r = |login: &str| Reviewer {
         login: login.into(),
         id: format!("U_{login}"),
@@ -22458,7 +22458,7 @@ fn every_key_an_overlay_takes_is_in_its_hints() {
                     .expect("a prepare");
                 h.app.update(&Update::Prepared {
                     target,
-                    kind: ngt_core::review::WriteKind::Approve,
+                    kind: gic_core::review::WriteKind::Approve,
                     context: Box::new(moved),
                 });
                 h
@@ -22663,7 +22663,7 @@ fn every_key_an_overlay_takes_is_in_its_hints() {
 /// blocked PR the blockers in the order to act on them.
 mod merge_line {
     use super::*;
-    use ngt_core::merge::{BaseRules, MergeFacts, QueueEntry};
+    use gic_core::merge::{BaseRules, MergeFacts, QueueEntry};
 
     /// `with_detail`'s PR, its detail read for the row's head.
     pub(super) fn view(facts: MergeFacts) -> PrView {
@@ -22846,11 +22846,11 @@ fn rows_the_last_sync_did_not_see_are_dim_and_say_so() {
 
 /// #676: the PR view says that the viewer has an unsent review (GitHub
 /// shows it to its writer alone), under the Review line. No line when
-/// there is none or when ngt does not know, and no key offers to send
+/// there is none or when gic does not know, and no key offers to send
 /// it.
 #[test]
 fn the_pr_view_says_that_you_have_an_unsent_review() {
-    use ngt_core::cache::PendingReviewRecord;
+    use gic_core::cache::PendingReviewRecord;
     let shown = |pending, (w, h)| {
         let mut pr = with_detail(MIN);
         pr.detail.as_mut().unwrap().pending_review = pending;
@@ -22938,7 +22938,7 @@ fn the_pr_view_says_when_its_data_is_stale() {
 fn the_pr_view_says_updating_while_its_refresh_runs() {
     let mut h = opened_with(with_detail(45 * MIN));
     let id = queue()[0].id.clone();
-    h.app.update(&Update::Reading(ngt_core::session::Reading {
+    h.app.update(&Update::Reading(gic_core::session::Reading {
         pr: Some(id),
         ..Default::default()
     }));
@@ -22952,7 +22952,7 @@ fn the_pr_view_says_updating_while_its_refresh_runs() {
         assert!(header.contains(want), "{screen}");
     }
     h.app
-        .update(&Update::Reading(ngt_core::session::Reading::default()));
+        .update(&Update::Reading(gic_core::session::Reading::default()));
     assert!(h.screen(200, 24).contains("STALE · data from 45m ago"));
 }
 
@@ -22965,7 +22965,7 @@ fn the_list_says_connecting_while_the_session_connects() {
     view.sync.as_mut().unwrap().last_synced_at_ms = Some(NOW - 45 * MIN);
     let mut h = Harness::new(IconSet::Unicode).with(view);
     let connecting = |on| {
-        Update::Reading(ngt_core::session::Reading {
+        Update::Reading(gic_core::session::Reading {
             connecting: on,
             ..Default::default()
         })
@@ -23035,7 +23035,7 @@ fn the_list_asks_to_prefetch_the_rows_it_would_open_next() {
         .map(|n| pr("org/app", n, "t", Some("a"), n as i64 * MIN, None))
         .collect();
     let mut h = Harness::new(IconSet::Unicode).with(SectionView {
-        key: ngt_core::session::Section::review_queue().key,
+        key: gic_core::session::Section::review_queue().key,
         sync: Some(synced(MIN, None)),
         prs: prs.clone(),
     });
@@ -23136,7 +23136,7 @@ fn the_cursors_background_fills_its_row() {
 /// NEX-31: a PR's checks, grouped by workflow, worst first.
 mod ci_view {
     use super::*;
-    use ngt_core::web::Page;
+    use gic_core::web::Page;
 
     fn run(
         key: &str,
@@ -23299,7 +23299,7 @@ mod ci_view {
     /// `detail` read for the row's head, with `usual` as the medians of
     /// its running check `test (macos)` (`run:3`), started 2 minutes ago
     /// and read 1 minute ago: no other check has one.
-    fn with_usual(usual: Option<ngt_core::cache::CheckMedian>) -> PrView {
+    fn with_usual(usual: Option<gic_core::cache::CheckMedian>) -> PrView {
         let mut view = with_required(&[], &[]);
         let d = view.detail.as_mut().unwrap();
         d.check_medians = d
@@ -23317,7 +23317,7 @@ mod ci_view {
     /// an older head: no line.
     #[test]
     fn the_running_checks_say_when_they_usually_end() {
-        let usual = |p90: Option<i64>, runs: u32| ngt_core::cache::CheckMedian {
+        let usual = |p90: Option<i64>, runs: u32| gic_core::cache::CheckMedian {
             ms: 3 * MIN + 10_000,
             p90_ms: p90,
             runs,
@@ -23334,7 +23334,7 @@ mod ci_view {
             assert!(
                 wide.contains(
                     "ends last: test (macos), 1m so far · half end by 4m, 9 of 10 by 5m \
-                     (23 runs, 30 days, PRs you opened in ngt)"
+                     (23 runs, 30 days, PRs you opened in gic)"
                 ),
                 "{key:?}: {wide}"
             );
@@ -23363,20 +23363,20 @@ mod ci_view {
 
     /// `detail` with what the push runs on the default branch say about
     /// running `CI` again (#669).
-    fn with_run_again(a: ngt_core::run_again::RunAgain) -> PrView {
+    fn with_run_again(a: gic_core::run_again::RunAgain) -> PrView {
         let mut view = detail();
         view.detail.as_mut().unwrap().run_again = vec![("CI".into(), a)];
         view
     }
 
-    fn known_run_again() -> ngt_core::run_again::RunAgain {
-        ngt_core::run_again::RunAgain::Known {
-            window: ngt_core::run_again::Window {
+    fn known_run_again() -> gic_core::run_again::RunAgain {
+        gic_core::run_again::RunAgain::Known {
+            window: gic_core::run_again::Window {
                 branch: "main".into(),
                 from_ms: NOW - 30 * 24 * 60 * MIN,
                 to_ms: NOW,
             },
-            tally: ngt_core::run_again::Tally {
+            tally: gic_core::run_again::Tally {
                 passed: 46,
                 failed_again: 19,
                 cancelled: 3,
@@ -23392,7 +23392,7 @@ mod ci_view {
     /// a list not read, or two workflows of the name: no line.
     #[test]
     fn a_failing_workflow_says_how_often_it_passed_when_run_again() {
-        use ngt_core::run_again::{RunAgain, Tally, Window};
+        use gic_core::run_again::{RunAgain, Tally, Window};
         let said = "on main: failed, then passed on the same commit 46 of 65";
         let whole = "on main: failed, then passed on the same commit 46 of 65 \
                      (30 days, Actions run attempts; 3 cancelled not counted)";
@@ -23451,7 +23451,7 @@ mod ci_view {
         insta::assert_snapshot!(h.screen(80, 24));
     }
 
-    /// #676: no mark is not "not required". Where ngt does not know it
+    /// #676: no mark is not "not required". Where gic does not know it
     /// for each check, the checks view says so, and the failing count
     /// names only what it knows.
     #[test]
@@ -23507,7 +23507,7 @@ mod ci_view {
         took(&mut d.checks[0], 2);
         took(&mut d.checks[1], 6);
         took(&mut d.checks[2], 1);
-        let median = Some(ngt_core::cache::CheckMedian {
+        let median = Some(gic_core::cache::CheckMedian {
             ms: 3 * MIN,
             p90_ms: None,
             runs: 5,
@@ -23630,7 +23630,7 @@ mod ci_view {
             .iter()
             .map(|c| {
                 let timed = c.kind == CheckKind::Run && c.name != "test (linux)";
-                timed.then_some(ngt_core::cache::CheckMedian {
+                timed.then_some(gic_core::cache::CheckMedian {
                     ms: 3 * MIN,
                     p90_ms: None,
                     runs: 5,
@@ -24072,7 +24072,7 @@ mod ci_view {
         read(&mut h, no_head(without("eslint")));
         assert!(!is_gone(&h), "no head");
 
-        // A read from before ngt read apps, then one with each run's app:
+        // A read from before gic read apps, then one with each run's app:
         // the same checks.
         let mut h = opened();
         let with_apps = |mut view: PrView| {
@@ -24118,7 +24118,7 @@ mod ci_view {
         );
     }
 
-    /// Review of #1001: two apps can report one name, and ngt cannot see
+    /// Review of #1001: two apps can report one name, and gic cannot see
     /// each app. The check with no app is gone when only the other one
     /// stays.
     #[test]
@@ -24333,7 +24333,7 @@ mod ci_view {
 
     /// A realistic failed job: steps as groups, commands, a failing test
     /// with a panic, and the runner's closing error.
-    pub(super) fn job_log(start: u64) -> ngt_core::ci::JobLog {
+    pub(super) fn job_log(start: u64) -> gic_core::ci::JobLog {
         let mut lines = vec![
             "\u{feff}2026-09-24T10:02:00.0000000Z ##[group]Run actions/checkout@v4".to_owned(),
         ];
@@ -24367,7 +24367,7 @@ mod ci_view {
         lines.push("2026-09-24T10:02:33.0000000Z ##[group]Post job cleanup.".into());
         let text = lines.join("\r\n") + "\r\n";
         let total = start + text.len() as u64;
-        ngt_core::ci::JobLog {
+        gic_core::ci::JobLog {
             bytes: if start > 0 {
                 format!("tail{text}").into_bytes()
             } else {
@@ -24378,12 +24378,12 @@ mod ci_view {
         }
     }
 
-    pub(super) fn with_log(icons: IconSet, log: ngt_core::ci::JobLog) -> Harness {
+    pub(super) fn with_log(icons: IconSet, log: gic_core::ci::JobLog) -> Harness {
         let mut h = shown(icons);
         h.press(KeyCode::Char('l'));
         h.app.update(&Update::JobLog {
             job_id: 6,
-            log: std::sync::Arc::new(ngt_core::ci_log::LogRows::new(&log)),
+            log: std::sync::Arc::new(gic_core::ci_log::LogRows::new(&log)),
         });
         h
     }
@@ -24451,7 +24451,7 @@ mod ci_view {
         );
         h.app.update(&Update::JobLog {
             job_id: 6,
-            log: std::sync::Arc::new(ngt_core::ci_log::LogRows::new(&job_log(0))),
+            log: std::sync::Arc::new(gic_core::ci_log::LogRows::new(&job_log(0))),
         });
         assert!(h.screen(80, 24).contains("error 1 of 3"));
         h.press(KeyCode::Char('n'));
@@ -24642,7 +24642,7 @@ mod ci_view {
         h.press(KeyCode::Char('r'));
         h.app.update(&Update::JobLog {
             job_id: 6,
-            log: std::sync::Arc::new(ngt_core::ci_log::LogRows::new(&job_log(1))),
+            log: std::sync::Arc::new(gic_core::ci_log::LogRows::new(&job_log(1))),
         });
         let screen = h.screen(80, 24);
         assert!(screen.contains("/goroutine (6 of 28)"), "{screen}");
@@ -24660,7 +24660,7 @@ mod ci_view {
         h.press(KeyCode::Char('l'));
         h.app.update(&Update::JobLog {
             job_id: 1,
-            log: std::sync::Arc::new(ngt_core::ci_log::LogRows::new(&job_log(0))),
+            log: std::sync::Arc::new(gic_core::ci_log::LogRows::new(&job_log(0))),
         });
         let screen = h.screen(80, 16);
         assert!(
@@ -24679,7 +24679,7 @@ mod ci_view {
             env!("CARGO_MANIFEST_DIR"),
             "/../core/tests/fixtures/job_log_cli_14035_lint.log"
         ));
-        let log = ngt_core::ci::JobLog {
+        let log = gic_core::ci::JobLog {
             bytes: bytes.to_vec(),
             total: bytes.len() as u64,
             start: 0,
@@ -24758,12 +24758,12 @@ mod ci_view {
 
     /// The run of `test (linux)`, ready to confirm: two jobs failed, and
     /// the run is for an older commit than the PR's head.
-    pub(super) fn rerun_plan() -> ngt_core::rerun::RerunPlan {
+    pub(super) fn rerun_plan() -> gic_core::rerun::RerunPlan {
         let pr = queue()[0].clone();
-        ngt_core::rerun::RerunPlan {
+        gic_core::rerun::RerunPlan {
             pr: pr.id,
             pr_ref: pr.pr_ref,
-            run: ngt_core::rerun::RunInfo {
+            run: gic_core::rerun::RunInfo {
                 id: 36_435_728_147,
                 name: "CI".into(),
                 attempt: 1,
@@ -24860,7 +24860,7 @@ mod ci_view {
         assert_eq!(sent, [Command::Rerun(Box::new(rerun_plan()))]);
         h.app.update(&Update::Rerun {
             pr: queue()[0].id.clone(),
-            outcome: ngt_core::rerun::RerunOutcome::Started { attempt: 2 },
+            outcome: gic_core::rerun::RerunOutcome::Started { attempt: 2 },
             refresh_failed: None,
         });
         let screen = h.screen(100, 24);
@@ -24902,7 +24902,7 @@ mod ci_view {
         let screen = h.screen(80, 24);
         assert!(!screen.contains("Re-run the failed jobs"), "{screen}");
 
-        // `q` and Ctrl-C cancel the dialog; they never quit ngt.
+        // `q` and Ctrl-C cancel the dialog; they never quit gic.
         for key in [
             KeyEvent::new(KeyCode::Char('q'), crossterm::event::KeyModifiers::NONE),
             KeyEvent::new(KeyCode::Char('c'), crossterm::event::KeyModifiers::CONTROL),
@@ -25021,7 +25021,7 @@ mod ci_view {
         h.press(KeyCode::Char('y'));
         h.app.update(&Update::Rerun {
             pr: queue()[0].id.clone(),
-            outcome: ngt_core::rerun::RerunOutcome::Unknown(
+            outcome: gic_core::rerun::RerunOutcome::Unknown(
                 "the answer was lost (timed out); the re-run may have started".into(),
             ),
             refresh_failed: Some("timed out".into()),
@@ -25074,8 +25074,8 @@ mod ci_board {
         h.press(KeyCode::Char('j'));
         assert_eq!(ask(&mut h), [vec![1204, 9921, 311]]);
     }
-    use ngt_core::ci::{BoardRow, BranchRow, CiBoard, QueueRow, RedSince};
-    use ngt_core::landed::{Ci, LandedRow, PrLink, Release, RevertLink};
+    use gic_core::ci::{BoardRow, BranchRow, CiBoard, QueueRow, RedSince};
+    use gic_core::landed::{Ci, LandedRow, PrLink, Release, RevertLink};
 
     fn tip(repo: &str, oid: char, title: &str, ci: Ci, ago: i64) -> LandedRow {
         LandedRow {
@@ -25109,12 +25109,12 @@ mod ci_board {
             reverts: RevertLink::None,
             reverts_also: Vec::new(),
             reverted_by: RevertLink::None,
-            revert: ngt_core::landed::RevertState::None,
-            retention: ngt_core::ci::Retention::default(),
-            pr_facts: Some(ngt_core::landed::PrFacts {
+            revert: gic_core::landed::RevertState::None,
+            retention: gic_core::ci::Retention::default(),
+            pr_facts: Some(gic_core::landed::PrFacts {
                 title: title.into(),
                 author_login: Some("sam-k".into()),
-                author_kind: ngt_proto::AuthorKind::User,
+                author_kind: gic_proto::AuthorKind::User,
                 person_reviewed: None,
             }),
             size: None,
@@ -25128,8 +25128,8 @@ mod ci_board {
             },
             retry_not_known: false,
             timing: match ci {
-                Ci::Pass => ngt_core::landed::CiTiming {
-                    actions: ngt_core::landed::Actions::ReRun,
+                Ci::Pass => gic_core::landed::CiTiming {
+                    actions: gic_core::landed::Actions::ReRun,
                     ..Default::default()
                 },
                 ci => timing_of(ci),
@@ -25225,7 +25225,7 @@ mod ci_board {
             unsynced_repos: 0,
             queue: vec![QueueRow {
                 pr: q[2].clone(),
-                entry: ngt_core::merge::QueueEntry {
+                entry: gic_core::merge::QueueEntry {
                     position: 2,
                     state: "AWAITING_CHECKS".into(),
                     eta_secs: Some(600),
@@ -25261,7 +25261,7 @@ mod ci_board {
         let mut pr = running.mine[2].pr.clone();
         pr.id.number = 77;
         pr.pr_ref.number = 77;
-        pr.details.as_mut().unwrap().runs = Some(ngt_core::checks::Runs::Running);
+        pr.details.as_mut().unwrap().runs = Some(gic_core::checks::Runs::Running);
         running.mine.push(BoardRow {
             pr,
             ci: CiState::Pending,
@@ -25434,7 +25434,7 @@ mod ci_board {
     /// its row and in the header. Runs that wait take the waiting mark.
     #[test]
     fn a_pending_rollup_runs_or_waits_only_by_its_runs() {
-        use ngt_core::checks::Runs;
+        use gic_core::checks::Runs;
         let number = board().mine[2].pr.pr_ref.number;
         for (runs, word, mark, head) in [
             (
@@ -25586,7 +25586,7 @@ mod ci_board {
     /// commit with no known PR, keeps its hash: a name reads as the cause.
     #[test]
     fn a_red_branch_names_the_pr_where_it_turned_red() {
-        use ngt_core::landed::PrLink as Pr;
+        use gic_core::landed::PrLink as Pr;
         for (pr, total, says) in [
             (Pr::Pr(4790), 1, "red since 3h ago at #4790"),
             (Pr::Pr(4790), 3, "red since 3h ago at 7777777"),
@@ -25596,7 +25596,7 @@ mod ci_board {
             let mut red = super::landed_view::feed().rows[1].red.clone();
             assert!(!red.is_empty(), "the fixture's red commit");
             red.truncate(1);
-            red[0].changes = vec![ngt_core::landed::Change {
+            red[0].changes = vec![gic_core::landed::Change {
                 oid: "7".repeat(40),
                 pr,
             }];
@@ -25643,7 +25643,7 @@ mod ci_board {
     #[test]
     fn a_quiet_branch_says_why_its_ci_is_not_known() {
         let mut b = board();
-        b.quiet = vec![ngt_core::ci::QuietBranch {
+        b.quiet = vec![gic_core::ci::QuietBranch {
             repo: "org/quiet".into(),
             tip_at_ms: NOW - 40 * DAY,
         }];
@@ -25665,7 +25665,7 @@ mod ci_board {
     fn quiet_branches_pass_the_filter_and_fold_after_five() {
         let mut b = board();
         b.quiet = (0..7)
-            .map(|i| ngt_core::ci::QuietBranch {
+            .map(|i| gic_core::ci::QuietBranch {
                 repo: format!("org/quiet{i}"),
                 tip_at_ms: NOW - 40 * DAY,
             })
@@ -26114,7 +26114,7 @@ mod ci_board {
         let mut b = board();
         let facts = b.red[1].tip.pr_facts.as_mut().unwrap();
         facts.author_login = Some("renovate".into());
-        facts.author_kind = ngt_proto::AuthorKind::Bot;
+        facts.author_kind = gic_proto::AuthorKind::Bot;
         h.app.update(&Update::CiBoard(std::sync::Arc::new(b)));
         for _ in 0..5 {
             h.press(KeyCode::Char('j'));
@@ -26212,7 +26212,7 @@ mod ci_board {
 
 mod ci_board_scroll {
     use super::*;
-    use ngt_core::ci::{BoardRow, CiBoard};
+    use gic_core::ci::{BoardRow, CiBoard};
 
     /// 30 failing PRs of 2 lines each: moving down scrolls one PR at a
     /// time, and `G` shows the last item.
@@ -26263,7 +26263,7 @@ mod search_view {
     /// hit says where its terms are, and no line is a label alone.
     #[test]
     fn a_query_without_terms_names_no_place() {
-        use ngt_core::search::Snippet;
+        use gic_core::search::Snippet;
         let shown = |query: &str| {
             let mut h = Harness::new(IconSet::Unicode).with(normal());
             search_for(&mut h, query);
@@ -26321,7 +26321,7 @@ mod search_view {
 
     #[test]
     fn commit_search_shows_unknown_pr_links_as_unknown() {
-        use ngt_core::landed::PrLink;
+        use gic_core::landed::PrLink;
         for icons in [IconSet::Unicode, IconSet::Ascii] {
             for (link, label) in [
                 (PrLink::Unknown, "? PR"),
@@ -26389,7 +26389,7 @@ mod search_view {
             "the hits from the chosen one, no commits"
         );
     }
-    use ngt_core::search::{CommitHit, Field, Found, Hit, Part, Snippet};
+    use gic_core::search::{CommitHit, Field, Found, Hit, Part, Snippet};
 
     fn part(text: &str, hit: bool) -> Part {
         Part {
@@ -26403,7 +26403,7 @@ mod search_view {
     pub(super) fn found() -> Found {
         let q = queue();
         Found {
-            age: ngt_core::search::Age {
+            age: gic_core::search::Age {
                 oldest_ms: Some(NOW - 3 * MIN),
                 sections: 5,
                 synced: 5,
@@ -26507,7 +26507,7 @@ mod search_view {
                         cut_start: false,
                         cut_end: false,
                     },
-                    pr: ngt_core::landed::PrLink::Pr(4790),
+                    pr: gic_core::landed::PrLink::Pr(4790),
                     author: Some("mkoenig".into()),
                     pr_author: None,
                     landed_at_ms: NOW - 3 * DAY - HOUR,
@@ -26522,7 +26522,7 @@ mod search_view {
                         cut_start: false,
                         cut_end: false,
                     },
-                    pr: ngt_core::landed::PrLink::None,
+                    pr: gic_core::landed::PrLink::None,
                     author: None,
                     pr_author: None,
                     landed_at_ms: NOW - 5 * DAY,
@@ -26600,7 +26600,7 @@ mod search_view {
         search_for(&mut h, "token refresh");
         let _ = searches(&mut h);
         let mut f = found();
-        f.commits[0].pr_author = Some((Some("renovate".into()), ngt_proto::AuthorKind::Bot));
+        f.commits[0].pr_author = Some((Some("renovate".into()), gic_proto::AuthorKind::Bot));
         answered(&mut h, 1, f);
         let _ = h.screen(80, 24);
         h.press(KeyCode::Esc);
@@ -26967,7 +26967,7 @@ mod search_view {
         );
         // With no match, and with nothing read at all.
         let none = Found {
-            age: ngt_core::search::Age {
+            age: gic_core::search::Age {
                 oldest_ms: None,
                 synced: 0,
                 ..f.age
@@ -27101,7 +27101,7 @@ mod search_view {
     /// for its PR. `o` opens the commit on GitHub.
     #[test]
     fn a_commit_hit_opens_the_landed_view_at_it() {
-        use ngt_core::landed::{Ci, Feed, LandedRow, PrLink, Release, RevertLink};
+        use gic_core::landed::{Ci, Feed, LandedRow, PrLink, Release, RevertLink};
         let mut h = shown(IconSet::Unicode);
         // A frame gives the view the time, as the app always draws first.
         let _ = h.screen(80, 24);
@@ -27114,7 +27114,7 @@ mod search_view {
         h.press(KeyCode::Char('o'));
         let oid = "c0ffee".repeat(7)[..40].to_owned();
         assert!(
-            commands_of(&mut h).contains(&Command::Browse(ngt_core::web::Page::Commit {
+            commands_of(&mut h).contains(&Command::Browse(gic_core::web::Page::Commit {
                 repo: "org/api-gateway".into(),
                 oid: oid.clone(),
             }))
@@ -27131,7 +27131,7 @@ mod search_view {
         assert_eq!(filter.repo.as_deref(), Some("org/api-gateway"));
         assert_eq!(
             filter.since,
-            ngt_core::events::Since::Ago(std::time::Duration::from_secs(5 * 24 * 3600)),
+            gic_core::events::Since::Ago(std::time::Duration::from_secs(5 * 24 * 3600)),
             "3 days and an hour back: 4 whole days, and 1"
         );
         let row = |oid: &str, pr: PrLink, ago: i64| LandedRow {
@@ -27161,8 +27161,8 @@ mod search_view {
             reverts: RevertLink::None,
             reverts_also: Vec::new(),
             reverted_by: RevertLink::None,
-            revert: ngt_core::landed::RevertState::None,
-            retention: ngt_core::ci::Retention::default(),
+            revert: gic_core::landed::RevertState::None,
+            retention: gic_core::ci::Retention::default(),
             pr_facts: None,
             size: None,
             ci_on: None,
@@ -27188,7 +27188,7 @@ mod search_view {
         assert!(
             asked.iter().any(|c| matches!(
                 c,
-                Command::Find(ngt_core::grammar::PrTarget::Ref { number: 4790, .. })
+                Command::Find(gic_core::grammar::PrTarget::Ref { number: 4790, .. })
             )),
             "the cursor was on the commit: {asked:?}"
         );
@@ -27236,8 +27236,8 @@ mod next_view {
         h.press(KeyCode::Esc);
         assert_eq!(ask(&mut h), [vec![4812]], "back on top");
     }
-    use ngt_core::merge::{Blocker, QueueEntry};
-    use ngt_core::next::{Gate, NextQueue, NextRow, Reason, Shown, Source, Unknown};
+    use gic_core::merge::{Blocker, QueueEntry};
+    use gic_core::next::{Gate, NextQueue, NextRow, Reason, Shown, Source, Unknown};
 
     fn row(pr: PrSummary, reasons: Vec<Reason>) -> NextRow {
         NextRow {
@@ -27441,7 +27441,7 @@ mod next_view {
     /// notable tone, as in the PR view; past the events read, "50+".
     #[test]
     fn what_changed_since_your_review_is_said() {
-        use ngt_core::review::Dismissal;
+        use gic_core::review::Dismissal;
         let mut s = shown();
         s.queue.rows[0].gates = vec![
             Gate::Dismissed(Dismissal {
@@ -27671,7 +27671,7 @@ mod next_view {
     /// queue is MERGING (NEX-341).
     #[test]
     fn a_draft_alone_is_working() {
-        use ngt_core::merge::Blocker;
+        use gic_core::merge::Blocker;
         let lanes = |blockers: Vec<Blocker>| {
             let mut s = shown();
             s.queue.rows.drain(..2);
@@ -27705,7 +27705,7 @@ mod next_view {
     /// NEX-261 (founder 2026-11-02): the first row's issue has two
     /// other open PRs, one by a bot; its second issue has none.
     fn with_group() -> Shown {
-        use ngt_core::links::{Issue, LinkingPr, Links};
+        use gic_core::links::{Issue, LinkingPr, Links};
         let linking = |number: u64, title: &str, who: &str, kind, draft, ci| LinkingPr {
             node_id: format!("PR_{number}"),
             repo: "org/api-gateway".into(),
@@ -27733,7 +27733,7 @@ mod next_view {
                                 4812,
                                 "Fix token refresh race in session middleware",
                                 "mkoenig",
-                                ngt_proto::AuthorKind::User,
+                                gic_proto::AuthorKind::User,
                                 false,
                                 Some(CiState::Failure),
                             ),
@@ -27741,7 +27741,7 @@ mod next_view {
                                 4815,
                                 "Retry token refresh on 401",
                                 "copilot-swe-agent",
-                                ngt_proto::AuthorKind::Bot,
+                                gic_proto::AuthorKind::Bot,
                                 true,
                                 Some(CiState::Pending),
                             ),
@@ -27749,7 +27749,7 @@ mod next_view {
                                 4790,
                                 "Guard session refresh with a lock",
                                 "akira",
-                                ngt_proto::AuthorKind::User,
+                                gic_proto::AuthorKind::User,
                                 false,
                                 None,
                             ),
@@ -27763,7 +27763,7 @@ mod next_view {
                             4812,
                             "Fix token refresh race in session middleware",
                             "mkoenig",
-                            ngt_proto::AuthorKind::User,
+                            gic_proto::AuthorKind::User,
                             false,
                             Some(CiState::Failure),
                         )],
@@ -27850,7 +27850,7 @@ mod next_view {
         assert!(screen.contains("copilot-swe-agent b"), "{screen}");
         h.press(KeyCode::Char('j'));
         h.press(KeyCode::Enter);
-        let target = ngt_core::grammar::PrTarget::Ref {
+        let target = gic_core::grammar::PrTarget::Ref {
             host: None,
             full_name: "org/api-gateway".into(),
             number: 4815,
@@ -27905,7 +27905,7 @@ mod next_view {
     #[test]
     fn since_you_looked_is_said_and_compared() {
         let mut s = shown();
-        s.queue.rows[1].looked = Some(ngt_core::seen::Looked {
+        s.queue.rows[1].looked = Some(gic_core::seen::Looked {
             head: "0ld".into(),
             at_ms: NOW - 2 * HOUR,
         });
@@ -28076,9 +28076,9 @@ mod next_view {
     /// snoozed; one issue's asks are not known.
     pub(super) fn issues_shown() -> Shown {
         use super::issues_view::{fix, issue};
-        use ngt_core::next::issues::{Asked, FixNeed, FixReason};
-        use ngt_core::next::{IssueRow, IssueSource, IssueUnknown};
-        use ngt_proto::AuthorKind;
+        use gic_core::next::issues::{Asked, FixNeed, FixReason};
+        use gic_core::next::{IssueRow, IssueSource, IssueUnknown};
+        use gic_proto::AuthorKind;
         let by = |who: &[(&str, AuthorKind)]| -> Vec<(Option<String>, AuthorKind)> {
             who.iter()
                 .map(|(l, k)| (Some((*l).to_owned()), *k))
@@ -28092,7 +28092,7 @@ mod next_view {
         let need = |need, repo: &str, number| FixReason {
             need,
             repo_db_id: 100 + repo.len() as u64,
-            repo: format!("ochre-labs/{repo}"),
+            repo: format!("ochre_labs/{repo}"),
             number,
             since_ms: None,
         };
@@ -28111,7 +28111,7 @@ mod next_view {
         );
         let mut failing = fix("api-gateway", 4812, "torben");
         failing.ci_state = Some(CiState::Failure);
-        sessions.record.fixes = Some(ngt_core::issues::Fixes {
+        sessions.record.fixes = Some(gic_core::issues::Fixes {
             total: 1,
             prs: vec![failing],
         });
@@ -28124,7 +28124,7 @@ mod next_view {
             "Router breaks deep links with a hash",
             8 * DAY,
         );
-        deep.record.fixes = Some(ngt_core::issues::Fixes {
+        deep.record.fixes = Some(gic_core::issues::Fixes {
             total: 1,
             prs: vec![fix("web-app", 9950, "max-ochre")],
         });
@@ -28232,7 +28232,7 @@ mod next_view {
     /// at all: each search read every match and found none.
     #[test]
     fn an_empty_queue_of_a_new_user_names_the_demo() {
-        use ngt_core::next::IssueSource;
+        use gic_core::next::IssueSource;
         let empty = |total, complete, issues: Option<SyncStatus>| {
             let mut s = Shown::default();
             s.queue.issue_sources = vec![(IssueSource::Assigned, issues)];
@@ -28248,7 +28248,7 @@ mod next_view {
             answered(&mut h, s, false, None);
             h.screen(100, 24)
         };
-        let demo = "ngt demo in a shell shows ngt with demo data";
+        let demo = "gic demo in a shell shows gic with demo data";
         let read = || Some(synced(MIN, None));
         let new = empty(Some(0), true, read());
         assert!(new.contains("Nothing waits on you"), "{new}");
@@ -28286,7 +28286,7 @@ mod next_view {
 
     /// The queue with issue api-gateway#4788, whose work the first PR's
     /// row says (NEX-458), and that PR.
-    fn with_a_covered_issue() -> (Shown, ngt_core::cache::PrSummary) {
+    fn with_a_covered_issue() -> (Shown, gic_core::cache::PrSummary) {
         let mut s = issues_shown();
         let pr = s.queue.rows[0].pr.clone();
         let issue = &mut s.queue.issues[2];
@@ -28306,7 +28306,7 @@ mod next_view {
         let count = s.queue.rows.len() + s.queue.issues.len() - 1;
         for (repo, named) in [
             (pr.id.repo_db_id, "Fixes   #4788 Sessions drop"),
-            (77, "Fixes   ochre-labs/api-gateway#4788 Sessions drop"),
+            (77, "Fixes   ochre_labs/api-gateway#4788 Sessions drop"),
         ] {
             s.queue.issues[2].issue.record.repo.db_id = repo;
             let mut h = opened(IconSet::Unicode);
@@ -28348,8 +28348,8 @@ mod next_view {
         h.press(KeyCode::Esc);
         // Out of the scope it is counted, for its PR is not.
         let of = |repo: &str| {
-            let scope = ngt_core::scope::Scope::parse(None, repo).unwrap();
-            Update::Scope(ngt_core::scope::Active::On(std::sync::Arc::new(scope)))
+            let scope = gic_core::scope::Scope::parse(None, repo).unwrap();
+            Update::Scope(gic_core::scope::Active::On(std::sync::Arc::new(scope)))
         };
         h.app.update(&of("repo:acme/other"));
         let screen = h.screen(160, 50);
@@ -28386,7 +28386,7 @@ mod next_view {
         let mut s = issues_shown();
         let number = 77;
         for (i, row) in s.queue.issues.iter_mut().enumerate() {
-            row.issue.record.fixes = (i == 0).then(|| ngt_core::issues::Fixes {
+            row.issue.record.fixes = (i == 0).then(|| gic_core::issues::Fixes {
                 total: 1,
                 prs: vec![super::issues_view::fix("web-app", number, "lena-s")],
             });
@@ -28411,7 +28411,7 @@ mod next_view {
             let asked = commands_of(&mut h);
             assert!(
                 asked.iter().any(|c| matches!(c, Command::Find(
-                    ngt_core::grammar::PrTarget::Ref { number: n, .. }) if *n == number)),
+                    gic_core::grammar::PrTarget::Ref { number: n, .. }) if *n == number)),
                 "{letter}: {asked:?}\n{}",
                 h.screen(120, 30)
             );
@@ -28583,8 +28583,8 @@ mod next_view {
         assert!(
             sent.iter().any(|c| matches!(
                 c,
-                Command::Browse(ngt_core::web::Page::Issue { repo, number: 1219 })
-                    if repo == "ochre-labs/billing"
+                Command::Browse(gic_core::web::Page::Issue { repo, number: 1219 })
+                    if repo == "ochre_labs/billing"
             )),
             "{sent:?}"
         );
@@ -28621,13 +28621,13 @@ mod next_view {
     fn the_lane_says_a_failed_read_and_an_unknown_asker() {
         let mut s = issues_shown();
         if let Some(sync) = s.queue.issue_sources[0].1.as_mut() {
-            sync.last_error = Some(ngt_core::cache::SyncError {
+            sync.last_error = Some(gic_core::cache::SyncError {
                 code: "network".into(),
                 message: "connection reset".into(),
             });
         }
         let asked = s.queue.issues[1].asked.as_mut().unwrap();
-        asked.by = vec![(None, ngt_proto::AuthorKind::Unknown)];
+        asked.by = vec![(None, gic_proto::AuthorKind::Unknown)];
         let mut h = opened(IconSet::Unicode).no_preview();
         answered(&mut h, s, false, None);
         let screen = h.screen(200, 50);
@@ -28680,7 +28680,7 @@ mod next_view {
     /// first, then another's PR where one reply waits on me. The header
     /// counts a PR whose threads were not read.
     fn returned_shown() -> Shown {
-        use ngt_core::next::Replies;
+        use gic_core::next::Replies;
         let mut s = shown();
         let returned = |number: u64, title: &str, author: &str, replies: Replies| {
             let mut r = row(
@@ -28774,7 +28774,7 @@ mod next_view {
     /// that asks my review as a second reason. Old facts say what may
     /// have changed: the review, not the merge state.
     fn unsent_shown() -> Shown {
-        let review = |comments| ngt_core::cache::PendingReviewRecord {
+        let review = |comments| gic_core::cache::PendingReviewRecord {
             id: "PRR_1".into(),
             comments,
             created_at_ms: NOW - 26 * HOUR,
@@ -28834,7 +28834,7 @@ mod next_view {
             screen.contains("Facts   read 2h ago: your unsent review may have changed"),
             "{screen}"
         );
-        // ngt never sends it: nothing offers to.
+        // gic never sends it: nothing offers to.
         assert!(!screen.to_lowercase().contains("submit"), "{screen}");
         // Fresh facts: WAIT counts from when I started the review.
         let mut fresh = unsent_shown();
@@ -28851,8 +28851,8 @@ mod next_view {
     /// bot's review asked me (the bot as the issue lane says
     /// it). The header counts a PR whose words do not tell.
     fn asked_shown() -> Shown {
-        use ngt_core::next::asks::Asked;
-        use ngt_proto::AuthorKind;
+        use gic_core::next::asks::Asked;
+        use gic_proto::AuthorKind;
         let mut s = shown();
         let asked = |number: u64, title: &str, author: &str, by, first_ms| {
             let mut r = row(
@@ -28933,7 +28933,7 @@ mod next_view {
     /// my blocked PR has a bot's approval of the head only. The first
     /// row's approvals are not known: no tag, never a guess.
     fn approvals_shown() -> Shown {
-        use ngt_core::checked::HeadApprovals;
+        use gic_core::checked::HeadApprovals;
         let known = |old, bots_only| HeadApprovals {
             old: Some(old),
             bots_only: Some(bots_only),
@@ -28947,7 +28947,7 @@ mod next_view {
         s
     }
 
-    /// NEX-456: a title that says ngt's own tag does not look like it,
+    /// NEX-456: a title that says gic's own tag does not look like it,
     /// with colour and without.
     #[test]
     fn a_title_cannot_draw_a_tag_in_the_queue() {
@@ -29050,7 +29050,7 @@ mod next_view {
     fn next_offers_no_sync_for_a_cut_list() {
         let header = |cut: usize| {
             let mut s = asked_shown();
-            s.queue.unknown = ngt_core::next::Unknown {
+            s.queue.unknown = gic_core::next::Unknown {
                 asks_not_known: 1,
                 asks_cut: cut,
                 prs: 1,
@@ -29318,7 +29318,7 @@ mod next_view {
         dim.add_modifier.remove(ratatui::style::Modifier::BOLD);
         assert_ne!(dim, warn);
         // Every text cell of the row is dim, its reasons too; the cursor
-        // (cell 1) keeps its tone (NEX-261), and ngt's tag its weight
+        // (cell 1) keeps its tone (NEX-261), and gic's tag its weight
         // (NEX-456).
         for x in 2..140u16 {
             if buf[(x, y)].symbol() != " " {
@@ -29427,7 +29427,7 @@ mod next_view {
             commands_of(&mut h),
             [Command::Snooze {
                 id: pr.id.clone(),
-                fingerprint: Some(ngt_core::next::fingerprint(&pr)),
+                fingerprint: Some(gic_core::next::fingerprint(&pr)),
             }]
         );
         h.press(KeyCode::Char('Z'));
@@ -29468,7 +29468,7 @@ mod next_view {
 /// only sent to the terminal, which never answers.
 #[test]
 fn a_copy_says_how_it_went() {
-    use ngt_core::clip::Copied;
+    use gic_core::clip::Copied;
     let mut h = Harness::new(IconSet::Unicode).with(normal());
     let mut said = |how| {
         h.app.update(&Update::Copied {
@@ -29495,7 +29495,7 @@ fn a_copy_says_how_it_went() {
 /// the PR view that counts the layers below by state.
 mod stacked {
     use super::*;
-    use ngt_core::stack::{Layer, Layers, Place};
+    use gic_core::stack::{Layer, Layers, Place};
 
     fn place() -> Place {
         Place {
@@ -29631,9 +29631,9 @@ mod stacked {
 /// decision, from what reviewers said.
 mod opinions {
     use super::*;
-    use ngt_core::cache::Opinionated;
-    use ngt_core::merge::{BaseRules, MergeFacts};
-    use ngt_core::review::Opinions;
+    use gic_core::cache::Opinionated;
+    use gic_core::merge::{BaseRules, MergeFacts};
+    use gic_core::review::Opinions;
 
     fn said(approved: u64, changes_requested: u64) -> Option<Opinions> {
         Some(Opinions {
@@ -29659,7 +29659,7 @@ mod opinions {
 
     fn states() -> SectionView {
         SectionView {
-            key: ngt_core::session::Section::review_queue().key,
+            key: gic_core::session::Section::review_queue().key,
             sync: Some(synced(MIN, None)),
             prs: vec![
                 pr(
@@ -29682,7 +29682,7 @@ mod opinions {
                     Some(Opinions {
                         approved: 1,
                         changes_requested: 0,
-                        bots: Some(ngt_core::review::Bots {
+                        bots: Some(gic_core::review::Bots {
                             approved: 1,
                             changes_requested: 0,
                         }),
@@ -29711,7 +29711,7 @@ mod opinions {
         p.details.as_mut().unwrap().opinions = Some(Opinions {
             approved: people + bots.unwrap_or(1),
             changes_requested: 0,
-            bots: bots.map(|approved| ngt_core::review::Bots {
+            bots: bots.map(|approved| gic_core::review::Bots {
                 approved,
                 changes_requested: 0,
             }),
@@ -29803,7 +29803,7 @@ mod opinions {
     fn review(who: &str, state: &str, ago: i64, body: Option<&str>) -> ReviewRecord {
         ReviewRecord {
             author_login: Some(who.into()),
-            author_kind: ngt_proto::AuthorKind::User,
+            author_kind: gic_proto::AuthorKind::User,
             state: state.into(),
             submitted_at_ms: Some(NOW - ago),
             body: body.map(str::to_owned),
@@ -29989,13 +29989,13 @@ mod opinions {
         row.opinions = Some(Opinions {
             approved: 1,
             changes_requested: 0,
-            bots: Some(ngt_core::review::Bots {
+            bots: Some(gic_core::review::Bots {
                 approved: 1,
                 changes_requested: 0,
             }),
         });
         let mut copilot = review("copilot-pull-request-reviewer", "APPROVED", HOUR, Some(""));
-        copilot.author_kind = ngt_proto::AuthorKind::Bot;
+        copilot.author_kind = gic_proto::AuthorKind::Bot;
         let d = v.detail.as_mut().unwrap();
         d.reviews = vec![copilot.clone()];
         d.opinions = Some(Opinionated {
@@ -30045,14 +30045,14 @@ mod opinions {
         row.opinions = Some(Opinions {
             approved: 2,
             changes_requested: 1,
-            bots: Some(ngt_core::review::Bots {
+            bots: Some(gic_core::review::Bots {
                 approved: 1,
                 changes_requested: 1,
             }),
         });
         let d = v.detail.as_mut().unwrap().opinions.as_mut().unwrap();
         let mut rabbit = review("coderabbitai", "CHANGES_REQUESTED", HOUR, None);
-        rabbit.author_kind = ngt_proto::AuthorKind::Bot;
+        rabbit.author_kind = gic_proto::AuthorKind::Bot;
         d.reviews.push(review("lena-s", "APPROVED", HOUR, None));
         d.reviews.push(rabbit);
         d.total = 3;
@@ -30093,9 +30093,9 @@ mod opinions {
 /// `?`, never "no conflicts".
 mod size_and_conflicts {
     use super::*;
-    use ngt_core::cache::Size;
-    use ngt_core::merge::MergeFacts;
-    use ngt_proto::Mergeable;
+    use gic_core::cache::Size;
+    use gic_core::merge::MergeFacts;
+    use gic_proto::Mergeable;
 
     fn shaped(
         repo: &str,
@@ -30133,7 +30133,7 @@ mod size_and_conflicts {
         );
         merged.state = PrState::Merged;
         SectionView {
-            key: ngt_core::session::Section::review_queue().key,
+            key: gic_core::session::Section::review_queue().key,
             sync: Some(synced(MIN, None)),
             prs: vec![
                 shaped(
@@ -30523,7 +30523,7 @@ mod navigation {
                 _ => None,
             })
             .expect("m reads more");
-        assert_ne!(wider, ngt_core::events::Filter::default());
+        assert_ne!(wider, gic_core::events::Filter::default());
         h.press(KeyCode::Char('L'));
         let _ = commands_of(&mut h);
         h.press(KeyCode::Char('A'));
@@ -30559,8 +30559,8 @@ mod navigation {
 /// The typed text does not come back.
 mod reopen {
     use super::*;
-    use ngt_core::diff::rows::DiffRows;
-    use ngt_core::review::{Reviewer, WriteKind};
+    use gic_core::diff::rows::DiffRows;
+    use gic_core::review::{Reviewer, WriteKind};
 
     /// The text of each run of reverse-video cells: the chosen rows.
     fn chosen(h: &Harness) -> Vec<String> {
@@ -30599,7 +30599,7 @@ mod reopen {
     }
 
     /// The diff of the list's PR number `row` (from 0), with `files`.
-    fn diff_of_row(h: &mut Harness, row: usize, files: Vec<ngt_core::diff::FileDiff>) {
+    fn diff_of_row(h: &mut Harness, row: usize, files: Vec<gic_core::diff::FileDiff>) {
         let _ = commands_of(h);
         h.press(KeyCode::Char('d'));
         let id = commands_of(h)
@@ -30613,7 +30613,7 @@ mod reopen {
         answer_diff(h, id, files);
     }
 
-    fn answer_diff(h: &mut Harness, id: PrId, files: Vec<ngt_core::diff::FileDiff>) {
+    fn answer_diff(h: &mut Harness, id: PrId, files: Vec<gic_core::diff::FileDiff>) {
         let mut diff = diff_view::sample();
         diff.files_total = files.len() as u64;
         diff.files = files;
@@ -30965,7 +30965,7 @@ mod reopen {
                 _ => None,
             })
             .collect();
-        assert_eq!(copied, [ngt_core::session::CopyWhat::Label]);
+        assert_eq!(copied, [gic_core::session::CopyWhat::Label]);
         h.press(KeyCode::Char('y'));
         assert!(is_chosen(&h, "ref "), "{:?}", chosen(&h));
         h.press(KeyCode::Char('j'));
@@ -31043,8 +31043,8 @@ mod reopen {
 /// the ref at once.
 mod copy_menu {
     use super::*;
-    use ngt_core::session::CopyWhat;
-    use ngt_core::web::Page;
+    use gic_core::session::CopyWhat;
+    use gic_core::web::Page;
 
     fn page() -> Page {
         Page::Pr {
@@ -31131,7 +31131,7 @@ mod copy_menu {
             "ref           org/api-gateway#4812",
             "checkout      gh pr checkout 4812 -R org/api-gateway",
             "title         Fix token refresh race in session middleware",
-            "agent context ngt agent-context 'https://github.com/org/api-ga",
+            "agent context gic agent-context 'https://github.com/org/api-ga",
         ] {
             assert!(screen.contains(row), "{row}\n{screen}");
         }
@@ -31244,7 +31244,7 @@ mod doctor_view {
     }
 
     /// The screen with `/` for the system's separator: Windows shows
-    /// `~\.config\ngt`. Core tests the separators (NEX-165).
+    /// `~\.config\gic`. Core tests the separators (NEX-165).
     fn screen(h: &Harness, w: u16, height: u16) -> String {
         h.screen(w, height).replace(std::path::MAIN_SEPARATOR, "/")
     }
@@ -31305,11 +31305,11 @@ mod doctor_view {
         assert!(text.contains("Checks\n  ok    config file:"), "{text}");
         h.app.update(&Update::Copied {
             text: text.clone(),
-            how: ngt_core::clip::Copied::Tool("pbcopy".into()),
+            how: gic_core::clip::Copied::Tool("pbcopy".into()),
         });
         let screen = h.screen(100, 24);
         assert!(screen.contains("lines"), "{screen}");
-        assert!(!screen.contains("copied ngt"), "{screen}");
+        assert!(!screen.contains("copied gic"), "{screen}");
     }
 
     /// Founder, 2026-11-05: the report shows the theme, the mode, what
@@ -31317,8 +31317,8 @@ mod doctor_view {
     /// transparent, before its checks; `y` copies them too.
     #[test]
     fn the_report_shows_the_theme() {
-        use ngt_core::config::{Background as Mode, ThemeName};
-        use ngt_tui::theme::Background;
+        use gic_core::config::{Background as Mode, ThemeName};
+        use gic_tui::theme::Background;
         let opened = |t: Theme| {
             let mut h = Harness::themed(t).with(normal());
             h.press(KeyCode::Char(':'));
@@ -31431,7 +31431,7 @@ mod doctor_view {
 /// selected row's repo.
 mod pr_bar {
     use super::*;
-    use ngt_core::grammar::PrTarget;
+    use gic_core::grammar::PrTarget;
 
     fn finds(h: &mut Harness) -> Vec<PrTarget> {
         std::iter::from_fn(|| h.commands.try_recv().ok())
@@ -31522,7 +31522,7 @@ mod pr_bar {
 mod readable_pr {
     use super::*;
     use crossterm::event::KeyModifiers;
-    use ngt_core::cache::{Conversation, ConversationComment};
+    use gic_core::cache::{Conversation, ConversationComment};
 
     const BODY: &str = "<!--\nThanks for the PR.\nFill in each part.\n-->\n\n## Summary\n\nThe refresh path **races** when two requests expire at once.\n\n- [x] tests\n- [x] docs\n- [ ] changelog\n- [ ] release note\n\n<details>\n<summary>Logs</summary>\n\n```\npanic at session.rs:84\nthread 'main'\n```\n\n</details>\n\n![screen shot](https://example.com/shot.png)\n\n```rust\nlet guard = lock.lock();\n```\n\n## Notes\n\nOne more line.\nAnd another.\nAnd the last line of the description.";
 
@@ -31552,7 +31552,7 @@ mod readable_pr {
         ConversationComment {
             db_id: id,
             author_login: Some(who.into()),
-            author_kind: ngt_proto::AuthorKind::User,
+            author_kind: gic_proto::AuthorKind::User,
             body: body.into(),
             created_at_ms: NOW - ago,
             minimized: false,
@@ -31566,7 +31566,7 @@ mod readable_pr {
     pub(super) fn rich() -> PrView {
         let mut view = with_detail(MIN);
         view.body = BODY.into();
-        view.doc = std::sync::Arc::new(ngt_core::markdown::Doc::parse(BODY));
+        view.doc = std::sync::Arc::new(gic_core::markdown::Doc::parse(BODY));
         let d = view.detail.as_mut().unwrap();
         let resolved = d.threads[1].clone();
         let mut hidden = comment(5, "lena-s", "Old remark.", HOUR);
@@ -31740,7 +31740,7 @@ mod readable_pr {
             .expect("enter asks for the diff");
         h.app.update(&Update::Diff {
             id,
-            diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(diff_view::sample())),
+            diff: std::sync::Arc::new(gic_core::diff::rows::DiffRows::new(diff_view::sample())),
             current: true,
         });
         let screen = h.screen(100, 10);
@@ -31781,7 +31781,7 @@ mod readable_pr {
         assert!(seen.contains("Please look at the lock."), "{seen}");
     }
 
-    /// NEX-332 (founder 2026-11-13): ngt keeps the last 50 comments of
+    /// NEX-332 (founder 2026-11-13): gic keeps the last 50 comments of
     /// the conversation. The cut line says so, and names the key that
     /// opens the PR on GitHub, where the rest is.
     fn cut_conversation(cols: u16, rows: u16) -> Harness {
@@ -31838,7 +31838,7 @@ mod readable_pr {
         );
     }
 
-    /// NEX-332: a thread ngt read only in part says how much, and the
+    /// NEX-332: a thread gic read only in part says how much, and the
     /// key that opens the PR on GitHub, as the conversation does.
     fn cut_thread(cols: u16, rows: u16) -> Harness {
         let mut v = rich();
@@ -31955,7 +31955,7 @@ mod readable_pr {
 /// description and threads at the right; checks and reviews are rows.
 mod two_columns {
     use super::*;
-    use ngt_tui::theme::{Background, Colours};
+    use gic_tui::theme::{Background, Colours};
     use ratatui::buffer::Buffer;
     use ratatui::style::Style;
 
@@ -31999,7 +31999,7 @@ mod two_columns {
     fn long() -> PrView {
         let mut v = readable_pr::rich();
         v.body = format!("{}\n\nEnd.", "word ".repeat(80).trim_end());
-        v.doc = std::sync::Arc::new(ngt_core::markdown::Doc::parse(&v.body));
+        v.doc = std::sync::Arc::new(gic_core::markdown::Doc::parse(&v.body));
         v
     }
 
@@ -32079,7 +32079,7 @@ mod two_columns {
                 let wx = row[..wx].chars().count() as u16 + 2;
                 assert_eq!(buf[(wx, y)].fg, t.faint.fg.unwrap(), "{w}: the workflow");
             }
-            // A state ngt does not know says what the host sent: after
+            // A state gic does not know says what the host sent: after
             // the row, or under the name when the row has no room.
             let (x, y) = find(&buf, "deploy-preview");
             let row = |y: u16| -> String {
@@ -32104,14 +32104,14 @@ mod two_columns {
         let d = v.detail.as_mut().unwrap();
         let review = |who: &str, state: &str| ReviewRecord {
             author_login: Some(who.into()),
-            author_kind: ngt_proto::AuthorKind::User,
+            author_kind: gic_proto::AuthorKind::User,
             state: state.into(),
             submitted_at_ms: Some(NOW - HOUR),
             body: None,
             commit: None,
         };
         let mut bot = review("coderabbitai", "COMMENTED");
-        bot.author_kind = ngt_proto::AuthorKind::Bot;
+        bot.author_kind = gic_proto::AuthorKind::Bot;
         d.reviews = vec![
             review("jdoe", "APPROVED"),
             review("lena-s", "CHANGES_REQUESTED"),
@@ -32128,7 +32128,7 @@ mod two_columns {
         d.reviews = (0..60)
             .map(|i| ReviewRecord {
                 author_login: Some(format!("reviewer-{i}")),
-                author_kind: ngt_proto::AuthorKind::User,
+                author_kind: gic_proto::AuthorKind::User,
                 state: "APPROVED".into(),
                 submitted_at_ms: Some(NOW - HOUR),
                 body: None,
@@ -32286,7 +32286,7 @@ mod two_columns {
                 .any(|(_, r)| r.starts_with("›  ◉ src/lock.rs:2")),
             "{screen}"
         );
-        h.app.set_cursor(ngt_core::config::Cursor::Selection);
+        h.app.set_cursor(gic_core::config::Cursor::Selection);
         let mut terminal = Terminal::new(TestBackend::new(200, 30)).unwrap();
         terminal.draw(|f| h.app.render(f)).unwrap();
         let at = terminal.backend().cursor_position();
@@ -32510,7 +32510,7 @@ mod two_columns {
         d.reviews.clear();
         d.requested_reviewers.clear();
         d.requested_total = 1;
-        d.opinions = Some(ngt_core::cache::Opinionated {
+        d.opinions = Some(gic_core::cache::Opinionated {
             reviews: vec![],
             total: 2,
         });
@@ -32670,7 +32670,7 @@ mod two_columns {
 /// NEX-157: messages and freshness in the header row; no row moves.
 mod status_row {
     use super::*;
-    use ngt_core::clip::Copied;
+    use gic_core::clip::Copied;
 
     const URL: &str = "https://github.com/org/api-gateway/pull/4812";
 
@@ -32774,7 +32774,7 @@ mod status_row {
 
     /// `y` says what it copied in the header's top line, in every view,
     /// at 80 and 200 columns (NEX-253: in the breadcrumb's room when it
-    /// needs it). `ngt` and the freshness stay where they were, and no
+    /// needs it). `gic` and the freshness stay where they were, and no
     /// other row changes: the footer keeps its keys.
     #[test]
     fn a_copy_is_said_in_the_header_and_no_row_moves() {
@@ -32793,7 +32793,7 @@ mod status_row {
                     b[1..],
                     "{name} at {w}: a row moved\n{before}\n{after}"
                 );
-                assert!(a[0].starts_with("\" ngt "), "{name} at {w}\n{after}");
+                assert!(a[0].starts_with("\" gic "), "{name} at {w}\n{after}");
                 // At 200 columns the message fits beside the breadcrumb.
                 if w == 200 {
                     let crumb = b[0].split("   ").next().unwrap_or_default();
@@ -32917,7 +32917,7 @@ mod status_row {
             let head = header(h, 140);
             // The breadcrumb or the places stand after it (NEX-450).
             assert!(
-                head.contains(" ngt · torben@github.com "),
+                head.contains(" gic · torben@github.com "),
                 "{name} at 140: {head}"
             );
             let last = wide
@@ -32956,13 +32956,13 @@ mod status_row {
     fn the_usual_freshness_words_move_no_crumb() {
         let list = |sync: SyncStatus| {
             Harness::new(IconSet::Unicode).with(SectionView {
-                key: ngt_core::session::Section::review_queue().key,
+                key: gic_core::session::Section::review_queue().key,
                 sync: Some(sync),
                 prs: queue(),
             })
         };
         let reading = |feeds: bool, connecting: bool| {
-            Update::Reading(ngt_core::session::Reading {
+            Update::Reading(gic_core::session::Reading {
                 pr: None,
                 feeds,
                 connecting,
@@ -33151,7 +33151,7 @@ mod status_row {
     fn freshness_in_colour() {
         let list = |sync: SyncStatus| {
             Harness::themed(Theme::new(IconSet::Unicode, true)).with(SectionView {
-                key: ngt_core::session::Section::review_queue().key,
+                key: gic_core::session::Section::review_queue().key,
                 sync: Some(sync),
                 prs: queue(),
             })
@@ -33174,7 +33174,7 @@ mod status_row {
     #[test]
     fn feeds_and_checks_say_updating_while_their_read_runs() {
         let reading = |pr: Option<PrId>, feeds: bool| {
-            Update::Reading(ngt_core::session::Reading {
+            Update::Reading(gic_core::session::Reading {
                 pr,
                 feeds,
                 ..Default::default()
@@ -33296,7 +33296,7 @@ mod status_row {
     #[test]
     fn the_narrow_room_holds_updating_just_now() {
         let mut h = Harness::new(IconSet::Unicode).with(SectionView {
-            key: ngt_core::session::Section::review_queue().key,
+            key: gic_core::session::Section::review_queue().key,
             sync: Some(synced(0, None)),
             prs: queue(),
         });
@@ -33310,9 +33310,9 @@ mod status_row {
 /// NEX-173: change areas, the overlap map and the PR view's Shared line.
 mod change_areas {
     use super::*;
-    use ngt_core::files::{Area, Areas};
-    use ngt_core::overlap::{ForPr, Group, Map, Member, NotKnown, Why};
-    use ngt_proto::Mergeable;
+    use gic_core::files::{Area, Areas};
+    use gic_core::overlap::{ForPr, Group, Map, Member, NotKnown, Why};
+    use gic_proto::Mergeable;
 
     fn on_main(number: u64, title: &str, mergeable: Option<Mergeable>) -> PrSummary {
         let mut p = pr(
@@ -33414,7 +33414,7 @@ mod change_areas {
     }
 
     /// NEX-441: the chosen PR is read from the map on screen, not from
-    /// the new one: a map with fewer groups ended ngt, and one with a
+    /// the new one: a map with fewer groups ended gic, and one with a
     /// new group above moved the cursor to another PR.
     #[test]
     fn a_new_map_keeps_the_chosen_pr() {
@@ -33946,12 +33946,12 @@ mod change_areas {
 mod merge_writes {
     use super::writes::{context, loaded, prepared};
     use super::*;
-    use ngt_core::merge::{Blocker, Verdict};
-    use ngt_core::review::{
+    use gic_core::merge::{Blocker, Verdict};
+    use gic_core::review::{
         MergeContext, MergeLine, MergeMethod, Reviewer, WriteContext, WriteKind,
     };
 
-    fn sent(h: &mut Harness) -> Vec<ngt_core::review::Write> {
+    fn sent(h: &mut Harness) -> Vec<gic_core::review::Write> {
         commands_of(h)
             .into_iter()
             .filter_map(|c| match c {
@@ -33964,7 +33964,7 @@ mod merge_writes {
     /// What the session sends for a ready PR on a repo that squashes.
     pub(super) fn ready() -> WriteContext {
         WriteContext {
-            state: Some(ngt_proto::PrState::Open),
+            state: Some(gic_proto::PrState::Open),
             merge: Some(MergeContext {
                 base: "main".into(),
                 default_method: Some(MergeMethod::Squash),
@@ -34044,7 +34044,7 @@ mod merge_writes {
                 _ => None,
             })
             .expect("a prepare");
-        let why = ngt_core::merge::words(&Verdict::Blocked, &[Blocker::ChangesRequested]);
+        let why = gic_core::merge::words(&Verdict::Blocked, &[Blocker::ChangesRequested]);
         h.app.update(&Update::WriteFailed {
             target,
             kind: WriteKind::Merge,
@@ -34065,7 +34065,7 @@ mod merge_writes {
         let mut h = loaded();
         h.press(KeyCode::Char('x'));
         let ctx = WriteContext {
-            state: Some(ngt_proto::PrState::Open),
+            state: Some(gic_proto::PrState::Open),
             ..context(vec![])
         };
         assert_eq!(prepared(&mut h, ctx), WriteKind::Close);
@@ -34150,7 +34150,7 @@ mod merge_writes {
     /// stored history it says that is not known, never "nobody".
     #[test]
     fn r_proposes_who_reviewed_its_files() {
-        use ngt_core::review::{PathHistory, PathReviewer, propose};
+        use gic_core::review::{PathHistory, PathReviewer, propose};
         let r = |login: &str| Reviewer {
             login: login.into(),
             id: format!("U_{login}"),
@@ -34557,10 +34557,10 @@ fn a_config_note_stays_until_a_key() {
 /// never over a failure.
 #[test]
 fn a_rebuilt_cache_is_said_in_the_header() {
-    use ngt_core::cache::Rebuilt;
+    use gic_core::cache::Rebuilt;
     let rebuilt = |icons| {
         let mut h = Harness::new(icons).with(SectionView {
-            key: ngt_core::session::Section::review_queue().key,
+            key: gic_core::session::Section::review_queue().key,
             sync: None,
             prs: Vec::new(),
         });
@@ -34604,13 +34604,13 @@ fn a_new_release_shows_in_the_header_but_not_over_a_failure() {
     let mut h = Harness::new(IconSet::Unicode).with(normal());
     // Both texts fit whole in an 80-column header (review of #211).
     for text in [
-        "ngt 10.20.30 is out: brew upgrade ngt",
-        "ngt 10.20.30 is out; quit to see the link",
+        "gic 10.20.30 is out: brew upgrade git-console",
+        "gic 10.20.30 is out; quit to see the link",
     ] {
         h.app.update(&Update::NewVersion { text: text.into() });
         assert!(h.screen(80, 24).contains(text), "{}", h.screen(80, 24));
     }
-    let text = "ngt 0.4.0 is out: brew upgrade ngt";
+    let text = "gic 0.4.0 is out: brew upgrade git-console";
     h.app.update(&Update::NewVersion { text: text.into() });
     h.press(KeyCode::Char('j'));
     assert!(!h.screen(120, 24).contains("0.4.0 is out"));
@@ -34644,14 +34644,14 @@ fn one_comment_is_one_comment() {
 }
 
 /// NEX-194: a body that starts with its own "Description" heading (PR
-/// templates) shows the word once, under ngt's label. Another heading
+/// templates) shows the word once, under gic's label. Another heading
 /// stays.
 #[test]
 fn a_description_heading_is_not_shown_twice() {
     let view = |body: &str| {
         let mut v = with_detail(60_000);
         v.body = body.into();
-        v.doc = std::sync::Arc::new(ngt_core::markdown::Doc::parse(body));
+        v.doc = std::sync::Arc::new(gic_core::markdown::Doc::parse(body));
         v
     };
     let screen = opened_with(view("## Description\n\nAdds a mutex.")).screen(120, 40);
@@ -34669,7 +34669,7 @@ fn a_description_heading_is_not_shown_twice() {
 /// threads, each node with its open threads.
 mod xray_view {
     use super::*;
-    use ngt_core::xray::{Commit, CommitFile, CommitFiles, CommitList, Stored};
+    use gic_core::xray::{Commit, CommitFile, CommitFiles, CommitList, Stored};
 
     pub(super) fn oid(c: char) -> String {
         c.to_string().repeat(40)
@@ -34718,8 +34718,8 @@ mod xray_view {
         let file = |path: &str, status: &str, adds| CommitFile {
             path: path.into(),
             previous_path: None,
-            status: ngt_core::diff::FileStatus::parse(status),
-            lines: Some(ngt_core::xray::LineCounts {
+            status: gic_core::diff::FileStatus::parse(status),
+            lines: Some(gic_core::xray::LineCounts {
                 additions: adds,
                 deletions: 1,
             }),
@@ -34783,12 +34783,12 @@ mod xray_view {
             });
             h.screen(200, 50)
         };
-        let own = shown(ngt_proto::AuthorKind::Bot, "dependabot");
+        let own = shown(gic_proto::AuthorKind::Bot, "dependabot");
         assert!(own.contains("dependabot b "), "{own}");
         assert!(!own.contains("dependabot[bot]"), "{own}");
         for (kind, login) in [
-            (ngt_proto::AuthorKind::User, "dependabot"),
-            (ngt_proto::AuthorKind::Bot, "renovate"),
+            (gic_proto::AuthorKind::User, "dependabot"),
+            (gic_proto::AuthorKind::Bot, "renovate"),
         ] {
             let other = shown(kind, login);
             assert!(other.contains("dependabot[bot]"), "{other}");
@@ -34950,7 +34950,7 @@ mod xray_view {
         // `unfolded` ends on the last row: start from the first.
         let at = |keys: &[KeyCode]| {
             let mut h = unfolded(IconSet::Unicode);
-            h.app.set_cursor(ngt_core::config::Cursor::Selection);
+            h.app.set_cursor(gic_core::config::Cursor::Selection);
             let _ = h.screen(80, 24);
             h.press(KeyCode::Char('g'));
             for k in keys {
@@ -35196,7 +35196,7 @@ mod xray_view {
         let id = with_detail(MIN).summary.id;
         h.app.update(&Update::Diff {
             id: id.clone(),
-            diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(diff_view::sample())),
+            diff: std::sync::Arc::new(gic_core::diff::rows::DiffRows::new(diff_view::sample())),
             current: true,
         });
         let screen = h.screen(120, 30);
@@ -35230,7 +35230,7 @@ mod xray_view {
             commands_of(&mut h).iter().any(|c| matches!(
                 c,
                 Command::Prepare {
-                    kind: ngt_core::review::WriteKind::Approve,
+                    kind: gic_core::review::WriteKind::Approve,
                     ..
                 }
             )),
@@ -35239,7 +35239,7 @@ mod xray_view {
     }
 
     fn xray_name() -> &'static str {
-        ngt_tui::components::xray::NAME
+        gic_tui::components::xray::NAME
     }
 
     /// `o` opens the commit under the cursor, also one that left the PR;
@@ -35257,15 +35257,15 @@ mod xray_view {
         assert_eq!(
             browsed(&mut h),
             [
-                ngt_core::web::Page::Commit {
+                gic_core::web::Page::Commit {
                     repo: repo.clone(),
                     oid: oid('a')
                 },
-                ngt_core::web::Page::PrCommits {
+                gic_core::web::Page::PrCommits {
                     repo: repo.clone(),
                     number: 4812,
                 },
-                ngt_core::web::Page::Commit {
+                gic_core::web::Page::Commit {
                     repo,
                     oid: oid('9')
                 },
@@ -35442,7 +35442,7 @@ mod xray_view {
             assert!(head.contains("threads not read"), "{w}: {head}");
         }
         let before: Vec<String> = widths.iter().map(|w| keys(&h, *w)).collect();
-        h.app.update(&Update::Reading(ngt_core::session::Reading {
+        h.app.update(&Update::Reading(gic_core::session::Reading {
             pr: Some(id.clone()),
             ..Default::default()
         }));
@@ -35492,8 +35492,8 @@ mod xray_view {
         let mut h = tree(IconSet::Unicode);
         let mut s = stored();
         if let Some(f) = s.files.get_mut(&oid('b')) {
-            f.files[0].status = ngt_core::diff::FileStatus::Renamed;
-            f.files[0].lines = Some(ngt_core::xray::LineCounts {
+            f.files[0].status = gic_core::diff::FileStatus::Renamed;
+            f.files[0].lines = Some(gic_core::xray::LineCounts {
                 additions: 0,
                 deletions: 0,
             });
@@ -35527,7 +35527,7 @@ mod xray_view {
 
     /// NEX-233: the same PR with versions. A force push replaced 9 (its
     /// CI pending when replaced; a thread was written on it) with a,
-    /// which ann approved and I reviewed; b and c came from pushes ngt
+    /// which ann approved and I reviewed; b and c came from pushes gic
     /// cannot see: a group after v2, with CI, new since my review.
     pub(super) fn versioned() -> Stored {
         versioned_events(1)
@@ -35536,7 +35536,7 @@ mod xray_view {
     /// `versioned` with `total` events GitHub counts: more than the one
     /// listed cuts the timeline (NEX-291).
     pub(super) fn versioned_events(total: u64) -> Stored {
-        use ngt_core::xray::versions::{Review, ReviewState};
+        use gic_core::xray::versions::{Review, ReviewState};
         versioned_with(
             total,
             vec![Review {
@@ -35552,9 +35552,9 @@ mod xray_view {
     /// `versioned_events` with these reviews, all of them listed.
     pub(super) fn versioned_with(
         total: u64,
-        reviews: Vec<ngt_core::xray::versions::Review>,
+        reviews: Vec<gic_core::xray::versions::Review>,
     ) -> Stored {
-        use ngt_core::xray::versions::{
+        use gic_core::xray::versions::{
             CiState, CommitFacts, EventKind, Facts, MyReview, TimelineEvent,
         };
         let mut s = stored();
@@ -35595,7 +35595,7 @@ mod xray_view {
             oid: oid('a'),
             at_ms: NOW - 3 * DAY,
         };
-        s.versions = Some(ngt_core::xray::Versions::derive(list, &facts, None, &mine));
+        s.versions = Some(gic_core::xray::Versions::derive(list, &facts, None, &mine));
         list.versions = Some(facts);
         s
     }
@@ -35697,7 +35697,7 @@ mod xray_view {
     /// A compare that comes while the tree lives shows at once.
     #[test]
     fn a_version_says_its_size_since_the_one_before() {
-        use ngt_core::xray::compare::{Compare, How, Step};
+        use gic_core::xray::compare::{Compare, How, Step};
         let id = with_detail(MIN).summary.id;
         let v2 = |screen: &str| {
             screen
@@ -35833,7 +35833,7 @@ mod xray_view {
     }
 
     /// `versioned` with a base change 2 hours ago (NEX-401), with the
-    /// branch names GitHub gave, or none (stored before ngt read them).
+    /// branch names GitHub gave, or none (stored before gic read them).
     fn retargeted(from: Option<&str>, to: Option<&str>) -> Stored {
         with_base(versioned(), "BRCE_1", NOW - 2 * HOUR, (from, to), false)
     }
@@ -35847,7 +35847,7 @@ mod xray_view {
         (from, to): (Option<&str>, Option<&str>),
         automatic: bool,
     ) -> Stored {
-        use ngt_core::xray::versions::{EventKind, TimelineEvent};
+        use gic_core::xray::versions::{EventKind, TimelineEvent};
         let event = TimelineEvent {
             id: id.into(),
             kind: EventKind::BaseChange,
@@ -35991,7 +35991,7 @@ mod xray_view {
         h.press(KeyCode::Char('o'));
         assert_eq!(
             browsed(&mut h),
-            [ngt_core::web::Page::Pr {
+            [gic_core::web::Page::Pr {
                 repo: "org/api-gateway".into(),
                 number: 4812,
                 files: false,
@@ -36153,7 +36153,7 @@ mod xray_view {
         insta::assert_snapshot!(screen);
     }
 
-    /// NEX-401: a base change stored before ngt read the branch names
+    /// NEX-401: a base change stored before gic read the branch names
     /// says only that the base changed, once; never a name made up. A
     /// base change opens nothing.
     #[test]
@@ -36204,7 +36204,7 @@ mod xray_view {
     /// not taken for one person.
     #[test]
     fn an_unknown_reviewer_is_not_the_ghost_user() {
-        use ngt_core::xray::versions::{Review, ReviewState};
+        use gic_core::xray::versions::{Review, ReviewState};
         let review = |id: &str, author: Option<&str>, state, days| Review {
             id: id.into(),
             author: author.map(Into::into),
@@ -36243,7 +36243,7 @@ mod xray_view {
     #[test]
     fn a_cut_version_row_ends_with_the_ellipsis() {
         let h = versioned_tree(IconSet::Unicode);
-        let ell = ngt_tui::theme::Icons::for_set(IconSet::Unicode).ellipsis;
+        let ell = gic_tui::theme::Icons::for_set(IconSet::Unicode).ellipsis;
         for cols in 60..=140 {
             let screen = h.screen(cols, 30);
             for row in screen.lines().filter(|l| l.contains("v2 aaaaaaa")) {
@@ -36355,7 +36355,7 @@ mod xray_view {
         h.press(KeyCode::Char('o'));
         assert_eq!(
             browsed(&mut h),
-            [ngt_core::web::Page::Commit {
+            [gic_core::web::Page::Commit {
                 repo: "org/api-gateway".into(),
                 oid: oid('a')
             }]
@@ -36373,11 +36373,11 @@ mod xray_view {
 
     /// `versioned` without my review: no version is mine.
     fn versioned_not_reviewed() -> Stored {
-        use ngt_core::xray::versions::MyReview;
+        use gic_core::xray::versions::MyReview;
         let mut s = versioned();
         let list = s.commits.as_ref().unwrap();
         let facts = list.versions.as_ref().unwrap();
-        s.versions = Some(ngt_core::xray::Versions::derive(
+        s.versions = Some(gic_core::xray::Versions::derive(
             list,
             facts,
             None,
@@ -36466,7 +36466,7 @@ mod xray_view {
         );
     }
 
-    /// A list stored before ngt read versions shows flat and says so.
+    /// A list stored before gic read versions shows flat and says so.
     #[test]
     fn a_list_without_versions_says_so() {
         let screen = tree(IconSet::Unicode).screen(120, 24);
@@ -36479,7 +36479,7 @@ mod xray_view {
     /// NEX-233 part 2: two versions compared, files first.
     pub(super) mod compare {
         use super::*;
-        use ngt_core::xray::compare::{Compare, CompareFile, How, Lines};
+        use gic_core::xray::compare::{Compare, CompareFile, How, Lines};
 
         /// The tree with versions, the cursor on the group after v2.
         fn on_group(icons: IconSet) -> Harness {
@@ -36538,7 +36538,7 @@ mod xray_view {
             CompareFile {
                 path: path.into(),
                 previous_path: None,
-                status: ngt_core::diff::FileStatus::parse(status),
+                status: gic_core::diff::FileStatus::parse(status),
                 dir: false,
                 a_blob: Some(oid('1')),
                 b_blob: Some(oid('2')),
@@ -36565,7 +36565,7 @@ mod xray_view {
         /// read yet.
         fn whole_of(
             c: &Compare,
-            read: &[&ngt_core::xray::version_diff::VersionDiff],
+            read: &[&gic_core::xray::version_diff::VersionDiff],
             reading: bool,
         ) -> Update {
             let files = c
@@ -36583,7 +36583,7 @@ mod xray_view {
                 id: with_detail(MIN).summary.id,
                 a: oid('a'),
                 b: oid('c'),
-                whole: std::sync::Arc::new(ngt_core::xray::compare_diff::of(
+                whole: std::sync::Arc::new(gic_core::xray::compare_diff::of(
                     &oid('a'),
                     &oid('c'),
                     files,
@@ -36593,12 +36593,12 @@ mod xray_view {
         }
 
         /// A whole diff of one file, read.
-        fn one(d: &ngt_core::xray::version_diff::VersionDiff) -> Update {
+        fn one(d: &gic_core::xray::version_diff::VersionDiff) -> Update {
             Update::CompareDiff {
                 id: with_detail(MIN).summary.id,
                 a: oid('a'),
                 b: oid('c'),
-                whole: std::sync::Arc::new(ngt_core::xray::compare_diff::of(
+                whole: std::sync::Arc::new(gic_core::xray::compare_diff::of(
                     &oid('a'),
                     &oid('c'),
                     vec![(same_base().files[3].clone(), Some(d.clone()))],
@@ -36610,10 +36610,10 @@ mod xray_view {
         /// The colours of file `d`, found by `job`, as the session sends
         /// them.
         fn colours_of(
-            d: &ngt_core::xray::version_diff::VersionDiff,
-            job: ngt_core::xray::version_diff::ColourJob,
+            d: &gic_core::xray::version_diff::VersionDiff,
+            job: gic_core::xray::version_diff::ColourJob,
         ) -> Update {
-            use ngt_core::xray::compare_diff::{relative, rows_start};
+            use gic_core::xray::compare_diff::{relative, rows_start};
             let start = rows_start(&d.rows, 0).unwrap();
             Update::CompareColours {
                 id: with_detail(MIN).summary.id,
@@ -36629,8 +36629,8 @@ mod xray_view {
 
         /// A versions diff of src/session.rs alone, as `DiffView::versions`
         /// takes it.
-        fn session_only() -> ngt_tui::components::diff::Versions {
-            ngt_tui::components::diff::Versions {
+        fn session_only() -> gic_tui::components::diff::Versions {
+            gic_tui::components::diff::Versions {
                 a: oid('a'),
                 a_label: "v2".into(),
                 b: oid('c'),
@@ -36667,7 +36667,7 @@ mod xray_view {
         /// file shows the size of the PR's own change at each version
         /// (NEX-247).
         fn new_base() -> Compare {
-            use ngt_core::xray::compare::{Own, Size};
+            use gic_core::xray::compare::{Own, Size};
             let mut c = same_base();
             c.how = How::NewBase;
             c.b_base = Some(oid('9'));
@@ -36816,7 +36816,7 @@ mod xray_view {
         /// on my reviewed version, not on the one just before.
         #[test]
         fn the_picker_prefers_my_older_review_to_the_version_before() {
-            use ngt_core::xray::versions::MyReview;
+            use gic_core::xray::versions::MyReview;
             let mut s = versioned();
             let list = s.commits.as_ref().unwrap();
             let facts = list.versions.clone().unwrap();
@@ -36824,7 +36824,7 @@ mod xray_view {
                 oid: oid('9'),
                 at_ms: NOW - 5 * DAY,
             };
-            s.versions = Some(ngt_core::xray::Versions::derive(list, &facts, None, &mine));
+            s.versions = Some(gic_core::xray::Versions::derive(list, &facts, None, &mine));
             assert!(s.versions.as_ref().unwrap().versions[0].mine);
             let mut h = versioned_tree(IconSet::Unicode);
             h.app.update(&Update::Xray {
@@ -36952,13 +36952,13 @@ mod xray_view {
             // The binary is said in the sum, never left out silently
             // (review of #277).
             assert!(
-                screen.contains("4 files · +11 −10 (counted by ngt) · 1 not counted"),
+                screen.contains("4 files · +11 −10 (counted by gic) · 1 not counted"),
                 "{screen}"
             );
             let h = shown(IconSet::Unicode, same_base(), false);
             let screen = h.screen(120, 24);
             assert!(
-                screen.contains("+4 −10 (counted by ngt) · 2 not counted"),
+                screen.contains("+4 −10 (counted by gic) · 2 not counted"),
                 "{screen}"
             );
             assert!(
@@ -37088,7 +37088,7 @@ mod xray_view {
             let mut h = shown(IconSet::Unicode, same_base(), false);
             h.press(KeyCode::Char('j'));
             h.press(KeyCode::Enter);
-            let ell = ngt_tui::theme::Icons::for_set(IconSet::Unicode).ellipsis;
+            let ell = gic_tui::theme::Icons::for_set(IconSet::Unicode).ellipsis;
             for cols in 120..=200 {
                 let screen = h.screen(cols, 30);
                 let top = screen.lines().next().unwrap();
@@ -37126,7 +37126,7 @@ mod xray_view {
             h.press(KeyCode::Char('o'));
             assert_eq!(
                 browsed(&mut h),
-                [ngt_core::web::Page::Range {
+                [gic_core::web::Page::Range {
                     repo: "org/api-gateway".into(),
                     from: oid('a'),
                     to: oid('c'),
@@ -37143,13 +37143,13 @@ mod xray_view {
         /// NEX-233 part 3: the line diff of src/session.rs between v2 and
         /// the group after it, built as the session builds it.
         fn lines_of(
-            old: ngt_core::diff::Blob,
+            old: gic_core::diff::Blob,
         ) -> (
-            ngt_core::xray::version_diff::VersionDiff,
-            Option<ngt_core::xray::version_diff::ColourJob>,
+            gic_core::xray::version_diff::VersionDiff,
+            Option<gic_core::xray::version_diff::ColourJob>,
         ) {
-            use ngt_core::diff::Blob;
-            use ngt_core::xray::version_diff::{Text, build};
+            use gic_core::diff::Blob;
+            use gic_core::xray::version_diff::{Text, build};
             let f = file("src/session.rs", "modified", counted(4, 1), None);
             let new = "use std::time::Duration;\n\n/// How long a session waits.\npub const WAIT: Duration = Duration::from_secs(30);\n\npub struct Session {\n    id: u64,\n    name: String,\n    started_ms: i64,\n    retries: u32,\n}\n\nimpl Session {\n    pub fn new(id: u64, name: String) -> Self {\n        Self { id, name, started_ms: 0, retries: 0 }\n    }\n}\n";
             build(
@@ -37164,8 +37164,8 @@ mod xray_view {
             )
         }
 
-        fn old_session() -> ngt_core::diff::Blob {
-            ngt_core::diff::Blob::Text(
+        fn old_session() -> gic_core::diff::Blob {
+            gic_core::diff::Blob::Text(
                 "use std::time::Duration;\n\n/// How long a session waits.\npub const WAIT: Duration = Duration::from_secs(10);\n\npub struct Session {\n    id: u64,\n    name: String,\n    started_ms: i64,\n}\n\nimpl Session {\n    pub fn new(id: u64, name: String) -> Self {\n        Self { id, name, started_ms: 0 }\n    }\n}\n"
                     .into(),
             )
@@ -37182,8 +37182,8 @@ mod xray_view {
         fn lines_shown(
             icons: IconSet,
             (diff, job): (
-                ngt_core::xray::version_diff::VersionDiff,
-                Option<ngt_core::xray::version_diff::ColourJob>,
+                gic_core::xray::version_diff::VersionDiff,
+                Option<gic_core::xray::version_diff::ColourJob>,
             ),
         ) -> Harness {
             let mut h = shown(icons, same_base(), false);
@@ -37279,9 +37279,9 @@ mod xray_view {
 
         /// The other files of `same_base()`, read: the logo a binary, the
         /// lock added, old.rs removed.
-        fn others_read() -> Vec<ngt_core::xray::version_diff::VersionDiff> {
-            use ngt_core::diff::Blob;
-            use ngt_core::xray::version_diff::{Text, build};
+        fn others_read() -> Vec<gic_core::xray::version_diff::VersionDiff> {
+            use gic_core::diff::Blob;
+            use gic_core::xray::version_diff::{Text, build};
             let c = same_base();
             let read = |i: usize, old: Text, new: Text| {
                 build(
@@ -37332,7 +37332,7 @@ mod xray_view {
             h.press(KeyCode::Char('{'));
             let screen = h.screen(120, 24);
             assert!(file_on_top(&mut h).contains("src/old.rs"), "{screen}");
-            let ell = ngt_tui::theme::Icons::for_set(IconSet::Unicode).ellipsis;
+            let ell = gic_tui::theme::Icons::for_set(IconSet::Unicode).ellipsis;
             assert!(
                 screen.contains(&format!("Reading this file{ell}")),
                 "{screen}"
@@ -37389,8 +37389,8 @@ mod xray_view {
         /// not match the diff, or there is none (review of #283).
         #[test]
         fn e_says_why_no_lines_show_around_a_hunk() {
-            use ngt_core::diff::{Blob, FileText};
-            use ngt_core::xray::version_diff::{Text, build};
+            use gic_core::diff::{Blob, FileText};
+            use gic_core::xray::version_diff::{Text, build};
             let old: String = (1..=30).map(|i| format!("line {i}\n")).collect();
             let new = old.replace("line 15\n", "line fifteen\n");
             let f = file("src/session.rs", "modified", counted(1, 1), None);
@@ -37433,8 +37433,8 @@ mod xray_view {
         /// host ID (review of #283: only the guard stands in the way).
         #[test]
         fn a_versions_diff_with_a_host_id_offers_no_writes() {
-            use ngt_tui::components::Component;
-            use ngt_tui::components::diff::DiffView;
+            use gic_tui::components::Component;
+            use gic_tui::components::diff::DiffView;
             let pr = with_detail(MIN);
             let mut view = DiffView::versions(pr.summary.clone(), session_only(), None)
                 .with_node_id(Some(pr.node_id.clone()));
@@ -37496,14 +37496,14 @@ mod xray_view {
             h.press(KeyCode::Char('o'));
             assert_eq!(
                 browsed(&mut h),
-                [ngt_core::web::Page::Range {
+                [gic_core::web::Page::Range {
                     repo: "org/api-gateway".into(),
                     from: oid('a'),
                     to: oid('c'),
                 }]
             );
             // An answer for other versions, or for other files (NEX-149).
-            let binary = lines_of(ngt_core::diff::Blob::Binary).0;
+            let binary = lines_of(gic_core::diff::Blob::Binary).0;
             let Update::CompareDiff { id, a, whole, .. } = whole_of(&same_base(), &[&binary], true)
             else {
                 unreachable!()
@@ -37525,7 +37525,7 @@ mod xray_view {
             let screen = h.screen(160, 24);
             assert!(screen.contains("versions in the cache"), "{screen}");
             // A binary: a note, no "+0 −0".
-            let h = lines_shown(IconSet::Unicode, lines_of(ngt_core::diff::Blob::Binary));
+            let h = lines_shown(IconSet::Unicode, lines_of(gic_core::diff::Blob::Binary));
             let screen = h.screen(120, 24);
             assert!(screen.contains("binary file"), "{screen}");
             assert!(!screen.contains("+0"), "{screen}");
@@ -37574,7 +37574,7 @@ mod xray_view {
         /// v17..v18 in shape): the files the same at both heads and the
         /// base's own fold; the header gives the answer.
         fn rebase_only() -> Compare {
-            use ngt_core::xray::compare::{Own, Size};
+            use gic_core::xray::compare::{Own, Size};
             let mut c = new_base();
             let size = |additions, deletions| Size {
                 additions,
@@ -37646,7 +37646,7 @@ mod xray_view {
         /// out; a note-only patch of patches drops the marks' legend.
         #[test]
         fn own_change_rows_say_what_they_hold() {
-            use ngt_core::xray::compare::{Own, Size};
+            use gic_core::xray::compare::{Own, Size};
             let mut c = new_base();
             let mut same_head = file(
                 "src/upstreamed.rs",
@@ -37718,7 +37718,7 @@ mod xray_view {
                     .contains("+5 −2 (was +2 −1) · not known if it changed: no patch from GitHub"),
                 "{screen}"
             );
-            // Stored before ngt read the own changes: no total.
+            // Stored before gic read the own changes: no total.
             let mut unread = c.clone();
             unread.own_complete = None;
             let screen = shown(IconSet::Unicode, unread, false).screen(140, 24);
@@ -37741,10 +37741,10 @@ mod xray_view {
                 row_of(&screen, "src/session.rs").contains("not counted: GitHub's list was cut")
             );
             // A version GitHub sends no patch for: the note, no legend.
-            use ngt_core::xray::interdiff::{Patch, build};
+            use gic_core::xray::interdiff::{Patch, build};
             let f = file("src/session.rs", "modified", Lines::NotCounted, Some(false));
             let one = Patch::Hunks(
-                ngt_core::xray::version_diff::hunks(
+                gic_core::xray::version_diff::hunks(
                     "a\n",
                     "b\n",
                     std::time::Duration::from_secs(5),
@@ -37780,8 +37780,8 @@ mod xray_view {
         /// comment next to the PR's lines; v3 made the field a `u8` and
         /// added a method.
         fn changes_of() -> (
-            ngt_core::xray::version_diff::VersionDiff,
-            Option<ngt_core::xray::version_diff::ColourJob>,
+            gic_core::xray::version_diff::VersionDiff,
+            Option<gic_core::xray::version_diff::ColourJob>,
         ) {
             let a_base = "use std::time::Duration;\n\n/// How long a session waits.\npub const WAIT: Duration = Duration::from_secs(10);\n\npub struct Session {\n    id: u64,\n    name: String,\n    started_ms: i64,\n}\n\nimpl Session {\n    pub fn new(id: u64, name: String) -> Self {\n        Self { id, name, started_ms: 0 }\n    }\n}\n";
             let a = a_base
@@ -37807,21 +37807,21 @@ mod xray_view {
             let f = file("src/session.rs", "modified", Lines::NotCounted, Some(false));
             // Each version's own change, as GitHub's compare sends it.
             let own = |old: &str, new: &str| {
-                let h = ngt_core::xray::version_diff::hunks(
+                let h = gic_core::xray::version_diff::hunks(
                     old,
                     new,
                     std::time::Duration::from_secs(30),
                 )
                 .unwrap();
-                let size = ngt_core::xray::compare::Size {
+                let size = gic_core::xray::compare::Size {
                     additions: h.additions,
                     deletions: h.deletions,
                 };
-                (ngt_core::xray::interdiff::Patch::Hunks(h.hunks), Some(size))
+                (gic_core::xray::interdiff::Patch::Hunks(h.hunks), Some(size))
             };
             let (pa, sa) = own(a_base, &a);
             let (pb, sb) = own(&b_base, &b);
-            ngt_core::xray::interdiff::build(
+            gic_core::xray::interdiff::build(
                 &f,
                 &oid('a'),
                 &oid('c'),
@@ -37873,13 +37873,13 @@ mod xray_view {
         /// line's colour. `palette`: the colour-blind one turns green
         /// into blue.
         fn changes_painted(palette: Palette) -> String {
-            use ngt_tui::components::diff::DiffView;
+            use gic_tui::components::diff::DiffView;
             let (diff, job) = changes_of();
             let mut h =
                 Harness::themed(Theme::new(IconSet::Unicode, true).palette(palette)).with(normal());
             let pr = with_detail(MIN);
             h.app
-                .handle_action(ngt_tui::action::Action::Push(Box::new(DiffView::versions(
+                .handle_action(gic_tui::action::Action::Push(Box::new(DiffView::versions(
                     pr.summary.clone(),
                     session_only(),
                     None,
@@ -37892,11 +37892,11 @@ mod xray_view {
 
         /// A versions diff, on top of the list.
         pub(in super::super) fn session_diff() -> Harness {
-            use ngt_tui::components::diff::DiffView;
+            use gic_tui::components::diff::DiffView;
             let mut h = Harness::new(IconSet::Unicode).with(normal());
             let view = DiffView::versions(with_detail(MIN).summary, session_only(), None);
             h.app
-                .handle_action(ngt_tui::action::Action::Push(Box::new(view)));
+                .handle_action(gic_tui::action::Action::Push(Box::new(view)));
             h.app.update(&one(&changes_of().0));
             h
         }
@@ -37905,13 +37905,13 @@ mod xray_view {
         /// limit): the lines show plain, and the header says why.
         #[test]
         fn a_failed_colour_read_says_why() {
-            use ngt_tui::components::diff::DiffView;
+            use gic_tui::components::diff::DiffView;
             let (mut diff, _) = changes_of();
             diff.colour_error = Some("rate limited by GitHub".into());
             let mut h = Harness::themed(Theme::new(IconSet::Unicode, true)).with(normal());
             let pr = with_detail(MIN);
             h.app
-                .handle_action(ngt_tui::action::Action::Push(Box::new(DiffView::versions(
+                .handle_action(gic_tui::action::Action::Push(Box::new(DiffView::versions(
                     pr.summary.clone(),
                     session_only(),
                     None,
@@ -37985,8 +37985,8 @@ mod xray_view {
             // Its hunk rows are not the file's: no lines around them to
             // show (`e`, `E` are not offered), and no writes even with the
             // PR's host ID.
-            use ngt_tui::components::Component;
-            use ngt_tui::components::diff::DiffView;
+            use gic_tui::components::Component;
+            use gic_tui::components::diff::DiffView;
             let pr = with_detail(MIN);
             let mut view = DiffView::versions(pr.summary.clone(), session_only(), None)
                 .with_node_id(Some(pr.node_id.clone()));
@@ -38021,7 +38021,7 @@ mod xray_view {
 /// NEX-231: the TUI review of 2026-10-24.
 mod review_fixes {
     use super::*;
-    use ngt_core::grammar::PrTarget;
+    use gic_core::grammar::PrTarget;
 
     /// The header's top line: messages and freshness.
     fn top(h: &Harness, w: u16) -> String {
@@ -38279,7 +38279,7 @@ mod review_fixes {
 /// GitHub allows it. Each sends the PR view's `Prepare`.
 mod diff_writes {
     use super::*;
-    use ngt_core::review::{WriteKind, WriteTarget};
+    use gic_core::review::{WriteKind, WriteTarget};
 
     /// The PR as the user sees it, with its head at the diff's head, and
     /// `change` made to its first thread.
@@ -38312,7 +38312,7 @@ mod diff_writes {
             .expect("d asks for the diff");
         h.app.update(&Update::Diff {
             id,
-            diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(diff_view::sample())),
+            diff: std::sync::Arc::new(gic_core::diff::rows::DiffRows::new(diff_view::sample())),
             current: true,
         });
         let _ = commands_of(&mut h);
@@ -38572,7 +38572,7 @@ mod diff_writes {
             .expect("d asks for the diff");
         h.app.update(&Update::Diff {
             id,
-            diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(diff_view::sample())),
+            diff: std::sync::Arc::new(gic_core::diff::rows::DiffRows::new(diff_view::sample())),
             current: true,
         });
         let _ = h.screen(80, 24);
@@ -38634,12 +38634,12 @@ mod diff_writes {
 /// NEX-234: `:xray path`, one path in foldable sections.
 mod xray_path_view {
     use super::*;
-    use ngt_core::landed::{Ci, LandedRow, PrLink, Release, RevertLink};
-    use ngt_core::overlap::{Files, Input, Why};
-    use ngt_core::xray::path::{
+    use gic_core::landed::{Ci, LandedRow, PrLink, Release, RevertLink};
+    use gic_core::overlap::{Files, Input, Why};
+    use gic_core::xray::path::{
         Ask, MergedPr, OwnersFile, PathKind, Review, Stored, StoredFacts, View, Window, build,
     };
-    use ngt_proto::Mergeable;
+    use gic_proto::Mergeable;
 
     pub(super) const PATH: &str = "src/session/refresh.rs";
 
@@ -38667,7 +38667,7 @@ mod xray_path_view {
         MergedPr {
             number,
             title: format!("Session change {number}"),
-            author_kind: ngt_proto::AuthorKind::User,
+            author_kind: gic_proto::AuthorKind::User,
             author: Some(
                 if number.is_multiple_of(2) {
                     "lena-s"
@@ -38682,7 +38682,7 @@ mod xray_path_view {
             files_total: total,
             reviews: vec![Review {
                 login: Some("sam".into()),
-                kind: ngt_proto::AuthorKind::User,
+                kind: gic_proto::AuthorKind::User,
                 state: "APPROVED".into(),
                 at_ms: Some(NOW - ago - HOUR),
             }],
@@ -38726,11 +38726,11 @@ mod xray_path_view {
                 RevertLink::None
             },
             revert: if reverted {
-                ngt_core::landed::RevertState::Reverted
+                gic_core::landed::RevertState::Reverted
             } else {
-                ngt_core::landed::RevertState::None
+                gic_core::landed::RevertState::None
             },
-            retention: ngt_core::ci::Retention::default(),
+            retention: gic_core::ci::Retention::default(),
             pr_facts: None,
             size: None,
             ci_on: None,
@@ -38783,7 +38783,7 @@ mod xray_path_view {
         let co = [PATH, "tests/session.rs", "src/session/store.rs"];
         let mut bot = merged(33, 3 * DAY, &co, 3);
         bot.author = Some("dependabot".into());
-        bot.author_kind = ngt_proto::AuthorKind::Bot;
+        bot.author_kind = gic_proto::AuthorKind::Bot;
         let prs = vec![
             merged(31, 2 * HOUR, &co, 3),
             merged(32, DAY, &co, 3),
@@ -38857,7 +38857,7 @@ mod xray_path_view {
         assert!(cut_cells(&h.screen(159, 50), "A very") > 72);
     }
 
-    /// NEX-456: a title that writes ngt's own tag does not look like it.
+    /// NEX-456: a title that writes gic's own tag does not look like it.
     #[test]
     fn a_title_cannot_draw_a_tag_on_a_path() {
         let mut v = view();
@@ -39070,13 +39070,13 @@ mod xray_path_view {
         insta::assert_snapshot!(super::diff_view::painted(&h, 120, 40));
     }
 
-    /// NEX-285: a merged PR's landed CI in ngt's words, as the open PRs'
+    /// NEX-285: a merged PR's landed CI in gic's words, as the open PRs'
     /// and landed's: never core's short words (`fail`, `pass`).
     /// #662: a release not known, a repo with none and a pre-release are
     /// said; before, they read as nothing to say.
     #[test]
     fn every_placement_of_a_merged_pr_is_said() {
-        use ngt_core::landed::RevertState;
+        use gic_core::landed::RevertState;
         let pre = Release::Tag {
             name: "v9.0.0-rc".into(),
             prerelease: true,
@@ -39124,8 +39124,8 @@ mod xray_path_view {
             let row = v.merged.rows[0].landed.as_mut().unwrap();
             (row.ci, row.release, row.revert) = (Ci::Pass, release, revert);
             row.reverted_by = match revert {
-                RevertState::None | RevertState::NotKnown => ngt_core::landed::RevertLink::None,
-                _ => ngt_core::landed::RevertLink::Commit {
+                RevertState::None | RevertState::NotKnown => gic_core::landed::RevertLink::None,
+                _ => gic_core::landed::RevertLink::Commit {
                     oid: "f".repeat(40),
                     pr: PrLink::Pr(7),
                 },
@@ -39136,7 +39136,7 @@ mod xray_path_view {
     }
 
     #[test]
-    fn merged_prs_say_ci_in_ngts_words() {
+    fn merged_prs_say_ci_in_gics_words() {
         let screen = shown(IconSet::Unicode).screen(200, 50);
         assert!(screen.contains("CI failing · reverted"), "{screen}");
         assert!(screen.contains("CI running · not released"), "{screen}");
@@ -39188,7 +39188,7 @@ mod xray_path_view {
         h.press(KeyCode::Enter);
         assert!(commands_of(&mut h).iter().any(|c| matches!(
             c,
-            Command::Find(ngt_core::grammar::PrTarget::Ref { number: 31, full_name, .. }) if full_name == "org/api-gateway"
+            Command::Find(gic_core::grammar::PrTarget::Ref { number: 31, full_name, .. }) if full_name == "org/api-gateway"
         )));
 
         let mut h = shown(IconSet::Unicode);
@@ -39234,7 +39234,7 @@ mod xray_path_view {
         assert!(
             cmds.iter().any(|c| matches!(
                 c,
-                Command::Find(ngt_core::grammar::PrTarget::Ref { number: 32, .. })
+                Command::Find(gic_core::grammar::PrTarget::Ref { number: 32, .. })
             )),
             "{cmds:?}"
         );
@@ -39406,7 +39406,7 @@ mod back_reads_again {
         let mut s = stored();
         s.open.remove(0);
         h.app.update(&Update::XrayPath {
-            view: std::sync::Arc::new(ngt_core::xray::path::build(&ask(), &s, NOW)),
+            view: std::sync::Arc::new(gic_core::xray::path::build(&ask(), &s, NOW)),
             reading: false,
         });
         let screen = h.screen(120, 40);
@@ -39437,7 +39437,7 @@ mod back_reads_again {
             }
         }
         h.app.update(&Update::XrayPath {
-            view: std::sync::Arc::new(ngt_core::xray::path::build(&asked, &s, NOW)),
+            view: std::sync::Arc::new(gic_core::xray::path::build(&asked, &s, NOW)),
             reading: false,
         });
         let _ = h.screen(120, 40);
@@ -39469,7 +39469,7 @@ mod back_reads_again {
 /// Without the colours it falls back to reverse video and dim text.
 #[test]
 fn the_list_takes_its_tones_from_the_terminal() {
-    use ngt_tui::theme::{Background, Colours};
+    use gic_tui::theme::{Background, Colours};
     use ratatui::style::{Color, Modifier};
     let draw = |theme: Theme| {
         let h = Harness::themed(theme).with(normal());
@@ -39674,7 +39674,7 @@ fn a_key_no_row_can_use_drops_out() {
 mod header_size {
     use super::*;
     use crossterm::event::KeyModifiers;
-    use ngt_tui::keys::{Entry, Hint};
+    use gic_tui::keys::{Entry, Hint};
 
     fn ctrl_e(h: &mut Harness) {
         h.app
@@ -39802,13 +39802,13 @@ mod header_size {
         let start = |icons, first_starts| {
             let mut h = Harness::new(icons).with(normal());
             // A new `App`, as a new start: the harness told its own the
-            // choices of a user who knows ngt.
+            // choices of a user who knows gic.
             let (tx, commands) = mpsc::channel(8);
             let theme = Theme::new(icons, false);
-            h.app = App::new(theme, ngt_core::session::Section::defaults(), tx);
+            h.app = App::new(theme, gic_core::session::Section::defaults(), tx);
             h.commands = commands;
             h.app.set_now(NOW);
-            let prefs = ngt_core::prefs::Prefs {
+            let prefs = gic_core::prefs::Prefs {
                 first_starts,
                 ..Default::default()
             };
@@ -39823,7 +39823,7 @@ mod header_size {
             h.press(KeyCode::Char('j'));
             assert!(h.screen(80, 24).contains(words), "a move keeps it");
             // The choices can come again: one start counts once.
-            let again = ngt_core::prefs::Prefs::default();
+            let again = gic_core::prefs::Prefs::default();
             h.app.update(&Update::Prefs(again));
             assert!(h.screen(80, 24).contains(words));
             h.press(KeyCode::Char('k'));
@@ -39847,19 +39847,19 @@ mod header_size {
         assert!(!h.screen(80, 24).contains(words), "b's choices come next");
         h.press(KeyCode::Char('?'));
         h.app
-            .update(&Update::Prefs(ngt_core::prefs::Prefs::default()));
+            .update(&Update::Prefs(gic_core::prefs::Prefs::default()));
         h.press(KeyCode::Esc);
         assert!(!h.screen(80, 24).contains(words));
         assert!(commands_of(&mut h).contains(&count(true)));
         // Another account has its own count.
         h.app.update(&account("c@github.com", Some("b@github.com")));
         h.app
-            .update(&Update::Prefs(ngt_core::prefs::Prefs::default()));
+            .update(&Update::Prefs(gic_core::prefs::Prefs::default()));
         assert!(h.with(normal()).screen(80, 24).contains(words), "c is new");
         let mut h = start(IconSet::Unicode, 2);
         assert!(h.screen(80, 24).contains(words), "the third start");
         assert!(!h.screen(80, 10).contains(words), "no room for it");
-        h = start(IconSet::Unicode, ngt_core::prefs::FIRST_STARTS);
+        h = start(IconSet::Unicode, gic_core::prefs::FIRST_STARTS);
         assert!(!h.screen(80, 24).contains(words), "the fourth start");
         assert!(!commands_of(&mut h).contains(&count(false)));
         for (name, icons, w, rows) in [
@@ -40363,7 +40363,7 @@ mod context_facts {
 
     #[test]
     fn the_xrays_unread_facts_are_not_known() {
-        // A list stored before ngt read versions.
+        // A list stored before gic read versions.
         assert_eq!(
             facts(&xray_view::tree(IconSet::Unicode))[1],
             "versions not known"
@@ -40527,7 +40527,7 @@ mod context_facts {
         d.asked_at_ms = Some(NOW - 17 * HOUR);
         s.queue.rows[1]
             .reasons
-            .push(ngt_core::next::Reason::ReviewRequested);
+            .push(gic_core::next::Reason::ReviewRequested);
         let mut h = next_view::opened(IconSet::Unicode);
         next_view::answered(&mut h, s, false, None);
         assert_eq!(facts(&h)[1], "oldest   waits 17h, 1 ?");
@@ -40609,7 +40609,7 @@ mod context_facts {
         let mut h = diff_view::diff_open(IconSet::Unicode);
         h.app.update(&Update::Diff {
             id: queue()[0].id.clone(),
-            diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(diff_view::sample())),
+            diff: std::sync::Arc::new(gic_core::diff::rows::DiffRows::new(diff_view::sample())),
             current: false,
         });
         assert_eq!(facts(&h)[0], "files    5, old head");
@@ -40641,15 +40641,15 @@ mod context_facts {
     }
 }
 
-/// Screens in colour for design review (NEX-251): `NGT_SHOTS=<dir> cargo
-/// test -p ngt-tui --test render -- --ignored shots` writes HTML pages
+/// Screens in colour for design review (NEX-251): `GIC_SHOTS=<dir> cargo
+/// test -p gic-tui --test render -- --ignored shots` writes HTML pages
 /// of real frames with the terminal's tones, as on iTerm2's dark and
-/// Terminal.app's light defaults. `NGT_SHOTS_THEME=<name>` draws them in
+/// Terminal.app's light defaults. `GIC_SHOTS_THEME=<name>` draws them in
 /// a built-in theme instead (NEX-306). Text snapshots cannot show colour.
 mod shots {
     use super::*;
-    use ngt_core::config::ThemeName;
-    use ngt_tui::theme::{Background, Colours};
+    use gic_core::config::ThemeName;
+    use gic_tui::theme::{Background, Colours};
     use ratatui::style::{Color, Modifier};
 
     /// A terminal's default colours: fg, bg, then ANSI 0–15.
@@ -40786,12 +40786,12 @@ mod shots {
             .look(look(), false)
     }
 
-    /// `NGT_SHOTS_THEME`: a built-in theme by its config name (NEX-306);
+    /// `GIC_SHOTS_THEME`: a built-in theme by its config name (NEX-306);
     /// the terminal's own colours without it.
     // A review tool, not the render path.
     #[allow(clippy::disallowed_methods)]
     fn look() -> ThemeName {
-        let name = std::env::var("NGT_SHOTS_THEME").unwrap_or_default();
+        let name = std::env::var("GIC_SHOTS_THEME").unwrap_or_default();
         ThemeName::ALL
             .into_iter()
             .find(|t| t.name() == name)
@@ -40901,7 +40901,7 @@ mod shots {
                 runs_view::with(runs_view::unread())
             }),
             view("landing no runs", &|| {
-                let none = ngt_core::landed::Ci::NoRuns;
+                let none = gic_core::landed::Ci::NoRuns;
                 runs_view::with(runs_view::landing(vec![], none))
             }),
             view("x-ray", &|| xray_view::unfolded(IconSet::Unicode)),
@@ -40923,7 +40923,7 @@ mod shots {
             popup("reviewer picker", &|| {
                 let mut h = writes::loaded();
                 h.press(KeyCode::Char('R'));
-                let r = |login: &str| ngt_core::review::Reviewer {
+                let r = |login: &str| gic_core::review::Reviewer {
                     login: login.into(),
                     id: format!("U_{login}"),
                 };
@@ -41005,11 +41005,11 @@ mod shots {
     }
 
     #[test]
-    #[ignore = "writes HTML for design review; set NGT_SHOTS"]
+    #[ignore = "writes HTML for design review; set GIC_SHOTS"]
     // A review tool, not the render path: it writes its pages to disk.
     #[allow(clippy::disallowed_methods)]
     fn shots() {
-        let Ok(dir) = std::env::var("NGT_SHOTS") else {
+        let Ok(dir) = std::env::var("GIC_SHOTS") else {
             return;
         };
         std::fs::create_dir_all(&dir).unwrap();
@@ -41096,7 +41096,7 @@ mod shots {
                 (
                     "failed sync",
                     Harness::themed(themed(p)).with(SectionView {
-                        key: ngt_core::session::Section::review_queue().key,
+                        key: gic_core::session::Section::review_queue().key,
                         sync: Some(synced(14 * MIN, Some("rate limited (403)"))),
                         prs: queue(),
                     }),
@@ -41147,7 +41147,7 @@ mod shots {
 /// bold, details muted, rules in the rule tone, one kind of tabs.
 mod one_look {
     use super::*;
-    use ngt_tui::theme::{Background, Colours};
+    use gic_tui::theme::{Background, Colours};
     use ratatui::buffer::{Buffer, Cell};
     use ratatui::style::{Color, Modifier};
 
@@ -41284,7 +41284,7 @@ mod one_look {
 
         let mut view = with_detail(MIN);
         view.body = "Before the rule.\n\n---\n\nAfter the rule.".into();
-        view.doc = std::sync::Arc::new(ngt_core::markdown::Doc::parse(&view.body));
+        view.doc = std::sync::Arc::new(gic_core::markdown::Doc::parse(&view.body));
         let h = in_theme(t, || opened_with(view));
         let buf = draw(&h, 120, 30);
         for cell in cells(&buf, "#4812 · open · by mkoenig") {
@@ -41356,7 +41356,7 @@ mod one_look {
 /// NEX-254: the PR list as the first slice of the new design.
 mod list_slice {
     use super::*;
-    use ngt_tui::theme::{Background, Colours};
+    use gic_tui::theme::{Background, Colours};
     use ratatui::buffer::Buffer;
     use ratatui::style::Modifier;
 
@@ -41539,7 +41539,7 @@ mod list_slice {
         p.is_draft = true;
         p.seen_ms = Some(NOW - 3 * 60 * MIN);
         let h = Harness::themed(toned()).with(SectionView {
-            key: ngt_core::session::Section::review_queue().key,
+            key: gic_core::session::Section::review_queue().key,
             sync: Some(synced(MIN, None)),
             prs: vec![p],
         });
@@ -41555,7 +41555,7 @@ mod list_slice {
     #[test]
     fn the_banner_says_why_first() {
         let h = Harness::new(IconSet::Unicode).with(SectionView {
-            key: ngt_core::session::Section::review_queue().key,
+            key: gic_core::session::Section::review_queue().key,
             sync: Some(synced(14 * MIN, Some("rate limited (403)"))),
             prs: queue(),
         });
@@ -41872,9 +41872,9 @@ mod preview {
         assert_eq!(asked(&mut h), [queue()[0].id.clone()]);
     }
 
-    fn long_doc() -> std::sync::Arc<ngt_core::markdown::Doc> {
+    fn long_doc() -> std::sync::Arc<gic_core::markdown::Doc> {
         let text: String = (1..=60).map(|n| format!("line {n}\n\n")).collect();
-        std::sync::Arc::new(ngt_core::markdown::Doc::parse(&text))
+        std::sync::Arc::new(gic_core::markdown::Doc::parse(&text))
     }
 
     /// `J` and `K` scroll the preview and stop at its end; the list's
@@ -41966,7 +41966,7 @@ mod preview {
         assert!(!h.screen(200, 50).contains("── DESCRIPTION"));
         let mut pr = for_the_head();
         pr.body = "Came while hidden.".into();
-        pr.doc = std::sync::Arc::new(ngt_core::markdown::Doc::parse(&pr.body));
+        pr.doc = std::sync::Arc::new(gic_core::markdown::Doc::parse(&pr.body));
         h.app.update(&Update::Preview {
             id: queue()[0].id.clone(),
             pr: Some(Box::new(pr.into())),
@@ -42017,7 +42017,7 @@ mod preview {
 /// as the list's: from 120x30, `p`, `J`/`K`, the wait label.
 mod feed_preview {
     use super::*;
-    use ngt_core::session::PrNumber;
+    use gic_core::session::PrNumber;
 
     fn number(repo: &str, n: u64) -> PrNumber {
         PrNumber {
@@ -42065,7 +42065,7 @@ mod feed_preview {
         let body =
             "The refresh held the lock across the await, so a second refresh waited for the first.";
         v.body = body.into();
-        v.doc = std::sync::Arc::new(ngt_core::markdown::Doc::parse(body));
+        v.doc = std::sync::Arc::new(gic_core::markdown::Doc::parse(body));
         v
     }
 
@@ -42228,7 +42228,7 @@ mod feed_preview {
         assert!(before.contains(" Size    +120 −30 · 4 files"), "{before}");
         asked(&mut h);
         let mut read = merged();
-        read.summary.details.as_mut().unwrap().size = Some(ngt_core::cache::Size {
+        read.summary.details.as_mut().unwrap().size = Some(gic_core::cache::Size {
             additions: 120,
             deletions: 30,
             changed_files: 4,
@@ -42303,7 +42303,7 @@ mod feed_preview {
         insta::assert_snapshot!(screen);
     }
 
-    /// NEX-314: the preview of a push to a PR ngt knows names `i`; a
+    /// NEX-314: the preview of a push to a PR gic knows names `i`; a
     /// merge's does not.
     #[test]
     fn the_preview_of_a_push_names_i() {
@@ -42447,7 +42447,7 @@ mod feed_preview {
     fn long() -> PrView {
         let mut v = merged();
         let text: String = (1..=60).map(|n| format!("line {n}\n\n")).collect();
-        v.doc = std::sync::Arc::new(ngt_core::markdown::Doc::parse(&text));
+        v.doc = std::sync::Arc::new(gic_core::markdown::Doc::parse(&text));
         v
     }
 
@@ -42677,7 +42677,7 @@ mod feed_preview {
         assert!(p.contains("Reading the runs"), "{p}");
         h.app.update(&Update::LandingRuns(super::runs_view::red()));
         // The runs view's answer for another commit changes nothing.
-        let other = ngt_core::landed::LandingRuns {
+        let other = gic_core::landed::LandingRuns {
             oid: "d".repeat(40),
             ..(*super::runs_view::red()).clone()
         };
@@ -42706,7 +42706,7 @@ mod feed_preview {
             oid: "a".repeat(40),
         };
         assert_eq!(asked(&mut h), [commit]);
-        let runs = ngt_core::landed::LandingRuns {
+        let runs = gic_core::landed::LandingRuns {
             repo: "cli/cli".into(),
             oid: "a".repeat(40),
             headline: Some("Release the lock before the await".into()),
@@ -42737,7 +42737,7 @@ mod feed_preview {
             runs.landed_at_ms = None;
             runs.headline = None;
             runs.runs.clear();
-            runs.ci = ngt_core::landed::Ci::Unknown;
+            runs.ci = gic_core::landed::Ci::Unknown;
             runs.complete = false;
             h.app
                 .update(&Update::LandingRuns(std::sync::Arc::new(runs.clone())));
@@ -42783,7 +42783,7 @@ mod feed_preview {
             board.retried.clear();
             board.red.truncate(1);
             if !with_pr {
-                board.red[0].tip.pr = ngt_core::landed::PrLink::None;
+                board.red[0].tip.pr = gic_core::landed::PrLink::None;
             }
             let mut h = super::ci_board::asked(IconSet::Unicode);
             h.app
@@ -42812,7 +42812,7 @@ mod feed_preview {
             found.hits.clear();
             found.commits.truncate(1);
             if !with_pr {
-                found.commits[0].pr = ngt_core::landed::PrLink::None;
+                found.commits[0].pr = gic_core::landed::PrLink::None;
             }
             let mut h = super::search_view::shown(IconSet::Unicode);
             super::search_view::answered(&mut h, 1, found.clone());
@@ -42839,7 +42839,7 @@ mod feed_preview {
             let mut h = landed(200, 50, icons);
             let mut v = merged();
             v.summary.fetched_at_ms = NOW - 5 * MIN;
-            v.doc = std::sync::Arc::new(ngt_core::markdown::Doc::parse("Stored description"));
+            v.doc = std::sync::Arc::new(gic_core::markdown::Doc::parse("Stored description"));
             answer(&mut h, number("cli/cli", 14437), Some(v));
             for from_host in [false, true] {
                 h.app.update(&Update::PreviewNumberFailed {
@@ -42883,7 +42883,7 @@ mod feed_preview {
         for icons in [IconSet::Unicode, IconSet::Ascii] {
             let mut h = landed(200, 50, icons);
             let pr = number("cli/cli", 14437);
-            let want = ngt_core::cache::PrefetchWant::Number {
+            let want = gic_core::cache::PrefetchWant::Number {
                 repo: pr.repo.clone(),
                 number: pr.number,
             };
@@ -42908,7 +42908,7 @@ mod feed_preview {
                 "cached data is not host recovery: {reread}"
             );
             h.app.update(&Update::PreviewRefresh {
-                want: ngt_core::cache::PrefetchWant::Number {
+                want: gic_core::cache::PrefetchWant::Number {
                     repo: "cli/cli".into(),
                     number: 999,
                 },
@@ -42930,7 +42930,7 @@ mod feed_preview {
                 let pr = number("cli/cli", 14437);
                 assert_eq!(asked(&mut h), [Command::PreviewNumber(pr.clone())]);
                 if summary_only {
-                    let mut view: ngt_core::cache::PrPreview = merged().into();
+                    let mut view: gic_core::cache::PrPreview = merged().into();
                     view.detail = None;
                     h.app.update(&Update::PreviewNumber {
                         pr: pr.clone(),
@@ -43074,7 +43074,7 @@ mod feed_preview {
             }
             // The tip may have only external checks, with no workflows.
             data.runs.clear();
-            data.failed_checks = vec![ngt_core::landed::FailedCheck {
+            data.failed_checks = vec![gic_core::landed::FailedCheck {
                 name: "Buildkite".into(),
                 failed: 1,
             }];
@@ -43145,7 +43145,7 @@ mod feed_preview {
         assert_eq!(pane(&h.screen(200, 34)), before);
         let mut fresh = long();
         fresh.body = "New stored description".into();
-        fresh.doc = std::sync::Arc::new(ngt_core::markdown::Doc::parse(&fresh.body));
+        fresh.doc = std::sync::Arc::new(gic_core::markdown::Doc::parse(&fresh.body));
         answer(&mut h, number("cli/cli", 14437), Some(fresh));
         // Scroll back to the description to read the replacement.
         for _ in 0..100 {
@@ -43189,11 +43189,11 @@ mod feed_preview {
             data.oid = "a".repeat(40);
             data.runs.clear();
             data.replaced = 0;
-            data.ci = ngt_core::landed::Ci::Fail;
+            data.ci = gic_core::landed::Ci::Fail;
             data.complete = true;
             data.sync_failed = true;
             data.synced_at_ms = Some(NOW - 2 * MIN);
-            data.failed_checks = vec![ngt_core::landed::FailedCheck {
+            data.failed_checks = vec![gic_core::landed::FailedCheck {
                 name: "Buildkite\u{1b}[2J".into(),
                 failed: 2,
             }];
@@ -43249,11 +43249,11 @@ mod feed_preview {
         let mut h = activity_view::opened(IconSet::Unicode);
         h.screen(200, 50);
         asked(&mut h);
-        let data = ngt_core::landed::LandingRuns {
+        let data = gic_core::landed::LandingRuns {
             repo: "cli/cli".into(),
             oid: "a".repeat(40),
             runs: vec![],
-            ci: ngt_core::landed::Ci::Unknown,
+            ci: gic_core::landed::Ci::Unknown,
             landed_at_ms: Some(NOW - 2 * MIN),
             settled: false,
             ..(*super::runs_view::red()).clone()
@@ -43273,7 +43273,7 @@ mod feed_preview {
         let mut h = activity_view::opened(IconSet::Unicode);
         h.screen(200, 50);
         asked(&mut h);
-        let data = ngt_core::landed::LandingRuns {
+        let data = gic_core::landed::LandingRuns {
             repo: "cli/cli".into(),
             oid: "a".repeat(40),
             replaced: 2,
@@ -43288,7 +43288,7 @@ mod feed_preview {
             !h.app
                 .hints()
                 .iter()
-                .any(|(entry, hint)| entry.hint == "C" && *hint != ngt_tui::keys::Hint::Blank)
+                .any(|(entry, hint)| entry.hint == "C" && *hint != gic_tui::keys::Hint::Blank)
         );
         h.press(KeyCode::Char('C'));
         assert!(
@@ -43322,7 +43322,7 @@ mod feed_preview {
 mod row_preview {
     use super::feed_preview::{asked, pane, rule_at};
     use super::*;
-    use ngt_core::session::PrNumber;
+    use gic_core::session::PrNumber;
 
     /// A view with rows that hold their PR, its open helper, and the
     /// title of its second row.
@@ -43376,7 +43376,7 @@ mod row_preview {
     fn read(text: &str) -> Box<PrView> {
         let mut v = with_detail(MIN);
         v.body = text.into();
-        v.doc = std::sync::Arc::new(ngt_core::markdown::Doc::parse(text));
+        v.doc = std::sync::Arc::new(gic_core::markdown::Doc::parse(text));
         Box::new(v)
     }
 
@@ -43524,11 +43524,11 @@ mod row_preview {
                 })
                 .collect();
             d.checks_total = 5;
-            v.doc = std::sync::Arc::new(ngt_core::markdown::Doc::parse(
+            v.doc = std::sync::Arc::new(gic_core::markdown::Doc::parse(
                 "<details>\n<summary>More</summary>\nHidden description\n</details>",
             ));
             h.app.update(&Update::PreviewNumber {
-                pr: ngt_core::session::PrNumber {
+                pr: gic_core::session::PrNumber {
                     repo: "org/api-gateway".into(),
                     number: 4790,
                 },
@@ -43553,7 +43553,7 @@ mod row_preview {
             h.press(KeyCode::Char('C'));
             assert!(matches!(
                 commands_of(&mut h).as_slice(),
-                [Command::Find(ngt_core::grammar::PrTarget::Ref {
+                [Command::Find(gic_core::grammar::PrTarget::Ref {
                     number: 4790,
                     ..
                 })]
@@ -43633,7 +43633,7 @@ mod row_preview {
         first.pr.details.as_mut().expect("details").asked_at_ms = Some(NOW - 17 * HOUR);
         first.not_seen_since_ms = Some(NOW - 3 * HOUR);
         first.facts_at_ms = Some(NOW - 3 * DAY);
-        first.looked = Some(ngt_core::seen::Looked {
+        first.looked = Some(gic_core::seen::Looked {
             head: "0ld".into(),
             at_ms: NOW - 2 * DAY,
         });
@@ -43867,7 +43867,7 @@ mod row_preview {
         let mut v = read(BODY);
         let d = v.detail.as_mut().unwrap();
         d.head_sha = Some("abc".into());
-        d.merge = Some(ngt_core::merge::MergeFacts {
+        d.merge = Some(gic_core::merge::MergeFacts {
             auto_merge: Default::default(),
             below: None,
             state: Some("DIRTY".into()),
@@ -44408,8 +44408,8 @@ mod row_preview {
 /// while they are open, by the list's rules (NEX-255).
 mod change_tints {
     use super::*;
-    use ngt_core::changes::Change;
-    use ngt_tui::theme::{Background, Colours};
+    use gic_core::changes::Change;
+    use gic_tui::theme::{Background, Colours};
     use ratatui::style::Color;
 
     fn toned() -> Theme {
@@ -44428,7 +44428,7 @@ mod change_tints {
     /// escalation's, `U` the update's, `*` another background.
     fn tints(h: &Harness, w: u16, rows: u16) -> String {
         let t = toned();
-        let at = |c| ngt_tui::fx::tint(c, NOW, NOW, None, &t).colour;
+        let at = |c| gic_tui::fx::tint(c, NOW, NOW, None, &t).colour;
         let (e, u) = (at(Change::Escalation), at(Change::Update));
         let buf = h.drawn(w, rows).buffer().clone();
         let mut out = String::new();
@@ -44487,7 +44487,7 @@ mod change_tints {
         // A new review.
         d.reviews.push(ReviewRecord {
             author_login: Some("kim-r".into()),
-            author_kind: ngt_proto::AuthorKind::User,
+            author_kind: gic_proto::AuthorKind::User,
             state: "COMMENTED".into(),
             submitted_at_ms: Some(NOW - MIN),
             body: None,
@@ -44522,7 +44522,7 @@ mod change_tints {
 
         h.app.update(&Update::Pr(Box::new(after())));
         let t = toned();
-        let at = |c| ngt_tui::fx::tint(c, NOW, NOW, None, &t).colour.unwrap();
+        let at = |c| gic_tui::fx::tint(c, NOW, NOW, None, &t).colour.unwrap();
         assert_eq!(bg_of(&h, "failing · as of", 20), at(Change::Escalation));
         assert_eq!(bg_of(&h, "head def", 20), at(Change::Update));
         assert_eq!(bg_of(&h, "THREADS", 4), at(Change::Update));
@@ -44532,26 +44532,26 @@ mod change_tints {
         assert_eq!(bg_of(&h, "kim-r", 10), at(Change::Update), "a new review");
         assert_eq!(bg_of(&h, "lena-s", 10), Color::Reset, "an old review");
         // Frames come through the hold, for its steps.
-        h.app.set_now(NOW + ngt_tui::fx::UPDATE_HOLD_MS - 1);
+        h.app.set_now(NOW + gic_tui::fx::UPDATE_HOLD_MS - 1);
         h.drawn(120, 40);
         assert_eq!(
             h.app.next_frame_ms(),
-            Some(NOW + ngt_tui::fx::UPDATE_HOLD_MS),
+            Some(NOW + gic_tui::fx::UPDATE_HOLD_MS),
             "a frame for the update's next step"
         );
 
         // Each step of the fade draws anew, also within one second: the
         // cached rows hold one step's tints.
-        let step = ngt_tui::fx::FADE_MS / ngt_tui::fx::STEPS;
-        h.app.set_now(NOW + ngt_tui::fx::UPDATE_HOLD_MS + step + 1);
+        let step = gic_tui::fx::FADE_MS / gic_tui::fx::STEPS;
+        h.app.set_now(NOW + gic_tui::fx::UPDATE_HOLD_MS + step + 1);
         let one = bg_of(&h, "head def", 20);
         h.app
-            .set_now(NOW + ngt_tui::fx::UPDATE_HOLD_MS + 2 * step + 1);
+            .set_now(NOW + gic_tui::fx::UPDATE_HOLD_MS + 2 * step + 1);
         let two = bg_of(&h, "head def", 20);
         assert!(one != two && two != Color::Reset, "{one:?} {two:?}");
 
         h.app
-            .set_now(NOW + ngt_tui::fx::ESCALATION_HOLD_MS + ngt_tui::fx::FADE_MS);
+            .set_now(NOW + gic_tui::fx::ESCALATION_HOLD_MS + gic_tui::fx::FADE_MS);
         assert_eq!(bg_of(&h, "failing · as of", 20), Color::Reset);
         assert_eq!(bg_of(&h, "head def", 20), Color::Reset);
         assert_eq!(bg_of(&h, "THREADS", 4), Color::Reset);
@@ -44584,7 +44584,7 @@ mod change_tints {
         row.details.as_mut().unwrap().ci_state = Some(CiState::Failure);
         h.app.update(&Update::Section(list));
         let t = toned();
-        let red = ngt_tui::fx::tint(Change::Escalation, NOW, NOW, None, &t).colour;
+        let red = gic_tui::fx::tint(Change::Escalation, NOW, NOW, None, &t).colour;
         assert_eq!(Some(bg_of(&h, "failing · as of", 20)), red);
     }
 
@@ -44594,7 +44594,7 @@ mod change_tints {
     /// between, the conflict is the new head's first answer: no tint.
     #[test]
     fn a_conflict_after_unknown_tints_the_base_line() {
-        use ngt_proto::Mergeable::{Conflicting, Mergeable, Unknown};
+        use gic_proto::Mergeable::{Conflicting, Mergeable, Unknown};
         let read = |head: &str, m| {
             let mut v = before();
             let d = v.summary.details.as_mut().unwrap();
@@ -44603,7 +44603,7 @@ mod change_tints {
             v
         };
         let t = toned();
-        let red = ngt_tui::fx::tint(Change::Escalation, NOW, NOW, None, &t)
+        let red = gic_tui::fx::tint(Change::Escalation, NOW, NOW, None, &t)
             .colour
             .unwrap();
         for (pushed, want) in [(false, red), (true, Color::Reset)] {
@@ -44620,12 +44620,12 @@ mod change_tints {
     }
 
     /// The PR view's first read with base drift (NEX-387): no conflict.
-    fn drifted(m: ngt_core::drift::Moved) -> PrView {
+    fn drifted(m: gic_core::drift::Moved) -> PrView {
         let mut v = before();
         let d = v.summary.details.as_mut().unwrap();
         d.base_ref = Some("main".into());
-        d.mergeable = Some((ngt_proto::Mergeable::Mergeable, NOW - MIN));
-        v.drift = Some(ngt_core::drift::Drift::Read(Box::new(m)));
+        d.mergeable = Some((gic_proto::Mergeable::Mergeable, NOW - MIN));
+        v.drift = Some(gic_core::drift::Drift::Read(Box::new(m)));
         v
     }
 
@@ -44653,7 +44653,7 @@ mod change_tints {
         let screen = h.screen(120, 40);
         assert!(screen.contains("moved 14 PRs"), "{screen}");
         let t = toned();
-        let at = |c| ngt_tui::fx::tint(c, NOW, NOW, None, &t).colour;
+        let at = |c| gic_tui::fx::tint(c, NOW, NOW, None, &t).colour;
         let tinted = [at(Change::Escalation), at(Change::Update)];
         let buf = h.drawn(120, 40).buffer().clone();
         assert!(
@@ -44671,7 +44671,7 @@ mod change_tints {
         h.drawn(80, 24);
         let mut v = drifted(super::base_moved::moved());
         v.summary.details.as_mut().unwrap().mergeable =
-            Some((ngt_proto::Mergeable::Conflicting, NOW));
+            Some((gic_proto::Mergeable::Conflicting, NOW));
         h.app.update(&Update::Pr(Box::new(v)));
         insta::assert_snapshot!(tints(&h, 80, 24));
     }
@@ -44753,7 +44753,7 @@ mod change_tints {
     #[test]
     fn without_colour_a_review_or_comment_that_came_says_new() {
         let mut first = before();
-        first.detail.as_mut().unwrap().conversation = Some(ngt_core::cache::Conversation {
+        first.detail.as_mut().unwrap().conversation = Some(gic_core::cache::Conversation {
             comments: Vec::new(),
             total: 0,
             reviews: None,
@@ -44763,11 +44763,11 @@ mod change_tints {
         h.app.update(&Update::Pr(Box::new(first.clone())));
         h.drawn(120, 60);
         let mut next = after();
-        next.detail.as_mut().unwrap().conversation = Some(ngt_core::cache::Conversation {
-            comments: vec![ngt_core::cache::ConversationComment {
+        next.detail.as_mut().unwrap().conversation = Some(gic_core::cache::Conversation {
+            comments: vec![gic_core::cache::ConversationComment {
                 db_id: 77,
                 author_login: Some("sam-q".into()),
-                author_kind: ngt_proto::AuthorKind::User,
+                author_kind: gic_proto::AuthorKind::User,
                 body: "Looks good now.".into(),
                 created_at_ms: NOW - MIN,
                 minimized: false,
@@ -44847,7 +44847,7 @@ mod change_tints {
         assert!(line("a-lint").starts_with('✦'), "{screen}");
     }
 
-    /// Review of #629 (NEX-396): the stored detail from before ngt read
+    /// Review of #629 (NEX-396): the stored detail from before gic read
     /// apps has none; the next read brings each run's app. That read
     /// changes no check: nothing is marked or tinted, and the cursor
     /// stays on its check.
@@ -44867,7 +44867,7 @@ mod change_tints {
         let screen = tints(&h, 120, 30);
         assert!(!screen.contains('✦'), "{screen}");
         let t = toned();
-        let at = |c| ngt_tui::fx::tint(c, NOW, NOW, None, &t).colour;
+        let at = |c| gic_tui::fx::tint(c, NOW, NOW, None, &t).colour;
         let tinted = [at(Change::Escalation), at(Change::Update)];
         let buf = h.drawn(120, 30).buffer().clone();
         assert!(
@@ -44925,7 +44925,7 @@ mod change_tints {
         assert_eq!(h.app.next_frame_ms(), None);
         h.app.update(&Update::Pr(Box::new(checks_after())));
         let t = toned();
-        let at = |c| ngt_tui::fx::tint(c, NOW, NOW, None, &t).colour.unwrap();
+        let at = |c| gic_tui::fx::tint(c, NOW, NOW, None, &t).colour.unwrap();
         assert_eq!(bg_of(&h, "test (macos)", 10), at(Change::Escalation));
         assert_eq!(bg_of(&h, "docs", 10), at(Change::Update));
         assert_eq!(bg_of(&h, "build", 10), Color::Reset, "unchanged");
@@ -44942,10 +44942,10 @@ mod change_tints {
         assert!(line("build").starts_with("  "), "{screen}");
         assert_eq!(
             h.app.next_frame_ms(),
-            Some(NOW + ngt_tui::fx::UPDATE_HOLD_MS)
+            Some(NOW + gic_tui::fx::UPDATE_HOLD_MS)
         );
         h.app
-            .set_now(NOW + ngt_tui::fx::ESCALATION_HOLD_MS + ngt_tui::fx::FADE_MS);
+            .set_now(NOW + gic_tui::fx::ESCALATION_HOLD_MS + gic_tui::fx::FADE_MS);
         assert_eq!(bg_of(&h, "test (macos)", 10), Color::Reset);
         assert_eq!(h.app.next_frame_ms(), None, "no frame after the fades");
         // The cursor on `test (macos)` sees it; its mark goes, and
@@ -45054,7 +45054,7 @@ mod change_tints {
     fn a_tint_fills_the_row_of_a_check() {
         let mut h = checks_view(toned());
         h.app.update(&Update::Pr(Box::new(checks_after())));
-        let red = ngt_tui::fx::tint(Change::Escalation, NOW, NOW, None, &toned()).colour;
+        let red = gic_tui::fx::tint(Change::Escalation, NOW, NOW, None, &toned()).colour;
         assert_eq!(Some(bg_of(&h, "test (macos)", 119)), red);
     }
 
@@ -45072,7 +45072,7 @@ mod change_tints {
 
 mod change_marks {
     use super::*;
-    use ngt_tui::theme::{Background, Colours};
+    use gic_tui::theme::{Background, Colours};
     use ratatui::buffer::Buffer;
 
     fn toned() -> Theme {
@@ -45349,8 +45349,8 @@ mod change_marks {
     /// fewer colours the arrow stays, with no fade and no timer.
     #[test]
     fn a_moved_counts_cell_fades_and_the_arrow_stays() {
-        use ngt_core::changes::Change;
-        use ngt_core::config::Motion;
+        use gic_core::changes::Change;
+        use gic_core::config::Motion;
         let t = toned();
         // A count that went down alone: no tint of the row's own.
         let down = |theme| {
@@ -45366,7 +45366,7 @@ mod change_marks {
         let mut h = down(t);
         h.screen(100, 24);
         assert_eq!(h.app.next_frame_ms(), None);
-        let at = |ms| ngt_tui::fx::tint(Change::Update, NOW, ms, None, &t).colour;
+        let at = |ms| gic_tui::fx::tint(Change::Update, NOW, ms, None, &t).colour;
         let tints = |h: &Harness| {
             let cells = cmt(&wide(h), "#311");
             assert!(cells.iter().all(|c| c.bg == cells[0].bg));
@@ -45404,7 +45404,7 @@ mod change_marks {
         // Reduced: still, then off.
         let mut h = down(toned().motion(Motion::Reduced));
         assert_ne!(tints(&h), ratatui::style::Color::Reset);
-        h.app.set_now(NOW + ngt_tui::fx::REDUCED_MS);
+        h.app.set_now(NOW + gic_tui::fx::REDUCED_MS);
         assert_eq!(tints(&h), ratatui::style::Color::Reset);
         assert_eq!(h.app.next_frame_ms(), None);
     }
@@ -45486,8 +45486,8 @@ mod change_marks {
     /// a push in between, only the push is a change: an update.
     #[test]
     fn a_conflict_after_unknown_escalates_the_row() {
-        use ngt_core::changes::Change;
-        use ngt_proto::Mergeable::{Conflicting, Mergeable, Unknown};
+        use gic_core::changes::Change;
+        use gic_proto::Mergeable::{Conflicting, Mergeable, Unknown};
         let read = |head: &str, m| {
             let mut v = normal();
             let p = v.prs.iter_mut().find(|p| p.id.number == 1204).unwrap();
@@ -45497,7 +45497,7 @@ mod change_marks {
             v
         };
         let t = toned();
-        let at = |c| ngt_tui::fx::tint(c, NOW, NOW, None, &t).colour.unwrap();
+        let at = |c| gic_tui::fx::tint(c, NOW, NOW, None, &t).colour.unwrap();
         for (pushed, want) in [(false, at(Change::Escalation)), (true, at(Change::Update))] {
             let mut h = Harness::themed(toned()).with(read("abc", Mergeable));
             draw(&h);
@@ -45518,7 +45518,7 @@ mod change_marks {
     /// another switch: CONFLICTING again is no new conflict.
     #[test]
     fn a_read_after_another_section_records_its_conflict() {
-        use ngt_proto::Mergeable::{Conflicting, Mergeable, Unknown};
+        use gic_proto::Mergeable::{Conflicting, Mergeable, Unknown};
         let read = |m| {
             let mut v = normal();
             let p = v.prs.iter_mut().find(|p| p.id.number == 1204).unwrap();
@@ -45576,14 +45576,14 @@ mod change_marks {
         );
         assert_eq!(
             h.app.next_frame_ms(),
-            Some(NOW + ngt_tui::fx::UPDATE_HOLD_MS),
+            Some(NOW + gic_tui::fx::UPDATE_HOLD_MS),
             "the update's hold ends first"
         );
 
         // Past both fades: the rows have their own style again, the
         // marks stay until seen, and no frame is due.
         h.app
-            .set_now(NOW + ngt_tui::fx::ESCALATION_HOLD_MS + ngt_tui::fx::FADE_MS);
+            .set_now(NOW + gic_tui::fx::ESCALATION_HOLD_MS + gic_tui::fx::FADE_MS);
         let after = draw(&h);
         assert_eq!(after[(10, row(&after, "#4807"))].bg, normal_bg);
         assert_eq!(after[(10, row(&after, "#311"))].bg, normal_bg);
@@ -45724,7 +45724,7 @@ mod change_marks {
         draw(&h);
         h.app.update(&Update::Copied {
             text: "org/api-gateway#4812".into(),
-            how: ngt_core::clip::Copied::Terminal,
+            how: gic_core::clip::Copied::Terminal,
         });
         let cell = |h: &Harness| {
             let buf = h.drawn(120, 24).buffer().clone();
@@ -45737,10 +45737,10 @@ mod change_marks {
         assert_ne!(flashing, ratatui::style::Color::Reset);
         assert_eq!(
             h.app.next_frame_ms(),
-            Some(NOW + ngt_tui::fx::CONFIRM_HOLD_MS)
+            Some(NOW + gic_tui::fx::CONFIRM_HOLD_MS)
         );
         h.app
-            .set_now(NOW + ngt_tui::fx::CONFIRM_HOLD_MS + ngt_tui::fx::CONFIRM_FADE_MS);
+            .set_now(NOW + gic_tui::fx::CONFIRM_HOLD_MS + gic_tui::fx::CONFIRM_FADE_MS);
         assert_eq!(cell(&h), ratatui::style::Color::Reset);
         assert_eq!(h.app.next_frame_ms(), None);
     }
@@ -45952,7 +45952,7 @@ mod change_marks {
 /// while the view waits.
 mod wait_label {
     use super::*;
-    use ngt_tui::components::status::QUIET_MS;
+    use gic_tui::components::status::QUIET_MS;
 
     const LABEL: &str = "Reading the description⋯";
 
@@ -46007,9 +46007,9 @@ mod wait_label {
 /// selected row.
 mod themes_view {
     use super::*;
-    use ngt_core::config::ThemeName;
-    use ngt_tui::theme::Background;
-    use ngt_tui::themes::{Scheme, scheme};
+    use gic_core::config::ThemeName;
+    use gic_tui::theme::Background;
+    use gic_tui::themes::{Scheme, scheme};
     use ratatui::buffer::Buffer;
     use ratatui::style::Color;
 
@@ -46217,8 +46217,8 @@ mod themes_view {
 /// written in one save.
 mod theme_picker {
     use super::*;
-    use ngt_core::config::{Background as Mode, ThemeName, ThemeSettings};
-    use ngt_tui::theme::Background;
+    use gic_core::config::{Background as Mode, ThemeName, ThemeSettings};
+    use gic_tui::theme::Background;
     use ratatui::style::Color;
 
     fn opened(t: Theme) -> Harness {
@@ -46243,7 +46243,7 @@ mod theme_picker {
 
     /// `name`'s background in `kind`, as a cell colour.
     fn bg_of(name: ThemeName, kind: Background) -> Color {
-        let [r, g, b] = ngt_tui::themes::scheme(name, kind).unwrap().bg;
+        let [r, g, b] = gic_tui::themes::scheme(name, kind).unwrap().bg;
         Color::Rgb(r, g, b)
     }
 
@@ -46428,7 +46428,7 @@ mod theme_picker {
         assert_eq!(saves(&mut h), [theme], "enter writes the theme alone");
         h.app.update(&Update::ThemeSaved {
             saved: theme,
-            path: "/home/u/.config/ngt/config.toml".into(),
+            path: "/home/u/.config/gic/config.toml".into(),
         });
         let top = h.screen(120, 30);
         assert!(top.contains("theme kanagawa saved to"), "{top}");
@@ -46451,7 +46451,7 @@ mod theme_picker {
         assert_eq!(saves(&mut h), [all]);
         h.app.update(&Update::ThemeSaved {
             saved: all,
-            path: "/home/u/.config/ngt/config.toml".into(),
+            path: "/home/u/.config/gic/config.toml".into(),
         });
         let top = h.screen(200, 30);
         assert!(
@@ -46685,7 +46685,7 @@ mod theme_picker {
     /// rows built before a theme change are built again with the new
     /// styles (`Theme::stamp`).
     fn only_colours_of(h: &Harness, w: u16, rows: u16, name: ThemeName, kind: Background) {
-        let s = ngt_tui::themes::scheme(name, kind).unwrap();
+        let s = gic_tui::themes::scheme(name, kind).unwrap();
         let mine = [
             s.bg,
             s.fg,
@@ -46739,7 +46739,7 @@ mod theme_picker {
         // A heading, a link, code and a fold take role colours.
         let mut pr = for_the_head();
         pr.body = "## Why\n\nSee [the issue](https://example.com) and `lock()`.\n\n<!-- note -->\n\n```rust\nfn a() {}\n```".into();
-        pr.doc = std::sync::Arc::new(ngt_core::markdown::Doc::parse(&pr.body));
+        pr.doc = std::sync::Arc::new(gic_core::markdown::Doc::parse(&pr.body));
         h.app.update(&Update::Preview {
             id: queue()[0].id.clone(),
             pr: Some(Box::new(pr.into())),
@@ -46760,9 +46760,9 @@ mod theme_picker {
         let issue = super::issues_view::rows().remove(0);
         h.app.update(&Update::IssuePreview {
             id: issue.id.clone(),
-            preview: Some(std::sync::Arc::new(ngt_core::cache::IssuePreview {
+            preview: Some(std::sync::Arc::new(gic_core::cache::IssuePreview {
                 issue,
-                doc: std::sync::Arc::new(ngt_core::markdown::Doc::parse(
+                doc: std::sync::Arc::new(gic_core::markdown::Doc::parse(
                     "## Why\n\nSee [the issue](https://example.com) and `lock()`.",
                 )),
                 reply: None,
@@ -46775,7 +46775,7 @@ mod theme_picker {
         // NEX-423: the issue view caches its description and comments.
         let h = Harness::themed(truecolor(IconSet::Unicode).look(ThemeName::Primer, false));
         let mut p = super::issue_view::sessions();
-        p.doc = std::sync::Arc::new(ngt_core::markdown::Doc::parse(
+        p.doc = std::sync::Arc::new(gic_core::markdown::Doc::parse(
             "## Why\n\nSee [the issue](https://example.com) and `lock()`.\n\n<!-- note -->",
         ));
         let mut h = super::issue_view::open_with(h, p);
@@ -46792,7 +46792,7 @@ mod theme_picker {
 /// (`Action::Diff`, `Action::Ci`). Esc comes back to the same row.
 mod go_to_keys {
     use super::*;
-    use ngt_core::grammar::PrTarget;
+    use gic_core::grammar::PrTarget;
 
     /// How a view reaches its row's PR.
     enum Via {
@@ -46941,7 +46941,7 @@ mod go_to_keys {
         let mut h = landed_view::opened(IconSet::Unicode);
         // Not red: on a red landing `C` opens its runs (NEX-290).
         let mut f = landed_view::feed();
-        f.rows[1].ci = ngt_core::landed::Ci::Pass;
+        f.rows[1].ci = gic_core::landed::Ci::Pass;
         h.app.update(&Update::Landed(Box::new(f)));
         h.press(KeyCode::Char('j'));
         opens_the_rows_pr(&mut h, Via::Find(target("org/api-gateway", 4812)));
@@ -47064,8 +47064,8 @@ mod go_to_keys {
 /// beside the freshness, in every view.
 mod red_badge {
     use super::*;
-    use ngt_core::ci::RedMain;
-    use ngt_tui::theme::{Background, Colours};
+    use gic_core::ci::RedMain;
+    use gic_tui::theme::{Background, Colours};
     use ratatui::style::Modifier;
 
     const REPO: &str = "org/api-gateway";
@@ -47388,7 +47388,7 @@ mod red_badge {
     /// current, and a read that runs does not change it.
     #[test]
     fn stale_data_is_known_by_the_board_s_rule() {
-        use ngt_tui::components::status::RedBadge;
+        use gic_tui::components::status::RedBadge;
         let main = |n: i64, synced_at_ms| RedMain {
             repo: format!("o/r{n}"),
             since_ms: None,
@@ -47418,7 +47418,7 @@ mod red_badge {
         );
     }
 
-    /// Stale data says `was red` and when ngt last saw it red: the 14
+    /// Stale data says `was red` and when gic last saw it red: the 14
     /// hours since the last sync, not the 16 it is red. The glyph stays.
     #[test]
     fn a_stale_badge_says_when_it_was_last_seen_red() {
@@ -47528,7 +47528,7 @@ mod red_badge {
     /// pulse, and no frame for one.
     #[test]
     fn the_badge_does_not_pulse_without_motion_or_colours() {
-        use ngt_core::config::Motion;
+        use gic_core::config::Motion;
         for theme in [
             toned().motion(Motion::Reduced),
             toned().motion(Motion::None),
@@ -47714,7 +47714,7 @@ mod red_badge {
 /// NEX-321: the scope every view applies: repos and orgs.
 mod scope {
     use super::*;
-    use ngt_core::scope::{Active, Saved, Scope};
+    use gic_core::scope::{Active, Saved, Scope};
     use std::sync::Arc;
 
     /// Hides org/dotfiles-shared (#57) and org/web-app (#9921).
@@ -47770,7 +47770,7 @@ mod scope {
             [4812, 4807, 311, 1204, 2210],
             "{screen}"
         );
-        assert!(top(&screen).starts_with(" ngt · scope work "), "{screen}");
+        assert!(top(&screen).starts_with(" gic · scope work "), "{screen}");
         assert!(
             screen.contains("2 PRs outside scope work · S changes the scope"),
             "{screen}"
@@ -47797,7 +47797,7 @@ mod scope {
         let screen = h.screen(200, 24);
         assert_eq!(numbers_on(&screen), [9921], "{screen}");
         assert!(
-            top(&screen).starts_with(" ngt · outside scope work "),
+            top(&screen).starts_with(" gic · outside scope work "),
             "{screen}"
         );
         // Nothing is hidden: no line under the rows.
@@ -47808,7 +47808,7 @@ mod scope {
         type_text(&mut h, "repo:web");
         let screen = h.screen(200, 24);
         assert!(numbers_on(&screen).is_empty(), "{screen}");
-        assert!(top(&screen).starts_with(" ngt · scope work "), "{screen}");
+        assert!(top(&screen).starts_with(" gic · scope work "), "{screen}");
     }
 
     /// A PR opened by number outside the scope: its views say so.
@@ -47820,12 +47820,12 @@ mod scope {
         h.app.update(&Update::Scope(Active::On(Arc::new(oss()))));
         let screen = h.screen(200, 24);
         assert!(
-            top(&screen).starts_with(" ngt · outside scope oss "),
+            top(&screen).starts_with(" gic · outside scope oss "),
             "{screen}"
         );
         h.press(KeyCode::Esc);
         let screen = h.screen(200, 24);
-        assert!(top(&screen).starts_with(" ngt · scope oss "), "{screen}");
+        assert!(top(&screen).starts_with(" gic · scope oss "), "{screen}");
     }
 
     #[test]
@@ -47887,7 +47887,7 @@ mod scope {
         let screen = h.screen(200, 24);
         assert_eq!(numbers_on(&screen), [1204], "{screen}");
         assert!(
-            top(&screen).starts_with(" ngt · scope repo:org/billing "),
+            top(&screen).starts_with(" gic · scope repo:org/billing "),
             "{screen}"
         );
         // It reopens on the scope in use; Esc keeps it.
@@ -47925,7 +47925,7 @@ mod scope {
         );
         assert_eq!(numbers_on(&screen).len(), 7, "{screen}");
         // No badge: only the message names the scope.
-        assert!(!top(&screen).starts_with(" ngt · scope"), "{screen}");
+        assert!(!top(&screen).starts_with(" gic · scope"), "{screen}");
         // A name the config does not have: the bar says so.
         bar(&mut h, "scope wrok");
         let screen = h.screen(120, 24);
@@ -47950,7 +47950,7 @@ mod scope {
         }));
         let screen = h.screen(200, 24);
         assert_eq!(numbers_on(&screen).len(), 7, "{screen}");
-        assert!(top(&screen).starts_with(" ngt · scope old? "), "{screen}");
+        assert!(top(&screen).starts_with(" gic · scope old? "), "{screen}");
         assert!(screen.contains("scope old: not in the config"), "{screen}");
     }
 
@@ -47967,7 +47967,7 @@ mod scope {
             screen.contains("1 more waits on you outside scope work · S changes the scope"),
             "{screen}"
         );
-        assert!(top(&screen).starts_with(" ngt · scope work "), "{screen}");
+        assert!(top(&screen).starts_with(" gic · scope work "), "{screen}");
     }
 
     /// A view opened after the scope was set, and one kept aside while
@@ -47987,7 +47987,7 @@ mod scope {
         bar(&mut h, "scope off");
         bar(&mut h, "next");
         let screen = h.screen(200, 50);
-        assert!(top(&screen).starts_with(" ngt  PRs  [queue]"), "{screen}");
+        assert!(top(&screen).starts_with(" gic  PRs  [queue]"), "{screen}");
         assert!(!screen.contains(outside), "{screen}");
     }
 
@@ -48008,7 +48008,7 @@ mod scope {
         let mut f = activity_view::feed();
         f.outside = 2;
         let first = NOW / HOUR - 28 * 24 + 1;
-        f.heat = ngt_core::events::Heat {
+        f.heat = gic_core::events::Heat {
             first_ms: first * HOUR,
             hours: vec![Some(1); 28 * 24],
         };
@@ -48050,7 +48050,7 @@ mod scope {
         bar(&mut h, "activity --repo org/web-app");
         let screen = h.screen(200, 30);
         assert!(
-            top(&screen).starts_with(" ngt · outside scope work "),
+            top(&screen).starts_with(" gic · outside scope work "),
             "{screen}"
         );
     }
@@ -48101,8 +48101,8 @@ mod scope {
 
     /// NEX-325: the views under a scope, as the session reads them: only
     /// the rows of the repos `scope` holds; the repos it hides counted.
-    fn activity_in(scope: &Scope, mut f: ngt_core::events::Feed) -> ngt_core::events::Feed {
-        let repos = |f: &ngt_core::events::Feed| {
+    fn activity_in(scope: &Scope, mut f: gic_core::events::Feed) -> gic_core::events::Feed {
+        let repos = |f: &gic_core::events::Feed| {
             f.rows
                 .iter()
                 .map(|r| r.repo.clone())
@@ -48117,8 +48117,8 @@ mod scope {
         f
     }
 
-    fn landed_in(scope: &Scope, mut f: ngt_core::landed::Feed) -> ngt_core::landed::Feed {
-        let repos = |f: &ngt_core::landed::Feed| {
+    fn landed_in(scope: &Scope, mut f: gic_core::landed::Feed) -> gic_core::landed::Feed {
+        let repos = |f: &gic_core::landed::Feed| {
             f.rows
                 .iter()
                 .map(|r| r.repo.clone())
@@ -48133,7 +48133,7 @@ mod scope {
         f
     }
 
-    fn search_in(scope: &Scope, mut f: ngt_core::search::Found) -> ngt_core::search::Found {
+    fn search_in(scope: &Scope, mut f: gic_core::search::Found) -> gic_core::search::Found {
         let before = (f.hits.len(), f.commits.len());
         f.hits.retain(|h| scope.holds(&h.pr.pr_ref.full_name));
         f.commits.retain(|c| scope.holds(&c.repo));
@@ -48211,7 +48211,7 @@ mod scope {
             "{screen}"
         );
         assert!(!screen.contains("#9921"), "{screen}");
-        assert!(top(&screen).starts_with(" ngt · scope work "), "{screen}");
+        assert!(top(&screen).starts_with(" gic · scope work "), "{screen}");
         h.app.update(&Update::Scope(Active::On(Arc::new(work()))));
         assert!(search_view::searches(&mut h).is_empty());
     }
@@ -48220,7 +48220,7 @@ mod scope {
     #[test]
     fn a_search_the_scope_empties_says_why() {
         let mut h = search_scoped(IconSet::Unicode);
-        let f = ngt_core::search::Found {
+        let f = gic_core::search::Found {
             outside: 3,
             commits_outside: 1,
             ..Default::default()
@@ -48251,7 +48251,7 @@ mod scope {
         search_view::answered(&mut h, seq, search_view::found());
         let screen = h.screen(200, 30);
         assert!(
-            top(&screen).starts_with(" ngt · outside scope work "),
+            top(&screen).starts_with(" gic · outside scope work "),
             "{screen}"
         );
         // A hidden repo is no ask.
@@ -48261,7 +48261,7 @@ mod scope {
         let (seq, _) = *asked.last().unwrap();
         search_view::answered(&mut h, seq, search_view::found());
         let screen = h.screen(200, 30);
-        assert!(top(&screen).starts_with(" ngt · scope work "), "{screen}");
+        assert!(top(&screen).starts_with(" gic · scope work "), "{screen}");
     }
 
     #[test]
@@ -48335,7 +48335,7 @@ mod scope {
     fn the_list_follows_the_scopes_people() {
         let mut quiet = normal();
         // No author, so no kind (#57).
-        quiet.prs[5].author_kind = ngt_proto::AuthorKind::Unknown;
+        quiet.prs[5].author_kind = gic_proto::AuthorKind::Unknown;
         let mut h = Harness::new(IconSet::Unicode).with(quiet);
         h.app.update(&Update::Scope(Active::On(Arc::new(people(
             "-author-kind:bot",
@@ -48358,19 +48358,19 @@ mod scope {
         // Each size counts its authors: the two bots' PRs are outside.
         let scope = people("-author-kind:bot");
         h.app.update(&Update::Scope(Active::On(Arc::new(scope))));
-        let of = |author: &str, kind, n| ngt_core::scope::RowsOf {
+        let of = |author: &str, kind, n| gic_core::scope::RowsOf {
             author: Some(author.into()),
             kind,
-            ..ngt_core::scope::RowsOf::of_repo("org/api-gateway", n)
+            ..gic_core::scope::RowsOf::of_repo("org/api-gateway", n)
         };
         h.app
-            .update(&Update::SectionSizes(vec![ngt_core::cache::SectionSize {
-                key: ngt_core::session::Section::defaults()[1].key.clone(),
+            .update(&Update::SectionSizes(vec![gic_core::cache::SectionSize {
+                key: gic_core::session::Section::defaults()[1].key.clone(),
                 sync: Some(synced(MIN, None)),
                 rows_of: vec![
-                    of("renovate", ngt_proto::AuthorKind::Bot, 2),
-                    of("lena-s", ngt_proto::AuthorKind::User, 3),
-                    of("kim", ngt_proto::AuthorKind::Unknown, 1),
+                    of("renovate", gic_proto::AuthorKind::Bot, 2),
+                    of("lena-s", gic_proto::AuthorKind::User, 3),
+                    of("kim", gic_proto::AuthorKind::Unknown, 1),
                 ],
             }]));
         let screen = h.screen(200, 24);
@@ -48445,7 +48445,7 @@ mod scope {
             h.app
                 .update(&Update::Scope(Active::On(Arc::new(people(scope)))));
             let screen = h.screen(200, 24);
-            let says = top(&screen).starts_with(" ngt · outside scope people ");
+            let says = top(&screen).starts_with(" gic · outside scope people ");
             assert_eq!(says, outside, "{scope}: {screen}");
         }
     }
@@ -48461,12 +48461,12 @@ mod scope {
         let all = f.rows.len() as u64;
         f.rows.retain(|r| {
             scope.holds_who(
-                ngt_core::scope::People::EVENTS,
-                ngt_core::scope::Who {
+                gic_core::scope::People::EVENTS,
+                gic_core::scope::Who {
                     author: None,
                     actor: r.event.actor_login.as_deref(),
                     kind: r.event.actor_kind,
-                    labels: ngt_core::scope::Labels::NONE,
+                    labels: gic_core::scope::Labels::NONE,
                 },
             )
         });
@@ -48474,7 +48474,7 @@ mod scope {
         f.events_outside = all - f.total;
         // A repo is outside only under a repo term.
         f.outside = u64::from(line.contains('/'));
-        f.heat = ngt_core::events::Heat {
+        f.heat = gic_core::events::Heat {
             first_ms: (NOW / HOUR - 28 * 24 + 1) * HOUR,
             hours: vec![Some(1); 28 * 24],
         };
@@ -48537,14 +48537,14 @@ mod scope {
             f.filter = filter;
             h.app.update(&Update::Activity(Box::new(f)));
             let screen = h.screen(200, 30);
-            let says = top(&screen).starts_with(" ngt · outside scope people ");
+            let says = top(&screen).starts_with(" gic · outside scope people ");
             assert_eq!(says, outside, "{scope}: {screen}");
             assert!(screen.contains("fix-race"), "{scope}: {screen}");
         }
     }
 
     /// Landed under a people scope, as the session reads it.
-    fn landed_people(mut h: Harness, f: ngt_core::landed::Feed, line: &str) -> Harness {
+    fn landed_people(mut h: Harness, f: gic_core::landed::Feed, line: &str) -> Harness {
         h.app
             .update(&Update::Scope(Active::On(Arc::new(people(line)))));
         let mut f = f;
@@ -48664,7 +48664,7 @@ mod scope {
     /// look's: the view says neither, nor does the palette.
     #[test]
     fn a_held_mark_claims_no_look() {
-        use ngt_core::events::Looks;
+        use gic_core::events::Looks;
         let says = "new, or not seen without the scope";
         let mut h = activity_people(IconSet::Unicode, "-@lena");
         let screen = h.screen(200, 30);
@@ -48723,7 +48723,7 @@ mod scope {
     /// header, on the By PR tab and in the fact; without, as before.
     #[test]
     fn a_held_mark_names_its_window() {
-        use ngt_core::events::Since;
+        use gic_core::events::Since;
         let window = "since the last mark, 3h ago";
         for held in [true, false] {
             let mut h = Harness::new(IconSet::Unicode).with(normal());
@@ -48901,7 +48901,7 @@ mod scope {
         let mut h = Harness::new(icons).with(normal());
         h.app.set_scopes(vec![work(), oss()]);
         h.app
-            .update(&Update::Values(Arc::new(ngt_core::complete::Values {
+            .update(&Update::Values(Arc::new(gic_core::complete::Values {
                 repos: vec!["org/api-gateway".into()],
                 logins: vec!["lena-s".into(), "lenny".into(), "kim".into()],
                 ..Default::default()
@@ -48974,7 +48974,7 @@ mod scope {
         h.press(KeyCode::Enter);
         let screen = h.screen(200, 24);
         assert!(
-            top(&screen).starts_with(" ngt · scope -@someone-new "),
+            top(&screen).starts_with(" gic · scope -@someone-new "),
             "{screen}"
         );
     }
@@ -49032,13 +49032,13 @@ mod scope {
         assert_eq!(numbers_on(&screen), [9921, 311, 1204, 57, 2210], "{screen}");
         assert_eq!(filtered("-label:bug"), [9921, 311, 1204, 2210]);
         // Each size counts its labels: one of these three PRs has `bug`.
-        let of = |labels: &[&str], n| ngt_core::scope::RowsOf {
+        let of = |labels: &[&str], n| gic_core::scope::RowsOf {
             labels: labels.iter().map(|l| (*l).to_owned()).collect(),
-            ..ngt_core::scope::RowsOf::of_repo("org/api-gateway", n)
+            ..gic_core::scope::RowsOf::of_repo("org/api-gateway", n)
         };
         h.app
-            .update(&Update::SectionSizes(vec![ngt_core::cache::SectionSize {
-                key: ngt_core::session::Section::defaults()[1].key.clone(),
+            .update(&Update::SectionSizes(vec![gic_core::cache::SectionSize {
+                key: gic_core::session::Section::defaults()[1].key.clone(),
                 sync: Some(synced(MIN, None)),
                 rows_of: vec![of(&["bug", "ui"], 1), of(&["ui"], 2)],
             }]));
@@ -49050,7 +49050,7 @@ mod scope {
         for (line, outside) in [("label:bug", false), ("-label:bug", true)] {
             team(&mut h, line);
             let screen = h.screen(200, 24);
-            let says = top(&screen).starts_with(" ngt · outside scope team ");
+            let says = top(&screen).starts_with(" gic · outside scope team ");
             assert_eq!(says, outside, "{line}: {screen}");
         }
     }
@@ -49061,7 +49061,7 @@ mod scope {
     fn the_picker_counts_a_label_scope() {
         let mut h = Harness::new(IconSet::Unicode).with(labelled());
         h.app
-            .update(&Update::Values(Arc::new(ngt_core::complete::Values {
+            .update(&Update::Values(Arc::new(gic_core::complete::Values {
                 repos: vec!["org/api-gateway".into()],
                 labels: vec!["area: auth".into(), "bug".into()],
                 ..Default::default()
@@ -49221,7 +49221,7 @@ mod scope {
         let screen = h.screen(200, 24);
         assert_eq!(numbers_on(&screen), [1204], "{screen}");
         assert!(
-            top(&screen).starts_with(" ngt · scope org/billing "),
+            top(&screen).starts_with(" gic · scope org/billing "),
             "{screen}"
         );
     }
@@ -49267,7 +49267,7 @@ mod scope {
         assert!(!numbers_on(&screen).contains(&9921), "{screen}");
         assert_eq!(numbers_on(&screen).len(), 6, "{screen}");
         assert!(
-            top(&screen).starts_with(" ngt · scope org -org/web-app "),
+            top(&screen).starts_with(" gic · scope org -org/web-app "),
             "{screen}"
         );
     }
@@ -49283,7 +49283,7 @@ mod scope {
         let screen = h.screen(200, 24);
         assert!(!numbers_on(&screen).contains(&4812), "{screen}");
         assert!(
-            top(&screen).starts_with(" ngt · scope -org/api-gateway "),
+            top(&screen).starts_with(" gic · scope -org/api-gateway "),
             "{screen}"
         );
     }
@@ -49294,7 +49294,7 @@ mod scope {
         h.app.set_scopes(vec![work(), oss()]);
         // The repos the cache knows, as the session sends them.
         h.app
-            .update(&Update::Values(Arc::new(ngt_core::complete::Values {
+            .update(&Update::Values(Arc::new(gic_core::complete::Values {
                 repos: vec![
                     "cli/cli".into(),
                     "org/api-gateway".into(),
@@ -49344,19 +49344,19 @@ mod scope {
     }
 }
 
-/// NEX-337: an empty feed says what ngt reads and what waits. A repo
-/// asked for by name that ngt does not read says so and how to add it,
+/// NEX-337: an empty feed says what gic reads and what waits. A repo
+/// asked for by name that gic does not read says so and how to add it,
 /// with no history line, no heatmap and no hour bar of `⋅`.
 mod unread_feeds {
     use super::*;
-    use ngt_core::events::RepoAsked;
+    use gic_core::events::RepoAsked;
 
     /// The activity feed, of `repo` or of every repo, with no row read;
     /// the heatmap's hours all not read.
     fn activity(
         icons: IconSet,
         repo: Option<&str>,
-        edit: impl FnOnce(&mut ngt_core::events::Feed),
+        edit: impl FnOnce(&mut gic_core::events::Feed),
     ) -> Harness {
         let mut h = Harness::new(icons).with(normal());
         h.app
@@ -49370,19 +49370,19 @@ mod unread_feeds {
             None => h.press(KeyCode::Char('A')),
         }
         let last = NOW / HOUR;
-        let mut f = ngt_core::events::Feed {
-            filter: ngt_core::events::Filter {
+        let mut f = gic_core::events::Feed {
+            filter: gic_core::events::Filter {
                 repo: repo.map(Into::into),
                 ..Default::default()
             },
             since_ms: Some(NOW - 7 * 24 * HOUR),
-            history: ngt_core::events::History {
+            history: gic_core::events::History {
                 repos: 0,
                 done: 0,
                 behind: None,
                 reading: true,
             },
-            heat: ngt_core::events::Heat {
+            heat: gic_core::events::Heat {
                 first_ms: (last - 28 * 24 + 1) * HOUR,
                 hours: vec![None; 28 * 24],
             },
@@ -49398,7 +49398,7 @@ mod unread_feeds {
     fn landed(
         icons: IconSet,
         repo: &str,
-        edit: impl FnOnce(&mut ngt_core::landed::Feed),
+        edit: impl FnOnce(&mut gic_core::landed::Feed),
     ) -> Harness {
         let mut h = Harness::new(icons).with(normal());
         h.app
@@ -49407,22 +49407,22 @@ mod unread_feeds {
         type_text(&mut h, &format!("landed --repo {repo}"));
         h.press(KeyCode::Enter);
         let first = NOW / HOUR - 23;
-        let mut f = ngt_core::landed::Feed {
-            filter: ngt_core::landed::Filter {
+        let mut f = gic_core::landed::Feed {
+            filter: gic_core::landed::Filter {
                 repo: Some(repo.into()),
                 ..Default::default()
             },
             since_ms: NOW - 24 * HOUR,
-            history: ngt_core::events::History {
+            history: gic_core::events::History {
                 repos: 0,
                 done: 0,
                 behind: None,
                 reading: true,
             },
-            facts: Some(ngt_core::landed::WindowFacts {
-                hours: ngt_core::landed::Hours {
+            facts: Some(gic_core::landed::WindowFacts {
+                hours: gic_core::landed::Hours {
                     first_ms: first * HOUR,
-                    hours: vec![ngt_core::landed::Hour::default(); 24],
+                    hours: vec![gic_core::landed::Hour::default(); 24],
                 },
                 ..Default::default()
             }),
@@ -49433,26 +49433,26 @@ mod unread_feeds {
         h
     }
 
-    fn not_read(f: &mut ngt_core::events::Feed) {
+    fn not_read(f: &mut gic_core::events::Feed) {
         f.asked = RepoAsked::NotRead;
     }
 
     #[test]
-    fn a_repo_ngt_does_not_read_80x24() {
+    fn a_repo_gic_does_not_read_80x24() {
         insta::assert_snapshot!(
             activity(IconSet::Unicode, Some("astral-sh/uv"), not_read).screen(80, 24)
         );
     }
 
     #[test]
-    fn a_repo_ngt_does_not_read_200x50() {
+    fn a_repo_gic_does_not_read_200x50() {
         insta::assert_snapshot!(
             activity(IconSet::Unicode, Some("astral-sh/uv"), not_read).screen(200, 50)
         );
     }
 
     #[test]
-    fn a_repo_ngt_does_not_read_ascii_200x50() {
+    fn a_repo_gic_does_not_read_ascii_200x50() {
         insta::assert_snapshot!(
             activity(IconSet::Ascii, Some("astral-sh/uv"), not_read).screen(200, 50)
         );
@@ -49462,7 +49462,7 @@ mod unread_feeds {
     /// change: the world sync reads that repo first.
     #[test]
     fn the_session_hears_which_feed_is_on_screen() {
-        use ngt_core::events::OnScreen;
+        use gic_core::events::OnScreen;
         let told = |h: &mut Harness| -> Vec<Option<OnScreen>> {
             h.app.ask_prefetch();
             commands_of(h)
@@ -49495,13 +49495,13 @@ mod unread_feeds {
     fn a_repo_not_read_has_no_history_line_and_no_heatmap() {
         let screen = activity(IconSet::Unicode, Some("astral-sh/uv"), not_read).screen(200, 50);
         assert!(
-            screen.contains("ngt does not read astral-sh/uv."),
+            screen.contains("gic does not read astral-sh/uv."),
             "{screen}"
         );
         assert!(
             screen.contains(
                 "To read it, add it to [changes] repos in the config (:doctor shows where), \
-                 then start ngt again."
+                 then start gic again."
             ),
             "{screen}"
         );
@@ -49513,7 +49513,7 @@ mod unread_feeds {
         })
         .screen(200, 50);
         assert!(
-            screen.contains("ngt does not read denoland/deno."),
+            screen.contains("gic does not read denoland/deno."),
             "{screen}"
         );
         assert!(!screen.contains("reading history"), "{screen}");
@@ -49543,7 +49543,7 @@ mod unread_feeds {
         );
     }
 
-    /// Repos of my world not read yet: how many wait, and what ngt reads
+    /// Repos of my world not read yet: how many wait, and what gic reads
     /// first. Some read: how many of the feed's repos wait.
     #[test]
     fn repos_that_wait_say_so() {
@@ -49564,15 +49564,15 @@ mod unread_feeds {
             "{screen}"
         );
         assert!(
-            screen.contains("ngt reads the newest events of each repo first, then what landed."),
+            screen.contains("gic reads the newest events of each repo first, then what landed."),
             "{screen}"
         );
-        // No repo at all: where ngt takes its repos from.
+        // No repo at all: where gic takes its repos from.
         let screen = activity(IconSet::Unicode, None, |_| {}).screen(80, 24);
         assert!(screen.contains("No events yet."), "{screen}");
         assert!(
             screen
-                .contains("ngt reads the repos of your sections, of :next and of [changes] repos."),
+                .contains("gic reads the repos of your sections, of :next and of [changes] repos."),
             "{screen}"
         );
     }
@@ -49583,9 +49583,9 @@ mod unread_feeds {
 /// their stored sizes, under the scope, never under the `/` filter.
 mod tab_counts {
     use super::*;
-    use ngt_core::cache::SectionSize;
-    use ngt_core::scope::{Active, Scope};
-    use ngt_core::session::Section;
+    use gic_core::cache::SectionSize;
+    use gic_core::scope::{Active, Scope};
+    use gic_core::session::Section;
     use std::sync::Arc;
 
     fn size(i: usize, sync: Option<SyncStatus>, repos: &[(&str, usize)]) -> SectionSize {
@@ -49593,7 +49593,7 @@ mod tab_counts {
             key: Section::defaults()[i].key.clone(),
             sync,
             rows_of: (repos.iter())
-                .map(|(r, n)| ngt_core::scope::RowsOf::of_repo(*r, *n))
+                .map(|(r, n)| gic_core::scope::RowsOf::of_repo(*r, *n))
                 .collect(),
         }
     }
@@ -49763,7 +49763,7 @@ mod tab_counts {
             .map(|s| SectionSize {
                 key: s.key.clone(),
                 sync: Some(synced(MIN, None)),
-                rows_of: vec![ngt_core::scope::RowsOf::of_repo("org/api-gateway", 123)],
+                rows_of: vec![gic_core::scope::RowsOf::of_repo("org/api-gateway", 123)],
             })
             .collect();
         h.app.update(&Update::SectionSizes(sizes));
@@ -49877,7 +49877,7 @@ mod tab_counts {
 /// lists those PRs, the ones that touch the PR's files first.
 mod base_moved {
     use super::*;
-    use ngt_core::drift::{Drift, DriftPr, Failure, Moved, NotKnown, Prs, Touch};
+    use gic_core::drift::{Drift, DriftPr, Failure, Moved, NotKnown, Prs, Touch};
 
     fn merged(number: u64, ago: i64, author: &str, title: &str, touch: Touch) -> DriftPr {
         DriftPr {
@@ -49885,9 +49885,9 @@ mod base_moved {
             title: title.into(),
             author: Some(author.into()),
             author_kind: if author == "renovate" {
-                ngt_proto::AuthorKind::Bot
+                gic_proto::AuthorKind::Bot
             } else {
-                ngt_proto::AuthorKind::User
+                gic_proto::AuthorKind::User
             },
             merged_at_ms: NOW - ago,
             merge_oid: None,
@@ -49954,7 +49954,7 @@ mod base_moved {
         let mut v = with_detail(MIN);
         let d = v.summary.details.as_mut().unwrap();
         d.base_ref = Some("main".into());
-        d.mergeable = Some((ngt_proto::Mergeable::Mergeable, NOW - MIN));
+        d.mergeable = Some((gic_proto::Mergeable::Mergeable, NOW - MIN));
         v.drift = Some(drift);
         v
     }
@@ -50254,7 +50254,7 @@ mod base_moved {
             commands_of(h)
                 .into_iter()
                 .filter_map(|c| match c {
-                    Command::Find(ngt_core::grammar::PrTarget::Ref { number, .. }) => Some(number),
+                    Command::Find(gic_core::grammar::PrTarget::Ref { number, .. }) => Some(number),
                     _ => None,
                 })
                 .collect()
@@ -50299,7 +50299,7 @@ mod base_moved {
             h
         };
         let h = open();
-        let mut offered: Vec<&'static ngt_tui::keys::Entry> =
+        let mut offered: Vec<&'static gic_tui::keys::Entry> =
             h.app.hints().into_iter().map(|(e, _)| e).collect();
         offered.extend(h.app.help_keys());
         offered.sort_by_key(|e| e.hint);
@@ -50381,7 +50381,7 @@ mod base_moved {
         let found: Vec<u64> = commands_of(&mut h)
             .into_iter()
             .filter_map(|c| match c {
-                Command::Find(ngt_core::grammar::PrTarget::Ref { number, .. }) => Some(number),
+                Command::Find(gic_core::grammar::PrTarget::Ref { number, .. }) => Some(number),
                 _ => None,
             })
             .collect();
@@ -50527,7 +50527,7 @@ mod base_moved {
         let found: Vec<u64> = commands_of(&mut h)
             .into_iter()
             .filter_map(|c| match c {
-                Command::Find(ngt_core::grammar::PrTarget::Ref { number, .. }) => Some(number),
+                Command::Find(gic_core::grammar::PrTarget::Ref { number, .. }) => Some(number),
                 _ => None,
             })
             .collect();
@@ -50609,7 +50609,7 @@ mod base_moved {
             commands_of(h)
                 .into_iter()
                 .filter_map(|c| match c {
-                    Command::Find(ngt_core::grammar::PrTarget::Ref {
+                    Command::Find(gic_core::grammar::PrTarget::Ref {
                         full_name, number, ..
                     }) => {
                         assert_eq!(full_name, v.summary.pr_ref.full_name);
@@ -50722,7 +50722,7 @@ mod places {
     }
 
     /// `:next` on `shown`, then the CI board over it on `board`.
-    fn kept(shown: ngt_core::next::Shown, board: ngt_core::ci::CiBoard) -> Harness {
+    fn kept(shown: gic_core::next::Shown, board: gic_core::ci::CiBoard) -> Harness {
         let mut h = super::next_view::opened(IconSet::Unicode);
         super::next_view::answered(&mut h, shown, false, None);
         h.press(KeyCode::Char('M'));
@@ -50747,7 +50747,7 @@ mod places {
     fn a_count_that_is_not_whole_is_not_shown() {
         use super::ci_board::board;
         use super::next_view::shown;
-        let hidden = || ngt_core::provider::Hidden {
+        let hidden = || gic_core::provider::Hidden {
             count: 1,
             why: "an organization hides it".into(),
             hint: String::new(),
@@ -50758,7 +50758,7 @@ mod places {
             of(&mut h, "CI board"),
             "CI board | 2 of my PRs failing, 2 ?, 1m ago | M"
         );
-        let breaks: [fn(&mut Option<SyncStatus>, ngt_core::provider::Hidden); 4] = [
+        let breaks: [fn(&mut Option<SyncStatus>, gic_core::provider::Hidden); 4] = [
             |s, _| *s = None,
             |s, _| s.as_mut().expect("synced").complete = Some(false),
             |s, _| s.as_mut().expect("synced").complete = None,
@@ -50820,8 +50820,8 @@ mod places {
     #[test]
     fn a_count_goes_with_its_scope() {
         let mut h = kept(super::next_view::shown(), super::ci_board::board());
-        let scope = ngt_core::scope::Scope::parse(Some("api".into()), "repo:org/api-gateway");
-        let scope = ngt_core::scope::Active::On(std::sync::Arc::new(scope.expect("a scope")));
+        let scope = gic_core::scope::Scope::parse(Some("api".into()), "repo:org/api-gateway");
+        let scope = gic_core::scope::Active::On(std::sync::Arc::new(scope.expect("a scope")));
         h.app.update(&Update::Scope(scope.clone()));
         assert_eq!(of(&mut h, "queue"), "queue | Q");
         assert_eq!(of(&mut h, "CI board"), "CI board | M");
@@ -50837,7 +50837,7 @@ mod places {
             of(&mut h, "CI board")
         );
         // Off again: the count was read under the scope.
-        h.app.update(&Update::Scope(ngt_core::scope::Active::Off));
+        h.app.update(&Update::Scope(gic_core::scope::Active::Off));
         assert_eq!(of(&mut h, "CI board"), "CI board | M");
         // A view still on the stack knows the new scope before its rows.
         let mut h = super::landed_view::opened(IconSet::Unicode);
@@ -50888,14 +50888,14 @@ mod places {
 /// Fixes line; Landed's `closes #n`.
 mod issues_view {
     use super::*;
-    use ngt_core::cache::{
+    use gic_core::cache::{
         ClosedIssue, IssuePreview, IssueTabSize, IssueTabView, RepoRecord, StoredIssue,
     };
-    use ngt_core::issues::{
+    use gic_core::issues::{
         Actor, ClosedBy, Closer, Dependencies, FixPr, Fixes, IssueLinkRepo, IssueRecord, Reply,
         Ship, StateReason, SubIssues, Tab,
     };
-    use ngt_proto::{AuthorKind, IssueId, IssueState};
+    use gic_proto::{AuthorKind, IssueId, IssueState};
     use std::sync::Arc;
 
     pub(super) fn repo(name: &str) -> RepoRecord {
@@ -50903,7 +50903,7 @@ mod issues_view {
         RepoRecord {
             db_id: id,
             node_id: format!("R_{id}"),
-            full_name: format!("ochre-labs/{name}"),
+            full_name: format!("ochre_labs/{name}"),
             is_private: false,
         }
     }
@@ -50967,7 +50967,7 @@ mod issues_view {
             state_reason_known: true,
             issue_type: Some(None),
             status: None,
-            fields: Some(ngt_core::issues::IssueFields::default()),
+            fields: Some(gic_core::issues::IssueFields::default()),
             author_login: Some("torben".into()),
             author_kind: AuthorKind::User,
             author_association: "MEMBER".into(),
@@ -51110,7 +51110,7 @@ mod issues_view {
             8 * DAY,
         );
         unread.record.fixes = None;
-        unread.ship = Ship::Unknown(ngt_core::issues::ShipUnknown::NotRead);
+        unread.ship = Ship::Unknown(gic_core::issues::ShipUnknown::NotRead);
         let mut cut = issue("api-gateway", 4831, "Support JWKS key rotation", 9 * DAY);
         let mut approved = fix("api-gateway", 4840, "akira-ochre");
         approved.review_decision = Some(ReviewDecision::Approved);
@@ -51119,7 +51119,7 @@ mod issues_view {
             total: 3,
             prs: vec![approved],
         });
-        cut.ship = Ship::Unknown(ngt_core::issues::ShipUnknown::MoreThanRead);
+        cut.ship = Ship::Unknown(gic_core::issues::ShipUnknown::MoreThanRead);
         let mut agent = issue(
             "mobile-ios",
             2221,
@@ -51157,15 +51157,15 @@ mod issues_view {
             IssueTabSize {
                 key: tabs[0].key.clone(),
                 sync: Some(sync(MIN, None)),
-                rows_of: vec![ngt_core::scope::RowsOf::of_repo(
-                    "ochre-labs/api-gateway",
+                rows_of: vec![gic_core::scope::RowsOf::of_repo(
+                    "ochre_labs/api-gateway",
                     n,
                 )],
             },
             IssueTabSize {
                 key: tabs[1].key.clone(),
                 sync: Some(sync(MIN, None)),
-                rows_of: vec![ngt_core::scope::RowsOf::of_repo("ochre-labs/billing", 6)],
+                rows_of: vec![gic_core::scope::RowsOf::of_repo("ochre_labs/billing", 6)],
             },
             IssueTabSize {
                 key: tabs[2].key.clone(),
@@ -51219,7 +51219,7 @@ mod issues_view {
             id: issue.id.clone(),
             preview: Some(Arc::new(IssuePreview {
                 issue,
-                doc: Arc::new(ngt_core::markdown::Doc::parse(body)),
+                doc: Arc::new(gic_core::markdown::Doc::parse(body)),
                 reply: Some(Reply::First {
                     login: "lena-ochre".into(),
                     association: "MEMBER".into(),
@@ -51245,7 +51245,7 @@ mod issues_view {
         // `QUIET_MS`.
         h.screen(200, 50);
         h.app
-            .set_now(NOW + 2 * ngt_tui::components::status::QUIET_MS);
+            .set_now(NOW + 2 * gic_tui::components::status::QUIET_MS);
         let screen = h.screen(200, 50);
         assert!(!screen.contains("Reading the description"), "{screen}");
         assert!(screen.contains(" Not read yet"), "{screen}");
@@ -51304,13 +51304,13 @@ mod issues_view {
     /// says (#714): its glyph and its words.
     pub(super) fn linked_cis() -> Vec<(FixPr, &'static str, &'static str)> {
         let row = |state, waiting, waiting_not_known| {
-            Some(ngt_core::ci::HeadCi {
+            Some(gic_core::ci::HeadCi {
                 state,
                 known: true,
                 waiting,
                 waiting_not_known,
                 head_at_ms: Some(NOW),
-                retention: ngt_core::ci::Retention { days: Some(90) },
+                retention: gic_core::ci::Retention { days: Some(90) },
             })
         };
         let pr = |ci_state, row| FixPr {
@@ -51319,7 +51319,7 @@ mod issues_view {
             ..fix("billing", 4790, "akira")
         };
         let ok = Some(CiState::Success);
-        let not_counted = Some(ngt_core::ci::Why::NotCounted);
+        let not_counted = Some(gic_core::ci::Why::NotCounted);
         vec![
             (pr(ok, None), "?", "CI not checked"),
             (pr(None, None), "?", "CI not checked"),
@@ -51348,7 +51348,7 @@ mod issues_view {
                 id: list[0].id.clone(),
                 preview: Some(Arc::new(IssuePreview {
                     issue: list[0].clone(),
-                    doc: Arc::new(ngt_core::markdown::Doc::parse("Under load.")),
+                    doc: Arc::new(gic_core::markdown::Doc::parse("Under load.")),
                     reply: None,
                     moved_ref: None,
                 })),
@@ -51362,7 +51362,7 @@ mod issues_view {
     /// Issue fields (NEX-426): a row with a type and a single select
     /// field.
     pub(super) fn with_fields(mut i: StoredIssue) -> StoredIssue {
-        use ngt_core::issues::{FieldKind, IssueField, IssueFields};
+        use gic_core::issues::{FieldKind, IssueField, IssueFields};
         let field = |name: &str, kind, values: &[&str]| IssueField {
             name: name.into(),
             kind,
@@ -51401,7 +51401,7 @@ mod issues_view {
             id: list[0].id.clone(),
             preview: Some(Arc::new(IssuePreview {
                 issue: list[0].clone(),
-                doc: Arc::new(ngt_core::markdown::Doc::parse("Under load.")),
+                doc: Arc::new(gic_core::markdown::Doc::parse("Under load.")),
                 reply: None,
                 moved_ref: None,
             })),
@@ -51427,7 +51427,7 @@ mod issues_view {
             id: list[1].id.clone(),
             preview: Some(Arc::new(IssuePreview {
                 issue: list[1].clone(),
-                doc: Arc::new(ngt_core::markdown::Doc::parse("Lost.")),
+                doc: Arc::new(gic_core::markdown::Doc::parse("Lost.")),
                 reply: None,
                 moved_ref: None,
             })),
@@ -51447,7 +51447,7 @@ mod issues_view {
     #[test]
     fn the_preview_shows_the_issue_status() {
         let mut list = rows();
-        list[0].record.status = Some(Some(ngt_core::issues::PlanningStatus {
+        list[0].record.status = Some(Some(gic_core::issues::PlanningStatus {
             name: "In review".into(),
             category: "started".into(),
         }));
@@ -51464,7 +51464,7 @@ mod issues_view {
                 id: i.id.clone(),
                 preview: Some(Arc::new(IssuePreview {
                     issue: i.clone(),
-                    doc: Arc::new(ngt_core::markdown::Doc::parse("Under load.")),
+                    doc: Arc::new(gic_core::markdown::Doc::parse("Under load.")),
                     reply: None,
                     moved_ref: None,
                 })),
@@ -51567,7 +51567,7 @@ mod issues_view {
             i.ship = Ship::In {
                 release: "v2.0".into(),
                 prerelease: false,
-                reverted_by: Some(("f".repeat(40), ngt_core::landed::PrLink::None)),
+                reverted_by: Some(("f".repeat(40), gic_core::landed::PrLink::None)),
                 reverted_unknown: false,
                 only_prereleases: false,
             };
@@ -51614,7 +51614,7 @@ mod issues_view {
         }
         // The preview's Ship line of each.
         for (row, words) in [
-            (0, "in ochre-labs/go-gh v2.11.0"),
+            (0, "in ochre_labs/go-gh v2.11.0"),
             (1, "merged, but its merge was reverted"),
             (2, "merged, but the issue is open"),
         ] {
@@ -51671,14 +51671,14 @@ mod issues_view {
             id: moved.id.clone(),
             preview: Some(Arc::new(IssuePreview {
                 issue: moved,
-                doc: Arc::new(ngt_core::markdown::Doc::parse("")),
+                doc: Arc::new(gic_core::markdown::Doc::parse("")),
                 reply: None,
-                moved_ref: Some("ochre-labs/payments#40".into()),
+                moved_ref: Some("ochre_labs/payments#40".into()),
             })),
         });
         let screen = h.screen(200, 50);
         assert!(
-            screen.contains("moved to ochre-labs/payments#40"),
+            screen.contains("moved to ochre_labs/payments#40"),
             "{screen}"
         );
     }
@@ -51691,15 +51691,15 @@ mod issues_view {
         for (w, rows) in [(80, 24), (120, 30), (200, 34)] {
             let screen = h.screen(w, rows);
             assert!(screen.contains(" api-gateway #4788"), "{screen}");
-            assert!(!screen.contains("ochre-labs/"), "{screen}");
+            assert!(!screen.contains("ochre_labs/"), "{screen}");
         }
         let mut two = super::issues_view::rows();
         two[1].record.repo.full_name = "cli/cli".into();
         let h = fill(Harness::new(IconSet::Unicode), two, sync(MIN, None)).no_preview();
         for (w, rows) in [(120, 30), (200, 34)] {
             let screen = h.screen(w, rows);
-            assert!(screen.contains(" ochre-labs/api-gateway #4788"), "{screen}");
-            assert!(screen.contains(" ochre-labs/billing "), "{screen}");
+            assert!(screen.contains(" ochre_labs/api-gateway #4788"), "{screen}");
+            assert!(screen.contains(" ochre_labs/billing "), "{screen}");
             assert!(screen.contains(" cli/cli "), "{screen}");
         }
     }
@@ -51845,8 +51845,8 @@ mod issues_view {
             "{sent:?}"
         );
         assert!(
-            sent.contains(&Command::Browse(ngt_core::web::Page::Issue {
-                repo: "ochre-labs/api-gateway".into(),
+            sent.contains(&Command::Browse(gic_core::web::Page::Issue {
+                repo: "ochre_labs/api-gateway".into(),
                 number: 4788
             })),
             "{sent:?}"
@@ -51926,7 +51926,7 @@ mod issues_view {
             id,
             issues: Arc::new(vec![
                 ClosedIssue {
-                    repo: "ochre-labs/api-gateway".into(),
+                    repo: "ochre_labs/api-gateway".into(),
                     number: 4788,
                     issue: Some(stored),
                 },
@@ -51947,7 +51947,7 @@ mod issues_view {
         let fixes = at("Fixes");
         assert!(
             screen.lines().nth(fixes).unwrap().contains(
-                "◦ ochre-labs/api-gateway#4788 Sessions drop after token refresh under load"
+                "◦ ochre_labs/api-gateway#4788 Sessions drop after token refresh under load"
             ) || screen
                 .lines()
                 .nth(fixes)
@@ -51980,7 +51980,7 @@ mod issues_view {
         let sent = commands_of(&mut h);
         assert!(
             sent.iter().any(|c| matches!(c,
-                Command::OpenIssue { target: ngt_core::grammar::IssueTarget::Id(id), .. }
+                Command::OpenIssue { target: gic_core::grammar::IssueTarget::Id(id), .. }
                     if id.number == 4788)),
             "{sent:?}"
         );
@@ -52001,13 +52001,13 @@ mod issues_view {
 /// through core's queue rule (`triage::judge`, `triage::lanes`).
 mod triage_view {
     use super::*;
-    use ngt_core::cache::{RepoRecord, StoredIssue};
-    use ngt_core::issues::Actor;
-    use ngt_core::triage::{
+    use gic_core::cache::{RepoRecord, StoredIssue};
+    use gic_core::issues::Actor;
+    use gic_core::triage::{
         Act, Batch, BatchIssue, Can, CloseWhy, Known, Outcome, Queue, RepoState, Row, Rules, Said,
         Sent, SentIssue, Similar, Snooze, Staged, Suggestion, TriageFacts, Write,
     };
-    use ngt_proto::{AuthorKind, IssueId};
+    use gic_proto::{AuthorKind, IssueId};
     use std::sync::Arc;
 
     const REPOS: [&str; 5] = ["billing", "api-gateway", "mobile-ios", "web-app", "infra"];
@@ -52150,8 +52150,8 @@ mod triage_view {
             viewer: Some("torben".into()),
             window_ms: 30 * DAY,
         };
-        let judged = ngt_core::triage::judge(&issue.record, &facts, &rules, None, NOW);
-        let tags = ngt_core::triage::tags(&issue.record, &facts);
+        let judged = gic_core::triage::judge(&issue.record, &facts, &rules, None, NOW);
+        let tags = gic_core::triage::tags(&issue.record, &facts);
         let similar: Vec<Similar> = s
             .similar
             .iter()
@@ -52170,7 +52170,7 @@ mod triage_view {
             .collect();
         let mut tags = tags;
         if let Some(first) = similar.first() {
-            tags.push(ngt_core::triage::Tag::Similar {
+            tags.push(gic_core::triage::Tag::Similar {
                 number: first.number,
             });
         }
@@ -52291,7 +52291,7 @@ mod triage_view {
         queue_known(staged, &[])
     }
 
-    /// `queue`, and what ngt knows of some rows (by number).
+    /// `queue`, and what gic knows of some rows (by number).
     fn queue_known(staged: &[(u64, Vec<Write>)], known: &[(u64, Known)]) -> Queue {
         let rows: Vec<Row> = specs()
             .into_iter()
@@ -52308,7 +52308,7 @@ mod triage_view {
             })
             .collect();
         let snoozes: Vec<Snooze> = Vec::new();
-        let (lanes, _, _, _) = ngt_core::triage::lanes(rows, &snoozes, NOW);
+        let (lanes, _, _, _) = gic_core::triage::lanes(rows, &snoozes, NOW);
         let id = |n| IssueId {
             host: Host::github_com(),
             repo_db_id: 1,
@@ -52358,7 +52358,7 @@ mod triage_view {
         open_with(Harness::new(icons), queue(&[]))
     }
 
-    /// Two decisions staged, and what ngt knows of issue `n`.
+    /// Two decisions staged, and what gic knows of issue `n`.
     pub(super) fn known(n: u64, known: Known) -> Harness {
         let q = queue_known(&staged_two(), &[(n, known)]);
         open_with(Harness::new(IconSet::Unicode), q)
@@ -52447,7 +52447,7 @@ mod triage_view {
         let new = q
             .lanes
             .iter()
-            .find(|(l, _)| *l == ngt_core::triage::Lane::New)
+            .find(|(l, _)| *l == gic_core::triage::Lane::New)
             .expect("a lane")
             .1[0]
             .clone();
@@ -52457,7 +52457,7 @@ mod triage_view {
             r.issue.id.number = 5000 + i;
             r
         });
-        q.lanes = vec![(ngt_core::triage::Lane::New, rows.collect())];
+        q.lanes = vec![(gic_core::triage::Lane::New, rows.collect())];
         open_with(Harness::new(IconSet::Unicode), q)
     }
 
@@ -52568,9 +52568,9 @@ mod triage_view {
         q.decisions_not_shown = 1;
         for (_, rows) in &mut q.lanes {
             for r in rows.iter_mut().filter(|r| r.known == Known::Left) {
-                r.issue.state_read = Some(ngt_core::cache::StateRead {
+                r.issue.state_read = Some(gic_core::cache::StateRead {
                     at_ms: NOW - MIN,
-                    said: ngt_core::cache::SaidNow::Gone,
+                    said: gic_core::cache::SaidNow::Gone,
                 });
             }
         }
@@ -52644,7 +52644,7 @@ mod triage_view {
     fn replies_not_read_are_said_and_asked_for_again() {
         let mut h = open(IconSet::Unicode);
         let replies = |title: &str, error: Option<&str>| Update::TriageReplies {
-            replies: Arc::new(vec![ngt_core::triage::Reply {
+            replies: Arc::new(vec![gic_core::triage::Reply {
                 title: title.into(),
                 body: "Please add logs.".into(),
                 source: "config",
@@ -52741,7 +52741,7 @@ mod triage_view {
                 },
                 Write::Close {
                     why: CloseWhy::Duplicate,
-                    duplicate_of: Some("ochre-labs/billing#1190".into())
+                    duplicate_of: Some("ochre_labs/billing#1190".into())
                 }
             ]
         );
@@ -52798,11 +52798,11 @@ mod triage_view {
         let row = q.rows().next().expect("a row");
         let issues = (0..n)
             .map(|i| BatchIssue {
-                id: ngt_proto::IssueId {
+                id: gic_proto::IssueId {
                     number: 100 + i as u64,
                     ..row.issue.id.clone()
                 },
-                reference: format!("ochre-labs/api-gateway#{}", 100 + i),
+                reference: format!("ochre_labs/api-gateway#{}", 100 + i),
                 title: "Sessions drop after token refresh under load".into(),
                 lines: lines.iter().map(|l| (*l).to_owned()).collect(),
                 notes: Vec::new(),
@@ -52831,7 +52831,7 @@ mod triage_view {
         h
     }
 
-    fn held_of(h: &mut Harness) -> Option<Vec<ngt_proto::IssueId>> {
+    fn held_of(h: &mut Harness) -> Option<Vec<gic_proto::IssueId>> {
         sent(h).into_iter().find_map(|c| match c {
             Command::TriageSend { held, .. } => Some(held),
             _ => None,
@@ -52850,8 +52850,8 @@ mod triage_view {
     #[test]
     fn a_send_shows_each_write_in_full_or_does_not_arm() {
         let label = "add the labels `kind/bug`, `area/networking`, `priority/critical`, \
-                     `needs/reproduction` to ochre-labs/api-gateway#4834";
-        let close = "close ochre-labs/api-gateway#4834 as not planned";
+                     `needs/reproduction` to ochre_labs/api-gateway#4834";
+        let close = "close ochre_labs/api-gateway#4834 as not planned";
         let mut armed = [0, 0];
         for (w, rows) in [6, 12, 16, 24, 30, 40, 50, 60, 80, 120, 200]
             .into_iter()
@@ -53002,7 +53002,7 @@ mod triage_view {
         sending(batch_of(12, &lines, vec![Write::Lock], &[0, 11]))
     }
 
-    fn numbers(held: Option<Vec<ngt_proto::IssueId>>) -> Vec<u64> {
+    fn numbers(held: Option<Vec<gic_proto::IssueId>>) -> Vec<u64> {
         held.expect("sent").iter().map(|i| i.number).collect()
     }
 
@@ -53074,7 +53074,7 @@ mod triage_view {
                     // The cursor is on its row.
                     let n = if there(100) { 100 } else { 111 };
                     assert!(
-                        screen.contains(&format!("│›! ochre-labs/api-gateway#{n} changed")),
+                        screen.contains(&format!("│›! ochre_labs/api-gateway#{n} changed")),
                         "{key:?}\n{screen}"
                     );
                 }
@@ -53091,7 +53091,7 @@ mod triage_view {
             );
             let said = h.screen(120, 34);
             assert!(
-                said.contains("dropped the decision on ochre-labs/api-gateway#111"),
+                said.contains("dropped the decision on ochre_labs/api-gateway#111"),
                 "{said}"
             );
         }
@@ -53145,7 +53145,7 @@ mod triage_view {
     }
 
     fn cursor_on(screen: &str, n: u64) -> bool {
-        screen.contains(&format!("│›! ochre-labs/api-gateway#{n} changed"))
+        screen.contains(&format!("│›! ochre_labs/api-gateway#{n} changed"))
     }
 
     /// The choice that leaves the screen goes to the nearest one that is
@@ -53200,7 +53200,7 @@ mod triage_view {
         read_to_the_end(&mut h, 80, 20);
         let last = h.screen(80, 20);
         assert!(
-            last.contains("! ochre-labs/api-gateway#100 changed"),
+            last.contains("! ochre_labs/api-gateway#100 changed"),
             "{last}"
         );
         assert!(last.contains("k keep · d drop"), "{last}");
@@ -53455,7 +53455,7 @@ mod triage_view {
                 asks_info: false,
             }
         };
-        let line = "comment on ochre-labs/api-gateway#100";
+        let line = "comment on ochre_labs/api-gateway#100";
         for (n, shown, more) in [
             (1, 1, None),
             (4, 4, None),
@@ -53553,16 +53553,16 @@ mod triage_view {
                 issue(
                     staged[0],
                     &[
-                        "comment on ochre-labs/billing#1219",
-                        "close ochre-labs/billing#1219 as not planned",
+                        "comment on ochre_labs/billing#1219",
+                        "close ochre_labs/billing#1219 as not planned",
                     ],
                     Some("jo-ochre (member) commented 1m ago"),
                 ),
                 issue(
                     staged[1],
                     &[
-                        "close ochre-labs/api-gateway#4834 as not planned",
-                        "lock ochre-labs/api-gateway#4834 as spam",
+                        "close ochre_labs/api-gateway#4834 as not planned",
+                        "lock ochre_labs/api-gateway#4834 as spam",
                     ],
                     None,
                 ),
@@ -53622,7 +53622,7 @@ mod triage_view {
         h.app.update(&Update::TriageSent(Arc::new(Sent {
             issues: vec![SentIssue {
                 id: staged[1].issue.id.clone(),
-                reference: "ochre-labs/api-gateway#4834".into(),
+                reference: "ochre_labs/api-gateway#4834".into(),
                 steps: vec![
                     ("close as not planned".into(), Outcome::Sent),
                     (
@@ -53684,7 +53684,7 @@ mod triage_view {
     }
 
     /// The prepare step's answer, `y`, then the send's end.
-    fn confirmed(h: &mut Harness, s: &ngt_core::triage::Stage, end: &Update) {
+    fn confirmed(h: &mut Harness, s: &gic_core::triage::Stage, end: &Update) {
         prepared(h, s);
         // `y` waits for a frame that shows the question.
         h.screen(120, 34);
@@ -53698,17 +53698,17 @@ mod triage_view {
     }
 
     /// The session staged it.
-    fn answered(s: &ngt_core::triage::Stage) -> Update {
-        Update::TriageStaged(vec![ngt_core::triage::StagedNow {
+    fn answered(s: &gic_core::triage::Stage) -> Update {
+        Update::TriageStaged(vec![gic_core::triage::StagedNow {
             id: s.id.clone(),
             before: None,
             seen_updated: s.seen_updated.clone(),
-            writes: ngt_core::triage::ordered(s.writes.clone()),
+            writes: gic_core::triage::ordered(s.writes.clone()),
         }])
     }
 
-    fn close_of(id: &IssueId) -> ngt_core::triage::Stage {
-        ngt_core::triage::Stage {
+    fn close_of(id: &IssueId) -> gic_core::triage::Stage {
+        gic_core::triage::Stage {
             id: id.clone(),
             seen_updated: "2026-11-24T09:00:00Z".into(),
             writes: vec![Write::Close {
@@ -53719,7 +53719,7 @@ mod triage_view {
         }
     }
 
-    fn staged_now(h: &mut Harness) -> Option<ngt_core::triage::Stage> {
+    fn staged_now(h: &mut Harness) -> Option<gic_core::triage::Stage> {
         sent(h).into_iter().find_map(|c| match c {
             Command::TriageStage { mut items } => items.pop(),
             _ => None,
@@ -53878,11 +53878,11 @@ mod triage_view {
         // Another decision on that issue, or the same writes on another
         // state of it, is not that inverse: it drops it.
         for other in [
-            ngt_core::triage::Stage {
+            gic_core::triage::Stage {
                 writes: close_of(&first.id).writes,
                 ..first.clone()
             },
-            ngt_core::triage::Stage {
+            gic_core::triage::Stage {
                 seen_updated: "2026-11-24T11:00:00Z".into(),
                 ..first.clone()
             },
@@ -53923,7 +53923,7 @@ mod triage_view {
             s.writes.clone(),
         )]))));
         for says in [true, false] {
-            let s = ngt_core::triage::Stage {
+            let s = gic_core::triage::Stage {
                 leaves: s.leaves.iter().filter(|_| says).cloned().collect(),
                 ..s.clone()
             };
@@ -53938,13 +53938,13 @@ mod triage_view {
     }
 
     /// `w`, and what the prepare step read.
-    fn confirm(h: &mut Harness, s: &ngt_core::triage::Stage) -> String {
+    fn confirm(h: &mut Harness, s: &gic_core::triage::Stage) -> String {
         h.press(KeyCode::Char('w'));
         prepared(h, s);
         h.screen(120, 34)
     }
 
-    fn prepared(h: &mut Harness, s: &ngt_core::triage::Stage) {
+    fn prepared(h: &mut Harness, s: &gic_core::triage::Stage) {
         h.app.update(&Update::TriagePrepared(Arc::new(Batch {
             read_at_ms: NOW,
             viewer: "torben".into(),
@@ -53994,7 +53994,7 @@ mod triage_view {
                         repo_db_id: 1,
                         number: n,
                     }),
-                    reference: format!("ochre-labs/billing#{n}"),
+                    reference: format!("ochre_labs/billing#{n}"),
                     steps: vec![("close".into(), Outcome::Sent)],
                     inverse: vec![Write::Reopen],
                     stays: vec!["the comment"],
@@ -54078,7 +54078,7 @@ mod triage_view {
     /// it, never to a default tab that is not there.
     #[test]
     fn the_empty_queue_names_the_first_tab() {
-        let tab = ngt_core::issues::Tab::new("Bugs", "repo:o/r label:bug").unwrap();
+        let tab = gic_core::issues::Tab::new("Bugs", "repo:o/r label:bug").unwrap();
         for (tabs, says) in [
             (Vec::new(), "1 shows Assigned"),
             (vec![tab], "1 shows Bugs"),
@@ -54161,7 +54161,7 @@ mod triage_view {
         h.app.update(&Update::TriagePrepared(Arc::new(Batch {
             read_at_ms: NOW - 1_000,
             viewer: "torben".into(),
-            issues: vec![issue(&row, "close ochre-labs/billing#1219 as a duplicate")],
+            issues: vec![issue(&row, "close ochre_labs/billing#1219 as a duplicate")],
         })));
         let dialog = h.screen(120, 34);
         assert!(dialog.contains("Send 1 staged decision"), "{dialog}");
@@ -54179,7 +54179,7 @@ mod triage_view {
         h.app.update(&Update::TriageSent(Arc::new(Sent {
             issues: vec![SentIssue {
                 id: row.issue.id.clone(),
-                reference: "ochre-labs/billing#1219".into(),
+                reference: "ochre_labs/billing#1219".into(),
                 steps: vec![("close as a duplicate".into(), Outcome::Sent)],
                 inverse: Vec::new(),
                 stays: Vec::new(),
@@ -54205,7 +54205,7 @@ mod triage_view {
         let end = Update::TriageSent(Arc::new(Sent {
             issues: vec![SentIssue {
                 id: row.issue.id.clone(),
-                reference: "ochre-labs/billing#1219".into(),
+                reference: "ochre_labs/billing#1219".into(),
                 steps: vec![("close".into(), Outcome::Sent)],
                 inverse: vec![Write::Reopen],
                 stays: Vec::new(),
@@ -54239,7 +54239,7 @@ mod triage_view {
         let end = Update::TriageSent(Arc::new(Sent {
             issues: vec![SentIssue {
                 id: row.issue.id.clone(),
-                reference: "ochre-labs/billing#1219".into(),
+                reference: "ochre_labs/billing#1219".into(),
                 steps: vec![("close".into(), Outcome::Sent)],
                 inverse: vec![Write::Reopen],
                 stays: Vec::new(),
@@ -54390,12 +54390,12 @@ mod triage_view {
         assert!(!screen.contains("less than triage"), "{screen}");
         assert!(!screen.contains("you can triage\""), "{screen}");
         assert!(
-            screen.contains("No repo that ngt knows you can triage"),
+            screen.contains("No repo that gic knows you can triage"),
             "{screen}"
         );
         let n = q.repos.len();
         assert!(
-            screen.contains(&format!("ngt looked at {n} repo"))
+            screen.contains(&format!("gic looked at {n} repo"))
                 && screen.contains(&format!("{n} not known.")),
             "{screen}"
         );
@@ -54452,7 +54452,7 @@ mod triage_view {
             }
         }
         let id = left.expect("1219 is staged");
-        let (lanes, _, _, _) = ngt_core::triage::lanes(rows, &[], NOW);
+        let (lanes, _, _, _) = gic_core::triage::lanes(rows, &[], NOW);
         q.lanes = lanes;
         let mut h = open_with(Harness::new(IconSet::Unicode), q);
         h.drawn(120, 30);
@@ -54510,14 +54510,14 @@ mod triage_view {
 mod issue_view {
     use super::issues_view::{fix, issue, repo};
     use super::*;
-    use ngt_core::cache::{IssuePage, RelatedRows, StoredIssue, StoredIssueDetail, StoredRelated};
-    use ngt_core::grammar::IssueTarget;
-    use ngt_core::issues::{
+    use gic_core::cache::{IssuePage, RelatedRows, StoredIssue, StoredIssueDetail, StoredRelated};
+    use gic_core::grammar::IssueTarget;
+    use gic_core::issues::{
         Actor, ClosedBy, Closer, Dependencies, Fixes, IssueComment, IssueLink, Ship, StateReason,
         SubIssues, Timeline, TimelineItem,
     };
-    use ngt_core::landed::{Ci, LandedRow, PrLanding, PrLink, Release, RevertLink};
-    use ngt_proto::{AuthorKind, IssueState};
+    use gic_core::landed::{Ci, LandedRow, PrLanding, PrLink, Release, RevertLink};
+    use gic_proto::{AuthorKind, IssueState};
     use std::sync::Arc;
 
     fn link(name: &str, number: u64) -> IssueLink {
@@ -54584,11 +54584,11 @@ mod issue_view {
         let comment_docs = detail
             .iter()
             .flat_map(|d| &d.comments)
-            .map(|c| Arc::new(ngt_core::markdown::Doc::parse(&c.body)))
+            .map(|c| Arc::new(gic_core::markdown::Doc::parse(&c.body)))
             .collect();
         IssuePage {
             issue,
-            doc: Arc::new(ngt_core::markdown::Doc::parse(body)),
+            doc: Arc::new(gic_core::markdown::Doc::parse(body)),
             detail,
             comment_docs,
             related: None,
@@ -54715,7 +54715,7 @@ with 50 workers.\n2. Wait for the token to expire.\n3. Count the 401s.\n\n</deta
             event(
                 "connected",
                 "max-ochre",
-                Some("ochre-labs/api-gateway#4812"),
+                Some("ochre_labs/api-gateway#4812"),
                 3 * DAY,
             ),
         ];
@@ -54794,8 +54794,8 @@ with 50 workers.\n2. Wait for the token to expire.\n3. Count the 401s.\n\n</deta
             reverts: RevertLink::None,
             reverts_also: Vec::new(),
             reverted_by: RevertLink::None,
-            revert: ngt_core::landed::RevertState::None,
-            retention: ngt_core::ci::Retention { days: Some(90) },
+            revert: gic_core::landed::RevertState::None,
+            retention: gic_core::ci::Retention { days: Some(90) },
             pr_facts: None,
             size: None,
             ci_on: None,
@@ -54803,11 +54803,11 @@ with 50 workers.\n2. Wait for the token to expire.\n3. Count the 401s.\n\n</deta
             checks: Vec::new(),
             passed_on_retry: vec![],
             retry_not_known: false,
-            timing: ngt_core::landed::CiTiming {
+            timing: gic_core::landed::CiTiming {
                 took_ms: Some(9 * MIN),
                 queued_ms: None,
                 ended_at_ms: Some(at + 9 * MIN),
-                actions: ngt_core::landed::Actions::Green,
+                actions: gic_core::landed::Actions::Green,
             },
             failed_checks: Vec::new(),
             stable: None,
@@ -54908,7 +54908,7 @@ with 50 workers.\n2. Wait for the token to expire.\n3. Count the 401s.\n\n</deta
 
     pub(super) fn open_on(mut h: Harness, p: IssuePage) -> Harness {
         let target = IssueTarget::Id(p.issue.id.clone());
-        h.app.handle_action(ngt_tui::action::Action::OpenIssue(
+        h.app.handle_action(gic_tui::action::Action::OpenIssue(
             Box::new(target.clone()),
             None,
         ));
@@ -54918,7 +54918,7 @@ with 50 workers.\n2. Wait for the token to expire.\n3. Count the 401s.\n\n</deta
         });
         h.app.update(&Update::IssueOpened {
             target,
-            opened: Some(ngt_core::seen::Opened {
+            opened: Some(gic_core::seen::Opened {
                 at_ms: NOW - 2 * HOUR,
                 data_ms: NOW - 2 * HOUR,
                 head: None,
@@ -54990,7 +54990,7 @@ with 50 workers.\n2. Wait for the token to expire.\n3. Count the 401s.\n\n</deta
     #[test]
     fn the_view_shows_the_issue_status() {
         let mut p = sessions();
-        p.issue.record.status = Some(Some(ngt_core::issues::PlanningStatus {
+        p.issue.record.status = Some(Some(gic_core::issues::PlanningStatus {
             name: "Backlog".into(),
             category: "backlog".into(),
         }));
@@ -55042,8 +55042,8 @@ with 50 workers.\n2. Wait for the token to expire.\n3. Count the 401s.\n\n</deta
     fn ci_on_main_with_no_time_says_why() {
         let mut page = released();
         let tip = &mut page.landing.as_mut().unwrap().commits[0];
-        tip.timing = ngt_core::landed::CiTiming {
-            actions: ngt_core::landed::Actions::ReRun,
+        tip.timing = gic_core::landed::CiTiming {
+            actions: gic_core::landed::Actions::ReRun,
             ..Default::default()
         };
         let words = journey_words(&opened(IconSet::Unicode, page).screen(120, 34));
@@ -55055,7 +55055,7 @@ with 50 workers.\n2. Wait for the token to expire.\n3. Count the 401s.\n\n</deta
     /// PR's journey; never "no CI".
     #[test]
     fn ci_on_main_that_has_not_finished_says_how() {
-        use ngt_core::landed::Ci;
+        use gic_core::landed::Ci;
         for (ci, word) in [
             (Ci::Running, "running"),
             (Ci::Waiting, "waiting"),
@@ -55064,8 +55064,8 @@ with 50 workers.\n2. Wait for the token to expire.\n3. Count the 401s.\n\n</deta
             let mut page = released();
             let tip = &mut page.landing.as_mut().unwrap().commits[0];
             tip.ci = ci;
-            tip.timing = ngt_core::landed::CiTiming {
-                actions: ngt_core::landed::Actions::Running,
+            tip.timing = gic_core::landed::CiTiming {
+                actions: gic_core::landed::Actions::Running,
                 ..Default::default()
             };
             let words = journey_words(&opened(IconSet::Unicode, page).screen(120, 34));
@@ -55185,7 +55185,7 @@ with 50 workers.\n2. Wait for the token to expire.\n3. Count the 401s.\n\n</deta
     /// that is the release, and the prerelease is the stop it made.
     #[test]
     fn a_fix_only_in_a_prerelease_is_not_released() {
-        use ngt_core::landed::{RevertState, Stable};
+        use gic_core::landed::{RevertState, Stable};
         // The fix landed 4 days ago, v3.9.0-rc.1 came 2 days after it.
         let page = |ship: &str, prerelease: bool, stable: Release, after: Option<i64>| {
             let mut p = released();
@@ -55309,7 +55309,7 @@ with 50 workers.\n2. Wait for the token to expire.\n3. Count the 401s.\n\n</deta
         let mut p = released();
         let pr = &mut p.issue.record.fixes.as_mut().unwrap().prs[0];
         let go = repo("go-gh");
-        pr.repo = ngt_core::issues::IssueLinkRepo {
+        pr.repo = gic_core::issues::IssueLinkRepo {
             db_id: go.db_id,
             full_name: go.full_name,
         };
@@ -55325,11 +55325,11 @@ with 50 workers.\n2. Wait for the token to expire.\n3. Count the 401s.\n\n</deta
         p.landing = None;
         let screen = opened(IconSet::Unicode, p).screen(120, 34);
         assert!(
-            line_of(&screen, "Fix").contains("✓ ochre-labs/go-gh#12 Retry invoice sync on 5xx"),
+            line_of(&screen, "Fix").contains("✓ ochre_labs/go-gh#12 Retry invoice sync on 5xx"),
             "{screen}"
         );
         assert!(
-            line_of(&screen, "Ship").contains("in ochre-labs/go-gh v2.11.0"),
+            line_of(&screen, "Ship").contains("in ochre_labs/go-gh v2.11.0"),
             "{screen}"
         );
         // Landed has not placed the merge in that repo: CI on its
@@ -55345,7 +55345,7 @@ with 50 workers.\n2. Wait for the token to expire.\n3. Count the 401s.\n\n</deta
     /// known, with that read's age (review of #655).
     #[test]
     fn a_state_read_later_than_the_issue_is_shown() {
-        use ngt_core::cache::{SaidNow, StateRead};
+        use gic_core::cache::{SaidNow, StateRead};
         for (said, words) in [
             (SaidNow::Closed, "closed"),
             (SaidNow::Left, "open or closed not known"),
@@ -55388,15 +55388,15 @@ with 50 workers.\n2. Wait for the token to expire.\n3. Count the 401s.\n\n</deta
     fn a_moved_issue_says_where_it_went() {
         let mut p = released();
         let web = repo("web-app");
-        p.issue.moved_to = Some(ngt_proto::IssueId {
+        p.issue.moved_to = Some(gic_proto::IssueId {
             host: Host::github_com(),
             repo_db_id: web.db_id,
             number: 77,
         });
-        p.moved_ref = Some("ochre-labs/web-app#77".into());
+        p.moved_ref = Some("ochre_labs/web-app#77".into());
         let screen = opened(IconSet::Unicode, p).screen(120, 34);
         assert!(
-            line_of(&screen, "#1190 · closed").contains("moved to ochre-labs/web-app#77"),
+            line_of(&screen, "#1190 · closed").contains("moved to ochre_labs/web-app#77"),
             "{screen}"
         );
         insta::assert_snapshot!(screen);
@@ -55453,7 +55453,7 @@ with 50 workers.\n2. Wait for the token to expire.\n3. Count the 401s.\n\n</deta
             failed: Some("github.com: timed out".into()),
         });
         let screen = h.screen(120, 30);
-        assert!(line_of(&screen, " ngt").contains("sync failed"), "{screen}");
+        assert!(line_of(&screen, " gic").contains("sync failed"), "{screen}");
         assert!(
             line_of(&screen, "Sync")
                 .contains("✗ sync failed: github.com: timed out · data from 1m ago"),
@@ -55492,7 +55492,7 @@ with 50 workers.\n2. Wait for the token to expire.\n3. Count the 401s.\n\n</deta
             full_name: "cli/cli".into(),
             number: 14510,
         };
-        h.app.handle_action(ngt_tui::action::Action::OpenIssue(
+        h.app.handle_action(gic_tui::action::Action::OpenIssue(
             Box::new(target.clone()),
             None,
         ));
@@ -55515,7 +55515,7 @@ with 50 workers.\n2. Wait for the token to expire.\n3. Count the 401s.\n\n</deta
         let (tx, commands) = mpsc::channel(8);
         let mut app = App::new(
             Theme::new(IconSet::Unicode, false),
-            ngt_core::session::Section::defaults(),
+            gic_core::session::Section::defaults(),
             tx.clone(),
         );
         app.set_now(NOW);
@@ -55533,7 +55533,7 @@ with 50 workers.\n2. Wait for the token to expire.\n3. Count the 401s.\n\n</deta
             }
         }
         let target = IssueTarget::Id(sessions().issue.id);
-        h.app.handle_action(ngt_tui::action::Action::OpenIssue(
+        h.app.handle_action(gic_tui::action::Action::OpenIssue(
             Box::new(target.clone()),
             None,
         ));
@@ -55544,7 +55544,7 @@ with 50 workers.\n2. Wait for the token to expire.\n3. Count the 401s.\n\n</deta
         let answer = |h: &mut Harness, left| {
             h.app.update(&Update::IssueOpened {
                 target: target.clone(),
-                opened: Some(ngt_core::seen::Opened {
+                opened: Some(gic_core::seen::Opened {
                     at_ms: NOW - 2 * HOUR,
                     data_ms: NOW - 2 * HOUR,
                     head: None,
@@ -55567,7 +55567,7 @@ with 50 workers.\n2. Wait for the token to expire.\n3. Count the 401s.\n\n</deta
             full_name: "cli/cli".into(),
             number: 1,
         };
-        h.app.handle_action(ngt_tui::action::Action::OpenIssue(
+        h.app.handle_action(gic_tui::action::Action::OpenIssue(
             Box::new(target.clone()),
             None,
         ));
@@ -55696,7 +55696,7 @@ with 50 workers.\n2. Wait for the token to expire.\n3. Count the 401s.\n\n</deta
         p.comment_docs = d
             .comments
             .iter()
-            .map(|c| Arc::new(ngt_core::markdown::Doc::parse(&c.body)))
+            .map(|c| Arc::new(gic_core::markdown::Doc::parse(&c.body)))
             .collect();
         let mut h = opened(IconSet::Unicode, p);
         let first = h.screen(120, 30);
@@ -55763,7 +55763,7 @@ with 50 workers.\n2. Wait for the token to expire.\n3. Count the 401s.\n\n</deta
         p.comment_docs = d
             .comments
             .iter()
-            .map(|c| Arc::new(ngt_core::markdown::Doc::parse(&c.body)))
+            .map(|c| Arc::new(gic_core::markdown::Doc::parse(&c.body)))
             .collect();
         let mut h = opened(IconSet::Unicode, p);
         let first = h.screen(120, 30);
@@ -55796,7 +55796,7 @@ with 50 workers.\n2. Wait for the token to expire.\n3. Count the 401s.\n\n</deta
     /// the issue from GitHub; `o` opens it in the browser.
     #[test]
     fn the_keys_open_the_fix_and_read_the_issue() {
-        use ngt_core::grammar::PrTarget;
+        use gic_core::grammar::PrTarget;
         let find = |h: &mut Harness| {
             std::iter::from_fn(|| h.commands.try_recv().ok()).find_map(|c| match c {
                 Command::Find(PrTarget::Ref {
@@ -55810,7 +55810,7 @@ with 50 workers.\n2. Wait for the token to expire.\n3. Count the 401s.\n\n</deta
         let mut h = opened(IconSet::Unicode, one);
         h.drawn(120, 30);
         h.press(KeyCode::Enter);
-        assert_eq!(find(&mut h), Some(("ochre-labs/billing".into(), 1212)));
+        assert_eq!(find(&mut h), Some(("ochre_labs/billing".into(), 1212)));
 
         let mut h = opened(IconSet::Unicode, sessions());
         h.drawn(120, 30);
@@ -55820,7 +55820,7 @@ with 50 workers.\n2. Wait for the token to expire.\n3. Count the 401s.\n\n</deta
         assert!(picker.contains("#4812 Fix token refresh race"), "{picker}");
         assert_eq!(find(&mut h), None, "nothing until a choice");
         h.press(KeyCode::Enter);
-        assert_eq!(find(&mut h), Some(("ochre-labs/api-gateway".into(), 4812)));
+        assert_eq!(find(&mut h), Some(("ochre_labs/api-gateway".into(), 4812)));
         assert!(!h.screen(120, 30).contains("fix PRs"));
         h.press(KeyCode::Char('r'));
         let sent: Vec<Command> = std::iter::from_fn(|| h.commands.try_recv().ok()).collect();
@@ -55834,7 +55834,7 @@ with 50 workers.\n2. Wait for the token to expire.\n3. Count the 401s.\n\n</deta
         assert!(
             sent.iter().any(|c| matches!(
                 c,
-                Command::Browse(ngt_core::web::Page::Issue { number: 4788, .. })
+                Command::Browse(gic_core::web::Page::Issue { number: 4788, .. })
             )),
             "{sent:?}"
         );
@@ -56039,7 +56039,7 @@ mod pane_below {
                 let answer = |h: &mut Harness, text: &str| {
                     h.app.ask_prefetch();
                     let mut v = with_detail(MIN);
-                    v.doc = std::sync::Arc::new(ngt_core::markdown::Doc::parse(text));
+                    v.doc = std::sync::Arc::new(gic_core::markdown::Doc::parse(text));
                     v.body = text.into();
                     h.app.update(&Update::Preview {
                         id: queue()[0].id.clone(),
@@ -56259,7 +56259,7 @@ mod pane_below {
                 let pane = pane_rows(&screen, rows).join("\n");
                 for says in [
                     "Tax ID missing on PDF invoices",
-                    "ochre─labs/billing#1219",
+                    "ochre_labs/billing#1219",
                     "open",
                     "first─time contributor",
                     "Member   no reply yet",
@@ -56282,11 +56282,11 @@ mod pane_below {
         }
     }
 
-    /// What ngt does not know of a triage row stays in words, above its
+    /// What gic does not know of a triage row stays in words, above its
     /// facts, and what is staged stays in the rows.
     #[test]
     fn triage_says_what_it_does_not_know() {
-        use ngt_core::triage::Known;
+        use gic_core::triage::Known;
         for (w, rows) in [(120, 30), (120, 35), (149, 40)] {
             for (n, known, says) in [
                 (4831, Known::NotRead, "open or closed not known"),
@@ -56298,7 +56298,7 @@ mod pane_below {
                 (
                     2221,
                     Known::Changed,
-                    "GitHub updated it since ngt read it: who spoke last is not known.",
+                    "GitHub updated it since gic read it: who spoke last is not known.",
                 ),
             ] {
                 let mut h = super::triage_view::known(n, known);
@@ -56422,7 +56422,7 @@ mod pane_below {
     /// age passes a step, the pane's width or the theme changes.
     #[test]
     fn triage_text_follows_the_clock_the_width_and_the_theme() {
-        use ngt_tui::theme::Background;
+        use gic_tui::theme::Background;
         let text = format!("The text. {}", "word ".repeat(60));
         let open = || {
             let h = super::triage_view::with_text(&text, "A reply.");
@@ -56451,7 +56451,7 @@ mod pane_below {
             // Its colours differ in dark and light.
             let theme = Theme::new(IconSet::Unicode, true)
                 .truecolor(true)
-                .look(ngt_core::config::ThemeName::Primer, false);
+                .look(gic_core::config::ThemeName::Primer, false);
             let mut h = Harness::themed(theme);
             h.app.set_background(Some(background), None);
             super::triage_view::open_with(h, super::triage_view::queue(&[]))
@@ -56513,15 +56513,15 @@ mod pane_below {
         assert!(first.contains(" GitHub   label bug"), "{screen}");
     }
 
-    /// A staged row's writes show in WHY, after what ngt knows of it.
+    /// A staged row's writes show in WHY, after what gic knows of it.
     #[test]
     fn triage_shows_a_staged_rows_writes() {
-        use ngt_core::triage::Known;
+        use gic_core::triage::Known;
         for (w, rows) in [(120, 30), (120, 35), (149, 40), (140, 60)] {
             let h = super::triage_view::known(4834, Known::Changed);
             let screen = h.screen(w, rows);
             let row = screen.lines().find(|l| l.contains("#4834 ")).unwrap();
-            assert!(row.contains("updated since ngt read it"), "{screen}");
+            assert!(row.contains("updated since gic read it"), "{screen}");
             assert!(row.contains("→ close"), "{w}x{rows}\n{screen}");
             if w >= 140 {
                 assert!(row.contains("→ close as not"), "{screen}");
@@ -56706,7 +56706,7 @@ mod pane_below {
         let d = v.detail.as_mut().unwrap();
         d.checks.truncate(1);
         d.checks_total = 1;
-        v.doc = std::sync::Arc::new(ngt_core::markdown::Doc::parse("The text."));
+        v.doc = std::sync::Arc::new(gic_core::markdown::Doc::parse("The text."));
         v.body = "The text.".into();
         h.app.update(&Update::Preview {
             id: queue()[0].id.clone(),
@@ -56769,7 +56769,7 @@ mod pane_below {
         };
         let text: String = (1..=60).map(|n| format!("line {n}\n\n")).collect();
         let mut v = with_detail(MIN);
-        v.doc = std::sync::Arc::new(ngt_core::markdown::Doc::parse(&text));
+        v.doc = std::sync::Arc::new(gic_core::markdown::Doc::parse(&text));
         v.body = text;
         h.app.update(&Update::Preview {
             id,
@@ -56928,7 +56928,7 @@ mod fitted_columns {
         for (i, repo) in [
             "org/api-gateway",
             "org/app-gateway",
-            "ochre-labs/web-app",
+            "ochre_labs/web-app",
             "ochre-eu/web-app",
         ]
         .into_iter()
@@ -56973,7 +56973,7 @@ mod fitted_columns {
                     assert!(refs.contains(label), "{w}: {label} of {refs:?}");
                 }
                 let mut buf = h.drawn(w, 40).buffer().clone();
-                ngt_tui::terminal::link(&mut buf, &links);
+                gic_tui::terminal::link(&mut buf, &links);
                 let linked = |url: &str| {
                     buf.content()
                         .iter()
@@ -56992,7 +56992,7 @@ mod fitted_columns {
         let mut h = super::next_view::opened(IconSet::Unicode).no_preview();
         let mut s = super::next_view::shown();
         s.queue.rows[5].facts_at_ms = Some(NOW - 2 * HOUR);
-        s.queue.rows[0].pr.pr_ref.full_name = "ochre-labs/infra-terraform-modules".into();
+        s.queue.rows[0].pr.pr_ref.full_name = "ochre_labs/infra-terraform-modules".into();
         super::next_view::answered(&mut h, s, false, None);
         for w in [50, 60, 70, 79, 80] {
             let screen = h.screen(w, 40);
@@ -57044,7 +57044,7 @@ mod fitted_columns {
             // The board: REPO gives way before STATE.
             let mut h = super::ci_board::asked(IconSet::Unicode).no_preview();
             let mut b = super::ci_board::board();
-            b.mine[0].pr.pr_ref.full_name = "ochre-labs/api-gateway".into();
+            b.mine[0].pr.pr_ref.full_name = "ochre_labs/api-gateway".into();
             h.app.update(&Update::CiBoard(std::sync::Arc::new(b)));
             let screen = h.screen(w, 60);
             // The two gateways never read the same.
@@ -57060,7 +57060,7 @@ mod fitted_columns {
                 assert!(name.contains(['/', '⋯']), "{w}: {name}: {screen}");
             }
             if w == 200 {
-                assert_eq!(name("#4812"), "ochre-labs/api-gateway", "{screen}");
+                assert_eq!(name("#4812"), "ochre_labs/api-gateway", "{screen}");
             }
             if w == 200 {
                 assert!(screen.contains(" org/infra "), "{screen}");
@@ -57078,7 +57078,7 @@ mod fitted_columns {
             super::search_view::searches(&mut h);
             let mut f = super::search_view::found();
             let number = f.hits[0].pr.pr_ref.number;
-            f.hits[0].pr.pr_ref.full_name = "ochre-labs/api-gateway".into();
+            f.hits[0].pr.pr_ref.full_name = "ochre_labs/api-gateway".into();
             super::search_view::answered(&mut h, 1, f);
             h.press(KeyCode::Esc);
             let screen = h.screen(w, 40);
@@ -57090,12 +57090,12 @@ mod fitted_columns {
             // Overlap: a group's head.
             let mut h = super::change_areas::asked(IconSet::Unicode).no_preview();
             let mut m = super::change_areas::map();
-            m.groups[1].repo = "ochre-labs/api-gateway".into();
+            m.groups[1].repo = "ochre_labs/api-gateway".into();
             h.app.update(&Update::Overlap(std::sync::Arc::new(m)));
             let screen = h.screen(w, 40);
             assert!(screen.contains("  org/api-gateway "), "{w}: {screen}");
             assert!(
-                screen.contains("  ochre-labs/api-gateway "),
+                screen.contains("  ochre_labs/api-gateway "),
                 "{w}: {screen}"
             );
         }
@@ -57105,7 +57105,7 @@ mod fitted_columns {
     /// "cancelled" and "no runs": a cancelled row says so.
     #[test]
     fn a_cancelled_landing_says_so() {
-        use ngt_core::landed::Ci;
+        use gic_core::landed::Ci;
         let mut feed = super::landed_view::feed();
         for r in &mut feed.rows {
             r.ci = Ci::NoRuns;
@@ -57126,9 +57126,9 @@ mod fitted_columns {
         let r = &mut feed.rows[1];
         r.ci = Ci::Cancelled;
         r.kind = "force_push".into();
-        r.reverted_by = ngt_core::landed::RevertLink::Commit {
+        r.reverted_by = gic_core::landed::RevertLink::Commit {
             oid: "1".repeat(40),
-            pr: ngt_core::landed::PrLink::None,
+            pr: gic_core::landed::PrLink::None,
         };
         h.app.update(&Update::Landed(Box::new(feed)));
         let rows: Vec<String> = (60..159)
@@ -57226,7 +57226,7 @@ mod fitted_columns {
     }
 }
 
-/// NEX-456: text from the host does not look like ngt's own words.
+/// NEX-456: text from the host does not look like gic's own words.
 mod host_text {
     use super::*;
     use ratatui::style::{Modifier, Style};
@@ -57264,7 +57264,7 @@ mod host_text {
         [false, true].map(|colour| Theme::new(IconSet::Unicode, colour))
     }
 
-    /// `text` twice on one row: the first is ngt's tag, the second is the
+    /// `text` twice on one row: the first is gic's tag, the second is the
     /// title's own.
     pub(super) fn assert_told_apart(h: &Harness, text: &str) {
         let rows = rows_of_looks(h, text);
@@ -57278,7 +57278,7 @@ mod host_text {
     #[test]
     fn a_title_cannot_draw_a_tag_in_the_list() {
         let one = |t: Theme, p: PrSummary| {
-            let key = ngt_core::session::Section::review_queue().key;
+            let key = gic_core::session::Section::review_queue().key;
             let sync = Some(synced(MIN, None));
             let prs = vec![p];
             (Harness::themed(t).with(SectionView { key, sync, prs })).no_preview()
@@ -57328,7 +57328,7 @@ mod host_text {
     fn a_description_cannot_draw_a_section_head() {
         let mut v = with_detail(MIN);
         v.body = "Hello.\n\n`CHECKS` 62 passed\n\n    CHECKS 62 passed\n".into();
-        v.doc = std::sync::Arc::new(ngt_core::markdown::Doc::parse(&v.body));
+        v.doc = std::sync::Arc::new(gic_core::markdown::Doc::parse(&v.body));
         let h = opened_with(v);
         for (w, rows) in [(80, 60), (120, 60)] {
             let screen = columns_apart(&h.screen(w, rows));
@@ -57465,7 +57465,7 @@ mod place_bar {
             for w in 80..=200 {
                 let line = line(&h, w);
                 let (left, right) = line.split_once('✗').expect("the failure");
-                let own = left.trim_start_matches(" ngt ");
+                let own = left.trim_start_matches(" gic ");
                 let own = own.trim_start_matches("· torben@github.com ");
                 for word in own.split_whitespace() {
                     assert!(words.contains(&word), "{w}, {word:?}: {line}");
@@ -57525,9 +57525,9 @@ mod place_bar {
 mod off_track {
     use super::following_tab::{at, row, sent, view};
     use super::*;
-    use ngt_core::followed::{FollowedRow, What};
-    use ngt_core::next::{Inputs, Shown, derive};
-    use ngt_core::standing::{Follow, Off, Stage, Track};
+    use gic_core::followed::{FollowedRow, What};
+    use gic_core::next::{Inputs, Shown, derive};
+    use gic_core::standing::{Follow, Off, Stage, Track};
 
     /// Main is red since #9950 landed 14 minutes ago; #350, with no time
     /// stored, was reverted; #1250 left the merge queue 22 minutes ago.
@@ -57682,8 +57682,8 @@ mod off_track {
     fn the_top_line_counts_it_after_the_red_badge() {
         let words = |s: &str| s.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
         let scoped = |mut h: Harness, n: usize| {
-            let scope = ngt_core::scope::Scope::parse(Some("s".repeat(n)), "org").unwrap();
-            let scope = ngt_core::scope::Active::On(scope.into());
+            let scope = gic_core::scope::Scope::parse(Some("s".repeat(n)), "org").unwrap();
+            let scope = gic_core::scope::Active::On(scope.into());
             h.app.update(&Update::Scope(scope));
             h
         };
@@ -57735,15 +57735,15 @@ mod off_track {
 
     /// With no pass ended, outside the scope and with nothing off track
     /// there is no count. A change whose track is not known makes it a
-    /// floor, as in `ngt status`. Once all that it counts is old by
+    /// floor, as in `gic status`. Once all that it counts is old by
     /// Following's rule it says its age, in the warning tone.
     #[test]
     fn the_top_lines_count_says_how_sure_and_how_old_it_is() {
         let mut h = counting(list(), rows());
         let line = top(&h, 80);
         assert!(line.contains("3 off track · synced"), "{line}");
-        let scope = ngt_core::scope::Scope::parse(None, "-org/infra").unwrap();
-        let scope = ngt_core::scope::Active::On(scope.into());
+        let scope = gic_core::scope::Scope::parse(None, "-org/infra").unwrap();
+        let scope = gic_core::scope::Active::On(scope.into());
         h.app.update(&Update::Scope(scope));
         assert!(top(&h, 120).contains("2 off track · "), "{}", top(&h, 120));
         let mut h = counting(list(), rows());
@@ -57752,7 +57752,7 @@ mod off_track {
         sent(&mut h, vec![], Some(NOW));
         assert!(!top(&h, 120).contains("track"), "nothing is off track");
         let mut unsure = rows();
-        let hidden = Track::Unknown(ngt_core::standing::Unknown::Hidden);
+        let hidden = Track::Unknown(gic_core::standing::Unknown::Hidden);
         unsure.push(row("docs", 78, "Say why", at(Stage::Review, hidden, 0)));
         sent(&mut h, unsure, Some(NOW));
         assert!(top(&h, 120).contains("3+ off track · "), "{}", top(&h, 120));
@@ -57829,13 +57829,13 @@ mod off_track {
 /// NEX-438: the Following tab of `:next` (`docs/specs/follow.md`).
 mod following_tab {
     use super::*;
-    use ngt_core::followed::{FollowedRow, FollowedView, What};
-    use ngt_core::standing::{Follow, MainCi, Off, Stage, Standing, Track, Unknown};
-    use ngt_proto::PrId;
+    use gic_core::followed::{FollowedRow, FollowedView, What};
+    use gic_core::standing::{Follow, MainCi, Off, Stage, Standing, Track, Unknown};
+    use gic_proto::PrId;
 
     fn id(number: u64) -> PrId {
         PrId {
-            host: ngt_proto::Host::github_com(),
+            host: gic_proto::Host::github_com(),
             repo_db_id: 1,
             number,
         }
@@ -57852,7 +57852,7 @@ mod following_tab {
             old_ms: None,
             old_after_ms: None,
             release: (stage == Stage::Released).then(|| "v6.14.0".into()),
-            via: (stage == Stage::Queue).then_some(ngt_core::standing::Via::MergeQueue),
+            via: (stage == Stage::Queue).then_some(gic_core::standing::Via::MergeQueue),
             prerelease: None,
         })
     }
@@ -57878,11 +57878,11 @@ mod following_tab {
         }
     }
 
-    /// An issue of `ochre-labs/api-gateway` with these closing PRs.
+    /// An issue of `ochre_labs/api-gateway` with these closing PRs.
     fn issue(number: u64, fixes: &[(&str, u64)]) -> FollowedRow {
         use super::issues_view;
         let mut i = issues_view::issue("api-gateway", number, "Requests time out", MIN);
-        i.record.fixes = Some(ngt_core::issues::Fixes {
+        i.record.fixes = Some(gic_core::issues::Fixes {
             total: fixes.len() as u64,
             prs: (fixes.iter())
                 .map(|(repo, n)| issues_view::fix(repo, *n, "lena"))
@@ -58169,7 +58169,7 @@ mod following_tab {
     fn f_on_an_issue_goes_to_the_issue_or_its_fix() {
         let one = super::issues_view::rows().remove(0);
         let fixes = one.record.fixes.as_ref().expect("read");
-        let ngt_core::issues::Fix::Pr { at: shown, .. } = ngt_core::issues::fix_of(Some(fixes))
+        let gic_core::issues::Fix::Pr { at: shown, .. } = gic_core::issues::fix_of(Some(fixes))
         else {
             panic!("no fix");
         };
@@ -58288,7 +58288,7 @@ mod following_tab {
         };
         assert_eq!(reads(&mut h), 1);
         h.app.update(&Update::PreviewNumber {
-            pr: ngt_core::session::PrNumber {
+            pr: gic_core::session::PrNumber {
                 repo: "org/web-app".into(),
                 number: 9921,
             },
@@ -58466,9 +58466,9 @@ mod following_tab {
     /// say that it asks outside the scope.
     #[test]
     fn a_filter_of_the_queue_asks_nothing_here() {
-        let s = ngt_core::scope::Scope::parse(None, "repo:org/web-app").expect("a scope");
+        let s = gic_core::scope::Scope::parse(None, "repo:org/web-app").expect("a scope");
         let mut h = shown(IconSet::Unicode);
-        h.app.update(&Update::Scope(ngt_core::scope::Active::On(
+        h.app.update(&Update::Scope(gic_core::scope::Active::On(
             std::sync::Arc::new(s),
         )));
         let before = h.screen(200, 50);
@@ -58548,8 +58548,8 @@ mod following_tab {
     /// known fix says so. A filter, a snooze and a fold are the queue's.
     #[test]
     fn the_keys_act_on_the_row() {
-        use ngt_core::grammar::{IssueTarget, PrTarget};
-        use ngt_core::web::Page;
+        use gic_core::grammar::{IssueTarget, PrTarget};
+        use gic_core::web::Page;
         let on = |number: &str| {
             let mut h = shown(IconSet::Unicode);
             for _ in 0..10 {
@@ -58582,7 +58582,7 @@ mod following_tab {
         };
         let mut h = on("#802 ");
         h.press(KeyCode::Char('d'));
-        assert_eq!(commands_of(&mut h), [find("ochre-labs/api-gateway", 4829)]);
+        assert_eq!(commands_of(&mut h), [find("ochre_labs/api-gateway", 4829)]);
         let mut all = rows();
         all[2].what = What::Pr(id(4812), None);
         let mut h = on("#4812 ");
@@ -58597,7 +58597,7 @@ mod following_tab {
         sent(&mut h, unstored, Some(NOW));
         h.press(KeyCode::Char('*'));
         let want = Command::Follow {
-            key: ngt_core::follows::Key::Pr(id(4812)),
+            key: gic_core::follows::Key::Pr(id(4812)),
         };
         assert_eq!(commands_of(&mut h), [want]);
         let mut h = on("#801 ");
@@ -58609,7 +58609,7 @@ mod following_tab {
         assert!(top.contains(none), "{top}");
         h.press(KeyCode::Char('o'));
         let browse = Command::Browse(Page::Issue {
-            repo: "ochre-labs/api-gateway".into(),
+            repo: "ochre_labs/api-gateway".into(),
             number: 801,
         });
         assert_eq!(commands_of(&mut h), [browse]);
@@ -58634,7 +58634,7 @@ mod following_tab {
             sent.iter().any(|c| matches!(
                 c,
                 Command::Follow {
-                    key: ngt_core::follows::Key::Pr(id),
+                    key: gic_core::follows::Key::Pr(id),
                 } if id.number == 4812
             )),
             "{sent:?}"
@@ -58693,8 +58693,8 @@ mod following_tab {
         assert!(screen.contains("Nothing is followed"), "{screen}");
         assert!(screen.contains("Following 0"), "{screen}");
         let scope = |filter: &str| {
-            let s = ngt_core::scope::Scope::parse(None, filter).expect("a scope");
-            Update::Scope(ngt_core::scope::Active::On(std::sync::Arc::new(s)))
+            let s = gic_core::scope::Scope::parse(None, filter).expect("a scope");
+            Update::Scope(gic_core::scope::Active::On(std::sync::Arc::new(s)))
         };
         send(&mut h);
         h.app.update(&scope("repo:org/web-app"));
@@ -58940,9 +58940,9 @@ mod following_tab {
     /// on a change that the filter hides clears the filter.
     #[test]
     fn a_filter_can_ask_outside_the_scope_and_never_hides_what_f_asks() {
-        let s = ngt_core::scope::Scope::parse(None, "repo:org/web-app").expect("a scope");
+        let s = gic_core::scope::Scope::parse(None, "repo:org/web-app").expect("a scope");
         let mut h = shown(IconSet::Unicode);
-        h.app.update(&Update::Scope(ngt_core::scope::Active::On(
+        h.app.update(&Update::Scope(gic_core::scope::Active::On(
             std::sync::Arc::new(s),
         )));
         assert!(!h.screen(200, 50).contains("billing#1204"));
@@ -59028,7 +59028,7 @@ mod following_tab {
         let (tx, commands) = mpsc::channel(8);
         let mut app = App::new(
             Theme::new(IconSet::Unicode, false),
-            ngt_core::session::Section::defaults(),
+            gic_core::session::Section::defaults(),
             tx,
         );
         app.set_now(NOW);
@@ -59087,7 +59087,7 @@ mod following_tab {
             asked
         };
         let number = |repo: &str, number| {
-            Command::PreviewNumber(ngt_core::session::PrNumber {
+            Command::PreviewNumber(gic_core::session::PrNumber {
                 repo: repo.into(),
                 number,
             })
@@ -59106,15 +59106,15 @@ mod following_tab {
         while !cursor(&h).contains("#802 ") {
             h.press(KeyCode::Char('j'));
         }
-        assert_eq!(reads(&mut h), [number("ochre-labs/api-gateway", 4829)]);
+        assert_eq!(reads(&mut h), [number("ochre_labs/api-gateway", 4829)]);
     }
 
     // #669 items 1 and 2: when the thing a followed change waits on
     // usually comes, in the row's preview under its Path.
 
-    use ngt_core::followed::Waits;
-    use ngt_core::main_ci_time::{Expected, PushList, PushRun, Waiting};
-    use ngt_core::release_rhythm::Rhythm;
+    use gic_core::followed::Waits;
+    use gic_core::main_ci_time::{Expected, PushList, PushRun, Waiting};
+    use gic_core::release_rhythm::Rhythm;
 
     /// The push runs list's and the releases' last read.
     const READ: i64 = NOW - MIN;
@@ -59154,7 +59154,7 @@ mod following_tab {
         let list = PushList {
             start_ms: Some(READ - 40 * DAY),
             read_ms: Some(READ),
-            retention: ngt_core::ci::Retention { days: Some(90) },
+            retention: gic_core::ci::Retention { days: Some(90) },
         };
         let waiting = Waiting {
             ci_oid: "b".repeat(40),
@@ -59166,7 +59166,7 @@ mod following_tab {
     /// How often the repo releases: `n` stable releases a week apart, the
     /// last 2 days before the read; the list read whole for 31 days.
     fn usual_releases(n: i64) -> Rhythm {
-        use ngt_core::landed::{StoredTag, Tag, TagSource, TagState};
+        use gic_core::landed::{StoredTag, Tag, TagSource, TagState};
         let tags: Vec<StoredTag> = (0..n)
             .map(|i| StoredTag {
                 tag: Tag {
@@ -59188,7 +59188,7 @@ mod following_tab {
             complete_from_ms: Some(READ - 31 * DAY),
             only_prereleases: false,
         };
-        ngt_core::release_rhythm::of(tags.iter().map(|t| (1, t)), &state)
+        gic_core::release_rhythm::of(tags.iter().map(|t| (1, t)), &state)
     }
 
     fn main_ci(e: Expected) -> Option<Waits> {
@@ -59322,7 +59322,7 @@ mod following_tab {
     /// waits, or another stage: no line, and never a default in its place.
     #[test]
     fn no_number_no_line() {
-        use ngt_core::review_wait::Wait;
+        use gic_core::review_wait::Wait;
         let usual = || main_ci(usual_ci(20));
         let rhythm = || Some(Waits::Release(usual_releases(5)));
         let review = |w: Wait| Some(Waits::Review(Box::new(w)));
@@ -59428,10 +59428,10 @@ mod following_tab {
 /// tab 4 beside Following.
 mod shipped_tab {
     use super::*;
-    use ngt_core::cache::RepoRecord;
-    use ngt_core::shipped::{CensusPr, Kind, Listed, Row, Search, Stored};
-    use ngt_core::standing::{MainCi, Off, Stage, Standing, Track, Unknown};
-    use ngt_proto::{PrId, PrState};
+    use gic_core::cache::RepoRecord;
+    use gic_core::shipped::{CensusPr, Kind, Listed, Row, Search, Stored};
+    use gic_core::standing::{MainCi, Off, Stage, Standing, Track, Unknown};
+    use gic_proto::{PrId, PrState};
 
     fn at(stage: Stage, track: Track) -> Option<Standing> {
         Some(Standing {
@@ -59471,10 +59471,10 @@ mod shipped_tab {
         standing: Option<Standing>,
         ago: i64,
     ) -> Row {
-        let full_name = format!("ochre-labs/{}", repo.1);
+        let full_name = format!("ochre_labs/{}", repo.1);
         Row {
             id: PrId {
-                host: ngt_proto::Host::github_com(),
+                host: gic_proto::Host::github_com(),
                 repo_db_id: repo.0,
                 number,
             },
@@ -59781,7 +59781,7 @@ mod you {
             let mut v = normal();
             for p in &mut v.prs {
                 p.author_login = Some(login.into());
-                p.author_kind = ngt_proto::AuthorKind::User;
+                p.author_kind = gic_proto::AuthorKind::User;
             }
             h.with(v)
         });
@@ -59795,7 +59795,7 @@ mod you {
                 r.author_login = Some(login.into());
                 if let Some(p) = &mut r.pr_facts {
                     p.author_login = Some(login.into());
-                    p.author_kind = ngt_proto::AuthorKind::User;
+                    p.author_kind = gic_proto::AuthorKind::User;
                 }
             }
             h.press(KeyCode::Char('L'));
@@ -59838,7 +59838,7 @@ mod you {
             let mut s = next_view::shown();
             for r in &mut s.queue.rows {
                 r.pr.author_login = Some(login.into());
-                r.pr.author_kind = ngt_proto::AuthorKind::User;
+                r.pr.author_kind = gic_proto::AuthorKind::User;
                 // Short reasons leave WHO its room at every width.
                 r.gates.clear();
             }
@@ -59858,7 +59858,7 @@ mod you {
             }
             for r in &mut v.merged.rows {
                 r.pr.author = Some(login.into());
-                r.pr.author_kind = ngt_proto::AuthorKind::User;
+                r.pr.author_kind = gic_proto::AuthorKind::User;
             }
             v.hands.truncate(1);
             v.hands[0].login = login.into();
@@ -59881,7 +59881,7 @@ mod you {
             for (_, rows) in &mut q.lanes {
                 for r in rows {
                     r.issue.record.author_login = Some(login.into());
-                    r.issue.record.author_kind = ngt_proto::AuthorKind::User;
+                    r.issue.record.author_kind = gic_proto::AuthorKind::User;
                 }
             }
             triage_view::open_with(h, q)
@@ -59892,19 +59892,19 @@ mod you {
     /// HERE of PR and issue rows and in WHAT HAPPENED.
     #[test]
     fn a_cut_bot_never_reads_as_a_person() {
-        use ngt_core::next::asks::Asked;
+        use gic_core::next::asks::Asked;
         let bot = || Asked {
             first_ms: NOW - HOUR,
             newest_ms: NOW - HOUR,
             by: vec![(
                 Some("copilot-pull-request-reviewer".into()),
-                ngt_proto::AuthorKind::Bot,
+                gic_proto::AuthorKind::Bot,
             )],
         };
         for icons in [IconSet::Unicode, IconSet::Ascii] {
             let mut s = next_view::shown();
             s.queue.rows[0].gates.clear();
-            s.queue.rows[0].reasons = vec![ngt_core::next::Reason::Asked(bot())];
+            s.queue.rows[0].reasons = vec![gic_core::next::Reason::Asked(bot())];
             let mut h = next_view::opened(icons).no_preview();
             next_view::answered(&mut h, s, false, None);
             for w in 60..=200 {
@@ -59920,7 +59920,7 @@ mod you {
         let mut f = activity_view::feed();
         for r in &mut f.rows {
             r.event.actor_login = Some("copilot-pull-request-reviewer".into());
-            r.event.actor_kind = ngt_proto::AuthorKind::Bot;
+            r.event.actor_kind = gic_proto::AuthorKind::Bot;
         }
         let mut h = Harness::new(IconSet::Unicode).with(normal()).no_preview();
         h.press(KeyCode::Char('A'));
@@ -60030,14 +60030,14 @@ mod you {
 /// run again, no test file, owners from CODEOWNERS, and the base.
 mod checked_block {
     use super::*;
-    use ngt_core::checked::{HeadCommits, OwnersText, StoredOwners};
-    use ngt_core::merge::{BaseRules, MergeFacts};
+    use gic_core::checked::{HeadCommits, OwnersText, StoredOwners};
+    use gic_core::merge::{BaseRules, MergeFacts};
 
     fn oid(c: char) -> String {
         c.to_string().repeat(40)
     }
 
-    fn review(who: &str, kind: ngt_proto::AuthorKind, state: &str, commit: String) -> ReviewRecord {
+    fn review(who: &str, kind: gic_proto::AuthorKind, state: &str, commit: String) -> ReviewRecord {
         ReviewRecord {
             author_login: Some(who.into()),
             author_kind: kind,
@@ -60049,7 +60049,7 @@ mod checked_block {
     }
 
     pub(super) fn mockup() -> PrView {
-        use ngt_proto::AuthorKind::{Bot, User};
+        use gic_proto::AuthorKind::{Bot, User};
         let mut v = for_the_head();
         let head = "abc".to_owned();
         v.summary.details.as_mut().unwrap().base_ref = Some("main".into());
@@ -60070,7 +60070,7 @@ mod checked_block {
             // Not in the opinions (`writersOnly`): no write access.
             review("drive-by", User, "APPROVED", head.clone()),
         ];
-        d.opinions = Some(ngt_core::cache::Opinionated {
+        d.opinions = Some(gic_core::cache::Opinionated {
             reviews: d.reviews[..3].to_vec(),
             total: 3,
         });
@@ -60099,11 +60099,11 @@ mod checked_block {
             below: None,
             auto_merge: Default::default(),
         });
-        v.files = Some(std::sync::Arc::new(ngt_core::files::FileList {
+        v.files = Some(std::sync::Arc::new(gic_core::files::FileList {
             head_oid: head.clone(),
             base_ref: "main".into(),
             files: ["src/session.rs", "src/client.rs", "README.md"]
-                .map(|p| ngt_core::files::ChangedFile {
+                .map(|p| gic_core::files::ChangedFile {
                     path: p.into(),
                     additions: 4,
                     deletions: 1,
@@ -60242,9 +60242,9 @@ mod checked_block {
 /// says what it will do.
 mod star {
     use super::*;
-    use ngt_core::cache::PrSummary;
-    use ngt_core::followed::{FollowedRow, FollowedView, What};
-    use ngt_core::standing::Follow;
+    use gic_core::cache::PrSummary;
+    use gic_core::followed::{FollowedRow, FollowedView, What};
+    use gic_core::standing::Follow;
 
     fn followed(pr: &PrSummary, follow: Follow) -> FollowedRow {
         FollowedRow {
@@ -60309,10 +60309,10 @@ mod star {
         assert!(line(&unknown, "TITLE").contains("# TITLE"), "{unknown}");
         // A followed PR whose standing is known: its path's cells.
         let mut rows = set();
-        rows[2].standing = Some(ngt_core::standing::Standing {
-            stage: ngt_core::standing::Stage::Queue,
-            track: ngt_core::standing::Track::On,
-            ci: ngt_core::standing::MainCi::Passed,
+        rows[2].standing = Some(gic_core::standing::Standing {
+            stage: gic_core::standing::Stage::Queue,
+            track: gic_core::standing::Track::On,
+            ci: gic_core::standing::MainCi::Passed,
             ci_unknown: None,
             since_ms: None,
             as_of_ms: Some(NOW - MIN),
@@ -60320,7 +60320,7 @@ mod star {
             old_after_ms: None,
             release: None,
             prerelease: None,
-            via: Some(ngt_core::standing::Via::MergeQueue),
+            via: Some(gic_core::standing::Via::MergeQueue),
         });
         let mut on_way = Harness::new(IconSet::Unicode).with(normal());
         sent(&mut on_way, rows, Some(NOW - MIN), 0);
@@ -60331,10 +60331,10 @@ mod star {
         );
         // Off track at main CI, and a track not known from the stage on.
         let standing = |stage, track| {
-            Some(ngt_core::standing::Standing {
+            Some(gic_core::standing::Standing {
                 stage,
                 track,
-                ci: ngt_core::standing::MainCi::Passed,
+                ci: gic_core::standing::MainCi::Passed,
                 ci_unknown: None,
                 since_ms: None,
                 as_of_ms: Some(NOW - MIN),
@@ -60346,7 +60346,7 @@ mod star {
             })
         };
         let mut rows = set();
-        use ngt_core::standing::{Off, Stage, Track, Unknown};
+        use gic_core::standing::{Off, Stage, Track, Unknown};
         rows[0].standing = standing(Stage::Unreleased, Track::Off(Off::MainRedSince));
         rows[2].standing = standing(Stage::Queue, Track::Unknown(Unknown::Hidden));
         let mut mixed = Harness::new(IconSet::Unicode).with(normal());
@@ -60546,7 +60546,7 @@ mod star {
         // An issue that no PR closes has no path (review of #887): the
         // star and blanks, as its FIX cell and the Following tab say.
         let mut no_fix = issue.clone();
-        no_fix.record.fixes = Some(ngt_core::issues::Fixes {
+        no_fix.record.fixes = Some(gic_core::issues::Fixes {
             total: 0,
             prs: Vec::new(),
         });
@@ -60570,7 +60570,7 @@ mod star {
     fn an_ended_pr_of_mine_has_the_mark_while_star_mutes_it() {
         let mut mine = queue()[0].clone();
         mine.author_login = Some("torben".into());
-        mine.state = ngt_proto::PrState::Merged;
+        mine.state = gic_proto::PrState::Merged;
         let mut list = normal();
         list.prs[0] = mine.clone();
         let label = |h: &mut Harness| {
@@ -60634,7 +60634,7 @@ mod star {
     /// queue, #2210 not known; issue #4788 off at review, #1219 and
     /// #9902 with no PR that closes them.
     pub(super) fn paths(icons: IconSet) -> Harness {
-        use ngt_core::standing::{MainCi, Off, Stage, Standing, Track, Via};
+        use gic_core::standing::{MainCi, Off, Stage, Standing, Track, Via};
         let standing = |stage: Stage, track: Track, via: Option<Via>| Standing {
             stage,
             track,
@@ -60789,7 +60789,7 @@ mod star {
         let mut pr = queue()[0].clone();
         pr.id.number = 14437;
         pr.pr_ref.full_name = "cli/cli".into();
-        let key = ngt_core::follows::Key::Pr(pr.id.clone());
+        let key = gic_core::follows::Key::Pr(pr.id.clone());
         // Landed: the cursor is on #14437's landing.
         for (follow, says) in [(Follow::Chosen, "unfollow"), (Follow::Muted, "unmute")] {
             let mut h = super::landed_view::opened(IconSet::Unicode);
@@ -60887,12 +60887,12 @@ mod calm_facts {
     use super::base_moved::moved;
     use super::merge_line::{state, view};
     use super::*;
-    use ngt_core::checked::{HeadCommits, OwnersText, StoredOwners};
-    use ngt_core::drift::{Drift, Failure, Moved, Touch};
-    use ngt_core::files::{Area, Areas};
-    use ngt_core::merge::MergeFacts;
-    use ngt_core::standing::{MainCi, Off, Stage, Standing, Track, Unknown, Via};
-    use ngt_proto::Mergeable;
+    use gic_core::checked::{HeadCommits, OwnersText, StoredOwners};
+    use gic_core::drift::{Drift, Failure, Moved, Touch};
+    use gic_core::files::{Area, Areas};
+    use gic_core::merge::MergeFacts;
+    use gic_core::standing::{MainCi, Off, Stage, Standing, Track, Unknown, Via};
+    use gic_proto::Mergeable;
 
     fn standing(stage: Stage, track: Track) -> Standing {
         Standing {
@@ -60938,11 +60938,11 @@ mod calm_facts {
             "tests/session.rs",
             "tests/lock.rs",
         ];
-        v.files = Some(std::sync::Arc::new(ngt_core::files::FileList {
+        v.files = Some(std::sync::Arc::new(gic_core::files::FileList {
             head_oid: "abc".into(),
             base_ref: "main".into(),
             files: files
-                .map(|p| ngt_core::files::ChangedFile {
+                .map(|p| gic_core::files::ChangedFile {
                     path: p.into(),
                     additions: 4,
                     deletions: 1,
@@ -60958,7 +60958,7 @@ mod calm_facts {
         d.ci_at_ms = at;
         d.base_ref = Some("main".into());
         d.mergeable = Some((Mergeable::Mergeable, at));
-        d.size = Some(ngt_core::cache::Size {
+        d.size = Some(gic_core::cache::Size {
             additions: 74,
             deletions: 16,
             changed_files: 5,
@@ -60974,14 +60974,14 @@ mod calm_facts {
         (detail.fetched_at_ms, detail.checks_at_ms) = (at, at);
         detail.pr_updated_at_ms = Some(v.summary.updated_at_ms);
         detail.reviews[0].commit = Some(Some("abc".into()));
-        detail.opinions = Some(ngt_core::cache::Opinionated {
+        detail.opinions = Some(gic_core::cache::Opinionated {
             reviews: detail.reviews.clone(),
             total: 1,
         });
         for c in &mut detail.checks {
             c.attempt = Some(1);
         }
-        v.overlap = Some(ngt_core::overlap::ForPr {
+        v.overlap = Some(gic_core::overlap::ForPr {
             base: "main".into(),
             with: vec![(
                 pr("org/api-gateway", 4815, "Move the store", None, HOUR, None),
@@ -61147,7 +61147,7 @@ mod calm_facts {
             ("the owners", "Owners", |v, at| {
                 *v = checked(v.clone());
                 let c = v.checked.as_mut().unwrap();
-                if let ngt_core::checked::Fact::Known(o) = &mut c.owners {
+                if let gic_core::checked::Fact::Known(o) = &mut c.owners {
                     o.read_at_ms = at;
                 }
             }),
@@ -61274,7 +61274,7 @@ mod calm_facts {
         let mut opened = open(old, IconSet::Unicode);
         opened.app.set_now(NOW + 3 * HOUR);
         for (mut h, merge) in [(again, "blocked"), (opened, "ready to merge")] {
-            h.app.update(&Update::Reading(ngt_core::session::Reading {
+            h.app.update(&Update::Reading(gic_core::session::Reading {
                 pr: Some(queue()[0].id.clone()),
                 ..Default::default()
             }));
@@ -61293,7 +61293,7 @@ mod calm_facts {
         }
     }
 
-    /// The Base line is there when it can hold the merge, or when ngt
+    /// The Base line is there when it can hold the merge, or when gic
     /// does not know.
     #[test]
     fn the_base_line_shows_only_when_it_matters() {
@@ -61388,7 +61388,7 @@ mod calm_facts {
     }
 
     /// The branch a PR merges into is in its own line when it is not the
-    /// default one, or when ngt does not know that it is.
+    /// default one, or when gic does not know that it is.
     #[test]
     fn the_prs_line_names_a_base_that_is_not_the_default() {
         let line = |set: &dyn Fn(&mut PrView)| {
@@ -61422,7 +61422,7 @@ mod calm_facts {
             line(&|v| {
                 v.summary.state = PrState::Merged;
                 v.drift = None;
-                v.landing = Some(ngt_core::landed::PrLanding {
+                v.landing = Some(gic_core::landed::PrLanding {
                     branch: Some(default.into()),
                     synced: true,
                     ..Default::default()
@@ -61565,10 +61565,10 @@ mod calm_facts {
             let mut v = fresh(state(merge));
             let d = v.summary.details.as_mut().unwrap();
             d.review_decision = Some(ReviewDecision::Approved);
-            d.opinions = Some(ngt_core::review::Opinions {
+            d.opinions = Some(gic_core::review::Opinions {
                 approved: 1,
                 changes_requested: 0,
-                bots: Some(ngt_core::review::Bots {
+                bots: Some(gic_core::review::Bots {
                     approved: bots,
                     changes_requested: 0,
                 }),

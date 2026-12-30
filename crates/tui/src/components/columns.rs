@@ -13,9 +13,9 @@ use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::rc::Rc;
 
-use ngt_core::cache::Size;
-use ngt_core::text::UNKNOWN_AUTHOR;
-use ngt_proto::AuthorKind;
+use gic_core::cache::Size;
+use gic_core::text::UNKNOWN_AUTHOR;
+use gic_proto::AuthorKind;
 use ratatui::text::Span;
 
 use super::landed::{TITLE_CAP, share_over};
@@ -468,11 +468,11 @@ mod tests {
 
     #[test]
     fn the_org_drops_only_when_every_row_has_it() {
-        let one = repos(&["ochre-labs/web-app", "ochre-labs/infra", "Ochre-Labs/infra"]);
-        assert_eq!(one.shown("ochre-labs/web-app"), "web-app");
+        let one = repos(&["ochre_labs/web-app", "ochre_labs/infra", "Ochre_Labs/infra"]);
+        assert_eq!(one.shown("ochre_labs/web-app"), "web-app");
         assert_eq!(one.widest(), 7);
-        let two = repos(&["ochre-labs/web-app", "ochre-labs/infra", "cli/cli"]);
-        for full in ["ochre-labs/web-app", "ochre-labs/infra", "cli/cli"] {
+        let two = repos(&["ochre_labs/web-app", "ochre_labs/infra", "cli/cli"]);
+        for full in ["ochre_labs/web-app", "ochre_labs/infra", "cli/cli"] {
             assert_eq!(two.shown(full), full);
         }
         assert_eq!(two.widest(), 18);
@@ -650,21 +650,21 @@ mod tests {
     /// The org is cut first, then the name's middle.
     #[test]
     fn a_long_name_keeps_both_ends_and_its_number() {
-        let two = repos(&["ochre-labs/infra-terraform-modules", "cli/cli"]);
-        let cell = |w| two.cell("ochre-labs/infra-terraform-modules", w, "~");
-        assert_eq!(cell(33), "ochre-la~/infra-terraform-modules");
+        let two = repos(&["ochre_labs/infra-terraform-modules", "cli/cli"]);
+        let cell = |w| two.cell("ochre_labs/infra-terraform-modules", w, "~");
+        assert_eq!(cell(33), "ochre_la~/infra-terraform-modules");
         assert_eq!(cell(26), "o~/infra-terraform-modules");
         assert_eq!(cell(25), "~/infra-terraform-modules");
         // The org is gone: the mark says so, also at the name's own width.
         assert_eq!(cell(24), "~infra-terraform-modules");
         assert_eq!(cell(23), "infra-terra~orm-modules");
-        let cut = two.cell("ochre-labs/infra-terraform-modules", 16, "~");
+        let cut = two.cell("ochre_labs/infra-terraform-modules", 16, "~");
         assert_eq!(width(&cut), 16);
         assert!(
             cut.starts_with("inf") && cut.trim_end().ends_with("les"),
             "{cut}"
         );
-        let cut = two.numbered("ochre-labs/infra-terraform-modules", 4812, 16, "~");
+        let cut = two.numbered("ochre_labs/infra-terraform-modules", 4812, 16, "~");
         assert_eq!(width(&cut), 16);
         assert!(cut.ends_with("#4812"), "{cut}");
         assert_eq!(two.numbered("cli/cli", 7, 12, "~"), "cli/cli#7");
@@ -683,7 +683,7 @@ mod tests {
             assert!(cuts.iter().all(|c| width(c) == w), "{w}: {cuts:?}");
         }
         // One name in two orgs: the org's end tells them apart.
-        let names = ["ochre-labs-eu/web-app", "ochre-labs-us/web-app", "cli/cli"];
+        let names = ["ochre_labs-eu/web-app", "ochre_labs-us/web-app", "cli/cli"];
         let r = repos(&names);
         for w in 11..21 {
             let (a, b) = (r.cell(names[0], w, "~"), r.cell(names[1], w, "~"));
@@ -741,7 +741,7 @@ mod tests {
         ] {
             for kind in AuthorKind::ALL.iter().copied() {
                 for me in [None, Some("ANA")] {
-                    let t = crate::Theme::new(ngt_core::config::IconSet::Unicode, true);
+                    let t = crate::Theme::new(gic_core::config::IconSet::Unicode, true);
                     let cell = |w| {
                         let spans = author_cell(login, kind, me, w, &t);
                         spans.map(|s| s.content.into_owned()).concat()
@@ -892,7 +892,7 @@ mod tests {
         s.add(size(7, 3));
         s.add(size(1_200, 40));
         assert_eq!(s.width(), "+1.2k −40".chars().count());
-        let t = Theme::new(ngt_core::config::IconSet::Unicode, false);
+        let t = Theme::new(gic_core::config::IconSet::Unicode, false);
         let text =
             |v: Vec<Span<'static>>| -> String { v.iter().map(|s| s.content.as_ref()).collect() };
         assert_eq!(text(s.spans(Some(size(7, 3)), false, &t)), "   +7  −3");

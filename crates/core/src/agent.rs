@@ -1,4 +1,4 @@
-//! Records for agents (NEX-62): `ngt activity|landed --json|--ndjson`.
+//! Records for agents (NEX-62): `gic activity|landed --json|--ndjson`.
 //!
 //! Research and founder decisions: `docs/research/engineering/21-agent-interface-and-narrow-ui.md`
 //! and NEX-62. A command prints a `meta` record, its rows, and an `end`
@@ -67,11 +67,11 @@ impl Cursor {
         format!("v1.{}.{}", self.cache_id, self.seq)
     }
 
-    /// A cursor that is not one ngt gave is a usage error.
+    /// A cursor that is not one gic gave is a usage error.
     pub fn parse(text: &str) -> Result<Self> {
         let bad = || {
             Error::Usage(format!(
-                "`{}` is not a cursor ngt gave (cursor_invalid); pass the `next` of an `end` record",
+                "`{}` is not a cursor gic gave (cursor_invalid); pass the `next` of an `end` record",
                 clean(text)
             ))
         };
@@ -113,7 +113,7 @@ impl Cursor {
 }
 
 impl Cursor {
-    /// `check`, for the change log (`ngt next --following`): the cursor
+    /// `check`, for the change log (`gic next --following`): the cursor
     /// must be of this log (its own ID: a rebuild starts a new one, a
     /// history resync keeps it), and the prune must not have removed an
     /// event after it.
@@ -289,9 +289,9 @@ pub struct RepoScope {
     pub in_world: Option<bool>,
     /// When GitHub did not find the `[changes] repos` entry.
     pub not_found_at_ms: Option<i64>,
-    /// Whether ngt reads the repo, and why not; `None` without `--repo`.
+    /// Whether gic reads the repo, and why not; `None` without `--repo`.
     pub status: Option<crate::events::RepoAsked>,
-    /// When ngt does not read it: what to do, in one sentence.
+    /// When gic does not read it: what to do, in one sentence.
     pub hint: Option<String>,
 }
 
@@ -574,7 +574,7 @@ pub fn landed(row: &LandedRow, now_ms: i64, vis: &Visibility) -> Value {
         pr_author_kind: row
             .pr_facts
             .as_ref()
-            .map_or(ngt_proto::AuthorKind::Unknown, |f| f.author_kind)
+            .map_or(gic_proto::AuthorKind::Unknown, |f| f.author_kind)
             .as_str(),
         size: row.size.map(|s| r::Size {
             additions: s.additions,
@@ -604,7 +604,7 @@ fn failed_checks(checks: &[crate::landed::FailedCheck]) -> Vec<r::FailedCheck> {
 }
 
 /// A revert link (NEX-69): the commit and its PR, `null` for none, or
-/// `"unknown"` for a row stored before ngt read commit messages.
+/// `"unknown"` for a row stored before gic read commit messages.
 fn revert(link: &crate::landed::RevertLink) -> Option<OrUnknown<r::CommitLink>> {
     match link {
         crate::landed::RevertLink::Unknown => Some(OrUnknown::UNKNOWN),
@@ -754,7 +754,7 @@ fn release_head(
         fixes_whole: whole,
         // An issue of another repo carries that repo's name: the record is
         // as private as the most private of them, and not known for a
-        // repo ngt does not store (#614).
+        // repo gic does not store (#614).
         trust: vis.host_text(
             std::iter::once(p.repo.as_str()).chain(issues.iter().map(|(repo, _)| repo.as_str())),
         ),
@@ -773,7 +773,7 @@ pub fn landed_end(feed: &Feed, read: usize) -> Value {
     }))
 }
 
-// `ngt search` (NEX-32): cached PRs whose title or body holds every term.
+// `gic search` (NEX-32): cached PRs whose title or body holds every term.
 
 /// Fields of a search record that hold host text.
 pub const UNTRUSTED_SEARCH: &[&str] = &[
@@ -786,7 +786,7 @@ pub const UNTRUSTED_SEARCH: &[&str] = &[
 ];
 
 /// The `meta` record of `search`. Only the cache: no sync time, each row
-/// says when ngt read it.
+/// says when gic read it.
 pub fn search_meta(
     account: &str,
     query: &str,
@@ -879,7 +879,7 @@ pub fn search_end(found: &crate::search::Found) -> Value {
     }))
 }
 
-// `ngt pr status` (NEX-101): why one PR waits, as one record.
+// `gic pr status` (NEX-101): why one PR waits, as one record.
 
 /// Fields of a `pr_status` record that hold host text.
 pub const UNTRUSTED_PR_STATUS: &[&str] = &[
@@ -905,7 +905,7 @@ pub const UNTRUSTED_PR_STATUS: &[&str] = &[
 pub async fn find_pr(
     cache: &crate::cache::Cache,
     target: &crate::grammar::PrTarget,
-) -> Result<Option<ngt_proto::PrId>> {
+) -> Result<Option<gic_proto::PrId>> {
     use crate::grammar::PrTarget;
     let host = &cache.account().host;
     match target {
@@ -959,7 +959,7 @@ pub async fn fetch_pr<P: crate::provider::Provider>(
         let (verdict, _) = crate::merge::of(&pr.summary, pr.detail.as_ref());
         // A merged or closed PR says UNKNOWN for good (NEX-180).
         if verdict != crate::merge::Verdict::Unknown
-            || pr.summary.state != ngt_proto::PrState::Open
+            || pr.summary.state != gic_proto::PrState::Open
             || tries >= crate::merge::RETRIES
         {
             return Ok(());
@@ -1104,7 +1104,7 @@ pub async fn read_pr<P: crate::provider::Provider>(
 ) -> Result<crate::cache::PrView> {
     let started = clock();
     let detail = provider.pr_by_number(full_name, number).await?;
-    let id = ngt_proto::PrId {
+    let id = gic_proto::PrId {
         host: cache.account().host.clone(),
         repo_db_id: detail.pr.repo.db_id,
         number: detail.pr.number,
@@ -1210,7 +1210,7 @@ fn blocker_record(b: &crate::merge::Blocker) -> r::Blocker {
     }
 }
 
-// `ngt next` (NEX-64): the PRs that wait on me, with a reason each.
+// `gic next` (NEX-64): the PRs that wait on me, with a reason each.
 
 /// Fields of a `next` record that hold host text.
 pub const UNTRUSTED_NEXT: &[&str] = &[
@@ -1228,7 +1228,7 @@ pub const UNTRUSTED_NEXT: &[&str] = &[
 ];
 
 /// The `meta` record of `next`: each built-in search's freshness, and
-/// what ngt could not tell. `snoozes_error`: why the snooze file could
+/// what gic could not tell. `snoozes_error`: why the snooze file could
 /// not be read (#822).
 pub fn next_meta(
     account: &str,
@@ -1487,7 +1487,7 @@ fn duplicates_record(d: Option<&crate::cache::PrDetailsView>) -> OrUnknown<Vec<r
 }
 
 /// A `:next` row's label: its repo's, and the label of each other repo
-/// a duplicate names (#621). A repo ngt does not store is `unknown`.
+/// a duplicate names (#621). A repo gic does not store is `unknown`.
 fn duplicates_trust(pr: &crate::cache::PrSummary, vis: &Visibility) -> Trust {
     let own = &pr.pr_ref.full_name;
     let links = pr
@@ -1547,7 +1547,7 @@ pub(crate) fn areas_record(d: Option<&crate::cache::PrDetailsView>) -> OrUnknown
     })
 }
 
-// `ngt pr overlap` (NEX-173): open PRs that change the same files.
+// `gic pr overlap` (NEX-173): open PRs that change the same files.
 
 /// Fields of a `pr overlap` record that hold host text.
 pub const UNTRUSTED_OVERLAP: &[&str] = &["repo", "base", "prs", "paths", "title", "problems"];
@@ -1649,7 +1649,7 @@ pub fn overlap_end(rows: usize) -> Value {
 }
 
 /// GitHub's `mergeable` as it says it (NEX-160).
-pub(crate) fn mergeable_record(m: Option<(ngt_proto::Mergeable, i64)>) -> OrUnknown<String> {
+pub(crate) fn mergeable_record(m: Option<(gic_proto::Mergeable, i64)>) -> OrUnknown<String> {
     m.map_or(OrUnknown::UNKNOWN, |(m, _)| {
         OrUnknown::Known(m.as_str().to_ascii_uppercase())
     })
@@ -1702,7 +1702,7 @@ pub fn next_issue(
             .asked
             .iter()
             .flat_map(|a| &a.by)
-            .filter(|(_, kind)| *kind == ngt_proto::AuthorKind::Bot)
+            .filter(|(_, kind)| *kind == gic_proto::AuthorKind::Bot)
             .count(),
         waits_since_ms: row.waits_since_ms(),
         updated_at_ms: r.updated_at_ms,
@@ -1774,7 +1774,7 @@ pub fn following_change(row: &crate::follow_log::Logged, vis: &Visibility) -> Va
         }),
         standing_read_ms: row.standing_read_ms,
         followed: row.followed,
-        next: format!("ngt pr status {}", row.pr),
+        next: format!("gic pr status {}", row.pr),
         trust: Trust::host_text(vis.of_id(row.pr.repo_db_id)),
     })))
 }
@@ -1806,9 +1806,9 @@ pub fn next_end(count: usize, more: bool) -> Value {
 }
 
 /// The `pr status` verdict as its code: a closed or merged PR says so.
-pub fn verdict_code(state: ngt_proto::PrState, verdict: &crate::merge::Verdict) -> &'static str {
+pub fn verdict_code(state: gic_proto::PrState, verdict: &crate::merge::Verdict) -> &'static str {
     use crate::merge::Verdict;
-    use ngt_proto::PrState;
+    use gic_proto::PrState;
     match (state, verdict) {
         (PrState::Merged, _) => "merged",
         (PrState::Closed, _) => "closed",
@@ -1832,7 +1832,7 @@ fn head_facts<'a>(
         .and_then(|d| d.merge.as_ref())
 }
 
-/// The base branch's required checks, as `pr status` says them and `ngt
+/// The base branch's required checks, as `pr status` says them and `gic
 /// ci` marks them (NEX-406): from rules read for the row's head. `None`:
 /// not read, or GitHub listed the rule sets in part, which cannot name
 /// every required check.
@@ -1847,7 +1847,7 @@ fn required_checks<'a>(
 }
 
 /// Why one PR waits (NEX-79): the verdict, the blockers as fixed codes,
-/// and the facts they come from. What ngt does not know for the PR's
+/// and the facts they come from. What gic does not know for the PR's
 /// head is `"unknown"`, never a guess.
 pub fn pr_status(pr: &crate::cache::PrView, now_ms: i64, vis: &Visibility) -> Value {
     value(PrStatusRecord::PrStatus(Box::new(pr_status_row(
@@ -1860,7 +1860,7 @@ pub fn pr_status(pr: &crate::cache::PrView, now_ms: i64, vis: &Visibility) -> Va
 pub fn pr_status_row(pr: &crate::cache::PrView, now_ms: i64, vis: &Visibility) -> r::PrStatus {
     use crate::merge;
     use crate::review::ReviewNow;
-    use ngt_proto::{PrState, ReviewDecision};
+    use gic_proto::{PrState, ReviewDecision};
     let s = &pr.summary;
     let row = s.details.as_ref();
     // The merge facts of a detail from before the PR ended are of an open
@@ -1878,7 +1878,7 @@ pub fn pr_status_row(pr: &crate::cache::PrView, now_ms: i64, vis: &Visibility) -
     let checks_end = match &pr.detail {
         Some(d) => checks_end_record(s, d),
         // No detail: while the row says CI runs, not known.
-        None if row.and_then(|r| r.ci_state) == Some(ngt_proto::CiState::Pending) => {
+        None if row.and_then(|r| r.ci_state) == Some(gic_proto::CiState::Pending) => {
             (Some(OrUnknown::UNKNOWN), Some(Some("not_read")))
         }
         None => (None, None),
@@ -2442,7 +2442,7 @@ fn journey_record(pr: &crate::cache::PrView, now_ms: i64) -> r::Journey {
         merged: r::MergedStage {
             stage: stage(Kind::Merged),
             by: j.merged_by.as_ref().map(|a| clean(&a.login)),
-            by_kind: (pr.summary.state == ngt_proto::PrState::Merged)
+            by_kind: (pr.summary.state == gic_proto::PrState::Merged)
                 .then(|| j.merged_by.as_ref().map_or("unknown", |a| a.kind.as_str())),
         },
         ci_on_base: r::CiStage {
@@ -2617,7 +2617,7 @@ mod tests {
             pr_facts: Some(crate::landed::PrFacts {
                 title: "Fix\u{202e} the race".into(),
                 author_login: Some("sam".into()),
-                author_kind: ngt_proto::AuthorKind::User,
+                author_kind: gic_proto::AuthorKind::User,
                 person_reviewed: None,
             }),
             size: Some(crate::cache::Size {
@@ -2714,7 +2714,7 @@ mod tests {
         // history: unknown.
         let later = 5 + 90 * crate::ci::DAY_MS;
         assert_eq!(landed(&direct, later, &vis)["ci"], json!("unknown"));
-        // #870: CI that waits to start, and CI not finished where ngt does
+        // #870: CI that waits to start, and CI not finished where gic does
         // not know whether it runs or waits.
         for (ci, word) in [
             (Ci::Running, "running"),
@@ -2925,7 +2925,7 @@ mod tests {
         assert_eq!(
             releases(&all, &vis),
             [
-                // An issue of a repo ngt does not store: its label is not
+                // An issue of a repo gic does not store: its label is not
                 // known, so the record's is not either.
                 json!({ "type": "release", "repo": "org/app", "tag": "v2.1.0 [2J",
                         "prerelease": false, "released_at_ms": 9,
@@ -2981,11 +2981,11 @@ mod tests {
     }
 }
 
-/// Fields of `ngt sync` records that can hold host text (an error's
+/// Fields of `gic sync` records that can hold host text (an error's
 /// message).
 pub const UNTRUSTED_SYNC: &[&str] = &["message", "repo"];
 
-/// A failure in `ngt sync`, as it prints: the code and the message.
+/// A failure in `gic sync`, as it prints: the code and the message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Failed {
     pub code: crate::ErrorCode,
@@ -3001,7 +3001,7 @@ impl From<&Error> for Failed {
     }
 }
 
-/// What `ngt sync` did (NEX-92): each section, then my world.
+/// What `gic sync` did (NEX-92): each section, then my world.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyncReport {
     pub sections: Vec<SectionSynced>,
@@ -3010,7 +3010,7 @@ pub struct SyncReport {
     pub resync: Vec<RepoResynced>,
 }
 
-/// One repo's resync in `ngt sync --full` (NEX-92): the events and landed
+/// One repo's resync in `gic sync --full` (NEX-92): the events and landed
 /// commits now stored.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepoResynced {
@@ -3035,7 +3035,7 @@ impl SyncReport {
     }
 }
 
-/// `ngt sync` (NEX-92): each section, then my world, as the TUI syncs
+/// `gic sync` (NEX-92): each section, then my world, as the TUI syncs
 /// them. An ordinary failure is kept in the report and the rest goes on;
 /// the cache keeps each failure as a failed sync does in the TUI.
 ///
@@ -3066,7 +3066,7 @@ pub async fn sync_all<P: crate::provider::Provider>(
     .await
 }
 
-/// A step of `ngt sync`, said before it reads (NEX-224).
+/// A step of `gic sync`, said before it reads (NEX-224).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SyncStep<'a> {
     /// Section `at` of `of` (from 1), by its title from the config.
@@ -3187,7 +3187,7 @@ pub async fn sync_all_with<P: crate::provider::Provider>(
 }
 
 /// The stored rate limit that holds any of `sections` now, as the failure
-/// that stops `ngt sync` (NEX-128, NEX-129).
+/// that stops `gic sync` (NEX-128, NEX-129).
 async fn held(
     cache: &crate::cache::Cache,
     sections: &[crate::session::Section],
@@ -3211,7 +3211,7 @@ async fn held(
     None
 }
 
-/// One section of `ngt sync`: the list's facts, and what stopped the run
+/// One section of `gic sync`: the list's facts, and what stopped the run
 /// after the list synced (NEX-143).
 async fn sync_one<P: crate::provider::Provider>(
     provider: &P,
@@ -3251,7 +3251,7 @@ pub struct SectionSynced {
     pub stopped: Option<Failed>,
 }
 
-/// The records of `ngt sync`: `meta`, one `section` per section, `world`,
+/// The records of `gic sync`: `meta`, one `section` per section, `world`,
 /// and `end` (`ok`: nothing failed).
 pub fn sync_records(
     account: &str,
@@ -3354,13 +3354,13 @@ pub fn sync_records(
 /// Host text in `ci rerun` records (NEX-31).
 pub const UNTRUSTED_RERUN: &[&str] = &["workflow", "jobs", "message"];
 
-/// What `ngt ci rerun` found and did: each failed run of the PR's head,
+/// What `gic ci rerun` found and did: each failed run of the PR's head,
 /// and, with `--confirm`, what sending it did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RerunReport {
-    pub pr_ref: ngt_proto::PrRef,
+    pub pr_ref: gic_proto::PrRef,
     /// The PR's stable ID (NEX-230).
-    pub pr_id: ngt_proto::PrId,
+    pub pr_id: gic_proto::PrId,
     /// The head the runs were read for.
     pub head: String,
     /// The re-runs were sent (`--confirm` with the matching plan).
@@ -3398,7 +3398,7 @@ impl RerunReport {
     }
 }
 
-/// The records of `ngt ci rerun`: `meta`, one `rerun` per failed run,
+/// The records of `gic ci rerun`: `meta`, one `rerun` per failed run,
 /// and `end`.
 pub fn rerun_records(
     account: &str,
@@ -3654,7 +3654,7 @@ pub fn watch_mine_meta(s: &WatchMineStart<'_>) -> Value {
     })))
 }
 
-/// A `state` record of `watch mine`: ngt's own words only.
+/// A `state` record of `watch mine`: gic's own words only.
 pub fn watch_mine_state(
     state: crate::session::mine::State,
     ages: crate::session::mine::Ages,
@@ -3697,7 +3697,7 @@ pub fn watch_mine_end(s: &crate::session::mine::Summary) -> Value {
 /// Host text in `pr threads` records (NEX-81).
 pub const UNTRUSTED_THREADS: &[&str] = &["path", "author", "body", "hunk"];
 
-/// The records of `ngt pr threads`: `meta`, one `thread` per thread
+/// The records of `gic pr threads`: `meta`, one `thread` per thread
 /// shown, `end` with the cursor for `--after`.
 pub fn threads_records(
     account: &str,
@@ -3801,7 +3801,7 @@ pub const UNTRUSTED_XRAY: &[&str] = &[
     "reviews.author",
 ];
 
-/// `ngt xray pr --sync` (NEX-33): read the PR's detail (its threads with
+/// `gic xray pr --sync` (NEX-33): read the PR's detail (its threads with
 /// their commits) and its commits from the host, and store both. The
 /// detail goes first: a failure stops before the commits are asked.
 pub async fn read_xray<P: crate::provider::Provider>(
@@ -3817,7 +3817,7 @@ pub async fn read_xray<P: crate::provider::Provider>(
     Ok(())
 }
 
-// `ngt xray path` (NEX-234): a path's open PRs, merged PRs, owners and
+// `gic xray path` (NEX-234): a path's open PRs, merged PRs, owners and
 // files that change with it.
 
 /// Fields of an `xray path` record that hold host text. The path is the
@@ -3839,7 +3839,7 @@ pub async fn read_xray_path<P: crate::provider::Provider>(
     crate::xray::path::read(provider, cache, ask, clock).await
 }
 
-/// The records of `ngt xray path`: `meta`, then for each section its
+/// The records of `gic xray path`: `meta`, then for each section its
 /// `section` record and its rows (`open_pr` and `open_not_known`,
 /// `merged_pr`, one `owners`, `hand`, `co_change`), and `end`.
 pub fn xray_path_records(
@@ -4123,7 +4123,7 @@ pub fn xray_path_records(
     out
 }
 
-/// The records of `ngt xray pr`: `meta`, one `version` before its
+/// The records of `gic xray pr`: `meta`, one `version` before its
 /// commits (NEX-233), one `commit` per listed commit, one `gone` per
 /// commit threads name that left the PR, one `not_known` per reason a
 /// thread's commit is not known, and `end`. A PR whose commits were never
@@ -4362,7 +4362,7 @@ pub fn xray_records(
     Ok(out.into_iter().map(value).collect())
 }
 
-// `ngt xray compare` (NEX-345): two versions of a PR compared.
+// `gic xray compare` (NEX-345): two versions of a PR compared.
 
 /// Fields of an `xray compare` record that hold host text.
 pub const UNTRUSTED_XRAY_COMPARE: &[&str] = &["path", "previous_path"];
@@ -4471,7 +4471,7 @@ pub async fn pick_compare(
 
 /// `xray compare --sync`: read the PR and its commits (its versions),
 /// then the compare of the two versions when it is not stored, then
-/// count the lines ngt counts itself. A stored rate limit sends nothing
+/// count the lines gic counts itself. A stored rate limit sends nothing
 /// (NEX-350); a rate limit met is stored for every process. A failed
 /// read stores nothing of its own.
 pub async fn read_xray_compare<P: crate::provider::Provider>(
@@ -4506,14 +4506,14 @@ pub async fn read_xray_compare<P: crate::provider::Provider>(
 }
 
 /// Read the compare of heads `a` (older) and `b` of PR `id` when it is
-/// not stored, or was stored before ngt read each version's own change;
-/// then count the files ngt counts itself (an amended or squashed
+/// not stored, or was stored before gic read each version's own change;
+/// then count the files gic counts itself (an amended or squashed
 /// history), within `COUNT_BUDGET_BYTES` of file text. A file too slow
 /// to count is left for a later run.
 pub async fn sync_compare<P: crate::provider::Provider>(
     provider: &P,
     cache: &crate::cache::Cache,
-    id: &ngt_proto::PrId,
+    id: &gic_proto::PrId,
     (a, b): (&str, &str),
     clock: crate::session::Clock,
 ) -> Result<()> {
@@ -4541,7 +4541,7 @@ pub async fn sync_compare<P: crate::provider::Provider>(
     Ok(())
 }
 
-/// The records of `ngt xray compare`: `meta`, a `file` record for each
+/// The records of `gic xray compare`: `meta`, a `file` record for each
 /// file the PR changed, then with `all` the files that only moved with a
 /// new base and the base's own files, and `end`. `page`: the cursor and
 /// the most files to list.
@@ -4709,13 +4709,13 @@ pub const UNTRUSTED_FAILURES: &[&str] = &[
     "check", "workflow", "url", "path", "title", "message", "text",
 ];
 
-/// What `ngt ci failures` found: the failed checks of the PR's head, each
+/// What `gic ci failures` found: the failed checks of the PR's head, each
 /// with its kept annotations and log excerpt.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FailuresReport {
-    pub pr_ref: ngt_proto::PrRef,
+    pub pr_ref: gic_proto::PrRef,
     /// The PR's stable ID (NEX-230).
-    pub pr_id: ngt_proto::PrId,
+    pub pr_id: gic_proto::PrId,
     pub head: Option<String>,
     pub checks_at_ms: Option<i64>,
     pub checks_complete: bool,
@@ -4728,7 +4728,7 @@ pub struct FailuresReport {
     pub commits_read: bool,
 }
 
-/// `ngt ci failures`: read the PR's detail once (its checks), then for
+/// `gic ci failures`: read the PR's detail once (its checks), then for
 /// each failed check its annotations and, for an Actions job, its log; at
 /// most `failures::MAX_JOBS`. A rate limit or a refused token stops the
 /// command; any other failure is told on its job. Then each job's base
@@ -4801,7 +4801,7 @@ pub async fn read_failures<P: crate::provider::Provider>(
     })
 }
 
-/// `ngt agent-context --sync` (NEX-236): read the PR's detail and CI
+/// `gic agent-context --sync` (NEX-236): read the PR's detail and CI
 /// failures (`read_failures`, one detail read), then its commits
 /// (`xray::read_commits`) and its first 100 changed files (the areas and
 /// the overlap read them; 1 point), and store them. The failures are not
@@ -4830,7 +4830,7 @@ pub async fn read_context<P: crate::provider::Provider>(
     Ok(report)
 }
 
-/// The records of `ngt ci failures`: `meta`, each kept annotation, one
+/// The records of `gic ci failures`: `meta`, each kept annotation, one
 /// `job` per failed check, and `end`.
 pub fn failures_records(
     account: &str,
@@ -4966,7 +4966,7 @@ pub fn failed_job_record(job: &crate::failures::JobOut, trust: Trust) -> r::Fail
     }
 }
 
-// `ngt pr show` (NEX-236): a PR's body, reviews and conversation.
+// `gic pr show` (NEX-236): a PR's body, reviews and conversation.
 
 /// Host text in `pr show` records.
 pub const UNTRUSTED_PR_SHOW: &[&str] = &[
@@ -5014,7 +5014,7 @@ pub(crate) fn shown_body(raw: &str, max: usize, include_hidden: bool) -> ShownBo
     }
 }
 
-/// The records of `ngt pr show`: `meta`, the `pr`, its `body`, each
+/// The records of `gic pr show`: `meta`, the `pr`, its `body`, each
 /// `review` with its text, each `comment` of the conversation (oldest
 /// first), and `end`. The body comes first, then reviews, then the
 /// newest comments, while they fit in `max_bytes` (their text bytes);
@@ -5150,7 +5150,7 @@ pub fn pr_show_records(
     out.into_iter().map(value).collect()
 }
 
-// `ngt pr list` (NEX-236): a section's cached rows.
+// `gic pr list` (NEX-236): a section's cached rows.
 
 /// Host text in `pr list` records.
 pub const UNTRUSTED_PR_LIST: &[&str] = &["repo", "title", "author", "base", "head_ref", "areas"];
@@ -5183,13 +5183,13 @@ fn ci_at(row: Option<&crate::cache::PrDetailsView>) -> Option<i64> {
 }
 
 /// With `ci` `pending`, whether the head's stored checks say they run or
-/// wait (#881): the `runs_of_head!` column of the row read, as the `ngt
+/// wait (#881): the `runs_of_head!` column of the row read, as the `gic
 /// ci` board gives it. `None`: they do not say, or `ci` is not `pending`.
 fn ci_runs(row: Option<&crate::cache::PrDetailsView>, now_ms: i64) -> Option<&'static str> {
     use crate::ci::CiNow;
     let r = row?;
     match r.ci(now_ms) {
-        CiNow::Known(Some(ngt_proto::CiState::Pending)) => r.runs.map(crate::checks::Runs::word),
+        CiNow::Known(Some(gic_proto::CiState::Pending)) => r.runs.map(crate::checks::Runs::word),
         _ => None,
     }
 }
@@ -5198,7 +5198,7 @@ fn ci_runs(row: Option<&crate::cache::PrDetailsView>, now_ms: i64) -> Option<&'s
 /// (NEX-168): only the PR's detail can say "none".
 fn review_code(row: Option<&crate::cache::PrDetailsView>) -> OrUnknown<&'static str> {
     use crate::review::ReviewNow;
-    use ngt_proto::ReviewDecision;
+    use gic_proto::ReviewDecision;
     match row.map_or(ReviewNow::Unknown, |r| r.review_now()) {
         ReviewNow::Decision(d) => OrUnknown::Known(match d {
             ReviewDecision::Approved => "approved",
@@ -5368,9 +5368,9 @@ pub fn pr_list_end(count: usize, more: bool) -> Value {
     }))
 }
 
-// `ngt ci` and `ngt ci <PR>` (NEX-403)
+// `gic ci` and `gic ci <PR>` (NEX-403)
 
-/// Fields of `ngt ci` that hold host text.
+/// Fields of `gic ci` that hold host text.
 pub const UNTRUSTED_CI: &[&str] = &[
     "repo",
     "title",
@@ -5396,7 +5396,7 @@ pub const BOARD_CHECKS: usize = 10;
 /// [`BOARD_MAX_BYTES`] (NEX-416): the TUI's number.
 pub const BOARD_CHECKS_CUT: usize = 5;
 
-/// The JSON bytes the rows of `ngt ci --json` hold at most (NEX-416):
+/// The JSON bytes the rows of `gic ci --json` hold at most (NEX-416):
 /// past it, each PR lists [`BOARD_CHECKS_CUT`] checks, then the rows
 /// that need me least go (NEX-419), counted in `meta.mine_left_out`,
 /// `meta.branches_left_out` and `meta.queue_left_out`. The rest of an
@@ -5408,12 +5408,12 @@ pub const BOARD_CHECKS_CUT: usize = 5;
 pub const BOARD_MAX_BYTES: usize = 52 * 1024;
 
 /// The checks that have not finished (running, waiting or pending,
-/// #876) `ngt ci <PR> --needs-look` lists at most (NEX-416): 400 running
+/// #876) `gic ci <PR> --needs-look` lists at most (NEX-416): 400 running
 /// pytorch checks were 171,754 bytes, over an MCP result's 64 KiB.
 /// `meta.left_out` counts the rest.
 pub const NEEDS_LOOK_RUNNING: usize = 20;
 
-/// The JSON bytes the check rows of `ngt ci <PR> --needs-look` hold at
+/// The JSON bytes the check rows of `gic ci <PR> --needs-look` hold at
 /// most (NEX-416), after [`NEEDS_LOOK_RUNNING`]: the list stops at the
 /// first check past it, and `meta.left_out` counts the rest. 300
 /// cancelled checks of a cancelled 400-job run were about 131 KB.
@@ -5426,7 +5426,7 @@ fn rows_bytes<T: serde::Serialize>(rows: &[T]) -> usize {
         .sum()
 }
 
-/// Fields of `ngt ci <PR>` that hold host text.
+/// Fields of `gic ci <PR>` that hold host text.
 pub const UNTRUSTED_CI_CHECKS: &[&str] = &[
     "pr",
     "name",
@@ -5465,7 +5465,7 @@ pub fn required_of<'a>(
     }
 }
 
-/// One stored check as GitHub reported it, with ngt's word for it.
+/// One stored check as GitHub reported it, with gic's word for it.
 fn check_facts(
     o: crate::checks::Outcome,
     c: &crate::cache::CheckRecord,
@@ -5562,7 +5562,7 @@ fn board_within(
     (kept, left_out)
 }
 
-/// `ngt ci`: the CI board's parts as records, in the board's order: my
+/// `gic ci`: the CI board's parts as records, in the board's order: my
 /// PRs (failing, running, waiting), red default branches, branches green
 /// only after a re-run, my PRs in a merge queue. `max_bytes` (machine
 /// output, NEX-416): the JSON bytes its rows hold at most; past it each
@@ -5608,7 +5608,7 @@ pub fn ci_board_records(
             checks_stale: checks_stale(head.as_deref(), checks_head.as_deref()),
             head,
             ci: row.ci.as_str(),
-            ci_runs: (row.ci == ngt_proto::CiState::Pending)
+            ci_runs: (row.ci == gic_proto::CiState::Pending)
                 .then(|| details.and_then(|d| d.runs))
                 .flatten()
                 .map(crate::checks::Runs::word),
@@ -5822,7 +5822,7 @@ fn run_again_of(
     }
 }
 
-/// `ngt ci <PR>`: the PR's stored checks, the newest run of each, worst
+/// `gic ci <PR>`: the PR's stored checks, the newest run of each, worst
 /// first, as the checks view shows them, from the detail `pr_for_status`
 /// read. `needs_look` (NEX-404): only the checks the CI board lists;
 /// `meta.counts` counts every check either way.
@@ -5948,7 +5948,7 @@ pub fn ci_checks_records(
 mod rerun_tests {
     use super::*;
     use crate::rerun::{RerunOutcome, RerunPlan, RunInfo};
-    use ngt_proto::{Host, PrId, PrRef};
+    use gic_proto::{Host, PrId, PrRef};
     use serde_json::json;
 
     fn report(confirm: bool, outcomes: &[Option<RerunOutcome>]) -> RerunReport {
@@ -6088,8 +6088,8 @@ mod golden {
     fn golden_issue() -> crate::cache::StoredIssue {
         use crate::issues::{IssueRecord, Ship};
         crate::cache::StoredIssue {
-            id: ngt_proto::IssueId {
-                host: ngt_proto::Host::github_com(),
+            id: gic_proto::IssueId {
+                host: gic_proto::Host::github_com(),
                 repo_db_id: 1,
                 number: 7,
             },
@@ -6104,14 +6104,14 @@ mod golden {
                 node_id: "I_7".into(),
                 title: "Sessions drop".into(),
                 body: None,
-                state: ngt_proto::IssueState::Open,
+                state: gic_proto::IssueState::Open,
                 state_reason: None,
                 state_reason_known: true,
                 issue_type: Some(None),
                 status: None,
                 fields: None,
                 author_login: Some("reporter".into()),
-                author_kind: ngt_proto::AuthorKind::User,
+                author_kind: gic_proto::AuthorKind::User,
                 author_association: "NONE".into(),
                 labels: vec![],
                 labels_total: 0,
@@ -6141,7 +6141,7 @@ mod golden {
 
     /// #621: a `:next` row that names another repo takes that repo's
     /// label, and the meta counts it: a YOUR ISSUES row by its fix PRs'
-    /// repos, a PR row by its duplicates' repos. A repo ngt does not
+    /// repos, a PR row by its duplicates' repos. A repo gic does not
     /// store is `unknown`; a stored private one is `private`.
     #[test]
     fn next_rows_take_the_label_of_each_repo_they_name() {
@@ -6192,7 +6192,7 @@ mod golden {
                 number,
                 title: "Also a fix".into(),
                 author: None,
-                author_kind: ngt_proto::AuthorKind::User,
+                author_kind: gic_proto::AuthorKind::User,
                 draft: false,
                 created_at_ms: 3,
                 review: None,
@@ -6252,7 +6252,7 @@ mod golden {
     use crate::next::{NextQueue, NextRow, Reason, Source, Unknown};
     use crate::rerun::{RerunOutcome, RerunPlan, RunInfo};
     use crate::search::{CommitHit, Found, Part, Snippet};
-    use ngt_proto::{Host, PrId, PrRef, PrState};
+    use gic_proto::{Host, PrId, PrRef, PrState};
 
     /// #672: a PR with 100 reviewers lists `CHECKED_REVIEWERS_LISTED` of
     /// them in `checked_on_head`, counts all, and keeps the status in
@@ -6264,7 +6264,7 @@ mod golden {
         detail.reviews = (0..100)
             .map(|i| crate::cache::ReviewRecord {
                 author_login: Some(format!("reviewer-with-a-long-name-{i}")),
-                author_kind: ngt_proto::AuthorKind::User,
+                author_kind: gic_proto::AuthorKind::User,
                 state: "APPROVED".into(),
                 submitted_at_ms: Some(5),
                 body: None,
@@ -6426,7 +6426,7 @@ mod golden {
             number: n,
             title: "t".into(),
             author: None,
-            author_kind: ngt_proto::AuthorKind::User,
+            author_kind: gic_proto::AuthorKind::User,
             merged_at_ms: 5,
             merge_oid: None,
             touch,
@@ -6552,7 +6552,7 @@ mod golden {
             },
             title: "Fix\u{1b}[31m it".into(),
             author_login: Some("lena".into()),
-            author_kind: ngt_proto::AuthorKind::User,
+            author_kind: gic_proto::AuthorKind::User,
             state: PrState::Open,
             is_draft: true,
             labels: vec![],
@@ -6589,7 +6589,7 @@ mod golden {
                     deletions: 30,
                     changed_files: 8,
                 }),
-                mergeable: Some((ngt_proto::Mergeable::Conflicting, 3)),
+                mergeable: Some((gic_proto::Mergeable::Conflicting, 3)),
                 // NEX-173: the shape of known areas, from a cut list.
                 areas: Some(crate::files::Areas {
                     areas: vec![
@@ -7048,7 +7048,7 @@ mod golden {
             pending_review: None,
             asks: None,
             base_oid: None,
-            ci_state: Some(Some(ngt_proto::CiState::Failure)),
+            ci_state: Some(Some(gic_proto::CiState::Failure)),
             fetched_at_ms: 9,
             // Read at the PR's last update (`summary`): its reviews are
             // current (#856).
@@ -7075,7 +7075,7 @@ mod golden {
         }
     }
 
-    /// The `--json` object of some records, as `ngt mcp` returns it.
+    /// The `--json` object of some records, as `gic mcp` returns it.
     fn json_bytes(records: &[Value]) -> usize {
         serde_json::json!({
             "meta": records[0],
@@ -7086,7 +7086,7 @@ mod golden {
         .len()
     }
 
-    /// The MCP result cap (`ngt_mcp::RESULT_MAX_BYTES`).
+    /// The MCP result cap (`gic_mcp::RESULT_MAX_BYTES`).
     const RESULT_MAX: usize = 64 * 1024;
 
     /// NEX-404 (founder, 2026-11-15): `ci <PR> --needs-look` keeps the
@@ -7185,7 +7185,7 @@ mod golden {
             |tags: &[StoredTag]| crate::release_rhythm::of(tags.iter().map(|t| (1, t)), &state);
         let view = |release: Release, rhythm: Option<Rhythm>| {
             let mut summary = summary(7, true);
-            summary.state = ngt_proto::PrState::Merged;
+            summary.state = gic_proto::PrState::Merged;
             crate::cache::PrView {
                 drift: None,
                 standing: None,
@@ -7323,7 +7323,7 @@ mod golden {
     /// #669: `ci <PR>` gives each running check its time against its
     /// passing runs, with their count, window and source, or `unknown`
     /// and why; a check that is done has none. `meta.checks_end` and `pr
-    /// status` say what the PR waits on, only where ngt knows each
+    /// status` say what the PR waits on, only where gic knows each
     /// running check; a missing detail read is `unknown`, never a time.
     #[test]
     fn running_checks_say_their_time_left() {
@@ -7414,7 +7414,7 @@ mod golden {
                 && UNTRUSTED_CI_CHECKS.contains(&"checks_end")
         );
         // A missing read while the row says CI runs: unknown.
-        let unread = pr_status(&view(None, Some(ngt_proto::CiState::Pending)), 10, &vis);
+        let unread = pr_status(&view(None, Some(gic_proto::CiState::Pending)), 10, &vis);
         assert_eq!(
             (
                 unread["checks_end"].clone(),
@@ -7423,7 +7423,7 @@ mod golden {
             ("unknown".into(), "not_read".into())
         );
         // Nothing runs: no field.
-        let done = pr_status(&view(None, Some(ngt_proto::CiState::Success)), 10, &vis);
+        let done = pr_status(&view(None, Some(gic_proto::CiState::Success)), 10, &vis);
         assert!(done.get("checks_end").is_none(), "{done}");
     }
 
@@ -7527,7 +7527,7 @@ mod golden {
         let board = CiBoard {
             mine: vec![BoardRow {
                 pr: summary(7, true),
-                ci: ngt_proto::CiState::Failure,
+                ci: gic_proto::CiState::Failure,
                 detail: Some(with_rules(Some(true))),
             }],
             mine_total: 1,
@@ -7605,7 +7605,7 @@ mod golden {
 
     /// #669: a failing check of a workflow says how often its push runs on
     /// the default branch passed when run again, with the counts set apart,
-    /// the window and the source. Where ngt cannot say it, `unknown` and
+    /// the window and the source. Where gic cannot say it, `unknown` and
     /// why: too few runs, two workflows of the name, a push runs list not
     /// read, a check of another app (no attempts). A check that does not
     /// fail has neither field.
@@ -7720,7 +7720,7 @@ mod golden {
             let board = crate::ci::CiBoard {
                 mine: vec![crate::ci::BoardRow {
                     pr: pr.clone(),
-                    ci: ngt_proto::CiState::Failure,
+                    ci: gic_proto::CiState::Failure,
                     detail: Some(d),
                 }],
                 mine_total: 1,
@@ -7885,7 +7885,7 @@ mod golden {
             mine: (1..=n)
                 .map(|i| BoardRow {
                     pr: summary(i, true),
-                    ci: ngt_proto::CiState::Failure,
+                    ci: gic_proto::CiState::Failure,
                     detail: Some(big_detail(400)),
                 })
                 .collect(),
@@ -7944,7 +7944,7 @@ mod golden {
         let board = CiBoard {
             mine: vec![BoardRow {
                 pr: summary(7, true),
-                ci: ngt_proto::CiState::Failure,
+                ci: gic_proto::CiState::Failure,
                 detail: Some(big_detail(400)),
             }],
             mine_total: 1,
@@ -7983,7 +7983,7 @@ mod golden {
         let pr = |i: u64, ci| BoardRow {
             pr: summary(i, true),
             ci,
-            detail: Some(if ci == ngt_proto::CiState::Failure {
+            detail: Some(if ci == gic_proto::CiState::Failure {
                 big_detail(400)
             } else {
                 checks_detail(400, |_| ("IN_PROGRESS", None))
@@ -8013,8 +8013,8 @@ mod golden {
         };
         CiBoard {
             mine: (1..=failing)
-                .map(|i| pr(i, ngt_proto::CiState::Failure))
-                .chain((1..=running).map(|i| pr(100 + i, ngt_proto::CiState::Pending)))
+                .map(|i| pr(i, gic_proto::CiState::Failure))
+                .chain((1..=running).map(|i| pr(100 + i, gic_proto::CiState::Pending)))
                 .collect(),
             mine_total: (failing + running) as usize,
             red: (0..red).map(|i| branch(i, true)).collect(),
@@ -8177,12 +8177,12 @@ mod golden {
 
     /// #881: `pr list`, `pr status` and `next` give `ci_runs` from the
     /// row's `runs` (the `runs_of_head!` column) while `ci` is `pending`,
-    /// as the `ngt ci` board does. Runs that say nothing, CI not pending
+    /// as the `gic ci` board does. Runs that say nothing, CI not pending
     /// or CI not read give `null`, never a guess.
     #[test]
     fn ci_runs_come_from_the_rows_runs_while_ci_is_pending() {
         use crate::checks::Runs;
-        use ngt_proto::CiState;
+        use gic_proto::CiState;
         let vis = Visibility::default();
         let snoozes = crate::next::snooze::Snoozes::default();
         let words = |ci: Option<CiState>, known: bool, runs: Option<Runs>| {
@@ -8255,7 +8255,7 @@ mod golden {
     #[test]
     fn overlap_prs_give_ci_as_pr_list_does() {
         use crate::checks::Runs;
-        use ngt_proto::CiState;
+        use gic_proto::CiState;
         let vis = Visibility::default();
         let fields = ["ci", "ci_unknown", "ci_at_ms", "ci_runs"];
         let both = |pr: PrSummary| {
@@ -8563,7 +8563,7 @@ mod golden {
                         number,
                         title: "Also\u{1b}[31m a fix".into(),
                         author: None,
-                        author_kind: ngt_proto::AuthorKind::Bot,
+                        author_kind: gic_proto::AuthorKind::Bot,
                         draft: true,
                         created_at_ms: 3,
                         review: None,
@@ -8613,9 +8613,9 @@ mod golden {
                         first_ms: 3,
                         newest_ms: 4,
                         by: vec![
-                            (Some("lena".into()), ngt_proto::AuthorKind::User),
-                            (Some("copilot".into()), ngt_proto::AuthorKind::Bot),
-                            (None, ngt_proto::AuthorKind::Unknown),
+                            (Some("lena".into()), gic_proto::AuthorKind::User),
+                            (Some("copilot".into()), gic_proto::AuthorKind::Bot),
+                            (None, gic_proto::AuthorKind::Unknown),
                         ],
                     }),
                     // #676: my unsent review.
@@ -8700,10 +8700,10 @@ mod golden {
                 first_ms: 3,
                 newest_ms: 5,
                 by: vec![
-                    (Some("lena".into()), ngt_proto::AuthorKind::User),
-                    (Some("github-actions".into()), ngt_proto::AuthorKind::Bot),
+                    (Some("lena".into()), gic_proto::AuthorKind::User),
+                    (Some("github-actions".into()), gic_proto::AuthorKind::Bot),
                     // GitHub gave no account: `null`, never `ghost`.
-                    (None, ngt_proto::AuthorKind::Unknown),
+                    (None, gic_proto::AuthorKind::Unknown),
                 ],
             }),
             standing: None,
@@ -8749,9 +8749,9 @@ mod golden {
             d.links = None;
             d.asked_at_ms = Some(1);
             d.ci_known = true;
-            d.ci_state = Some(ngt_proto::CiState::Failure);
+            d.ci_state = Some(gic_proto::CiState::Failure);
             d.review_known = true;
-            d.review_decision = Some(ngt_proto::ReviewDecision::Approved);
+            d.review_decision = Some(gic_proto::ReviewDecision::Approved);
             d.opinions = Some(crate::review::Opinions {
                 approved: 2,
                 changes_requested: 0,
@@ -8765,7 +8765,7 @@ mod golden {
         // #881: CI pending, and the head's stored runs all wait to start.
         let mut queued = asked.clone();
         if let Some(d) = queued.pr.details.as_mut() {
-            d.ci_state = Some(ngt_proto::CiState::Pending);
+            d.ci_state = Some(gic_proto::CiState::Pending);
             d.runs = Some(crate::checks::Runs::Waiting);
         }
         out.push(next_row(&queued, 10, &vis, &snoozes));
@@ -8799,7 +8799,7 @@ mod golden {
         running.summary.details = summary(8, true).details;
         if let Some(d) = running.summary.details.as_mut() {
             d.ci_known = true;
-            d.ci_state = Some(ngt_proto::CiState::Pending);
+            d.ci_state = Some(gic_proto::CiState::Pending);
             d.runs = Some(crate::checks::Runs::Running);
         }
         out.push(pr_status(&running, 10, &vis));
@@ -8871,7 +8871,7 @@ mod golden {
                 number,
                 title: "Rework\u{1b}[31m".into(),
                 author: Some("a".into()),
-                author_kind: ngt_proto::AuthorKind::User,
+                author_kind: gic_proto::AuthorKind::User,
                 merged_at_ms: 5,
                 merge_oid: None,
                 touch,
@@ -8971,8 +8971,8 @@ mod golden {
                     merged_at_ms: Some(1_000),
                     closed_at_ms: Some(1_000),
                     reviews: vec![
-                        review("coderabbitai", ngt_proto::AuthorKind::Bot, "COMMENTED", 50),
-                        review("mkoenig", ngt_proto::AuthorKind::User, "COMMENTED", 300),
+                        review("coderabbitai", gic_proto::AuthorKind::Bot, "COMMENTED", 50),
+                        review("mkoenig", gic_proto::AuthorKind::User, "COMMENTED", 300),
                     ],
                     reviews_total: 2,
                     journey: Some(JourneyFacts {
@@ -8996,13 +8996,13 @@ mod golden {
                         ],
                         items_total: 5,
                         approvals: vec![
-                            review("copilot", ngt_proto::AuthorKind::Bot, "APPROVED", 200),
-                            review("mkoenig", ngt_proto::AuthorKind::User, "APPROVED", 500),
+                            review("copilot", gic_proto::AuthorKind::Bot, "APPROVED", 200),
+                            review("mkoenig", gic_proto::AuthorKind::User, "APPROVED", 500),
                         ],
                         approvals_total: 2,
                         merged_by: Some(Actor {
                             login: "rust-\u{202e}bors".into(),
-                            kind: ngt_proto::AuthorKind::Bot,
+                            kind: gic_proto::AuthorKind::Bot,
                         }),
                     }),
                 }),
@@ -9483,7 +9483,7 @@ mod golden {
                 comments: vec![CommentRecord {
                     db_id: 11,
                     author_login: None,
-                    author_kind: ngt_proto::AuthorKind::Unknown,
+                    author_kind: gic_proto::AuthorKind::Unknown,
                     body: "Fix this.\n<details>more</details>\n\n```suggestion\nfn a() {}\u{FE01}\u{FE02}\u{FE03}\nlet s = \"\u{202E}x\";\n```".into(),
                     created_at_ms: 4,
                     published_at_ms: Some(5),
@@ -9610,7 +9610,7 @@ mod golden {
         {
             use crate::cache::{CheckKind, CheckRecord, PrDetailView};
             use crate::ci::{BoardRow, BranchRow, CiBoard, QueueRow, RedSince};
-            use ngt_proto::CiState;
+            use gic_proto::CiState;
             let run = |id: u64, name: &str, status: &str, conclusion: Option<&str>| CheckRecord {
                 app_id: None,
                 is_required: None,
@@ -9789,7 +9789,7 @@ mod golden {
         }
         // `xray pr` (NEX-33): a commit with an open thread and an unknown
         // file count, one with none, a gone commit, and a thread stored
-        // before ngt read thread commits. The list is for the PR's head;
+        // before gic read thread commits. The list is for the PR's head;
         // then the PR has a newer head: the commit 9 is not known, never
         // gone (`old_list`).
         {
@@ -9946,7 +9946,7 @@ mod golden {
             out.extend(first);
             out.extend(rest);
             // NEX-233: versions. A force push replaced 9 (pending when
-            // replaced) with a, reviewed by ann; b came from a push ngt
+            // replaced) with a, reviewed by ann; b came from a push gic
             // cannot see: a group after v2, with CI. My review was on a.
             // Page one holds v1 and v2 before commit a; page two the group.
             {

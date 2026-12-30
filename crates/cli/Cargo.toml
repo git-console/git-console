@@ -1,5 +1,5 @@
 [package]
-name = "ngt-cli"
+name = "gic-cli"
 description = "Headless front-end: the shared grammar plus output flags"
 version.workspace = true
 edition.workspace = true
@@ -12,8 +12,8 @@ publish.workspace = true
 clap.workspace = true
 # ADR 0020: the local dates of `shipped --format md`.
 jiff.workspace = true
-ngt-core.workspace = true
-ngt-proto.workspace = true
+gic-core.workspace = true
+gic-proto.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
 

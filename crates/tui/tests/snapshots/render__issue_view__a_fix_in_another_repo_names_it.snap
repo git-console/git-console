@@ -2,12 +2,12 @@
 source: crates/tui/tests/render.rs
 expression: screen
 ---
-" ngt · torben@github.com · Needs my review › issue #1190                                                  synced 1m ago "
+" gic · torben@github.com · Needs my review › issue #1190                                                  synced 1m ago "
 " Invoice sync fails on a provider 502                                                                                   "
-" ochre-labs/billing#1190 · closed as done · bug · by you · opened 9d ago                                                "
+" ochre_labs/billing#1190 · closed as done · bug · by you · opened 9d ago                                                "
 " State   ✓ closed as done · 4d ago (as of 1m ago)                                                                       "
-" Fix     ✓ ochre-labs/go-gh#12 Retry invoice sync on 5xx · jo-ochre · merged 4d ago                                     "
-" Ship    ✓ in ochre-labs/go-gh v2.11.0                                                                                  "
+" Fix     ✓ ochre_labs/go-gh#12 Retry invoice sync on 5xx · jo-ochre · merged 4d ago                                     "
+" Ship    ✓ in ochre_labs/go-gh v2.11.0                                                                                  "
 " Journey ◦◉◉──────◉─────────────────────────────────────✓                                                               "
 "         first reply +40m (jo-ochre, member) · triaged +20m · PR +23h · merged +4d                                      "
 "         · ? CI on the default branch not known (not read yet) · v2.11.0                                                "

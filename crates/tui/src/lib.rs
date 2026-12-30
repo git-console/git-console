@@ -20,13 +20,13 @@ pub mod themes;
 use std::io;
 
 use crossterm::event::EventStream;
-use ngt_core::config::{Background, Cursor, IconSet, Palette};
-use ngt_core::timing;
-use ngt_core::{Error, Result};
+use gic_core::config::{Background, Cursor, IconSet, Palette};
+use gic_core::timing;
+use gic_core::{Error, Result};
 use tokio::sync::mpsc;
 
 use crate::app::App;
-use ngt_core::session::Command;
+use gic_core::session::Command;
 
 use crate::event::{AppEvent, Event, Events};
 use crate::terminal::Tui;
@@ -71,21 +71,21 @@ pub struct Options {
     pub palette: Palette,
     /// Where the cursor is when no input has it (NEX-85).
     pub cursor: Cursor,
-    /// ngt may use the kitty keyboard protocol if the terminal speaks it.
+    /// gic may use the kitty keyboard protocol if the terminal speaks it.
     pub kitty_keyboard: bool,
-    /// ngt asks for the mouse wheel (NEX-97).
+    /// gic asks for the mouse wheel (NEX-97).
     pub mouse: bool,
     /// Writes are off (NEX-82): the write keys say so and send nothing.
     pub read_only: bool,
-    /// `ngt demo` (ADR 0038): the session answers with demo data. The
+    /// `gic demo` (ADR 0038): the session answers with demo data. The
     /// header says so on every screen, and writes are off.
     pub demo: bool,
     /// `[ui] background` (NEX-61): `auto` asks the terminal.
     pub background: Background,
     /// `[ui] motion` (NEX-255).
-    pub motion: ngt_core::config::Motion,
+    pub motion: gic_core::config::Motion,
     /// `[ui] theme` and `[ui] transparent` (NEX-256).
-    pub theme: ngt_core::config::ThemeName,
+    pub theme: gic_core::config::ThemeName,
     pub transparent: bool,
 }
 
@@ -100,10 +100,10 @@ pub struct Options {
 /// quitting waits for.
 pub async fn run(
     options: Options,
-    sections: Vec<ngt_core::session::Section>,
+    sections: Vec<gic_core::session::Section>,
     aliases: std::collections::BTreeMap<String, String>,
-    scopes: Vec<ngt_core::scope::Scope>,
-    issue_tabs: Vec<ngt_core::issues::Tab>,
+    scopes: Vec<gic_core::scope::Scope>,
+    issue_tabs: Vec<gic_core::issues::Tab>,
     start: impl FnOnce(mpsc::Sender<AppEvent>, mpsc::Receiver<Command>) -> tokio::task::JoinHandle<()>,
 ) -> Result<Exit> {
     let Options {
@@ -267,13 +267,13 @@ async fn main_loop(
     // from when it ends.
     let mut events = Events::new(probe.is_none().then(EventStream::new), updates)?;
     // How alerts reach this terminal (NEX-132).
-    let alert_method = ngt_core::alert::Method::from_env(|k| std::env::var(k).ok());
-    // The terminal speaks the kitty keyboard protocol, and ngt uses it.
+    let alert_method = gic_core::alert::Method::from_env(|k| std::env::var(k).ok());
+    // The terminal speaks the kitty keyboard protocol, and gic uses it.
     let mut kitty = false;
     // When the process started, as a wall time: a section synced since is
     // fresh data (NEX-93).
     let started_ms =
-        ngt_core::time::now_ms() - i64::try_from(timing::since_start_ms()).unwrap_or_default();
+        gic_core::time::now_ms() - i64::try_from(timing::since_start_ms()).unwrap_or_default();
     // The terminal's colours as it last said them (NEX-284): only a
     // terminal that answered is asked again.
     let mut backdrop: Option<theme::Backdrop> = None;
@@ -323,7 +323,7 @@ async fn main_loop(
                     key_at = Some(std::time::Instant::now());
                     busy = std::time::Duration::ZERO;
                 }
-                app.set_now(ngt_core::time::now_ms());
+                app.set_now(gic_core::time::now_ms());
                 let (view, at) = (app.view_name(), std::time::Instant::now());
                 app.handle_key(key);
                 busy += at.elapsed();
@@ -366,7 +366,7 @@ async fn main_loop(
                 }
                 let (kind, at) = (ev.kind(), std::time::Instant::now());
                 // A message an update brings is timed from now (NEX-157).
-                app.set_now(ngt_core::time::now_ms());
+                app.set_now(gic_core::time::now_ms());
                 app.update(&ev);
                 if key_at.is_some() {
                     busy += at.elapsed();
@@ -401,7 +401,7 @@ async fn main_loop(
             Event::FocusLost => app.focus(false),
             Event::Tick => events.request_frame(),
             Event::Draw => {
-                app.set_now(ngt_core::time::now_ms());
+                app.set_now(gic_core::time::now_ms());
                 if let Some(text) = app.take_clipboard() {
                     terminal::send_to_clipboard(tui, &text)?;
                 }
@@ -452,7 +452,7 @@ async fn main_loop(
                 }
                 // A tint's next step (NEX-255): frames only while one runs.
                 if let Some(at) = app.next_frame_ms() {
-                    let left = at - ngt_core::time::now_ms();
+                    let left = at - gic_core::time::now_ms();
                     events.request_frame_within(std::time::Duration::from_millis(
                         u64::try_from(left).unwrap_or(0),
                     ));
@@ -460,7 +460,7 @@ async fn main_loop(
                 // The message goes after its time: one frame then, no
                 // redraw before (NEX-157).
                 if let Some(until) = app.message_until_ms() {
-                    let left = until - ngt_core::time::now_ms();
+                    let left = until - gic_core::time::now_ms();
                     events.request_frame_within(std::time::Duration::from_millis(
                         u64::try_from(left).unwrap_or(0),
                     ));
@@ -503,11 +503,11 @@ async fn edit(
     events.stop_terminal();
     terminal::restore_if_active();
     let text = tokio::task::spawn_blocking(move || {
-        let command = ngt_core::review::editor_command(
+        let command = gic_core::review::editor_command(
             |k| std::env::var(k).ok(),
-            || ngt_core::review::gh_editor("gh".as_ref()),
+            || gic_core::review::gh_editor("gh".as_ref()),
         )?;
-        ngt_core::review::edit_text(&command, &initial)
+        gic_core::review::edit_text(&command, &initial)
     })
     .await
     .unwrap_or_else(|e| Err(format!("the editor stopped: {e}")));

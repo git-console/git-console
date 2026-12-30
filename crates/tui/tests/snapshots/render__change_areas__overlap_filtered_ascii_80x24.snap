@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "filtered(IconSet::Ascii).screen(80, 24)"
 ---
-" ngt · overlap                                                x failed · 2m ago "
+" gic · overlap                                                x failed · 2m ago "
 " Overlap in 2 repos · 2 groups · 4 of 9 open PRs overlap, 2 not known           "
 " ! the last file read failed: github.com is rate limited; try again in 5 minutes"
 "                                                                                "

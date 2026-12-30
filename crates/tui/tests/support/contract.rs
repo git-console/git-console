@@ -360,8 +360,8 @@ const VIEWS: &[View] = &[
                 repo: "org/web-app".into(),
                 run_id,
                 attempt: 1,
-                list: ngt_core::rerun::JobList::Final,
-                jobs: Arc::new(vec![ngt_core::rerun::JobInfo {
+                list: gic_core::rerun::JobList::Final,
+                jobs: Arc::new(vec![gic_core::rerun::JobInfo {
                     id: 1,
                     name: "job".into(),
                     status: "completed".into(),
@@ -445,9 +445,9 @@ fn slash(h: &mut Harness, text: &str, _: &[u64]) {
 }
 
 /// The number a row asked for.
-fn number_of(target: &ngt_core::grammar::PrTarget) -> u64 {
+fn number_of(target: &gic_core::grammar::PrTarget) -> u64 {
     match target {
-        ngt_core::grammar::PrTarget::Ref { number, .. } => *number,
+        gic_core::grammar::PrTarget::Ref { number, .. } => *number,
         other => panic!("not by number: {other:?}"),
     }
 }
@@ -492,7 +492,7 @@ fn list() -> Harness {
 
 fn fill_list(h: &mut Harness, ids: &[u64]) {
     h.app.update(&Update::Section(SectionView {
-        key: ngt_core::session::Section::review_queue().key,
+        key: gic_core::session::Section::review_queue().key,
         sync: Some(synced(MIN, None)),
         prs: summaries(ids),
     }));
@@ -513,8 +513,8 @@ fn issue_tab_synced(h: &mut Harness, tab: usize, ids: &[u64], sync: SyncStatus) 
         .map(|(at, n)| fixed("app", *n, at))
         .collect();
     h.app.update(&Update::IssueTab {
-        key: ngt_core::issues::Tab::defaults()[tab].key.clone(),
-        view: Arc::new(ngt_core::cache::IssueTabView {
+        key: gic_core::issues::Tab::defaults()[tab].key.clone(),
+        view: Arc::new(gic_core::cache::IssueTabView {
             sync: Some(sync),
             issues,
         }),
@@ -522,12 +522,12 @@ fn issue_tab_synced(h: &mut Harness, tab: usize, ids: &[u64], sync: SyncStatus) 
 }
 
 /// An issue with a closing PR: 2000 past its number.
-fn fixed(repo: &str, n: u64, at: usize) -> ngt_core::cache::StoredIssue {
+fn fixed(repo: &str, n: u64, at: usize) -> gic_core::cache::StoredIssue {
     let mut i = super::issues_view::issue(repo, 1000 + n, &token(n), (at as i64 + 1) * MIN);
     // Two link it; the row shows the open one.
     let mut closed = super::issues_view::fix(repo, 3000 + n, "lena-s");
     closed.state = PrState::Closed;
-    i.record.fixes = Some(ngt_core::issues::Fixes {
+    i.record.fixes = Some(gic_core::issues::Fixes {
         total: 2,
         prs: vec![closed, super::issues_view::fix(repo, 2000 + n, "lena-s")],
     });
@@ -542,8 +542,8 @@ fn triage() -> Harness {
     pressed(under(), "I4")
 }
 
-fn triage_queue(ids: &[u64]) -> ngt_core::triage::Queue {
-    use ngt_core::triage::Lane;
+fn triage_queue(ids: &[u64]) -> gic_core::triage::Queue {
+    use gic_core::triage::Lane;
     let mut q = super::triage_view::queue(&[]);
     let row = q
         .lanes
@@ -579,8 +579,8 @@ fn next() -> Harness {
     bar(under(), "next")
 }
 
-fn next_shown(ids: &[u64]) -> ngt_core::next::Shown {
-    use ngt_core::next::Reason;
+fn next_shown(ids: &[u64]) -> gic_core::next::Shown {
+    use gic_core::next::Reason;
     let mut s = super::next_view::shown();
     let row = s.queue.rows[0].clone();
     let of = |n: u64, at: usize, reason: Reason| {
@@ -625,7 +625,7 @@ fn following() -> Harness {
     pressed(h, "F")
 }
 
-fn followed(ids: &[u64]) -> Vec<ngt_core::followed::FollowedRow> {
+fn followed(ids: &[u64]) -> Vec<gic_core::followed::FollowedRow> {
     (ids.iter().enumerate())
         .map(|(at, n)| super::following_tab::in_review(1000 + n, &token(*n), at as i64 * MIN))
         .collect()
@@ -639,8 +639,8 @@ fn landed() -> Harness {
     pressed(under(), "L")
 }
 
-fn landed_feed(ids: &[u64]) -> ngt_core::landed::Feed {
-    use ngt_core::landed::{Ci, PrLink};
+fn landed_feed(ids: &[u64]) -> gic_core::landed::Feed {
+    use gic_core::landed::{Ci, PrLink};
     let mut f = super::landed_view::health_feed();
     let row = f.rows[4].clone();
     f.rows = ids
@@ -655,9 +655,9 @@ fn landed_feed(ids: &[u64]) -> ngt_core::landed::Feed {
             r.pr = PrLink::Pr(1000 + n);
             r.ci = if n % 6 == 5 { Ci::Fail } else { Ci::Pass };
             r.release = if n % 10 == 0 {
-                ngt_core::landed::Release::NotYet
+                gic_core::landed::Release::NotYet
             } else {
-                ngt_core::landed::Release::NoReleases
+                gic_core::landed::Release::NoReleases
             };
             r.landed_at_ms = NOW - (at as i64 + 1) * MIN;
             r
@@ -668,7 +668,7 @@ fn landed_feed(ids: &[u64]) -> ngt_core::landed::Feed {
     (f.failing, f.releases_failing) = (0, 0);
     let facts = f.facts.as_mut().expect("the window's facts");
     let check = facts.health.checks[6].clone();
-    facts.health = Arc::new(ngt_core::landed::health::Health {
+    facts.health = Arc::new(gic_core::landed::health::Health {
         checks: ids
             .iter()
             .map(|n| {
@@ -685,8 +685,8 @@ fn landed_feed(ids: &[u64]) -> ngt_core::landed::Feed {
 fn fill_no_pr(h: &mut Harness, ids: &[u64]) {
     let mut f = landed_feed(ids);
     for r in &mut f.rows {
-        r.pr = ngt_core::landed::PrLink::None;
-        r.ci = ngt_core::landed::Ci::Pass;
+        r.pr = gic_core::landed::PrLink::None;
+        r.ci = gic_core::landed::Ci::Pass;
     }
     h.app.update(&Update::Landed(Box::new(f)));
 }
@@ -695,7 +695,7 @@ fn fill_no_pr(h: &mut Harness, ids: &[u64]) {
 fn fill_red(h: &mut Harness, ids: &[u64]) {
     let mut f = landed_feed(ids);
     for r in &mut f.rows {
-        r.ci = ngt_core::landed::Ci::Fail;
+        r.ci = gic_core::landed::Ci::Fail;
     }
     h.app.update(&Update::Landed(Box::new(f)));
 }
@@ -714,7 +714,7 @@ fn activity() -> Harness {
     pressed(under(), "A")
 }
 
-fn activity_feed(ids: &[u64]) -> ngt_core::events::Feed {
+fn activity_feed(ids: &[u64]) -> gic_core::events::Feed {
     let mut f = super::activity_view::feed();
     let row = f.rows[1].clone();
     f.rows = ids
@@ -767,12 +767,12 @@ fn fill_search(h: &mut Harness, ids: &[u64]) {
     let hit = f.hits[2].clone();
     let hits = summaries(ids)
         .into_iter()
-        .map(|pr| ngt_core::search::Hit { pr, ..hit.clone() })
+        .map(|pr| gic_core::search::Hit { pr, ..hit.clone() })
         .collect();
     super::search_view::answered(
         h,
         seq,
-        ngt_core::search::Found {
+        gic_core::search::Found {
             hits,
             total: ids.len(),
             commits: Vec::new(),
@@ -791,11 +791,11 @@ fn ci_board() -> Harness {
     bar(under(), "ci")
 }
 
-fn board(ids: &[u64]) -> ngt_core::ci::CiBoard {
-    ngt_core::ci::CiBoard {
+fn board(ids: &[u64]) -> gic_core::ci::CiBoard {
+    gic_core::ci::CiBoard {
         mine: summaries(ids)
             .into_iter()
-            .map(|pr| ngt_core::ci::BoardRow {
+            .map(|pr| gic_core::ci::BoardRow {
                 pr,
                 ci: CiState::Failure,
                 detail: None,
@@ -816,15 +816,15 @@ fn overlap() -> Harness {
     pressed(under(), "O")
 }
 
-fn overlap_map(ids: &[u64]) -> ngt_core::overlap::Map {
+fn overlap_map(ids: &[u64]) -> gic_core::overlap::Map {
     let mut m = super::change_areas::map();
     let (group, member) = (m.groups[1].clone(), m.groups[1].prs[0].clone());
     m.groups = summaries(ids)
         .chunks(3)
-        .map(|prs| ngt_core::overlap::Group {
+        .map(|prs| gic_core::overlap::Group {
             prs: prs
                 .iter()
-                .map(|pr| ngt_core::overlap::Member {
+                .map(|pr| gic_core::overlap::Member {
                     pr: pr.clone(),
                     ..member.clone()
                 })
@@ -865,7 +865,7 @@ fn fill_path(h: &mut Harness, ids: &[u64]) {
         })
         .collect();
     h.app.update(&Update::XrayPath {
-        view: Arc::new(ngt_core::xray::path::build(&ask(), &s, NOW)),
+        view: Arc::new(gic_core::xray::path::build(&ask(), &s, NOW)),
         reading: false,
     });
 }
@@ -950,14 +950,14 @@ fn fill_run_jobs(h: &mut Harness, ids: &[u64]) {
             r.run_id = 100 + n;
             r.workflow_id = 100 + n;
             r.name = token(*n);
-            l.jobs.push(ngt_core::landed::RunJobs {
+            l.jobs.push(gic_core::landed::RunJobs {
                 run_id: r.run_id,
                 total: 4,
                 failed: Vec::new(),
             });
             l.runs.push(r);
         } else if let Some(jobs) = l.jobs.last_mut() {
-            jobs.failed.push(ngt_core::rerun::JobInfo {
+            jobs.failed.push(gic_core::rerun::JobInfo {
                 id: 500 + n,
                 name: token(*n),
                 status: "completed".into(),
@@ -1532,7 +1532,7 @@ const CHECKS: &[(&str, Check)] = &[
         }
         Ok(())
     }),
-    // Rule 6: Enter opens the main thing, in ngt: a command names it, and
+    // Rule 6: Enter opens the main thing, in gic: a command names it, and
     // none goes to the browser.
     ("6 enter", |v| {
         if v.opens.is_none() {
@@ -1562,9 +1562,9 @@ const CHECKS: &[(&str, Check)] = &[
             1000 + MIDDLE
         };
         for (letter, label, view) in [
-            ('d', "diff", ngt_tui::components::diff::NAME),
-            ('C', "checks", ngt_tui::components::ci::NAME),
-            ('T', "x-ray", ngt_tui::components::xray::NAME),
+            ('d', "diff", gic_tui::components::diff::NAME),
+            ('C', "checks", gic_tui::components::ci::NAME),
+            ('T', "x-ray", gic_tui::components::xray::NAME),
         ] {
             let mut h = filled(v, &items());
             end(&mut h);
@@ -1832,7 +1832,7 @@ fn cache_locked() -> Update {
 fn blocked(h: &mut Harness, event: &Update) -> Shot {
     h.app.update(event);
     small(h);
-    h.app.set_now(NOW + ngt_tui::components::status::QUIET_MS);
+    h.app.set_now(NOW + gic_tui::components::status::QUIET_MS);
     small(h)
 }
 
@@ -1946,7 +1946,7 @@ fn fail_read(v: &View, h: &mut Harness) {
     let pr = with_detail(MIN).summary.id;
     let update = match v.name {
         "list" => Update::Section(SectionView {
-            key: ngt_core::session::Section::review_queue().key,
+            key: gic_core::session::Section::review_queue().key,
             sync: Some(synced(20 * MIN, Some("boom"))),
             prs: summaries(&items()),
         }),
@@ -2016,7 +2016,7 @@ fn hold(v: &View, h: &mut Harness) -> bool {
     let problem = || Some("github.com is rate limited; try again in 5 minutes".to_owned());
     let update = match v.name {
         "list" => Update::Section(SectionView {
-            key: ngt_core::session::Section::review_queue().key,
+            key: gic_core::session::Section::review_queue().key,
             sync: Some(held()),
             prs: summaries(&items()),
         }),
@@ -2071,7 +2071,7 @@ fn hold(v: &View, h: &mut Harness) -> bool {
 
 /// Rule 13 with the rows `fill` gives.
 fn footer(v: &View, fill: fn(&mut Harness, &[u64])) -> Result<(), String> {
-    use ngt_tui::keys::Hint;
+    use gic_tui::keys::Hint;
     let open = || {
         let mut h = filled(v, &items());
         fill(&mut h, &items());
@@ -2123,7 +2123,7 @@ fn footer(v: &View, fill: fn(&mut Harness, &[u64])) -> Result<(), String> {
 /// The letters the view offers on the row under the cursor, with their
 /// labels.
 fn offered(h: &Harness) -> Vec<(char, String)> {
-    use ngt_tui::keys::Hint;
+    use gic_tui::keys::Hint;
     h.app
         .hints()
         .into_iter()
@@ -2287,7 +2287,7 @@ fn g_shows_the_first_line() {
             let mut s = next_shown(&items()[20..]);
             let mut row = s.queue.rows[0].clone();
             row.stale = true;
-            row.reasons = vec![ngt_core::next::Reason::ReviewRequested];
+            row.reasons = vec![gic_core::next::Reason::ReviewRequested];
             row.pr = summary(800, 0);
             s.queue.rows.insert(0, row);
             super::next_view::answered(h, s, false, None);
@@ -2296,9 +2296,9 @@ fn g_shows_the_first_line() {
             let mut b = board(&[]);
             b.queue = summaries(&items())
                 .into_iter()
-                .map(|pr| ngt_core::ci::QueueRow {
+                .map(|pr| gic_core::ci::QueueRow {
                     pr,
-                    entry: ngt_core::merge::QueueEntry {
+                    entry: gic_core::merge::QueueEntry {
                         position: 1,
                         state: "QUEUED".into(),
                         eta_secs: None,
@@ -2313,7 +2313,7 @@ fn g_shows_the_first_line() {
             let why = super::change_areas::map().not_known[1].clone();
             m.not_known = summaries(&items())
                 .into_iter()
-                .map(|pr| ngt_core::overlap::NotKnown { pr, ..why.clone() })
+                .map(|pr| gic_core::overlap::NotKnown { pr, ..why.clone() })
                 .collect();
             h.app.update(&Update::Overlap(Arc::new(m)));
         }),
@@ -2345,7 +2345,7 @@ fn g_shows_the_first_line() {
 /// of the landing under the hidden cursor: the user has not seen it.
 #[test]
 fn a_read_on_health_keeps_the_hidden_landings_mark() {
-    use ngt_core::landed::Ci;
+    use gic_core::landed::Ci;
     let read = |h: &mut Harness, ci: Ci| {
         let mut f = landed_feed(&items());
         f.rows[35].ci = ci;
@@ -2364,7 +2364,7 @@ fn a_read_on_health_keeps_the_hidden_landings_mark() {
     key(&mut h, KeyCode::Char('2'));
     let s = small(&h);
     let row = s.lines.iter().find(|l| item_in(l) == Some(35));
-    let mark = ngt_tui::theme::Icons::for_set(IconSet::Unicode).mark;
+    let mark = gic_tui::theme::Icons::for_set(IconSet::Unicode).mark;
     assert!(
         row.is_some_and(|l| l.starts_with(mark)),
         "{row:?}\n{}",
@@ -2408,7 +2408,7 @@ fn row_verbs_are_offered_only_with_a_pr() {
         ("search, a commit", search, |h| {
             let mut f = super::search_view::found();
             f.hits.clear();
-            f.commits[0].pr = ngt_core::landed::PrLink::None;
+            f.commits[0].pr = gic_core::landed::PrLink::None;
             super::search_view::answered(h, 1, f);
             h.press(KeyCode::Esc);
         }),
@@ -2420,15 +2420,15 @@ fn row_verbs_are_offered_only_with_a_pr() {
         }),
         ("issues, no fix", issues, |h| {
             let mut i = fixed("app", 1, 0);
-            i.record.fixes = Some(ngt_core::issues::Fixes {
+            i.record.fixes = Some(gic_core::issues::Fixes {
                 total: 0,
                 prs: Vec::new(),
             });
             let mut unread = fixed("app", 2, 1);
             unread.record.fixes = None;
             h.app.update(&Update::IssueTab {
-                key: ngt_core::issues::Tab::defaults()[0].key.clone(),
-                view: Arc::new(ngt_core::cache::IssueTabView {
+                key: gic_core::issues::Tab::defaults()[0].key.clone(),
+                view: Arc::new(gic_core::cache::IssueTabView {
                     sync: Some(synced(MIN, None)),
                     issues: vec![i, unread],
                 }),
@@ -2447,7 +2447,7 @@ fn row_verbs_are_offered_only_with_a_pr() {
         ("path, a file that changes with it", path, |h| {
             use super::xray_path_view::{ask, stored};
             h.app.update(&Update::XrayPath {
-                view: Arc::new(ngt_core::xray::path::build(&ask(), &stored(), NOW)),
+                view: Arc::new(gic_core::xray::path::build(&ask(), &stored(), NOW)),
                 reading: false,
             });
             key(h, KeyCode::Char('G'));
@@ -2542,7 +2542,7 @@ fn a_late_find_takes_no_keys() {
 fn an_issue_with_no_fix_says_why() {
     let of = |name: &str| VIEWS.iter().find(|v| v.name == name).expect("a view");
     let fixes = |read: bool| {
-        read.then(|| ngt_core::issues::Fixes {
+        read.then(|| gic_core::issues::Fixes {
             total: 0,
             prs: Vec::new(),
         })
@@ -2555,8 +2555,8 @@ fn an_issue_with_no_fix_says_why() {
         let mut i = fixed("app", 1, 0);
         i.record.fixes = fixes(read);
         h.app.update(&Update::IssueTab {
-            key: ngt_core::issues::Tab::defaults()[0].key.clone(),
-            view: Arc::new(ngt_core::cache::IssueTabView {
+            key: gic_core::issues::Tab::defaults()[0].key.clone(),
+            view: Arc::new(gic_core::cache::IssueTabView {
                 sync: Some(synced(MIN, None)),
                 issues: vec![i],
             }),
@@ -2590,8 +2590,8 @@ fn an_issue_rows_verbs_push_no_key_out_of_the_footer() {
             let mut i = fixed("app", 0, 0);
             i.record.fixes = None;
             h.app.update(&Update::IssueTab {
-                key: ngt_core::issues::Tab::defaults()[0].key.clone(),
-                view: Arc::new(ngt_core::cache::IssueTabView {
+                key: gic_core::issues::Tab::defaults()[0].key.clone(),
+                view: Arc::new(gic_core::cache::IssueTabView {
                     sync: Some(synced(MIN, None)),
                     issues: vec![i],
                 }),
@@ -2821,7 +2821,7 @@ impl std::io::Write for Sent {
 /// after each kind of update; one that changes none does not (doc 56).
 #[test]
 fn every_change_reaches_the_terminal_and_nothing_else_does() {
-    use ngt_core::session::Update;
+    use gic_core::session::Update;
     use ratatui::backend::CrosstermBackend;
     use ratatui::buffer::Buffer;
     use ratatui::layout::Rect;
@@ -2843,7 +2843,7 @@ fn every_change_reaches_the_terminal_and_nothing_else_does() {
         ("a preview refresh", |_, h| {
             let id = with_detail(MIN).summary.id;
             h.app.update(&Update::PreviewRefresh {
-                want: ngt_core::cache::PrefetchWant::Id(id),
+                want: gic_core::cache::PrefetchWant::Id(id),
                 error: None,
             });
         }),
@@ -2854,7 +2854,7 @@ fn every_change_reaches_the_terminal_and_nothing_else_does() {
         ("a minute", |_, h| h.app.set_now(NOW + MIN)),
         ("a day", |_, h| h.app.set_now(NOW + DAY)),
         ("light", |_, h| {
-            let light = ngt_tui::theme::Background::Light;
+            let light = gic_tui::theme::Background::Light;
             h.app.set_background(Some(light), None);
         }),
     ];
@@ -2865,7 +2865,7 @@ fn every_change_reaches_the_terminal_and_nothing_else_does() {
             let sent = Sent::default();
             let viewport = Viewport::Fixed(Rect::new(0, 0, size.0, size.1));
             let mut term = Terminal::with_options(
-                CrosstermBackend::new(ngt_tui::terminal::Out::new(sent.clone())),
+                CrosstermBackend::new(gic_tui::terminal::Out::new(sent.clone())),
                 TerminalOptions { viewport },
             )
             .unwrap();
@@ -2878,7 +2878,7 @@ fn every_change_reaches_the_terminal_and_nothing_else_does() {
                 for again in [false, true] {
                     sent.0.borrow_mut().clear();
                     let mut drawn = Buffer::default();
-                    ngt_tui::terminal::draw_synced(&mut term, |f| {
+                    gic_tui::terminal::draw_synced(&mut term, |f| {
                         h.app.render_linked(f);
                         drawn = f.buffer_mut().clone();
                     })

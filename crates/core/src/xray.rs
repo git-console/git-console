@@ -9,7 +9,7 @@
 //! thread whose commit is no longer in the PR (a force push) shows under
 //! its own node; the tree never guesses another commit for it.
 //!
-//! What is not known stays apart from "none": a thread stored before ngt
+//! What is not known stays apart from "none": a thread stored before gic
 //! asked for its commit, a commit list that was never read, and a commit
 //! that is not in a list GitHub cut are all "not known".
 
@@ -58,7 +58,7 @@ pub struct Commit {
     /// `None`: GitHub did not count them (`changedFilesIfAvailable` is
     /// `null`); not known, never 0.
     pub changed_files: Option<u64>,
-    /// Its CI and parents (NEX-233); `None`: stored before ngt read them.
+    /// Its CI and parents (NEX-233); `None`: stored before gic read them.
     pub facts: Option<CommitFacts>,
 }
 
@@ -74,7 +74,7 @@ pub struct CommitList {
     /// When the read started.
     pub fetched_at_ms: i64,
     /// What the read tells about the PR's versions (NEX-233); `None`:
-    /// stored before ngt read them.
+    /// stored before gic read them.
     pub versions: Option<versions::Facts>,
 }
 
@@ -89,7 +89,7 @@ impl CommitList {
     }
 
     /// The PR's base when the list was read (`baseRefOid`); `None`: stored
-    /// before ngt read versions (NEX-233).
+    /// before gic read versions (NEX-233).
     pub fn base_oid(&self) -> Option<&str> {
         self.versions.as_ref().map(|v| v.base_oid.as_str())
     }
@@ -99,7 +99,7 @@ impl CommitList {
     /// too: a retarget with no push changes it under the same head
     /// (j178/prek#3014). Of two bases, the one read later is the PR's: a
     /// list read after the detail names the newer base. A base not known
-    /// on one side (stored before ngt read it) is judged by the head
+    /// on one side (stored before gic read it) is judged by the head
     /// alone. `None`: no difference known.
     pub fn against(&self, head: Option<&str>, base: Option<SeenBase<'_>>) -> Option<Differs> {
         if head.is_some_and(|h| h != self.head_oid) {
@@ -181,7 +181,7 @@ pub struct CommitFiles {
     pub complete: bool,
     pub fetched_at_ms: i64,
     /// Each file's patch was kept (NEX-258). `false`: a list stored
-    /// before ngt kept them, or read without them; `patch` then says
+    /// before gic kept them, or read without them; `patch` then says
     /// nothing.
     pub patches: bool,
 }
@@ -270,7 +270,7 @@ pub struct Stored {
     /// The files read so far, by commit oid.
     pub files: BTreeMap<String, CommitFiles>,
     /// The PR's versions, built from the stored list (NEX-233). `None`:
-    /// no list, or one stored before ngt read versions.
+    /// no list, or one stored before gic read versions.
     pub versions: Option<Versions>,
     /// What each version changed since the one before it, from their
     /// stored compares, by the two heads (NEX-346). A pair not here is
@@ -288,15 +288,15 @@ pub struct Stored {
 pub enum Unknown {
     /// The commit list was not read yet.
     NoList,
-    /// Stored before ngt asked GitHub for a thread's commit: the next
+    /// Stored before gic asked GitHub for a thread's commit: the next
     /// read of the PR tells.
     NotAsked,
     /// GitHub named no commit for the thread.
     NoCommit,
-    /// The commit is not among the commits ngt read, and GitHub cut the
+    /// The commit is not among the commits gic read, and GitHub cut the
     /// list: it may be one of the others.
     BeyondList,
-    /// The commit is not among the commits ngt read, and they were read
+    /// The commit is not among the commits gic read, and they were read
     /// for another head than the PR's (or its head is not known): a
     /// commit pushed since is not in them, so the thread may be on it.
     OldList,
@@ -318,7 +318,7 @@ impl Unknown {
     pub fn why(self) -> &'static str {
         match self {
             Self::NoList => "the commits are not read yet",
-            Self::NotAsked => "stored before ngt read thread commits; the next read tells",
+            Self::NotAsked => "stored before gic read thread commits; the next read tells",
             Self::NoCommit => "GitHub names no commit",
             Self::BeyondList => "GitHub listed only the first 250 commits",
             Self::OldList => "the commits were read for an older head or base",
@@ -379,7 +379,7 @@ pub struct Tree {
 pub async fn read_commits<P: crate::provider::Provider>(
     provider: &P,
     cache: &crate::cache::Cache,
-    id: &ngt_proto::PrId,
+    id: &gic_proto::PrId,
     node_id: &str,
     clock: crate::session::Clock,
 ) -> crate::Result<bool> {
@@ -393,7 +393,7 @@ pub async fn read_commits<P: crate::provider::Provider>(
 pub async fn read_files<P: crate::provider::Provider>(
     provider: &P,
     cache: &crate::cache::Cache,
-    id: &ngt_proto::PrId,
+    id: &gic_proto::PrId,
     full_name: &str,
     oid: &str,
     clock: crate::session::Clock,
@@ -573,7 +573,7 @@ mod tests {
             comments: vec![crate::cache::CommentRecord {
                 db_id: 1,
                 author_login: Some("sam".into()),
-                author_kind: ngt_proto::AuthorKind::User,
+                author_kind: gic_proto::AuthorKind::User,
                 body: "x".into(),
                 created_at_ms: at,
                 published_at_ms: None,
@@ -669,7 +669,7 @@ mod tests {
         assert!(tree.groups[2].files.is_empty());
         let sum: usize = tree.groups.iter().map(|g| g.threads).sum();
         assert_eq!(sum, threads.len(), "every thread once");
-        // T6 was stored before ngt asked; T5's commit GitHub did not name.
+        // T6 was stored before gic asked; T5's commit GitHub did not name.
         assert_eq!(tree.groups[4].files[0].threads, [5]);
         assert_eq!(tree.groups[5].files[0].threads, [4]);
     }

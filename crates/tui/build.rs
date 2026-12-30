@@ -5,7 +5,7 @@
 //! and Valgrind's loader maps them as one. Valgrind 3.22, the speed job's,
 //! then loads no symbols for a PIE (bug 492663, fixed in 3.24): no entry
 //! point matches and every count is 0. A binary with one RW segment
-//! cannot hit it. Only the bench: `ngt` keeps RELRO.
+//! cannot hit it. Only the bench: `gic` keeps RELRO.
 
 fn main() {
     println!("cargo::rerun-if-changed=build.rs");

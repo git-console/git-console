@@ -95,7 +95,7 @@ impl<T: Eq + Hash, K: Clone> Places<T, K> {
 }
 
 /// What narrows a view's rows, as `Places` compares it.
-pub fn under(filter: Option<&str>, scope: &ngt_core::scope::Active) -> String {
+pub fn under(filter: Option<&str>, scope: &gic_core::scope::Active) -> String {
     let scope = scope.scope().map_or("", |s| s.label());
     format!("{}\n{scope}", filter.unwrap_or("").trim())
 }

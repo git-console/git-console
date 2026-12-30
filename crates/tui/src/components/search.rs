@@ -2,18 +2,18 @@
 //! body holds every term, best first. The query sits in an input at the
 //! top; typing refines it and the results follow. Each query goes to the
 //! session with a number, and only the answer to the newest one shows.
-//! Only the cache: each row says when ngt last read that PR.
+//! Only the cache: each row says when gic last read that PR.
 
 use std::cell::Cell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crossterm::event::{KeyCode, KeyEvent};
+use gic_core::scope::People;
+use gic_core::search::{CommitHit, Field, Found, Hit, Snippet};
+use gic_core::session::{Command, Update};
+use gic_core::web::Page;
 use jiff::tz::TimeZone;
-use ngt_core::scope::People;
-use ngt_core::search::{CommitHit, Field, Found, Hit, Snippet};
-use ngt_core::session::{Command, Update};
-use ngt_core::web::Page;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
@@ -327,7 +327,7 @@ pub struct SearchView {
     prefetch: super::prefetch::Prefetch,
     /// The scope in use (NEX-325): the session searches under it; the
     /// view says what it hides.
-    scope: ngt_core::scope::Active,
+    scope: gic_core::scope::Active,
     /// The full repos the shown query asks for: one outside the scope is
     /// an explicit ask, and the session searches it whatever the scope.
     asked: Vec<String>,
@@ -341,7 +341,7 @@ enum Item<'a> {
 
 /// What the cursor is on, kept across a new answer.
 enum Chosen {
-    Pr(ngt_proto::PrId),
+    Pr(gic_proto::PrId),
     Commit(String, String),
 }
 
@@ -371,7 +371,7 @@ impl SearchView {
             widths: Widths::default(),
             pane: super::preview::Pane::default(),
             prefetch: Default::default(),
-            scope: ngt_core::scope::Active::Off,
+            scope: gic_core::scope::Active::Off,
             asked: Vec::new(),
         }
     }
@@ -391,11 +391,11 @@ impl SearchView {
         match item {
             Item::Pr(h) => Below::Row(&h.pr),
             Item::Commit(c) => Below::Key(Some(match c.pr {
-                ngt_core::landed::PrLink::Pr(number) => Key::Number(ngt_core::session::PrNumber {
+                gic_core::landed::PrLink::Pr(number) => Key::Number(gic_core::session::PrNumber {
                     repo: c.repo.clone(),
                     number,
                 }),
-                ngt_core::landed::PrLink::None | ngt_core::landed::PrLink::Unknown => Key::Commit {
+                gic_core::landed::PrLink::None | gic_core::landed::PrLink::Unknown => Key::Commit {
                     repo: c.repo.clone(),
                     oid: c.oid.clone(),
                 },
@@ -461,7 +461,7 @@ impl SearchView {
                     Some((who, kind)) => super::text::author(who.as_deref(), *kind, ctx.me),
                     None => super::text::author(
                         c.author.as_deref(),
-                        ngt_proto::AuthorKind::Unknown,
+                        gic_proto::AuthorKind::Unknown,
                         ctx.me,
                     ),
                 });
@@ -711,7 +711,7 @@ impl SearchView {
     }
 
     /// No match: why, and what helps (NEX-259): the cache holds only what
-    /// ngt has read. Matches that are all outside the scope are never "no
+    /// gic has read. Matches that are all outside the scope are never "no
     /// match" (NEX-325); the line under it counts them.
     fn none(&self, ctx: &Ctx<'_>) -> Option<Line<'static>> {
         // The answer to the text in the input only.
@@ -770,7 +770,7 @@ impl SearchView {
 
     fn pr_state(hit: &Hit) -> &'static str {
         let pr = &hit.pr;
-        if pr.is_draft && pr.state == ngt_proto::PrState::Open {
+        if pr.is_draft && pr.state == gic_proto::PrState::Open {
             "draft"
         } else {
             pr.state.as_str()
@@ -806,9 +806,9 @@ impl SearchView {
     /// The commit's PR, or that it had none.
     fn commit_pr(c: &CommitHit) -> String {
         match c.pr {
-            ngt_core::landed::PrLink::Pr(n) => format!("#{n}"),
-            ngt_core::landed::PrLink::None => "no PR".to_owned(),
-            ngt_core::landed::PrLink::Unknown => "? PR".to_owned(),
+            gic_core::landed::PrLink::Pr(n) => format!("#{n}"),
+            gic_core::landed::PrLink::None => "no PR".to_owned(),
+            gic_core::landed::PrLink::Unknown => "? PR".to_owned(),
         }
     }
 
@@ -816,8 +816,8 @@ impl SearchView {
         let age = format!("landed {}", ago(ctx.now_ms, c.landed_at_ms));
         let text = commit_text(c, repos, cols.ref_cells(), ctx.theme.icons.ellipsis);
         let number = match c.pr {
-            ngt_core::landed::PrLink::Pr(n) => Some(n),
-            ngt_core::landed::PrLink::None | ngt_core::landed::PrLink::Unknown => None,
+            gic_core::landed::PrLink::Pr(n) => Some(n),
+            gic_core::landed::PrLink::None | gic_core::landed::PrLink::Unknown => None,
         };
         let star = match ctx.follows {
             Some(f) => super::follow::mark_of_ref(f, &c.repo, number, ctx.now_ms, ctx.theme),
@@ -852,7 +852,7 @@ impl SearchView {
 
     /// Who wrote the comment: the search keeps the login alone.
     fn said_by(login: Option<&str>, ctx: &Ctx<'_>) -> Option<String> {
-        login.map(|l| super::text::author(Some(l), ngt_proto::AuthorKind::Unknown, ctx.me))
+        login.map(|l| super::text::author(Some(l), gic_proto::AuthorKind::Unknown, ctx.me))
     }
 
     /// `label`, the author when there is one, then the snippet, marked and
@@ -979,7 +979,7 @@ impl Component for SearchView {
     /// While the input has the keys, only once the chosen hit stayed for
     /// the preview's dwell, as `wants_preview`: each key gives new hits.
     fn wants_prefetch(&mut self) -> Option<Command> {
-        use ngt_core::cache::PrefetchWant;
+        use gic_core::cache::PrefetchWant;
         let settled = self
             .chosen()
             .is_some_and(|i| self.pane.settled(&Self::below(&i).want()));
@@ -1049,7 +1049,7 @@ impl Component for SearchView {
         Some(format!("search {}", self.input.value().trim()))
     }
 
-    fn chosen_pr(&self) -> Option<&ngt_core::cache::PrSummary> {
+    fn chosen_pr(&self) -> Option<&gic_core::cache::PrSummary> {
         match self.chosen()? {
             Item::Pr(h) => Some(&h.pr),
             Item::Commit(_) => None,
@@ -1078,7 +1078,7 @@ impl Component for SearchView {
 
     /// A `repo:owner/name` the scope does not hold asks for that repo:
     /// the session searches it whatever the scope (NEX-325).
-    fn outside_scope(&self, scope: &ngt_core::scope::Scope) -> bool {
+    fn outside_scope(&self, scope: &gic_core::scope::Scope) -> bool {
         scope.asks_outside(self.asked.iter().map(String::as_str))
     }
 
@@ -1088,7 +1088,7 @@ impl Component for SearchView {
             Some(Item::Commit(c)) => Subject {
                 // The PR its row names.
                 pr: match c.pr {
-                    ngt_core::landed::PrLink::Pr(n) => Some(PrAt::Number(&c.repo, n)),
+                    gic_core::landed::PrLink::Pr(n) => Some(PrAt::Number(&c.repo, n)),
                     _ => None,
                 },
                 author: match &c.pr_author {
@@ -1194,7 +1194,7 @@ impl Component for SearchView {
                 // Core's grammar names the repos asked for; the time
                 // does not change them. A query that does not parse has
                 // no answer, only an error.
-                let asked = ngt_core::search::Query::parse(&self.shown, 0).unwrap_or_default();
+                let asked = gic_core::search::Query::parse(&self.shown, 0).unwrap_or_default();
                 self.asked = asked.full_repos().map(str::to_owned).collect();
                 self.terms = !asked.terms.is_empty();
                 self.error = None;

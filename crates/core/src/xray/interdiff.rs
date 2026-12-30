@@ -601,7 +601,7 @@ pub fn blobs_of(
 pub async fn read<P: crate::provider::Provider>(
     provider: Option<&P>,
     cache: &crate::cache::Cache,
-    id: &ngt_proto::PrId,
+    id: &gic_proto::PrId,
     compare: &Compare,
     f: CompareFile,
     own_a: &OwnChange,
@@ -684,7 +684,7 @@ pub async fn read<P: crate::provider::Provider>(
 async fn colour_texts<P: crate::provider::Provider>(
     provider: &P,
     cache: &crate::cache::Cache,
-    id: &ngt_proto::PrId,
+    id: &gic_proto::PrId,
     wanted: &[Option<BlobAt>; 4],
     oids: Vec<String>,
     ahead: &crate::xray::version_diff::Ahead,

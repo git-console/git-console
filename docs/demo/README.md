@@ -7,8 +7,8 @@ with demo data (NEX-390). No frame shows a real account, repo or person.
 
 1. **Takes.** `shots::demo` (`crates/tui/tests/shots/demo.rs`) drives the
    real `App` with keys, at a fixed time. The scripted session of
-   `ngt demo` (`crates/core/src/demo/`) answers each request from a
-   demo world in the org `ochre-labs`. Each key
+   `gic demo` (`crates/core/src/demo/`) answers each request from a
+   demo world in the org `ochre_labs`. Each key
    press writes a frame as JSON cells, in the Cendre theme, dark and
    light. Named frames are the ones the films show. The normal test
    suite runs the takes too, without writing, and checks each named
@@ -75,9 +75,9 @@ Add `&nocaptions` or `&nokeys` to see a film without them.
 
 - Demo data only. The demo world uses logins that do not exist on
   GitHub. `record.mjs` stops when a take or `films.js` shows an
-  `owner/repo` outside `ochre-labs`, a `repo#N` of another repo, a
-  `github.com/` path, or a name from `NGT_DEMO_DENY` (comma-separated)
-  or your git user. Set `NGT_DEMO_DENY` to your login before you
+  `owner/repo` outside `ochre_labs`, a `repo#N` of another repo, a
+  `github.com/` path, or a name from `GIC_DEMO_DENY` (comma-separated)
+  or your git user. Set `GIC_DEMO_DENY` to your login before you
   record. The check is a last guard, not a proof: read the frames.
 - Captions say what a viewer sees, in a few words. They are drafts
   until the founder writes them.

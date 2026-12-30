@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: screen
 ---
-" ngt  [PRs]  Q queue  I issues  L landed  M CI  A activity                                                                                                                                synced 1m ago "
+" gic  [PRs]  Q queue  I issues  L landed  M CI  A activity                                                                                                                                synced 1m ago "
 "                                                                                                                                                                                                        "
 "  CONTEXT                               NAVIGATE                        ACT                             VIEW                            GO TO                           MORE                            "
 "  account  torben@github.com            enter   open                    o open in browser               /      filter   f      values   : command       T x-ray         J/K scroll preview              "

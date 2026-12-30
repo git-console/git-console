@@ -1,11 +1,11 @@
-//! `ngt doctor --verify` (NEX-92): compare a sample of the cache with what
+//! `gic doctor --verify` (NEX-92): compare a sample of the cache with what
 //! the host says now. Sections heal on every sync; stores that grow step by
 //! step (PR rows between syncs, landed commits) are never read again, so
 //! drift there would stay. The report holds counts and field names only,
 //! never host text, so it can go into a bug report.
 //!
 //! A value that differs is drift only when the host says the thing did not
-//! change since ngt stored it: a PR with the same `updatedAt`. A PR that
+//! change since gic stored it: a PR with the same `updatedAt`. A PR that
 //! changed since counts apart, as "changed since". CI can change without
 //! `updatedAt`, as can native stack membership, so neither is compared.
 
@@ -76,7 +76,7 @@ impl Verify {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct PrDrift {
     pub checked: u64,
-    /// PRs the host changed after ngt stored them: not drift.
+    /// PRs the host changed after gic stored them: not drift.
     pub changed_since: u64,
     /// PRs the host no longer returns (deleted, or out of the token's reach).
     pub gone: u64,
@@ -305,7 +305,7 @@ pub async fn check<P: Provider>(
 mod tests {
     use super::*;
     use crate::cache::{Label, PrDetailsView, RepoRecord};
-    use ngt_proto::{Host, PrId, PrRef, PrState};
+    use gic_proto::{Host, PrId, PrRef, PrState};
 
     fn stored(n: u64, updated: i64) -> (String, PrSummary) {
         let s = PrSummary {
@@ -321,7 +321,7 @@ mod tests {
             },
             title: format!("PR {n}"),
             author_login: Some("a".into()),
-            author_kind: ngt_proto::AuthorKind::User,
+            author_kind: gic_proto::AuthorKind::User,
             state: PrState::Open,
             is_draft: false,
             labels: vec![Label {
@@ -355,7 +355,7 @@ mod tests {
             body_known: true,
             labels_known: true,
             author_login: s.author_login,
-            author_kind: ngt_proto::AuthorKind::User,
+            author_kind: gic_proto::AuthorKind::User,
             state: s.state,
             is_draft: s.is_draft,
             labels: s.labels,
@@ -444,7 +444,7 @@ mod tests {
         l.details = Some(crate::cache::PrDetails {
             stack: Some(None),
             read_by_viewer: None,
-            review_decision: Some(ngt_proto::ReviewDecision::Approved),
+            review_decision: Some(gic_proto::ReviewDecision::Approved),
             review_known: true,
             ci_state: None,
             ci_known: false,

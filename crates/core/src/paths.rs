@@ -1,7 +1,7 @@
 //! Where config, cache and state live (ADR 0010).
 //!
 //! Linux and macOS follow XDG, as gh, atuin and helix do. Windows uses the
-//! known folders. `NGT_CONFIG_DIR`, `NGT_CACHE_DIR` and `NGT_STATE_DIR`
+//! known folders. `GIC_CONFIG_DIR`, `GIC_CACHE_DIR` and `GIC_STATE_DIR`
 //! override each one. The environment is passed in so tests stay pure.
 
 use std::ffi::OsString;
@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use ngt_proto::{AccountId, Host};
+use gic_proto::{AccountId, Host};
 
 use crate::name::COMMAND as APP;
 use crate::{Error, Result};
@@ -33,7 +33,7 @@ impl Dirs {
     /// Resolve with an injected environment lookup.
     pub fn resolve(env: impl Fn(&str) -> Option<OsString>, windows: bool) -> Result<Self> {
         // XDG says relative paths must be ignored; we apply the same rule to
-        // our own overrides so a stray `NGT_CACHE_DIR=.` cannot scatter files.
+        // our own overrides so a stray `GIC_CACHE_DIR=.` cannot scatter files.
         let abs = |key: &str| env(key).map(PathBuf::from).filter(|p| p.is_absolute());
 
         let pick = |own: &str, base: Option<PathBuf>, tail: &[&str]| -> Result<PathBuf> {
@@ -54,9 +54,9 @@ impl Dirs {
         if windows {
             let local = abs("LOCALAPPDATA");
             Ok(Self {
-                config: pick("NGT_CONFIG_DIR", abs("APPDATA"), &[APP])?,
-                cache: pick("NGT_CACHE_DIR", local.clone(), &[APP, "cache"])?,
-                state: pick("NGT_STATE_DIR", local, &[APP, "state"])?,
+                config: pick("GIC_CONFIG_DIR", abs("APPDATA"), &[APP])?,
+                cache: pick("GIC_CACHE_DIR", local.clone(), &[APP, "cache"])?,
+                state: pick("GIC_STATE_DIR", local, &[APP, "state"])?,
             })
         } else {
             let home = abs("HOME");
@@ -70,13 +70,13 @@ impl Dirs {
             };
             Ok(Self {
                 config: pick(
-                    "NGT_CONFIG_DIR",
+                    "GIC_CONFIG_DIR",
                     xdg("XDG_CONFIG_HOME", &[".config"]),
                     &[APP],
                 )?,
-                cache: pick("NGT_CACHE_DIR", xdg("XDG_CACHE_HOME", &[".cache"]), &[APP])?,
+                cache: pick("GIC_CACHE_DIR", xdg("XDG_CACHE_HOME", &[".cache"]), &[APP])?,
                 state: pick(
-                    "NGT_STATE_DIR",
+                    "GIC_STATE_DIR",
                     xdg("XDG_STATE_HOME", &[".local", "state"]),
                     &[APP],
                 )?,
@@ -140,7 +140,7 @@ fn safe_component(text: &str) -> String {
     out
 }
 
-/// How long a writer waits for another ngt to free a state file's lock.
+/// How long a writer waits for another gic to free a state file's lock.
 /// A holder only reads and writes one small file, so a longer wait means
 /// something is wrong: the writer then fails with a clear error and the
 /// session goes on.
@@ -148,7 +148,7 @@ pub const LOCK_WAIT: Duration = Duration::from_secs(2);
 
 /// Run `edit` while this process holds the write lock of `target`: an
 /// advisory lock on the file `<target>.lock` (0600), never on `target`
-/// itself, so a reader never waits. Two ngt processes that read, change
+/// itself, so a reader never waits. Two gic processes that read, change
 /// and write one file take turns, and neither loses the other's change.
 /// The lock is tried again every few milliseconds for [`LOCK_WAIT`].
 /// The system frees it when the process ends, also after a crash.
@@ -194,7 +194,7 @@ fn locked_within<T>(target: &Path, wait: Duration, edit: impl FnOnce() -> Result
             }
             Err(TryLockError::WouldBlock) => {
                 return Err(Error::io(
-                    format!("another ngt window holds {}", target.display()),
+                    format!("another gic window holds {}", target.display()),
                     io::Error::new(io::ErrorKind::TimedOut, "try again"),
                 ));
             }
@@ -229,7 +229,7 @@ fn go_unlocked(e: io::Error) -> io::Result<()> {
     }
     if !TOLD.swap(true, Ordering::Relaxed) {
         tracing::warn!(
-            "this file system has no file locks ({e}): two ngt windows can lose each \
+            "this file system has no file locks ({e}): two gic windows can lose each \
              other's changes to a state file"
         );
     }
@@ -363,7 +363,7 @@ pub(crate) mod tests {
     use std::collections::HashMap;
 
     /// Run `change(writer, round)` from `writers` threads at once, as
-    /// that many ngt windows would: the two-writer tests of each file.
+    /// that many gic windows would: the two-writer tests of each file.
     pub(crate) fn writers_at_once(
         writers: usize,
         rounds: usize,
@@ -401,9 +401,9 @@ pub(crate) mod tests {
     fn unix_defaults_follow_xdg_fallbacks() {
         let home = var(&["home", "u"]);
         let d = Dirs::resolve(env(&[("HOME", &home)]), false).unwrap();
-        assert_eq!(d.config, abs(&["home", "u", ".config", "ngt"]));
-        assert_eq!(d.cache, abs(&["home", "u", ".cache", "ngt"]));
-        assert_eq!(d.state, abs(&["home", "u", ".local", "state", "ngt"]));
+        assert_eq!(d.config, abs(&["home", "u", ".config", "gic"]));
+        assert_eq!(d.cache, abs(&["home", "u", ".cache", "gic"]));
+        assert_eq!(d.state, abs(&["home", "u", ".local", "state", "gic"]));
     }
 
     #[test]
@@ -412,14 +412,14 @@ pub(crate) mod tests {
             env(&[
                 ("HOME", &var(&["home", "u"])),
                 ("XDG_CACHE_HOME", &var(&["x", "cache"])),
-                ("NGT_STATE_DIR", &var(&["o", "state"])),
+                ("GIC_STATE_DIR", &var(&["o", "state"])),
             ]),
             false,
         )
         .unwrap();
-        assert_eq!(d.cache, abs(&["x", "cache", "ngt"]));
+        assert_eq!(d.cache, abs(&["x", "cache", "gic"]));
         assert_eq!(d.state, abs(&["o", "state"]));
-        assert_eq!(d.config, abs(&["home", "u", ".config", "ngt"]));
+        assert_eq!(d.config, abs(&["home", "u", ".config", "gic"]));
     }
 
     #[test]
@@ -428,19 +428,19 @@ pub(crate) mod tests {
             env(&[
                 ("HOME", &var(&["home", "u"])),
                 ("XDG_CONFIG_HOME", "rel"),
-                ("NGT_CACHE_DIR", "."),
+                ("GIC_CACHE_DIR", "."),
             ]),
             false,
         )
         .unwrap();
-        assert_eq!(d.config, abs(&["home", "u", ".config", "ngt"]));
-        assert_eq!(d.cache, abs(&["home", "u", ".cache", "ngt"]));
+        assert_eq!(d.config, abs(&["home", "u", ".config", "gic"]));
+        assert_eq!(d.cache, abs(&["home", "u", ".cache", "gic"]));
     }
 
     #[test]
     fn no_home_is_a_clear_error() {
         let err = Dirs::resolve(env(&[]), false).unwrap_err();
-        assert!(err.to_string().contains("NGT_CONFIG_DIR"), "{err}");
+        assert!(err.to_string().contains("GIC_CONFIG_DIR"), "{err}");
     }
 
     #[test]
@@ -449,18 +449,18 @@ pub(crate) mod tests {
             env(&[
                 ("APPDATA", r"C:\Users\u\AppData\Roaming"),
                 ("LOCALAPPDATA", r"C:\Users\u\AppData\Local"),
-                ("NGT_STATE_DIR", r"C:\o\state"),
-                ("NGT_CACHE_DIR", "."),
+                ("GIC_STATE_DIR", r"C:\o\state"),
+                ("GIC_CACHE_DIR", "."),
             ]),
             true,
         );
         // Windows paths are not absolute on Unix hosts; only check on Windows.
         if cfg!(windows) {
             let d = d.unwrap();
-            assert_eq!(d.config, PathBuf::from(r"C:\Users\u\AppData\Roaming\ngt"));
+            assert_eq!(d.config, PathBuf::from(r"C:\Users\u\AppData\Roaming\gic"));
             assert_eq!(
                 d.cache,
-                PathBuf::from(r"C:\Users\u\AppData\Local\ngt\cache")
+                PathBuf::from(r"C:\Users\u\AppData\Local\gic\cache")
             );
             assert_eq!(d.state, PathBuf::from(r"C:\o\state"), "the override wins");
             // Without the override, the state is under the local folder.
@@ -474,13 +474,13 @@ pub(crate) mod tests {
             .unwrap();
             assert_eq!(
                 d.state,
-                PathBuf::from(r"C:\Users\u\AppData\Local\ngt\state")
+                PathBuf::from(r"C:\Users\u\AppData\Local\gic\state")
             );
         }
     }
 
     fn temp(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("ngt-paths-{name}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("gic-paths-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
@@ -539,7 +539,7 @@ pub(crate) mod tests {
         std::fs::remove_dir_all(&d).unwrap();
     }
 
-    /// A lock another ngt holds makes a writer wait; one it keeps too
+    /// A lock another gic holds makes a writer wait; one it keeps too
     /// long is a clear error, and the data file was never locked.
     #[test]
     fn a_held_lock_waits_then_fails_clearly() {
@@ -558,12 +558,12 @@ pub(crate) mod tests {
         .unwrap_err();
         assert!(
             err.to_string()
-                .starts_with(&format!("another ngt window holds {}", target.display())),
+                .starts_with(&format!("another gic window holds {}", target.display())),
             "{err}"
         );
         assert!(
             err.remediation()
-                .is_some_and(|r| r.starts_with("Another ngt window is saving")),
+                .is_some_and(|r| r.starts_with("Another gic window is saving")),
             "{:?}",
             err.remediation()
         );
@@ -713,7 +713,7 @@ pub(crate) mod tests {
     #[test]
     fn new_directories_are_private() {
         use std::os::unix::fs::PermissionsExt;
-        let base = std::env::temp_dir().join(format!("ngt-paths-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("gic-paths-{}", std::process::id()));
         let dir = base.join("a/b");
         ensure_private_dir(&dir).unwrap();
         let mode = std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777;

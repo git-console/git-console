@@ -1,38 +1,38 @@
-# ngt for herdr (NEX-195): ngt's counts on each agent pane.
+# gic for herdr (NEX-195): gic's counts on each agent pane.
 # Counts only: no title, no host text, no token. See README.md.
-id = "ngt.counts"
-name = "ngt"
+id = "gic.counts"
+name = "Git Console"
 version = "0.1.0"
 # The herdr version whose docs this was written against (0.9.5,
 # read 2026-11-27); older ones were not checked.
 min_herdr_version = "0.9.5"
-description = "PRs to review and your branch's CI from ngt's cache, on each agent pane"
+description = "PRs to review and your branch's CI from gic's cache, on each agent pane"
 # A POSIX sh script: no Windows.
 platforms = ["linux", "macos"]
 
-# On install: stop early when jq, git or ngt is missing.
+# On install: stop early when jq, git or gic is missing.
 [[build]]
-command = ["sh", "ngt-herdr.sh", "check"]
+command = ["sh", "gic-herdr.sh", "check"]
 
 [[startup]]
-command = ["sh", "ngt-herdr.sh", "refresh"]
+command = ["sh", "gic-herdr.sh", "refresh"]
 
 # When an agent starts or ends a turn: the counts are read again.
 [[events]]
 on = "pane.agent_status_changed"
-command = ["sh", "ngt-herdr.sh", "refresh"]
+command = ["sh", "gic-herdr.sh", "refresh"]
 
 [[actions]]
 id = "refresh"
-title = "ngt: read the counts again"
+title = "Git Console: read the counts again"
 contexts = ["workspace"]
-command = ["sh", "ngt-herdr.sh", "refresh"]
+command = ["sh", "gic-herdr.sh", "refresh"]
 
-# ngt's TUI in a popup.
+# gic's TUI in a popup.
 [[panes]]
 id = "tui"
-title = "ngt"
+title = "Git Console"
 placement = "popup"
 width = "90%"
 height = "90%"
-command = ["ngt"]
+command = ["gic"]

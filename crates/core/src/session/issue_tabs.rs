@@ -550,7 +550,7 @@ impl<P: Provider + Send + Sync> Session<P> {
 
 impl<P: Provider + Send + Sync> Session<P> {
     /// The issues view's preview of issue `id`, from the cache only.
-    pub(super) async fn send_issue_preview(&self, id: ngt_proto::IssueId) -> bool {
+    pub(super) async fn send_issue_preview(&self, id: gic_proto::IssueId) -> bool {
         let Some((cache, _)) = self.shown.clone() else {
             return true;
         };
@@ -575,7 +575,7 @@ impl<P: Provider + Send + Sync> Session<P> {
     pub(super) async fn send_pr_fixes(
         &self,
         cache: &crate::cache::Cache,
-        id: ngt_proto::PrId,
+        id: gic_proto::PrId,
         links: Option<crate::links::Links>,
     ) -> bool {
         match cache.issues_closed_by(id.clone(), links).await {

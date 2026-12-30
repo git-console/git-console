@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "shot(&h, 120, 30)"
 ---
- ngt · torben@github.com · Needs my review › #4812 › x-ray                                                synced 1m ago
+ gic · torben@github.com · Needs my review › #4812 › x-ray                                                synced 1m ago
 ccccc
  org/api-gateway#4812 · 3 commits · 3 threads, 2 open  Fix token refresh race in session middleware
  commits read 1m ago
@@ -15,7 +15,7 @@ c
  ▸   3 ccccccc Say why in the docs                                             Lena S 3d ago   +12 −3 ? files
  ▸     9999999 no longer in the PR (force push or rebase)                                                            ✓ 1
 ...............yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
- ▸     commit not known: stored before ngt read thread commits; the next read tells                             ◉ 1 open
+ ▸     commit not known: stored before gic read thread commits; the next read tells                             ◉ 1 open
 .......yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy.............................cccccccc
 
 

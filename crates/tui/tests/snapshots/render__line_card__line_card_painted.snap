@@ -2,7 +2,7 @@
 source: crates/tui/tests/support/line_card.rs
 expression: "diff_view::painted(&h, 100, 30)"
 ---
- ngt · #4812 › diff                                                                   synced 2m ago
+ gic · #4812 › diff                                                                   synced 2m ago
 ccccc
  org/api-gateway#4812 · 5 files · +40006 −40001 · on 3f7d57f · 0/3 seen · unified (auto)
 ..................................gggggg.rrrrrr

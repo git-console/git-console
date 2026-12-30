@@ -1,11 +1,11 @@
 //! The viewer's Viewed marks, set from the diff (NEX-297, founder
-//! 2026-11-03: D3): marks wait in ngt while the user reads, and one dialog
+//! 2026-11-03: D3): marks wait in gic while the user reads, and one dialog
 //! sends them when the diff leaves. The same three steps as a review write
 //! (ADR 0019): prepare reads the PR's head, the user confirms the files,
 //! and the marks are sent once. After it the marks are read again: they
 //! say what the host holds.
 
-use ngt_proto::{PrId, PrRef};
+use gic_proto::{PrId, PrRef};
 
 use crate::diff::{Viewed, ViewedFiles};
 use crate::provider::Provider;

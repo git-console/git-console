@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "open(IconSet::Unicode).screen(200, 50)"
 ---
-" ngt  PRs  Q queue  [issues]  L landed  M CI  A activity                                                                                                                                  synced 1m ago "
+" gic  PRs  Q queue  [issues]  L landed  M CI  A activity                                                                                                                                  synced 1m ago "
 "                                                                                                                                                                                                        "
 "  CONTEXT                               NAVIGATE                        ACT                             VIEW                            GO TO                           MORE                            "
 "  account  torben@github.com            J/K scroll preview              a accept        = duplicate     p      preview                  : command                       space mark                      "
@@ -12,7 +12,7 @@ expression: "open(IconSet::Unicode).screen(200, 50)"
 "                                                                                                                                                                                                        "
 " 1 Assigned ?   2 Reported ?   3 Mentioned ?   [4 Triage 7]  ── 5 repos · oldest wait first ────────────────────────────────────────────────────────────────────────────────────────────────────────────"
 " WAIT  REPO            # TITLE                                           REPORTER  LAST        WHY                     │ Dark mode: chart labels are unreadable                                         "
-"  REPORTER REPLIED  1                                                                                                  │ ochre-labs/web-app#9940 · open · o-hart · 9d ago                               "
+"  REPORTER REPLIED  1                                                                                                  │ ochre_labs/web-app#9940 · open · o-hart · 9d ago                               "
 "›  5d  web-app     #9940 Dark mode: chart labels are unreadable          o-hart    reporter 2h reporter replied        │                                                                                "
 "                                                                                                                       │ ── WHO SPOKE ──────────────────────────────────────────────────────────────────"
 "  NEW  4                                                                                                               │ Member   first lena-ochre +3d after it opened · last lena-ochre 6d ago         "

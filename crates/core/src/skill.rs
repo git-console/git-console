@@ -1,4 +1,4 @@
-//! `ngt skill install` (NEX-164): write the agent skill built into this
+//! `gic skill install` (NEX-164): write the agent skill built into this
 //! binary where coding agents read skills. Checked 2026-10-05:
 //!
 //! - Claude Code: `.claude/skills/<name>` in a project,
@@ -13,8 +13,8 @@
 //!   (docs.github.com/en/copilot/concepts/agents/about-agent-skills).
 //!
 //! Codex and Copilot share `.agents/skills`, so one copy serves both.
-//! A manifest next to the files keeps the hash of each file ngt wrote:
-//! a file that differs from it changed after ngt wrote it, and stays
+//! A manifest next to the files keeps the hash of each file gic wrote:
+//! a file that differs from it changed after gic wrote it, and stays
 //! unless `--force`.
 
 use std::collections::BTreeMap;
@@ -24,52 +24,52 @@ use std::path::{Path, PathBuf};
 use crate::grammar::{SkillAgent, SkillScope};
 use crate::{Error, ErrorCode, Result};
 
-/// One line per MCP client to add `ngt mcp` (NEX-174), printed by
-/// `ngt skill install` and, for Claude Code, by `ngt mcp --help`
+/// One line per MCP client to add `gic mcp` (NEX-174), printed by
+/// `gic skill install` and, for Claude Code, by `gic mcp --help`
 /// (NEX-224): [`mcp_setup`] for this system. Each client stores the
-/// server in its own config; ngt never edits those files. Sources:
+/// server in its own config; gic never edits those files. Sources:
 /// code.claude.com/docs/en/mcp, `codex mcp add --help`,
 /// code.visualstudio.com (`code --add-mcp`), docs.cursor.com/deeplinks
-/// (the config is base64 of `{"command":"ngt","args":["mcp"]}`).
+/// (the config is base64 of `{"command":"gic","args":["mcp"]}`).
 pub const MCP_SETUP: &[(&str, &str)] = mcp_setup(cfg!(windows));
 
 /// Said under the setup lines.
 pub const MCP_SETUP_NOTE: &str = mcp_setup_note(cfg!(windows));
 
-const CURSOR_MCP: &str = "open 'cursor://anysphere.cursor-deeplink/mcp/install?name=ngt&config=eyJjb21tYW5kIjoibmd0IiwiYXJncyI6WyJtY3AiXX0='";
+const CURSOR_MCP: &str = "open 'cursor://anysphere.cursor-deeplink/mcp/install?name=gic&config=eyJjb21tYW5kIjoiZ2ljIiwiYXJncyI6WyJtY3AiXX0='";
 
 /// For sh, bash and zsh. A client started from the desktop can have a
-/// shorter PATH than the shell, without ngt or gh: these lines start ngt
-/// by the path the shell finds (`command -v ngt`, a link that stays
+/// shorter PATH than the shell, without gic or gh: these lines start gic
+/// by the path the shell finds (`command -v gic`, a link that stays
 /// after an update) and pass the shell's PATH. Cursor's link cannot
 /// hold either.
 const POSIX_MCP: &[(&str, &str)] = &[
     (
         "Claude Code",
-        r#"claude mcp add --transport stdio --scope user -e PATH="$PATH" ngt -- "$(command -v ngt)" mcp"#,
+        r#"claude mcp add --transport stdio --scope user -e PATH="$PATH" gic -- "$(command -v gic)" mcp"#,
     ),
     (
         "Codex",
-        r#"codex mcp add --env PATH="$PATH" ngt -- "$(command -v ngt)" mcp"#,
+        r#"codex mcp add --env PATH="$PATH" gic -- "$(command -v gic)" mcp"#,
     ),
     (
         "VS Code",
-        r#"code --add-mcp "{\"name\":\"ngt\",\"command\":\"$(command -v ngt)\",\"args\":[\"mcp\"],\"env\":{\"PATH\":\"$PATH\"}}""#,
+        r#"code --add-mcp "{\"name\":\"gic\",\"command\":\"$(command -v gic)\",\"args\":[\"mcp\"],\"env\":{\"PATH\":\"$PATH\"}}""#,
     ),
     ("Cursor", CURSOR_MCP),
 ];
 
 /// For Windows: PowerShell and cmd have no `$PATH` or `$(…)` as sh has,
-/// so the lines name `ngt` and the client finds it on its own PATH.
+/// so the lines name `gic` and the client finds it on its own PATH.
 const PLAIN_MCP: &[(&str, &str)] = &[
     (
         "Claude Code",
-        "claude mcp add --transport stdio --scope user ngt -- ngt mcp",
+        "claude mcp add --transport stdio --scope user gic -- gic mcp",
     ),
-    ("Codex", "codex mcp add ngt -- ngt mcp"),
+    ("Codex", "codex mcp add gic -- gic mcp"),
     (
         "VS Code",
-        r#"code --add-mcp '{"name":"ngt","command":"ngt","args":["mcp"]}'"#,
+        r#"code --add-mcp '{"name":"gic","command":"gic","args":["mcp"]}'"#,
     ),
     ("Cursor", CURSOR_MCP),
 ];
@@ -82,36 +82,36 @@ pub const fn mcp_setup(windows: bool) -> &'static [(&'static str, &'static str)]
 /// The note under [`mcp_setup`]'s lines.
 pub const fn mcp_setup_note(windows: bool) -> &'static str {
     if windows {
-        "A client started from the desktop can have a shorter PATH, without ngt or gh. Then set \
-         the server's command to the full path of ngt (`(Get-Command ngt).Source` in \
+        "A client started from the desktop can have a shorter PATH, without gic or gh. Then set \
+         the server's command to the full path of gic (`(Get-Command gic).Source` in \
          PowerShell) and its PATH to one that holds gh."
     } else {
-        "These lines are for sh, bash and zsh. They give the client ngt's path and your shell's \
-         PATH, so it finds ngt and gh also when it starts from the desktop. Cursor's link \
+        "These lines are for sh, bash and zsh. They give the client gic's path and your shell's \
+         PATH, so it finds gic and gh also when it starts from the desktop. Cursor's link \
          cannot: if a tool there says that gh is missing, set the command to the output of \
-         `command -v ngt` and PATH in Cursor's MCP settings."
+         `command -v gic` and PATH in Cursor's MCP settings."
     }
 }
 
 /// The skill's name: its directory in each agent's skill directory.
-pub const NAME: &str = "ngt";
+pub const NAME: &str = "gic";
 
 /// The skill's files as built into this binary, by path in its directory.
-/// A test checks that this lists every file of `skills/ngt`.
+/// A test checks that this lists every file of `skills/gic`.
 pub const FILES: &[(&str, &str)] = &[
-    ("SKILL.md", include_str!("../../../skills/ngt/SKILL.md")),
+    ("SKILL.md", include_str!("../../../skills/gic/SKILL.md")),
     (
         "references/babysit.md",
-        include_str!("../../../skills/ngt/references/babysit.md"),
+        include_str!("../../../skills/gic/references/babysit.md"),
     ),
     (
         "references/records.md",
-        include_str!("../../../skills/ngt/references/records.md"),
+        include_str!("../../../skills/gic/references/records.md"),
     ),
 ];
 
-/// The hashes of the files ngt wrote, in the skill's directory.
-pub const MANIFEST: &str = ".ngt-install.json";
+/// The hashes of the files gic wrote, in the skill's directory.
+pub const MANIFEST: &str = ".gic-install.json";
 
 /// What `install` does with one file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -119,16 +119,16 @@ pub const MANIFEST: &str = ".ngt-install.json";
 pub enum Action {
     /// The file did not exist.
     Create,
-    /// ngt wrote the file before and it did not change since: replace it.
+    /// gic wrote the file before and it did not change since: replace it.
     Update,
-    /// The file is already this ngt's.
+    /// The file is already this gic's.
     Unchanged,
-    /// The file changed since ngt wrote it, and `--force` replaces it.
+    /// The file changed since gic wrote it, and `--force` replaces it.
     Replace,
-    /// The file changed since ngt wrote it: it stays, and nothing is
+    /// The file changed since gic wrote it: it stays, and nothing is
     /// written (no `--force`). For `uninstall`: nothing is removed.
     Refuse,
-    /// `uninstall` (NEX-245): ngt wrote the file and it did not change
+    /// `uninstall` (NEX-245): gic wrote the file and it did not change
     /// since (or `--force`): it is removed.
     Remove,
     /// `uninstall`: the file is not there.
@@ -145,8 +145,8 @@ pub struct FileReport {
 }
 
 /// What `install` did. `outcome` is `installed` (every file now holds
-/// this ngt's skill) or `refused` (nothing was written). For
-/// `uninstall`: `uninstalled` (ngt's files are gone) or `refused`
+/// this gic's skill) or `refused` (nothing was written). For
+/// `uninstall`: `uninstalled` (gic's files are gone) or `refused`
 /// (nothing was removed).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Report {
@@ -224,16 +224,16 @@ fn fnv1a(bytes: &[u8]) -> String {
     format!("fnv1a64:{hash:016x}")
 }
 
-/// The manifest this ngt writes: the hash of each file it bundles.
+/// The manifest this gic writes: the hash of each file it bundles.
 fn manifest() -> String {
     let files: BTreeMap<&str, String> = FILES
         .iter()
         .map(|(rel, text)| (*rel, fnv1a(text.as_bytes())))
         .collect();
     let doc = serde_json::json!({
-        "about": "Written by `ngt skill install`. It replaces a file only while the file \
+        "about": "Written by `gic skill install`. It replaces a file only while the file \
                   has the hash below; it keeps a file you changed (unless --force).",
-        "ngt": env!("CARGO_PKG_VERSION"),
+        "gic": env!("CARGO_PKG_VERSION"),
         "files": files,
     });
     let mut text = serde_json::to_string_pretty(&doc).unwrap_or_default();
@@ -241,7 +241,7 @@ fn manifest() -> String {
     text
 }
 
-/// The hashes of the files ngt wrote before; none when the manifest is
+/// The hashes of the files gic wrote before; none when the manifest is
 /// missing or unreadable, so a differing file counts as changed.
 fn written_before(dir: &Path) -> Result<BTreeMap<String, String>> {
     let path = dir.join(MANIFEST);
@@ -262,7 +262,7 @@ fn written_before(dir: &Path) -> Result<BTreeMap<String, String>> {
 
 /// Never through a link at the skill folder (review of #605). In a
 /// project, a link committed at `.claude` or `.claude/skills` would send
-/// ngt's writes and removals anywhere: every folder from the project
+/// gic's writes and removals anywhere: every folder from the project
 /// root down to `dir` is checked. In the home folder, a link above the
 /// skill folder is the user's own (a dotfiles `~/.claude`): only the
 /// skill folder is checked.
@@ -285,7 +285,7 @@ fn refuse_link(path: &Path) -> Result<()> {
     match std::fs::symlink_metadata(path) {
         Ok(m) if m.file_type().is_symlink() => Err(Error::io(
             format!("{} is a symbolic link", path.display()),
-            std::io::Error::other("ngt does not write through links; remove the link"),
+            std::io::Error::other("gic does not write through links; remove the link"),
         )),
         _ => Ok(()),
     }
@@ -306,12 +306,12 @@ fn read(path: &Path) -> Result<Option<Vec<u8>>> {
     }
 }
 
-/// Write `text` to `<path>.ngt-tmp` (0644 on Unix) and rename it over
+/// Write `text` to `<path>.gic-tmp` (0644 on Unix) and rename it over
 /// `path`, so a crash never leaves half a file. A rename replaces a link
 /// at `path`; it does not follow it.
 fn write(path: &Path, text: &str) -> Result<()> {
     let mut tmp = path.as_os_str().to_owned();
-    tmp.push(".ngt-tmp");
+    tmp.push(".gic-tmp");
     let tmp = PathBuf::from(tmp);
     let fail = |e| Error::io(format!("cannot write {}", path.display()), e);
     // A file left by a crash; removing a link removes only the link.
@@ -334,7 +334,7 @@ fn write(path: &Path, text: &str) -> Result<()> {
 }
 
 /// Write the skill for `agent` under `base`. Every file is checked before
-/// the first is written: when one changed since ngt wrote it (and no
+/// the first is written: when one changed since gic wrote it (and no
 /// `force`), nothing is written and the report says `refused`.
 pub fn install(agent: SkillAgent, scope: SkillScope, base: &Path, force: bool) -> Result<Report> {
     let mut files = Vec::new();
@@ -395,11 +395,11 @@ pub fn install(agent: SkillAgent, scope: SkillScope, base: &Path, force: bool) -
 }
 
 /// Remove the skill for `agent` under `base` (NEX-245), with the same
-/// care as `install`: only the files ngt bundles, and only while each
-/// still holds what ngt wrote (its hash in the manifest, or this ngt's
+/// care as `install`: only the files gic bundles, and only while each
+/// still holds what gic wrote (its hash in the manifest, or this gic's
 /// text). A file that changed since stops it: nothing is removed and the
 /// report says `refused`, unless `force`. Then the manifest goes, and
-/// each directory ngt made, when it is empty: a file of yours in it stays,
+/// each directory gic made, when it is empty: a file of yours in it stays,
 /// and so does the directory. Never through a symbolic link.
 pub fn uninstall(agent: SkillAgent, scope: SkillScope, base: &Path, force: bool) -> Result<Report> {
     let mut files = Vec::new();
@@ -460,7 +460,7 @@ pub fn uninstall(agent: SkillAgent, scope: SkillScope, base: &Path, force: bool)
             })
             .map_err(|e| Error::io(format!("cannot remove {}", path.display()), e))?;
     }
-    // Only an empty directory goes: a file ngt does not know stays.
+    // Only an empty directory goes: a file gic does not know stays.
     for dir in dirs {
         for d in [dir.join("references"), dir] {
             match std::fs::remove_dir(&d) {
@@ -487,18 +487,18 @@ pub fn uninstall(agent: SkillAgent, scope: SkillScope, base: &Path, force: bool)
 mod tests {
     use super::*;
 
-    /// NEX-245: uninstall removes only what ngt wrote. A changed file
+    /// NEX-245: uninstall removes only what gic wrote. A changed file
     /// stops it (nothing removed) unless force; a file of yours in the
     /// directory stays, and so does the directory; a link is refused.
     #[test]
-    fn uninstall_removes_only_what_ngt_wrote() {
+    fn uninstall_removes_only_what_gic_wrote() {
         let d = Dir::new("uninstall");
         install(SkillAgent::All, SkillScope::User, &d.0, false).unwrap();
-        let claude = d.0.join(".claude/skills/ngt");
-        let shared = d.0.join(".agents/skills/ngt");
-        // A file of yours, beside ngt's.
+        let claude = d.0.join(".claude/skills/gic");
+        let shared = d.0.join(".agents/skills/gic");
+        // A file of yours, beside gic's.
         std::fs::write(shared.join("notes.md"), "mine").unwrap();
-        // A file ngt wrote and you changed: refused, nothing removed.
+        // A file gic wrote and you changed: refused, nothing removed.
         std::fs::write(claude.join("SKILL.md"), "changed").unwrap();
         let r = uninstall(SkillAgent::All, SkillScope::User, &d.0, false).unwrap();
         assert_eq!(r.outcome, "refused");
@@ -529,7 +529,7 @@ mod tests {
         assert!(!claude.exists(), "an empty skill directory goes");
         assert!(
             d.0.join(".claude/skills").is_dir(),
-            "only ngt's own folder goes"
+            "only gic's own folder goes"
         );
 
         // Again: nothing there.
@@ -537,7 +537,7 @@ mod tests {
         assert_eq!(r.outcome, "uninstalled");
         assert_eq!(actions(&r), vec![Action::Absent; FILES.len()]);
 
-        // A file whose text is not this ngt's, with no manifest: kept.
+        // A file whose text is not this gic's, with no manifest: kept.
         std::fs::create_dir_all(&claude).unwrap();
         std::fs::write(claude.join("SKILL.md"), "an older skill").unwrap();
         let r = uninstall(SkillAgent::Claude, SkillScope::User, &d.0, false).unwrap();
@@ -554,13 +554,13 @@ mod tests {
         }
     }
 
-    /// NEX-224: the setup lines with ngt's path and PATH need sh, bash or
+    /// NEX-224: the setup lines with gic's path and PATH need sh, bash or
     /// zsh, and the note says so. Windows (PowerShell, cmd) gets the plain
-    /// lines: there `$PATH` and `$(command -v ngt)` would store nothing.
+    /// lines: there `$PATH` and `$(command -v gic)` would store nothing.
     #[test]
     fn setup_lines_fit_the_shell() {
         for (_, line) in mcp_setup(false).iter().take(3) {
-            assert!(line.contains("$(command -v ngt)"), "{line}");
+            assert!(line.contains("$(command -v gic)"), "{line}");
             assert!(line.contains("$PATH"), "{line}");
         }
         assert!(mcp_setup_note(false).contains("sh, bash and zsh"));
@@ -579,7 +579,7 @@ mod tests {
 
     impl Dir {
         fn new(name: &str) -> Self {
-            let p = std::env::temp_dir().join(format!("ngt-skill-{name}-{}", std::process::id()));
+            let p = std::env::temp_dir().join(format!("gic-skill-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&p);
             std::fs::create_dir_all(&p).unwrap();
             Self(p)
@@ -596,10 +596,10 @@ mod tests {
         r.files.iter().map(|f| f.action).collect()
     }
 
-    /// The binary carries every file of `skills/ngt`, and only those.
+    /// The binary carries every file of `skills/gic`, and only those.
     #[test]
     fn the_bundle_holds_every_file_of_the_skill() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../skills/ngt");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../skills/gic");
         let mut on_disk = Vec::new();
         let mut stack = vec![root.clone()];
         while let Some(dir) = stack.pop() {
@@ -630,24 +630,24 @@ mod tests {
         assert_eq!(
             dirs(SkillAgent::All),
             [
-                (vec!["claude"], PathBuf::from("/b/.claude/skills/ngt")),
+                (vec!["claude"], PathBuf::from("/b/.claude/skills/gic")),
                 (
                     vec!["codex", "copilot"],
-                    PathBuf::from("/b/.agents/skills/ngt")
+                    PathBuf::from("/b/.agents/skills/gic")
                 ),
             ]
         );
         assert_eq!(
             dirs(SkillAgent::Claude),
-            [(vec!["claude"], PathBuf::from("/b/.claude/skills/ngt"))]
+            [(vec!["claude"], PathBuf::from("/b/.claude/skills/gic"))]
         );
         assert_eq!(
             dirs(SkillAgent::Codex),
-            [(vec!["codex"], PathBuf::from("/b/.agents/skills/ngt"))]
+            [(vec!["codex"], PathBuf::from("/b/.agents/skills/gic"))]
         );
         assert_eq!(
             dirs(SkillAgent::Copilot),
-            [(vec!["copilot"], PathBuf::from("/b/.agents/skills/ngt"))]
+            [(vec!["copilot"], PathBuf::from("/b/.agents/skills/gic"))]
         );
     }
 
@@ -671,7 +671,7 @@ mod tests {
         assert!(base(SkillScope::User, Some(Path::new("rel")), &deep).is_err());
     }
 
-    /// Install, install again, update after an ngt upgrade, keep a file
+    /// Install, install again, update after a gic upgrade, keep a file
     /// the user changed, and replace it only with force.
     #[test]
     fn install_updates_its_own_files_and_keeps_changed_ones() {
@@ -680,10 +680,10 @@ mod tests {
         let r = install(SkillAgent::All, SkillScope::User, &d.0, false).unwrap();
         assert_eq!(r.outcome, "installed");
         assert_eq!(actions(&r), vec![Action::Create; all]);
-        let skill = d.0.join(".claude/skills/ngt/SKILL.md");
+        let skill = d.0.join(".claude/skills/gic/SKILL.md");
         assert_eq!(std::fs::read_to_string(&skill).unwrap(), FILES[0].1);
         assert!(
-            d.0.join(".agents/skills/ngt/references/records.md")
+            d.0.join(".agents/skills/gic/references/records.md")
                 .is_file()
         );
         #[cfg(unix)]
@@ -696,10 +696,10 @@ mod tests {
         let r = install(SkillAgent::All, SkillScope::User, &d.0, false).unwrap();
         assert_eq!(actions(&r), vec![Action::Unchanged; all]);
 
-        // An older ngt wrote this text, and its manifest says so.
-        let old = "---\nname: ngt\ndescription: old\n---\n";
+        // An older gic wrote this text, and its manifest says so.
+        let old = "---\nname: gic\ndescription: old\n---\n";
         std::fs::write(&skill, old).unwrap();
-        let manifest_path = d.0.join(".claude/skills/ngt").join(MANIFEST);
+        let manifest_path = d.0.join(".claude/skills/gic").join(MANIFEST);
         let manifest = std::fs::read_to_string(&manifest_path)
             .unwrap()
             .replace(&fnv1a(FILES[0].1.as_bytes()), &fnv1a(old.as_bytes()));
@@ -710,7 +710,7 @@ mod tests {
 
         // The user changed a file: nothing is written, also not elsewhere.
         std::fs::write(&skill, "mine").unwrap();
-        let other = d.0.join(".agents/skills/ngt/SKILL.md");
+        let other = d.0.join(".agents/skills/gic/SKILL.md");
         std::fs::remove_file(&other).unwrap();
         let r = install(SkillAgent::All, SkillScope::User, &d.0, false).unwrap();
         assert_eq!(r.outcome, "refused");
@@ -730,7 +730,7 @@ mod tests {
     #[test]
     fn a_differing_file_without_a_manifest_is_kept() {
         let d = Dir::new("nomanifest");
-        let dir = d.0.join(".agents/skills/ngt");
+        let dir = d.0.join(".agents/skills/gic");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("SKILL.md"), "someone else's").unwrap();
         let r = install(SkillAgent::Codex, SkillScope::Project, &d.0, false).unwrap();
@@ -746,7 +746,7 @@ mod tests {
         let outside = d.0.join("outside");
         std::fs::create_dir_all(&outside).unwrap();
         std::fs::create_dir_all(d.0.join(".claude/skills")).unwrap();
-        std::os::unix::fs::symlink(&outside, d.0.join(".claude/skills/ngt")).unwrap();
+        std::os::unix::fs::symlink(&outside, d.0.join(".claude/skills/gic")).unwrap();
         let err = install(SkillAgent::Claude, SkillScope::User, &d.0, true).unwrap_err();
         assert_eq!(err.code(), ErrorCode::Io, "{err}");
         assert!(err.to_string().contains("symbolic link"), "{err}");
@@ -754,7 +754,7 @@ mod tests {
 
         // A link in place of a file.
         let d = Dir::new("filelink");
-        let dir = d.0.join(".agents/skills/ngt");
+        let dir = d.0.join(".agents/skills/gic");
         std::fs::create_dir_all(&dir).unwrap();
         let target = d.0.join("target.md");
         std::fs::write(&target, "x").unwrap();
@@ -767,8 +767,8 @@ mod tests {
         // folder (`.claude` itself) is refused too; nothing goes there.
         let d = Dir::new("projectlink");
         let outside = d.0.join("outside");
-        std::fs::create_dir_all(outside.join("skills/ngt")).unwrap();
-        std::fs::write(outside.join("skills/ngt/SKILL.md"), FILES[0].1).unwrap();
+        std::fs::create_dir_all(outside.join("skills/gic")).unwrap();
+        std::fs::write(outside.join("skills/gic/SKILL.md"), FILES[0].1).unwrap();
         let project = d.0.join("project");
         std::fs::create_dir_all(&project).unwrap();
         std::os::unix::fs::symlink(&outside, project.join(".claude")).unwrap();
@@ -776,12 +776,12 @@ mod tests {
         assert!(err.to_string().contains("symbolic link"), "{err}");
         let err = uninstall(SkillAgent::Claude, SkillScope::Project, &project, true).unwrap_err();
         assert!(err.to_string().contains("symbolic link"), "{err}");
-        assert!(outside.join("skills/ngt/SKILL.md").is_file());
-        assert!(!outside.join("skills/ngt").join(MANIFEST).exists());
+        assert!(outside.join("skills/gic/SKILL.md").is_file());
+        assert!(!outside.join("skills/gic").join(MANIFEST).exists());
         // In the home folder, a link above the skill folder is the
         // user's own (dotfiles): it is followed.
         install(SkillAgent::Claude, SkillScope::User, &project, true).unwrap();
-        assert!(outside.join("skills/ngt").join(MANIFEST).is_file());
+        assert!(outside.join("skills/gic").join(MANIFEST).is_file());
     }
 
     #[test]

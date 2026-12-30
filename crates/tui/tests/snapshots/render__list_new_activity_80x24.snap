@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "Harness::new(IconSet::Unicode).with(unread()).screen(80, 24)"
 ---
-" ngt  [PRs]  Q queue  I issues  L landed  M CI  A activity        synced 1m ago "
+" gic  [PRs]  Q queue  I issues  L landed  M CI  A activity        synced 1m ago "
 " [1 Needs my review 7]  2 My PRs ?   3 ?   4 ?   ── sort: updated ▾ ────────────"
 " C R  REPO               # TITLE                                AUTHOR      UPD "
 "›✗ ◦  api-gateway    #4812 [new activity] Fix token refresh ra⋯ mkoenig     12m "

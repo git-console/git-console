@@ -53,7 +53,7 @@ pub struct Group {
     /// Who acted, newest first, each once, with the account's kind
     /// (NEX-376: known when any of its events knows it); `None`: an event
     /// with no actor.
-    pub actors: Vec<(Option<String>, ngt_proto::AuthorKind)>,
+    pub actors: Vec<(Option<String>, gic_proto::AuthorKind)>,
     /// The PR's title as stored (host text): a merge's when one has it,
     /// as the landed sync read it at the merge; else the newest row's.
     pub title: Option<String>,
@@ -176,8 +176,8 @@ pub fn group(rows: &[FeedRow], passing: impl IntoIterator<Item = usize>) -> Vec<
         }
         let (login, kind) = (&r.event.actor_login, r.event.actor_kind);
         match g.actors.iter_mut().find(|(a, _)| a == login) {
-            // An event stored before ngt read kinds does not know it.
-            Some((_, k)) if *k == ngt_proto::AuthorKind::Unknown => *k = kind,
+            // An event stored before gic read kinds does not know it.
+            Some((_, k)) if *k == gic_proto::AuthorKind::Unknown => *k = kind,
             Some(_) => {}
             None => g.actors.push((login.clone(), kind)),
         }
@@ -252,7 +252,7 @@ mod tests {
                 after_oid: Some(format!("{:040x}", i + 1)),
                 actor_login: Some(who.into()),
                 actor_db_id: Some(1),
-                actor_kind: ngt_proto::AuthorKind::Unknown,
+                actor_kind: gic_proto::AuthorKind::Unknown,
                 occurred_at: String::new(),
                 occurred_at_ms: 1_000_000 - i as i64 * 1_000,
             },
@@ -282,11 +282,11 @@ mod tests {
     }
 
     /// NEX-376: each actor once, with its kind; an event stored before
-    /// ngt read kinds does not hide the kind another event of the same
+    /// gic read kinds does not hide the kind another event of the same
     /// actor gives, and an actor no event types stays not known.
     #[test]
     fn a_group_keeps_each_actors_kind() {
-        use ngt_proto::AuthorKind::{Bot, Unknown, User};
+        use gic_proto::AuthorKind::{Bot, Unknown, User};
         let mut rows = vec![
             row(1, "push", "refs/heads/fix", Some(7), "renovate[bot]"),
             row(2, "push", "refs/heads/fix", Some(7), "renovate[bot]"),

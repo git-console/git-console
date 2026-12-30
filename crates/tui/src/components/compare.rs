@@ -7,7 +7,7 @@
 //! the PR's work with the base's: never shown. Each file the PR changed
 //! shows the size of the PR's own change instead (NEX-247): `+15 −4 (was
 //! +12 −3)`, the newer version's change against its merge base, then the
-//! older one's. When ngt counts the lines itself (a rewritten history, a
+//! older one's. When gic counts the lines itself (a rewritten history, a
 //! new base), the rows say "counting" until the session's background
 //! steps arrive.
 //!
@@ -23,11 +23,11 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crossterm::event::KeyCode;
-use ngt_core::cache::{PrSummary, ThreadRecord};
-use ngt_core::session::{Command, Update};
-use ngt_core::web::Page;
-use ngt_core::xray::Stored;
-use ngt_core::xray::compare::{
+use gic_core::cache::{PrSummary, ThreadRecord};
+use gic_core::session::{Command, Update};
+use gic_core::web::Page;
+use gic_core::xray::Stored;
+use gic_core::xray::compare::{
     Compare, How, Lines, NEW_HEAD_GONE_TEXT, OLD_HEAD_GONE_TEXT, PathThreads, Size, threads_by_path,
 };
 use ratatui::Frame;
@@ -313,7 +313,7 @@ impl CompareView {
         v
     }
 
-    fn take_detail(&mut self, d: &ngt_core::cache::PrDetailView) {
+    fn take_detail(&mut self, d: &gic_core::cache::PrDetailView) {
         self.threads = d.threads.clone();
         self.thread_commits = d.thread_commits.clone();
         self.detail_at_ms = Some(d.fetched_at_ms);
@@ -337,7 +337,7 @@ impl CompareView {
         self.by_path = placed.unwrap_or_else(|| {
             // No versions to place them: only the open count is known.
             let mut out: BTreeMap<String, PathThreads> = BTreeMap::new();
-            for t in self.threads.iter().filter(|t| ngt_core::xray::is_open(t)) {
+            for t in self.threads.iter().filter(|t| gic_core::xray::is_open(t)) {
                 out.entry(t.path.clone()).or_default().open += 1;
             }
             out
@@ -572,7 +572,7 @@ impl CompareView {
                 parts.push(sep());
                 parts.push(Span::styled(super::diff::size(now, t.icons.minus), t.muted));
                 match c.how {
-                    How::Rewritten => parts.push(Span::styled(" (counted by ngt)", t.muted)),
+                    How::Rewritten => parts.push(Span::styled(" (counted by gic)", t.muted)),
                     // Says how many files the sums hold (review of #294).
                     How::NewBase => {
                         let counted = files - left;
@@ -866,7 +866,7 @@ impl CompareView {
         }
     }
 
-    fn is_mine(&self, id: &ngt_proto::PrId, a: &str, b: &str) -> bool {
+    fn is_mine(&self, id: &gic_proto::PrId, a: &str, b: &str) -> bool {
         *id == self.pr.id && a == self.a.head && b == self.b.head
     }
 }
@@ -1026,7 +1026,7 @@ impl Component for CompareView {
                 let Some(path) = self.path_here() else {
                     return Action::Consumed;
                 };
-                return ngt_core::xray::path::Ask::new(&self.pr.pr_ref.full_name, &path, None)
+                return gic_core::xray::path::Ask::new(&self.pr.pr_ref.full_name, &path, None)
                     .map_or(Action::Consumed, |ask| {
                         Action::Push(Box::new(super::xray_path::PathView::new(ask)))
                     });

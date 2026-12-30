@@ -2,7 +2,7 @@
 //! last filter that parsed, and how it shows. The PR list and the feeds
 //! (activity, landed, `:next`, `:ci`) share it, so the keys, the error and
 //! the count of hidden rows are the same in each. The grammar is
-//! `ngt_core::filter`; each kind of row names its own fields.
+//! `gic_core::filter`; each kind of row names its own fields.
 //!
 //! After a field's token (`repo:`, `@`, `is:`, …) a popup above the
 //! line offers values, from the lists the session sent (NEX-179). It
@@ -12,8 +12,8 @@
 //! move the list.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ngt_core::complete::{Completion, Values};
-use ngt_core::filter::{Fields, Query, shown_words};
+use gic_core::complete::{Completion, Values};
+use gic_core::filter::{Fields, Query, shown_words};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
@@ -80,13 +80,13 @@ pub struct FilterLine<R: ?Sized> {
 
 /// The `/` of a view whose rows have no fields (NEX-389): the checks, the
 /// path view and the x-ray tree.
-pub type Literal = FilterLine<ngt_core::filter::Shown<'static>>;
+pub type Literal = FilterLine<gic_core::filter::Shown<'static>>;
 
 /// The literal filter `line` applies, for rows that borrow `'a`; `None`
 /// with no text, when every row passes. Cast once per layout, not per
 /// row. A view tests the texts it shows, cleaned, so hidden characters
 /// never match (NEX-243).
-pub fn literal<'a>(line: Option<&Literal>) -> Option<Query<ngt_core::filter::Shown<'a>>> {
+pub fn literal<'a>(line: Option<&Literal>) -> Option<Query<gic_core::filter::Shown<'a>>> {
     line.map(FilterLine::applied)
         .filter(|q| !q.is_empty())
         .map(Query::cast)
@@ -132,10 +132,10 @@ impl Searched {
     }
 
     /// Whether `q` (from `literal`) keeps the row; with no filter, yes.
-    pub fn passes<'a>(&'a self, q: Option<&Query<ngt_core::filter::Shown<'a>>>) -> bool {
+    pub fn passes<'a>(&'a self, q: Option<&Query<gic_core::filter::Shown<'a>>>) -> bool {
         q.is_none_or(|q| {
             q.matches(
-                &ngt_core::filter::Shown::lowered(&self.texts, &self.lower),
+                &gic_core::filter::Shown::lowered(&self.texts, &self.lower),
                 0,
             )
         })
@@ -145,7 +145,7 @@ impl Searched {
 /// Add or remove a facet in the same input that `/` edits.
 pub fn toggle<R: Fields + ?Sized>(line: &mut Option<FilterLine<R>>, word: &str) -> Step {
     let filter = line.get_or_insert_with(FilterLine::new);
-    let text = ngt_core::filter::toggle_word(filter.text(), word);
+    let text = gic_core::filter::toggle_word(filter.text(), word);
     let changed = filter.set_text(&text);
     filter.stop_editing();
     if text.is_empty() {
@@ -229,7 +229,7 @@ impl<R: Fields + ?Sized> FilterLine<R> {
         if !self.editing || !(self.input.at_end() || self.input.at_word_end()) {
             return Completion::default();
         }
-        ngt_core::filter::complete::<R>(self.input.before_cursor(), values)
+        gic_core::filter::complete::<R>(self.input.before_cursor(), values)
     }
 
     /// Put the chosen value in the line, in place of the word before the

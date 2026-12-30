@@ -6,15 +6,15 @@ body:
     id: version
     attributes:
       label: Version
-      description: Output of `ngt --version`
+      description: Output of `gic --version`
     validations:
       required: true
   - type: textarea
     id: doctor
     attributes:
-      label: ngt doctor
+      label: gic doctor
       description: >-
-        Output of `ngt doctor`. It names where the token comes from, never the
+        Output of `gic doctor`. It names where the token comes from, never the
         token, but it holds your login and local paths: read it before you
         paste it.
       render: text

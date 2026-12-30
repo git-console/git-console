@@ -11,7 +11,7 @@
 //! PRs. A bot's earlier review is only a note.
 
 use crate::cache::ReviewRecord;
-use ngt_proto::AuthorKind;
+use gic_proto::AuthorKind;
 
 /// The facts the detail read gives for the life line.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]

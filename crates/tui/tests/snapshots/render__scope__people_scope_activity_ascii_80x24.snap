@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "open(IconSet::Ascii).screen(80, 24)"
 ---
-" ngt · scope people  PRs  Q queue  I issues  [activity]       x failed · 2m ago "
+" gic · scope people  PRs  Q queue  I issues  [activity]       x failed · 2m ago "
 " Activity · $ 4 new since you looked 3h ago · 5 repos · last 7 days · 5 events ·"
 " 1 repo, 2 events outside scope people                                          "
 " x 1 repo failed to sync · 312 branch events hidden (--type branch) · author:kim"

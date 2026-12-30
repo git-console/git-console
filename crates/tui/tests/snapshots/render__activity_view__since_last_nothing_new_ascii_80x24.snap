@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "nothing_new(IconSet::Ascii).screen(80, 24)"
 ---
-" ngt · activity                                                  STALE · 2m ago "
+" gic · activity                                                  STALE · 2m ago "
 " Activity · nothing new since you looked 3h ago · repo cli/cli · 0 events       "
 " [1 Events 0]  2 By PR 0   ---------------------------------------------------- "
 "   Nothing new since you looked · :activity shows the last 7 days               "

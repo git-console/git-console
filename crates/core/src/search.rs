@@ -290,7 +290,7 @@ pub struct Hit {
     pub by: Option<String>,
     /// The commit whose message the snippet is from.
     pub oid: Option<String>,
-    /// When ngt read the text this hit rests on (#693). A title or a body
+    /// When gic read the text this hit rests on (#693). A title or a body
     /// is as old as the PR row. A comment or a commit message is as old as
     /// the last detail read: a list sync moves the row's time and reads
     /// no comment. So a hit whose snippet is from one, or whose title and
@@ -314,7 +314,7 @@ pub struct CommitHit {
     /// Its PR's author (cleaned host text) and the account's kind, when
     /// the landed sync read the PR (NEX-162, NEX-376): who `:landed` and
     /// `author:` name. `None`: not read.
-    pub pr_author: Option<(Option<String>, ngt_proto::AuthorKind)>,
+    pub pr_author: Option<(Option<String>, gic_proto::AuthorKind)>,
     pub landed_at_ms: i64,
     /// Every term matched as a word or word prefix.
     pub words: bool,

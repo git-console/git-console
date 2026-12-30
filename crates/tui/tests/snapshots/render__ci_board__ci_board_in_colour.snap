@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "super::diff_view::painted(&h, 150, 26)"
 ---
- ngt · torben@github.com  PRs  Q queue  I issues  L landed  CI  A activity                                                   STALE · data from 2m ago
+ gic · torben@github.com  PRs  Q queue  I issues  L landed  CI  A activity                                                   STALE · data from 2m ago
 ccccc.......................................................................................................................yyyyyyyyyyyyyyyyyyyyyyyyy
  CI · 2 of 5 branches red, 1 not known · my PRs: 2 failing, 1 waiting, 1 pending, 2 not known · 1 in a merge queue
 ......rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr

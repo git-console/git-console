@@ -9,13 +9,13 @@
 //! account switch, is only the baseline. One of what I follow is an event
 //! of the log (`of_log`), which a restart neither repeats nor loses. A
 //! snoozed PR never alerts. Unknown CI is not
-//! failing. The text holds only ngt's words and refs, never titles: lock
+//! failing. The text holds only gic's words and refs, never titles: lock
 //! screens and notification centres show it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-use ngt_proto::PrRef;
+use gic_proto::PrRef;
 
 use crate::followed::{FollowedRow, FollowedView, What};
 use crate::name::BRAND;
@@ -45,7 +45,7 @@ impl Kind {
         Kind::Released,
     ];
 
-    /// Its name in `[alerts] on`, as `ngt next` names the reason, or the
+    /// Its name in `[alerts] on`, as `gic next` names the reason, or the
     /// log its event.
     pub fn name(self) -> &'static str {
         match self {
@@ -97,7 +97,7 @@ impl Kind {
 }
 
 /// Alerts keep the syncs they need going while the user is away, up to
-/// this long without a key; then ngt waits for the user (the founder's
+/// this long without a key; then gic waits for the user (the founder's
 /// cap, 2026-10-01).
 pub const STOP: Duration = Duration::from_secs(8 * 60 * 60);
 
@@ -614,7 +614,7 @@ mod tests {
         assert!(held("acme").is_empty(), "a repo term hides both");
         // On GitHub Enterprise Server the ref starts with the host.
         let mut ghe = shown.clone();
-        ghe.queue.rows[0].pr.pr_ref.host = ngt_proto::Host::parse("ghe.example.com").unwrap();
+        ghe.queue.rows[0].pr.pr_ref.host = gic_proto::Host::parse("ghe.example.com").unwrap();
         let name = ghe.queue.rows[0].pr.pr_ref.to_string();
         assert_eq!(name, "ghe.example.com/o/r1#7");
         for (line, n) in [("o/r1", 1), ("-o/r1", 0)] {
@@ -656,7 +656,7 @@ mod tests {
             .collect()
     }
 
-    /// NEX-438: each event of the log that alerts, in ngt's words with
+    /// NEX-438: each event of the log that alerts, in gic's words with
     /// the ref alone, while the standing says the same now.
     #[test]
     fn what_i_follow_alerts_by_where_it_stands_now() {
@@ -782,12 +782,12 @@ mod tests {
         let items = join(vec![red("o/r1")], told.clone());
         assert_eq!(
             text(&items).unwrap(),
-            "ngt: o/r1#7: CI on main fails since it landed"
+            "Git Console: o/r1#7: CI on main fails since it landed"
         );
         let items = join(vec![red("o/r1"), red("o/r2")], told);
         assert_eq!(
             text(&items).unwrap(),
-            "ngt: o/r1#7: CI on main fails since it landed, and 1 more"
+            "Git Console: o/r1#7: CI on main fails since it landed, and 1 more"
         );
         assert_eq!(join(vec![red("o/r1")], vec![]), [red("o/r1")]);
     }
@@ -937,22 +937,28 @@ mod tests {
             Method::Bel,
             "tmux drops OSC 9"
         );
-        assert_eq!(Method::Osc9.bytes("ngt: x"), "\x1b]9;ngt: x\x07");
-        assert_eq!(Method::Bel.bytes("ngt: x"), "\x07");
+        assert_eq!(
+            Method::Osc9.bytes("Git Console: x"),
+            "\x1b]9;Git Console: x\x07"
+        );
+        assert_eq!(Method::Bel.bytes("Git Console: x"), "\x07");
     }
 
     #[test]
     fn the_text_names_the_first_and_counts_the_rest() {
         assert_eq!(text(&[]), None);
         let one = [(Kind::CiFailedOnMine, "cli/cli#7".to_owned())];
-        assert_eq!(text(&one).unwrap(), "ngt: CI failed on cli/cli#7");
+        assert_eq!(text(&one).unwrap(), "Git Console: CI failed on cli/cli#7");
         let three = [
             (Kind::MainRed, "cli/cli".to_owned()),
             (Kind::ReviewRequested, "o/r#\u{7}1".to_owned()),
             (Kind::CiFailedOnMine, "o/r#2".to_owned()),
         ];
         let t = text(&three).unwrap();
-        assert!(t.starts_with("ngt: review requested on o/r#"), "{t}");
+        assert!(
+            t.starts_with("Git Console: review requested on o/r#"),
+            "{t}"
+        );
         assert!(t.ends_with(", and 2 more"), "{t}");
         assert!(t.bytes().all(|b| (0x20..0x7f).contains(&b)), "{t:?}");
     }

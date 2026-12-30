@@ -1,4 +1,4 @@
-use ngt_proto::{Host, PrId, PrState};
+use gic_proto::{Host, PrId, PrState};
 
 use super::*;
 use crate::cache::RepoRecord;
@@ -303,7 +303,7 @@ fn no_census_is_not_known_never_zero() {
     assert_eq!(records[1]["complete"], true);
     assert_eq!(records[1]["as_of_ms"], NOW - 3 * MIN);
     assert_eq!(records[0]["census_days"], serde_json::Value::Null);
-    assert!(st.human(NOW).contains("run `ngt shipped --sync`"));
+    assert!(st.human(NOW).contains("run `gic shipped --sync`"));
 }
 
 /// Nothing followed was ever read: no row, and `:next`'s search for my

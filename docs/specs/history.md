@@ -1,16 +1,16 @@
 # The history file
 
-Status: built in part (ADR 0037, NEX-440, slice 6 of doc 72 section 7).
-Built: the file, its schema steps 1 and 2 (the prerelease mark, #946), the writes after each landed sync and
-before the daily prune, `ngt stats forget`, the doctor line, and the first
-number that reads it: main CI's usual time ("usually done by", #669), when
+Status: built in part (ADR 0037, slice 6 of doc 72 section 7).
+Built: the file, its schema steps 1 and 2 (the prerelease mark), the writes after each landed sync and
+before the daily prune, `gic stats forget`, the doctor line, and the first
+number that reads it: main CI's usual time ("usually done by"), when
 the cache's 30 days hold too few landings (see "Readers").
 
 The cache keeps 30 days, and a rebuild empties it. `history.db` keeps
 the numbers of each landed commit for 400 days, so a number such as "CI
 here usually takes 12 minutes" outlives both. It is canonical for the
-file's rules; the code is `ngt_core::history_file` and
-`ngt_core::cache::history`.
+file's rules; the code is `gic_core::history_file` and
+`gic_core::cache::history`.
 
 ## Where
 
@@ -24,7 +24,7 @@ directory: deleting the cache, or a rebuild of it, leaves it.
 
 Numbers and stable IDs only. **No titles, logins, branch names or tag
 names**: the schema has no column that could hold them, and its CHECKs
-refuse a word ngt does not know.
+refuse a word Git Console does not know.
 
 `landings`: one row per landed commit, keyed by (repo ID, commit ID).
 
@@ -36,23 +36,23 @@ refuse a word ngt does not know.
 | `position` | Its place in the landing: 0 is the tip |
 | `pr`, `pr_number` | `pr` and the number, `none` (a direct push), or `unknown` |
 | `author_kind` | The PR author's kind, `user`, `bot` or `unknown`; `NULL` with no PR |
-| `ci` | Its CI as the landed feed shows it at the write (newest attempts, all checks; `no runs` on a commit older than its repo keeps CI history is `unknown`, NEX-75): `pass`, `fail`, `running`, `waiting`, `pending`, `cancelled`, `no runs`, `unknown` |
-| `ci_of` | Whose CI `ci` is: `own`, or `push_tip` (it came inside a push, NEX-335) |
-| `first` | What attempt 1 of its own push runs says, by #663's rule: `green`, `failed`, `cancelled`, `skipped`, or why there is no time (`running`, `not_settled`, `not_reached`, `expired`, `no_runs`, `queue`, `not_known`); `not_seen` (ngt never saw attempt 1 start and end); `push_tip`. With no push run of its own stored, only a reason that holds with no run at all (`no_runs`, `not_reached`, `not_settled`, `queue`, `expired`); else `not_known` |
+| `ci` | Its CI as the landed feed shows it at the write (newest attempts, all checks; `no runs` on a commit older than its repo keeps CI history is `unknown`): `pass`, `fail`, `running`, `waiting`, `pending`, `cancelled`, `no runs`, `unknown` |
+| `ci_of` | Whose CI `ci` is: `own`, or `push_tip` (it came inside a push) |
+| `first` | What attempt 1 of its own push runs says, by the first-attempt rule: `green`, `failed`, `cancelled`, `skipped`, or why there is no time (`running`, `not_settled`, `not_reached`, `expired`, `no_runs`, `queue`, `not_known`); `not_seen` (Git Console never saw attempt 1 start and end); `push_tip`. With no push run of its own stored, only a reason that holds with no run at all (`no_runs`, `not_reached`, `not_settled`, `queue`, `expired`); else `not_known` |
 | `first_took_ms`, `first_ended_ms` | Attempt 1's time and end, for `green` and `failed` only (`main_ci_time::FirstAttempts`) |
 | `queued_ms` | The longest attempt 1 waited to start |
 | `attempts` | The highest attempt of its own push runs; `NULL`: none stored |
 | `ship` | Where the change stands (`landed::Placement::key`): `released`, `unreleased`, `no_releases`, `reverted`, `unknown`. A prerelease that holds the change makes it `released` |
-| `prerelease` | With `ship` `released` (step 2, #946): 1 when only a prerelease ships the change (no stable release holds it yet, or the repo has only ever published prereleases: released, marked (pre)); 0 when a stable release ships it. `NULL`: another `ship`, not known, or a row written before step 2. `NULL` is never stable. By `LandedRow::ship_prerelease`, the rule of Landed's records, an issue's ship and the PR's journey |
+| `prerelease` | With `ship` `released` (step 2): 1 when only a prerelease ships the change (no stable release holds it yet, or the repo has only ever published prereleases: released, marked (pre)); 0 when a stable release ships it. `NULL`: another `ship`, not known, or a row written before step 2. `NULL` is never stable. By `LandedRow::ship_prerelease`, the rule of Landed's records, an issue's ship and the PR's journey |
 | `released_at_ms` | When its first release was published: a GitHub Release only, and only when `ship` is `released` |
 | `reverted_at_ms` | When the commit that reverts it landed, if the feed holds it |
-| `gone` | 1: the default branch no longer holds it (#902); 0: it does, or this is not known |
+| `gone` | 1: the default branch no longer holds it; 0: it does, or this is not known |
 | `rule` | The version of the rule that wrote the row (`history_file::RULE`) |
-| `written_ms`, `sealed` | When ngt last wrote it; 1: sealed, never written again |
+| `written_ms`, `sealed` | When Git Console last wrote it; 1: sealed, never written again |
 
 `reads`: the hours of each repo whose landings were all read, as spans
 of whole UTC hours (`from_hour` up to, not with, `to_hour`; an hour is
-UTC ms / 3,600,000). An hour is read by NEX-262's rule (the landed
+UTC ms / 3,600,000). An hour is read by one rule (the landed
 feed's hours): the events and the landed sync were read after its end,
 the event history is complete from its start, and no landing event in
 it waits to be mapped or lies too deep. The first hour of the cache's
@@ -76,7 +76,7 @@ the other can still get landings.
     repo has one (a rebuilt cache). The prune waits for this write, then
     prunes even when it failed. An account with no landed sync gets no
     file: the file is made at a landed sync.
-  - A one-shot process (a command, `ngt mcp`) waits up to 3 s when it
+  - A one-shot process (a command, `gic mcp`) waits up to 3 s when it
     ends for the writes queued (`history_file::flush`): `--sync` keeps
     what it read. A write still running then is lost whole, never half.
     Dropping the cache waits for nothing, so the TUI and a reconnect
@@ -97,7 +97,7 @@ the other can still get landings.
   runs, `expired`) keeps it, as the cache keeps attempt 1 (cache rule
   98). `attempts` only grows. The other columns follow the cache while
   the row is open.
-- **"Not known" never replaces an answer** (#987). The cache can lose a
+- **"Not known" never replaces an answer**. The cache can lose a
   fact that the file still holds (a branch chain cut at its page cap, a
   rollup not read), and the row would seal without it. A write keeps:
   - `ci` (with `ci_of`, and `first` when the CI is the commit's own)
@@ -126,14 +126,14 @@ the other can still get landings.
   hours; the daily write does so also when no repo has a landed sync.
 - **Failures** never stop or slow a view, a sync or the prune. A file
   that cannot be opened, written or read is logged; a number that would
-  read it says "not read". Another ngt that holds the file makes a write
+  read it says "not read". Another Git Console that holds the file makes a write
   wait at most 5 s.
 - **Versions** go forward only (`PRAGMA user_version`, one step per
-  version in `history_file::STEPS`). Step 2 (#946) adds `prerelease`:
+  version in `history_file::STEPS`). Step 2 adds `prerelease`:
   rows written before it keep `NULL` (not known), and an open row takes
-  the rule's answer at its next write; a sealed row keeps `NULL`. An older ngt that finds a newer file
+  the rule's answer at its next write; a sealed row keeps `NULL`. An older Git Console that finds a newer file
   reads and writes nothing in it, never rebuilds it, logs it once, and
-  `ngt doctor` warns. It checks the version before it sets a pragma, so
+  `gic doctor` warns. It checks the version before it sets a pragma, so
   the file stays byte for byte as it was.
 - **Accounts:** the file names its account in `meta`; a file of another
   account is refused. No read crosses accounts. A number shows only repos
@@ -160,7 +160,7 @@ and `agent context` read the file for that repo. Other reads of a PR
   span's start. A repo whose newest span holds under 20 green keeps the
   cache's answer.
 - Only rows of this build's `RULE`: the read stops at the first row of
-  another rule. A newer ngt writes its rule on the newest rows, and the
+  another rule. A newer Git Console writes its rule on the newest rows, and the
   rows past them are not the newest. Numbers of two rules are never
   compared.
 - The same rule as the cache's: the newest 20 green first attempts,
@@ -178,7 +178,7 @@ and `agent context` read the file for that repo. Other reads of a PR
   thread, one after another, and waits for them at most 200 ms in all
   (`HISTORY_READ_WAIT`). A repo not read by then is not read. A file
   that is missing holds nothing. A file of an older version is read as
-  it is, before the next write migrates it (#973): the read uses columns
+  it is, before the next write migrates it: the read uses columns
   of step 1 only. A file that is locked, broken, of
   a newer version or of another account is not read: the view keeps the cache's answer, `pr status` says
   `main_ci_usual_unknown: "history_not_read"`, and the log says why.
@@ -187,7 +187,7 @@ and `agent context` read the file for that repo. Other reads of a PR
   read the file: the file cannot tell a repo without Actions from a
   quiet one. A repo whose last push is older than 30 days shows no
   usual time, even when the file holds one (decision 2026-12-05).
-- A PR's running checks ("usually ends by", #875) do not read the file:
+- A PR's running checks ("usually ends by") do not read the file:
   its rows are landings on the default branch, not the checks of PR
   heads.
 
@@ -214,11 +214,11 @@ not known.
 
 ## Removal
 
-`ngt stats forget` lists every account's file; `--confirm` removes each
+`gic stats forget` lists every account's file; `--confirm` removes each
 with its `-wal` and `-shm` files, and its folder when that is then empty
-(`docs/specs/cli.md`). An ngt that has the file open keeps writing to
+(`docs/specs/cli.md`). A Git Console that has the file open keeps writing to
 the removed file only, which is gone when it quits: no file comes back.
-The next ngt makes a new file at its next landed sync.
+The next Git Console makes a new file at its next landed sync.
 
 ## Size
 

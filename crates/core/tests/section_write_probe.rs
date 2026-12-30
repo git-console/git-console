@@ -3,8 +3,8 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use ngt_core::cache::{Cache, Label, Owner, PrDetails, PrRecord, RepoRecord, SectionFetch, Size};
-use ngt_proto::{AccountId, AuthorKind, CiState, Host, Mergeable, PrState};
+use gic_core::cache::{Cache, Label, Owner, PrDetails, PrRecord, RepoRecord, SectionFetch, Size};
+use gic_proto::{AccountId, AuthorKind, CiState, Host, Mergeable, PrState};
 
 struct Scratch(PathBuf);
 impl Drop for Scratch {
@@ -81,7 +81,7 @@ fn fetch(started: i64, prs: Vec<PrRecord>) -> SectionFetch {
 #[ignore = "write timing probe; run alone with --nocapture"]
 async fn storing_pages_and_finishing_two_thousand_prs() {
     let dir = Scratch(
-        std::env::temp_dir().join(format!("ngt-section-write-probe-{}", std::process::id())),
+        std::env::temp_dir().join(format!("gic-section-write-probe-{}", std::process::id())),
     );
     let cache = Cache::open(
         &dir.0,

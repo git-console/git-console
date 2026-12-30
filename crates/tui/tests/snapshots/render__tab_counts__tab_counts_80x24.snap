@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "sized(IconSet::Unicode).screen(80, 24)"
 ---
-" ngt  [PRs]  Q queue  I issues  L landed  M CI  A activity        synced 1m ago "
+" gic  [PRs]  Q queue  I issues  L landed  M CI  A activity        synced 1m ago "
 " [1 Needs my review 7]  2 My PRs 3   3 (2 of 5)   4 ?   ── sort: updated ▾ ─────"
 " C R  REPO               # TITLE                                AUTHOR      UPD "
 "›✗ ◦  api-gateway    #4812 Fix token refresh race in session m⋯ mkoenig     12m "

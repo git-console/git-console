@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "world": "ngt_core::demo::world: the org ochre-labs, seen by the user ana-oc",
+  "world": "gic_core::demo::world: the org ochre_labs, seen by the user ana-oc",
   "questions": [
     {
       "id": "q01",
@@ -12,29 +12,29 @@
       "id": "q02",
       "question": "Which pull request that asks for my review was opened by a bot? Answer owner/repo#number.",
       "kind": "pr",
-      "answer": "ochre-labs/infra#311"
+      "answer": "ochre_labs/infra#311"
     },
     {
       "id": "q03",
       "question": "Which pull request that asks for my review has failing CI? Answer owner/repo#number.",
       "kind": "pr",
-      "answer": "ochre-labs/api-gateway#4812"
+      "answer": "ochre_labs/api-gateway#4812"
     },
     {
       "id": "q04",
       "question": "Which pull request that asks for my review changes the most lines (additions plus deletions)? Answer owner/repo#number.",
       "kind": "pr",
-      "answer": "ochre-labs/web-app#9921"
+      "answer": "ochre_labs/web-app#9921"
     },
     {
       "id": "q05",
       "question": "Which of my open pull requests has changes requested? Answer owner/repo#number.",
       "kind": "pr",
-      "answer": "ochre-labs/web-app#9935"
+      "answer": "ochre_labs/web-app#9935"
     },
     {
       "id": "q06",
-      "question": "Who requested changes on ochre-labs/web-app#9935? Answer the login.",
+      "question": "Who requested changes on ochre_labs/web-app#9935? Answer the login.",
       "kind": "login",
       "answer": "lena-ochre"
     },
@@ -42,29 +42,29 @@
       "id": "q07",
       "question": "Which of my open pull requests still has CI running? Answer owner/repo#number.",
       "kind": "pr",
-      "answer": "ochre-labs/api-gateway#4815"
+      "answer": "ochre_labs/api-gateway#4815"
     },
     {
       "id": "q08",
       "question": "Which of my open pull requests are approved and have passing CI? Answer a list of owner/repo#number.",
       "kind": "prs",
-      "answer": ["ochre-labs/billing#1212", "ochre-labs/infra#318"]
+      "answer": ["ochre_labs/billing#1212", "ochre_labs/infra#318"]
     },
     {
       "id": "q09",
-      "question": "Which check fails on ochre-labs/api-gateway#4812? Answer the check's name.",
+      "question": "Which check fails on ochre_labs/api-gateway#4812? Answer the check's name.",
       "kind": "text",
       "answer": "test (linux)"
     },
     {
       "id": "q10",
-      "question": "How many review threads on ochre-labs/api-gateway#4812 are not resolved?",
+      "question": "How many review threads on ochre_labs/api-gateway#4812 are not resolved?",
       "kind": "count",
       "answer": 2
     },
     {
       "id": "q11",
-      "question": "On ochre-labs/api-gateway#4812, which file has the unresolved thread that jo-ochre started? Answer the path.",
+      "question": "On ochre_labs/api-gateway#4812, which file has the unresolved thread that jo-ochre started? Answer the path.",
       "kind": "text",
       "answer": "src/lock.rs"
     }

@@ -10,7 +10,7 @@
 
 use std::path::{Path, PathBuf};
 
-use ngt_proto::AccountId;
+use gic_proto::AccountId;
 
 use crate::{Result, paths};
 
@@ -43,7 +43,7 @@ pub fn load(path: &Path) -> Vec<String> {
 
 /// Add `line` as the newest entry: drop an earlier copy, keep the newest
 /// `MAX_LINES`. Under the file's lock (`paths::locked`), so a line
-/// another ngt added in between is kept. Blocks on disk I/O: call it
+/// another gic added in between is kept. Blocks on disk I/O: call it
 /// from a worker.
 pub fn add(path: &Path, line: &str) -> Result<()> {
     // One line per entry: a newline would split it into two.
@@ -69,10 +69,10 @@ pub fn add(path: &Path, line: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ngt_proto::Host;
+    use gic_proto::Host;
 
     fn dir(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("ngt-history-{name}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("gic-history-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         d
     }

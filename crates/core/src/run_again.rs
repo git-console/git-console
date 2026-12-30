@@ -9,7 +9,7 @@
 //!   (`workflow_runs`, event `push`) of one repo, in the
 //!   `WINDOW_DAYS` before that list's last read. A check of another app
 //!   or a commit status has no attempts: no answer.
-//! - Only runs whose first attempt ngt saw end (schema step 98,
+//! - Only runs whose first attempt gic saw end (schema step 98,
 //!   `first_conclusion`). A run without it is not known, never "passed the
 //!   first time": it is counted apart (`first_not_known`).
 //! - Of the runs whose first attempt failed and that ran again on the same
@@ -17,7 +17,7 @@
 //!   again. A cancelled latest attempt, or one that ended any other way,
 //!   is counted apart; so is a run not run again or still running.
 //! - Under `MIN_RUNS` runs that passed or failed again: too few, no line.
-//! - Two workflows with the name in the window: ngt cannot tell which one
+//! - Two workflows with the name in the window: gic cannot tell which one
 //!   the check is, no line.
 
 use crate::cache::{CheckKind, CheckRecord};
@@ -38,12 +38,12 @@ pub struct MainRun {
     pub workflow_id: u64,
     /// The workflow's name, host text.
     pub name: String,
-    /// The newest attempt ngt saw.
+    /// The newest attempt gic saw.
     pub attempt: u32,
     /// The newest attempt's status and conclusion, verbatim.
     pub status: String,
     pub conclusion: Option<String>,
-    /// How the first attempt ended, verbatim. `None`: not known (ngt first
+    /// How the first attempt ended, verbatim. `None`: not known (gic first
     /// saw a later attempt, or the first one had not ended).
     pub first_conclusion: Option<String>,
     pub created_at_ms: i64,
@@ -92,7 +92,7 @@ pub struct Tally {
     pub not_run_again: u32,
     /// The first attempt failed, and the latest one is still running.
     pub running: u32,
-    /// ngt does not know how the first attempt ended.
+    /// gic does not know how the first attempt ended.
     pub first_not_known: u32,
 }
 
@@ -106,7 +106,7 @@ impl Tally {
 /// What a repo's push runs say about one workflow.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RunAgain {
-    /// ngt never read the repo's push runs list whole: no answer.
+    /// gic never read the repo's push runs list whole: no answer.
     NotRead,
     /// Two workflows of the name ran in the window.
     TwoWorkflows,

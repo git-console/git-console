@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: screen
 ---
-" ngt · landed › ccccccc runs                                    synced just now "
+" gic · landed › ccccccc runs                                    synced just now "
 " ccccccc Hotfix: header height · org/web-app                                    "
 "                                                                                "
 "   No workflow ran on this commit.                                              "

@@ -1,5 +1,5 @@
-//! Programs ngt runs and waits for: gh for the token, a clipboard tool
-//! (NEX-148, NEX-133). ngt never waits longer than a limit and never
+//! Programs gic runs and waits for: gh for the token, a clipboard tool
+//! (NEX-148, NEX-133). gic never waits longer than a limit and never
 //! leaves one running: past the limit it stops the program and reaps it.
 //! Std only; tokio's `process` feature stays off.
 
@@ -8,14 +8,14 @@ use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-/// ngt exits: every program `run` waits for stops now.
+/// gic exits: every program `run` waits for stops now.
 static STOP: AtomicBool = AtomicBool::new(false);
 /// Programs `run` waits for now.
 static RUNNING: AtomicUsize = AtomicUsize::new(0);
 
-/// ngt is about to exit: stop every program `run` still waits for, and
+/// gic is about to exit: stop every program `run` still waits for, and
 /// wait at most `within` until each is reaped. Without it, a gh that
-/// waits on a locked keyring outlives ngt.
+/// waits on a locked keyring outlives gic.
 pub fn stop_all(within: Duration) {
     STOP.store(true, Ordering::SeqCst);
     let start = Instant::now();
@@ -40,7 +40,7 @@ impl Drop for Running {
     }
 }
 
-/// The program that `name` starts. ngt runs inside repositories of other
+/// The program that `name` starts. gic runs inside repositories of other
 /// people, and Unix reads an empty or a relative entry of `PATH`
 /// (`/usr/bin:`, `.`) as the current folder: a `gh` committed there would
 /// run (security audit 2026-12-30). So a bare name is looked up in the
@@ -99,7 +99,7 @@ fn split_words(line: &str, windows: bool) -> Option<Vec<String>> {
 pub enum Ended {
     /// It exited; `stdout` holds at most the cap it was run with.
     Exited { status: ExitStatus, stdout: Vec<u8> },
-    /// It did not end within the limit, or ngt exits: it was stopped and
+    /// It did not end within the limit, or gic exits: it was stopped and
     /// reaped.
     TimedOut,
 }
@@ -108,7 +108,7 @@ pub enum Ended {
 /// error output dropped. With `stdout_cap`, read at most that many bytes
 /// of its output; else drop it. Wait at most `limit`.
 ///
-/// After a stop ngt does not wait for the output: a program the child
+/// After a stop gic does not wait for the output: a program the child
 /// started can hold the pipe open. A tool that leaves such a program
 /// behind on purpose (xclip serves the clipboard) runs without
 /// `stdout_cap`. The same holds for the input: a program the child
@@ -212,19 +212,19 @@ mod tests {
     #[test]
     fn a_program_never_comes_from_the_current_folder() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("ngt-child-path-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("gic-child-path-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let file = dir.join("ngt-tool");
+        let file = dir.join("gic-tool");
         std::fs::write(&file, "").unwrap();
         // Tests run in the crate's folder, which holds `Cargo.toml`.
         let find = |name: &str, path: &str| in_path(name.as_ref(), Some(path.as_ref()));
         let there = format!(":.:src:{}", dir.display());
         let refused = |e: std::io::Error| assert_eq!(e.kind(), std::io::ErrorKind::NotFound);
-        refused(find("ngt-tool", &there).expect_err("not executable"));
+        refused(find("gic-tool", &there).expect_err("not executable"));
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert_eq!(find("ngt-tool", &there).unwrap(), file);
+        assert_eq!(find("gic-tool", &there).unwrap(), file);
         let relative = pathdiff_up(&dir);
-        refused(find("ngt-tool", &format!(":.:{relative}")).expect_err("a relative entry"));
+        refused(find("gic-tool", &format!(":.:{relative}")).expect_err("a relative entry"));
         assert_eq!(find("./gh", "").unwrap(), std::path::Path::new("./gh"));
         assert_eq!(
             in_path("gh".as_ref(), None).unwrap(),
@@ -323,7 +323,7 @@ mod tests {
     /// process is left (NEX-148).
     #[test]
     fn a_program_that_hangs_is_stopped_at_the_limit() {
-        let pid_file = std::env::temp_dir().join(format!("ngt-child-{}", std::process::id()));
+        let pid_file = std::env::temp_dir().join(format!("gic-child-{}", std::process::id()));
         // Not `sleep`: the clipboard test looks for sleeping children of
         // this test process, and tests run at the same time.
         let script = format!("echo $$ > '{}'; exec tail -f /dev/null", pid_file.display());

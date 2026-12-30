@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(200, 50)"
 ---
-" ngt  PRs  Q queue  [issues]  L landed  M CI  A activity                                                                                                                                  synced 1m ago "
+" gic  PRs  Q queue  [issues]  L landed  M CI  A activity                                                                                                                                  synced 1m ago "
 "                                                                                                                                                                                                        "
 "  CONTEXT                               NAVIGATE                        ACT                             VIEW                            GO TO                           MORE                            "
 "  account  torben@github.com            enter   open                    o open in browser               / filter        ctrl-e header   : command       . go to         J/K scroll preview              "
@@ -12,7 +12,7 @@ expression: "h.screen(200, 50)"
 "                                                                                                                                                                                                        "
 " [1 Assigned 9]  2 Reported 6   3 Mentioned ?   4 Triage ?   ── sort: updated ▾ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────"
 " S FIX       REPO            # TITLE                                                                     UPD           │ Sessions drop after token refresh under load                                   "
-"›◦ ✗ #4812+1 api-gateway #4788 Sessions drop after token refresh under load                       [bug]  12m           │ ochre-labs/api-gateway#4788 · you · open · bug                                 "
+"›◦ ✗ #4812+1 api-gateway #4788 Sessions drop after token refresh under load                       [bug]  12m           │ ochre_labs/api-gateway#4788 · you · open · bug                                 "
 " ◦ ◦ #9921   web-app     #9902 Settings page loses unsaved changes on tab switch                          1h           │                                                                                "
 " ◦           billing     #1219 Tax ID missing on PDF invoices                                             3h           │ Fix     ✗ #4812 by max-ochre · CI failing                                      "
 " ✓ ✓ #2207   mobile-ios  #2199 App crashes when camera access is denied                  [not released]   1d           │         review required                                                        "

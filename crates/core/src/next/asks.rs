@@ -4,7 +4,7 @@
 //! is not hidden, and it names `@me` outside code. From stored words
 //! only: when the words held cannot tell, the answer is "not known".
 
-use ngt_proto::AuthorKind;
+use gic_proto::AuthorKind;
 
 /// One word on an issue or a PR: a description, a comment or a review's
 /// text. Host text.
@@ -290,7 +290,7 @@ mod tests {
         assert!(!mentions("@torben_x", ME));
         assert!(!mentions("mail x@torben", ME), "an email");
         assert!(!mentions("org/@torben", ME), "a path");
-        assert!(!mentions("run `ngt @torben`", ME), "inline code");
+        assert!(!mentions("run `gic @torben`", ME), "inline code");
         assert!(!mentions("run ``a ` @torben``", ME), "a double span");
         assert!(mentions("an open ` tick @torben", ME), "no close: text");
         assert!(!mentions("```\n@torben\n```", ME), "a fence");

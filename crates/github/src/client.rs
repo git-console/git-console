@@ -23,8 +23,8 @@
 use std::sync::{Arc, Once};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use ngt_core::{Error, Result};
-use ngt_proto::Host;
+use gic_core::{Error, Result};
+use gic_proto::Host;
 use reqwest::header::{
     ACCEPT, AUTHORIZATION, CONTENT_RANGE, HeaderMap, HeaderValue, LOCATION, RANGE, USER_AGENT,
 };
@@ -120,7 +120,7 @@ pub struct Client {
     rest_base: String,
     token: std::sync::RwLock<Held>,
     /// How to get a newer token. `None`: it came from the environment,
-    /// which does not change while ngt runs.
+    /// which does not change while gic runs.
     renew: Option<Renew>,
     /// Set by the first good `viewer` read: a new token must be its.
     signed_in: std::sync::OnceLock<SignedIn>,
@@ -139,7 +139,7 @@ pub struct Client {
     /// Built on the first log read.
     blob: std::sync::OnceLock<reqwest::Client>,
     /// The GraphQL budget the last answer named (#459).
-    graphql_budget: std::sync::Mutex<Option<ngt_core::provider::Budget>>,
+    graphql_budget: std::sync::Mutex<Option<gic_core::provider::Budget>>,
 }
 
 /// A conditional REST answer.
@@ -254,7 +254,7 @@ impl Client {
     }
 
     /// `for_local_test`, but the client says it talks to `host`: a test
-    /// of what ngt sends to another kind of host (NEX-193).
+    /// of what gic sends to another kind of host (NEX-193).
     #[cfg(test)]
     pub(crate) fn for_local_test_as(
         host: Host,
@@ -287,7 +287,7 @@ impl Client {
         );
         headers.insert(
             USER_AGENT,
-            HeaderValue::from_static(concat!("ngt/", env!("CARGO_PKG_VERSION"))),
+            HeaderValue::from_static(concat!("gic/", env!("CARGO_PKG_VERSION"))),
         );
         // Stable node IDs in the new format (ADR 0006).
         headers.insert("X-Github-Next-Global-ID", HeaderValue::from_static("1"));
@@ -356,7 +356,7 @@ impl Client {
     }
 
     /// The host refused the token of `turn`: whether a newer one is in
-    /// use now. gh's token can expire while ngt runs (after 8 hours,
+    /// use now. gh's token can expire while gic runs (after 8 hours,
     /// since gh 2.108), and gh then has a new one. Never a loop: at most
     /// one ask per `renew_gap`. A token of another account or with other
     /// scopes is not taken: the caller's reconnect opens the right cache.
@@ -433,7 +433,7 @@ impl Client {
     }
 
     /// The GraphQL budget the host's last answer named (#459).
-    pub fn graphql_budget(&self) -> Option<ngt_core::provider::Budget> {
+    pub fn graphql_budget(&self) -> Option<gic_core::provider::Budget> {
         *self
             .graphql_budget
             .lock()
@@ -783,7 +783,7 @@ impl Client {
         what: &str,
     ) -> Result<(StatusCode, HeaderMap, Vec<u8>)> {
         // One per lane: hold the lane for the whole request.
-        let lane = ngt_core::provider::lane();
+        let lane = gic_core::provider::lane();
         let permit = self.gate.enter(lane).await;
         let start = Instant::now();
 
@@ -842,7 +842,7 @@ impl Client {
     /// link to its storage; the log is read from there without the token.
     /// Its last `log_window` bytes when it is larger. A job that still
     /// runs has no log yet: `NotFound`. An expired log is HTTP 410.
-    pub async fn job_log(&self, repo: &str, job_id: u64) -> Result<ngt_core::ci::JobLog> {
+    pub async fn job_log(&self, repo: &str, job_id: u64) -> Result<gic_core::ci::JobLog> {
         let repo = crate::files::checked_name(repo)?;
         let path = format!("/repos/{repo}/actions/jobs/{job_id}/logs");
         checked_path(&path)?;
@@ -878,7 +878,7 @@ impl Client {
             .and_then(|v| reqwest::Url::parse(v).ok())
             .ok_or_else(|| self.bad("GitHub sent no link to the log"))?;
         if !self.log_host_allowed(&link) {
-            return Err(self.bad("the log is stored on a host ngt does not read from"));
+            return Err(self.bad("the log is stored on a host gic does not read from"));
         }
         let window = self.pacing.log_window as u64;
         let (head, total) = match self.log_part(&link, 0, window).await? {
@@ -896,7 +896,7 @@ impl Client {
             Part::Range { bytes, total: now }
                 if now == total && start.checked_add(bytes.len() as u64) == Some(total) =>
             {
-                Ok(ngt_core::ci::JobLog {
+                Ok(gic_core::ci::JobLog {
                     bytes,
                     total,
                     start,
@@ -1002,7 +1002,7 @@ impl Client {
         };
         match placed {
             Some(total) => Ok(Part::Range { bytes, total }),
-            None => Err(self.bad("the log storage sent a part ngt cannot place")),
+            None => Err(self.bad("the log storage sent a part gic cannot place")),
         }
     }
 
@@ -1055,8 +1055,8 @@ enum Part {
     Range { bytes: Vec<u8>, total: u64 },
 }
 
-fn whole(bytes: Vec<u8>) -> ngt_core::ci::JobLog {
-    ngt_core::ci::JobLog {
+fn whole(bytes: Vec<u8>) -> gic_core::ci::JobLog {
+    gic_core::ci::JobLog {
         total: bytes.len() as u64,
         bytes,
         start: 0,
@@ -1182,14 +1182,14 @@ fn asked_wait(headers: &HeaderMap, body: &[u8]) -> Option<u64> {
 /// The GraphQL budget an answer names (#459): its `x-ratelimit-*`
 /// headers when the resource is `graphql`. REST answers name `core`,
 /// searches `search`: their own budgets.
-fn graphql_budget_of(headers: &HeaderMap) -> Option<ngt_core::provider::Budget> {
+fn graphql_budget_of(headers: &HeaderMap) -> Option<gic_core::provider::Budget> {
     let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
     if header("x-ratelimit-resource")? != "graphql" {
         return None;
     }
     let number = |name: &str| header(name)?.trim().parse::<u64>().ok();
     let reset_secs = i64::try_from(number("x-ratelimit-reset")?).ok()?;
-    Some(ngt_core::provider::Budget {
+    Some(gic_core::provider::Budget {
         remaining: number("x-ratelimit-remaining")?,
         limit: number("x-ratelimit-limit")?,
         reset_ms: reset_secs.checked_mul(1_000)?,
@@ -1200,11 +1200,11 @@ fn graphql_budget_of(headers: &HeaderMap) -> Option<ngt_core::provider::Budget> 
 /// in the same window the lower count wins, because the two lanes'
 /// answers can arrive out of order and points are only spent.
 fn merge_budget(
-    stored: Option<ngt_core::provider::Budget>,
-    seen: ngt_core::provider::Budget,
-) -> ngt_core::provider::Budget {
+    stored: Option<gic_core::provider::Budget>,
+    seen: gic_core::provider::Budget,
+) -> gic_core::provider::Budget {
     match stored {
-        Some(s) if s.reset_ms == seen.reset_ms => ngt_core::provider::Budget {
+        Some(s) if s.reset_ms == seen.reset_ms => gic_core::provider::Budget {
             remaining: s.remaining.min(seen.remaining),
             ..seen
         },
@@ -1635,7 +1635,7 @@ fn message_of(body: &[u8]) -> String {
 pub(crate) fn host_text(text: &str) -> String {
     // The same cleaning as the screen (NEX-52): bidi and invisible marks
     // too, since this text reaches the status line, JSON and the cache.
-    let clean = ngt_core::text::clean(text);
+    let clean = gic_core::text::clean(text);
     match clean.char_indices().nth(MAX_HOST_TEXT) {
         Some((i, _)) => format!("{}…", &clean[..i]),
         None => clean,
@@ -1676,7 +1676,7 @@ fn is_loopback_http(endpoint: &str) -> bool {
 /// length, and only the tag is used.
 const RELEASE_CAP: usize = 1024 * 1024;
 
-/// Reads ngt's latest release (NEX-191) with no token, no cookie and no
+/// Reads gic's latest release (NEX-191) with no token, no cookie and no
 /// other header than the user agent. GitHub never gives a draft or a
 /// pre-release as the latest. No redirect is followed and nothing is
 /// retried: the next check comes a day later.
@@ -1741,7 +1741,7 @@ async fn latest_release_tag(
     let resp = http
         .get(format!("{api}/repos/{repo}/releases/latest"))
         .header(ACCEPT, "application/vnd.github+json")
-        .header(USER_AGENT, concat!("ngt/", env!("CARGO_PKG_VERSION")))
+        .header(USER_AGENT, concat!("gic/", env!("CARGO_PKG_VERSION")))
         .send()
         .await
         .map_err(send_error)?;
@@ -1809,7 +1809,7 @@ fn check_proxy(host: &str, target: &str) -> Result<()> {
 /// so a user behind a proxy went around it without a word (security audit
 /// 2026-12-30). The words name the variable, never its value: it can hold
 /// a password. The order is reqwest's: of two spellings the first one that
-/// is set, also when it is empty (`HTTPS_PROXY= ngt` is no proxy).
+/// is set, also when it is empty (`HTTPS_PROXY= gic` is no proxy).
 /// `NO_PROXY` still wins.
 fn proxy_refusal(target: &str, env: impl Fn(&str) -> Option<String>) -> Option<String> {
     let first = |names: [&'static str; 2]| {
@@ -1842,7 +1842,7 @@ fn proxy_refusal(target: &str, env: impl Fn(&str) -> Option<String>) -> Option<S
     let why = if known {
         "it is not a proxy URL"
     } else {
-        "ngt takes http and https proxies only"
+        "gic takes http and https proxies only"
     };
     Some(format!(
         "cannot use the proxy in {var}: {why}. Set HTTPS_PROXY to an http proxy, or add \
@@ -1943,7 +1943,7 @@ mod tests {
         ];
         assert_eq!(
             graphql_budget_of(&headers(&full)),
-            Some(ngt_core::provider::Budget {
+            Some(gic_core::provider::Budget {
                 remaining: 4321,
                 limit: 5000,
                 reset_ms: 1_800_000_000_000,
@@ -1964,7 +1964,7 @@ mod tests {
     /// is late and changes nothing.
     #[test]
     fn the_budget_keeps_the_lowest_count_of_its_window() {
-        let b = |remaining, reset_ms| ngt_core::provider::Budget {
+        let b = |remaining, reset_ms| gic_core::provider::Budget {
             remaining,
             limit: 5_000,
             reset_ms,
@@ -2049,10 +2049,10 @@ mod tests {
         assert!(said.chars().count() < 300, "{} chars", said.len());
     }
 
-    /// Security audit 2026-12-30: a proxy that ngt cannot use is an error,
+    /// Security audit 2026-12-30: a proxy that gic cannot use is an error,
     /// never a direct connection. The value can hold a password.
     #[test]
-    fn a_proxy_ngt_cannot_use_is_an_error() {
+    fn a_proxy_gic_cannot_use_is_an_error() {
         let said = |pairs: &[(&str, &str)]| {
             proxy_refusal("api.github.com", |k| {
                 pairs
@@ -2296,15 +2296,15 @@ mod refusal_tests {
     }
 }
 
-/// #1020: a gh token can expire while ngt runs. One place in the client
+/// #1020: a gh token can expire while gic runs. One place in the client
 /// asks gh for the new one, so no caller can forget it.
 #[cfg(test)]
 mod renewed_token {
     use super::*;
     use crate::GitHub;
+    use gic_core::ErrorCode;
+    use gic_core::provider::Provider;
     use httpmock::MockServer;
-    use ngt_core::ErrorCode;
-    use ngt_core::provider::Provider;
     use serde_json::{Value, json};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -2432,7 +2432,7 @@ mod renewed_token {
         let c = &gh.client;
         let (a, b) = tokio::join!(
             c.rest_get::<Value>("/repos/o/a"),
-            ngt_core::provider::as_user(c.rest_get::<Value>("/repos/o/b")),
+            gic_core::provider::as_user(c.rest_get::<Value>("/repos/o/b")),
         );
         assert!(a.is_ok() && b.is_ok(), "{a:?} {b:?}");
         assert_eq!(asks.load(Ordering::SeqCst), 1);

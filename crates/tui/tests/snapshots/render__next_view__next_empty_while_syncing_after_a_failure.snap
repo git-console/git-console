@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: screen
 ---
-" ngt  PRs  [queue]  I issues  L landed  M CI  A activity               ✗ failed "
+" gic  PRs  [queue]  I issues  L landed  M CI  A activity               ✗ failed "
 " [1 Waiting on me ?]  2 Snoozed 0 · 1 of 3 searches not read yet                "
 " 1 not known (merge, CI or review)                                              "
 " ✗ rate limited by github.com; retry in 60 s                                    "

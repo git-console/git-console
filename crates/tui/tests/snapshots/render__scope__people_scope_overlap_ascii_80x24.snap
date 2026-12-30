@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "open(IconSet::Ascii).screen(80, 24)"
 ---
-" ngt · scope people · overlap                                 x failed · 2m ago "
+" gic · scope people · overlap                                 x failed · 2m ago "
 " Overlap in 2 repos · 2 groups · 4 of 9 open PRs overlap, 2 not known           "
 " -author-kind:bot does not apply here · S changes the scope                     "
 " ! the last file read failed: github.com is rate limited; try again in 5 minutes"

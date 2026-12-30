@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(80, 24)"
 ---
-" ngt   drafts hidden · ctrl-d shows them                          synced 1m ago "
+" gic   drafts hidden · ctrl-d shows them                          synced 1m ago "
 " [1 Needs my review 7]  2 ?   3 ?   4 ?   drafts hidden (7) ── sort: updated ▾ ─"
 "   No PR to show                                                                "
 "   7 drafts hidden · ctrl-d shows drafts                                        "

@@ -1,4 +1,4 @@
-//! A PR's description on screen (NEX-161): core's lines (`ngt_core::
+//! A PR's description on screen (NEX-161): core's lines (`gic_core::
 //! markdown`), styled, folded and wrapped. Text lines wrap under their
 //! lead (list bullets, quote marks); code lines never wrap and end in an
 //! ellipsis when cut. A closed fold shows one line that says what it
@@ -6,7 +6,7 @@
 //! characters has the diff's mark before it, and its block a line that
 //! counts them (NEX-243).
 
-use ngt_core::markdown::{Doc, FoldKind, Kind, Mark, hidden_words};
+use gic_core::markdown::{Doc, FoldKind, Kind, Mark, hidden_words};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
@@ -44,7 +44,7 @@ fn clip(text: &str, room: usize, t: &Theme) -> (String, bool) {
 
 /// The rows of `doc` at `cols`, at most `max` rows (`None`: all). Folded
 /// (`full` false), a closed fold shows its header only. Each row starts
-/// one cell deeper than ngt's section heads: a body cannot draw a head
+/// one cell deeper than gic's section heads: a body cannot draw a head
 /// (NEX-456).
 pub fn rows(doc: &Doc, cols: usize, full: bool, max: Option<usize>, t: &Theme) -> Shown {
     let mut out: Vec<Line<'static>> = Vec::new();

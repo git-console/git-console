@@ -2,7 +2,7 @@
 //! real rules (`triage::judge`, `triage::lanes`), and what the user decides
 //! about them. A decision is staged for this run only; nothing is sent.
 
-use ngt_proto::{IssueId, IssueState};
+use gic_proto::{IssueId, IssueState};
 
 use super::issues::{self, Act, ISSUES, Issue};
 use super::world::{ME, REPOS, Time, full, kind, repo_id, synced};

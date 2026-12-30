@@ -1,8 +1,8 @@
 //! Fitting untrusted host text into cells.
 
 use crate::theme::Theme;
-use ngt_core::text::{UNKNOWN_AUTHOR, same_on_every_terminal};
-use ngt_proto::AuthorKind;
+use gic_core::text::{UNKNOWN_AUTHOR, same_on_every_terminal};
+use gic_proto::AuthorKind;
 use ratatui::buffer::CellWidth;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -241,7 +241,7 @@ fn start_of(s: &str, room: usize) -> &str {
 /// Host text for the screen: cleaned in core, as every front-end cleans
 /// it (NEX-52), then made to take the same cells on every terminal.
 pub fn clean(s: &str) -> String {
-    same_on_every_terminal(&ngt_core::text::clean(s))
+    same_on_every_terminal(&gic_core::text::clean(s))
 }
 
 /// The viewer, wherever a list or a line names them (NEX-441).
@@ -587,7 +587,7 @@ pub fn title_rows(title: &str, cols: usize, look: Style) -> Vec<Line<'static>> {
     rows
 }
 
-/// `text`, a title that starts with ngt's own `tag` (or with what a cut
+/// `text`, a title that starts with gic's own `tag` (or with what a cut
 /// left of it): the tag in its own look, so that a title that writes the
 /// same words does not look like it (NEX-456).
 pub fn tagged(text: &str, tag: &str, own: Style, look: Style) -> Vec<Span<'static>> {
@@ -776,7 +776,7 @@ pub fn plain_spaces(mut rows: Vec<Line<'static>>) -> Vec<Line<'static>> {
     rows
 }
 
-/// Whether two words are a time as `ngt_core::time::ago` says it, in
+/// Whether two words are a time as `gic_core::time::ago` says it, in
 /// brackets or before a comma too.
 fn is_age(first: &str, last: &str) -> bool {
     let first = first.trim_start_matches('(');
@@ -1008,7 +1008,7 @@ mod tests {
         assert_eq!(author(Some("torben"), User, None), "torben");
         assert_eq!(login_of("torben@ghe.example.com"), "torben");
 
-        let t = Theme::new(ngt_core::config::IconSet::Unicode, true);
+        let t = Theme::new(gic_core::config::IconSet::Unicode, true);
         let cell = |login, kind, w| {
             author_cell(login, kind, me, w, &t).map(|s| (s.content.into_owned(), s.style))
         };
@@ -1178,7 +1178,7 @@ mod tests {
     fn hostile() -> Vec<String> {
         HOSTILE
             .iter()
-            .flat_map(|s| [(*s).to_owned(), clean(s), ngt_core::text::shown_code(s)])
+            .flat_map(|s| [(*s).to_owned(), clean(s), gic_core::text::shown_code(s)])
             .collect()
     }
 
@@ -1398,7 +1398,7 @@ mod tests {
         assert_eq!(fit(&not, 12, "…"), "if (!ﾞﾞﾞﾞﾞﾞ…");
     }
 
-    /// #732: a row of host text and then ngt's own words shows every
+    /// #732: a row of host text and then gic's own words shows every
     /// cell of the words, and the host text up to them, for each hostile
     /// text, at each alignment. ratatui's `Line` widget covers the host
     /// text's last cells with the words for some of them.

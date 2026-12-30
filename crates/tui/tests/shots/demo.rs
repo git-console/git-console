@@ -1,11 +1,11 @@
 //! Takes for the README and launch videos (`docs/demo/README.md`):
 //! the real app, driven by keys at a fixed time, with the scripted
-//! session of `ngt demo` (`ngt_core::demo`), which answers each request
+//! session of `gic demo` (`gic_core::demo`), which answers each request
 //! from its world: the org `world::ORG`, the viewer `ana-oc`. Each
 //! frame is written as JSON cells for the studio page to draw.
 //! `node docs/demo/record.mjs --takes` runs it; by hand:
-//! `NGT_DEMO=<absolute dir>
-//! NGT_SHOTS_THEME=cendre cargo test -p ngt-tui --test render --
+//! `GIC_DEMO=<absolute dir>
+//! GIC_SHOTS_THEME=cendre cargo test -p gic-tui --test render --
 //! --ignored --exact shots::demo::demo`.
 //!
 //! `takes_hold` runs every take in the normal suite and writes
@@ -13,7 +13,7 @@
 //! frame may show a real name or link.
 
 use super::*;
-use ngt_core::demo::{self, world};
+use gic_core::demo::{self, world};
 use std::collections::HashMap;
 
 /// A flag of a style, as the studio reads it (`docs/demo/studio`).
@@ -44,7 +44,7 @@ struct Take {
 
 impl Take {
     /// The review queue, the first frame: `start`. The app starts as
-    /// `ngt demo` does: with what the session sends before any request
+    /// `gic demo` does: with what the session sends before any request
     /// (the account, the first section, every tab's count).
     fn new(p: &'static Palette, w: u16, rows: u16) -> Self {
         // The header a new account has: the films show what one sees.
@@ -77,8 +77,8 @@ impl Take {
         take
     }
 
-    /// Answer what the app asked for, as `ngt demo`'s session does
-    /// (`ngt_core::demo`). A request the world does not hold fails the
+    /// Answer what the app asked for, as `gic demo`'s session does
+    /// (`gic_core::demo`). A request the world does not hold fails the
     /// take: a frame after it would show a failure, not the view.
     fn answer(&mut self) {
         for c in commands_of(&mut self.h) {
@@ -379,7 +379,7 @@ fn takes_at(p: &'static Palette, w: u16, end: &str, dir: Option<&str>) {
     );
     t.key(Char('C'), "runs", &["runs ", "✗ Tests"]);
     t.press(Enter)
-        .wait(ngt_tui::components::status::MESSAGE_MS)
+        .wait(gic_tui::components::status::MESSAGE_MS)
         .shot("log", &["› log test (linux)", "error 1 of 3"]);
     t.write(dir, &format!("landed{end}"));
 
@@ -410,7 +410,7 @@ fn takes_at(p: &'static Palette, w: u16, end: &str, dir: Option<&str>) {
     t.step(Char('c'))
         .key(Enter, "runs", &["› #4809 › ", "runs ", "✗ Tests"]);
     t.press(Enter)
-        .wait(ngt_tui::components::status::MESSAGE_MS)
+        .wait(gic_tui::components::status::MESSAGE_MS)
         .shot("log", &["› log test (linux)", "error 1 of 3"]);
     t.step(Esc)
         .step(Esc)
@@ -484,11 +484,11 @@ fn takes_hold() {
 }
 
 #[test]
-#[ignore = "writes the demo takes; set NGT_DEMO"]
+#[ignore = "writes the demo takes; set GIC_DEMO"]
 // A recording tool, not the render path: it writes files.
 #[allow(clippy::disallowed_methods)]
 fn demo() {
-    let Ok(dir) = std::env::var("NGT_DEMO") else {
+    let Ok(dir) = std::env::var("GIC_DEMO") else {
         return;
     };
     std::fs::create_dir_all(&dir).unwrap();
@@ -497,7 +497,7 @@ fn demo() {
     }
 }
 
-/// `ngt demo` as the binary runs it (#673): the app in demo mode, with
+/// `gic demo` as the binary runs it (#673): the app in demo mode, with
 /// the answers of the live session at `NOW`.
 struct Live {
     h: Harness,
@@ -734,7 +734,7 @@ fn every_screen_of_the_demo_says_demo_data() {
     for (w, rows) in [(80, 24), (120, 35), (200, 50)] {
         let check = |screen: &str, at: &str| {
             assert!(
-                top_line(screen).starts_with(" ngt demo data "),
+                top_line(screen).starts_with(" gic demo data "),
                 "{at} at {w}x{rows}: no mark:\n{screen}"
             );
             let lower = screen.to_lowercase();
@@ -911,7 +911,7 @@ fn read_only_mode_keeps_its_words_outside_the_demo() {
     h.press(Char('m'));
     let screen = h.screen(120, 35);
     assert!(
-        top_line(&screen).contains("read-only mode: ngt sends no writes"),
+        top_line(&screen).contains("read-only mode: gic sends no writes"),
         "{screen}"
     );
     assert!(!screen.contains("demo data"), "{screen}");

@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use ngt_proto::{AccountId, IssueId, PrId};
+use gic_proto::{AccountId, IssueId, PrId};
 use serde::{Deserialize, Serialize};
 
 use crate::standing::Follow;
@@ -23,7 +23,7 @@ pub type Choices = BTreeMap<String, Choice>;
 pub const VERSION: u64 = 1;
 
 /// The file as stored: each entry and each field as written, so that what
-/// a newer build wrote (another `how`, a field more, a key ngt cannot
+/// a newer build wrote (another `how`, a field more, a key gic cannot
 /// read) stays word for word when this one changes another entry.
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Stored {
@@ -52,7 +52,7 @@ impl Stored {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Choice {
     pub how: How,
-    /// When it was chosen, on ngt's clock. A fact is news only after the
+    /// When it was chosen, on gic's clock. A fact is news only after the
     /// follow began (ADR 0036).
     pub at_ms: i64,
 }
@@ -91,7 +91,7 @@ impl PartialOrd for Key {
 }
 
 impl Key {
-    /// `None`: a key ngt cannot read.
+    /// `None`: a key gic cannot read.
     pub fn parse(text: &str) -> Option<Self> {
         if let Ok(id) = text.parse() {
             return Some(Self::Pr(id));
@@ -130,7 +130,7 @@ pub fn load(path: &Path) -> Result<Choices> {
     }
 }
 
-/// `load`, on the blocking pool (NEX-440: `ngt status`). A read that did
+/// `load`, on the blocking pool (NEX-440: `gic status`). A read that did
 /// not end is an error too, never "none chosen".
 pub async fn read(path: PathBuf) -> Result<Choices> {
     tokio::task::spawn_blocking(move || load(&path))
@@ -148,7 +148,7 @@ fn save(path: &Path, stored: &Stored) -> Result<()> {
 }
 
 /// Set or drop one choice: read, change, save, under the file's lock. A
-/// choice another ngt made in between is kept. A file that does not parse
+/// choice another gic made in between is kept. A file that does not parse
 /// is kept beside it, and one that cannot be read is not written over
 /// (`paths::read_to_change`). Blocks on disk I/O.
 pub fn choose(path: &Path, key: &Key, choice: Option<Choice>) -> Result<()> {
@@ -156,7 +156,7 @@ pub fn choose(path: &Path, key: &Key, choice: Option<Choice>) -> Result<()> {
         let mut stored: Stored = paths::read_to_change(path, "follows")?;
         if stored.version > VERSION {
             let newer = std::io::Error::other(format!(
-                "a newer ngt wrote it (version {}); update ngt to change it",
+                "a newer gic wrote it (version {}); update gic to change it",
                 stored.version
             ));
             return Err(crate::Error::io("cannot change the follow file", newer));
@@ -192,7 +192,7 @@ pub fn toggle(path: &Path, key: &Key, mine: bool, at_ms: i64) -> Result<Option<H
         };
         if stored.version > VERSION {
             return Err(refuse(format!(
-                "a newer ngt wrote it (version {}); update ngt to change it",
+                "a newer gic wrote it (version {}); update gic to change it",
                 stored.version
             )));
         }
@@ -200,7 +200,7 @@ pub fn toggle(path: &Path, key: &Key, mine: bool, at_ms: i64) -> Result<Option<H
         let now = match stored.follows.get(&name) {
             Some(v) => Some(
                 Choice::deserialize(v)
-                    .map_err(|_| refuse("a newer ngt wrote this entry".to_owned()))?
+                    .map_err(|_| refuse("a newer gic wrote this entry".to_owned()))?
                     .how,
             ),
             None => None,
@@ -232,7 +232,7 @@ pub fn after_toggle(mine: bool, now: Option<How>) -> Option<How> {
 
 /// What is followed and how: each PR of `mine` by itself unless muted,
 /// and each change chosen. A mute of a PR that is not mine is no choice
-/// (it would hide nothing). Keys ngt cannot read are left out. In key
+/// (it would hide nothing). Keys gic cannot read are left out. In key
 /// order, so two reads of the same facts give the same rows.
 pub fn set(mine: &[PrId], choices: &Choices) -> Vec<(Key, Follow, Option<i64>)> {
     let mut out: BTreeMap<Key, (Follow, Option<i64>)> = mine
@@ -260,7 +260,7 @@ pub fn set(mine: &[PrId], choices: &Choices) -> Vec<(Key, Follow, Option<i64>)> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ngt_proto::Host;
+    use gic_proto::Host;
 
     fn pr(n: u64) -> PrId {
         PrId {
@@ -283,7 +283,7 @@ mod tests {
     }
 
     /// Mine by itself, a mute of mine, a chosen PR and issue; a mute of
-    /// another's PR, a follow of mine and a key ngt cannot read change
+    /// another's PR, a follow of mine and a key gic cannot read change
     /// nothing.
     #[test]
     fn mine_is_followed_by_itself_and_the_file_adds_or_mutes() {
@@ -312,7 +312,7 @@ mod tests {
     #[test]
     fn the_file_keeps_each_choice_and_never_writes_over_a_bad_one() {
         let dir = std::env::temp_dir().join(format!(
-            "ngt-follows-{}-{}",
+            "gic-follows-{}-{}",
             std::process::id(),
             crate::time::now_ms()
         ));
@@ -324,7 +324,7 @@ mod tests {
         assert!(path.ends_with("follows/github.com-7.json"), "{path:?}");
         assert_eq!(load(&path).unwrap(), Choices::new(), "missing is none");
         choose(&path, &Key::Pr(pr(3)), Some(choice(How::Follow, 30))).unwrap();
-        // Another ngt, in between.
+        // Another gic, in between.
         choose(&path, &Key::Issue(issue(4)), Some(choice(How::Follow, 40))).unwrap();
         let both = load(&path).unwrap();
         assert_eq!(both.len(), 2);
@@ -356,7 +356,7 @@ mod tests {
     #[test]
     fn a_newer_builds_entries_stay_and_its_file_is_not_written() {
         let dir = std::env::temp_dir().join(format!(
-            "ngt-follows-newer-{}-{}",
+            "gic-follows-newer-{}-{}",
             std::process::id(),
             crate::time::now_ms()
         ));
@@ -398,7 +398,7 @@ mod tests {
     #[test]
     fn a_toggle_decides_against_the_file_and_refuses_what_it_cannot_read() {
         let dir = std::env::temp_dir().join(format!(
-            "ngt-follows-toggle-{}-{}",
+            "gic-follows-toggle-{}-{}",
             std::process::id(),
             crate::time::now_ms()
         ));

@@ -1,4 +1,4 @@
-//! A read-only look at cache files, for `ngt doctor` (NEX-23).
+//! A read-only look at cache files, for `gic doctor` (NEX-23).
 //!
 //! A diagnostic must not change what it looks at. This module never creates,
 //! migrates, rebuilds or writes a cache: it opens SQLite read-only. Opening
@@ -46,16 +46,16 @@ pub struct Integrity {
     pub problems: Vec<String>,
     /// References to rows that are gone, per table (`foreign_key_check`).
     pub broken_refs: Vec<(String, u64)>,
-    /// ngt's own times (fetches, attempts, when it saw a row) that lie
+    /// gic's own times (fetches, attempts, when it saw a row) that lie
     /// after now plus the clock-step margin, per `table.column`. After the
-    /// clock went back this is expected; ngt handles it (NEX-91).
+    /// clock went back this is expected; gic handles it (NEX-91).
     pub future_times: Vec<(String, u64)>,
 }
 
 /// SQLite's findings shown at most.
 const PROBLEMS_SHOWN: usize = 10;
 
-/// The columns that hold ngt's own times, never the host's, and never a
+/// The columns that hold gic's own times, never the host's, and never a
 /// schedule time that lies ahead on purpose (`next_due_at_ms`).
 const OWN_TIMES: &[(&str, &str)] = &[
     ("repos", "fetched_at_ms"),
@@ -201,7 +201,7 @@ pub fn inspect(path: &Path, full: bool, now_ms: i64) -> Result<CacheInfo> {
     })
 }
 
-/// SQLite's check, broken references, and ngt's rules the schema cannot
+/// SQLite's check, broken references, and gic's rules the schema cannot
 /// hold. `rules`: the file has the current schema, so the rules apply.
 fn integrity(conn: &Connection, full: bool, rules: bool, now_ms: i64) -> Result<Integrity> {
     let check = if full {
@@ -272,7 +272,7 @@ fn has_column(conn: &Connection, table: &str, column: &str) -> Result<bool> {
 /// the account's host; `section_key`: the first section.
 pub fn sample(
     path: &Path,
-    host: &ngt_proto::Host,
+    host: &gic_proto::Host,
     section_key: &str,
 ) -> Result<crate::verify::Sample> {
     use crate::verify::{LANDED_SAMPLE, LandedSample, PR_SAMPLE, Sample, SectionSample};
@@ -285,7 +285,7 @@ pub fn sample(
         .map_err(|e| Error::cache("set busy timeout", e))?;
     if !matches!(schema::check_fit(&conn)?, Fit::Migrate) || !schema::is_current(&conn)? {
         return Err(Error::Usage(
-            "the cache is from another version of ngt; start ngt once, then verify".into(),
+            "the cache is from another version of gic; start gic once, then verify".into(),
         ));
     }
     // One read transaction: the three parts describe the same moment.

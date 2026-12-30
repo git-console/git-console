@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "painted(&h, 120, 20)"
 ---
- ngt · torben@github.com   whitespace-only changes hidden (1 hunk) · _ shows them                         synced 2m ago
+ gic · torben@github.com   whitespace-only changes hidden (1 hunk) · _ shows them                         synced 2m ago
 ccccc
  org/api-gateway#4812 · 2 files · +3 −3 · on 3f7d57f · unified (auto)                  0 of 2 files seen · 0 of 6 lines
 ..................................gg.rr

@@ -8,12 +8,12 @@
 //! the fetch, and nothing reaches the cache. Check status and conclusion are
 //! kept verbatim; the view decides what it knows.
 
-use ngt_core::cache::{
+use gic_core::cache::{
     CommentRecord, Conversation, ConversationComment, Opinionated, PrDetailRecord, ReviewRecord,
     ReviewWord, ReviewWords, ThreadRecord,
 };
-use ngt_core::{Error, Result};
-use ngt_proto::{Host, PrState};
+use gic_core::{Error, Result};
+use gic_proto::{Host, PrState};
 use serde::Deserialize;
 
 use crate::checks::{self, HeadCi};
@@ -220,11 +220,11 @@ struct Count {
 }
 
 /// The viewer's unsent review (#676). `Ok(None)`: not asked;
-/// `Ok(Some(None))`: none. A review with no ID or a time ngt cannot read
+/// `Ok(Some(None))`: none. A review with no ID or a time gic cannot read
 /// fails the read, as the other times do.
 fn pending_review(
     page: Option<Nodes<GqlPendingReview>>,
-) -> std::result::Result<Option<Option<ngt_core::cache::PendingReviewRecord>>, &'static str> {
+) -> std::result::Result<Option<Option<gic_core::cache::PendingReviewRecord>>, &'static str> {
     let Some(page) = page else {
         return Ok(None);
     };
@@ -234,7 +234,7 @@ fn pending_review(
     if r.id.is_empty() {
         return Err("unsent review ID");
     }
-    Ok(Some(Some(ngt_core::cache::PendingReviewRecord {
+    Ok(Some(Some(gic_core::cache::PendingReviewRecord {
         id: r.id,
         comments: r.comments.total_count,
         created_at_ms: parse_ms(&r.created_at).ok_or("unsent review time")?,
@@ -271,14 +271,14 @@ struct GqlDismissedReview {
 }
 
 /// The journey's facts (NEX-384). `Ok(None)`: not asked. A time or an
-/// event type ngt cannot read fails the read, as the other times do.
+/// event type gic cannot read fails the read, as the other times do.
 fn journey_facts(
     draft: bool,
     journey: Option<GqlJourney>,
     approvals: Option<Page<GqlReview>>,
     merged_by: Option<Author>,
-) -> std::result::Result<Option<ngt_core::life::JourneyFacts>, &'static str> {
-    use ngt_core::life::{Actor, Item, ItemKind, JourneyFacts};
+) -> std::result::Result<Option<gic_core::life::JourneyFacts>, &'static str> {
+    use gic_core::life::{Actor, Item, ItemKind, JourneyFacts};
     let Some(journey) = journey else {
         return Ok(None);
     };
@@ -515,8 +515,8 @@ struct GqlRequiredCheck {
 /// What the answer said about merging (NEX-79); `None` when it did not
 /// ask (an answer shape from before). The base branch's protection and
 /// its rulesets together make its rules.
-fn merge_facts(x: &mut Extra) -> Option<ngt_core::merge::MergeFacts> {
-    use ngt_core::merge::{AutoMerge, MergeFacts, QueueEntry};
+fn merge_facts(x: &mut Extra) -> Option<gic_core::merge::MergeFacts> {
+    use gic_core::merge::{AutoMerge, MergeFacts, QueueEntry};
     let state = x.merge_state_status.take()?;
     let rules = x.base_ref.take().map(|base| {
         base_rules(base.unwrap_or(GqlBaseRef {
@@ -548,8 +548,8 @@ fn merge_facts(x: &mut Extra) -> Option<ngt_core::merge::MergeFacts> {
 /// keeps its source (#631): a ruleset names its app; branch protection
 /// names it only to admins (`branchProtectionRule`) and in REST, so its
 /// checks are `Source::Unknown`.
-fn base_rules(base: GqlBaseRef) -> ngt_core::merge::BaseRules {
-    use ngt_core::merge::{BaseRules, RequiredCheck, Source};
+fn base_rules(base: GqlBaseRef) -> gic_core::merge::BaseRules {
+    use gic_core::merge::{BaseRules, RequiredCheck, Source};
     let mut r = BaseRules {
         complete: true,
         ..BaseRules::default()
@@ -660,7 +660,7 @@ struct Rollup {
 
 /// Whether `d` is a layer above its stack's base: its own base is the
 /// layer below, whose branch has no rules of its own (NEX-131).
-pub fn above_stack_base(d: &PrDetailRecord) -> Option<&ngt_core::stack::Place> {
+pub fn above_stack_base(d: &PrDetailRecord) -> Option<&gic_core::stack::Place> {
     let x = d.pr.details.as_ref()?;
     let place = x.stack.as_ref()?.as_ref()?;
     (place.position > 1 && x.base_ref.as_deref() != Some(place.base_ref.as_str())).then_some(place)
@@ -688,7 +688,7 @@ pub fn apply_stack_base(d: &mut PrDetailRecord, answer: Option<StackBaseData>) {
             .filter(|l| l.position < place.position)
             .filter_map(|l| {
                 let pr = l.pull_request?;
-                (pr.state == "OPEN").then(|| ngt_core::merge::LowerLayer {
+                (pr.state == "OPEN").then(|| gic_core::merge::LowerLayer {
                     position: l.position,
                     number: pr.number,
                     draft: pr.is_draft,
@@ -932,7 +932,7 @@ pub fn to_record(host: &Host, data: DetailData) -> Result<(PrDetailRecord, Left)
     {
         return Err(bad("base commit"));
     }
-    // Layers only for a stack the PR is in; a layer ngt cannot read is
+    // Layers only for a stack the PR is in; a layer gic cannot read is
     // left out, so the layers below it count as unknown.
     let in_stack = pr.details.as_ref().and_then(|d| d.stack.clone()).flatten();
     let stack_layers = extra
@@ -952,7 +952,7 @@ pub fn to_record(host: &Host, data: DetailData) -> Result<(PrDetailRecord, Left)
                         "MERGED" => PrState::Merged,
                         _ => return None,
                     };
-                    Some(ngt_core::stack::Layer {
+                    Some(gic_core::stack::Layer {
                         position: l.position,
                         number: pr.number,
                         state,
@@ -960,7 +960,7 @@ pub fn to_record(host: &Host, data: DetailData) -> Result<(PrDetailRecord, Left)
                     })
                 })
                 .collect();
-            Some(ngt_core::stack::Layers {
+            Some(gic_core::stack::Layers {
                 number: s.number,
                 size: s.size,
                 layers,
@@ -973,7 +973,7 @@ pub fn to_record(host: &Host, data: DetailData) -> Result<(PrDetailRecord, Left)
         .map_err(bad)?
         .flatten();
     // The life line (NEX-263): its first reviews and when it ended. A time
-    // ngt cannot read fails the read, as the other times do.
+    // gic cannot read fails the read, as the other times do.
     let time = |t: Option<String>, what: &str| {
         t.map(|t| parse_ms(&t).ok_or_else(|| bad(what))).transpose()
     };
@@ -981,7 +981,7 @@ pub fn to_record(host: &Host, data: DetailData) -> Result<(PrDetailRecord, Left)
         journey_facts(pr.is_draft, extra.journey, extra.approvals, extra.merged_by).map_err(bad)?;
     let life = match extra.review_history {
         None => None,
-        Some(history) => Some(ngt_core::life::Life {
+        Some(history) => Some(gic_core::life::Life {
             merged_at_ms: time(extra.merged_at, "merge time")?,
             closed_at_ms: time(extra.closed_at, "close time")?,
             reviews_total: history.total_count,
@@ -1028,14 +1028,14 @@ pub fn to_record(host: &Host, data: DetailData) -> Result<(PrDetailRecord, Left)
                     .flatten()
                     .map(|n| {
                         crate::since::is_oid(&n.commit.oid)
-                            .then_some(ngt_core::cache::CommitMessage {
+                            .then_some(gic_core::cache::CommitMessage {
                                 oid: n.commit.oid,
                                 message: n.commit.message,
                             })
                             .ok_or("commit oid")
                     })
                     .collect::<Result<Vec<_>, _>>()?;
-                Ok(ngt_core::cache::PrCommits {
+                Ok(gic_core::cache::PrCommits {
                     messages,
                     total: page.total_count,
                 })
@@ -1219,7 +1219,7 @@ fn thread(t: GqlThread) -> Result<(ThreadRecord, Option<Option<String>>), String
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ngt_core::cache::CheckKind;
+    use gic_core::cache::CheckKind;
 
     /// Real answers from public PRs (no private text), saved 2026-09-25.
     fn fixture(name: &str) -> serde_json::Value {
@@ -1301,7 +1301,7 @@ mod tests {
     /// NEX-318: and `publishedAt`: without it a comment reads as sent when
     /// it was drafted.
     /// #666: and its ID as `fullDatabaseId`, a string. A fixture recorded
-    /// with the deprecated `databaseId` is no answer to the query ngt
+    /// with the deprecated `databaseId` is no answer to the query gic
     /// sends, and it cannot be replayed.
     #[test]
     fn every_fixture_thread_comment_has_its_id_start_line_and_sent_time() {
@@ -1484,7 +1484,7 @@ mod tests {
     /// closed.
     #[test]
     fn a_stacked_pr_with_its_layers() {
-        use ngt_core::stack::{Layer, Place};
+        use gic_core::stack::{Layer, Place};
         let text = include_str!("../tests/fixtures/pr_detail_cli_13953_stack.json");
         let v: serde_json::Value = serde_json::from_str(text).unwrap();
         let data: ByNumberData = serde_json::from_value(v["data"].clone()).unwrap();
@@ -1568,7 +1568,7 @@ mod tests {
 
     /// NEX-95: GitHub's answer for a head whose CI history it deleted
     /// (cli/cli#11149, head from 2025-06-19, read 2026-10-01): no error,
-    /// a `null` rollup, no check suites. ngt reads it as "no checks" with
+    /// a `null` rollup, no check suites. gic reads it as "no checks" with
     /// the head's date, which the view turns into "may have expired".
     #[test]
     fn a_head_whose_ci_history_expired() {
@@ -1585,7 +1585,7 @@ mod tests {
         let head_at = parse_ms("2025-06-19T04:36:52Z").unwrap();
         assert_eq!(x.head_at_ms, Some(head_at));
         let read_at = parse_ms("2026-10-01T11:00:00Z").unwrap();
-        assert!(ngt_core::ci::Retention::default().may_have_expired(x.head_at_ms, read_at));
+        assert!(gic_core::ci::Retention::default().may_have_expired(x.head_at_ms, read_at));
     }
 
     #[test]
@@ -1613,7 +1613,7 @@ mod tests {
     #[test]
     fn a_missing_pr_is_not_found() {
         let err = map(serde_json::json!({ "node": null })).unwrap_err();
-        assert_eq!(err.code(), ngt_core::ErrorCode::NotFound);
+        assert_eq!(err.code(), gic_core::ErrorCode::NotFound);
     }
 
     #[test]
@@ -1698,7 +1698,7 @@ mod tests {
 #[cfg(test)]
 mod merge_tests {
     use super::*;
-    use ngt_core::merge::{Blocker, Context, QueueEntry, Verdict, waits};
+    use gic_core::merge::{Blocker, Context, QueueEntry, Verdict, waits};
 
     fn record(name: &str) -> PrDetailRecord {
         let text = match name {
@@ -1722,7 +1722,7 @@ mod merge_tests {
     /// answer that did not ask is not known, never off.
     #[test]
     fn the_detail_reads_whether_auto_merge_is_on() {
-        use ngt_core::merge::AutoMerge;
+        use gic_core::merge::AutoMerge;
         let auto = |r: &PrDetailRecord| r.merge.as_ref().unwrap().auto_merge;
         let on = record("auto");
         assert_eq!(
@@ -1748,7 +1748,7 @@ mod merge_tests {
     /// (both answers real, 2026-10-01).
     #[test]
     fn a_stacked_layer_waits_for_its_stack_base_and_the_layers_below() {
-        use ngt_core::merge::LayerWhy;
+        use gic_core::merge::LayerWhy;
         let mut d = record("stacked");
         let own = d.merge.as_ref().unwrap().rules.clone().unwrap();
         assert!(own.required_checks.is_empty(), "the direct base has none");
@@ -1777,7 +1777,7 @@ mod merge_tests {
         );
         assert_eq!(b[3..], [Blocker::ReviewRequired(Some(1))]);
         assert_eq!(
-            ngt_core::merge::words(&v, &b[..1]),
+            gic_core::merge::words(&v, &b[..1]),
             "blocked: layer 1 below (#14450): conflicts"
         );
     }
@@ -1787,7 +1787,7 @@ mod merge_tests {
     /// asked leaves the size unknown, never 0.
     #[test]
     fn the_detail_reads_mergeable_for_the_row() {
-        use ngt_proto::Mergeable;
+        use gic_proto::Mergeable;
         let d = record("dirty").pr.details.unwrap();
         assert_eq!(d.mergeable, Some(Some(Mergeable::Conflicting)));
         assert_eq!(d.size, None, "not asked");
@@ -1838,7 +1838,7 @@ mod merge_tests {
         assert!(to_record(&Host::github_com(), data.into()).is_err());
     }
 
-    /// What ngt says for the record, with everything the detail read.
+    /// What gic says for the record, with everything the detail read.
     fn verdict(d: &PrDetailRecord) -> (Verdict, Vec<Blocker>) {
         let details = d.pr.details.as_ref().unwrap();
         let cx = Context {
@@ -1973,7 +1973,7 @@ mod ruleset_tests {
             rules
                 .checks
                 .iter()
-                .all(|c| c.source == ngt_core::merge::Source::App(15368)),
+                .all(|c| c.source == gic_core::merge::Source::App(15368)),
             "{:?}",
             rules.checks
         );
@@ -1985,7 +1985,7 @@ mod ruleset_tests {
     /// main, read live 2026-11-19.
     #[test]
     fn a_ruleset_names_the_app_of_a_required_check() {
-        use ngt_core::merge::{RequiredCheck, Source};
+        use gic_core::merge::{RequiredCheck, Source};
         #[derive(Deserialize)]
         struct Repo {
             #[serde(rename = "ref")]
@@ -2024,7 +2024,7 @@ mod ruleset_tests {
     /// checks name the blocker GitHub's merge state implies.
     #[test]
     fn a_detail_read_keeps_github_s_required_word() {
-        use ngt_core::merge::{Blocker, Context, waits};
+        use gic_core::merge::{Blocker, Context, waits};
         let v: serde_json::Value = serde_json::from_str(include_str!(
             "../tests/fixtures/pr_detail_home_assistant_193367_required.json"
         ))
@@ -2064,10 +2064,10 @@ mod ruleset_tests {
     /// PR's checks with GitHub's `isRequired`. home-assistant/core's dev
     /// binds `ha-bot` (a status) to app 97978; cpython's main is branch
     /// protection, names only (`Source::Unknown`). Both PRs were BLOCKED
-    /// on GitHub; ngt names the failing check GitHub marks required.
+    /// on GitHub; gic names the failing check GitHub marks required.
     #[test]
     fn github_s_required_word_and_the_rules_name_the_blocker() {
-        use ngt_core::merge::{Blocker, Context, MergeFacts, Source, waits};
+        use gic_core::merge::{Blocker, Context, MergeFacts, Source, waits};
         #[derive(Deserialize)]
         struct Repo {
             #[serde(rename = "ref")]
@@ -2122,9 +2122,9 @@ mod ruleset_tests {
 #[cfg(test)]
 mod opinion_tests {
     use super::*;
-    use ngt_core::cache::PrView;
-    use ngt_core::review::Opinions;
-    use ngt_proto::ReviewDecision;
+    use gic_core::cache::PrView;
+    use gic_core::review::Opinions;
+    use gic_proto::ReviewDecision;
 
     fn record(name: &str) -> PrDetailRecord {
         let text = match name {
@@ -2169,7 +2169,7 @@ mod opinion_tests {
             (
                 Some("williammartin"),
                 "APPROVED",
-                ngt_proto::AuthorKind::User
+                gic_proto::AuthorKind::User
             )
         );
         assert!(r.submitted_at_ms.is_some());
@@ -2187,7 +2187,7 @@ mod opinion_tests {
             Some(Some(Opinions {
                 approved: 1,
                 changes_requested: 0,
-                bots: Some(ngt_core::review::Bots {
+                bots: Some(gic_core::review::Bots {
                     approved: 0,
                     changes_requested: 0
                 }),
@@ -2208,7 +2208,7 @@ mod opinion_tests {
             Some(Some(Opinions {
                 approved: 1,
                 changes_requested: 0,
-                bots: Some(ngt_core::review::Bots {
+                bots: Some(gic_core::review::Bots {
                     approved: 0,
                     changes_requested: 0
                 }),
@@ -2234,7 +2234,7 @@ mod opinion_tests {
             Some(Some(Opinions {
                 approved: 1,
                 changes_requested: 0,
-                bots: Some(ngt_core::review::Bots {
+                bots: Some(gic_core::review::Bots {
                     approved: 0,
                     changes_requested: 0
                 }),
@@ -2260,11 +2260,11 @@ mod opinion_tests {
         (repo, number): (&str, u64),
         edits: &[&dyn Fn(&mut serde_json::Value)],
     ) -> PrView {
-        use ngt_core::cache::{Cache, Owner};
-        let dir = std::env::temp_dir().join(format!("ngt-github-{name}-{}", std::process::id()));
+        use gic_core::cache::{Cache, Owner};
+        let dir = std::env::temp_dir().join(format!("gic-github-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let owner = Owner {
-            account: ngt_proto::AccountId {
+            account: gic_proto::AccountId {
                 host: Host::github_com(),
                 user_db_id: 1,
             },
@@ -2313,23 +2313,23 @@ mod opinion_tests {
     }
 
     /// The `:next` queue with only this PR, as one of mine.
-    fn next(view: &PrView) -> ngt_core::next::NextQueue {
-        let inputs = ngt_core::next::Inputs {
+    fn next(view: &PrView) -> gic_core::next::NextQueue {
+        let inputs = gic_core::next::Inputs {
             mine: vec![view.summary.clone()],
             details: [(
                 view.summary.id.clone(),
-                ngt_core::next::NextDetail::from(view.detail.clone().unwrap()),
+                gic_core::next::NextDetail::from(view.detail.clone().unwrap()),
             )]
             .into(),
             ..Default::default()
         };
-        ngt_core::next::derive(inputs, NOW)
+        gic_core::next::derive(inputs, NOW)
     }
 
-    fn codes(q: &ngt_core::next::NextQueue) -> Vec<&'static str> {
+    fn codes(q: &gic_core::next::NextQueue) -> Vec<&'static str> {
         q.rows
             .iter()
-            .flat_map(|r| r.reasons.iter().map(ngt_core::next::Reason::code))
+            .flat_map(|r| r.reasons.iter().map(gic_core::next::Reason::code))
             .collect()
     }
 
@@ -2364,7 +2364,7 @@ mod opinion_tests {
     /// NEX-168, so old snoozes hold and unknown never wakes one.
     #[tokio::test]
     async fn an_approval_with_no_decision_wakes_a_snooze() {
-        use ngt_core::next::{fingerprint, snooze};
+        use gic_core::next::{fingerprint, snooze};
         let before = stored("snooze-before", &[&no_opinions]).await.summary;
         let at = fingerprint(&before);
         assert!(at.ends_with("|-"), "{at}");
@@ -2389,29 +2389,29 @@ mod opinion_tests {
 
     /// The `:next` queue of `view` for `me`: as my PR, or as another's PR
     /// I reviewed (NEX-343).
-    fn next_for(view: &PrView, me: &str, mine: bool) -> ngt_core::next::NextQueue {
+    fn next_for(view: &PrView, me: &str, mine: bool) -> gic_core::next::NextQueue {
         let pr = view.summary.clone();
         let (mine, reviewed) = if mine {
             (vec![pr], vec![])
         } else {
             (vec![], vec![pr])
         };
-        let inputs = ngt_core::next::Inputs {
+        let inputs = gic_core::next::Inputs {
             mine,
             reviewed,
             details: [(
                 view.summary.id.clone(),
-                ngt_core::next::NextDetail::from(view.detail.clone().unwrap()),
+                gic_core::next::NextDetail::from(view.detail.clone().unwrap()),
             )]
             .into(),
             me: Some(me.into()),
             ..Default::default()
         };
-        ngt_core::next::derive(inputs, NOW)
+        gic_core::next::derive(inputs, NOW)
     }
 
-    fn replies(q: &ngt_core::next::NextQueue) -> Option<ngt_core::next::Replies> {
-        q.rows.first().and_then(ngt_core::next::NextRow::replies)
+    fn replies(q: &gic_core::next::NextQueue) -> Option<gic_core::next::Replies> {
+        q.rows.first().and_then(gic_core::next::NextRow::replies)
     }
 
     /// A comment by `login` (a `User`) at the end of thread `i`.
@@ -2436,7 +2436,7 @@ mod opinion_tests {
     /// sent it (NEX-318).
     #[tokio::test]
     async fn threads_that_wait_on_the_author_return_the_pr() {
-        use ngt_core::next::{Lane, Replies};
+        use gic_core::next::{Lane, Replies};
         let view = cli_14475("replies-author", &[&as_sent]).await;
         let q = next_for(&view, "BagToad", true);
         assert_eq!(codes(&q), ["threads_wait_on_me"]);
@@ -2502,7 +2502,7 @@ mod opinion_tests {
     /// put the draft in RETURNED TO YOU, before WORKING.
     #[tokio::test]
     async fn copilot_threads_count_as_bots_and_outrank_a_draft() {
-        use ngt_core::next::{Lane, Reason, Replies};
+        use gic_core::next::{Lane, Reason, Replies};
         let text = include_str!("../tests/fixtures/pr_detail_cli_14781.json");
         let view = stored_from("replies-bots", text, ("cli/cli", 14781), &[&as_sent]).await;
         let q = next_for(&view, "williammartin", true);
@@ -2525,7 +2525,7 @@ mod opinion_tests {
     /// it is compared as before and does not wake.
     #[tokio::test]
     async fn a_new_reply_wakes_a_snooze() {
-        use ngt_core::next::{fingerprint, snooze};
+        use gic_core::next::{fingerprint, snooze};
         let row = |v: &PrView| next_for(v, "BagToad", true).rows[0].clone();
         let before = row(&cli_14475("snooze-replies-before", &[&as_sent]).await);
         let at = before.fingerprint();
@@ -2552,12 +2552,12 @@ mod opinion_tests {
     }
 
     /// NEX-180: hol-guard#3537 as sent: GitHub's `null` decision under a
-    /// ruleset that asks for an approval. ngt cannot see whether a review
+    /// ruleset that asks for an approval. gic cannot see whether a review
     /// holds the merge, so auto-merge may not say "when the checks pass".
     /// With GitHub's decision, and the rest read whole, it sees all.
     #[tokio::test]
     async fn a_null_decision_under_an_approval_rule_hides_a_blocker() {
-        use ngt_core::review::MergeLine;
+        use gic_core::review::MergeLine;
         // The answer holds the first 100 of 286 checks: as if the rest
         // were read, the list is whole.
         fn whole(pr: &mut serde_json::Value) {
@@ -2586,7 +2586,7 @@ mod opinion_tests {
         };
         let no_rule = stored("sees-all-no-rule", &[&no_rule]).await;
         assert!(MergeLine::of(&no_rule).sees_all);
-        // One page of checks out of three, or rulesets cut short: ngt
+        // One page of checks out of three, or rulesets cut short: gic
         // cannot know every blocker.
         let partial = stored(
             "sees-all-partial",
@@ -2607,12 +2607,12 @@ mod opinion_tests {
 
     /// NEX-237: kyverno/kyverno#18298 (public, read 2026-10-26). Copilot
     /// code review approved, no person did, and GitHub's decision says
-    /// `APPROVED`. ngt keeps GitHub's decision and counts the approval as
+    /// `APPROVED`. gic keeps GitHub's decision and counts the approval as
     /// a bot's, from the type GitHub gives the account.
     #[test]
     fn a_copilot_approval_is_a_bots() {
-        use ngt_core::review::Bots;
-        use ngt_proto::AuthorKind;
+        use gic_core::review::Bots;
+        use gic_proto::AuthorKind;
         let v: serde_json::Value = serde_json::from_str(KYVERNO_18298).unwrap();
         let data: ByNumberData = serde_json::from_value(v["data"].clone()).unwrap();
         let d = to_record(&Host::github_com(), data.into()).unwrap().0;
@@ -2681,18 +2681,18 @@ mod opinion_tests {
     async fn the_queue_says_what_approved_the_head() {
         let at = ("kyverno/kyverno", 18298);
         let row = |v: &PrView| {
-            let inputs = ngt_core::next::Inputs {
+            let inputs = gic_core::next::Inputs {
                 review_requested: vec![v.summary.clone()],
                 details: [(
                     v.summary.id.clone(),
-                    ngt_core::next::NextDetail::from(v.detail.clone().unwrap()),
+                    gic_core::next::NextDetail::from(v.detail.clone().unwrap()),
                 )]
                 .into(),
                 ..Default::default()
             };
-            ngt_core::next::derive(inputs, NOW).rows.remove(0)
+            gic_core::next::derive(inputs, NOW).rows.remove(0)
         };
-        let facts = |r: &ngt_core::next::NextRow| {
+        let facts = |r: &gic_core::next::NextRow| {
             let a = r.approvals;
             (a.old, a.bots_only, a.why)
         };
@@ -2706,7 +2706,7 @@ mod opinion_tests {
         };
         let old = row(&stored_from("approvals-old", KYVERNO_18298, at, &[&older]).await);
         assert_eq!(facts(&old), (Some(true), Some(false), None));
-        assert_eq!(old.approval_marks(), [ngt_core::next::ApprovalMark::Old]);
+        assert_eq!(old.approval_marks(), [gic_core::next::ApprovalMark::Old]);
         let person = |pr: &mut serde_json::Value| {
             for list in ["latestReviews", "latestOpinionatedReviews"] {
                 pr[list]["nodes"][0]["author"]["__typename"] = "User".into();
@@ -2736,7 +2736,7 @@ mod opinion_tests {
         // GitHub's decision stays GitHub's.
         assert_eq!(
             d.review_now(),
-            ngt_core::review::ReviewNow::Decision(ReviewDecision::Approved)
+            gic_core::review::ReviewNow::Decision(ReviewDecision::Approved)
         );
         assert_eq!(codes(&next(&bot)), Vec::<&str>::new());
         let person = |pr: &mut serde_json::Value| {
@@ -2745,7 +2745,7 @@ mod opinion_tests {
         };
         let person = stored_from("person-approval", KYVERNO_18298, at, &[&person]).await;
         assert_eq!(codes(&next(&person)), ["ready_to_merge"]);
-        // With no decision from GitHub, ngt's own reading (NEX-168) does
+        // With no decision from GitHub, gic's own reading (NEX-168) does
         // not count a bot's approval either: not ready, and snooze sees
         // no approval. A person's approval counts.
         let undecided = |pr: &mut serde_json::Value| {
@@ -2754,7 +2754,7 @@ mod opinion_tests {
         };
         let bot = stored_from("bot-undecided", KYVERNO_18298, at, &[&undecided]).await;
         assert_eq!(codes(&next(&bot)), Vec::<&str>::new());
-        let print = ngt_core::next::fingerprint(&bot.summary);
+        let print = gic_core::next::fingerprint(&bot.summary);
         assert!(print.ends_with("|-"), "{print}");
         let person = |pr: &mut serde_json::Value| {
             undecided(pr);
@@ -2762,7 +2762,7 @@ mod opinion_tests {
         };
         let person = stored_from("person-undecided", KYVERNO_18298, at, &[&person]).await;
         assert_eq!(codes(&next(&person)), ["ready_to_merge"]);
-        let print = ngt_core::next::fingerprint(&person.summary);
+        let print = gic_core::next::fingerprint(&person.summary);
         assert!(print.ends_with("|-:1:0"), "{print}");
     }
 
@@ -2773,7 +2773,7 @@ mod opinion_tests {
     /// are bots (cli/cli#14766).
     #[test]
     fn authors_take_the_type_github_gives() {
-        use ngt_proto::AuthorKind::{Bot, User};
+        use gic_proto::AuthorKind::{Bot, User};
         let read = |text: &str| {
             let v: serde_json::Value = serde_json::from_str(text).unwrap();
             let data: ByNumberData = serde_json::from_value(v["data"].clone()).unwrap();
@@ -2849,12 +2849,12 @@ mod conversation_tests {
     }
 
     /// Store `d` in a scratch cache and read it back as the view does.
-    async fn stored(name: &str, d: PrDetailRecord) -> ngt_core::cache::PrView {
-        use ngt_core::cache::{Cache, Owner};
-        let dir = std::env::temp_dir().join(format!("ngt-github-{name}-{}", std::process::id()));
+    async fn stored(name: &str, d: PrDetailRecord) -> gic_core::cache::PrView {
+        use gic_core::cache::{Cache, Owner};
+        let dir = std::env::temp_dir().join(format!("gic-github-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let owner = Owner {
-            account: ngt_proto::AccountId {
+            account: gic_proto::AccountId {
                 host: Host::github_com(),
                 user_db_id: 1,
             },
@@ -2871,7 +2871,7 @@ mod conversation_tests {
         view
     }
 
-    /// #666: GitHub's answer to the thread page as ngt asks it now
+    /// #666: GitHub's answer to the thread page as gic asks it now
     /// (cli/cli#14952, merged; threads 2 to 7 of 7, read 2026-11-24).
     /// Each comment's `fullDatabaseId` is a string. Its number is the one
     /// `databaseId` gave for the same comment in the same hour, and in
@@ -2927,17 +2927,17 @@ mod conversation_tests {
     /// refused before the dialog. A PR in no stack still merges.
     #[tokio::test]
     async fn a_stored_stack_layer_is_never_sent_a_merge() {
-        use ngt_core::review::{MergeContext, MergeLine, MergeMethod, WriteContext, merge_how};
+        use gic_core::review::{MergeContext, MergeLine, MergeMethod, WriteContext, merge_how};
         let ctx = |line: MergeLine| WriteContext {
             head_oid: line.head.clone().unwrap(),
-            state: Some(ngt_proto::PrState::Open),
+            state: Some(gic_proto::PrState::Open),
             merge: Some(MergeContext {
                 default_method: Some(MergeMethod::Squash),
                 allowed: vec![MergeMethod::Squash],
                 ..MergeContext::default()
             }),
             line: Some(MergeLine {
-                verdict: ngt_core::merge::Verdict::Ready,
+                verdict: gic_core::merge::Verdict::Ready,
                 blockers: vec![],
                 ..line
             }),
@@ -2964,14 +2964,14 @@ mod conversation_tests {
     /// comment that names imkp1 later asks nothing.
     #[test]
     fn the_reviews_text_is_read_and_a_mention_after_my_last_word_asks_me() {
-        use ngt_core::next::asks::{AskState, of_conversation};
+        use gic_core::next::asks::{AskState, of_conversation};
         let d = record(include_str!(
             "../tests/fixtures/pr_detail_cli_13899_asked.json"
         ));
         let c = d.conversation.clone().expect("asked");
         let r = c.reviews.as_ref().expect("the reviews' text was asked");
         assert_eq!((r.reviews.len(), r.total), (3, 3));
-        let kinds: Vec<(&str, ngt_proto::AuthorKind, &str)> = r
+        let kinds: Vec<(&str, gic_proto::AuthorKind, &str)> = r
             .reviews
             .iter()
             .map(|w| {
@@ -2985,13 +2985,13 @@ mod conversation_tests {
         assert_eq!(
             kinds,
             [
-                ("BagToad", ngt_proto::AuthorKind::User, "CHANGES_REQUESTED"),
+                ("BagToad", gic_proto::AuthorKind::User, "CHANGES_REQUESTED"),
                 (
                     "copilot-pull-request-reviewer",
-                    ngt_proto::AuthorKind::Bot,
+                    gic_proto::AuthorKind::Bot,
                     "COMMENTED"
                 ),
-                ("imkp1", ngt_proto::AuthorKind::User, "COMMENTED"),
+                ("imkp1", gic_proto::AuthorKind::User, "COMMENTED"),
             ]
         );
         assert!(r.reviews[0].body.contains("@imkp1"));
@@ -3009,7 +3009,7 @@ mod conversation_tests {
 
         // The PR on 2026-07-17 at 06:00: the review text asked imkp1, and
         // imkp1 answered at 05:21; the hidden comment after asks nothing.
-        let at = |c: &mut ngt_core::cache::Conversation, t: &str| {
+        let at = |c: &mut gic_core::cache::Conversation, t: &str| {
             let t = parse_ms(t).unwrap();
             c.comments.retain(|w| w.created_at_ms < t);
             c.total = c.comments.len() as u64;
@@ -3027,7 +3027,7 @@ mod conversation_tests {
         };
         assert_eq!(
             a.by,
-            [(Some("BagToad".into()), ngt_proto::AuthorKind::User)]
+            [(Some("BagToad".into()), gic_proto::AuthorKind::User)]
         );
         // GitHub cut the comments: the words before the oldest comment
         // held are not known, and none of them is mine.
@@ -3041,7 +3041,7 @@ mod conversation_tests {
         );
         assert_eq!(of_conversation(&cut, "octocat"), AskState::NotKnown);
         // A read from before NEX-372: not known.
-        let old = ngt_core::cache::Conversation {
+        let old = gic_core::cache::Conversation {
             reviews: None,
             ..c.clone()
         };
@@ -3074,9 +3074,9 @@ mod conversation_tests {
     }
 
     /// What the last two comments of cli/cli#13899 ask BagToad.
-    fn a_late(c: &ngt_core::cache::Conversation) -> ngt_core::next::asks::Asked {
+    fn a_late(c: &gic_core::cache::Conversation) -> gic_core::next::asks::Asked {
         let last: Vec<_> = c.comments.iter().rev().take(2).rev().collect();
-        ngt_core::next::asks::Asked {
+        gic_core::next::asks::Asked {
             first_ms: last[0].created_at_ms,
             newest_ms: last[1].created_at_ms,
             by: last
@@ -3142,7 +3142,7 @@ mod conversation_tests {
         let life = d.life.expect("asked");
         assert_eq!((life.merged_at_ms, life.closed_at_ms), (None, None));
         assert_eq!(life.reviews_total, 2);
-        let got: Vec<(&str, ngt_proto::AuthorKind, bool)> = life
+        let got: Vec<(&str, gic_proto::AuthorKind, bool)> = life
             .reviews
             .iter()
             .map(|r| (r.state.as_str(), r.author_kind, r.submitted_at_ms.is_some()))
@@ -3150,8 +3150,8 @@ mod conversation_tests {
         assert_eq!(
             got,
             [
-                ("APPROVED", ngt_proto::AuthorKind::Bot, true),
-                ("CHANGES_REQUESTED", ngt_proto::AuthorKind::Bot, true),
+                ("APPROVED", gic_proto::AuthorKind::Bot, true),
+                ("CHANGES_REQUESTED", gic_proto::AuthorKind::Bot, true),
             ]
         );
         let old = record(include_str!("../tests/fixtures/pr_detail_cli_14474.json"));
@@ -3162,8 +3162,8 @@ mod conversation_tests {
     /// merged), each through the detail's mapping and `journey::of`.
     mod journey {
         use super::*;
-        use ngt_core::journey::{self, Kind, State, Why};
-        use ngt_proto::AuthorKind;
+        use gic_core::journey::{self, Kind, State, Why};
+        use gic_proto::AuthorKind;
 
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
@@ -3189,7 +3189,7 @@ mod conversation_tests {
             let v: serde_json::Value = serde_json::from_str(fixture).unwrap();
             let cut: Cut = serde_json::from_value(v["data"]["repository"]["pullRequest"].clone())
                 .expect("the journey's fields");
-            let life = ngt_core::life::Life {
+            let life = gic_core::life::Life {
                 merged_at_ms: cut.merged_at.as_deref().map(at),
                 closed_at_ms: cut.closed_at.as_deref().map(at),
                 reviews_total: cut.review_history.total_count,
@@ -3388,10 +3388,10 @@ mod conversation_tests {
             );
         }
 
-        /// An event type ngt does not know, or a time it cannot read,
+        /// An event type gic does not know, or a time it cannot read,
         /// fails the read: nothing reaches the cache.
         #[test]
-        fn an_event_ngt_cannot_read_fails_the_read() {
+        fn an_event_gic_cannot_read_fails_the_read() {
             let page = |typename: &str, at: &str| GqlJourney {
                 filtered_count: 1,
                 nodes: vec![Some(GqlJourneyItem {
@@ -3465,7 +3465,7 @@ mod conversation_tests {
         let at = |t: &str| parse_ms(t).unwrap();
         let opened = at(&cut.created_at);
         let author = cut.author.map(|a| a.login);
-        let life = ngt_core::life::Life {
+        let life = gic_core::life::Life {
             merged_at_ms: cut.merged_at.as_deref().map(at),
             closed_at_ms: None,
             journey: None,
@@ -3478,20 +3478,20 @@ mod conversation_tests {
                 .map(review)
                 .collect(),
         };
-        let first = ngt_core::life::first_reviews(&life, author.as_deref());
+        let first = gic_core::life::first_reviews(&life, author.as_deref());
         assert_eq!(
             first,
-            ngt_core::life::FirstReviews {
+            gic_core::life::FirstReviews {
                 person_at_ms: Some(at("2026-10-13T17:41:24Z")),
                 bot_at_ms: None,
                 complete: true,
             }
         );
         // The Journey line's first review (NEX-385) is the same one.
-        let journey = ngt_core::journey::of(&ngt_core::journey::Input {
+        let journey = gic_core::journey::of(&gic_core::journey::Input {
             merged_at_ms: None,
             created_at_ms: opened,
-            state: ngt_proto::PrState::Merged,
+            state: gic_proto::PrState::Merged,
             author: author.as_deref(),
             life: Some(&life),
             landing: None,
@@ -3499,7 +3499,7 @@ mod conversation_tests {
             now_ms: at("2026-11-14T00:00:00Z"),
         });
         assert_eq!(
-            journey.stage(ngt_core::journey::Kind::FirstReview).at_ms,
+            journey.stage(gic_core::journey::Kind::FirstReview).at_ms,
             Some(at("2026-10-13T17:41:24Z")),
             "not the author's"
         );
@@ -3549,7 +3549,7 @@ mod conversation_tests {
     /// names nothing: not asked.
     #[tokio::test]
     async fn each_thread_names_its_commit_and_old_answers_say_not_asked() {
-        use ngt_core::xray::{Kind, Tree, Unknown};
+        use gic_core::xray::{Kind, Tree, Unknown};
         let text = include_str!("../tests/fixtures/pr_detail_ratatui_1997.json");
         let view = stored("thread-commits", record(text)).await;
         let d = view.detail.as_ref().unwrap();
@@ -3612,13 +3612,13 @@ mod conversation_tests {
     }
 
     /// NEX-199: a real answer from the write sandbox (private, test text
-    /// only; saved 2026-10-21, after `ngt pr resolve` on one thread).
+    /// only; saved 2026-10-21, after `gic pr resolve` on one thread).
     /// GitHub gives one permission for each direction. Stored and read
     /// back, the resolved thread can be unresolved and the open one
     /// resolved, each only that way.
     #[tokio::test]
     async fn a_stored_thread_keeps_the_permission_of_each_direction() {
-        use ngt_core::review::{WriteKind, thread_refusal};
+        use gic_core::review::{WriteKind, thread_refusal};
         let d = record(include_str!(
             "../tests/fixtures/pr_detail_sandbox_9_resolved_thread.json"
         ));
@@ -3626,7 +3626,7 @@ mod conversation_tests {
         let threads = &view.detail.as_ref().unwrap().threads;
         let find = |id: &str| threads.iter().find(|t| t.node_id == id).unwrap();
         let (resolved, open) = (find("PRRT_kwDOU-ySdc6ux9VE"), find("PRRT_kwDOU-ySdc6ux9SS"));
-        let facts = |t: &ngt_core::cache::ThreadRecord| {
+        let facts = |t: &gic_core::cache::ThreadRecord| {
             (t.is_resolved, t.viewer_can_resolve, t.viewer_can_unresolve)
         };
         assert_eq!(facts(resolved), (true, Some(false), Some(true)));
@@ -3644,7 +3644,7 @@ mod pending_tests {
 
     /// cli/cli#15152, read live on 2026-11-25 by `BY_NUMBER` (#676):
     /// the account had no pending review there, so GitHub gave an empty
-    /// list. ngt may not start a review to record one: the other cases
+    /// list. gic may not start a review to record one: the other cases
     /// change the real answer's values, in GitHub's shape
     /// (`PullRequestReview`: `id`, `createdAt`, `updatedAt`,
     /// `comments.totalCount`).
@@ -3678,7 +3678,7 @@ mod pending_tests {
         }]));
         assert_eq!(
             read(&v).unwrap().pending_review,
-            Some(Some(ngt_core::cache::PendingReviewRecord {
+            Some(Some(gic_core::cache::PendingReviewRecord {
                 id: "PRR_kwDODKw3uc7unsent".into(),
                 comments: 3,
                 created_at_ms: parse_ms("2026-11-23T10:00:00Z").unwrap(),
@@ -3696,7 +3696,7 @@ mod pending_tests {
     }
 
     #[test]
-    fn an_unsent_review_ngt_cannot_read_fails_the_read() {
+    fn an_unsent_review_gic_cannot_read_fails_the_read() {
         let v = with_pending(serde_json::json!([{
             "id": "PRR_kwDODKw3uc7unsent",
             "createdAt": "yesterday",

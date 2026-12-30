@@ -14,11 +14,11 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use ngt_proto::Host;
+use gic_proto::Host;
 
 use crate::{Error, Result};
 
-/// The most of a git config file ngt reads; a real one is a few KB.
+/// The most of a git config file gic reads; a real one is a few KB.
 const CONFIG_CAP: u64 = 1024 * 1024;
 
 /// A repo for a bare PR number, and where it came from.
@@ -517,7 +517,7 @@ mod tests {
     /// A checkout in a test folder: `.git/config` with `config`.
     fn checkout(name: &str, config: &str) -> PathBuf {
         let root =
-            std::env::temp_dir().join(format!("ngt-local-repo-{name}-{}", std::process::id()));
+            std::env::temp_dir().join(format!("gic-local-repo-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join(".git")).unwrap();
         std::fs::create_dir_all(root.join("src/deep")).unwrap();

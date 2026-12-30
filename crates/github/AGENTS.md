@@ -173,7 +173,7 @@ actionable.
   never an error (NEX-95): `statusCheckRollup` and `status` are `null`,
   `checkSuites.totalCount` is 0, REST check-runs, check-suites and
   `actions/runs?head_sha=` give `total_count: 0`, and the combined
-  `/status` says `pending` with 0 statuses (ngt does not read it).
+  `/status` says `pending` with 0 statuses (gic does not read it).
   Before the change, GitHub kept CI for about 400 days; older commits
   already answer like this (cli/cli, kubernetes). On 2026-10-01 at
   11:00 UTC no public repo had lost CI younger than that yet. The
@@ -289,7 +289,7 @@ actionable.
   of 50 (cli/cli, NEX-162). Time a field with real queries, not only a
   `dryRun`.
 - The runs list gives only a run's newest attempt. "Passed on retry"
-  needs the failed attempt ngt stored before the re-run
+  needs the failed attempt gic stored before the re-run
   (`workflow_runs.failed_attempt`); never infer it from `run_attempt >
   1` alone (NEX-162).
 - Size and conflicts (NEX-160): a dry run of 1 point says nothing about
@@ -308,7 +308,7 @@ actionable.
   changes nothing (`write::old_copy`). Old copies cannot be fetched on
   demand: test with a real list cut for an earlier date range.
 - `viewerViewedState` is per viewer and per head: show marks only when
-  their `head_oid` is the diff's head. ngt may not set marks to record a
+  their `head_oid` is the diff's head. gic may not set marks to record a
   fixture (read-only): the VIEWED and DISMISSED cases change values of
   a real answer in the test.
 - GitHub hides ("minimizes") comments often: bots minimize their old
@@ -321,7 +321,7 @@ actionable.
   events (IDs and fields) as the full list on that ref. 30 days of
   microsoft/vscode: about 107 pages for every ref (60 pages reached 16.9
   days), 17 pages for `main` alone; cli/cli: 3 pages. `time_period=month`
-  ends the list at 30 days. ngt reads the full list: the activity feed
+  ends the list at 30 days. gic reads the full list: the activity feed
   shows every ref. Older events get new insertion numbers, so they count
   as new since my last look when in the window.
 - File lists (NEX-173): `files(first: 100)` on 50 PRs in `nodes(ids:)`
@@ -339,7 +339,7 @@ actionable.
   holds `status`, `ahead_by`, `behind_by` and `merge_base_commit` but no
   `files` (only page 1 has them: up to 300 files, 2.7 MB on big repos),
   also when page 2 has no commit. Undocumented: a fixture and the weekly
-  contract guard it, and ngt falls back to page 1 (NEX-233). A head that
+  contract guard it, and gic falls back to page 1 (NEX-233). A head that
   is its own merge base is in the base (a merged PR): its base is not
   known. github.com's web compare takes two dots (`compare/a..b`), as
   its own force-push links do. The merge base's tree is in the answer
@@ -376,7 +376,7 @@ actionable.
   answers `{"total_count":0,"jobs":[]}` (microsoft/vscode 39774020435):
   that is an answer, not a failed read. git/git's 47 jobs are 118 KB and
   took GitHub 2.4 to 5.1 s, with `gh api` too: the wait is the host's.
-  ngt reads `attempts/{n}/jobs` (NEX-304): the jobs of that attempt
+  gic reads `attempts/{n}/jobs` (NEX-304): the jobs of that attempt
   alone, each with `run_attempt` n, also after a re-run of the failed
   jobs (astral-sh/uv 45260941876: 71 jobs in attempt 1 and in 3).
 
@@ -423,7 +423,7 @@ actionable.
   cli/cli 50 in about 2 s. A batch size that suits one repo times out
   in another: `push_prs` halves the repo's size after a timeout, and
   `GitHub::push_batch` keeps it for the session. To find which query
-  timed out, send ngt's own query text with `gh api graphql --input`.
+  timed out, send gic's own query text with `gh api graphql --input`.
 - A push read asks the branch's PRs first, and the commit lookup only
   for the pushes the branch rule links to no PR (NEX-367, 30 days on
   2026-11-12). The branch query costs about 0.07 s per branch on bun
@@ -579,7 +579,7 @@ actionable.
   also found that the row's `comments { totalCount }` and the detail's
   `comments(last: 100)` conflict in one query (alias one).
   GitHub's issue search answers 0 rows, with no error, for
-  `closed:>@today-30d`: ngt sends UTC dates (`issues::Tab::search_query`).
+  `closed:>@today-30d`: gic sends UTC dates (`issues::Tab::search_query`).
   `closedByPullRequestsReferences` lists PRs of other repos too (uv-dev
   for uv#23202). The row reads 3 of them with `orderByState: true`
   ("ordered by state", the schema says no more; valid on github.com,
@@ -672,7 +672,7 @@ actionable.
   `PullRequestReviewComment`, `PullRequestReview` and `PullRequest`.
   It is not deprecated on `IssueComment`, `Issue`, `Repository`,
   `CheckRun`, `App`, `User`, `Bot` or `CommitComment`: leave those.
-  ngt asks a review comment's `fullDatabaseId` (`threads.graphql`): a
+  gic asks a review comment's `fullDatabaseId` (`threads.graphql`): a
   BigInt, which GitHub sends as a string of digits, with the same
   number (159 comments compared live, all above 2^31; some above 2^32).
   github.com, GHE.com and GHES 3.19 to 3.23 have it, so one document
@@ -697,7 +697,7 @@ actionable.
   (GitHub shows it to its writer alone), with `id`, `createdAt`,
   `updatedAt` and `comments { totalCount }`. In the detail it adds no
   point (1 before and after, dry run) and no time we could measure.
-  ngt may not start a review to record one: the fixture has `nodes:
+  gic may not start a review to record one: the fixture has `nodes:
   []`, and the tests change its values. A fixture recorded by another
   account can hold that account's pending review: check it before you
   keep the file.
@@ -737,7 +737,7 @@ actionable.
   alone is `Provider::default_tip`. A new call site of `.graphql` needs
   its document in `documents.rs` (both lists), and a new fixture a
   `contract.rs` case.
-- A gh token can expire while ngt runs (#1020, gh 2.108 from
+- A gh token can expire while gic runs (#1020, gh 2.108 from
   2026-12-16). `Client::renewed` asks gh for the new one after a 401 on
   any read, so no caller needs its own code for it. It takes only a
   token of the same user ID and scopes, and asks at most once per

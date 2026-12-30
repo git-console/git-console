@@ -42,7 +42,7 @@
 //! NEX-296 (founder decision D2, 2026-11-03): `/` filters the diff as the
 //! list's `/` filters rows. It searches the text shown (code, hunk
 //! sections, paths and thread text) with the list's smart case, in the
-//! session's worker (`ngt_core::diff::find`). Only hunks with a match
+//! session's worker (`gic_core::diff::find`). Only hunks with a match
 //! show; the others fold to their heads, and files without one fold to
 //! one line at the end. No thread is hidden: a file with a thread stays,
 //! and threads show under their folded heads. Esc shows them all again,
@@ -61,21 +61,21 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ngt_core::cache::{CommentRecord, PrSummary, ThreadRecord};
-use ngt_core::diff::find::{self, Found, Mark};
-use ngt_core::diff::moves::Checked;
-use ngt_core::diff::order::Order;
-use ngt_core::diff::rows::{DiffRows, Inner, Layout as Rows, Row, TreeNode};
-use ngt_core::diff::{
+use gic_core::cache::{CommentRecord, PrSummary, ThreadRecord};
+use gic_core::diff::find::{self, Found, Mark};
+use gic_core::diff::moves::Checked;
+use gic_core::diff::order::Order;
+use gic_core::diff::rows::{DiffRows, Inner, Layout as Rows, Row, TreeNode};
+use gic_core::diff::{
     FileDiff, FileStatus, FileText, LineKind, Span as HunkSpan, Viewed, ViewedFiles,
 };
-use ngt_core::review::{self, WriteKind};
-use ngt_core::session::{Command, Update};
-use ngt_core::syntax::{Colour, LineColours, paint};
-use ngt_core::web::Page;
-use ngt_core::xray::compare::Size;
-use ngt_core::xray::version_diff::Kind;
-use ngt_proto::PrId;
+use gic_core::review::{self, WriteKind};
+use gic_core::session::{Command, Update};
+use gic_core::syntax::{Colour, LineColours, paint};
+use gic_core::web::Page;
+use gic_core::xray::compare::Size;
+use gic_core::xray::version_diff::Kind;
+use gic_proto::PrId;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
@@ -726,7 +726,7 @@ struct Drawn<'a> {
 #[derive(Debug, Default)]
 struct Commits {
     /// The PR's commits, oldest first, from the first answer.
-    steps: Arc<Vec<ngt_core::xray::commit_diff::Step>>,
+    steps: Arc<Vec<gic_core::xray::commit_diff::Step>>,
     /// The commit shown; `None` until the first comes, while the PR's
     /// diff still shows.
     at: Option<usize>,
@@ -767,11 +767,11 @@ struct Since {
     /// The answer is on its way; the whole PR shows meanwhile.
     reading: bool,
     /// How the two heads relate, once the rows show.
-    how: Option<ngt_core::xray::compare::How>,
+    how: Option<gic_core::xray::compare::How>,
     /// What GitHub said came after my review, when read for this range.
-    pushes: Option<ngt_core::xray::since::Pushes>,
+    pushes: Option<gic_core::xray::since::Pushes>,
     /// The range cannot be told: why. The whole PR shows.
-    not_known: Option<ngt_core::xray::since::NotKnown>,
+    not_known: Option<gic_core::xray::since::NotKnown>,
     /// The PR's diff to go back to, and whether it is for the PR's head;
     /// a newer one that comes meanwhile takes its place.
     pr: Option<(Arc<DiffRows>, bool)>,
@@ -830,13 +830,13 @@ pub type FilePicks = Rc<RefCell<Memories<PrId, String>>>;
 /// The Viewed marks the user set with `V` and did not send yet (NEX-297),
 /// per PR. The app owns them and shares them with each diff it opens: a
 /// diff that leaves and comes back shows them again. Only in memory: a
-/// mark is GitHub's, and ngt holds none of its own.
+/// mark is GitHub's, and gic holds none of its own.
 pub type WaitingMarks = Rc<RefCell<HashMap<PrId, Waiting>>>;
 
 /// A PR's marks that wait, for the head whose files the user read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Waiting {
-    pub pr_ref: ngt_proto::PrRef,
+    pub pr_ref: gic_proto::PrRef,
     /// The PR's host ID.
     pub node_id: String,
     pub head_oid: String,
@@ -847,8 +847,8 @@ pub struct Waiting {
 }
 
 impl Waiting {
-    pub fn plan(&self, pr: &PrId) -> ngt_core::viewed::Plan {
-        ngt_core::viewed::Plan {
+    pub fn plan(&self, pr: &PrId) -> gic_core::viewed::Plan {
+        gic_core::viewed::Plan {
             pr: pr.clone(),
             pr_ref: self.pr_ref.clone(),
             node_id: self.node_id.clone(),
@@ -856,7 +856,7 @@ impl Waiting {
             marks: self
                 .marks
                 .iter()
-                .map(|(path, viewed)| ngt_core::viewed::Mark {
+                .map(|(path, viewed)| gic_core::viewed::Mark {
                     path: path.clone(),
                     viewed: *viewed,
                 })
@@ -1049,14 +1049,14 @@ impl Shown {
 /// code. It has no fields and offers no values.
 pub struct DiffText;
 
-impl ngt_core::filter::Fields for DiffText {
-    const FIELDS: &'static [ngt_core::filter::Field] = &[];
+impl gic_core::filter::Fields for DiffText {
+    const FIELDS: &'static [gic_core::filter::Field] = &[];
     const AT: &'static str = "";
     const LITERAL: bool = true;
-    fn plain(&self, _: &ngt_core::filter::Needle) -> bool {
+    fn plain(&self, _: &gic_core::filter::Needle) -> bool {
         false
     }
-    fn text(&self, _: &str, _: &ngt_core::filter::Needle) -> Option<bool> {
+    fn text(&self, _: &str, _: &gic_core::filter::Needle) -> Option<bool> {
         None
     }
     fn facet_texts<'a>(&'a self, _: &str, _: &mut Vec<std::borrow::Cow<'a, str>>) {}
@@ -1133,7 +1133,7 @@ struct MarksSaid {
     files: usize,
     /// Files with no mark.
     not_known: usize,
-    /// ngt read the mark of every file GitHub lists; else the count is a
+    /// gic read the mark of every file GitHub lists; else the count is a
     /// floor (`ViewedFiles::complete`).
     whole: bool,
     /// The time of the oldest mark, when it is more than a minute older
@@ -1177,7 +1177,7 @@ pub struct DiffView {
     text_misfit: HashSet<String>,
     /// A versions diff as its last step left it (NEX-347): per file, what
     /// it compares, whether it is read yet, and its text.
-    compared: Option<Arc<ngt_core::xray::compare_diff::WholeDiff>>,
+    compared: Option<Arc<gic_core::xray::compare_diff::WholeDiff>>,
     /// Where a versions diff tells its opener the file it left on.
     left_at: Option<FileAt>,
     /// The file not read yet that the user moved to, as last told to the
@@ -1273,7 +1273,7 @@ pub struct DiffView {
     since: Option<Since>,
     /// The head of this diff I looked at before it opened (NEX-299), as
     /// the session kept it: the first answer holds. `None`: not told yet.
-    looked_before: Option<Option<ngt_core::seen::Looked>>,
+    looked_before: Option<Option<gic_core::seen::Looked>>,
     /// Each thread's original commit, from the PR's detail: in commit
     /// steps a thread shows in its own commit.
     thread_commits: BTreeMap<String, Option<String>>,
@@ -1286,7 +1286,7 @@ pub struct DiffView {
     viewed_error: Option<String>,
     /// The marks `V` set that were not sent yet (NEX-297).
     waiting: WaitingMarks,
-    /// ngt sends no writes: `V` is not offered.
+    /// gic sends no writes: `V` is not offered.
     read_only: bool,
     /// Files asked for syntax colour for this diff, while in view
     /// (NEX-72), and read ahead (NEX-156).
@@ -1381,7 +1381,7 @@ pub struct DiffView {
 }
 
 /// Who wrote a thread's comment, as its row says it.
-fn comment_author(c: &ngt_core::cache::CommentRecord, me: Option<&str>) -> String {
+fn comment_author(c: &gic_core::cache::CommentRecord, me: Option<&str>) -> String {
     super::text::author(c.author_login.as_deref(), c.author_kind, me)
 }
 
@@ -2791,7 +2791,7 @@ impl DiffView {
     }
 
     /// The commit shown in commit steps (NEX-258).
-    fn shown_commit(&self) -> Option<&ngt_core::xray::commit_diff::Step> {
+    fn shown_commit(&self) -> Option<&gic_core::xray::commit_diff::Step> {
         let c = self.commit.as_ref()?;
         c.steps.get(c.at?)
     }
@@ -2947,8 +2947,8 @@ impl DiffView {
     /// The change since my review came (NEX-299): its rows replace the
     /// PR's, which wait for `i` or Esc; or the whole PR stays and the
     /// header says why the range is not known.
-    fn take_since(&mut self, since: &ngt_core::xray::since::Since) {
-        use ngt_core::xray::since::Shown;
+    fn take_since(&mut self, since: &gic_core::xray::since::Since) {
+        use gic_core::xray::since::Shown;
         let (pr, current, hunks) = (self.diff.clone(), self.current, self.hunk_ids.clone());
         let Some(s) = self.since.as_mut() else {
             return;
@@ -3785,7 +3785,7 @@ impl DiffView {
         };
         let file = &d.files()[i];
         let path = file.previous_path.as_ref().unwrap_or(&file.path);
-        let ask = ngt_core::xray::line::Ask {
+        let ask = gic_core::xray::line::Ask {
             id: self.id().clone(),
             head: d.diff.head_oid.clone(),
             base: d.diff.base_oid.clone(),
@@ -4027,7 +4027,7 @@ impl DiffView {
                 let Some(i) = d.files().iter().position(|f| f.path == colours.path) else {
                     return;
                 };
-                let Some(start) = ngt_core::xray::compare_diff::rows_start(&d, i) else {
+                let Some(start) = gic_core::xray::compare_diff::rows_start(&d, i) else {
                     return;
                 };
                 let end = d.file_rows.get(i + 1).copied().unwrap_or(d.rows.len());
@@ -4485,7 +4485,7 @@ impl DiffView {
         } else {
             let who = super::text::author(
                 step.author.as_deref(),
-                ngt_proto::AuthorKind::Unknown,
+                gic_proto::AuthorKind::Unknown,
                 // It can be a git name, who the viewer never is.
                 None,
             );
@@ -4544,7 +4544,7 @@ impl DiffView {
     /// GitHub said came between, how the heads relate, the files and
     /// lines, and the key back. Threads not in the range are counted.
     fn since_header(&self, ctx: &Ctx<'_>, pane: bool) -> Option<Line<'static>> {
-        use ngt_core::xray::compare::How;
+        use gic_core::xray::compare::How;
         let s = self.since.as_ref()?;
         let how = s.how?;
         let d = &self.diff.as_ref()?.diff;
@@ -4986,7 +4986,7 @@ impl DiffView {
             ),
             Row::Note(text) => {
                 let mut spans = super::form::says(text, &[], t).spans;
-                // NEX-300: lines GitHub counts and ngt does not have.
+                // NEX-300: lines GitHub counts and gic does not have.
                 let counted = self.file_of_row(at).is_some_and(|i| {
                     self.versions.is_none()
                         && self
@@ -5139,11 +5139,11 @@ impl DiffView {
         } else {
             (m.old, m.new, "to")
         };
-        let range = |s: ngt_core::diff::moves::Side| match s.last {
+        let range = |s: gic_core::diff::moves::Side| match s.last {
             last if last == s.first => s.first.to_string(),
             last => format!("{}-{last}", s.first),
         };
-        let lines = |s: ngt_core::diff::moves::Side| {
+        let lines = |s: gic_core::diff::moves::Side| {
             let what = if s.last == s.first { "line" } else { "lines" };
             format!("{what} {}", range(s))
         };
@@ -5678,7 +5678,7 @@ impl DiffView {
         };
         let first = th.comments.first();
         let who = first.map_or_else(
-            || ngt_core::text::UNKNOWN_AUTHOR.to_owned(),
+            || gic_core::text::UNKNOWN_AUTHOR.to_owned(),
             |c| comment_author(c, ctx.me),
         );
         let age = first.map_or(String::new(), |c| {
@@ -5754,7 +5754,7 @@ impl DiffView {
         let comment = |c: &usize| self.list[k].comments.get(*c);
         let who = |c: &usize| {
             comment(c).map_or_else(
-                || ngt_core::text::UNKNOWN_AUTHOR.to_owned(),
+                || gic_core::text::UNKNOWN_AUTHOR.to_owned(),
                 |c| comment_author(c, ctx.me),
             )
         };
@@ -6742,7 +6742,7 @@ fn hunk_ids(d: &DiffRows) -> Vec<HunkId> {
             let next = (r + 1..end)
                 .find(|k| matches!(d.rows[*k], Row::Hunk(_)))
                 .unwrap_or(end);
-            let lines: Vec<&ngt_core::diff::rows::LineRow> = (r + 1..next)
+            let lines: Vec<&gic_core::diff::rows::LineRow> = (r + 1..next)
                 .filter_map(|k| match &d.rows[k] {
                     Row::Line(l) => Some(l),
                     _ => None,
@@ -7076,7 +7076,7 @@ fn starts(text: &str, room: usize) -> Vec<(usize, usize)> {
 
 /// Step `i` of an unfolded thread's lines (NEX-205, #744), put after
 /// `out`: who wrote comment `i`, then its text wrapped to `room`, cleaned;
-/// a comment GitHub hid says so, without its text. When ngt read fewer
+/// a comment GitHub hid says so, without its text. When gic read fewer
 /// comments than the thread has, the last step adds a line that says how
 /// many. The steps `0..steps(th)` in order are the thread's lines. Gives
 /// the bytes it counts toward a frame's share: the comment's, and 64 for
@@ -7112,7 +7112,7 @@ fn steps(th: &ThreadRecord) -> usize {
 fn comment_lines(comment: &CommentRecord, c: usize, room: usize, out: &mut Vec<TextLine>) {
     out.push(TextLine::Author(c));
     // NEX-243: code blocks that hold hidden characters say so.
-    let blocks = ngt_core::markdown::hidden_code(&comment.body);
+    let blocks = gic_core::markdown::hidden_code(&comment.body);
     let mut next = 0;
     for (i, line) in comment.body.trim_end().lines().enumerate() {
         while let Some(b) = blocks.get(next).filter(|b| b.start <= i) {
@@ -7585,7 +7585,7 @@ impl Component for DiffView {
                 self.node_id.is_some() && super::pr_detail::offered(WriteKind::Approve, &self.pr)
             }
             COMMENT => self.node_id.is_some(),
-            // For the head the PR has, as far as ngt knows (NEX-297).
+            // For the head the PR has, as far as gic knows (NEX-297).
             MARK => {
                 !self.read_only
                     && self.node_id.is_some()
@@ -7636,7 +7636,7 @@ impl Component for DiffView {
         // The `/` input takes the keys while it has them (NEX-296).
         if self.search.as_ref().is_some_and(FilterLine::editing) {
             let on = self.found().is_some();
-            let values = ngt_core::complete::Values::default();
+            let values = gic_core::complete::Values::default();
             let step = match self.search.as_mut() {
                 Some(q) => q.key(key, &values),
                 None => filter_line::Step::Kept,
@@ -7864,14 +7864,14 @@ impl Component for DiffView {
             // New line comments belong in the browser (founder,
             // 2026-09-25).
             // GitHub's compare of the two versions: a link to one file in
-            // it needs a SHA-256 of its path, which ngt has no crate for.
+            // it needs a SHA-256 of its path, which gic has no crate for.
             (PATH, _) => {
                 let Some(i) = self.file_here() else {
                     self.note("no file on screen");
                     return Action::Consumed;
                 };
                 let path = self.files()[i].path.clone();
-                return match ngt_core::xray::path::Ask::new(&self.pr.pr_ref.full_name, &path, None)
+                return match gic_core::xray::path::Ask::new(&self.pr.pr_ref.full_name, &path, None)
                 {
                     Ok(ask) => Action::Push(Box::new(super::xray_path::PathView::new(ask))),
                     Err(e) => {
@@ -8253,7 +8253,7 @@ impl Component for DiffView {
                     frame,
                     input,
                     ctx.theme,
-                    &ngt_core::complete::Values::default(),
+                    &gic_core::complete::Values::default(),
                 );
                 frame.render_widget(
                     crate::components::text::Row(Line::styled(count, ctx.theme.warn)),
@@ -8280,15 +8280,15 @@ impl Component for DiffView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ngt_core::config::IconSet;
+    use gic_core::config::IconSet;
 
     impl Lines {
         fn to_vec(&self) -> Vec<TextLine> {
             self.pieces.iter().flat_map(|p| p.iter().cloned()).collect()
         }
     }
-    use ngt_core::diff::{FileStatus, PrDiff};
-    use ngt_proto::{Host, PrRef, PrState};
+    use gic_core::diff::{FileStatus, PrDiff};
+    use gic_proto::{Host, PrRef, PrState};
 
     fn pr() -> PrSummary {
         PrSummary {
@@ -8304,7 +8304,7 @@ mod tests {
             },
             title: "t".into(),
             author_login: None,
-            author_kind: ngt_proto::AuthorKind::User,
+            author_kind: gic_proto::AuthorKind::User,
             state: PrState::Open,
             is_draft: false,
             labels: vec![],
@@ -8533,12 +8533,12 @@ mod tests {
     #[test]
     fn a_new_order_keeps_the_failure_and_the_colour() {
         let run = || {
-            Some(vec![ngt_core::syntax::Run {
+            Some(vec![gic_core::syntax::Run {
                 start: 0,
                 end: 1,
                 colour: Colour {
                     index: Some(3),
-                    role: ngt_core::syntax::Role::Type,
+                    role: gic_core::syntax::Role::Type,
                 },
             }])
         };
@@ -8640,7 +8640,7 @@ mod tests {
     fn hunks_on_screen_are_seen_and_u_goes_to_the_next_unseen() {
         use ratatui::Terminal;
         use ratatui::backend::TestBackend;
-        let theme = crate::theme::Theme::new(ngt_core::config::IconSet::Unicode, false);
+        let theme = crate::theme::Theme::new(gic_core::config::IconSet::Unicode, false);
         // Each screen stays long enough to count (NEX-295): a frame, and
         // one more `SEEN_AFTER_MS` later.
         let clock = Cell::new(0);
@@ -8666,7 +8666,7 @@ mod tests {
             term.backend().to_string()
         };
         let hash = |path: &str, lines: &[(char, &str)]| {
-            ngt_core::seen::hunk_hash(path, lines.iter().copied())
+            gic_core::seen::hunk_hash(path, lines.iter().copied())
         };
         let a = hash("a.rs", &[(' ', "x"), ('-', "y"), ('+', "z")]);
         let b = hash("b.rs", &[('-', "p"), ('+', "q")]);
@@ -8721,9 +8721,9 @@ mod tests {
     fn the_tree_shows_each_files_seen_hunks() {
         use ratatui::Terminal;
         use ratatui::backend::TestBackend;
-        let theme = crate::theme::Theme::new(ngt_core::config::IconSet::Unicode, false);
+        let theme = crate::theme::Theme::new(gic_core::config::IconSet::Unicode, false);
         let mut v = view();
-        let a = ngt_core::seen::hunk_hash("a.rs", [(' ', "x"), ('-', "y"), ('+', "z")]);
+        let a = gic_core::seen::hunk_hash("a.rs", [(' ', "x"), ('-', "y"), ('+', "z")]);
         v.update(&Update::DiffSeen {
             id: v.id().clone(),
             hunks: vec![a],
@@ -8764,7 +8764,7 @@ mod tests {
     fn a_jump_past_a_long_hunk_does_not_see_it() {
         use ratatui::Terminal;
         use ratatui::backend::TestBackend;
-        let theme = crate::theme::Theme::new(ngt_core::config::IconSet::Unicode, false);
+        let theme = crate::theme::Theme::new(gic_core::config::IconSet::Unicode, false);
         // Each screen stays long enough to count (NEX-295).
         let clock = Cell::new(0);
         let draw = |v: &DiffView| {
@@ -8832,7 +8832,7 @@ mod tests {
     fn the_file_in_view_keeps_its_header() {
         use ratatui::Terminal;
         use ratatui::backend::TestBackend;
-        let theme = crate::theme::Theme::new(ngt_core::config::IconSet::Unicode, false);
+        let theme = crate::theme::Theme::new(gic_core::config::IconSet::Unicode, false);
         let screen = |v: &DiffView| {
             let mut term = Terminal::new(TestBackend::new(60, 5)).unwrap();
             let links = crate::components::Links::default();
@@ -8909,7 +8909,7 @@ mod tests {
         for _ in 0..30 {
             press(&mut v, KeyCode::Down);
         }
-        let theme = crate::theme::Theme::new(ngt_core::config::IconSet::Unicode, false);
+        let theme = crate::theme::Theme::new(gic_core::config::IconSet::Unicode, false);
         let links = crate::components::Links::default();
         let selection = Cell::new(None);
         let ctx = Ctx {
@@ -9029,10 +9029,10 @@ mod tests {
             comments: texts
                 .iter()
                 .enumerate()
-                .map(|(i, t)| ngt_core::cache::CommentRecord {
+                .map(|(i, t)| gic_core::cache::CommentRecord {
                     db_id: i as u64,
                     author_login: Some("lena".into()),
-                    author_kind: ngt_proto::AuthorKind::User,
+                    author_kind: gic_proto::AuthorKind::User,
                     body: (*t).into(),
                     created_at_ms: 0,
                     published_at_ms: None,
@@ -9104,7 +9104,7 @@ mod tests {
             false,
             &["```suggestion\n    let z = 1;\n```"],
         )]);
-        let theme = crate::theme::Theme::new(ngt_core::config::IconSet::Unicode, false);
+        let theme = crate::theme::Theme::new(gic_core::config::IconSet::Unicode, false);
         let links = super::super::Links::default();
         let selection = Cell::new(None);
         let ctx = Ctx {
@@ -9249,7 +9249,7 @@ mod tests {
     #[test]
     fn a_line_counted_as_one_row_is_drawn_in_one_row() {
         for unit in super::super::text::HOSTILE {
-            let text = ngt_core::text::shown_code(&unit.repeat(3));
+            let text = gic_core::text::shown_code(&unit.repeat(3));
             for room in 1..=64 {
                 match Pieces::of(&text, room) {
                     Pieces::Rows(1) => assert!(width(&text) <= room, "{text:?} in {room}"),
@@ -9299,7 +9299,7 @@ mod tests {
         assert!(matches!(sent, Action::Send(Command::DiffWrap(false))));
         assert_eq!(wraps(&v), 0);
         assert!(v.available(SIDEWAYS));
-        let mut prefs = ngt_core::prefs::Prefs::default();
+        let mut prefs = gic_core::prefs::Prefs::default();
         v.update(&Update::Prefs(prefs.clone()));
         assert_eq!(wraps(&v), 2, "the saved choice: wrap");
         prefs.diff_no_wrap = true;
@@ -9340,7 +9340,7 @@ mod tests {
             assert_eq!(wraps.len(), WRAP_ROWS - 1, "{lead:?}");
             let l = v.drawn(2);
             assert_eq!(l.kind, LineKind::Added, "the line");
-            let theme = crate::theme::Theme::new(ngt_core::config::IconSet::Unicode, false);
+            let theme = crate::theme::Theme::new(gic_core::config::IconSet::Unicode, false);
             let links = super::super::Links::default();
             let selection = Cell::new(None);
             let ctx = Ctx {
@@ -9454,12 +9454,12 @@ mod tests {
     #[test]
     fn a_file_takes_colour_on_every_line_or_none() {
         let run = || {
-            Some(vec![ngt_core::syntax::Run {
+            Some(vec![gic_core::syntax::Run {
                 start: 0,
                 end: 1,
                 colour: Colour {
                     index: Some(3),
-                    role: ngt_core::syntax::Role::Type,
+                    role: gic_core::syntax::Role::Type,
                 },
             }])
         };
@@ -10047,7 +10047,7 @@ mod tests {
         let mut v = gapped(SPLIT_FROM);
         press(&mut v, KeyCode::Char('E'));
         v.update(&text_of("m.rs", &head_text()));
-        let theme = crate::theme::Theme::new(ngt_core::config::IconSet::Unicode, false);
+        let theme = crate::theme::Theme::new(gic_core::config::IconSet::Unicode, false);
         let links = crate::components::Links::default();
         let selection = Cell::new(None);
         let ctx = Ctx {
@@ -10278,9 +10278,9 @@ mod tests {
     /// stays at the top. A thread's line, or a key first, wins.
     #[test]
     fn a_diff_resumes_at_the_first_hunk_not_seen() {
-        let a = ngt_core::seen::hunk_hash("a.rs", [(' ', "x"), ('-', "y"), ('+', "z")]);
-        let b = ngt_core::seen::hunk_hash("b.rs", [('-', "p"), ('+', "q")]);
-        let c = ngt_core::seen::hunk_hash("c.rs", [('-', "m"), ('+', "n")]);
+        let a = gic_core::seen::hunk_hash("a.rs", [(' ', "x"), ('-', "y"), ('+', "z")]);
+        let b = gic_core::seen::hunk_hash("b.rs", [('-', "p"), ('+', "q")]);
+        let c = gic_core::seen::hunk_hash("c.rs", [('-', "m"), ('+', "n")]);
         let seen = |v: &mut DiffView, hunks: Vec<u64>| {
             let id = v.id().clone();
             v.update(&Update::DiffSeen { id, hunks });
@@ -10384,8 +10384,8 @@ mod tests {
     /// that does not move says nothing.
     #[test]
     fn a_new_head_resumes_again() {
-        let a = ngt_core::seen::hunk_hash("a.rs", [(' ', "x"), ('-', "y"), ('+', "z")]);
-        let b = ngt_core::seen::hunk_hash("b.rs", [('-', "p"), ('+', "q")]);
+        let a = gic_core::seen::hunk_hash("a.rs", [(' ', "x"), ('-', "y"), ('+', "z")]);
+        let b = gic_core::seen::hunk_hash("b.rs", [('-', "p"), ('+', "q")]);
         let seen = |v: &mut DiffView, hunks: Vec<u64>| {
             let id = v.id().clone();
             v.update(&Update::DiffSeen { id, hunks });
@@ -11358,7 +11358,7 @@ mod tests {
             }
             out.push(TextLine::Author(c));
             // NEX-243: code blocks that hold hidden characters say so.
-            let blocks = ngt_core::markdown::hidden_code(&comment.body);
+            let blocks = gic_core::markdown::hidden_code(&comment.body);
             let mut next = 0;
             for (i, line) in comment.body.trim_end().lines().enumerate() {
                 while let Some(b) = blocks.get(next).filter(|b| b.start <= i) {

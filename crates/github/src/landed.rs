@@ -13,12 +13,12 @@
 //! `tip...tag`: the reverse order (`tag...tip`) lists the files of every
 //! change since the tag (835 KB on cli/cli against 10 KB).
 
-use ngt_core::events::{PrRead, PushPr, PushPrs, PushToRead};
-use ngt_core::landed::{
+use gic_core::events::{PrRead, PushPr, PushPrs, PushToRead};
+use gic_core::landed::{
     BranchPoints, ClosesRead, CommitPr, HistoryPage, MainCommit, MainHistory, MergedPr, MergedPrs,
     PrCloses, PrFacts, PrLink, PrSize, RunsPage, Tag, TagList, TagSource, WorkflowRun, revert_read,
 };
-use ngt_core::{Error, Result};
+use gic_core::{Error, Result};
 use serde::Deserialize;
 
 use crate::client::{Client, Conditional};
@@ -255,7 +255,7 @@ pub const COMMITS_PER_QUERY: usize = 24;
 /// Runs per page. GitHub builds the whole page before it compares the
 /// ETag: a 304 of 100 runs took 2.4 to 2.9 s, of 1 run 0.6 s (bun, uv,
 /// 2026-11-11). `exclude_pull_requests=true` makes it about 0.6 s
-/// faster (median of 8, 21%); ngt does not read the runs' PRs (NEX-338).
+/// faster (median of 8, 21%); gic does not read the runs' PRs (NEX-338).
 const RUNS_PER_PAGE: usize = 100;
 
 #[derive(Debug, Deserialize)]
@@ -421,13 +421,13 @@ fn person_reviewed(author: Option<&Login>, reviews: Option<&Reviews>) -> Option<
             continue;
         };
         match crate::search::author_kind(by.typename.as_deref()) {
-            ngt_proto::AuthorKind::Bot => {}
-            ngt_proto::AuthorKind::User => match author {
+            gic_proto::AuthorKind::Bot => {}
+            gic_proto::AuthorKind::User => match author {
                 Some(a) if a.login == by.login => {}
                 Some(_) => return Some(true),
                 None => known = false,
             },
-            ngt_proto::AuthorKind::Unknown => known = false,
+            gic_proto::AuthorKind::Unknown => known = false,
         }
     }
     known.then_some(false)
@@ -491,7 +491,7 @@ pub async fn history(
 pub async fn default_tip(
     client: &Client,
     repo_node_id: &str,
-) -> Result<Option<ngt_core::landed::DefaultTip>> {
+) -> Result<Option<gic_core::landed::DefaultTip>> {
     let answer = client
         .graphql::<NodeData<TipRepo>>(DEFAULT_TIP, serde_json::json!({ "id": repo_node_id }))
         .await?;
@@ -511,7 +511,7 @@ pub async fn default_tip(
         .as_deref()
         .and_then(parse_ms)
         .ok_or_else(|| bad(client, "commit time"))?;
-    Ok(Some(ngt_core::landed::DefaultTip {
+    Ok(Some(gic_core::landed::DefaultTip {
         branch: branch.name,
         committed_at_ms: at,
     }))
@@ -991,7 +991,7 @@ pub async fn merged_pr_sizes(
                         serde_json::from_value(v.clone()).map_err(|_| bad(client, "PR sizes"))?;
                     match (p.merged, p.additions, p.deletions, p.changed_files) {
                         (true, Some(additions), Some(deletions), Some(changed_files)) => {
-                            Some(ngt_core::cache::Size {
+                            Some(gic_core::cache::Size {
                                 additions,
                                 deletions,
                                 changed_files,
@@ -1068,7 +1068,7 @@ enum ClosesOf {
     /// An organization kept the PR itself from the token: nothing to
     /// store, no strike.
     Hidden,
-    /// A shape ngt cannot read: a strike.
+    /// A shape gic cannot read: a strike.
     Bad,
 }
 
@@ -1126,7 +1126,7 @@ fn closes_of(
 /// halves, and that number alone is gone. An organization that keeps an
 /// issue from the token (SAML, OAuth app restrictions) marks that PR
 /// `more`, as the `:next` links read does (NEX-143). A PR that is not
-/// merged or gone has no links to read. A PR of a shape ngt cannot read,
+/// merged or gone has no links to read. A PR of a shape gic cannot read,
 /// or every PR of a query that fails for a reason the same query meets
 /// again, takes a strike; the other queries still go. A network or
 /// server failure ends the read with what was read. `Err`: a rate limit
@@ -1443,7 +1443,7 @@ fn pr_read(
         return Err(bad(client, "push PRs"));
     }
     let size = match counts {
-        (Some(additions), Some(deletions), Some(changed_files)) => Some(ngt_core::cache::Size {
+        (Some(additions), Some(deletions), Some(changed_files)) => Some(gic_core::cache::Size {
             additions,
             deletions,
             changed_files,
@@ -1731,7 +1731,7 @@ pub async fn run_attempt(
     repo_db_id: u64,
     run_id: u64,
     attempt: u32,
-) -> Result<ngt_core::landed::RunAttempt> {
+) -> Result<gic_core::landed::RunAttempt> {
     if run_id == 0 || attempt == 0 {
         return Err(Error::Internal("bad run attempt request".into()));
     }
@@ -1740,7 +1740,7 @@ pub async fn run_attempt(
             "/repositories/{repo_db_id}/actions/runs/{run_id}/attempts/{attempt}"
         ))
         .await?;
-    Ok(ngt_core::landed::RunAttempt {
+    Ok(gic_core::landed::RunAttempt {
         status: a
             .status
             .filter(|s| !s.is_empty())
@@ -1886,7 +1886,7 @@ pub async fn tags(
     from_ms: i64,
     moved: &std::collections::HashSet<String>,
 ) -> Result<TagList> {
-    use ngt_core::release_rhythm::read_enough;
+    use gic_core::release_rhythm::read_enough;
     let mut out = Vec::new();
     let mut after: Option<String> = None;
     let mut tag_count = 0;
@@ -1957,7 +1957,7 @@ pub async fn tags(
     }
     if !out.is_empty() {
         let since = if whole { i64::MIN } else { oldest };
-        let bare = ngt_core::landed::bare_tag(&out, &newest.unwrap_or_default(), since);
+        let bare = gic_core::landed::bare_tag(&out, &newest.unwrap_or_default(), since);
         return Ok(TagList {
             source: TagSource::Releases,
             bare,

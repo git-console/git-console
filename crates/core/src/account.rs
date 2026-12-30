@@ -37,7 +37,7 @@ impl Selector {
         })
     }
 
-    /// `--account` wins; else `NGT_ACCOUNT`; else none (use gh's active account).
+    /// `--account` wins; else `GIC_ACCOUNT`; else none (use gh's active account).
     pub fn from_flag_or_env(flag: Option<&str>, env: Option<&str>) -> Result<Option<Self>> {
         flag.or(env)
             .filter(|s| !s.is_empty())
@@ -51,18 +51,18 @@ impl Selector {
 /// host. Unset or empty: none. A subdomain of github.com is github.com, as
 /// gh normalizes it. A value that is no host is a usage error that names
 /// the variable.
-pub fn gh_host(value: Option<&str>) -> Result<Option<ngt_proto::Host>> {
+pub fn gh_host(value: Option<&str>) -> Result<Option<gic_proto::Host>> {
     let Some(value) = value.map(str::trim).filter(|v| !v.is_empty()) else {
         return Ok(None);
     };
-    let host = ngt_proto::Host::parse(value).map_err(|_| {
+    let host = gic_proto::Host::parse(value).map_err(|_| {
         Error::Usage(format!(
             "GH_HOST `{value}` is not a host: use a domain such as github.com or \
              ghe.example.com, or unset it"
         ))
     })?;
     if host.domain().ends_with(".github.com") {
-        return Ok(Some(ngt_proto::Host::github_com()));
+        return Ok(Some(gic_proto::Host::github_com()));
     }
     Ok(Some(host))
 }

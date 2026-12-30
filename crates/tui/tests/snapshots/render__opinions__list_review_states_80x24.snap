@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: screen
 ---
-" ngt  [PRs]  Q queue  I issues  L landed  M CI  A activity        synced 1m ago "
+" gic  [PRs]  Q queue  I issues  L landed  M CI  A activity        synced 1m ago "
 " [1 Needs my review 9]  2 My PRs ?   3 ?   4 ?   ── sort: updated ▾ ────────────"
 " C R   # TITLE in org/api-gateway                                  AUTHOR   UPD "
 "›✓ ✓  #1 GitHub says approved                                      mkoenig   1h "

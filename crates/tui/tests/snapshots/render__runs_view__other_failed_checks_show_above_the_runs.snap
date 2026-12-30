@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(80, 24)"
 ---
-" ngt · landed › ccccccc runs                                    synced just now "
+" gic · landed › ccccccc runs                                    synced just now "
 " ccccccc Hotfix: header height · org/web-app                                    "
 " OTHER CHECKS ✗ buildkite/bun: 1 failed                                         "
 " RUNS 1 passing                                                                 "

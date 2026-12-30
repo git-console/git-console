@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(120, 30)"
 ---
-" ngt · torben@github.com · overlap                                                     x data from 2m ago · sync failed "
+" gic · torben@github.com · overlap                                                     x data from 2m ago · sync failed "
 " Overlap in 2 repos · 2 groups · 4 of 9 open PRs overlap, 2 not known                                                   "
 " ! the last file read failed: github.com is rate limited; try again in 5 minutes                                        "
 "                                                                                                                        "

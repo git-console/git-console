@@ -1,0 +1,65 @@
+#!/bin/sh
+# Build and run this checkout. Keep Git updates explicit.
+set -eu
+
+usage() {
+    cat <<'EOF'
+Usage: scripts/run-gic [cached|cold|fresh] [gic arguments...]
+
+Build and launch this checkout with cargo run --release --locked.
+Use Cargo's output settings and any active Cargo wrapper. mbx is optional.
+Run git pull --ff-only origin main first to test the latest main.
+
+  cached  Returning user (default): keep your config; use and update your
+          existing cache and state. Can show saved rows at once.
+  cold    First fetch with your settings: keep your config (sections,
+          repos, aliases and UI), but start with an empty cache and state.
+          Keep GIC_ACCOUNT; there is no saved last account.
+  fresh   First gic run: use the default config, an empty cache and state,
+          and first-run account selection. Ignore GIC_ACCOUNT.
+
+Cache means fetched GitHub data. State includes command history, snoozes,
+read markers, the last account, logs and run times. Cold resets both.
+With no config file and no GIC_ACCOUNT, cold and fresh use the same setup.
+All modes sync with GitHub. Cold and fresh must fetch data before showing it.
+Cold and fresh leave normal files untouched and keep a new private temporary
+folder after each run for inspection.
+All modes reuse your gh sign-in or token variables. Other environment
+settings, including GIC_READ_ONLY and GIC_KITTY_KEYBOARD, still apply.
+Pass --account login@host after any mode to choose an account explicitly.
+Arguments after the mode go to gic, for example: fresh doctor --json.
+EOF
+}
+
+mode=${1:-cached}
+case "$mode" in
+    -h|--help) usage; exit 0 ;;
+    cached|cold|fresh) if [ "$#" -gt 0 ]; then shift; fi ;;
+    *) usage >&2; exit 2 ;;
+esac
+
+repo_dir=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
+cd "$repo_dir"
+case "$mode" in
+    cached) printf 'gic cached: using your existing config, cache and local state.\n' >&2 ;;
+    cold) printf 'gic cold: using your config; starting with empty cache and local state.\n' >&2 ;;
+    fresh) printf 'gic fresh: using default config, empty cache and local state, and first-run account selection.\n' >&2 ;;
+esac
+
+if [ "$mode" != cached ]; then
+    # Absolute paths are required: gic ignores relative directory overrides.
+    scratch_dir=$(mktemp -d "${TMPDIR:-/tmp}/gic-$mode.XXXXXX")
+    scratch_dir=$(CDPATH='' cd -- "$scratch_dir" && pwd -P)
+    mkdir -m 700 "$scratch_dir/cache" "$scratch_dir/state"
+    export GIC_CACHE_DIR="$scratch_dir/cache"
+    export GIC_STATE_DIR="$scratch_dir/state"
+    if [ "$mode" = fresh ]; then
+        mkdir -m 700 "$scratch_dir/config"
+        export GIC_CONFIG_DIR="$scratch_dir/config"
+        unset GIC_ACCOUNT
+    fi
+    printf 'gic %s run: %s\nFolder kept after exit; your normal gic files are unchanged.\n' \
+        "$mode" "$scratch_dir" >&2
+fi
+
+exec cargo run --release --locked --bin gic -- "$@"

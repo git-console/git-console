@@ -1,9 +1,9 @@
-//! The records of `ngt issue list|show|status` and of the issue writes
+//! The records of `gic issue list|show|status` and of the issue writes
 //! (NEX-425, `docs/specs/issues.md` "CLI and MCP"). Built from stored
-//! data only: a fact ngt does not know is `unknown` with a reason field,
+//! data only: a fact gic does not know is `unknown` with a reason field,
 //! never `null` or a default.
 
-use ngt_proto::{AuthorKind, Host, IssueState};
+use gic_proto::{AuthorKind, Host, IssueState};
 use serde_json::Value;
 
 use crate::cache::{Cache, StoredIssue, StoredIssueDetail};
@@ -105,7 +105,7 @@ pub const UNTRUSTED_TRIAGE: &[&str] = &[
 /// Rows `issue triage` prints at most.
 pub const TRIAGE_MAX: usize = 1000;
 
-/// The records of `ngt issue triage`: `meta`, the queue's rows in lane
+/// The records of `gic issue triage`: `meta`, the queue's rows in lane
 /// order (only `repo`'s with `--repo`; the first `limit`), `end`.
 pub fn triage_records(
     account: &str,
@@ -247,7 +247,7 @@ pub fn triage_records(
             .map(|r| r.trust)
             .chain(looked_at.iter().map(|s| repo_trust(s.private)))
             // `meta.repo` names it, also when the queue does not look at
-            // it; a repo ngt does not store is `unknown`, never public.
+            // it; a repo gic does not store is `unknown`, never public.
             .chain(
                 repo.filter(|_| looked_at.is_empty())
                     .map(|n| Trust::host_text(vis.of_name_any_case(n))),
@@ -334,7 +334,7 @@ fn triage_repo_status(
             (
                 "skipped",
                 Some(format!(
-                    "{name} is under [issues.triage] skip in the config: ngt does not read it here"
+                    "{name} is under [issues.triage] skip in the config: gic does not read it here"
                 )),
             )
         } else if config.repos.iter().any(|r| r.eq_ignore_ascii_case(repo)) {
@@ -349,7 +349,7 @@ fn triage_repo_status(
             (
                 "not_read",
                 Some(format!(
-                    "{name} is not among the repos you triage here: ngt did not read it. Add it \
+                    "{name} is not among the repos you triage here: gic did not read it. Add it \
                      to [issues.triage] repos in the config, then run again with --sync"
                 )),
             )
@@ -367,7 +367,7 @@ fn triage_repo_status(
         Some(p) if !s.triaged => (
             "not_triaged",
             Some(format!(
-                "ngt reads no triage queue of {name}: GitHub gives you `{}` there, the repo is \
+                "gic reads no triage queue of {name}: GitHub gives you `{}` there, the repo is \
                  archived, or its issues are off",
                 clean(p).to_lowercase()
             )),
@@ -439,7 +439,7 @@ fn repo_trust(private: bool) -> Trust {
 
 /// The label of a record about the issue that also names items of these
 /// repos (#621): the strictest of the issue's repo and each of them. A
-/// repo ngt does not store is `unknown`.
+/// repo gic does not store is `unknown`.
 fn trust_of<'a>(
     record: &IssueRecord,
     vis: &Visibility,
@@ -552,7 +552,7 @@ fn pr_ref(pr: &FixPr) -> String {
 
 /// The fix of an issue, as the issues view's FIX column
 /// (`issues::fix_of`): the state of the PR it shows, `no_linked_pr`, or
-/// `unknown` with the reason, and that PR. A PR ngt did not read can
+/// `unknown` with the reason, and that PR. A PR gic did not read can
 /// come first unless one read merged: then the fix is not known.
 pub fn fix_of(record: &IssueRecord) -> (&'static str, Option<&'static str>, Option<String>) {
     let (fix, unknown, pr) = fix_with_pr(record);
@@ -679,7 +679,7 @@ fn row(stored: &StoredIssue, host: &Host, vis: &Visibility) -> r::IssueRow {
     }
 }
 
-/// The records of `ngt issue list`: `meta`, the tab's rows (newest
+/// The records of `gic issue list`: `meta`, the tab's rows (newest
 /// update first; only `repo`'s with `--repo`; the first `limit`), `end`.
 pub fn issue_list_records(
     account: &str,
@@ -796,7 +796,7 @@ pub async fn read_issue<P: Provider>(
 pub async fn read_related<P: Provider>(
     provider: &P,
     cache: &Cache,
-    id: &ngt_proto::IssueId,
+    id: &gic_proto::IssueId,
     clock: crate::session::Clock,
 ) -> Result<bool> {
     let Some(stored) = cache.issue(id.clone()).await? else {
@@ -852,7 +852,7 @@ fn review_word(pr: &FixPr) -> (OrUnknown<&'static str>, Option<&'static str>) {
     }
 }
 
-/// The records of `ngt issue status`: `meta`, one `status`, `end`.
+/// The records of `gic issue status`: `meta`, one `status`, `end`.
 pub fn issue_status_records(
     account: &str,
     stored: &StoredIssue,
@@ -974,7 +974,7 @@ pub fn issue_status_records(
     ]
 }
 
-/// The records of `ngt issue show`: `meta`, the `issue`, its `body`, the
+/// The records of `gic issue show`: `meta`, the `issue`, its `body`, the
 /// newest `comment`s that fit in `max_bytes` (printed oldest first) and
 /// `end`. Hidden text is left out and counted unless `include_hidden`.
 pub fn issue_show_records(
@@ -1271,7 +1271,7 @@ mod tests {
     use super::*;
     use crate::cache::RepoRecord;
     use crate::issues::{Closer, Fixes, IssueLinkRepo};
-    use ngt_proto::PrState;
+    use gic_proto::PrState;
 
     fn issue(state: IssueState, fixes: Option<Fixes>, closer: Option<ClosedBy>) -> IssueRecord {
         IssueRecord {
@@ -1581,7 +1581,7 @@ mod tests {
         serde_json::to_value(Trust::host_text(c)).unwrap()
     }
 
-    /// The repos ngt stores: the issue's own (public), a private one and
+    /// The repos gic stores: the issue's own (public), a private one and
     /// a public one. `x/gone` is not stored.
     fn vis() -> Visibility {
         Visibility {
@@ -1597,7 +1597,7 @@ mod tests {
 
     /// #621: an `issue list` row names its fix PR and its ship PR. A PR of
     /// a private repo makes the public issue's row private, and the meta
-    /// too; a PR of a repo ngt does not store makes it `unknown`. A PR of
+    /// too; a PR of a repo gic does not store makes it `unknown`. A PR of
     /// the issue's own repo keeps the issue's label.
     #[test]
     fn a_list_row_takes_the_label_of_each_repo_it_names() {
@@ -1686,7 +1686,7 @@ mod tests {
         assert_eq!(r[1]["closed_by_pr"], "o/secret#3");
         assert_eq!(r[1]["trust"], trust(Private));
         assert_eq!(r[0]["trust"], trust(Private));
-        // A duplicate of an issue in a repo ngt does not store.
+        // A duplicate of an issue in a repo gic does not store.
         i.closer = None;
         i.duplicate_of = Some(Some(link(9, "x/gone")));
         let r = status(i.clone());
@@ -1764,11 +1764,11 @@ mod tests {
             ("no_linked_pr", None, None)
         );
         let failing = FixPr {
-            ci_state: Some(ngt_proto::CiState::Failure),
+            ci_state: Some(gic_proto::CiState::Failure),
             ..pr(5, PrState::Open, None)
         };
         let approved = FixPr {
-            review_decision: Some(ngt_proto::ReviewDecision::Approved),
+            review_decision: Some(gic_proto::ReviewDecision::Approved),
             ..pr(6, PrState::Open, None)
         };
         let open = vec![pr(4, PrState::Open, None), approved.clone(), failing];
@@ -1815,7 +1815,7 @@ mod tests {
     /// name and category; `null` when GitHub names none; `unknown` with
     /// `not_read` when not read (a GitHub Enterprise Server, a row from
     /// before the status, or a later read of the state alone), never a
-    /// guess; a category new to ngt keeps the name. The name is host text.
+    /// guess; a category new to gic keeps the name. The name is host text.
     /// The `status:` filter takes the name; not read matches neither it
     /// nor its negation.
     #[test]

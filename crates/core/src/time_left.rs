@@ -6,10 +6,10 @@
 //! - The samples are the check's passing runs on other heads of the repo,
 //!   in the `CHECK_HISTORY_DAYS` before the PR's detail read, from
 //!   `check_history` (`cache::CheckMedian`, by `stats::Measure` with
-//!   `RULE`). That history holds only the PRs whose detail ngt read: the
-//!   words say "PRs you opened in ngt". A failed or cancelled run ends
+//!   `RULE`). That history holds only the PRs whose detail gic read: the
+//!   words say "PRs you opened in gic". A failed or cancelled run ends
 //!   early: not a sample. Each attempt of a job is its own check run with
-//!   its own start and end, so a re-run counts with its own time; ngt
+//!   its own start and end, so a re-run counts with its own time; gic
 //!   never fills in a time it did not see.
 //! - A check that is done has no time left. A commit status has no run
 //!   to time, and a run with no start (another app gave none) has no
@@ -19,7 +19,7 @@
 //! - The time so far is as of the read that saw the check run, never a
 //!   guess about now. Past the 90th percentile it says "longer than 9 of
 //!   10 runs": never a negative time left.
-//! - For the PR: the running check that usually ends last, only when ngt
+//! - For the PR: the running check that usually ends last, only when gic
 //!   has a number for every running check, the list is whole, it is the
 //!   PR's head, and no workflow waits for approval.
 
@@ -41,14 +41,14 @@ pub const RULE: Rule = Rule {
 /// when a run ends (doc 70 part 1, item 1).
 pub const SPREAD_MAX: i64 = 3;
 
-/// Where the samples come from: the check runs of PRs whose detail ngt
+/// Where the samples come from: the check runs of PRs whose detail gic
 /// read (doc 70: "the cache holds what you opened").
 pub const SOURCE: &str = "check_history";
 
 /// The words for `SOURCE`.
-pub const SOURCE_WORDS: &str = "PRs you opened in ngt";
+pub const SOURCE_WORDS: &str = "PRs you opened in gic";
 
-/// What ngt can say about the time left of one check.
+/// What gic can say about the time left of one check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Left {
     /// The check is done (or its state is not known): no time left.
@@ -86,7 +86,7 @@ impl Left {
 pub struct Usual {
     /// When the check started.
     pub started_at_ms: i64,
-    /// How long it had run when ngt read it; never below 0.
+    /// How long it had run when gic read it; never below 0.
     pub ran_ms: i64,
     /// The median and the 90th percentile of its passing runs.
     pub p50_ms: i64,
@@ -117,7 +117,7 @@ impl Usual {
     }
 
     /// `4m so far · half end by 7m, 9 of 10 by 10m (23 runs, 30 days, PRs
-    /// you opened in ngt)`. Times "by" round up to the minute, so they
+    /// you opened in gic)`. Times "by" round up to the minute, so they
     /// stay true; a time so far is cut.
     pub fn words(&self, fit: Fit) -> String {
         let mut text = format!("{} so far · ", cut(self.ran_ms));
@@ -177,7 +177,7 @@ fn up(ms: i64) -> String {
 
 /// The rule for one check of `outcome` `o`. `median`: the check's entry
 /// of `PrDetailView::check_medians`; `None` when the medians were not
-/// read. `read_ms`: when ngt saw the check (`checks_at_ms`).
+/// read. `read_ms`: when gic saw the check (`checks_at_ms`).
 pub fn of(o: Outcome, c: &CheckRecord, median: Option<Option<&CheckMedian>>, read_ms: i64) -> Left {
     if o != Outcome::Running {
         return Left::NotRunning;
@@ -222,7 +222,7 @@ pub fn of_check(d: &PrDetailView, o: Outcome, c: &CheckRecord) -> Left {
     of(o, c, median_of(d, c), d.checks_at_ms)
 }
 
-/// What ngt can say about when a PR's checks end.
+/// What gic can say about when a PR's checks end.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Last<'a> {
     /// The running check that usually ends last: the one past its 90th
@@ -251,7 +251,7 @@ pub fn last<'a>(
         .filter(|(o, _)| o.not_finished())
         .copied()
         .collect();
-    // By name, as when all three were one outcome: the first check ngt
+    // By name, as when all three were one outcome: the first check gic
     // has no number for says why, and the split must not change it.
     running.sort_by(|a, b| a.1.name.cmp(&b.1.name));
     if running.is_empty() {
@@ -342,7 +342,7 @@ mod tests {
         assert_eq!(early.half_left_ms(), Some(MIN + 40_000));
         assert_eq!(
             early.words(Fit::Whole),
-            "4m so far · half end by 7m, 9 of 10 by 9m (23 runs, 30 days, PRs you opened in ngt)"
+            "4m so far · half end by 7m, 9 of 10 by 9m (23 runs, 30 days, PRs you opened in gic)"
         );
         assert_eq!(
             early.words(Fit::NoSource),
@@ -372,7 +372,7 @@ mod tests {
         assert_eq!(at(-MIN).ran_ms, 0);
     }
 
-    /// #669: no number where ngt does not know one: a check that is done,
+    /// #669: no number where gic does not know one: a check that is done,
     /// a commit status, another app's run with no times, medians not read,
     /// too few runs, a spread too wide.
     #[test]
@@ -439,7 +439,7 @@ mod tests {
 
     /// #669: the PR waits for the running check that usually ends last;
     /// one past its 90th percentile comes first. A check that is done
-    /// does not count. With one running check ngt has no number for, or
+    /// does not count. With one running check gic has no number for, or
     /// any doubt about the list, there is no number for the PR.
     #[test]
     fn a_pr_waits_for_the_check_that_usually_ends_last() {

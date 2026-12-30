@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(80, 24)"
 ---
-" ngt · landed                                                          not read "
+" gic · landed                                                          not read "
 " Landed · last 24 hours · 0 commits in astral-sh/uv                             "
 "   astral-sh/uv is in [changes] repos: the next sync reads it.                  "
 "                                                                                "

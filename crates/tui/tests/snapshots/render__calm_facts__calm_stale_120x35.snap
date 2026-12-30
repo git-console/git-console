@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: stale
 ---
-" ngt · Needs my review › #4812                                                                 STALE · data from 3h ago "
+" gic · Needs my review › #4812                                                                 STALE · data from 3h ago "
 "                                                                                                                        "
 "  CONTEXT                       NAVIGATE              ACT             VIEW             GO TO           MORE             "
 "  account  torben@github.com    j/k scroll            v approve       r      sync      : command       A activity       "

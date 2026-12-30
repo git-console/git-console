@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "super::diff_view::painted(&h, 160, 40)"
 ---
- ngt  PRs  queue  I issues  L landed  M CI  A activity                                                                                            synced 3m ago
+ gic  PRs  queue  I issues  L landed  M CI  A activity                                                                                            synced 3m ago
 ccccc
 
   CONTEXT                               NAVIGATE                ACT                     VIEW                    GO TO                   MORE

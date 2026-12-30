@@ -1,4 +1,4 @@
-//! Cache reads for `ngt issue list|show|status` and the issue writes
+//! Cache reads for `gic issue list|show|status` and the issue writes
 //! (NEX-425). The tables are those of rule 74 (`issues.rs`).
 
 use rusqlite::{OptionalExtension, params};
@@ -13,7 +13,7 @@ impl Cache {
         &self,
         full_name: String,
         number: u64,
-    ) -> Result<Option<ngt_proto::IssueId>> {
+    ) -> Result<Option<gic_proto::IssueId>> {
         let host = self.account.host.clone();
         self.read(move |conn| {
             let number = i64::try_from(number).map_err(|_| Error::Usage("no such issue".into()))?;
@@ -27,7 +27,7 @@ impl Cache {
                 )
                 .optional()
                 .map_err(|e| Error::cache("find an issue", e))?;
-            Ok(repo.map(|repo| ngt_proto::IssueId {
+            Ok(repo.map(|repo| gic_proto::IssueId {
                 host,
                 repo_db_id: repo.unsigned_abs(),
                 number: number.unsigned_abs(),

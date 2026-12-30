@@ -200,7 +200,7 @@ fn draw(t: &Theme, tabs: &[Tab<'_>], on: usize, shows: &[Shows], name: &str) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ngt_core::config::IconSet;
+    use gic_core::config::IconSet;
 
     /// Review of #576: at every width the tabs stay within it, and a
     /// count shows whole or not at all, never cut (`123` read as `12`).

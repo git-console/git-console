@@ -12,9 +12,9 @@ actionable.
   Test SDK dispatch over JSON-RPC, not only the `call` helper.
 - MCP dependency logs can contain client text even at INFO/WARN (cancellation
   reasons, metadata and request IDs). Keep `rmcp` logs disabled; log only
-  validated static tool names in ngt. Test the real binary at INFO and DEBUG.
-- `ngt mcp` (NEX-174, ADR 0028): a tool builds the CLI command line
-  (`--flag=value`, values after `--`) and runs `ngt_cli::run`; never
+  validated static tool names in gic. Test the real binary at INFO and DEBUG.
+- `gic mcp` (NEX-174, ADR 0028): a tool builds the CLI command line
+  (`--flag=value`, values after `--`) and runs `gic_cli::run`; never
   write a second implementation in `crates/mcp`. A new tool or argument
   updates the golden `tools/list` snapshot; its gate refuses removals
   and new required arguments, and `tools/list` stays under 16 KB (ADR
@@ -26,7 +26,7 @@ actionable.
   A send's result is never refused for its size: after a send, "too
   large" reads as "nothing happened" and an agent sends again. A `body`
   over `BODY_MAX_BYTES` is refused before anything runs. Test with raw JSON-RPC lines (`mod mcp` in
-  `crates/ngt/tests/cli.rs`); the stateless revision needs
+  `crates/gic/tests/cli.rs`); the stateless revision needs
   `io.modelcontextprotocol/protocolVersion` and `…/clientCapabilities`
   in each request's `_meta`.
 - `xray_compare` (NEX-345) raised the `tools/list` caps to 16 KB and 18
@@ -37,7 +37,7 @@ actionable.
   costs about 1 to 1.1 KB, half of it the output schema. `ci_checks`
   runs `ci --needs-look <PR>` (founder, 2026-11-15: a pytorch PR's 159
   check records were 65,624 bytes, over `RESULT_MAX_BYTES`), whose
-  records `ngt schema` names `ci checks`. A tool whose command needs a
+  records `gic schema` names `ci checks`. A tool whose command needs a
   fixed flag puts it in `command` with the words. The "too large" hint names only optional
   arguments: a required one (`xray_path`'s `repo`) asks for nothing
   less.
@@ -63,7 +63,7 @@ actionable.
 - `triage_queue` (NEX-424) raised the caps to 26 KB and 28 KB (25,507
   and 27,660 bytes): one read tool of 1,193 bytes, trimmed as `issues`
   is to `repo`, `limit` and `sync`. It runs `issue triage`, whose
-  records `ngt schema` names `issue triage`. The review of #610 cut its
+  records `gic schema` names `issue triage`. The review of #610 cut its
   description by 25 bytes (25,480 and 27,631 by the snapshots' compact
   JSON); the title is in `title` and `annotations.title` for every
   tool, so a cut there is one for all tools.

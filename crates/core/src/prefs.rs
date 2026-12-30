@@ -8,18 +8,18 @@
 //! cache can be rebuilt from the host, these choices cannot. The file is
 //! keyed by the account's stable ID, never its login, and is private
 //! (0600). Unknown keys are ignored and missing keys take their default,
-//! so an older or newer ngt reads the file it finds.
+//! so an older or newer gic reads the file it finds.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use ngt_proto::AccountId;
+use gic_proto::AccountId;
 use serde::{Deserialize, Serialize};
 
 use crate::sort::{Order, Saved};
 use crate::{Result, paths};
 
-/// One account's view choices. The default is how ngt starts.
+/// One account's view choices. The default is how gic starts.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
@@ -165,7 +165,7 @@ pub fn save(path: &Path, prefs: &Prefs) -> Result<()> {
 
 /// Change the saved choices: read, `change`, save, under the file's
 /// lock (`paths::locked`). Each change sets one choice, so a choice
-/// another ngt saved in between is kept; for one choice, the last change
+/// another gic saved in between is kept; for one choice, the last change
 /// wins. A file that cannot be read is not written over: it may hold
 /// every other choice (`paths::read_to_change`). Blocks on disk I/O:
 /// call it from a worker, and await one change before the next.
@@ -181,13 +181,13 @@ pub fn update(path: &Path, change: impl FnOnce(&mut Prefs)) -> Result<()> {
 mod tests {
     use super::*;
     use crate::sort::By;
-    use ngt_proto::Host;
+    use gic_proto::Host;
 
     /// Two windows on one account sort sections at once: every order
     /// stays.
     #[test]
     fn windows_at_once_keep_each_others_choices() {
-        let d = std::env::temp_dir().join(format!("ngt-prefs-race-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("gic-prefs-race-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         let path = d.join("prefs").join("github.com-1.json");
         let order = Order {
@@ -205,7 +205,7 @@ mod tests {
     /// choices in it stay, aside or in place.
     #[test]
     fn a_choice_keeps_a_file_it_could_not_read() {
-        let d = std::env::temp_dir().join(format!("ngt-prefs-bad-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("gic-prefs-bad-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         let path = d.join("prefs").join("github.com-1.json");
         std::fs::create_dir_all(&path).unwrap();
@@ -229,7 +229,7 @@ mod tests {
 
     #[test]
     fn choices_survive_a_restart_and_bad_files_give_defaults() {
-        let d = std::env::temp_dir().join(format!("ngt-prefs-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("gic-prefs-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         let account = AccountId {
             host: Host::parse("ghe.corp:8443").unwrap(),
@@ -250,7 +250,7 @@ mod tests {
             let mode = std::fs::metadata(&path).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600);
         }
-        // A newer ngt's keys are ignored; a broken file is not an error.
+        // A newer gic's keys are ignored; a broken file is not an error.
         std::fs::write(&path, r#"{"hide_drafts":true,"sort":"size"}"#).unwrap();
         assert_eq!(load(&path), hide);
         std::fs::write(&path, "{not json").unwrap();
@@ -283,7 +283,7 @@ mod tests {
     }
 
     /// NEX-258: the diff's order is kept by name; path writes nothing,
-    /// and a newer ngt's name reads as path without losing the rest.
+    /// and a newer gic's name reads as path without losing the rest.
     #[test]
     fn the_diff_keeps_its_file_order() {
         use crate::diff::order::Order as Files;
@@ -320,11 +320,11 @@ mod tests {
         assert!(!p.start_line());
     }
 
-    /// NEX-159: each section keeps its order. A newer ngt's order name
+    /// NEX-159: each section keeps its order. A newer gic's order name
     /// reads as the default, and the rest of the file still counts.
     #[test]
     fn each_section_keeps_its_order() {
-        let d = std::env::temp_dir().join(format!("ngt-prefs-sort-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("gic-prefs-sort-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         let path = file(
             &d,

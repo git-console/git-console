@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: screen
 ---
-" ngt  PRs  Q queue  I issues  L landed  M CI  [activity]      ✗ failed · 2m ago "
+" gic  PRs  Q queue  I issues  L landed  M CI  [activity]      ✗ failed · 2m ago "
 " Activity · ✦ 4 new since you looked 3h ago · 5 repos · last 7 days · 7 events  "
 " ✗ 1 repo failed to sync · 312 branch events hidden (--type branch)             "
 " [1 Events 7]  2 By PR 6   ──────────────────────────────────────────────────── "

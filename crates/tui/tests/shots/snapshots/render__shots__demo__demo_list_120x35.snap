@@ -2,7 +2,7 @@
 source: crates/tui/tests/shots/demo.rs
 expression: screen
 ---
-" ngt demo data · ana-oc@github.com  [PRs]  Q queue  I issues  L landed                  F 4 off track · synced just now "
+" gic demo data · ana-oc@github.com  [PRs]  Q queue  I issues  L landed                  F 4 off track · synced just now "
 "                                                                                                                        "
 " [1 Needs my review 7]  2 My PRs 4   3 My failing PRs 0   4 Involved 7   ── sort: updated ▾ ────────────────────────────"
 " C R  REPO            #   PATH TITLE                                                                   AUTHOR       UPD "
@@ -27,7 +27,7 @@ expression: screen
 "                                                                                                                        "
 "                                                                                                                        "
 "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────"
-" Fix token refresh race in session middleware   ochre-labs/api-gateway#4812 · max-ochre · open · opened 2d ago          "
+" Fix token refresh race in session middleware   ochre_labs/api-gateway#4812 · max-ochre · open · opened 2d ago          "
 " Merge   ✗ blocked: 1 required check failing (test (linux)), review required (1 approval), 2 unresolved threads         "
 " CI      ✗ 1 failing · 4 passing                             Review  ◦ review required · asked: you                     "
 "         ✗ test (linux)                                      Size    +74 −16 · 5 files · 2 open threads                 "

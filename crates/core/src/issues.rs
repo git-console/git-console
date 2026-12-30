@@ -6,7 +6,7 @@
 //! (not known), never "none" or 0: an older GitHub Enterprise Server has
 //! no issue types, sub-issues or dependencies.
 
-use ngt_proto::{AuthorKind, IssueId, IssueState, PrState, ReviewDecision};
+use gic_proto::{AuthorKind, IssueId, IssueState, PrState, ReviewDecision};
 use serde::{Deserialize, Serialize};
 
 use crate::cache::{Cache, FetchResult, Label, RepoRecord};
@@ -26,7 +26,7 @@ pub struct Actor {
 
 /// An account's kind in stored JSON: its text, or `null` when not known.
 mod stored_kind {
-    use ngt_proto::AuthorKind;
+    use gic_proto::AuthorKind;
     use serde::{Deserialize, Deserializer, Serializer};
 
     pub fn serialize<S: Serializer>(kind: &AuthorKind, s: S) -> Result<S::Ok, S::Error> {
@@ -93,7 +93,7 @@ pub struct IssueField {
 
 /// The issue fields one read gave (`issueFieldValues`, the first
 /// `FIELDS_READ`). `total` is GitHub's count: more than `items` when
-/// the read stopped at its page, or a value ngt cannot read (a new kind,
+/// the read stopped at its page, or a value gic cannot read (a new kind,
 /// a field the token cannot see) was left out.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct IssueFields {
@@ -102,7 +102,7 @@ pub struct IssueFields {
 }
 
 impl IssueFields {
-    /// How many values GitHub has that ngt did not read.
+    /// How many values GitHub has that gic did not read.
     pub fn more(&self) -> u64 {
         self.total.saturating_sub(self.items.len() as u64)
     }
@@ -127,12 +127,12 @@ pub struct FixPr {
     pub merged_at_ms: Option<i64>,
     pub merge_oid: Option<String>,
     pub review_decision: Option<ReviewDecision>,
-    /// `false`: a decision ngt cannot read; then `review_decision` is
+    /// `false`: a decision gic cannot read; then `review_decision` is
     /// `None` and means nothing.
     pub review_known: bool,
     /// GitHub's rollup of the PR's head at the read; `None` with
     /// `ci_known`: no checks. To show it: `ci_now`.
-    pub ci_state: Option<ngt_proto::CiState>,
+    pub ci_state: Option<gic_proto::CiState>,
     pub ci_known: bool,
     /// The CI of the PR's own row in the cache, read at or after the
     /// closing PRs (#714), or its approval check of `head_oid` that found
@@ -156,7 +156,7 @@ impl FixPr {
 
     /// The CI shown is failing. No time decides that.
     pub fn ci_failing(&self) -> bool {
-        use ngt_proto::CiState;
+        use gic_proto::CiState;
         matches!(
             self.ci_now(0),
             crate::ci::CiNow::Known(Some(CiState::Failure | CiState::Error))
@@ -172,7 +172,7 @@ pub struct IssueLinkRepo {
 }
 
 /// The closing PRs as one read gave them. `total` is GitHub's count:
-/// more than `prs` means GitHub links more than ngt read.
+/// more than `prs` means GitHub links more than gic read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fixes {
     pub total: u64,
@@ -180,7 +180,7 @@ pub struct Fixes {
 }
 
 impl Fixes {
-    /// GitHub links more PRs than ngt read.
+    /// GitHub links more PRs than gic read.
     pub fn more(&self) -> bool {
         self.total > self.prs.len() as u64
     }
@@ -257,7 +257,7 @@ pub struct PlanningStatus {
 }
 
 impl PlanningStatus {
-    /// The category, or `None` for a key ngt does not know.
+    /// The category, or `None` for a key gic does not know.
     pub fn category(&self) -> Option<StatusCategory> {
         StatusCategory::parse(&self.category)
     }
@@ -276,7 +276,7 @@ pub enum StatusCategory {
 }
 
 impl StatusCategory {
-    /// GitHub's key, as `ngt issue show --json` gives it.
+    /// GitHub's key, as `gic issue show --json` gives it.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Backlog => "backlog",
@@ -327,7 +327,7 @@ pub struct IssueRecord {
     /// GitHub's `stateReason`; `None` with `state_reason_known`: GitHub
     /// gave none.
     pub state_reason: Option<StateReason>,
-    /// `false`: GitHub gave a reason ngt does not know, or one that does
+    /// `false`: GitHub gave a reason gic does not know, or one that does
     /// not fit the state; then `state_reason` is `None` and means
     /// nothing.
     pub state_reason_known: bool,
@@ -337,7 +337,7 @@ pub struct IssueRecord {
     /// Enterprise Server: 3.19 and 3.20 have none).
     pub fields: Option<IssueFields>,
     /// The issue's status (#676). `None`: not read (a GitHub Enterprise
-    /// Server, a row stored before schema step 95, or a status ngt could
+    /// Server, a row stored before schema step 95, or a status gic could
     /// not read); `Some(None)`: GitHub names none.
     pub status: Option<Option<PlanningStatus>>,
     /// `None`: GitHub gave no account.
@@ -371,7 +371,7 @@ pub struct IssueRecord {
 }
 
 impl IssueRecord {
-    pub fn id(&self, host: &ngt_proto::Host) -> IssueId {
+    pub fn id(&self, host: &gic_proto::Host) -> IssueId {
         IssueId {
             host: host.clone(),
             repo_db_id: self.repo.db_id,
@@ -409,7 +409,7 @@ pub struct TimelineItem {
 }
 
 impl TimelineItem {
-    /// The kinds of events the detail reads, in ngt's words.
+    /// The kinds of events the detail reads, in gic's words.
     pub const KINDS: &[&str] = &[
         "labeled",
         "unlabeled",
@@ -915,7 +915,7 @@ pub enum FixState {
 }
 
 impl FixState {
-    /// The state of `pr` at its read. A CI or a review ngt could not
+    /// The state of `pr` at its read. A CI or a review gic could not
     /// read is not failing or approved: the PR is then only open.
     pub fn of(pr: &FixPr) -> Self {
         match pr.state {
@@ -971,12 +971,12 @@ pub enum Fix {
     NotRead,
     /// No PR links the issue: blank, never "no fix".
     None,
-    /// GitHub links PRs, and ngt read none of them: `?`.
+    /// GitHub links PRs, and gic read none of them: `?`.
     Unread { total: u64 },
     /// The PR shown: `at` in the stored list, first by precedence (the
     /// first merged among merged ones, else GitHub's order). `others`:
     /// how many more PRs link the issue (`+N`). `sure`: false when
-    /// GitHub links more PRs than ngt read and none of those read
+    /// GitHub links more PRs than gic read and none of those read
     /// merged, so a PR not read could come first; the glyph is `?`.
     Pr {
         at: usize,
@@ -1115,12 +1115,12 @@ impl Ship {
     }
 }
 
-/// Why ngt does not know whether a fix shipped.
+/// Why gic does not know whether a fix shipped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShipUnknown {
     /// The closing PRs were not read.
     NotRead,
-    /// GitHub links more PRs than ngt read: one not read may have merged
+    /// GitHub links more PRs than gic read: one not read may have merged
     /// first, or be the only one that merged.
     MoreThanRead,
     /// GitHub gave no merge commit for the merged PR.
@@ -1187,7 +1187,7 @@ impl ShipUnknown {
 
 /// The merged PRs whose merge commits can decide `Ship` (their places in
 /// `f.prs`), the deciding one first: none when GitHub links more PRs than
-/// ngt read, since which one decides is then not known.
+/// gic read, since which one decides is then not known.
 ///
 /// `closed_ms`, when the issue closed: the last PR merged up to then is
 /// the fix that closed it (#1016). An issue opened again after a first
@@ -1465,7 +1465,7 @@ pub enum Standing {
     NotPlanned,
     /// Closed as a duplicate.
     Duplicate,
-    /// Closed, and GitHub gave no reason ngt knows.
+    /// Closed, and GitHub gave no reason gic knows.
     Closed,
     /// Open or closed is not known (`StoredIssue::standing`, #645): a
     /// later read says it is not among the repo's open issues.
@@ -1559,7 +1559,7 @@ mod tests {
     }
 
     /// GitHub's issue search answers 0 rows for `@today-30d` with no
-    /// error: ngt sends a UTC date. The key keeps `@today`.
+    /// error: gic sends a UTC date. The key keeps `@today`.
     #[test]
     fn relative_dates_go_to_github_as_utc_dates() {
         let tab = Tab::new("r", "author:@me (is:open OR closed:>@today-30d)").unwrap();
@@ -1654,7 +1654,7 @@ mod tests {
 
     fn failing(number: u64) -> FixPr {
         FixPr {
-            ci_state: Some(ngt_proto::CiState::Failure),
+            ci_state: Some(gic_proto::CiState::Failure),
             ci_known: true,
             ..pr(number)
         }
@@ -1743,7 +1743,7 @@ mod tests {
         };
         assert_eq!(FixState::of(&failing_draft), FixState::Failing);
         let unread = FixPr {
-            ci_state: Some(ngt_proto::CiState::Failure),
+            ci_state: Some(gic_proto::CiState::Failure),
             review_decision: Some(ReviewDecision::Approved),
             ..pr(1)
         };
@@ -1751,7 +1751,7 @@ mod tests {
     }
 
     /// NEX-422: unknown stays unknown. Links not read and links GitHub
-    /// has but ngt did not read are `?`; no link is blank; with more
+    /// has but gic did not read are `?`; no link is blank; with more
     /// links than read, a PR not read could come first unless one read
     /// merged.
     #[test]
@@ -1862,7 +1862,7 @@ mod tests {
         use crate::changes::Change;
         let stored = |number: u64, updated: i64, fixes: Option<Fixes>| crate::cache::StoredIssue {
             id: IssueId {
-                host: ngt_proto::Host::github_com(),
+                host: gic_proto::Host::github_com(),
                 repo_db_id: 7,
                 number,
             },

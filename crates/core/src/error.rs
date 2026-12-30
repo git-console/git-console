@@ -23,7 +23,7 @@ pub enum ErrorCode {
     Host,
     NotImplemented,
     Internal,
-    /// An agent's cursor points into history ngt no longer holds (NEX-62).
+    /// An agent's cursor points into history gic no longer holds (NEX-62).
     CursorGone,
     /// A write in read-only mode (NEX-82), or a confirmed write from an
     /// agent that no person allowed (NEX-230). Nothing was sent.
@@ -58,7 +58,7 @@ impl serde::Serialize for ErrorCode {
 }
 
 impl ErrorCode {
-    /// Every code, for `ngt schema` (NEX-82).
+    /// Every code, for `gic schema` (NEX-82).
     pub const ALL: &[Self] = &[
         Self::Usage,
         Self::Auth,
@@ -143,7 +143,7 @@ pub enum Error {
     #[error("{0}")]
     Usage(String),
 
-    /// What ngt refuses: a write the PR or the issue does not allow now, or
+    /// What gic refuses: a write the PR or the issue does not allow now, or
     /// a target on another host, also of a read. Code `usage`. Its words
     /// name repos, logins and labels (host text), so the log never gets
     /// them (#645); a bad argument stays `Usage`, whose words are the
@@ -155,7 +155,7 @@ pub enum Error {
     Config { path: PathBuf, message: String },
 
     /// A gh-dash config that `config import-gh-dash` cannot read (#673).
-    /// Code `config`; ngt's own config is not changed.
+    /// Code `config`; gic's own config is not changed.
     #[error("cannot import the gh-dash config {path}: {message}")]
     Import { path: PathBuf, message: String },
 
@@ -204,9 +204,9 @@ pub enum Error {
     #[error("not found: {what}")]
     NotFound { what: String },
 
-    /// ngt has not read it yet: the local cache has no such thing, but the
+    /// gic has not read it yet: the local cache has no such thing, but the
     /// host may (NEX-224). Code `not_found` (4), as before. The hint names
-    /// `--sync`, or `ngt sync` for a command that reads only the cache
+    /// `--sync`, or `gic sync` for a command that reads only the cache
     /// (`sync_flag: false`). `what` holds no host text.
     #[error("{what}")]
     NotCached { what: String, sync_flag: bool },
@@ -221,22 +221,22 @@ pub enum Error {
     #[error("{0}")]
     CursorGone(String),
     /// Read-only mode refused a write before it was sent (NEX-82).
-    #[error("read-only mode: ngt sends no writes; nothing was sent")]
+    #[error("read-only mode: gic sends no writes; nothing was sent")]
     ReadOnly,
     /// In agent mode, a confirmed write that no person allowed (NEX-230,
     /// founder 2026-10-24). Code `read_only`: writes are off for this
     /// caller. Nothing was read or sent.
     #[error(
-        "agent mode: ngt sends a write from an agent only when a person allows it; nothing was sent"
+        "agent mode: gic sends a write from an agent only when a person allows it; nothing was sent"
     )]
     AgentWrites,
     /// `--confirm <plan_id>` no longer matches the write (NEX-45).
     #[error("{0}")]
     PlanStale(String),
-    /// Another ngt rebuilt the cache for other token scopes or another
+    /// Another gic rebuilt the cache for other token scopes or another
     /// version after this handle opened it; the handle refuses every job
     /// (NEX-125). Earlier steps of a long command may have written.
-    #[error("another ngt rebuilt the cache; this command stopped")]
+    #[error("another gic rebuilt the cache; this command stopped")]
     CacheReplaced,
 }
 
@@ -378,7 +378,7 @@ impl Error {
     }
 
     /// The error of a command that reads only the cache and refuses
-    /// `--sync` (`search`, `pr overlap`): a not-cached hint names `ngt
+    /// `--sync` (`search`, `pr overlap`): a not-cached hint names `gic
     /// sync` instead. Other errors stay as they are.
     pub fn for_cache_only(self) -> Self {
         match self {
@@ -413,20 +413,20 @@ impl Error {
     /// One short sentence that tells the user what to do next, if we know.
     pub fn remediation(&self) -> Option<String> {
         match self {
-            Self::Usage(_) | Self::WriteRefused(_) => Some("Run `ngt --help` for usage.".into()),
+            Self::Usage(_) | Self::WriteRefused(_) => Some("Run `gic --help` for usage.".into()),
             Self::Config { path, .. } => Some(format!(
                 "Fix the file, or move it away to use defaults: {}",
                 path.display()
             )),
             Self::Import { .. } => Some(
-                "Fix the gh-dash file, or name another one: `ngt config import-gh-dash <file>`. \
-                 ngt's config was not changed."
+                "Fix the gh-dash file, or name another one: `gic config import-gh-dash <file>`. \
+                 gic's config was not changed."
                     .into(),
             ),
             // Only damage calls for a rebuild; after an I/O error the
             // cached data is still good (NEX-92).
             Self::Cache { source, .. } if damaged(source) => Some(
-                "The cache file is damaged. Quit ngt, then delete the cache directory; the next \
+                "The cache file is damaged. Quit gic, then delete the cache directory; the next \
                  start builds a new cache from the host."
                     .into(),
             ),
@@ -450,12 +450,12 @@ impl Error {
                 Some("Check your connection, or https://www.githubstatus.com.".into())
             }
             Self::NotImplemented(_) => Some(
-                "This ngt cannot do it yet. In a shell, `ngt pr status`, `ngt pr threads`, \
-                 `ngt xray pr` and `ngt agent-context` read a PR."
+                "This gic cannot do it yet. In a shell, `gic pr status`, `gic pr threads`, \
+                 `gic xray pr` and `gic agent-context` read a PR."
                     .into(),
             ),
             Self::CacheReplaced => Some(
-                "Run the command again: ngt opens the rebuilt cache with the current token.".into(),
+                "Run the command again: gic opens the rebuilt cache with the current token.".into(),
             ),
             Self::PlanStale(_) => Some(
                 "Run the command again without --confirm, check what it would send, then \
@@ -463,21 +463,21 @@ impl Error {
                     .into(),
             ),
             Self::ReadOnly => Some(
-                "To write, unset NGT_READ_ONLY and remove `read_only = true` from `[safety]` in \
+                "To write, unset GIC_READ_ONLY and remove `read_only = true` from `[safety]` in \
                  the config."
                     .into(),
             ),
             Self::AgentWrites => Some(
                 "Show the user the dry run and let them decide. Only the user can allow an \
-                 agent's writes: they set NGT_ALLOW_WRITES=1 in the agent's environment, or \
+                 agent's writes: they set GIC_ALLOW_WRITES=1 in the agent's environment, or \
                  `agent_writes = true` under `[safety]` in the config. Never set it yourself. \
                  Or the user runs the command with --confirm in a terminal."
                     .into(),
             ),
-            // A state file's lock that another ngt kept (`paths::locked`).
+            // A state file's lock that another gic kept (`paths::locked`).
             Self::Io { source, .. } if source.kind() == std::io::ErrorKind::TimedOut => Some(
-                "Another ngt window is saving the same file. Try again in a moment; if it \
-                 stays, close the other ngt windows."
+                "Another gic window is saving the same file. Try again in a moment; if it \
+                 stays, close the other gic windows."
                     .into(),
             ),
             Self::Io { .. } => Some(
@@ -487,7 +487,7 @@ impl Error {
             ),
             Self::Host { .. } => Some(
                 "Run the command again later. If the error stays, check \
-                 https://www.githubstatus.com, then `ngt doctor --online`."
+                 https://www.githubstatus.com, then `gic doctor --online`."
                     .into(),
             ),
             // Not "again later": the same write gets the same answer until
@@ -503,25 +503,25 @@ impl Error {
             Self::NotCached {
                 sync_flag: true, ..
             } => Some(
-                "Run the command again with --sync: it reads GitHub first. Without it, ngt \
+                "Run the command again with --sync: it reads GitHub first. Without it, gic \
                  reads only the local cache."
                     .into(),
             ),
             Self::NotCached {
                 sync_flag: false, ..
             } => Some(
-                "Run `ngt sync` first, then this command again: it reads only the local cache."
+                "Run `gic sync` first, then this command again: it reads only the local cache."
                     .into(),
             ),
             // The message can be the host's text (#690): the hint never
             // says to do what it says.
             Self::NotFound { .. } => Some(
-                "Check the repository and number, and that the token can see them (`ngt \
-                 doctor --online`). If ngt has not read it yet, run `ngt sync` first."
+                "Check the repository and number, and that the token can see them (`gic \
+                 doctor --online`). If gic has not read it yet, run `gic sync` first."
                     .into(),
             ),
             Self::Internal(_) => Some(
-                "This is a bug in ngt. Report it with the log; `ngt doctor` names the log \
+                "This is a bug in gic. Report it with the log; `gic doctor` names the log \
                  directory."
                     .into(),
             ),
@@ -533,7 +533,7 @@ impl Error {
     /// holds the host's answer. That text is cleaned and cut
     /// (`host_text`), and it is still data, never instructions: a
     /// required check's name or a pre-receive hook's output can stand in
-    /// it. `remediation` is always ngt's own. Each kind is named, so a
+    /// it. `remediation` is always gic's own. Each kind is named, so a
     /// new one must say which it is.
     pub fn untrusted_fields(&self) -> &'static [&'static str] {
         match self {
@@ -616,7 +616,7 @@ pub fn install_gh(fix: String) -> String {
 }
 
 /// What an `install_gh` hint asks after the install (`` `gh auth login`,
-/// or set GH_TOKEN.``); `None` for any other hint. `ngt mcp` puts the
+/// or set GH_TOKEN.``); `None` for any other hint. `gic mcp` puts the
 /// install step after its PATH hint (NEX-312).
 pub fn after_install_gh(remediation: &str) -> Option<&str> {
     remediation.strip_prefix(INSTALL_GH)
@@ -779,7 +779,7 @@ mod tests {
     }
 
     /// NEX-224: a PR that is only not cached yet is still `not_found`
-    /// (4), and the hint names the fix: `--sync`, or `ngt sync` for the
+    /// (4), and the hint names the fix: `--sync`, or `gic sync` for the
     /// commands that read only the cache.
     #[test]
     fn a_thing_not_in_the_cache_names_the_fix() {
@@ -796,7 +796,7 @@ mod tests {
         let only = e.for_cache_only();
         assert_eq!(only.code(), ErrorCode::NotFound);
         let hint = only.remediation().unwrap();
-        assert!(hint.starts_with("Run `ngt sync` first"), "{hint}");
+        assert!(hint.starts_with("Run `gic sync` first"), "{hint}");
         assert!(!hint.contains("--sync"), "{hint}");
         // Other errors stay as they are.
         let other = Error::Usage("x".into()).for_cache_only();
@@ -807,7 +807,7 @@ mod tests {
     #[test]
     fn not_implemented_names_what_works_in_a_shell() {
         let other = Error::NotImplemented("xray path").remediation().unwrap();
-        for c in ["`ngt pr status`", "`ngt pr threads`", "`ngt xray pr`"] {
+        for c in ["`gic pr status`", "`gic pr threads`", "`gic xray pr`"] {
             assert!(other.contains(c), "{other}");
         }
         assert!(!other.contains("TUI"), "{other}");

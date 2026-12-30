@@ -9,14 +9,14 @@
 //! words them. What is not known is `?` or nothing, never a guess.
 
 use crossterm::event::{KeyCode, KeyEvent};
-use ngt_core::cache::{IssuePreview, IssueTabSize, IssueTabView, StoredIssue, SyncStatus};
-use ngt_core::ci::{CiNow, Why};
-use ngt_core::filter::Facets;
-use ngt_core::issues::{ClosedBy, Fix, FixPr, FixState, Reply, Ship, ShipUnknown, Standing, Tab};
-use ngt_core::scope::{People, Who};
-use ngt_core::session::{Command, ISSUES_LIMIT, Update, schedule};
-use ngt_core::web::Page;
-use ngt_proto::{AuthorKind, CiState, IssueId, PrState, ReviewDecision};
+use gic_core::cache::{IssuePreview, IssueTabSize, IssueTabView, StoredIssue, SyncStatus};
+use gic_core::ci::{CiNow, Why};
+use gic_core::filter::Facets;
+use gic_core::issues::{ClosedBy, Fix, FixPr, FixState, Reply, Ship, ShipUnknown, Standing, Tab};
+use gic_core::scope::{People, Who};
+use gic_core::session::{Command, ISSUES_LIMIT, Update, schedule};
+use gic_core::web::Page;
+use gic_proto::{AuthorKind, CiState, IssueId, PrState, ReviewDecision};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
@@ -254,7 +254,7 @@ fn incomplete_count(n: usize, total: Option<u64>) -> String {
 fn counts(
     tabs: &[Tab],
     sizes: &[IssueTabSize],
-    scope: Option<&ngt_core::scope::Scope>,
+    scope: Option<&gic_core::scope::Scope>,
 ) -> Vec<Size> {
     tabs.iter()
         .map(|tab| {
@@ -371,11 +371,11 @@ pub struct IssuesView {
     /// The cache could not read the tab: why.
     failed: Option<String>,
     filter: Option<FilterLine<StoredIssue>>,
-    values: Arc<ngt_core::complete::Values>,
+    values: Arc<gic_core::complete::Values>,
     /// Positions in `issues()` of the rows shown, in the tab's order.
     shown: Vec<usize>,
     facets: facets::Picker,
-    scope: ngt_core::scope::Active,
+    scope: gic_core::scope::Active,
     /// Rows the scope hides that pass the filter, and the rows in scope.
     outside: usize,
     in_scope: usize,
@@ -398,7 +398,7 @@ pub struct IssuesView {
     /// Rows a read changed (NEX-255): marked until selected.
     marks: HashSet<IssueId>,
     marks_shown: usize,
-    tints: HashMap<IssueId, (ngt_core::changes::Change, Cell<Option<i64>>)>,
+    tints: HashMap<IssueId, (gic_core::changes::Change, Cell<Option<i64>>)>,
     burst: bool,
     /// The rows a sync's pages changed so far, counted against
     /// `TINTS_AT_MOST` as one read (second review of NEX-422): the tab's
@@ -434,7 +434,7 @@ impl IssuesView {
         if let Some(first) = tabs.first() {
             triage.set_first_tab(&first.title);
         }
-        tabs.push(ngt_core::triage::tab());
+        tabs.push(gic_core::triage::tab());
         Self {
             tabs,
             active: 0,
@@ -447,7 +447,7 @@ impl IssuesView {
             values: Arc::default(),
             shown: Vec::new(),
             facets: facets::Picker::default(),
-            scope: ngt_core::scope::Active::Off,
+            scope: gic_core::scope::Active::Off,
             outside: 0,
             in_scope: 0,
             sizes: Vec::new(),
@@ -484,7 +484,7 @@ impl IssuesView {
         self
     }
 
-    /// `ngt demo`: `w` says so in the demo's words.
+    /// `gic demo`: `w` says so in the demo's words.
     pub fn with_demo(mut self, on: bool) -> Self {
         self.triage.demo = on;
         self
@@ -492,7 +492,7 @@ impl IssuesView {
 
     /// The Triage tab is on screen.
     fn on_triage(&self) -> bool {
-        self.tab().key == ngt_core::triage::TAB_KEY
+        self.tab().key == gic_core::triage::TAB_KEY
     }
 
     /// `tab`, BackTab and the digits: another tab.
@@ -555,7 +555,7 @@ impl IssuesView {
 
     /// The scope the rows and the counts are under: none while the `/`
     /// filter asks for a repo outside it.
-    fn tab_scope(&self) -> Option<&ngt_core::scope::Scope> {
+    fn tab_scope(&self) -> Option<&gic_core::scope::Scope> {
         match self.filter.as_ref().map(FilterLine::applied) {
             Some(f) => self.scope.under(f),
             None => self.scope.scope(),
@@ -683,7 +683,7 @@ impl IssuesView {
             self.filter = None;
             self.facets = facets::Picker::default();
             self.picks.clear();
-            self.scope = ngt_core::scope::Active::Off;
+            self.scope = gic_core::scope::Active::Off;
             self.outside = 0;
             self.sizes.clear();
             self.counts.clear();
@@ -728,7 +728,7 @@ impl IssuesView {
                     .as_ref()
                     .is_some_and(|s| s.last_synced_at_ms.is_some()) =>
             {
-                ngt_core::issues::changes(&old.issues, &view.issues)
+                gic_core::issues::changes(&old.issues, &view.issues)
             }
             _ => Vec::new(),
         };
@@ -877,7 +877,7 @@ impl IssuesView {
     /// What tab `i` says of its size: the one on screen counts its rows
     /// as shown; the others their stored sizes.
     fn size_of(&self, i: usize) -> Size {
-        if self.tabs[i].key == ngt_core::triage::TAB_KEY {
+        if self.tabs[i].key == gic_core::triage::TAB_KEY {
             return self.triage.count().map_or(Size::Unknown, Size::Rows);
         }
         if i == self.active && self.view.is_some() {
@@ -1194,7 +1194,7 @@ fn widest<'a>(rows: impl Iterator<Item = &'a StoredIssue> + Clone) -> Widest {
 /// none was read.
 fn fix_number(i: &StoredIssue) -> Option<String> {
     let fixes = i.record.fixes.as_ref()?;
-    match ngt_core::issues::fix_of(Some(fixes)) {
+    match gic_core::issues::fix_of(Some(fixes)) {
         Fix::Pr { at, others, .. } => {
             let n = fixes.prs.get(at)?.number;
             Some(if others > 0 {
@@ -1236,7 +1236,7 @@ pub(super) fn fix_glyph(s: FixState, t: &Theme) -> (&'static str, Style) {
 /// The FIX column's glyph and tone: `?` when not known, blank when no PR
 /// links the issue.
 pub(super) fn fix_cell(i: &StoredIssue, t: &Theme) -> (&'static str, Style) {
-    match ngt_core::issues::fix_of(i.record.fixes.as_ref()) {
+    match gic_core::issues::fix_of(i.record.fixes.as_ref()) {
         Fix::None => (" ", Style::new()),
         Fix::NotRead | Fix::Unread { .. } | Fix::Pr { sure: false, .. } => {
             (t.icons.unknown, t.muted)
@@ -1306,7 +1306,7 @@ fn tags(i: &StoredIssue, repos: &Repos, t: &Theme) -> Vec<(String, Style)> {
         out.push(("blocked".into(), t.notable));
     }
     let fixes = i.record.fixes.as_ref();
-    if let (Some(f), Fix::Pr { at, .. }) = (fixes, ngt_core::issues::fix_of(fixes))
+    if let (Some(f), Fix::Pr { at, .. }) = (fixes, gic_core::issues::fix_of(fixes))
         && f.prs
             .get(at)
             .is_some_and(|p| p.author_kind == AuthorKind::Bot)
@@ -1319,7 +1319,7 @@ fn tags(i: &StoredIssue, repos: &Repos, t: &Theme) -> Vec<(String, Style)> {
         out.push((clean(kind), t.muted));
     }
     for f in i.record.fields.iter().flat_map(|f| &f.items) {
-        if f.kind == ngt_core::issues::FieldKind::SingleSelect {
+        if f.kind == gic_core::issues::FieldKind::SingleSelect {
             out.extend(f.values.iter().map(|v| (clean(v), t.muted)));
         }
     }
@@ -1328,8 +1328,8 @@ fn tags(i: &StoredIssue, repos: &Repos, t: &Theme) -> Vec<(String, Style)> {
 
 /// An issue's fields in words (NEX-426): `Priority P1 · Effort 3`, a
 /// multi select's options with commas, and `2 more` for values GitHub
-/// has that ngt did not read. `None`: none set.
-pub(super) fn fields_words(f: &ngt_core::issues::IssueFields) -> Option<String> {
+/// has that gic did not read. `None`: none set.
+pub(super) fn fields_words(f: &gic_core::issues::IssueFields) -> Option<String> {
     let mut parts: Vec<String> = f
         .items
         .iter()
@@ -1356,7 +1356,7 @@ pub(super) fn status_fact(issue: &StoredIssue) -> Option<Vec<Span<'static>>> {
 /// The Fields fact (NEX-426): the fields set, `? not known` when not
 /// read, and nothing when none is set.
 pub(super) fn fields_fact(
-    r: &ngt_core::issues::IssueRecord,
+    r: &gic_core::issues::IssueRecord,
     t: &Theme,
 ) -> Option<Vec<Span<'static>>> {
     match &r.fields {
@@ -1648,7 +1648,7 @@ pub(super) fn fix_facts(issue: &StoredIssue, ctx: &Ctx<'_>, cols: usize) -> Vec<
             t,
         );
     };
-    let shown = match ngt_core::issues::fix_of(Some(fixes)) {
+    let shown = match gic_core::issues::fix_of(Some(fixes)) {
         Fix::Pr { at, .. } => Some(at),
         _ => None,
     };
@@ -1918,17 +1918,17 @@ impl Component for IssuesView {
         self.filter_step(filter_line::Step::Changed)
     }
 
-    fn outside_scope(&self, scope: &ngt_core::scope::Scope) -> bool {
+    fn outside_scope(&self, scope: &gic_core::scope::Scope) -> bool {
         self.filter
             .as_ref()
             .is_some_and(|f| scope.asked_outside(f.applied()))
     }
 
-    fn scope_tally(&self) -> Option<ngt_core::scope::Tally> {
+    fn scope_tally(&self) -> Option<gic_core::scope::Tally> {
         self.view.as_ref()?;
         let filter = self.filter.as_ref().map(FilterLine::applied);
         let now = self.now_ms.get();
-        let mut tally = ngt_core::scope::Tally::new(
+        let mut tally = gic_core::scope::Tally::new(
             filter
                 .into_iter()
                 .flat_map(|f| f.full_repos().map(str::to_owned)),
@@ -2120,7 +2120,7 @@ impl Component for IssuesView {
         Some(Command::IssuesLeft)
     }
 
-    fn place_note(&self, now_ms: i64, scope: &ngt_core::scope::Active) -> Option<String> {
+    fn place_note(&self, now_ms: i64, scope: &gic_core::scope::Active) -> Option<String> {
         if self.on_triage() || self.scope != *scope || self.tab_scope() != scope.scope() {
             return None;
         }
@@ -2200,7 +2200,7 @@ impl Component for IssuesView {
             OPEN => {
                 return self.selected().map_or(Action::Consumed, |i| {
                     Action::OpenIssue(
-                        Box::new(ngt_core::grammar::IssueTarget::Id(i.id.clone())),
+                        Box::new(gic_core::grammar::IssueTarget::Id(i.id.clone())),
                         Some(Box::new(i.clone())),
                     )
                 });
@@ -2501,11 +2501,11 @@ impl Component for IssuesView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ngt_core::issues::{Fixes, IssueRecord};
-    use ngt_proto::{Host, IssueState};
+    use gic_core::issues::{Fixes, IssueRecord};
+    use gic_proto::{Host, IssueState};
 
     fn stored(number: u64, updated: i64) -> StoredIssue {
-        let repo = ngt_core::cache::RepoRecord {
+        let repo = gic_core::cache::RepoRecord {
             db_id: 7,
             node_id: "R_7".into(),
             full_name: "org/app".into(),
@@ -2528,7 +2528,7 @@ mod tests {
                 state_reason_known: true,
                 issue_type: Some(None),
                 status: None,
-                fields: Some(ngt_core::issues::IssueFields::default()),
+                fields: Some(gic_core::issues::IssueFields::default()),
                 author_login: Some("me".into()),
                 author_kind: AuthorKind::User,
                 author_association: "OWNER".into(),
@@ -2651,7 +2651,7 @@ mod tests {
         let w = Widest {
             fix: 7,
             number: 6,
-            repos: Repos::of(["ochre-labs/api-gateway", "ochre-labs/infra"]),
+            repos: Repos::of(["ochre_labs/api-gateway", "ochre_labs/infra"]),
         };
         for total in 30..=260u16 {
             for one_repo in [false, true] {

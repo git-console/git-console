@@ -2,7 +2,7 @@
 //! names, as head oids.
 //!
 //! Founder decision (2026-11-11): a version is a head oid, or `vN` as a
-//! shortcut. A version number is a place in the versions ngt stored: it
+//! shortcut. A version number is a place in the versions gic stored: it
 //! can name another head after a sync learns a new push fact. So every
 //! output prints both head oids, and an agent repeats the exact compare
 //! with them. A short oid names a version whose head starts with it.
@@ -60,7 +60,7 @@ fn bad(text: &str) -> Error {
     ))
 }
 
-/// One side of a compare: its head, and the version it is when ngt
+/// One side of a compare: its head, and the version it is when gic
 /// knows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Picked {
@@ -117,7 +117,7 @@ pub fn pick(named: &Named, versions: Option<&Versions>, synced: bool) -> Result<
             else {
                 return Err(missing(
                     format!(
-                        "v{n} is not a version of this PR that ngt knows ({})",
+                        "v{n} is not a version of this PR that gic knows ({})",
                         known(versions)
                     ),
                     synced,
@@ -170,7 +170,7 @@ pub fn pick(named: &Named, versions: Option<&Versions>, synced: bool) -> Result<
                 ))),
                 (None, _) => Err(missing(
                     format!(
-                        "no version of this PR that ngt knows has a head that starts with `{short}`"
+                        "no version of this PR that gic knows has a head that starts with `{short}`"
                     ),
                     synced,
                 )),
@@ -293,10 +293,10 @@ mod tests {
         assert_eq!((p.head, p.place, p.number), (other, None, None));
     }
 
-    /// A number ngt does not know: not cached before a sync (the hint
+    /// A number gic does not know: not cached before a sync (the hint
     /// says --sync), not found after one. A collected head is not found.
     #[test]
-    fn a_version_ngt_cannot_name_says_why() {
+    fn a_version_gic_cannot_name_says_why() {
         let vs = versions();
         let e = pick(&Named::Number(9), Some(&vs), false).unwrap_err();
         assert!(matches!(e, Error::NotCached { .. }), "{e:?}");

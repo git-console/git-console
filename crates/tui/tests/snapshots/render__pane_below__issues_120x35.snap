@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(120, 35)"
 ---
-" ngt  PRs  Q queue  [issues]  L landed  M CI  A activity                                                  synced 1m ago "
+" gic  PRs  Q queue  [issues]  L landed  M CI  A activity                                                  synced 1m ago "
 "                                                                                                                        "
 "  CONTEXT                       NAVIGATE              ACT             VIEW             GO TO           MORE             "
 "  account  torben@github.com    enter   open          o browser       / filter         : command       ctrl-e header    "
@@ -30,7 +30,7 @@ expression: "h.screen(120, 35)"
 "                                                                                                                        "
 "                                                                                                                        "
 "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────"
-" Sessions drop after token refresh under load   ochre-labs/api-gateway#4788 · you · open · bug                          "
+" Sessions drop after token refresh under load   ochre_labs/api-gateway#4788 · you · open · bug                          "
 " Fix     ✗ #4812 by max-ochre · CI failing                   Ship    not merged                                         "
 "         review required                                     Labels  bug · area/auth                                    "
 "         ◦ #4829 by nina-ochre · draft                       Assign  max-ochre                                          "

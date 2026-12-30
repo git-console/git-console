@@ -482,7 +482,7 @@ ALTER TABLE repos ADD COLUMN ci_retention_checked_ms INTEGER
   CHECK (ci_retention_checked_ms IS NOT NULL OR ci_retention_days IS NULL);
 "#,
     // Step 17 (NEX-90): `review_known` is 0 when the last answer gave a
-    // review decision ngt cannot read; then there is no decision, which is
+    // review decision gic cannot read; then there is no decision, which is
     // not "no review required".
     r#"
 ALTER TABLE pull_requests ADD COLUMN review_known INTEGER NOT NULL DEFAULT 1
@@ -786,7 +786,7 @@ ALTER TABLE pull_requests ADD COLUMN mergeable_at_ms INTEGER
     // GitHub gave them for `head_oid`, ordered by their own fetch start.
     // One read replaces the set. A path with no row is unknown, never
     // "unviewed"; `complete` is 0 when the read listed fewer files than
-    // GitHub counts, or a mark ngt could not read.
+    // GitHub counts, or a mark gic could not read.
     r#"
 CREATE TABLE pr_viewed (
   pr_pk         INTEGER PRIMARY KEY REFERENCES pull_requests (pk) ON DELETE CASCADE,
@@ -861,8 +861,8 @@ ALTER TABLE sync_state ADD COLUMN files_error TEXT CHECK (files_error <> '');
     // Step 38 (NEX-162): a landed commit's PR title and author, read with
     // its link at no extra cost; NULL: stored before this step, or no PR.
     // A run's start and last change (the runs list gives both), and the
-    // attempt ngt saw fail before a re-run: the only evidence for "passed
-    // on retry". NULL: ngt saw no failed attempt. Indexes to link a push
+    // attempt gic saw fail before a re-run: the only evidence for "passed
+    // on retry". NULL: gic saw no failed attempt. Indexes to link a push
     // to its PR by commit.
     r#"
 ALTER TABLE landed_commits ADD COLUMN pr_title TEXT
@@ -1137,7 +1137,7 @@ END;
 "#,
     // Step 45 (NEX-237): who wrote a PR, a review or a comment, as GitHub
     // types the account: `author_kind` 'user' or 'bot'; NULL: not known
-    // (no account given, or a type new to ngt). It replaces
+    // (no account given, or a type new to gic). It replaces
     // `author_is_bot`. Every query that stored a row asked `__typename`,
     // and only `Bot` set the flag; the other types that write PRs,
     // reviews and comments (`User`, `Mannequin`) are users. So a stored
@@ -1394,7 +1394,7 @@ END;
     // known). `path_facts`: the repo's default
     // branch and the CODEOWNERS file that applies, as one read found it
     // (`none`: no file in the three places; `too_large`, `binary`: a file
-    // ngt cannot read), with the lines GitHub reports errors on (NULL:
+    // gic cannot read), with the lines GitHub reports errors on (NULL:
     // no list). `path_kinds`: what a path is on the default branch.
     r#"
 CREATE TABLE merged_windows (
@@ -1762,7 +1762,7 @@ DELETE FROM landed_events
     AND event_key IN (SELECT event_key FROM landed_commits WHERE pr_state = 'none');
 "#,
     // Step 64 (NEX-335): the runs list gives only a run's newest attempt.
-    // `earlier_read`: the attempt whose earlier attempt ngt knows the end
+    // `earlier_read`: the attempt whose earlier attempt gic knows the end
     // of, as it stored it or read it once. `jobs`: how many jobs the
     // stored attempt has, read once for a cancelled run: GitHub's rollup
     // does not count a run cancelled before a job started. NULL: not
@@ -1846,7 +1846,7 @@ INSERT INTO meta (key, value)
 "#,
     // Step 70 (NEX-382): the PR's base commit a detail saw (`baseRefOid`):
     // GitHub's commit list follows it, so a commit list read for another
-    // base is not confirmed by the detail. NULL: stored before ngt read it.
+    // base is not confirmed by the detail. NULL: stored before gic read it.
     r#"
 ALTER TABLE pr_detail_state ADD COLUMN base_oid TEXT
   CHECK (base_oid IS NULL OR (length(base_oid) IN (40, 64) AND base_oid NOT GLOB '*[^0-9a-f]*'));
@@ -2214,7 +2214,7 @@ ALTER TABLE review_comments ADD COLUMN published_at_ms INTEGER;
     // text, for the x-ray's base change line. Only a base change has
     // them. NULL: not known, also for every event stored before; the
     // next read of the commits stores them. `automatic`: GitHub changed
-    // the base itself; every event stored before is one by hand, as ngt
+    // the base itself; every event stored before is one by hand, as gic
     // did not ask for the other.
     r#"
 ALTER TABLE pr_timeline_events ADD COLUMN from_ref TEXT
@@ -2241,7 +2241,7 @@ ALTER TABLE pr_checks ADD COLUMN description TEXT;
     // one issue's who-spoke facts from the last triage read (the newest
     // comments without text, the text of the newest three, the newest
     // triage events, GitHub's pending suggestions, NULL on a host
-    // without them, what the viewer may do). `issue_triage_asked`: ngt
+    // without them, what the viewer may do). `issue_triage_asked`: gic
     // sent a "needs info" decision (rule 2's local state). The issues
     // themselves and their membership (`triage:<repo_db_id>`) use the
     // tables of step 74; staged decisions and snoozes `issue_triage`.
@@ -2352,7 +2352,7 @@ ALTER TABLE issues ADD COLUMN fields_json TEXT CHECK (fields_json IS NULL OR (js
     // and `gone` (GitHub found no PR of that number): no links to read,
     // so they stay not known and are not read again. `updated_ms`: the
     // PR's `updatedAt` the read saw (host time), NULL only for `gone`;
-    // `read_ms`: when the read started (ngt's clock). `issues_json`:
+    // `read_ms`: when the read started (gic's clock). `issues_json`:
     // `[["owner/name", number], ...]`, host text, in the host's order.
     // `more`: the PR closes more issues than read, or an organization
     // kept one from the token. `landed_pr_closes_failed`: a read that
@@ -2393,7 +2393,7 @@ CREATE TABLE landed_pr_closes_failed (
     // `pr_version_reads.base_ref`: the base branch's name at the read
     // (`baseRefName`), host text; NULL: not known (GitHub gave none, or
     // stored before this step). A `pr_base_change_reads` row says that
-    // ngt read the PR's whole commit list under one head before and
+    // gic read the PR's whole commit list under one head before and
     // after the base change `event_id` (GitHub's node ID), on two
     // different base commits, on the branches the change names, and
     // that this base change was the only new timeline event between
@@ -2644,7 +2644,7 @@ ALTER TABLE issue_fixes ADD COLUMN head_oid TEXT CHECK (head_oid IS NULL
     // preview on github.com and GHE.com), as one read gave it.
     // `status_json`: `{"name", "category"}`, host text: the status's name
     // and its category's key, verbatim. JSON `null`: GitHub names none.
-    // NULL: not read (a GitHub Enterprise Server, a status ngt could not
+    // NULL: not read (a GitHub Enterprise Server, a status gic could not
     // read, or a row stored before this step), which is not "none".
     r#"
 ALTER TABLE issues ADD COLUMN status_json TEXT CHECK (status_json IS NULL OR (
@@ -2711,12 +2711,12 @@ BEGIN
   DELETE FROM chain_revert_targets WHERE repo_db_id = new.repo_db_id AND oid = new.oid;
 END;
 "#,
-    // Step 98 (NEX-440): a run's first attempt, as ngt first saw it. A
+    // Step 98 (NEX-440): a run's first attempt, as gic first saw it. A
     // re-run replaces `started_at_ms`, `updated_at_ms` and the conclusion
     // with the new attempt's; these stay. `first_started_ms`: attempt 1's
     // start. `first_ended_ms` and `first_conclusion`: its end and how it
-    // ended, both or neither. NULL: not known (ngt first saw a later
-    // attempt, or attempt 1 had not started or ended when ngt last saw
+    // ended, both or neither. NULL: not known (gic first saw a later
+    // attempt, or attempt 1 had not started or ended when gic last saw
     // it). A row stored at attempt 1 before this step holds attempt 1's
     // own times: it takes them. A row at a later attempt does not.
     r#"
@@ -2764,7 +2764,7 @@ CREATE INDEX IF NOT EXISTS landed_by_pr ON landed_commits (repo_db_id, pr_number
     // reader's cursor stays valid until the rows before it are pruned. A
     // rebuild starts it again, so a cursor names its cache too. `silent`:
     // found by a baseline, or with a host time before the log began: it
-    // is no news. Times: the host's when it gave one, and when ngt saw it.
+    // is no news. Times: the host's when it gave one, and when gic saw it.
     r#"
 CREATE TABLE changes (
   key               TEXT PRIMARY KEY CHECK (key GLOB 'pr:*' OR key GLOB 'issue:*'),
@@ -3153,7 +3153,7 @@ const KEPT: [(&str, &str); 2] = [
 
 /// The rows of the tables in `KEPT`. A table that the old schema lacks has
 /// none. Rows this build cannot read stay behind, and the log says so: they
-/// must not stop ngt from starting.
+/// must not stop gic from starting.
 fn kept_rows(conn: &Connection) -> Vec<(usize, Vec<rusqlite::types::Value>)> {
     let mut out = Vec::new();
     for (table, (name, columns)) in KEPT.iter().enumerate() {
@@ -3184,7 +3184,7 @@ fn kept_rows(conn: &Connection) -> Vec<(usize, Vec<rusqlite::types::Value>)> {
 }
 
 /// Put the kept rows into the new tables. A row that does not fit this
-/// build (a newer ngt's kind of decision) is left out, and the log says so.
+/// build (a newer gic's kind of decision) is left out, and the log says so.
 fn put_back(conn: &Connection, rows: Vec<(usize, Vec<rusqlite::types::Value>)>) -> Result<()> {
     for (table, row) in rows {
         let (name, columns) = KEPT[table];
@@ -3210,7 +3210,7 @@ fn put_back(conn: &Connection, rows: Vec<(usize, Vec<rusqlite::types::Value>)>) 
                 Err(e) => return Err(Error::cache(format!("keep {name}"), e)),
             };
         if !put {
-            tracing::warn!("the rebuild left out a row of {name} that this ngt cannot read");
+            tracing::warn!("the rebuild left out a row of {name} that this gic cannot read");
         }
     }
     Ok(())
@@ -3227,7 +3227,7 @@ fn rebuild_in(
     let kept = if keep { kept_rows(&tx) } else { Vec::new() };
     // Triggers (one must not fire on a dropped table), views, virtual
     // tables (their own tables go with them), then the rest. Tables of a
-    // newer ngt go too.
+    // newer gic go too.
     loop {
         let next: Option<(String, String)> = tx
             .query_row(

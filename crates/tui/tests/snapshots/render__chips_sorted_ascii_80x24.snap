@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(w, ht)"
 ---
-" ngt  [PRs]  Q queue  I issues  L landed  M CI  A activity        synced 1m ago "
+" gic  [PRs]  Q queue  I issues  L landed  M CI  A activity        synced 1m ago "
 " [1 Needs my review 7]  2 My PRs ?   3 ?   4 ?   -- sort: created ^ ------------"
 " C R  REPO               # TITLE                                AUTHOR      UPD "
 ">x o  api-gateway    #4812 Fix token refresh race in session m~ mkoenig     12m "

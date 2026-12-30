@@ -26,7 +26,7 @@ fn pr(number: u64, merged_at_ms: i64, merge: Option<&str>, shared: &[&str], cut:
         number,
         title: format!("PR {number}"),
         author: Some("a".into()),
-        author_kind: ngt_proto::AuthorKind::User,
+        author_kind: gic_proto::AuthorKind::User,
         merged_at_ms,
         merge_oid: merge.map(str::to_owned),
         cut,

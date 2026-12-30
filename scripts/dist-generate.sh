@@ -7,7 +7,7 @@
 #
 # The changed step: dist installs cargo-auditable with `curl … | sh` from
 # that project's latest release, in jobs that sign our provenance. Whoever
-# can publish a release there could change every ngt binary. Our step takes
+# can publish a release there could change every gic binary. Our step takes
 # one version, and install-action (the commit that ci.yml pins) checks its
 # sha-256. dist refuses a changed release.yml, so dist-workspace.toml has
 # `allow-dirty = ["ci"]`, and this script does dist's check.

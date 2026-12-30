@@ -18,11 +18,11 @@
 
 // The rows of the Following tab, and of a wide take without its header.
 var FOLLOWING = { from: "OFF TRACK", to: "ARRIVED", less: 1, more: 3, cols: [0, 94] };
-var WIDE = { cols: 156, rows: 28, top: 7 };
+var WIDE = { cols: 156, rows: 28, top: 0 };
 
 var FILMS = {
   // README hero: a loop of the main jobs. It opens on the PR sections
-  // (what `ngt` opens), already drawn from the cache, and ends on the same frame, so the loop has
+  // (what `gic` opens), already drawn from the cache, and ends on the same frame, so the loop has
   // no jump.
   hero: {
     format: "readme",
@@ -78,8 +78,8 @@ var FILMS = {
       { at: "pr", hold: 2.2, cap: "One PR" },
       { at: "diff", hold: 3.2, cap: "<em>d</em>  the diff: word changes, syntax colour, threads" },
       { at: "thread", hold: 2.6, cap: "<em>n</em>  the next open thread" },
-      { at: "approve", hold: 3.4, cap: "<em>v</em>  approve: ngt shows what it sends, and asks first" },
-      { at: "cancelled", hold: 1.2, cap: "<em>v</em>  approve: ngt shows what it sends, and asks first" },
+      { at: "approve", hold: 3.4, cap: "<em>v</em>  approve: gic shows what it sends, and asks first" },
+      { at: "cancelled", hold: 1.2, cap: "<em>v</em>  approve: gic shows what it sends, and asks first" },
     ],
   },
 
@@ -100,7 +100,7 @@ var FILMS = {
       { take: "follow", from: "back", at: "shipped", hold: 4.2, spot: { from: "released in v2.14.0", to: "billing#1207", cols: [0, 120] }, cap: "What reached a release, and what did not" },
       { hand: "agent", at: "start", hold: 5.6, spot: { from: "Not yet", to: "not in a release", cols: [0, 90] }, cap: "The same answers for your agents, over MCP" },
       { card: ["No config. No telemetry.", "<em>Writes ask first.</em>"], hold: 2.4 },
-      { end: true, sub: "Follow every change, from review to release.", cmd: "brew install torbenlabs97/ngt/ngt", hold: 3.4 },
+      { end: true, sub: "Follow every change, from review to release.", cmd: "brew install git-console/tap/git-console", hold: 3.4 },
     ],
   },
 
@@ -138,7 +138,7 @@ var FILMS = {
       { card: ["It merged.", "<em>Did it ship?</em>"], hold: 1.8 },
       { from: "start", at: "following", hold: 3.8, focus: FOLLOWING, spot: { from: "OFF TRACK", to: "web-app#9935", cols: [0, 94] }, cap: "Every change you follow, off track first" },
       { at: "chosen", close: true, hold: 2.8, focus: FOLLOWING, spot: { from: "api-gateway#4809", cols: [0, 94] }, cap: "This one merged. It did not ship." },
-      { at: "pr", hold: 4.0, focus: { from: "Tighten CORS", to: "DESCRIPTION", cols: [0, 114] }, spot: { from: "Path  ", more: 1, cols: [0, 108] }, cap: "Review, merge, main CI, release: it stopped here" },
+      { at: "pr", hold: 4.0, focus: { from: "Tighten CORS", to: "DESCRIPTION", cols: [0, 114] }, spot: { from: "Path  ", more: 1, cols: [0, 108] }, cap: "PR, merge, main CI, release: it stopped here" },
       { at: "log", close: true, hold: 4.2, focus: { from: "test (linux) ochre", to: "RUST_BACKTRACE", cols: [0, 98] }, spot: { from: "✗ thread", to: "right: Ok", cols: [0, 92] }, cap: "The failed job, opened at its first error" },
       // Past the steps back: the PR view marks its review new there,
       // since the world's times moved with the take's clock.
@@ -195,8 +195,8 @@ var HANDS = {
       [],
       [["accent", "> "], ["fg", "Did my CORS change ship?"]],
       [],
-      [["muted", "  tool  "], ["accent", "pr_status"], ["faint", "  { pr: \"ochre-labs/api-gateway#4809\" }"]],
-      [["muted", "  tool  "], ["accent", "landed"], ["faint", "     { repo: \"ochre-labs/api-gateway\" }"]],
+      [["muted", "  tool  "], ["accent", "pr_status"], ["faint", "  { pr: \"ochre_labs/api-gateway#4809\" }"]],
+      [["muted", "  tool  "], ["accent", "landed"], ["faint", "     { repo: \"ochre_labs/api-gateway\" }"]],
       [],
       [["alert", "  Not yet."], ["fg", " It merged as ae19e1d, but "], ["alert", "Tests"], ["fg", " fails on main."]],
       [["fg", "  It is not in a release."]],

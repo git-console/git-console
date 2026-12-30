@@ -27,7 +27,7 @@ use std::ops::Range;
 
 use super::CommitList;
 
-/// Timeline events of the kinds ngt asks for, per read (one page).
+/// Timeline events of the kinds gic asks for, per read (one page).
 pub const TIMELINE_PAGE: u64 = 100;
 
 /// Reviews per read: the newest 100.
@@ -44,7 +44,7 @@ pub enum CiState {
 }
 
 impl CiState {
-    /// GitHub's word. A word ngt does not know is `None`: not known.
+    /// GitHub's word. A word gic does not know is `None`: not known.
     pub fn parse(s: &str) -> Option<Self> {
         Some(match s {
             "SUCCESS" => Self::Success,
@@ -89,7 +89,7 @@ pub struct CommitFacts {
     pub first_parent: Option<String>,
 }
 
-/// A timeline event kind ngt reads.
+/// A timeline event kind gic reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum EventKind {
     HeadForcePush,
@@ -119,7 +119,7 @@ impl EventKind {
 /// One event of the PR's timeline. Oids and CI only for force pushes;
 /// `None`: GitHub gave none (collected after a force push). Branch names
 /// only for a base change (NEX-401); `None`: not known (stored before
-/// ngt read them).
+/// gic read them).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TimelineEvent {
     /// GitHub's node ID.
@@ -204,7 +204,7 @@ pub struct Facts {
     pub base_oid: String,
     /// The base branch's name at the read (`baseRefName`), host text
     /// (NEX-427). `None`: not known (GitHub gave none, or the read was
-    /// stored before ngt asked).
+    /// stored before gic asked).
     pub base_ref: Option<String>,
     /// When the PR was opened.
     pub opened_at_ms: i64,
@@ -377,7 +377,7 @@ pub struct Versions {
     pub versions: Vec<Version>,
     pub boundaries: Boundaries,
     pub force_pushes: usize,
-    /// Reviews on commits ngt cannot place, by place in `Facts::reviews`.
+    /// Reviews on commits gic cannot place, by place in `Facts::reviews`.
     pub unplaced_reviews: Vec<usize>,
     /// What the versions were built from.
     pub facts: Facts,
@@ -741,7 +741,7 @@ fn states(
         if let Before::Known(b) = &f.before
             && prev != Some(b.as_str())
         {
-            // Pushes ngt does not know led to `before`.
+            // Pushes gic does not know led to `before`.
             states.push(State {
                 tip: Some(b.clone()),
                 how: How::NotKnown,
@@ -1170,12 +1170,12 @@ mod tests {
         assert_eq!(v.versions[1].pusher.as_deref(), Some("sam"));
     }
 
-    /// A push whose `before` is not the tip ngt knew: pushes it cannot
+    /// A push whose `before` is not the tip gic knew: pushes it cannot
     /// see led there, so the commits up to that `before` have no number;
     /// a replaced tip reached that way has none either. A push that made
     /// the branch anew says nothing about where its commits start.
     #[test]
-    fn pushes_ngt_cannot_see_leave_a_gap() {
+    fn pushes_gic_cannot_see_leave_a_gap() {
         let l = list(&['a', 'b', 'c'], 3);
         let branch = BranchEvents {
             covered_from_ms: 0,

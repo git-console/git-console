@@ -2,10 +2,10 @@
 //! (ADR 0005). Borders count as glyphs. Colour is only an extra cue: every
 //! state also has its own glyph (WCAG 1.4.1). `NO_COLOR` turns colour off.
 
-use ngt_core::config::{IconSet, Palette, ThemeName};
-use ngt_core::review::ReviewNow;
-use ngt_core::syntax::{Colour as SyntaxColour, Role};
-use ngt_proto::{CiState, ReviewDecision};
+use gic_core::config::{IconSet, Palette, ThemeName};
+use gic_core::review::ReviewNow;
+use gic_core::syntax::{Colour as SyntaxColour, Role};
+use gic_proto::{CiState, ReviewDecision};
 use ratatui::buffer::Buffer;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::symbols::border;
@@ -282,7 +282,7 @@ impl Background {
 /// The background tints of changed diff lines (NEX-61): one behind a
 /// changed line's code, a stronger one behind its changed words. GitHub's
 /// own diff colours (Primer `diffBlob`); the dark ones are blended over
-/// GitHub's dark background, as ngt knows only dark or light.
+/// GitHub's dark background, as gic knows only dark or light.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Tints {
     pub added: Color,
@@ -432,7 +432,7 @@ pub struct Theme {
     /// ascii set.
     pub syntax: bool,
     /// `[ui] motion` (NEX-255): whether a changed row's tint fades.
-    pub motion: ngt_core::config::Motion,
+    pub motion: gic_core::config::Motion,
     /// The facts every role comes from (`apply`); private, so a role
     /// never goes stale. The terminal's background (NEX-61): from
     /// `[ui] background` (`mode`), or with `auto` from the terminal's
@@ -445,7 +445,7 @@ pub struct Theme {
     colours: Option<Colours>,
     /// `[ui] background`: `auto` takes the terminal's answer; `dark` and
     /// `light` say the kind and give no colours.
-    mode: ngt_core::config::Background,
+    mode: gic_core::config::Background,
     /// What the terminal said, kept in every mode, so `auto` takes it at
     /// once (the `:theme` picker's `b`).
     heard: Heard,
@@ -473,10 +473,10 @@ pub struct Theme {
 /// `:theme` picker).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Heard {
-    /// ngt did not ask: `[ui] background` was set, or the terminal may
+    /// gic did not ask: `[ui] background` was set, or the terminal may
     /// not be asked (`terminal::may_ask_background`).
     NotAsked,
-    /// Asked, and no answer came, or none that ngt could read.
+    /// Asked, and no answer came, or none that gic could read.
     NoAnswer,
     Answered(Background),
 }
@@ -521,10 +521,10 @@ impl Theme {
             removed: Style::new(),
             hunk: Style::new(),
             syntax: color && set != IconSet::Ascii,
-            motion: ngt_core::config::Motion::default(),
+            motion: gic_core::config::Motion::default(),
             background: None,
             colours: None,
-            mode: ngt_core::config::Background::Auto,
+            mode: gic_core::config::Background::Auto,
             heard: Heard::NotAsked,
             heard_colours: None,
             truecolor: false,
@@ -561,19 +561,19 @@ impl Theme {
     /// `[ui] background` (founder, 2026-11-05): `dark` and `light` say
     /// the kind and give no colours, as at start; `auto` takes what the
     /// terminal said.
-    pub fn set_mode(&mut self, mode: ngt_core::config::Background) {
+    pub fn set_mode(&mut self, mode: gic_core::config::Background) {
         self.mode = mode;
         self.resolve();
     }
 
     /// `set_mode` for a theme being built.
-    pub fn with_mode(mut self, mode: ngt_core::config::Background) -> Self {
+    pub fn with_mode(mut self, mode: gic_core::config::Background) -> Self {
         self.set_mode(mode);
         self
     }
 
     /// `[ui] background` as in use now.
-    pub fn mode(&self) -> ngt_core::config::Background {
+    pub fn mode(&self) -> gic_core::config::Background {
         self.mode
     }
 
@@ -584,7 +584,7 @@ impl Theme {
 
     /// The background from the mode and the terminal's answer.
     fn resolve(&mut self) {
-        use ngt_core::config::Background as Mode;
+        use gic_core::config::Background as Mode;
         (self.background, self.colours) = match (self.mode, self.heard) {
             (Mode::Dark, _) => (Some(Background::Dark), None),
             (Mode::Light, _) => (Some(Background::Light), None),
@@ -629,7 +629,7 @@ impl Theme {
     }
 
     /// `[ui] motion` (NEX-255).
-    pub fn motion(mut self, motion: ngt_core::config::Motion) -> Self {
+    pub fn motion(mut self, motion: gic_core::config::Motion) -> Self {
         self.motion = motion;
         self
     }
@@ -677,7 +677,7 @@ impl Theme {
         self.color
     }
 
-    /// The style of ngt's own tag before or after a title, in `tone`.
+    /// The style of gic's own tag before or after a title, in `tone`.
     /// Without colour it is bold: a title that says `[approved]` itself
     /// must not look like one (NEX-456).
     pub fn tag(&self, tone: Style) -> Style {
@@ -1806,7 +1806,7 @@ mod tests {
     /// said, kept while another mode was on. Each change is a new stamp.
     #[test]
     fn the_mode_picks_the_background() {
-        use ngt_core::config::Background as Mode;
+        use gic_core::config::Background as Mode;
         let colours = Colours {
             fg: [0; 3],
             bg: [0xff; 3],

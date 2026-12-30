@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: screen
 ---
-" ngt · torben@github.com  PRs  Q queue  [issues]  L landed  M CI  A activity                              synced 1m ago "
+" gic · torben@github.com  PRs  Q queue  [issues]  L landed  M CI  A activity                              synced 1m ago "
 " [1 Assigned 9]  2 Reported 6   3 Mentioned ?   4 Triage ?   ── sort: updated ▾ ────────────────────────────────────────"
 " S FIX       REPO            # TITLE                                                                                UPD "
 "›◦ ✗ #4812+1 api-gateway #4788 Sessions drop after token refresh under load                                  [bug]  12m "
@@ -23,7 +23,7 @@ expression: screen
 "                                                                                                                        "
 "                                                                                                                        "
 "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────"
-" Sessions drop after token refresh under load   ochre-labs/api-gateway#4788 · you · open · bug                          "
+" Sessions drop after token refresh under load   ochre_labs/api-gateway#4788 · you · open · bug                          "
 " Status  In review                                           Ship    not merged                                         "
 " Fix     ✗ #4812 by max-ochre · CI failing                   Labels  bug · area/auth                                    "
 "         review required                                     Assign  max-ochre                                          "

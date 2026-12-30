@@ -1,11 +1,11 @@
-//! How `ngt doctor` prints its report (NEX-23).
+//! How `gic doctor` prints its report (NEX-23).
 //!
 //! JSON is the report as is. Human text is core's (`doctor::human`), the
 //! same text the TUI's doctor view shows (NEX-153).
 
 use std::path::Path;
 
-use ngt_core::doctor::Report;
+use gic_core::doctor::Report;
 
 use crate::output::OutputMode;
 
@@ -14,15 +14,15 @@ pub fn render(report: &Report, mode: OutputMode, home: Option<&Path>) -> String 
         OutputMode::Json => serde_json::to_string_pretty(report).expect("the report is plain data"),
         // One record, on one line.
         OutputMode::Ndjson => serde_json::to_string(report).expect("the report is plain data"),
-        OutputMode::Human => ngt_core::doctor::human(report, home, "ngt doctor"),
+        OutputMode::Human => gic_core::doctor::human(report, home, "gic doctor"),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ngt_core::ErrorCode;
-    use ngt_core::doctor::{
+    use gic_core::ErrorCode;
+    use gic_core::doctor::{
         Account, CacheState, Check, ConfigState, ConfiguredSection, Gh, HostAuth, OnlineCheck,
         Paths, SectionState, Status,
     };
@@ -45,15 +45,15 @@ mod tests {
             os: "linux",
             arch: "x86_64",
             paths: Paths::new(
-                &home.join(".config/ngt/config.toml"),
-                &home.join(".cache/ngt"),
-                &home.join(".local/state/ngt"),
+                &home.join(".config/gic/config.toml"),
+                &home.join(".cache/gic"),
+                &home.join(".local/state/gic"),
             ),
             config: ConfigState::default(),
             selected_account: None,
             gh_host: None,
             last_account: Some("me@github.com".into()),
-            last_run: Some(ngt_core::timing::LastRun {
+            last_run: Some(gic_core::timing::LastRun {
                 at_ms: 1_790_000_000_000,
                 phases: [
                     ("config".to_owned(), 4),
@@ -63,14 +63,14 @@ mod tests {
                     ("first_fresh".to_owned(), 1_830),
                 ]
                 .into(),
-                frames: Some(ngt_core::timing::TimeSummary {
+                frames: Some(gic_core::timing::TimeSummary {
                     count: 1_204,
                     p50_us: 400,
                     p95_us: 2_100,
                     max_us: 19_300,
                     over_budget: 1,
                 }),
-                keys: Some(ngt_core::timing::TimeSummary {
+                keys: Some(gic_core::timing::TimeSummary {
                     count: 88,
                     p50_us: 1_200,
                     p95_us: 3_000,
@@ -92,7 +92,7 @@ mod tests {
             accounts: vec![Account {
                 account: "me@github.com".into(),
                 cache: CacheState {
-                    path: "/home/u/.cache/ngt/github.com/1/cache.db".into(),
+                    path: "/home/u/.cache/gic/github.com/1/cache.db".into(),
                     bytes: 589_824,
                     schema: Some("current"),
                     sections: vec![
@@ -161,10 +161,10 @@ mod tests {
     #[test]
     fn human_text_for_a_bug_report() {
         let text = render(&report(), OutputMode::Human, Some(Path::new("/home/u")));
-        // One text on every system: Windows shows `~\.config\ngt`. Core
+        // One text on every system: Windows shows `~\.config\gic`. Core
         // tests the separators (`paths_use_one_separator`).
         let text = text.replace(std::path::MAIN_SEPARATOR, "/");
-        assert!(text.contains("~/.config/ngt/config.toml"), "{text}");
+        assert!(text.contains("~/.config/gic/config.toml"), "{text}");
         assert!(!text.contains("/home/u"), "home is shown as ~: {text}");
         assert!(text.contains("1 check failed."), "{text}");
         assert!(!text.contains("token:github.com"), "plain labels: {text}");

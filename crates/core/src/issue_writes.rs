@@ -1,4 +1,4 @@
-//! Issue writes from the command line (NEX-425): `ngt issue comment`,
+//! Issue writes from the command line (NEX-425): `gic issue comment`,
 //! `label`, `assign`, `close`, `reopen` and `transfer`. The three steps
 //! of ADR 0019, as for the review writes (`writes.rs`): prepare (read the
 //! issue and what the write names), confirm (a dry run prints the plan
@@ -8,7 +8,7 @@
 //! update time, state, labels and assignees. When the issue changed since
 //! (a comment, a label, a close), the plan is stale and nothing is sent.
 
-use ngt_proto::{AccountId, IssueId, IssueState};
+use gic_proto::{AccountId, IssueId, IssueState};
 
 use crate::cache::Cache;
 use crate::grammar::IssueTarget;
@@ -659,7 +659,7 @@ pub fn build(req: &Request, ctx: &Context) -> Result<Planned> {
                     .ok_or_else(|| {
                         if ctx.users_cut.iter().any(|c| c.eq_ignore_ascii_case(&login)) {
                             return refused(format!(
-                                "ngt cannot tell whether {} can be assigned: GitHub lists more \
+                                "gic cannot tell whether {} can be assigned: GitHub lists more \
                                  than 100 people of {} for that name, and not that login among \
                                  the first",
                                 clean(&login),
@@ -684,7 +684,7 @@ pub fn build(req: &Request, ctx: &Context) -> Result<Planned> {
                     }
                     None => {
                         return Err(refused(format!(
-                            "ngt read {} of the {} assignees of {at}, and {} is not among them",
+                            "gic read {} of the {} assignees of {at}, and {} is not among them",
                             ctx.issue.assignees.len(),
                             ctx.issue.assignees_total,
                             clean(&login)
@@ -1267,7 +1267,7 @@ mod tests {
 
     fn account(host: &str, user_db_id: u64) -> AccountId {
         AccountId {
-            host: ngt_proto::Host::parse(host).unwrap(),
+            host: gic_proto::Host::parse(host).unwrap(),
             user_db_id,
         }
     }

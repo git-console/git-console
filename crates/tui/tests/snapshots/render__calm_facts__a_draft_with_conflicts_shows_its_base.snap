@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: screen
 ---
-" ngt · Needs my review › #4812                                                                          synced just now "
+" gic · Needs my review › #4812                                                                          synced just now "
 "                                                                                                                        "
 "  CONTEXT                       NAVIGATE              ACT             VIEW             GO TO           MORE             "
 "  account  torben@github.com    j/k scroll            v approve       r      sync      : command       A activity       "

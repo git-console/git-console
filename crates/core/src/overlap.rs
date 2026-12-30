@@ -108,7 +108,7 @@ pub struct Map {
 impl Map {
     /// The PRs in some group.
     pub fn overlapping(&self) -> usize {
-        let mut ids: Vec<&ngt_proto::PrId> = self
+        let mut ids: Vec<&gic_proto::PrId> = self
             .groups
             .iter()
             .flat_map(|g| g.prs.iter().map(|m| &m.pr.id))
@@ -284,7 +284,7 @@ impl ForPr {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use ngt_proto::{Host, PrId, PrRef, PrState};
+    use gic_proto::{Host, PrId, PrRef, PrState};
 
     pub(crate) fn summary(repo: u64, number: u64, updated: i64) -> PrSummary {
         PrSummary {
@@ -300,7 +300,7 @@ pub(crate) mod tests {
             },
             title: format!("PR {number}"),
             author_login: None,
-            author_kind: ngt_proto::AuthorKind::User,
+            author_kind: gic_proto::AuthorKind::User,
             state: PrState::Open,
             is_draft: false,
             labels: vec![],

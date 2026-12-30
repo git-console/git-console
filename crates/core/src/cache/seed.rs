@@ -70,7 +70,7 @@ fn fill(seed: &Path, owner: &Owner) -> Result<()> {
 fn template() -> &'static [u8] {
     static TEMPLATE: OnceLock<Vec<u8>> = OnceLock::new();
     TEMPLATE.get_or_init(|| {
-        let dir = std::env::temp_dir().join(format!("ngt-cache-template-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("gic-cache-template-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("create the template folder");
         let path = dir.join("cache.db");
@@ -87,7 +87,7 @@ fn template() -> &'static [u8] {
 
 #[cfg(test)]
 mod tests {
-    use ngt_proto::{AccountId, Host};
+    use gic_proto::{AccountId, Host};
     use rusqlite::Connection;
 
     use super::super::{Cache, Rebuild, open_connection, open_file};
@@ -149,7 +149,7 @@ mod tests {
     #[test]
     fn a_seeded_cache_equals_a_migrated_one() {
         let root =
-            std::env::temp_dir().join(format!("ngt-cache-seed-equal-{}", std::process::id()));
+            std::env::temp_dir().join(format!("gic-cache-seed-equal-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let owner = Owner {
             account: AccountId {

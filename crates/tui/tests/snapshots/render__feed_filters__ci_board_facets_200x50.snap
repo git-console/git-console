@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(width, height)"
 ---
-" ngt  PRs    queue    issues    landed  [CI]    activity                                                                                                                       STALE · data from 2m ago "
+" gic  PRs    queue    issues    landed  [CI]    activity                                                                                                                       STALE · data from 2m ago "
 "                                                                                                                                                                                                        "
 "  CONTEXT                               NAVIGATE                                                                                                                                                        "
 "  account  torben@github.com            enter open                                                                                                                                                      "

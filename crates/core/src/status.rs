@@ -1,4 +1,4 @@
-//! `ngt status` (NEX-440, `docs/specs/follow.md` section 5, doc 72): one
+//! `gic status` (NEX-440, `docs/specs/follow.md` section 5, doc 72): one
 //! line for tmux, herdr or a statusline, from the cache only. Three parts:
 //! what I follow that is off track (the Following tab's count), my PRs
 //! that wait on me, and my merged PRs not seen in a release (both from the
@@ -105,8 +105,8 @@ impl NotKnown {
     /// Why, in words, for human output.
     fn words(self) -> &'static str {
         match self {
-            Self::NotRead => "my PRs were never read; run `ngt next --sync`",
-            Self::NoCensus => "no census of my PRs is stored; run `ngt shipped --sync`",
+            Self::NotRead => "my PRs were never read; run `gic next --sync`",
+            Self::NoCensus => "no census of my PRs is stored; run `gic shipped --sync`",
         }
     }
 }
@@ -279,8 +279,8 @@ impl Status {
     }
 }
 
-/// The records of `ngt status`: meta, a `part` record for each part, end.
-/// Counts and ngt's words only: no host text.
+/// The records of `gic status`: meta, a `part` record for each part, end.
+/// Counts and gic's words only: no host text.
 pub fn records(
     status: &Status,
     account: &str,

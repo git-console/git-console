@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(80, 24)"
 ---
-" ngt · #4812 › diff   long lines are cut; h/l scroll              synced 2m ago "
+" gic · #4812 › diff   long lines are cut; h/l scroll              synced 2m ago "
 " org/api-gateway#4812 · 1 file · +1 −0 · on 3f7d57f · 0/1 seen                  "
 "─ M src/auth.rs  +1 −0 · not seen · file 1/1 ───────────────────────────────────"
 "     ⋯ 7 unchanged lines · line 8 · fn login(user: &User) { · ◦ not seen        "

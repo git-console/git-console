@@ -1,14 +1,14 @@
 //! When reviews were asked (NEX-261): the open review requests of some
 //! PRs and their newest request events, by node ID, for `:next`'s
-//! WAITING ON ME. `ngt_core::next::asked_at` finds mine in them.
+//! WAITING ON ME. `gic_core::next::asked_at` finds mine in them.
 //!
 //! Live on cli/cli (2026-11-01): a request to a team the token cannot
 //! see names no reviewer (`null`), in the open list and in the events.
 //! `timelineItems.totalCount` counts every timeline item, not only these
 //! events: `pageInfo.hasPreviousPage` says when older events exist.
 
-use ngt_core::provider::{Asked, ReviewAsks};
-use ngt_core::{Error, Result};
+use gic_core::provider::{Asked, ReviewAsks};
+use gic_core::{Error, Result};
 use serde::Deserialize;
 
 use crate::client::Client;
@@ -139,10 +139,10 @@ pub async fn asks_of(client: &Client, node_ids: &[String]) -> Result<Vec<ReviewA
     Ok(out)
 }
 
-/// Map the answer. Strict: a PR of another shape, or a time ngt cannot
+/// Map the answer. Strict: a PR of another shape, or a time gic cannot
 /// read, fails the whole read, so a half-understood answer is never
 /// stored. An event of another kind is left out.
-pub fn asks_from(host: &ngt_proto::Host, data: AsksData) -> Result<Vec<ReviewAsks>> {
+pub fn asks_from(host: &gic_proto::Host, data: AsksData) -> Result<Vec<ReviewAsks>> {
     let bad = || Error::Host {
         host: host.to_string(),
         message: "review requests answer is missing or has an invalid PR".into(),
@@ -263,7 +263,7 @@ pub fn teams_from(data: TeamsData) -> Option<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ngt_proto::Host;
+    use gic_proto::Host;
 
     fn fixture() -> AsksData {
         // A real answer, saved 2026-11-01 (four open cli/cli PRs).
@@ -312,7 +312,7 @@ mod tests {
         );
         assert!(got.iter().all(|a| !a.older));
         assert_eq!(
-            ngt_core::next::asked_at(&got[2], "williammartin", None),
+            gic_core::next::asked_at(&got[2], "williammartin", None),
             Some(at("2026-10-28T09:14:33Z"))
         );
     }

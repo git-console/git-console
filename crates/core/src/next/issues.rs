@@ -1,11 +1,11 @@
 //! `:next`'s YOUR ISSUES lane (NEX-426, `docs/specs/issues.md`, "The
 //! `:next` issue lane"): issues assigned to me whose fix needs me, and
 //! issues where someone asked me since my last reply. From stored facts
-//! only: a fact ngt did not read is not known, never "no".
+//! only: a fact gic did not read is not known, never "no".
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use ngt_proto::{IssueId, PrState, ReviewDecision};
+use gic_proto::{IssueId, PrState, ReviewDecision};
 
 pub use super::asks::{AskState, Asked};
 use super::asks::{Word, ask_state};
@@ -154,7 +154,7 @@ fn fix_key(f: &FixReason) -> String {
     format!("{}:{}:{}", f.need.code(), f.repo_db_id, f.number)
 }
 
-/// What ngt could not tell about my issues, counted.
+/// What gic could not tell about my issues, counted.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct IssueUnknown {
     /// Assigned issues whose fix could need me: closing PRs not read,

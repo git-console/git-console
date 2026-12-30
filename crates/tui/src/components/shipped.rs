@@ -6,8 +6,8 @@ use std::cell::Cell;
 use std::sync::Arc;
 
 use crossterm::event::KeyCode;
-use ngt_core::shipped::{self, Outcome, Row, Stored};
-use ngt_proto::PrId;
+use gic_core::shipped::{self, Outcome, Row, Stored};
+use gic_proto::PrId;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
@@ -289,9 +289,9 @@ impl Shipped {
     }
 
     /// The chosen row's page on the host.
-    pub fn page(&self) -> Option<ngt_core::web::Page> {
+    pub fn page(&self) -> Option<gic_core::web::Page> {
         let r = self.chosen()?;
-        Some(ngt_core::web::Page::Pr {
+        Some(gic_core::web::Page::Pr {
             repo: r.pr.repo.full_name.clone(),
             number: r.pr.number,
             files: false,
@@ -349,9 +349,9 @@ impl Shipped {
 
     /// The values of the rows that show, for the picker: `is:` keeps one
     /// count's rows.
-    pub fn facets(&self) -> ngt_core::filter::Facets {
+    pub fn facets(&self) -> gic_core::filter::Facets {
         let rows = self.passing.iter().map(|&i| &self.rows()[i]);
-        ngt_core::filter::Facets::for_rows(rows, 0)
+        gic_core::filter::Facets::for_rows(rows, 0)
     }
 
     pub fn matched(&self) -> (usize, usize) {
@@ -388,7 +388,7 @@ impl Shipped {
         ]
     }
 
-    /// `shipped as text`: the md of `ngt shipped --format md` for the
+    /// `shipped as text`: the md of `gic shipped --format md` for the
     /// window shown and the census's rows, counts and links, no titles.
     /// `None` with no census.
     pub fn as_text(&self, host: &str) -> Option<String> {
@@ -485,7 +485,7 @@ impl Shipped {
                 height: 1,
                 ..body
             };
-            let page = ngt_core::web::Page::Pr {
+            let page = gic_core::web::Page::Pr {
                 repo: r.pr.repo.full_name.clone(),
                 number: r.pr.number,
                 files: false,
@@ -509,7 +509,7 @@ impl Shipped {
                 };
                 // A tag and a repo name are host text: cleaned as every
                 // other cell is (review of #938).
-                let words = ngt_core::text::same_on_every_terminal(&outcome.words());
+                let words = gic_core::text::same_on_every_terminal(&outcome.words());
                 return Line::from(vec![
                     Span::styled(format!("  {words}"), t.muted),
                     Span::styled(format!("  {n}"), tone),

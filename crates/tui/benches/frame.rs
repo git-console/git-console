@@ -2,7 +2,7 @@
 //!
 //! Valgrind counts the instructions of one key plus one encoded frame on a
 //! full list at 200x50. The count is the same on every run, so a fixed cap
-//! gates without noise. Linux only; CI runs `cargo bench -p ngt-tui`.
+//! gates without noise. Linux only; CI runs `cargo bench -p gic-tui`.
 //!
 //! The caps are the counts measured on CI (ubuntu-24.04, x86_64) times 1.5.
 //! When a change needs more, raise the cap in the same PR and say why.
@@ -13,12 +13,12 @@ mod queue;
 use std::hint::black_box;
 
 use crossterm::event::{KeyCode, KeyEvent};
+use gic_tui::app::App;
+use gic_tui::terminal::draw_synced;
 use gungraun::{
     Callgrind, EntryPoint, EventKind, LibraryBenchmarkConfig, library_benchmark,
     library_benchmark_group, main,
 };
-use ngt_tui::app::App;
-use ngt_tui::terminal::draw_synced;
 
 /// One move: two rows change. Measured 8,242,692 on 2026-09-25.
 const MOVE_CAP: u64 = 12_400_000;

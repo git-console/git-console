@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "changes_shown(IconSet::Unicode).screen(200, 50)"
 ---
-" ngt · Needs my review › #4812 › x-ray › compare v2..after v2 › diff                                                                                                        updating · data from 1m ago "
+" gic · Needs my review › #4812 › x-ray › compare v2..after v2 › diff                                                                                                        updating · data from 1m ago "
 "                                                                                                                                                                                                        "
 "  CONTEXT                               NAVIGATE                        ACT                             VIEW                            GO TO                           MORE                            "
 "  account  torben@github.com            j/k scroll                      o open in browser               /   filter      w wrap          : command       T path          ctrl-e header                   "

@@ -19,7 +19,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use ngt_proto::PrId;
+use gic_proto::PrId;
 use tokio::sync::mpsc;
 
 use crate::cache::{
@@ -274,12 +274,12 @@ pub enum Update {
     /// What the issues view's preview reads of one issue, as stored
     /// (NEX-422). `None`: not in this account's cache.
     IssuePreview {
-        id: ngt_proto::IssueId,
+        id: gic_proto::IssueId,
         preview: Option<Arc<crate::cache::IssuePreview>>,
     },
     /// The cache could not read the issue the preview asked for.
     IssuePreviewFailed {
-        id: ngt_proto::IssueId,
+        id: gic_proto::IssueId,
         message: String,
     },
     /// The issue view's issue as stored (NEX-423), sent after each
@@ -517,7 +517,7 @@ pub enum Update {
     },
     /// Versions `a` (older) and `b` of PR `id` compared (NEX-233): the
     /// stored compare (`None`: not stored yet), whether a read of it
-    /// runs, and whether ngt counts its lines now. `slow`: files (by
+    /// runs, and whether gic counts its lines now. `slow`: files (by
     /// place) too slow to count in this run, never stored;
     /// `budget_reached`: counting stopped at its budget with files left.
     Compare {
@@ -730,13 +730,13 @@ pub enum Update {
         path: String,
         message: String,
     },
-    /// A newer ngt was released (NEX-191): the header's words for it,
+    /// A newer gic was released (NEX-191): the header's words for it,
     /// built from version numbers, never from the release's text.
     NewVersion {
         text: String,
     },
     /// What the header says about the config at start (NEX-245): keys
-    /// this ngt does not know (`warning`), or, once, that custom
+    /// this gic does not know (`warning`), or, once, that custom
     /// sections replace the defaults. Built by `config::Loaded`.
     ConfigNotice {
         text: String,
@@ -786,7 +786,7 @@ pub enum Update {
         mine: bool,
     },
     /// Something needs the user, who is away (NEX-132): the TUI rings the
-    /// terminal. ngt's own words and refs only.
+    /// terminal. gic's own words and refs only.
     Alert {
         text: String,
     },
@@ -959,7 +959,7 @@ impl Update {
             remediation: match err {
                 // The session waits and connects by itself; the error's own
                 // advice is a command's.
-                Error::RateLimited { .. } => Some("ngt connects again when the limit ends.".into()),
+                Error::RateLimited { .. } => Some("gic connects again when the limit ends.".into()),
                 _ => err.remediation(),
             },
             cache_read: false,
@@ -989,7 +989,7 @@ pub enum CopyWhat {
     Number,
     /// `gh pr checkout 123 -R owner/name`.
     Checkout,
-    /// `ngt agent-context '<the PR's URL>'`: the command, never host text
+    /// `gic agent-context '<the PR's URL>'`: the command, never host text
     /// (founder, 2026-11-24). With the account as `login@host`, when a
     /// second one of the host is on this machine.
     AgentContext(Option<String>),
@@ -999,7 +999,7 @@ pub enum CopyWhat {
     /// passes `web::checked_branch`, never changed.
     Branch(String),
     /// Text a view built to share (NEX-440: the Shipped tab's md, counts
-    /// and links built by ngt, host text escaped): copied as it is.
+    /// and links built by gic, host text escaped): copied as it is.
     Text(String),
 }
 
@@ -1172,7 +1172,7 @@ pub enum Command {
     /// Compare versions `a` (older) and `b` of PR `id` by their heads
     /// (NEX-233): send the stored compare, then read it in the user lane
     /// when it is not stored or `refresh` (`r`) asks; then count its
-    /// lines from blobs in the background lane, when ngt counts them.
+    /// lines from blobs in the background lane, when gic counts them.
     /// One compare read at a time; a newer one replaces it. Answered
     /// with `Compare` or `CompareFailed`.
     Compare {
@@ -1278,7 +1278,7 @@ pub enum Command {
     /// Read one issue from the cache for the issues view's preview
     /// (NEX-422). Nothing is read from the host. Answered with
     /// `IssuePreview` or `IssuePreviewFailed`.
-    IssuePreview(ngt_proto::IssueId),
+    IssuePreview(gic_proto::IssueId),
     /// The issue view shows issue `target` (NEX-423): send it as stored
     /// and the last visit, then read it from the host when `refresh`
     /// (`r`), when the cache does not hold it, or when its detail is older
@@ -1294,7 +1294,7 @@ pub enum Command {
     /// view showed was read. Sent only when the view drew a detail long
     /// enough; `IssueLeft` stops the reads.
     LeftIssue {
-        id: ngt_proto::IssueId,
+        id: gic_proto::IssueId,
         data_ms: i64,
     },
     /// The issue view of `target` left the stack (NEX-423): its reads
@@ -1307,29 +1307,29 @@ pub enum Command {
     /// Take back the staged decisions of these issues and restore the
     /// ones they replaced (undo). Answered with `TriageQueue`.
     TriageUnstage {
-        items: Vec<(ngt_proto::IssueId, Option<crate::triage::Staged>)>,
+        items: Vec<(gic_proto::IssueId, Option<crate::triage::Staged>)>,
     },
     /// Snooze issues of the Triage tab until a time, each at its
     /// activity (`triage::activity`). Answered with `TriageQueue`.
     TriageSnooze {
-        items: Vec<(ngt_proto::IssueId, i64, String)>,
+        items: Vec<(gic_proto::IssueId, i64, String)>,
     },
     /// "Needs info" was sent on an issue (rule 2's local state).
-    TriageAsked(ngt_proto::IssueId),
+    TriageAsked(gic_proto::IssueId),
     /// The saved replies: the config's and the viewer's on GitHub (read
     /// once a session). Answered with `TriageReplies`.
     TriageReplies,
     /// `w`: read every staged issue again (ADR 0019's prepare step);
     /// `only`: the issue view's issue alone, the others not read (review
     /// of #611). Answered with `TriagePrepared` or `TriageRefused`.
-    TriagePrepare { only: Option<ngt_proto::IssueId> },
+    TriagePrepare { only: Option<gic_proto::IssueId> },
     /// `y` in the send dialog: send the prepared batch once, one write at
     /// a time, without the issues in `held` (changed since decided, not
     /// kept). Answered with `TriageSent` after each issue, then the
     /// queue.
     TriageSend {
         batch: Arc<crate::triage::Batch>,
-        held: Vec<ngt_proto::IssueId>,
+        held: Vec<gic_proto::IssueId>,
     },
     /// `*` on a change (NEX-438): core decides against the follow file
     /// (`follows::toggle`) and whether the change is mine (the cache's
@@ -1346,7 +1346,7 @@ pub enum Command {
     /// (`next::IssueRow::fingerprint`), or wake it with `None` (NEX-426).
     /// Answered with `Next`.
     SnoozeIssue {
-        id: ngt_proto::IssueId,
+        id: gic_proto::IssueId,
         fingerprint: Option<String>,
     },
     /// Search the cached PRs (NEX-32). Only the cache, never the host.
@@ -1432,7 +1432,7 @@ pub enum Command {
     /// Run doctor with these flags (NEX-153), on the blocking pool.
     /// Answered with `Doctor` or `DoctorFailed`.
     Doctor(crate::grammar::DoctorArgs),
-    /// Copy text ngt built, such as the doctor report (NEX-153).
+    /// Copy text gic built, such as the doctor report (NEX-153).
     /// Answered with `Copied` or `CopyFailed`.
     CopyText(String),
     /// Write the `[ui]` keys it names (`theme`, `background`,
@@ -1468,7 +1468,7 @@ pub(crate) fn token_refused(e: &Error) -> bool {
 }
 
 /// What a refused write says while the loop connects again (#665).
-const TOKEN_READ_AGAIN: &str = "ngt reads the token again";
+const TOKEN_READ_AGAIN: &str = "gic reads the token again";
 
 /// A failed sync and what it means for the schedule.
 #[derive(Debug)]
@@ -1914,7 +1914,7 @@ async fn drop_unseen<P: Provider>(
         let asked = next_asks(ids, &answers, read_ms);
         let (mut gone, mut states) = (Vec::new(), Vec::new());
         for (id, state) in answers {
-            if read_all || state != Some(ngt_proto::PrState::Open) {
+            if read_all || state != Some(gic_proto::PrState::Open) {
                 gone.push(id.clone());
             }
             states.extend(state.map(|s| (id, s)));
@@ -1946,10 +1946,10 @@ const STATE_FAILED_MS: i64 = 5 * 60_000;
 /// When each PR that a state read asked for is due again.
 fn next_asks(
     asked: &[String],
-    answers: &[(String, Option<ngt_proto::PrState>)],
+    answers: &[(String, Option<gic_proto::PrState>)],
     read_ms: i64,
 ) -> Vec<(String, i64)> {
-    use ngt_proto::PrState;
+    use gic_proto::PrState;
     let answers: std::collections::HashMap<&str, Option<PrState>> = answers
         .iter()
         .map(|(id, state)| (id.as_str(), *state))
@@ -2073,7 +2073,7 @@ pub(crate) fn files_wanted_of(summary: &PrSummary, list: Option<(u64, u64)>) -> 
         .details
         .as_ref()
         .is_some_and(|d| d.head_sha.is_some() && d.base_ref.is_some());
-    summary.state == ngt_proto::PrState::Open
+    summary.state == gic_proto::PrState::Open
         && known
         && list.is_none_or(|(listed, total)| listed < total && listed < crate::files::MAX_FILES)
 }
@@ -2700,7 +2700,7 @@ fn allowed(
 
 /// How often the session looks at the cache after a failure, or while
 /// a wait holds (#760): as often as the feeds poll. A debug build takes
-/// `NGT_DEBUG_READ_AGAIN_MS` while the user is here, so a test of a
+/// `GIC_DEBUG_READ_AGAIN_MS` while the user is here, so a test of a
 /// recovery need not wait 15 s for each look (#939).
 fn read_again(presence: Presence) -> Option<Duration> {
     if let Some(every) = debug_read_again()
@@ -2711,14 +2711,14 @@ fn read_again(presence: Presence) -> Option<Duration> {
     crate::events::interval(presence)
 }
 
-/// `NGT_DEBUG_READ_AGAIN_MS`, in a debug build only. `watch mine` takes
+/// `GIC_DEBUG_READ_AGAIN_MS`, in a debug build only. `watch mine` takes
 /// it for each of its waits too (#670).
 fn debug_read_again() -> Option<Duration> {
     #[cfg(debug_assertions)]
     {
         static SET: std::sync::OnceLock<Option<Duration>> = std::sync::OnceLock::new();
         *SET.get_or_init(|| {
-            std::env::var("NGT_DEBUG_READ_AGAIN_MS")
+            std::env::var("GIC_DEBUG_READ_AGAIN_MS")
                 .ok()
                 .and_then(|v| v.trim().parse().ok())
                 .map(Duration::from_millis)
@@ -3521,7 +3521,7 @@ struct Session<P> {
     looks: files::StateFiles,
     seen: files::StateFiles,
     /// The snooze file's reads and saves (#815). It keeps its own lock
-    /// for another ngt (`snooze::update`).
+    /// for another gic (`snooze::update`).
     snoozes: files::StateFiles,
     /// The follow file's reads and saves (NEX-438), as the snoozes': a
     /// read never passes a save.
@@ -3550,11 +3550,11 @@ struct Session<P> {
     alerts: Vec<crate::alert::Kind>,
     next_auto_ms: Option<i64>,
     alert_seen: crate::alert::Seen,
-    /// A world sync ended, here or in another ngt, and no pass of the log
+    /// A world sync ended, here or in another gic, and no pass of the log
     /// since took its news (NEX-438): the next one does, and lets
     /// `red_waits` go. Another pass, such as one after a section sync that
     /// ends in the middle of a world sync, takes nothing: it would alert a
-    /// change apart from the branch it turned red. What came while ngt was
+    /// change apart from the branch it turned red. What came while gic was
     /// closed is in the log by the first one, and alerts as one line.
     log_due: Arc<std::sync::atomic::AtomicBool>,
     /// The branches that turned red at the last world sync: they wait for
@@ -3618,10 +3618,10 @@ struct Session<P> {
     reading: Reading,
     /// Why `:next`'s last sync stopped (NEX-64).
     next_problem: Option<String>,
-    /// How the next connect opens the cache: `Refused` after another ngt
+    /// How the next connect opens the cache: `Refused` after another gic
     /// rebuilt it, until the user presses `r` (NEX-129).
     rebuild: crate::cache::Rebuild,
-    /// A PR whose open met a cache another ngt rebuilt: opened again
+    /// A PR whose open met a cache another gic rebuilt: opened again
     /// after the connect (NEX-129).
     reopen: Option<PrId>,
     /// Why the last snooze or wake was not saved; cleared by the next
@@ -3692,7 +3692,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         };
         let shown = match cache.section(self.section().key.clone(), LIST_LIMIT).await {
             Ok(view) => self.send(Update::Section(view)).await,
-            // Another ngt rebuilt the cache: the loop connects again and
+            // Another gic rebuilt the cache: the loop connects again and
             // shows the new one (NEX-125).
             Err(Error::CacheReplaced) => return true,
             Err(e) => {
@@ -4035,7 +4035,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             // refresh`, short-lived tokens): read it from gh again and sync
             // once more before blocking (NEX-76). The cache keeps its data.
             Err(f) if matches!(f.error, Error::Auth { .. }) && self.reread_token() => {}
-            // Another ngt rebuilt the cache: the loop connects again.
+            // Another gic rebuilt the cache: the loop connects again.
             Err(f) if matches!(f.error, Error::CacheReplaced) => {}
             Err(f) => {
                 self.sync_failed(&f);
@@ -4073,7 +4073,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         true
     }
 
-    /// What a prepare that `e` ended says: with a refused token, that ngt
+    /// What a prepare that `e` ended says: with a refused token, that gic
     /// reads it again (#665).
     fn said_with_token(&mut self, said: String, e: &Error) -> String {
         if token_refused(e) && self.reread_token() {
@@ -4092,7 +4092,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             .as_ref()
             .is_some_and(|(cache, _)| c.same_account(cache));
         // The same file, rebuilt for other token scopes since it was shown
-        // (here or by another ngt): show the new cache (NEX-125).
+        // (here or by another gic): show the new cache (NEX-125).
         let same = same_account
             && self
                 .shown
@@ -4177,7 +4177,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                 .collect();
         }
         // A rebuild while connecting: new token scopes, or `r` after
-        // another ngt's rebuild (NEX-431).
+        // another gic's rebuild (NEX-431).
         if !self.send_rebuilt(&c.cache).await {
             return false;
         }
@@ -4212,10 +4212,10 @@ impl<P: Provider + Send + Sync> Session<P> {
     }
 
     async fn connect_failed(&mut self, err: &Error) -> bool {
-        // Another ngt rebuilt the cache, and it does not fit this one
+        // Another gic rebuilt the cache, and it does not fit this one
         // (other token scopes, another version). Stop here, never rebuild
         // it back: the two would delete each other's rows in turn. `r`
-        // rebuilds it for this ngt (NEX-129).
+        // rebuilds it for this gic (NEX-129).
         if self.rebuild == crate::cache::Rebuild::Refused && err.code() == ErrorCode::NotFound {
             self.rebuild = crate::cache::Rebuild::Allowed;
             self.fail(None);
@@ -4224,11 +4224,11 @@ impl<P: Provider + Send + Sync> Session<P> {
             return self
                 .send(Update::Blocked {
                     code: ErrorCode::Cache.as_str(),
-                    message: "another ngt uses this cache now, with other token scopes or \
+                    message: "another gic uses this cache now, with other token scopes or \
                               another version"
                         .into(),
                     remediation: Some(
-                        "Quit the other ngt, or press r to rebuild the cache for this one \
+                        "Quit the other gic, or press r to rebuild the cache for this one \
                          (it then fetches its rows again)."
                             .into(),
                     ),
@@ -4300,7 +4300,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                     && self.say_detail_held().await
             }
             Ok(None) => self.send(Update::PrMissing(id)).await,
-            // Another ngt rebuilt the cache: open it again after the
+            // Another gic rebuilt the cache: open it again after the
             // session connects to the new one (NEX-129).
             Err(Error::CacheReplaced) => {
                 self.reopen = Some(id);
@@ -4512,7 +4512,7 @@ impl<P: Provider + Send + Sync> Session<P> {
     }
 
     /// Change and save the view choices, in the order of the commands and
-    /// off the loop (#788). The file's lock keeps another ngt's changes.
+    /// off the loop (#788). The file's lock keeps another gic's changes.
     fn save_prefs(&self, change: impl FnOnce(&mut crate::prefs::Prefs) + Send + 'static) {
         if let Some(path) = self.prefs_file() {
             self.choices.save("the view choices", move || {
@@ -5835,7 +5835,7 @@ impl<P: Provider + Send + Sync> Session<P> {
 
     /// Why a feed that asks for `repo` by name and covers `covered` repos
     /// does not read it (NEX-337): it is in `[changes] repos` and waits
-    /// for the world sync, GitHub did not find it, or ngt does not read
+    /// for the world sync, GitHub did not find it, or gic does not read
     /// it. A cache that cannot say claims nothing.
     async fn repo_asked(
         &self,
@@ -6456,7 +6456,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             }
         };
         // A search that failed, or a read of waiting workflows that
-        // failed, is in the cache, also when another ngt synced: its
+        // failed, is in the cache, also when another gic synced: its
         // rows may be old, or "not checked".
         // This session's own rate limit says it once (NEX-350): a stored
         // search's limit names an older wait.
@@ -6539,7 +6539,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             if !woken.is_empty()
                 && let Some(p) = path
             {
-                // Read again under the lock: another ngt may have snoozed
+                // Read again under the lock: another gic may have snoozed
                 // a PR since this read.
                 let woken: crate::next::snooze::Snoozes = woken
                     .into_iter()
@@ -7282,12 +7282,12 @@ impl<P: Provider + Send + Sync> Session<P> {
         })))
     }
 
-    /// The compare on screen has files ngt counts, and may count now.
+    /// The compare on screen has files gic counts, and may count now.
     fn counting_wanted(&self, c: &crate::xray::compare::Compare) -> bool {
         self.counting_left(c) && self.count_bytes < crate::xray::compare::COUNT_BUDGET_BYTES
     }
 
-    /// The compare on screen has files left that ngt counts.
+    /// The compare on screen has files left that gic counts.
     fn counting_left(&self, c: &crate::xray::compare::Compare) -> bool {
         self.provider.is_some()
             && self.shows_compare(&c.a, &c.b)
@@ -7373,7 +7373,7 @@ impl<P: Provider + Send + Sync> Session<P> {
 
     /// A compare's read ended (NEX-233): send what is stored now, or why
     /// the read failed. Returns the first step of counting, when the
-    /// compare is on screen and ngt counts its lines.
+    /// compare is on screen and gic counts its lines.
     async fn compare_done<'a>(
         &mut self,
         id: PrId,
@@ -8208,7 +8208,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         true
     }
 
-    /// Copy text ngt built (the doctor report, NEX-153), in a worker.
+    /// Copy text gic built (the doctor report, NEX-153), in a worker.
     /// Its lines are cleaned: no control character reaches a paste.
     fn copy_text(&self, text: String) -> bool {
         let text = text
@@ -8242,7 +8242,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         let Some(runner) = self.doctor.clone() else {
             return self
                 .send(Update::DoctorFailed(
-                    "doctor runs in a shell here: ngt doctor".into(),
+                    "doctor runs in a shell here: gic doctor".into(),
                 ))
                 .await;
         };
@@ -9044,7 +9044,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         if self.shown.as_ref().is_none_or(|(c, _)| c.path() != cache) {
             return true;
         }
-        // Another ngt rebuilt the cache while it ran: the session connects
+        // Another gic rebuilt the cache while it ran: the session connects
         // again and fetches the PR anew (NEX-125).
         if matches!(result, Err(Error::CacheReplaced)) {
             return true;
@@ -9077,7 +9077,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                         // (NEX-180).
                         let (verdict, _) = crate::merge::of(&pr.summary, pr.detail.as_ref());
                         if verdict == crate::merge::Verdict::Unknown
-                            && pr.summary.state == ngt_proto::PrState::Open
+                            && pr.summary.state == gic_proto::PrState::Open
                             && self.merge_unknown < crate::merge::RETRIES
                         {
                             self.merge_unknown += 1;
@@ -9628,10 +9628,10 @@ async fn run_loop<P, C, F>(
         }};
     }
     loop {
-        // Another ngt rebuilt the cache for other token scopes: this
+        // Another gic rebuilt the cache for other token scopes: this
         // handle refuses every job. Connect again (NEX-125).
         if s.provider.is_some() && s.shown.as_ref().is_some_and(|(c, _)| c.replaced()) {
-            tracing::info!("another ngt rebuilt the cache; connecting again");
+            tracing::info!("another gic rebuilt the cache; connecting again");
             s.provider = None;
             s.refresh_wanted = true;
             // Use the new cache as it is; never rebuild it back (NEX-129).

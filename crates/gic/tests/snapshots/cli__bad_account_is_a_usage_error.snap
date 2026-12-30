@@ -1,0 +1,11 @@
+---
+source: crates/gic/tests/cli.rs
+expression: json_error(&out)
+---
+{
+  "error": {
+    "code": "usage",
+    "message": "invalid account `octocat`: use login@host, for example octocat@github.com",
+    "remediation": "Run `gic pr list --help` for usage."
+  }
+}

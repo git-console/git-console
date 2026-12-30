@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "tree_from_a_row(icons).screen(w, rows)"
 ---
-" ngt · Needs my review › #4812 x-ray                                                                                                                                                   threads not read "
+" gic · Needs my review › #4812 x-ray                                                                                                                                                   threads not read "
 "                                                                                                                                                                                                        "
 "  CONTEXT                               NAVIGATE                        ACT                             VIEW                            GO TO                           MORE                            "
 "  account  torben@github.com            j/k   move                      o open in browser               /      filter                   : command       S scope         M CI board                      "

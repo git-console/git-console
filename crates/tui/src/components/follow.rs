@@ -4,11 +4,11 @@
 
 use std::collections::HashMap;
 
-use ngt_core::cache::PrSummary;
-use ngt_core::journey;
-use ngt_core::merge::Verdict;
-use ngt_core::standing::{Follow, MainCi, Off, Stage, Standing, Track, Unknown, Via};
-use ngt_proto::{IssueId, PrId, ReviewDecision};
+use gic_core::cache::PrSummary;
+use gic_core::journey;
+use gic_core::merge::Verdict;
+use gic_core::standing::{Follow, MainCi, Off, Stage, Standing, Track, Unknown, Via};
+use gic_proto::{IssueId, PrId, ReviewDecision};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
@@ -130,7 +130,7 @@ pub enum Approval {
 /// An approval by bots alone is said also when it can merge: no person
 /// looked at it.
 pub fn approval(row: &PrSummary, merge: Option<&Verdict>) -> Approval {
-    use ngt_core::review::ReviewNow;
+    use gic_core::review::ReviewNow;
     if (row.details.as_ref()).is_some_and(|d| d.approved_by_bots_alone()) {
         return Approval::Bots;
     }
@@ -301,7 +301,7 @@ fn prereleased(s: &Standing, tail: bool) -> (String, String) {
         return ("in a prerelease".into(), "in a prerelease".into());
     };
     let tag = clean(&p.name);
-    let short = match ngt_core::landed::pre_part(&p.name) {
+    let short = match gic_core::landed::pre_part(&p.name) {
         Some(part) => clean(part),
         None => tag.clone(),
     };
@@ -319,14 +319,14 @@ fn prereleased(s: &Standing, tail: bool) -> (String, String) {
 /// `rc.1, 6d before`: a released change's first prerelease, and how long
 /// before its stable release (`since_ms`) it came. Its part of the name
 /// where it has one; no time where one is not known.
-fn first_in(p: &ngt_core::standing::Prerelease, stable_ms: Option<i64>) -> String {
-    let name = match ngt_core::landed::pre_part(&p.name) {
+fn first_in(p: &gic_core::standing::Prerelease, stable_ms: Option<i64>) -> String {
+    let name = match gic_core::landed::pre_part(&p.name) {
         Some(part) => clean(part),
         None => clean(&p.name),
     };
     match (p.at_ms, stable_ms) {
         (Some(pre), Some(stable)) if stable > pre => {
-            let age = ngt_core::time::age(stable, pre);
+            let age = gic_core::time::age(stable, pre);
             match age.as_str() {
                 "now" => name,
                 _ => format!("{name}, {age} before"),
@@ -462,7 +462,7 @@ pub struct Followed {
     pub follow: Follow,
     /// `None`: not known, or no path (`path`).
     pub standing: Option<Standing>,
-    /// It has a path (`ngt_core::followed::has_path`): false for an
+    /// It has a path (`gic_core::followed::has_path`): false for an
     /// issue that no PR closes.
     pub path: bool,
 }
@@ -474,7 +474,7 @@ pub struct Follows {
     pub issues: HashMap<IssueId, Followed>,
     /// Each PR by its repo and number, for rows that name it so (landed,
     /// activity, a commit in search).
-    refs: ngt_core::followed::Refs,
+    refs: gic_core::followed::Refs,
 }
 
 impl Follows {
@@ -483,9 +483,9 @@ impl Follows {
     /// #863: with a problem the choices are not known). Before that a
     /// change it does not list may be followed, so no view may say that it
     /// is not (`None`).
-    pub fn of(view: &ngt_core::followed::FollowedView) -> Option<Self> {
+    pub fn of(view: &gic_core::followed::FollowedView) -> Option<Self> {
         let mut out = Self {
-            refs: ngt_core::followed::Refs::of(view)?,
+            refs: gic_core::followed::Refs::of(view)?,
             ..Self::default()
         };
         for row in &view.rows {
@@ -495,10 +495,10 @@ impl Follows {
                 path: row.has_path(),
             };
             match &row.what {
-                ngt_core::followed::What::Pr(id, _) => {
+                gic_core::followed::What::Pr(id, _) => {
                     out.prs.insert(id.clone(), followed);
                 }
-                ngt_core::followed::What::Issue(id, _) => {
+                gic_core::followed::What::Issue(id, _) => {
                     out.issues.insert(id.clone(), followed);
                 }
             }
@@ -588,7 +588,7 @@ pub fn queue_mark(
 }
 
 /// The cells of `standing`'s path and the space after them, `CELLS + 1`
-/// cells; with no path (`ngt_core::followed::has_path` false), blanks.
+/// cells; with no path (`gic_core::followed::has_path` false), blanks.
 fn path_cells(
     has_path: bool,
     standing: Option<&Standing>,
@@ -628,8 +628,8 @@ pub fn star(followed: Option<&Followed>, t: &Theme) -> Span<'static> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ngt_core::config::IconSet;
-    use ngt_core::merge::Blocker;
+    use gic_core::config::IconSet;
+    use gic_core::merge::Blocker;
 
     const NOW: i64 = 1_800_000_000_000;
 
@@ -650,8 +650,8 @@ mod tests {
     }
 
     /// The first prerelease of v6.14.0, 6 days before it (#904).
-    fn rc(only: bool) -> ngt_core::standing::Prerelease {
-        ngt_core::standing::Prerelease {
+    fn rc(only: bool) -> gic_core::standing::Prerelease {
+        gic_core::standing::Prerelease {
             name: "v6.14.0-rc.1".into(),
             at_ms: Some(NOW - 8 * DAY),
             only,
@@ -827,7 +827,7 @@ mod tests {
                 ..at(Stage::Released, Track::On)
             },
             Standing {
-                prerelease: Some(ngt_core::standing::Prerelease {
+                prerelease: Some(gic_core::standing::Prerelease {
                     name: "v6.14.0".into(),
                     ..rc(false)
                 }),
@@ -935,7 +935,7 @@ mod tests {
         insta::assert_snapshot!(table(IconSet::Ascii));
     }
 
-    /// The short words of ngt's own texts fit a narrow column uncut.
+    /// The short words of gic's own texts fit a narrow column uncut.
     #[test]
     fn the_short_words_fit_a_narrow_column() {
         let t = Theme::new(IconSet::Unicode, false);
@@ -1131,7 +1131,7 @@ mod tests {
     #[test]
     fn a_muted_change_is_no_followed_one() {
         let id = |number| PrId {
-            host: ngt_proto::Host::github_com(),
+            host: gic_proto::Host::github_com(),
             repo_db_id: 1,
             number,
         };
@@ -1156,15 +1156,15 @@ mod tests {
 #[cfg(test)]
 mod follows_tests {
     use super::*;
-    use ngt_core::config::IconSet;
-    use ngt_core::followed::{FollowedRow, FollowedView, What};
+    use gic_core::config::IconSet;
+    use gic_core::followed::{FollowedRow, FollowedView, What};
 
     const NOW: i64 = 1_800_000_000_000;
     const HOUR: i64 = 3_600_000;
 
     fn row(number: u64, follow: Follow) -> FollowedRow {
         let id = PrId {
-            host: ngt_proto::Host::github_com(),
+            host: gic_proto::Host::github_com(),
             repo_db_id: 1,
             number,
         };
@@ -1376,7 +1376,7 @@ mod follows_tests {
         let mut two = view(Some(1), Some(0));
         let mut other = row(1, Follow::Chosen);
         if let What::Pr(id, _) = &mut other.what {
-            id.host = ngt_proto::Host::parse("ghe.example.com").expect("a host");
+            id.host = gic_proto::Host::parse("ghe.example.com").expect("a host");
         }
         two.rows.push(other);
         let f = Follows::of(&two).expect("whole");

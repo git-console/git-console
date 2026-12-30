@@ -1,7 +1,7 @@
 //! Text for counts, times and ages. The time helpers live in core, so
 //! the CLI words ages the same way.
 
-pub use ngt_core::time::{age, ago};
+pub use gic_core::time::{age, ago};
 
 /// The cells `ago` takes at most: `just now`, `11mo ago` (NEX-288). A
 /// column of ages has this width, so a minute that adds a digit never

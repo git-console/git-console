@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(80, 24)"
 ---
-" ngt · #4812 > diff                                               synced 2m ago "
+" gic · #4812 > diff                                               synced 2m ago "
 " org/api-gateway#4812 · since your review (e1e28e4..3f7d57f, 2 commits) · 1 file"
 "- M src/session.rs  +2 -1 · 1 thread · file 1/1 --------------------------------"
 "       ~ 82 unchanged lines · lines 83-85 · impl Session {                      "

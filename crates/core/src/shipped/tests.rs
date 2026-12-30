@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 
-use ngt_proto::Host;
+use gic_proto::Host;
 
 use super::*;
 use crate::standing::{MainCi, Standing};
@@ -704,7 +704,7 @@ fn the_records_say_the_token_s_reach() {
     let classic = meta("read:org, repo");
     assert_eq!(classic["reach"]["token"], "classic");
     assert_eq!(classic["reach"]["private_repos"], true);
-    // An open PR ngt holds no row of: its standing is not known, and why.
+    // An open PR gic holds no row of: its standing is not known, and why.
     let row_of = |scopes: &str| {
         records(
             &stored(scopes),

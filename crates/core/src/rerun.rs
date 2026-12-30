@@ -4,7 +4,7 @@
 //! host will do, and the request is sent once. After it, the run is read
 //! again: its attempt tells whether the re-run started.
 
-use ngt_proto::{AccountId, PrId, PrRef};
+use gic_proto::{AccountId, PrId, PrRef};
 
 use crate::provider::Provider;
 
@@ -203,7 +203,7 @@ pub fn describe(plan: &RerunPlan) -> Vec<String> {
         jobs.push(format!("and {} more", plan.failed.len() - SHOWN));
     }
     lines.push(format!("jobs: {}", jobs.join(", ")));
-    // What GitHub's endpoint does; ngt does not read the workflow graph.
+    // What GitHub's endpoint does; gic does not read the workflow graph.
     lines.push("GitHub also re-runs the jobs that depend on them.".into());
     if let Some(head) = &plan.pr_head
         && *head != plan.run.head_sha
@@ -238,7 +238,7 @@ pub async fn send<P: Provider>(provider: &P, plan: &RerunPlan) -> (RerunOutcome,
     (outcome, refused)
 }
 
-/// Send every plan, one after another (`ngt ci rerun --confirm`). After a
+/// Send every plan, one after another (`gic ci rerun --confirm`). After a
 /// rate limit or a refused token the rest is not sent: every next request
 /// would fail too, and GitHub asks clients to stop (NEX-127). Also returns
 /// that failure's code: it is the command's exit status (NEX-230).
@@ -308,7 +308,7 @@ async fn send_one<P: Provider>(
 }
 
 /// Every run of `head` that ended and has a job that did not pass, each
-/// with those jobs (`ngt ci rerun`). Nothing is sent.
+/// with those jobs (`gic ci rerun`). Nothing is sent.
 pub async fn plans<P: Provider>(
     provider: &P,
     pr: &PrId,
@@ -338,7 +338,7 @@ pub async fn plans<P: Provider>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ngt_proto::Host;
+    use gic_proto::Host;
 
     /// NEX-290: a failed job, as a run fails. Its check is what the job
     /// log reads: the log opens at the first error only when it reads
@@ -431,7 +431,7 @@ mod tests {
     fn the_plan_id_names_the_head_and_each_run_attempt() {
         let head = "a".repeat(40);
         let me = AccountId {
-            host: ngt_proto::Host::github_com(),
+            host: gic_proto::Host::github_com(),
             user_db_id: 7,
         };
         let one = plan("completed", &["a"], &head);
@@ -470,7 +470,7 @@ mod tests {
         // #645: another user, and another host.
         for (host, user_db_id) in [("github.com", 8), ("ghe.corp", 7)] {
             let other = AccountId {
-                host: ngt_proto::Host::parse(host).unwrap(),
+                host: gic_proto::Host::parse(host).unwrap(),
                 user_db_id,
             };
             assert_ne!(

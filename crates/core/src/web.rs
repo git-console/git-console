@@ -11,7 +11,7 @@
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use ngt_proto::Host;
+use gic_proto::Host;
 
 use crate::session::CopyWhat;
 
@@ -307,7 +307,7 @@ pub fn copy_text(page: &Page, what: &CopyWhat, host: Option<&Host>) -> Option<St
                 // Never the command without the account it needs.
                 Some(None) => return None,
             };
-            Some(format!("ngt agent-context '{url}'{account}"))
+            Some(format!("gic agent-context '{url}'{account}"))
         }
         CopyWhat::Branch(name) => {
             pr_of(page)?;
@@ -377,7 +377,7 @@ impl Os {
 /// Whether `url` has the shape `url` builds: https, then only letters,
 /// digits, `-_./:` and, for a file's path, `%` and two hex digits; at its
 /// end `#` and lines of a file or a comment. Checked again where it
-/// leaves ngt (a command line, a terminal link), so no escape, quote or
+/// leaves gic (a command line, a terminal link), so no escape, quote or
 /// space can reach it.
 pub fn is_built(url: &str) -> bool {
     let number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
@@ -415,7 +415,7 @@ pub fn command(
     // word. Checked again, as this is what reaches a command line.
     // A `%` is for links of the terminal only: `cmd` reads `%NAME%`.
     if !is_built(url) || url.contains('%') {
-        return Err("not a page ngt builds".into());
+        return Err("not a page gic builds".into());
     }
     if let Some(launcher) = env.gh_browser.as_ref().or(env.browser.as_ref()) {
         let mut words =
@@ -698,10 +698,10 @@ mod tests {
             let url = format!("https://{name}/cli/cli/pull/12");
             let own = format!("me_corp@{name}");
             for (account, want) in [
-                (None, format!("ngt agent-context '{url}'")),
+                (None, format!("gic agent-context '{url}'")),
                 (
                     Some(own.as_str()),
-                    format!("ngt agent-context '{url}' --account {own}"),
+                    format!("gic agent-context '{url}' --account {own}"),
                 ),
             ] {
                 assert_eq!(text(&pr("cli/cli"), agent(account), host), Some(want));
@@ -974,7 +974,7 @@ mod tests {
             Ok(Some(vec!["wslview".into(), u.into()]))
         );
         assert!(got(&env(None, None, true, false), Os::Linux, &none).is_err());
-        // Only a page ngt builds reaches a command line.
+        // Only a page gic builds reaches a command line.
         for bad in [
             "http://x.y",
             "https://x.y/a b",

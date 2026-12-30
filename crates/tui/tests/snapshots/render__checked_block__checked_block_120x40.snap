@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "opened_whole(mockup()).screen(120, 40)"
 ---
-" ngt · Needs my review › #4812                                                                 STALE · data from 1m ago "
+" gic · Needs my review › #4812                                                                 STALE · data from 1m ago "
 "                                                                                                                        "
 "  CONTEXT                       NAVIGATE              ACT             VIEW             GO TO           MORE             "
 "  account  torben@github.com    j/k scroll            v approve       r      sync      : command       A activity       "

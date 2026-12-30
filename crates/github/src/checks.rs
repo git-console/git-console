@@ -2,11 +2,11 @@
 //! contexts, and the workflows that wait for a maintainer's approval.
 //!
 //! Check status and conclusion are kept verbatim; core decides what they
-//! mean (`ngt_core::checks`).
+//! mean (`gic_core::checks`).
 
-use ngt_core::cache::{CheckKind, CheckRecord};
-use ngt_core::provider::{WAITING_TIMEOUTS, Waiting, WaitingReads};
-use ngt_core::{Error, Result};
+use gic_core::cache::{CheckKind, CheckRecord};
+use gic_core::provider::{WAITING_TIMEOUTS, Waiting, WaitingReads};
+use gic_core::{Error, Result};
 use serde::Deserialize;
 
 use crate::client::Client;
@@ -133,7 +133,7 @@ struct GqlCheck {
     is_required: Option<bool>,
 }
 
-/// The most characters of a check's description ngt keeps (NEX-406):
+/// The most characters of a check's description gic keeps (NEX-406):
 /// any app that can write checks sets this text, and one long title
 /// must not push other PRs out of a byte-limited board. Longer text ends
 /// in `…`.
@@ -197,7 +197,7 @@ pub fn waiting(suites: Option<&Suites>) -> Option<Option<u64>> {
 pub struct Read {
     pub checks: Vec<CheckRecord>,
     /// Contexts the host reported; more than `checks.len()` while pages
-    /// are left, or for a kind of check ngt does not know.
+    /// are left, or for a kind of check gic does not know.
     pub total: u64,
     /// Workflows that wait for approval, as `waiting` says it.
     pub waiting: Option<Option<u64>>,
@@ -379,7 +379,7 @@ pub async fn waiting_of(client: &Client, node_ids: &[String]) -> Result<WaitingR
 
 /// Map the `WAITING` answer. A PR whose last commit is not its head (mid
 /// push), or that came without its suites, is left out: it stays due.
-pub fn waiting_from(host: &ngt_proto::Host, data: WaitingData) -> Result<Vec<Waiting>> {
+pub fn waiting_from(host: &gic_proto::Host, data: WaitingData) -> Result<Vec<Waiting>> {
     let bad = || Error::Host {
         host: host.to_string(),
         message: "waiting workflows answer is missing or has an invalid PR".into(),
@@ -484,8 +484,8 @@ fn check(c: GqlCheck) -> std::result::Result<Option<CheckRecord>, String> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use ngt_core::checks::newest;
-    use ngt_proto::{CiState, Host};
+    use gic_core::checks::newest;
+    use gic_proto::{CiState, Host};
 
     #[test]
     fn unknown_check_kinds_do_not_log_host_text() {
@@ -522,13 +522,13 @@ pub(crate) mod tests {
         serde_json::from_str::<serde_json::Value>(text).unwrap()["data"].clone()
     }
 
-    fn detail(name: &str) -> (ngt_core::cache::PrDetailRecord, Read) {
+    fn detail(name: &str) -> (gic_core::cache::PrDetailRecord, Read) {
         let data: crate::detail::ByNumberData = serde_json::from_value(fixture(name)).unwrap();
         let (d, left) = crate::detail::to_record(&Host::github_com(), data.into()).unwrap();
         (d, left.checks)
     }
 
-    fn rollup(d: &ngt_core::cache::PrDetailRecord) -> Option<CiState> {
+    fn rollup(d: &gic_core::cache::PrDetailRecord) -> Option<CiState> {
         d.pr.details.as_ref().unwrap().ci_state
     }
 

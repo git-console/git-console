@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(120, 35)"
 ---
-" ngt · torben@github.com  PRs  Q queue  I issues  [landed]  M CI  A activity           ✗ data from 2m ago · sync failed "
+" gic · torben@github.com  PRs  Q queue  I issues  [landed]  M CI  A activity           ✗ data from 2m ago · sync failed "
 "                                                                                                                        "
 " Landed · last 24 hours · 5 commits in 4 repos · ✗ 1 failed CI · 1 reverted                                             "
 " ✗ main red in org/api-gateway for 2h · Lint first failed at #4812 · 2 changes since green at 9999999 · also Tests · 1  "

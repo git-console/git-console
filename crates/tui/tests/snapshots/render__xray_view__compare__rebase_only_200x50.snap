@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "rebase_only_shown(IconSet::Unicode).screen(200, 50)"
 ---
-" ngt · Needs my review › #4812 › x-ray › compare v2..after v2                                                                                                                             synced 1m ago "
+" gic · Needs my review › #4812 › x-ray › compare v2..after v2                                                                                                                             synced 1m ago "
 "                                                                                                                                                                                                        "
 "  CONTEXT                               NAVIGATE                        ACT                             VIEW                            GO TO                           MORE                            "
 "  account  torben@github.com            j/k   move                      o open in browser               r      sync                     : command       L landed        . go to                         "

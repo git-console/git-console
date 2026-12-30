@@ -9,37 +9,37 @@ tool copies the matching section into the GitHub release notes.
 ### Added
 - The first three starts of an account say where to begin: `Q shows what
   needs you, with reasons · ? lists all keys`. The line goes when you open
-  either. An empty queue names `ngt demo` when GitHub has no PR for you
+  either. An empty queue names `gic demo` when GitHub has no PR for you
   (NEX-452).
 - A Claude Code plugin: `claude plugin marketplace add
-  torbenlabs97/next-gen-tui`, then `claude plugin install ngt@ngt`, adds the
+  git-console/git-console`, then `claude plugin install gic@gic`, adds the
   skill and the read-only MCP server. The skill is the one of the release,
   not of `main` (NEX-227).
-- `ngt demo` has issues (NEX-448): rows in the Assigned, Reported and
+- `gic demo` has issues (NEX-448): rows in the Assigned, Reported and
   Mentioned tabs, each with its preview and its view, the issue that a PR
   fixes, and a Triage tab whose decisions stay for the run. One issue shows
   the whole way from the report to the release.
-- `ngt demo` has the diff, the commits, the versions and the overlap of each
+- `gic demo` has the diff, the commits, the versions and the overlap of each
   open PR, and the log of #4812's failing check (NEX-448).
 - A change you follow tells you when it leaves its path (#670). While you
-  are away, ngt alerts: main is red since it landed, it left the merge
+  are away, gic alerts: main is red since it landed, it left the merge
   queue, it was reverted, it was released. `[alerts] on` has the names
   `main_failed`, `left_queue`, `reverted` and `released`, on by default; a
   list of your own stays as it is. A restart neither repeats nor loses
-  one. Two ngt share them: with different scopes, an alert can be lost.
+  one. Two gic share them: with different scopes, an alert can be lost.
 - A followed PR that is off track after its merge, or that left the merge
-  queue, is a row of `:next` in YOUR MOVE and of `ngt next` (reasons
+  queue, is a row of `:next` in YOUR MOVE and of `gic next` (reasons
   `main_red_since`, `main_failing`, `reverted`, `left_queue`; new fields
   `state` and `meta.follows_error`). `/` takes `reason:off-track`. A
   reverted one stays 7 days, and now says when it was reverted (#670).
 - The top line says `2 off track` beside the red badge, with `+` where
   some are not known, and its age once the facts are old (#670).
-- Landed takes `is:followed`, also `ngt landed --filter`, and its red line
+- Landed takes `is:followed`, also `gic landed --filter`, and its red line
   says when the first red landing is one you follow (#670).
-- `ngt watch mine` prints what happens to every change you follow, as it
+- `gic watch mine` prints what happens to every change you follow, as it
   comes (#670): your PRs, and the PRs and issues you chose with `*`. Each
   event is one JSON line with the command that shows it now, once, as
-  `ngt next --following` prints it. It starts now, or goes on after
+  `gic next --following` prints it. It starts now, or goes on after
   `--after CURSOR`. It never reads again what an open TUI just read; else
   it reads GitHub once a minute, and every 5 minutes after a quiet hour;
   with many open PRs less often, under 1,000 API points an hour. A rate
@@ -48,7 +48,7 @@ tool copies the matching section into the GitHub release notes.
 - `?` explains the four path cells of a list: `PATH`, review, merge, CI on
   main, release (NEX-418).
 - The CI board counts each PR's checks beside its state, worst first:
-  `failing  ✗ 2 ◉ 1 ✓ 41` (NEX-418). They are the numbers of `ngt ci
+  `failing  ✗ 2 ◉ 1 ✓ 41` (NEX-418). They are the numbers of `gic ci
   <PR>`, with no new read. A PR whose checks are for an older commit or
   another CI state, are not read or not whole, shows none. Counts read
   more than a minute ago say so, `(1h ago)`, or do not show. A narrow
@@ -66,25 +66,25 @@ tool copies the matching section into the GitHub release notes.
   `label:` words must both hold. They hide rows in the PR lists, `:next`,
   issues, Following, `:search`'s PRs, my PRs on `:ci` and PR alerts; tab
   counts and the `S` picker count them, and each view says how many rows
-  are outside. A PR whose labels ngt did not read whole is not hidden by
+  are outside. A PR whose labels gic did not read whole is not hidden by
   a hide. In Activity, Landed, `:overlap`, the default branches of `:ci`
   and search's landed commits a label hides nothing, and the view says
   that it does not apply; a label never hides a red main. A PR that only
   a label keeps out alerts when that label goes. `S` and `:scope`
-  complete the labels ngt knows. A scope names 20 labels at most.
+  complete the labels gic knows. A scope names 20 labels at most.
 - The PR view says how many commits wait for a release (NEX-407): a
   merged PR that no release holds reads `not released (3 commits since
   v2.101.4)`, by the count of Landed's "Unreleased" line. After a failed
   read of releases it adds how old the count is. Where the count is not
   known, the words stay as before. `pr status` gives the same facts in
   `unreleased` and `unreleased_unknown`.
-- `ngt pr show` says when a PR's label list is not whole (#976):
+- `gic pr show` says when a PR's label list is not whole (#976):
   `labels_whole` beside `labels`, also in the MCP tool `pr_show`.
   `false`: a label that is not in the list is not known, never missing.
 - Release archives carry the licences and copyright notices of the work
-  by others in ngt (NEX-225, ADR 0042). `THIRD-PARTY-NOTICES.md`, made
+  by others in gic (NEX-225, ADR 0042). `THIRD-PARTY-NOTICES.md`, made
   by cargo-about from `Cargo.lock`, now lists the about 260 Rust crates
-  used to build ngt, with each licence text, after the theme palettes'
+  used to build gic, with each licence text, after the theme palettes'
   notices. The new `THIRD-PARTY-NOTICES-SYNTAXES.md` gives the notices
   of bat's syntax definitions and themes, which colour code in diffs.
 - The Following tab says how long a review usually takes (#903): the
@@ -104,8 +104,8 @@ tool copies the matching section into the GitHub release notes.
   was read, then each PR in the group of its outcome with its path cells,
   words and age. `r` reads the census again; `:shipped --since 7d` opens
   the tab on that window; `f` keeps one count's rows; `y`'s menu ends
-  with `shipped as text` (the md of `ngt shipped --format md`).
-- `ngt status --line` (NEX-440): one line for tmux, herdr or a
+  with `shipped as text` (the md of `gic shipped --format md`).
+- `gic status --line` (NEX-440): one line for tmux, herdr or a
   statusline, from the cache only: `2 off track · 6+ wait on you · 4 not
   released · 3m ago`. Off track is the Following tab's count; wait on
   you and not released come from the stored Shipped census. `?` is not
@@ -113,23 +113,23 @@ tool copies the matching section into the GitHub release notes.
   least 6. The age of the oldest host read a count rests on is always
   there, never the time of the cache read. Without `--line`: records (`meta`, a
   `part` per count with why it is a floor, `end` with the line).
-- `ngt completions <bash|zsh|fish|powershell|elvish>` (NEX-225) prints
+- `gic completions <bash|zsh|fish|powershell|elvish>` (NEX-225) prints
   a shell completion script: commands, flags and their fixed values.
   The release archives carry the five scripts in `completions/`.
-- `ngt --version` also names the commit and the target it was built
-  from (NEX-225). The first line stays `ngt <version>`; `-V` prints
+- `gic --version` also names the commit and the target it was built
+  from (NEX-225). The first line stays `gic <version>`; `-V` prints
   only it.
-- Releases also build a Homebrew formula, `ngt.rb` (NEX-225). It is
+- Releases also build a Homebrew formula, `git-console.rb` (NEX-225). It is
   not published to a tap yet.
 - `history.db`, the history file (ADR 0037, NEX-440): one row of numbers
   and IDs per landed commit (repo ID, commit, PR number, author kind, CI,
   attempt 1's time, attempts, release and revert times), kept 400 days
   in the state directory, and which hours were read. No titles, logins,
-  branch or tag names. ngt writes it after each landed sync and before
+  branch or tag names. gic writes it after each landed sync and before
   the daily prune, on its own thread; a failure never stops a view or a
-  sync. `ngt stats forget` lists every account's file, and `--confirm`
-  removes them (`--account` narrows it to one). `ngt doctor` shows each
-  account's file in counts, and warns when it is from a newer ngt or
+  sync. `gic stats forget` lists every account's file, and `--confirm`
+  removes them (`--account` narrows it to one). `gic doctor` shows each
+  account's file in counts, and warns when it is from a newer gic or
   cannot be read. When the cache's 30 days hold too few green first
   attempts for "CI on main usually done by", that line reads the file's
   last 90 days by the same rule (only the newest span of hours read
@@ -158,7 +158,7 @@ tool copies the matching section into the GitHub release notes.
   this release told a prerelease that held a change as `released`: it
   does not tell that prerelease again as `prereleased`, nor a stable
   release out before the update as a second `released`.
-- `ngt shipped --format md` and `--receipt` (NEX-440): text to share
+- `gic shipped --format md` and `--receipt` (NEX-440): text to share
   from the census. The md has local dates, the counts and each PR's
   link by outcome (released by repo and release, not released, release
   not known, what waits on me and why); the receipt has counts and bars
@@ -169,7 +169,7 @@ tool copies the matching section into the GitHub release notes.
 - `pr status`'s `standing.ci_unknown` says why `standing.ci` is
   `not_known` (#900, #907): `cancelled`, `not_settled`, `expired` or
   `not_read`; `null` when known; left out before the merge. Red
-  streaks in `ngt landed` say `stale` (#907: the workflow stopped
+  streaks in `gic landed` say `stale` (#907: the workflow stopped
   running on push) and `not_named` (#905: a newer rollup does not name
   the check); a row's `red` entries say `stale` and `not_named_after`.
 - The PR view says how long the repo's merged PRs usually waited for a
@@ -182,7 +182,7 @@ tool copies the matching section into the GitHub release notes.
   newest 100 PRs merged in 30 days (1 point a page of 50). Under 40
   waits, or a read that failed or was partial: no line. `pr status`
   says it as `standing.review_wait_usual` (additive).
-- `ngt shipped --sync --json` (NEX-440): my PRs of the last 7, 30 or 90
+- `gic shipped --sync --json` (NEX-440): my PRs of the last 7, 30 or 90
   days, with counts in this order: opened, merged, released, reverted,
   closed, open, and how many wait on me. Each count names its PRs by
   URL. "Release not known", "not seen in a release" and "waits on me not
@@ -212,17 +212,17 @@ tool copies the matching section into the GitHub release notes.
 - `pr overlap`'s PRs give `ci`, `ci_unknown`, `ci_at_ms` and `ci_runs`
   (#881), with the same values and rule as `pr list`. CI not read is
   `unknown`. From the row the map reads: no new read.
-- `pr list`, `pr status` and `next` give `ci_runs` (#881), as `ngt ci`'s
+- `pr list`, `pr status` and `next` give `ci_runs` (#881), as `gic ci`'s
   `pr` records do: with `ci` `pending`, `running` when a check run of
   the head is `IN_PROGRESS`, `waiting` when each check that has not
-  finished is a run that waits to start, else `null` (ngt does not know
+  finished is a run that waits to start, else `null` (gic does not know
   which). From the same stored column as the board: no new read.
 - Expected main CI time (#669 item 1, doc 72 §3): for a merged PR whose
   CI on the default branch has not settled, `pr status` gives
   `standing.main_ci_usual`: when the first attempt of main CI is usually
   done (1.25 times the 90th percentile of the repo's 20 newest landings
   whose GitHub Actions first attempts all passed, in 30 days), with the
-  count, the window and the source. Only first attempts that ngt saw
+  count, the window and the source. Only first attempts that gic saw
   count; a re-run never does. Under 20, a spread over 3 times the
   median, no Actions push run, or a runs list never read: `"unknown"`
   with `main_ci_usual_unknown`. No schema step. The views follow.
@@ -230,7 +230,7 @@ tool copies the matching section into the GitHub release notes.
   gives a merged change that waits for a release its repo's
   `release_rhythm`: the median gap between the starts of its release
   lines, by the publish times of its stable GitHub Releases, with the
-  count, window and source; `ngt landed`'s `branch` records give it
+  count, window and source; `gic landed`'s `branch` records give it
   while commits wait. When every stable name is semver (`v1.35.8`), a
   line is a `major.minor`; else every release goes by its branch point
   on the default branch (yt-dlp's `2025.09.26` and `2025.10.14`). A
@@ -249,15 +249,15 @@ tool copies the matching section into the GitHub release notes.
 - Landed takes the `:ci` board's `ci:retried` (#870): the commit passes,
   and a workflow's newest attempt passed after a failed attempt on the
   same commit. A commit whose CI is not known, or whose re-run passed
-  before ngt read the attempt before it, is on neither side.
+  before gic read the attempt before it, is on neither side.
 - Time left for a PR's checks (#669): while checks run, the checks view
   and the PR view say which running check the PR waits on and when its
   passing runs usually end: `ends last: e2e, 4m so far · half end by
-  7m, 9 of 10 by 10m (23 runs, 30 days, PRs you opened in ngt)`. A check
+  7m, 9 of 10 by 10m (23 runs, 30 days, PRs you opened in gic)`. A check
   that runs longer says so; never a negative time left. No line under
-  10 runs, for a spread too wide, for a check ngt cannot time, or while
-  a workflow waits for approval. `ngt ci <PR>` gives each running
-  check's `time_left`, and `ngt ci <PR>` and `pr status` give
+  10 runs, for a spread too wide, for a check gic cannot time, or while
+  a workflow waits for approval. `gic ci <PR>` gives each running
+  check's `time_left`, and `gic ci <PR>` and `pr status` give
   `checks_end`. The checks view's medians now use the same rule
   (`stats::Measure`, nearest rank): with an even count of runs the
   median is the lower middle run, not the mean of the two.
@@ -274,10 +274,10 @@ tool copies the matching section into the GitHub release notes.
   often its workflow's runs on the repo's default branch failed on their
   first attempt and then passed when run again on the same commit:
   `CI on main: failed, then passed on the same commit 46 of 65 (30 days,
-  Actions run attempts)`. Only runs whose first attempt ngt saw count; a
+  Actions run attempts)`. Only runs whose first attempt gic saw count; a
   cancelled re-run is counted apart. Under 10 runs, two workflows of the
   name, a runs list not read, or a check of another app: no line.
-  `ngt ci <PR>` gives the same as `run_again` on each failing check, or
+  `gic ci <PR>` gives the same as `run_again` on each failing check, or
   `"unknown"` with `run_again_unknown`. No schema step.
 - What was checked on a PR's head (#672): the PR view shows a Checked
   block under the Path. It says each reviewer's latest review and the
@@ -286,31 +286,31 @@ tool copies the matching section into the GitHub release notes.
   only bots approved the head (an approval by an account without write
   access is counted apart, as GitHub does not count it), which required
   checks never reported or failed and then passed when run again (only
-  when ngt read the failed run; else it says only that the run ran
+  when gic read the failed run; else it says only that the run ran
   again), the test files, the owners from a stored CODEOWNERS, and the
-  base. `ngt pr status` gives the same facts as
-  `checked_on_head`. ngt now asks GitHub for each review's commit in the
-  same read. Facts only, no score: what ngt did not read says not known.
+  base. `gic pr status` gives the same facts as
+  `checked_on_head`. gic now asks GitHub for each review's commit in the
+  same read. Facts only, no score: what gic did not read says not known.
 - What approved the head, in `:next` (#672, doc 68 bet 3): the `/`
   terms `approval:old` (approvals count, and each is on an older commit
   or on one no longer in the PR) and `approval:bot` (the head's
   approvals are bots' only), and `approval:unknown` for the rows where
-  ngt does not know. As with `ci:`, a row not known is in neither a
+  gic does not know. As with `ci:`, a row not known is in neither a
   term nor its negation. The row says `[approval old]` or
   `[bot approval only]` before its title (`?` lists both), and
-  `ngt next` gives `approval_old`, `approval_bots_only` and
+  `gic next` gives `approval_old`, `approval_bots_only` and
   `approval_unknown`. From the stored detail `:next` reads already: no
   new request. Only approvals GitHub counts count (an account with
   write access, not dismissed), and only a detail read for the head at
   or after the PR's last update.
 - A herdr plugin (NEX-195, #673, `integrations/herdr`): on each agent
   pane, the PR of the agent's branch with its CI, the PRs in that repo
-  that wait for your review, and how old ngt's data is. Counts and fixed
-  words only: no title, no host text, no token. It reads ngt's cache
-  (no `--sync`), so it spends no API point. When ngt cannot read its
-  cache it says "no data from ngt", never 0; a list ngt never synced
+  that wait for your review, and how old gic's data is. Counts and fixed
+  words only: no title, no host text, no token. It reads gic's cache
+  (no `--sync`), so it spends no API point. When gic cannot read its
+  cache it says "no data from gic", never 0; a list gic never synced
   shows `?`.
-- `ngt config import-gh-dash [FILE] [--confirm]` (#673): imports the PR
+- `gic config import-gh-dash [FILE] [--confirm]` (#673): imports the PR
   and issue sections of a gh-dash config as `[[sections]]` and
   `[[issues.tabs]]`. It shows what it would add and writes only with
   `--confirm`. It names every part it does not import, with why (other
@@ -319,13 +319,13 @@ tool copies the matching section into the GitHub release notes.
   refuses the import. A config with no sections gets the defaults
   written first, so they stay. It reads only a regular file of at most
   256 KiB, with limits against hostile YAML (ADR 0039), and imports no
-  title or filters with a control, bidi or zero-width character. `ngt
+  title or filters with a control, bidi or zero-width character. `gic
   sync` now cleans section titles in its terminal summary too.
 - An agent benchmark (#673, `docs/agent-bench.md`): 11 fixed questions
-  that an agent answers with `ngt` on the demo world, with no token and
+  that an agent answers with `gic` on the demo world, with no token and
   no network. `scripts/agent_bench.py` writes the world into a new
   cache, prints the questions and scores the answers. It reports
-  correct answers and API points (0: ngt reads its cache), never tokens.
+  correct answers and API points (0: gic reads its cache), never tokens.
 - `R` in the PR view proposes people who reviewed the PR's files before
   (#676): after the PR's past reviewers, the people who reviewed merged
   PRs that touched its files, each with a count (`reviewed 3 of its
@@ -338,23 +338,23 @@ tool copies the matching section into the GitHub release notes.
 - Landed filters by `is:unreviewed` (#676): no person reviewed the
   change. Its PR's reviews are each a bot's or the PR author's own, or
   it has no PR (a direct push or a force push). It is a filter only, and
-  no row shows a mark: in some repos every change merges this way. ngt
+  no row shows a mark: in some repos every change merges this way. gic
   reads the reviews with the PR's other facts, in the same query. A row
   stored before, or a PR with more reviews than one read holds and no
   person among them, is not known and on neither side of the filter.
-- Where a PR stands (NEX-438): `ngt pr status` gives `standing` (stage,
+- Where a PR stands (NEX-438): `gic pr status` gives `standing` (stage,
   on or off its path and why, CI on main, release, and how old its facts
-  are), and the PR view's Path shows it. `ngt demo` follows its PRs: the
+  are), and the PR view's Path shows it. `gic demo` follows its PRs: the
   Following tab shows where each stands. A repo that makes no releases ends
   at `landed`.
-- `ngt next --following` says what changed on what you follow (NEX-438):
+- `gic next --following` says what changed on what you follow (NEX-438):
   one record per news event of the change log (CI failed or passed,
   approved, changes requested, merged, released, reverted, main red),
   oldest first, with where the change stands as of the last pass and the
   command that shows it now. `--after` goes on from the last call; MCP
   `next` takes `following` and `after`. `--sync` reads first and runs
   the log's pass.
-- Following works outside `ngt demo` (NEX-438): your own PRs are followed
+- Following works outside `gic demo` (NEX-438): your own PRs are followed
   by themselves, open or ended in the last 30 days, and `*` follows the PR
   or issue under the cursor, or mutes one of yours. The choices are kept
   per account in the state directory (`follows/`), so a cache rebuild
@@ -364,33 +364,33 @@ tool copies the matching section into the GitHub release notes.
   list, `:next`, landed, search and the issues view, after the time in
   Activity, and the PR view says `✶ following`
   (`(yours)` for your own). A muted PR of yours has none. The star shows
-  once ngt has read the whole set; before that the list has no cells for
+  once gic has read the whole set; before that the list has no cells for
   it. `*` says what it will do: follow, unfollow, mute or unmute. In
   Activity, landed and a commit in search, `*` acts on the row's PR when
   what you follow holds it (muted too); else it is not offered there.
 - What you follow keeps its repo in my world until it ends (NEX-438):
   the repo of a PR or issue you follow, and of an issue's fix, is read by
-  every sync (`ngt sync`, the TUI's, and `--sync` of `activity`,
+  every sync (`gic sync`, the TUI's, and `--sync` of `activity`,
   `landed` and the CI board) as your sections' repos are, until it ends:
   released (or landed, in a repo without releases), closed, or 30 days
   after its merge. A muted PR keeps none.
-- `ngt pr status` says whether auto-merge is on (#758, `auto_merge`), and
+- `gic pr status` says whether auto-merge is on (#758, `auto_merge`), and
   a standing with auto-merge on is at `queue`; when GitHub holds it for a
   reason someone must act on, it is off its path: "waits: <blocker>".
 - `:next` says when you have an unsent review on a PR (#676):
   `your unsent review · 3 comments`, from the PR's stored detail, in
   YOUR MOVE (a PR that asks your review stays in WAITING ON ME), and
-  `unsent_review` in `ngt next`. With no stored detail ngt does not
+  `unsent_review` in `gic next`. With no stored detail gic does not
   know and says nothing. A snooze wakes when you start a new review,
-  not when you add a comment to the same one. ngt never sends or drops
+  not when you add a comment to the same one. gic never sends or drops
   the review.
 - The issues preview and the issue view show an issue's status (#676),
   such as `Status  In review`: GitHub's new issue statuses (a preview),
   on github.com and GHE.com. `issue show` and `issue status` give
   `status` and `status_category`, and `/` takes `status:`. No GitHub
-  Enterprise Server has statuses: there ngt shows no line, and the
+  Enterprise Server has statuses: there gic shows no line, and the
   records say `unknown`, never a guess. If GitHub refuses the status (it
-  is a preview), ngt reads issues without it, and it is not known.
+  is a preview), gic reads issues without it, and it is not known.
 - The log names GitHub's notices of API changes (NEX-277): the
   `Deprecation`, `Sunset` and `Warning` headers and GraphQL warnings,
   each once a run, at warn level. A change GitHub announces then shows
@@ -399,9 +399,9 @@ tool copies the matching section into the GitHub release notes.
   GitHub shows a pending review to its writer alone, and it is easy to
   forget. A line under Review gives its comment count and when you
   started it. `pr status` and `pr show` give it as `pending_review`
-  (`null` for none, `unknown` when not read). ngt never sends it.
-- `ngt demo` opens the TUI on demo data, with no token (#673): a
-  made-up organization and account, so you can try ngt before you give
+  (`null` for none, `unknown` when not read). gic never sends it.
+- `gic demo` opens the TUI on demo data, with no token (#673): a
+  made-up organization and account, so you can try gic before you give
   it a token. It needs no gh, opens no network connection, starts no
   other program, and reads and writes no config, cache, state, history
   or log. The header says `demo data` on every screen, every write key
@@ -413,11 +413,11 @@ tool copies the matching section into the GitHub release notes.
   rows in the lists, `:next`, issues, Activity, Landed, `:search` and my
   PRs on `:ci`; the tab counts, Activity's heatmap and Landed's counts,
   hours and CI times follow them, and each view counts what they hide
-  (`1 repo, 12 events outside scope work`). What ngt does not know is
+  (`1 repo, 12 events outside scope work`). What gic does not know is
   not hidden by a hide and not shown by a show. A view with no such
   field says that the term does not apply there. A people term never
   hides a red main: the badge, its alerts and the branches of `:ci`
-  follow the repos. `S` and `:scope` complete the people ngt knows.
+  follow the repos. `S` and `:scope` complete the people gic knows.
   `@acme` is now a person; write `acme` for the org. Alerts about PRs
   under a scope also work on GitHub Enterprise Server: their refs start
   with the host, so a scope of repos dropped all of them.
@@ -445,7 +445,7 @@ tool copies the matching section into the GitHub release notes.
   when its view is open or kept, what it holds and how old that is. A
   count is shown only when it is whole and of the scope in use.
 - The copy menu (`y`) of a PR has `agent context` (NEX-441): the command
-  `ngt agent-context '<the PR's URL>'` to paste to an agent, never host
+  `gic agent-context '<the PR's URL>'` to paste to an agent, never host
   text. With two accounts of a host it names the account.
 - The main red badge on the top line pulses twice in 1.2 s when a default
   branch turns red, then it is static (NEX-268). Not from the cache at the
@@ -455,15 +455,15 @@ tool copies the matching section into the GitHub release notes.
 - The checks view (`C`) and the PR view's check rows say which checks are
   `required` before the merge and which runs ran again (`attempt 2`)
   (#676). The count line says how many failing checks block the merge:
-  `2 failing (1 required)` or `(none required)`. ngt says this only where
-  it knows it, by the same rule as `ngt ci`'s `required` field; where it
+  `2 failing (1 required)` or `(none required)`. gic says this only where
+  it knows it, by the same rule as `gic ci`'s `required` field; where it
   does not, the checks view says `required: not known`.
 - `.` opens go to (NEX-441): a picker of where the thing under the
   cursor leads, in every view whose row leads somewhere. The landed row,
   its CI runs, the PR's checks, the PR it reverts or that reverted it,
   the issues it fixes or the PRs that fix it, the parent, blockers and
   sub-issues, the stack's other layers, the author's PRs in the cache and
-  the path view. It lists only what ngt knows and reads nothing to build
+  the path view. It lists only what gic knows and reads nothing to build
   the list; a fact older than five minutes says its age, and a state whose
   read time is not stored (a landing's CI) is not said. Type to find (an
   entry's letter puts it first), Enter opens, and Esc comes back to the
@@ -475,10 +475,10 @@ tool copies the matching section into the GitHub release notes.
   and `:next`, for the closing PR its row shows, and on a landed commit
   among search's hits, for the PR it names. A row with no known PR
   offers none of them.
-- ngt is licensed under MIT OR Apache-2.0 (NEX-8, ADR 0035). Release
+- gic is licensed under MIT OR Apache-2.0 (NEX-8, ADR 0035). Release
   archives carry both texts.
 - `V` in the diff marks the file on top Viewed on GitHub and goes to the
-  next file not viewed (NEX-297). The marks wait in ngt (`2 to send`);
+  next file not viewed (NEX-297). The marks wait in gic (`2 to send`);
   when you leave the diff, one dialog sends them all or keeps them local.
   They are bound to the commit you read: new commits send nothing. A file that could not be marked
   keeps its old mark and says why. Not in read-only mode.
@@ -493,7 +493,7 @@ tool copies the matching section into the GitHub release notes.
   line changed in it`. A line that changed keeps `+` or `-`, also one
   edited in place whose new text was removed elsewhere. Above
   20,000 changed lines the header says `moves not checked (too large)`.
-- `ngt activity` and `ngt landed` take `--filter LINE` (NEX-414): the
+- `gic activity` and `gic landed` take `--filter LINE` (NEX-414): the
   line that `/` takes in the TUI's views, so an agent gets the rows the
   view keeps (`--filter 'ci:fail -is:bot'`). A line that does not parse
   exits 2 before anything is read. `meta.filter` holds the line; the
@@ -509,7 +509,7 @@ tool copies the matching section into the GitHub release notes.
   on the PR, and not hidden. The row goes in RETURNED TO YOU (or, with
   a stronger reason, keeps its lane) and says who asked: `lena
   mentioned you`, a bot `(copilot) mentioned you`. Words read before
-  the PR's last update are "not known" (`asks`), never "no". `ngt next
+  the PR's last update are "not known" (`asks`), never "no". `gic next
   --json` gives the reason `asked` (with `asked_by`, `asked_by_bots`
   and `since_ms`) and `meta.unknown.asks_not_known`. The built-in
   search for others' PRs now also finds PRs you only commented on
@@ -523,11 +523,11 @@ tool copies the matching section into the GitHub release notes.
   extra rate-limit point, and keeps a digest of the rule, so `:next`
   never parses whole conversations. A newer word that asks you wakes a
   snooze; snoozes taken before this change hold.
-- `ngt landed` and MCP `landed` print a `release` record for each
+- `gic landed` and MCP `landed` print a `release` record for each
   release head among the rows (#614), with the issues the release fixed
   by the TUI's rule: `fixes` (`owner/name#n` each, or `"unknown"` when
   none is known and the list is not whole) and `fixes_whole`.
-- Issue fields on GitHub Enterprise Server 3.21 and later (#614): ngt
+- Issue fields on GitHub Enterprise Server 3.21 and later (#614): gic
   reads the server's version once (`GET /meta`) and asks for the
   fields that version has (3.21 has no multi select). On 3.19 and 3.20,
   or when the version is not known, the fields stay "not known". A read
@@ -535,9 +535,9 @@ tool copies the matching section into the GitHub release notes.
 - The x-ray says which commits left a PR at a base change (NEX-427):
   one line under the base change, such as `3c85595 left with the base
   change: now in hook-impl`, or `no commit left with the base change`.
-  ngt knows this only from two whole reads of the PR's commits under
+  gic knows this only from two whole reads of the PR's commits under
   one head, one before and one after the base change; else the line
-  says `not known`, never none. A base change before ngt's first read of
+  says `not known`, never none. A base change before gic's first read of
   the PR is not known.
 - Landed's release heads and `closes #n` tags now know the issues of
   PRs that no list or PR view read: the landed sync reads the closing
@@ -547,12 +547,12 @@ tool copies the matching section into the GitHub release notes.
   release no longer keeps it "not known" (#613).
 - The update notice gives installer users their update command
   (NEX-432): the shell installer's `curl … | sh` line on macOS and
-  Linux, the PowerShell line on Windows. ngt knows the installer only
+  Linux, the PowerShell line on Windows. gic knows the installer only
   from the receipt it wrote for this binary, version and folder, and
   only when the installer would install to that folder again now; any
   other install, such as a `cargo install` or an archive copy of
   another version over the same path, still gets the release page.
-- The header says when ngt rebuilt the cache as it started (NEX-431):
+- The header says when gic rebuilt the cache as it started (NEX-431):
   after a downgrade, `cache rebuilt for this version; reading GitHub`;
   after a change of token scopes, `cache rebuilt for new scopes; reading
   GitHub`. The lists are empty until the first sync, and now the user
@@ -560,9 +560,9 @@ tool copies the matching section into the GitHub release notes.
 - YOUR ISSUES in `:next` (NEX-426): open issues assigned to you whose
   closing PR needs you (your PR's CI failed, changes were asked on it,
   or a PR asks your review), and issues where someone asked you since
-  your last reply. From stored facts only; what ngt could not tell is
+  your last reply. From stored facts only; what gic could not tell is
   counted, never a guess. `z` snoozes an issue row; Enter opens the
-  issue. `ngt next` and MCP `next` print them as `issue` records,
+  issue. `gic next` and MCP `next` print them as `issue` records,
   labelled with the strictest trust of the issue's repo and each repo
   in `fixes` (#621).
 - Landed's release heads name the issues each release fixed, from the
@@ -570,7 +570,7 @@ tool copies the matching section into the GitHub release notes.
 - Issue types and issue fields (NEX-426): the issue row's tags end with
   the type and single select values; the preview and the issue view
   list every field. GitHub Enterprise Server has no issue fields in
-  3.19 and 3.20, so ngt does not read them there: "not known".
+  3.19 and 3.20, so gic does not read them there: "not known".
 - The issue view (NEX-423): Enter on a row of the issues view, `i` on
   the PR view's Fixes line or on a Landed row that closes issues, or
   `:issue owner/repo#n`. Facts first: how it stands and who closed it,
@@ -599,20 +599,20 @@ tool copies the matching section into the GitHub release notes.
   snooze; Space marks; `u` undoes): the decision is staged in the cache,
   and `w` reads every staged issue again and sends the batch after one
   confirm, each write once; an issue that changed since you decided is
-  held. A member reply ngt did not read says "not known", never "none".
+  held. A member reply gic did not read says "not known", never "none".
   Each repo's newest 100 open issues are read, at any age (and the
   newest 100 with the intake label); a repo read in part says so.
-  `ngt issue triage` and the MCP tool `triage_queue` print the queue as
+  `gic issue triage` and the MCP tool `triage_queue` print the queue as
   records; a row whose staged write names another repo (a transfer or
   a duplicate) takes that repo's trust label when it is stricter (#621).
   Config: `[issues.triage]`.
 - A bare issue number works in the shell too, as in gh (NEX-425):
-  `ngt issue status 12`, `ngt issue show 12` and the issue writes take
+  `gic issue status 12`, `gic issue show 12` and the issue writes take
   the repo as a bare PR number does (`GH_REPO`, else the git remote of
   the current folder's checkout on the account's host), and
-  `meta.repo_from` says where it came from. `ngt issue list` keeps its
+  `meta.repo_from` says where it came from. `gic issue list` keeps its
   whole tab: the folder never narrows it.
-- `ngt issue list`, `ngt issue show` and `ngt issue status` print
+- `gic issue list`, `gic issue show` and `gic issue status` print
   issues as records (NEX-425): a tab's issues with their fix and ship,
   an issue's description and newest comments, and its fix chain: how
   it closed, each PR GitHub links as closing it with CI and review,
@@ -620,17 +620,17 @@ tool copies the matching section into the GitHub release notes.
   code as the issues view, so the two never disagree: `reverted`, a
   merged fix on an open issue (`merged_open`), no ship claim for an
   issue closed as not planned or as a duplicate (`not_claimed`), and a
-  fix in another repo with that repo's release. A fact ngt does not
+  fix in another repo with that repo's release. A fact gic does not
   know is `"unknown"` with a reason field. A record that names a PR or
   issue of another repo (`fix_pr`, `ship_pr`, `closed_by_pr`,
   `duplicate_of`, `fixes[].pr`, a write's duplicate) takes the strictest
   trust label of the issue's repo and each repo it names: a public issue
-  closed by a PR of a private repo is `private`, and one of a repo ngt
-  does not store is `unknown` (#621). The writes `ngt issue comment`,
+  closed by a PR of a private repo is `private`, and one of a repo gic
+  does not store is `unknown` (#621). The writes `gic issue comment`,
   `label`, `assign`, `close` (with `--reason` and `--duplicate-of`),
   `reopen` and `transfer` print a plan and send only with
   `--confirm <plan_id>`, once, and only when the issue did not change
-  on GitHub since the dry run. `ngt mcp` has the tools `issues`,
+  on GitHub since the dry run. `gic mcp` has the tools `issues`,
   `issue_show` and `issue_status`, and the issue writes but transfer
   as kinds of `pr_write_plan` and `pr_write_send`.
 - The issues view (NEX-422), on `I` and `:issues`: the config's issue
@@ -650,7 +650,7 @@ tool copies the matching section into the GitHub release notes.
   until the issue view comes. The PR view gets a Fixes line, first in
   its facts, and Landed a `closes #n` tag, from the stored closing
   links.
-- `ngt ci` and `ngt ci <PR>` give each check `required` (`true` when the
+- `gic ci` and `gic ci <PR>` give each check `required` (`true` when the
   base branch's rules name it, as `pr status` reads them; `null` where
   `pr status` says `required_checks` is unknown: the rules were not read
   for the PR's head, or came in part), `attempt` (a re-run's
@@ -668,15 +668,15 @@ tool copies the matching section into the GitHub release notes.
   last PRs out, counted in `meta.mine_left_out`.
 - Every command's `--help` ends with 1 to 3 examples, as gh's does
   (NEX-245): a review write and `ci rerun` show the dry run, then the
-  send with `--confirm`. `ngt --help` also lists `GH_HOST`, `GH_REPO`,
-  the editor variables, `NGT_NO_UPDATE_NOTIFIER` and
-  `NGT_KITTY_KEYBOARD`.
-- `ngt config example` prints a commented config with every key, its
+  send with `--confirm`. `gic --help` also lists `GH_HOST`, `GH_REPO`,
+  the editor variables, `GIC_NO_UPDATE_NOTIFIER` and
+  `GIC_KITTY_KEYBOARD`.
+- `gic config example` prints a commented config with every key, its
   default and the default sections (NEX-245). It writes nothing; as
   printed it changes nothing. The first load of custom `[[sections]]`
   says once that they replace the defaults.
-- `ngt skill uninstall` removes the skill that `skill install` wrote
-  (NEX-245), with the same care: only ngt's files that did not change
+- `gic skill uninstall` removes the skill that `skill install` wrote
+  (NEX-245), with the same care: only gic's files that did not change
   (else exit 6, nothing removed, unless `--force`), never through a
   link (in a project, also not through a committed `.claude` link,
   for install too); a file you added stays. Codex and Copilot read one
@@ -685,22 +685,22 @@ tool copies the matching section into the GitHub release notes.
 - An unknown config key (`ui.icon`) now shows where you look (NEX-245):
   one line on a terminal's stderr for a command, and the TUI's header
   at start. Agents and pipes get no such line.
-- A bare PR number works in the shell, as in gh (NEX-245): `ngt pr show
+- A bare PR number works in the shell, as in gh (NEX-245): `gic pr show
   123` takes the repo from `GH_REPO`, else from the git remote of the
   current folder's checkout (gh's choice of remote, `gh repo
   set-default` included; only remotes on the account's host count).
-  ngt reads the files and runs no git; as git, it skips a `.git` that
+  gic reads the files and runs no git; as git, it skips a `.git` that
   another user owns. The records' `meta.repo_from` says where the repo
   came from.
 - `GH_HOST` picks the host when no account is named, as in gh
-  (NEX-245): the token lookup, the hints and `ngt doctor` use it, before
+  (NEX-245): the token lookup, the hints and `gic doctor` use it, before
   the last session's host. A value that is not a host is a usage error.
 - The x-ray says when a PR's base changed (NEX-401): one line between
   the versions, at its time, with the branch names GitHub gave and its
   age (`── base changed from main to hook-impl · 2h ago ──`). A base
   change GitHub made itself when the base branch merged says
   "automatically" (NEX-428). Long names are cut in the middle, so both
-  names and the age show. A base change stored before ngt read the
+  names and the age show. A base change stored before gic read the
   names says only "base changed"; the next read of the commits stores
   them.
 - The config takes issue tabs, `[[issues.tabs]]` with a `title` and a
@@ -718,11 +718,11 @@ tool copies the matching section into the GitHub release notes.
   the next and previous error, among the lines shown. Esc shows the
   whole log again, with the same line on top. A log of 110,000 lines
   filters within the frame budget.
-- `ngt mcp` has the tools `pr_show` (a PR's description, reviews and
+- `gic mcp` has the tools `pr_show` (a PR's description, reviews and
   newest comments), `xray_path` (a path's open PRs, merged PRs, owners
   and who knows it), `ci` (the CI board) and `ci_checks` (a PR's
-  checks) (NEX-404). They return what `ngt pr show`, `ngt xray path`,
-  `ngt ci` and `ngt ci <PR> --needs-look` print. `ngt ci <PR>
+  checks) (NEX-404). They return what `gic pr show`, `gic xray path`,
+  `gic ci` and `gic ci <PR> --needs-look` print. `gic ci <PR>
   --needs-look` prints only the checks that need a look, and
   `meta.counts` counts every check by state: a pytorch PR's checks did
   not fit one MCP result. The board lists at most 10 checks per PR and
@@ -752,7 +752,7 @@ tool copies the matching section into the GitHub release notes.
   `r`; a failed read keeps what was read before and says so, and a rate
   limit it meets holds the account's reads, as other reads do. "Touch"
   means the same files, not a conflict check.
-- `ngt pr status` records add `drift` (NEX-387): what landed on the
+- `gic pr status` records add `drift` (NEX-387): what landed on the
   PR's base branch since its merge base. The commits (the base's own,
   from the stored history of the default branch, or GitHub's count,
   which also holds each merged branch's commits, and says so), the PRs
@@ -776,7 +776,7 @@ tool copies the matching section into the GitHub release notes.
   filter's count stays.
   Without colour the tab on screen reads `[1 Needs my review 7]`, as
   the other views' tabs do.
-- `ngt pr status` records add `journey` (NEX-384): each stage of the PR
+- `gic pr status` records add `journey` (NEX-384): each stage of the PR
   from opened to its first release (ready, first review, approved,
   queued, merged, CI on the default branch, release), with its time and
   the wait from the stage before, or `unknown` with a reason. A bot's
@@ -787,23 +787,23 @@ tool copies the matching section into the GitHub release notes.
   wait counts from the merge. The PR's detail read asks for the new facts
   at no extra cost (still 1 point). `agent-context` and the MCP
   `pr_status` tool carry the same field.
-- `ngt ci` and `ngt ci <PR>` run in the shell (NEX-403). `ngt ci`
+- `gic ci` and `gic ci <PR>` run in the shell (NEX-403). `gic ci`
   prints the TUI's CI board as records: my open PRs whose CI fails, runs
   or waits for approval, each with the checks that need a look; the
   default branches of my world that are red now, or that passed only on
-  a re-run; my PRs in a merge queue. CI ngt does not know is counted in
-  `meta`, never listed as passing. `ngt ci <PR>` prints the PR's checks:
-  the newest run of each, worst first, with ngt's state word and
+  a re-run; my PRs in a merge queue. CI gic does not know is counted in
+  `meta`, never listed as passing. `gic ci <PR>` prints the PR's checks:
+  the newest run of each, worst first, with gic's state word and
   GitHub's status and conclusion. Both read the cache, take `--sync`,
-  `--json` and `--ndjson`, and say how old each part is. `ngt schema
-  ci` and `ngt schema ci checks` print their records.
+  `--json` and `--ndjson`, and say how old each part is. `gic schema
+  ci` and `gic schema ci checks` print their records.
 - `f` in the PR list offers every field of its `/` filter (NEX-399):
   `author-kind:`, `is:`, `ci:` and `review:` join the authors, repos,
   orgs and labels, in the order the help gives them, as in `:next`.
-  CI or a review that ngt has not read shows as `unknown`, its own
+  CI or a review that gic has not read shows as `unknown`, its own
   value. Each count is the rows its term keeps. The help calls the key
   "filter by value", as in the feeds.
-- `ngt ci failures` says whether each failed job is the PR's (NEX-386).
+- `gic ci failures` says whether each failed job is the PR's (NEX-386).
   Each `job` record adds `base_state`: the same job (workflow and name)
   on the tip of the PR's base branch now is `red`, `green`, `running`,
   `not_run` (the base runs no such job: no comparison, never green) or
@@ -814,9 +814,9 @@ tool copies the matching section into the GitHub release notes.
   between that had no result and `complete`. It reads the base tip (1
   point, more for a tip with over 100 checks), the PR's commits when the
   cache has none for its head, and the runs of at most 10 older heads;
-  `ngt ci failures --help` gives the bounds. `agent-context --sync` and the MCP
+  `gic ci failures --help` gives the bounds. `agent-context --sync` and the MCP
   `ci_failures` tool carry the same fields. Another app's check is the
-  same job only from the same app (NEX-396): ngt reads each check run's
+  same job only from the same app (NEX-396): gic reads each check run's
   app by its database ID, which a rename keeps (no extra rate-limit
   point; schema step 85). Each `annotation` and `job` record names it
   as `app_id` (#637; `null`: not known, as for a commit status or a
@@ -835,7 +835,7 @@ tool copies the matching section into the GitHub release notes.
   of either fails it. Where the read asks it, GitHub's own `isRequired`
   decides each check first (#634; no extra rate-limit point; schema
   step 86): a status or another app's check GitHub marks not required
-  never counts, and one it marks required counts even when no rule ngt
+  never counts, and one it marks required counts even when no rule gic
   can read names it. The PR view's read, `pr status --sync`, `ci
   --sync` and every checks page ask; a background batch of PRs cannot,
   keeps a stored answer of the same check while the base branch and its
@@ -868,14 +868,14 @@ tool copies the matching section into the GitHub release notes.
   says `N more` (NEX-393).
 - Landed marks what is new since you looked (NEX-380), with Activity's
   rules: one mark per repo, moved when you leave the view, never past a
-  landing that `/`, a tab or Health hid. New means ngt mapped the
-  landing after your last look, so a merge that ngt mapped late is new
+  landing that `/`, a tab or Health hid. New means gic mapped the
+  landing after your last look, so a merge that gic mapped late is new
   too. The row has the tag `new`, and the header says `◉ 3 new since
   you looked 2h ago`. `:landed --since last` and `/is:new` work.
-  `ngt landed` and the MCP `landed` tool read the same marks and never
+  `gic landed` and the MCP `landed` tool read the same marks and never
   move them: rows add `new`, and `meta` adds `new_count` and
   `looked_at_ms`; `--since last` reads the TUI's window. Schema step
-  69 numbers each landed commit when ngt maps it; rows stored before
+  69 numbers each landed commit when gic maps it; rows stored before
   are never new.
 - Landed has a Health tab (NEX-316, `7`): one row per check of the
   default branches in the window, with red now or not, its red streaks,
@@ -886,7 +886,7 @@ tool copies the matching section into the GitHub release notes.
   ends a streak. A commit with no run of a workflow, or only a
   cancelled run, is skipped, never green; a streak across landings the
   stored runs do not reach says "not known". Enter lists the check's
-  landings through a new `/` term, `check:`. `ngt landed` and the MCP
+  landings through a new `/` term, `check:`. `gic landed` and the MCP
   `landed` tool add `meta.red_streaks` and `meta.red_ms`. No new
   GitHub reads.
 - Activity, the `:ci` board and search show bot or person (NEX-376).
@@ -896,14 +896,14 @@ tool copies the matching section into the GitHub release notes.
   never a person. A red branch on the board and a landed commit in
   search name their PR's author with `(bot)` in the preview. In
   Activity and on the board, `/author-kind:bot|user` filters by it.
-  `ngt activity` events add `actor_kind` (`user`, `bot`, `unknown`).
+  `gic activity` events add `actor_kind` (`user`, `bot`, `unknown`).
 - Search follows the scope (NEX-325). `:search` shows only the PRs and
   landed commits of the repos in the scope, and a line under the hits
   counts the matches it hides (`1 PR, 2 landed commits outside scope
   work · S changes the scope`). A new scope searches again. A full
   `repo:owner/name` outside the scope searches that repo, and the top
   line says `outside scope`.
-- `ngt xray compare <PR> <A> <B>` and the MCP tool `xray_compare`
+- `gic xray compare <PR> <A> <B>` and the MCP tool `xray_compare`
   compare two versions of a PR for agents (NEX-345): `vN` or a head oid
   names each version, and the output always gives both head oids. One
   `file` record per file the PR changed, with its counts between the
@@ -915,8 +915,8 @@ tool copies the matching section into the GitHub release notes.
   not stored and counts an amended history's lines. In the TUI,
   `:xray compare <PR> v2 v3` opens "Versions compared" over the PR's
   x-ray.
-- `ngt next --json` gives each row what its TUI row shows (NEX-345):
-  `ci`, `review` and the approval counts as in `ngt pr list`,
+- `gic next --json` gives each row what its TUI row shows (NEX-345):
+  `ci`, `review` and the approval counts as in `gic pr list`,
   `checked_at_ms`, `waits_since_ms` (the TUI's `waits`) and `url`. The
   MCP tool `next` gives the same fields. Before, an agent had to call
   `pr status` for each PR to know its CI and review.
@@ -924,8 +924,8 @@ tool copies the matching section into the GitHub release notes.
   before it (NEX-346): `+17 −8 since v2`, `rebase only`, `3 files
   changed since v8, new base`, or `not compared with v2`. It comes
   only from stored compares, never a guess.
-- `ngt activity` and `ngt landed` with `--repo` say in `meta` whether
-  ngt reads the repo (NEX-362): `repo_status` is `read`, `queued`,
+- `gic activity` and `gic landed` with `--repo` say in `meta` whether
+  gic reads the repo (NEX-362): `repo_status` is `read`, `queued`,
   `not_found` or `not_read`, by the same rule as the TUI's feeds, and
   `repo_hint` says what to do, such as how to add the repo to
   `[changes] repos`. The MCP tools `activity` and `landed` give the
@@ -937,7 +937,7 @@ tool copies the matching section into the GitHub release notes.
   open and another account, also a bot, wrote last. The row says how
   many threads wait (`3 threads wait on you, 1 from a bot`) and how
   long the oldest reply waits. A full sync also reads the PRs I
-  reviewed that changed, at most 20, 1 point each. `ngt next --json`
+  reviewed that changed, at most 20, 1 point each. `gic next --json`
   adds the lane `returned_to_you`, the reason `threads_wait_on_me` and
   `unknown.threads_not_read`. A snoozed PR wakes when a new reply
   waits.
@@ -973,7 +973,7 @@ tool copies the matching section into the GitHub release notes.
 - Landed says what waits to ship (NEX-313): under the summary,
   `Unreleased 18 commits since v2.103.3 (13d ago) · 17 in this window ·
   oldest 12d`, the first-parent commits on the default branch above the
-  release placed highest on it, from the releases ngt already reads; `in
+  release placed highest on it, from the releases gic already reads; `in
   this window` counts the rows that wait, when that differs (`at least`
   when the read stops at its row limit). A moving tag (`nightly`,
   `latest`) never counts. A cut or unread list, a release not placed
@@ -982,7 +982,7 @@ tool copies the matching section into the GitHub release notes.
   say `not known` and why, never a number. A faint head marks where each
   release falls among the rows, and the preview says how long a change
   waited for its GitHub Release (`1h 17m after landing`). A new
-  Unreleased tab (`6`, `is:unreleased`) comes last. `ngt landed` gives
+  Unreleased tab (`6`, `is:unreleased`) comes last. `gic landed` gives
   `branch` records an `unreleased` field with an `unknown_reason`, also
   for a repo with no row in the window, and rows a `released_after_ms`
   field.
@@ -996,7 +996,7 @@ tool copies the matching section into the GitHub release notes.
   `:scope work`; `:scope acme/api` types one, `:scope off` ends it.
   Words are repos (`owner/name`, a pasted link) and orgs (`acme`,
   `acme/*`); `-` (or `!`) hides one. Shown words add up, and a hide
-  always wins. `S` and `:scope` complete the repos and orgs ngt knows
+  always wins. `S` and `:scope` complete the repos and orgs gic knows
   (the nearest names for a typo), count what a typed scope shows as you
   type it, and Tab puts a completion or a scope's words in the line to
   change. `S` also lists the last scopes you typed, and offers to hide,
@@ -1015,13 +1015,13 @@ tool copies the matching section into the GitHub release notes.
   push to the head after it, with the base's changes folded and
   GitHub's counts. It needs the push's PR; on other rows `o` still
   opens the change on GitHub. The preview says `Compare  i shows what
-  changed`. It reads GitHub only on the key: the PR when ngt has not
+  changed`. It reads GitHub only on the key: the PR when gic has not
   stored it, then for a plain push 1 GraphQL and 4 REST reads; a force
-  push reads more (up to 10 tree queries, and the blobs whose lines ngt
+  push reads more (up to 10 tree queries, and the blobs whose lines gic
   counts). Only a push to the PR's own branch offers `i`: a landing on
   main does not. When GitHub no longer has the old head, the compare
   says so and stores nothing.
-- `ngt sync` on a terminal says each step on stderr before it reads it:
+- `gic sync` on a terminal says each step on stderr before it reads it:
   each section, then my world (NEX-224). A sync can take a minute.
   JSON output and pipes get none of these lines.
 - Landed and activity show a preview beside the rows from 120x30, as
@@ -1077,7 +1077,7 @@ tool copies the matching section into the GitHub release notes.
   `C` show one scope at a time: each leaves the other.
 - The Cendre theme (NEX-306): `theme = "cendre"`, `"cendre-medium"` or
   `"cendre-soft"`, upstream's three dark depths, in `:theme` too. Its
-  light variant is ngt's own: the same hues on warm paper.
+  light variant is gic's own: the same hues on warm paper.
 - The top line of every view says when main is red in a repo with a PR
   in your sections or `:next`, or in `[changes] repos` (NEX-292):
   `✗ main red · org/api-gateway 2h`, or `✗ main red · 3 repos` for more
@@ -1085,7 +1085,7 @@ tool copies the matching section into the GitHub release notes.
   not known settles nothing: an older red stays until a newer commit
   passes, and a repo with no settled CI shows no badge. When the data
   is old it says `✗ main was red · org/api-gateway 14h ago` in yellow,
-  with when ngt last saw it red. On a narrow terminal it drops to
+  with when gic last saw it red. On a narrow terminal it drops to
   `✗ main red`, then goes; the freshness stays whole.
 - Tab gives the diff's files pane the keys (NEX-298). The title goes
   bold, a `›` cursor shows, and the header offers the pane's own keys:
@@ -1104,7 +1104,7 @@ tool copies the matching section into the GitHub release notes.
   on a landed commit with no PR number shows its workflow runs from the
   cache, worst first, with `o` per run. `C` does the same on a red
   landing with a PR; Enter there still opens the PR. Enter on a run that
-  did not pass reads its jobs and opens the failing job's log in ngt.
+  did not pass reads its jobs and opens the failing job's log in gic.
   From `:ci`: Enter on the red branch, Enter or `C` on the landing, Enter
   on the run. A commit whose runs are not read yet, or that has none,
   says which, and a failed sync shows there.
@@ -1126,48 +1126,48 @@ tool copies the matching section into the GitHub release notes.
   as landed does (NEX-291): the PR view its state, CI and age; the diff
   its files and how much was seen and viewed; activity, `:next`, the CI
   board, checks, the job log, x-ray, path, search, overlap and doctor
-  what they show. A fact ngt does not know says "not known".
-- With `[ui] background = "auto"`, ngt follows a terminal that switches
+  what they show. A fact gic does not know says "not known".
+- With `[ui] background = "auto"`, gic follows a terminal that switches
   between dark and light with the OS (NEX-284). It asks the terminal for
   its colours again when the window gains focus, and redraws with the
   answer. A late answer at start now sets the colours too.
 - Commit steps in the diff (NEX-258): `C` shows one commit of the PR at
   a time, `(` and `)` go to the previous and next commit, and `C` or Esc
   goes back to the whole PR. Merge commits are skipped. A thread shows
-  in the commit it was written on. ngt keeps each commit's patches in the
+  in the commit it was written on. gic keeps each commit's patches in the
   cache: a commit never changes, so they never go stale.
 - `W` in the diff hides changes that only touch whitespace (NEX-258):
   such hunks fold to one line, and re-spaced lines in other hunks are
-  faint. Threads on folded lines stay. ngt keeps the choice for the
+  faint. Threads on folded lines stay. gic keeps the choice for the
   account.
 - The diff shows its files pane beside the lines from 140 columns
   (NEX-258). Each file shows its status letter, one seen mark (✓ seen,
   ◒ partly, ◦ not yet), its counts and threads, and `V` when GitHub says
   it was viewed. Lock and generated files fold into one group at the
-  end. `t` hides the pane, and ngt keeps that choice for the account.
+  end. `t` hides the pane, and gic keeps that choice for the account.
   The header line says how many files and lines you have seen.
 - `:next` says what else GitHub said about a PR that waits on your
   review (NEX-261): workflows that wait for approval, approved by bots
   only, and a re-review asked after your last review. Warnings show in
-  the warn colour. `ngt next --json` has them in a new `gates` field.
+  the warn colour. `gic next --json` has them in a new `gates` field.
 - `:next` says what changed since your review of a PR that waits on
   you (NEX-261): "3 commits since your review", "force-pushed 2 times
-  since your review", or "your approval dismissed by a push". ngt reads
+  since your review", or "your approval dismissed by a push". gic reads
   it after a sync, 1 point per 25 PRs, and shows it only for the PR's
   current head.
 - `:next` says "changed since you looked" when a PR that waits on your
   review has a new head since you last opened its diff (NEX-261). `i`
-  shows the files that changed between the two heads. ngt keeps the
-  head locally, next to the seen hunks. `ngt next --json` has it in a
+  shows the files that changed between the two heads. gic keeps the
+  head locally, next to the seen hunks. `gic next --json` has it in a
   new `changed_since_looked` field.
 - `:next` shows other open PRs that close the same issue as a row
   (NEX-261): a line under the row, `≃ 3 open PRs link issue #4402 · 1
   by bots`. Enter on it lists them with their CI, review, author and
-  age; Enter opens one. ngt reads the issues after a sync, 1 point per
-  25 PRs, and again every 30 minutes. `ngt next --json` has them in a
+  age; Enter opens one. gic reads the issues after a sync, 1 point per
+  25 PRs, and again every 30 minutes. `gic next --json` has them in a
   new `duplicates` field. A duplicate from another repo makes the row's
   trust label that repo's when it is stricter (`private`, or `unknown`
-  for a repo ngt does not store), and `meta.trust` counts it (#621).
+  for a repo gic does not store), and `meta.trust` counts it (#621).
 - The PR view shows the PR's life under its facts (NEX-263): a time
   line from when it opened to its merge, close or now, with a mark for
   the first review, the latest change request and approval, and the
@@ -1177,7 +1177,7 @@ tool copies the matching section into the GitHub release notes.
   review request has one now.
 - `:next` says how long each review asked of you has waited (NEX-261):
   `waits 17h` in WAITING ON YOU, and the oldest wait in the lane's
-  head. ngt reads the time of each request after a sync of the
+  head. gic reads the time of each request after a sync of the
   review-requested search; a time it cannot tell stays blank.
 - `O` in the diff changes the file order (NEX-258): path, largest
   first, or tests last, with generated files last. The file tree's head
@@ -1263,7 +1263,7 @@ tool copies the matching section into the GitHub release notes.
   CODEOWNERS rule (file and line; unknown when GitHub reports errors),
   who wrote and reviewed those PRs, and the files that change with it
   as counts ("7 of 9"). Each section says how whole and how old it is.
-  `ngt xray path` prints the same as records.
+  `gic xray path` prints the same as records.
 - `m` in Activity and Landed reads older cached rows, then extends the
   time window up to 30 days. Opening budgets stay at 2,000 events and
   500 commits; explicit older reads reach 5,000 and 2,000. Selection and
@@ -1302,7 +1302,7 @@ tool copies the matching section into the GitHub release notes.
   of 3): Enter on a file in "Versions compared" opens it in the diff
   view (`diff v2..v3`), when both versions share a merge base. After a
   plain push it shows GitHub's patch and counts, as the compare does;
-  after an amend or a squash ngt diffs the two blobs, with the counts
+  after an amend or a squash gic diffs the two blobs, with the counts
   the compare shows (on large edits they can differ from `git diff`).
   The lines show at once, their syntax colour after. A binary, too
   large, too slow, not UTF-8 or submodule file says so. The view has no
@@ -1327,7 +1327,7 @@ tool copies the matching section into the GitHub release notes.
   takes `author-kind:bot|user`; an unknown type matches neither it nor
   its negation, and `is:bot` now works the same way. Cache schema step
   45 keeps the kinds already stored.
-- Three commands for agents (NEX-236). `ngt agent-context <PR>` prints
+- Three commands for agents (NEX-236). `gic agent-context <PR>` prints
   one document of at most 32 KB for an agent's first call on a PR: a
   summary with the next commands, then its status, unresolved threads,
   CI failures (with `--sync`), commits and versions, areas and overlap.
@@ -1337,20 +1337,20 @@ tool copies the matching section into the GitHub release notes.
   fenced blocks marked at both ends with a word that is new in each run;
   hidden text in comments is left out and counted (`--include-hidden`
   keeps it), and `--trusted-only` keeps only the comments of the repo's
-  members. `--format json` prints records. `ngt pr show <PR>` prints the
+  members. `--format json` prints records. `gic pr show <PR>` prints the
   body, each reviewer's latest approval or change request with its text,
   and the conversation, with hidden text left out and counted unless
-  `--include-hidden`. `ngt pr list
+  `--include-hidden`. `gic pr list
   --mine` (or `--needs-review`, `--section`) prints a section's PRs with
   their CI, review, size and the head commit's date; `--head-prefix`
   keeps one agent's branches. The TUI's `:pr list` takes `--mine` too.
-  `ngt mcp` adds one tool, `agent_context`.
+  `gic mcp` adds one tool, `agent_context`.
 - Compare two versions of a PR, files first (NEX-233, part 2 of 3): `c`
   on a version in `:xray pr` picks the other one, and the new view
   lists the files that differ between the two heads, with line counts
   and open threads ("1 on v3": written between the two). After a plain
   push the counts are GitHub's ("no count from GitHub" for a binary);
-  after an amend or a squash ngt counts them from the two blobs in the
+  after an amend or a squash gic counts them from the two blobs in the
   background. The header says how many paths have no count. After a
   rebase or a merge of the base the files show no counts between the
   two heads (NEX-247 counts the PR's own change, above), and the files
@@ -1367,7 +1367,7 @@ tool copies the matching section into the GitHub release notes.
   U+0020; emoji sequences, joiners in words, subdivision flags and a
   file's byte-order mark do not count. The header also counts the
   file's lines shown around its hunks.
-- PR versions in `:xray pr` and `ngt xray pr` (NEX-233, part 1 of 3):
+- PR versions in `:xray pr` and `gic xray pr` (NEX-233, part 1 of 3):
   the tree groups a PR's commits by push. Each version shows who
   pushed and when, "force push", its head commit's CI, the reviews given on
   it, "my review" and "new" since my last review. Only push facts set a
@@ -1395,10 +1395,10 @@ tool copies the matching section into the GitHub release notes.
   (NEX-231); an event whose PR is not known says so.
 - While the `:search` input has the keys, the header offers `esc`
   to leave it (NEX-231).
-- `ngt mcp` has a `sync` tool (NEX-230): it runs `ngt sync`, so a
+- `gic mcp` has a `sync` tool (NEX-230): it runs `gic sync`, so a
   client without a shell can refresh the cache that `search` and
   `pr_overlap` read. It writes only the local cache. `next` takes
-  `limit` (30 by default, at most 50), and `ngt next --limit N` prints
+  `limit` (30 by default, at most 50), and `gic next --limit N` prints
   the first N rows with `end.more`.
 - A rate-limit error has `retry_after_secs` in its JSON (NEX-230).
 - The metas of `pr threads`, `xray pr`, `ci failures`, `ci rerun` and
@@ -1410,7 +1410,7 @@ tool copies the matching section into the GitHub release notes.
   stronger one, in GitHub's diff colours. Changed words keep their
   syntax colour. With `palette = "colorblind"` added lines are blue.
   Without a tint the diff looks as before.
-- `ngt mcp` has an `xray_pr` tool (NEX-207). It runs `ngt xray pr`
+- `gic mcp` has an `xray_pr` tool (NEX-207). It runs `gic xray pr`
   (arguments `pr`, `limit`, `after` and `sync`) and returns its `--json`
   object. It returns 100 commits by default and at most 120, so a PR
   with up to 250 commits fits in pages (NEX-228).
@@ -1427,7 +1427,7 @@ tool copies the matching section into the GitHub release notes.
   force push took out of the PR shows under that commit's own node; one
   whose commit is not known says why. Enter on a file opens the diff
   there; on a thread, the diff at its line with the thread open. `o`
-  opens the commit on GitHub, else the PR's Commits tab. `ngt xray pr <PR> [--sync]` prints the
+  opens the commit on GitHub, else the PR's Commits tab. `gic xray pr <PR> [--sync]` prints the
   same as records: one per commit with its thread IDs, and the gone and
   unknown ones. `--limit N` and `--after CURSOR` page the commits; the
   cursor is gone after a push, a new base or a new read of the threads
@@ -1467,14 +1467,14 @@ tool copies the matching section into the GitHub release notes.
   with no value (`nope:`) is an error. In the filter and the `:` bar,
   the word before the cursor completes also in the middle of the line,
   when the cursor is at its end; Tab replaces only that word.
-- The TUI says when a newer ngt was released (NEX-191): once a day it
+- The TUI says when a newer gic was released (NEX-191): once a day it
   asks GitHub for the latest release (one GET, no token). A newer one
   shows in the header and as a line after you quit, with `brew upgrade
-  ngt` for Homebrew installs. Off with `NGT_NO_UPDATE_NOTIFIER` or
+  gic` for Homebrew installs. Off with `GIC_NO_UPDATE_NOTIFIER` or
   `DO_NOT_TRACK`; never in the CLI, agent mode or CI.
 - `y` offers the PR's head branch (NEX-170), when the branch is in the
   PR's own repo (not a fork) and its name holds only ASCII letters,
-  digits and `/ . _ -`. ngt now stores each such PR's head branch name.
+  digits and `/ . _ -`. gic now stores each such PR's head branch name.
 - Merge, close and reopen, and a review request from anyone (NEX-167,
   ADR 0019). `m` in the PR view and the list merges the PR the repo's
   way, only when its merge line says ready: into the merge queue when
@@ -1484,11 +1484,11 @@ tool copies the matching section into the GitHub release notes.
   nothing is sent. The merge names the head you saw: GitHub refuses it
   if the head moves first. `x` in the PR view closes an open PR and
   reopens a closed one. `R` now offers anyone the repo can assign, past
-  reviewers first. CLI: `ngt pr merge|close|reopen <PR> [--confirm
-  <plan_id>]`; `ngt pr request-review` takes any such login. MCP:
+  reviewers first. CLI: `gic pr merge|close|reopen <PR> [--confirm
+  <plan_id>]`; `gic pr request-review` takes any such login. MCP:
   `pr_write_plan` and `pr_write_send` take the kinds `merge`, `close`
   and `reopen`. Each asks first; read-only mode refuses them.
-- `ngt mcp --allow-writes` adds the tool `pr_write_send` (NEX-174). It
+- `gic mcp --allow-writes` adds the tool `pr_write_send` (NEX-174). It
   sends the review write or CI re-run that `pr_write_plan` planned,
   once, as you, and only with that plan's `plan_id`: a changed text or
   head answers `plan_stale` and sends nothing. Without the flag the
@@ -1499,18 +1499,18 @@ tool copies the matching section into the GitHub release notes.
   PRs whose CI fails, runs or waits for approval (failing first); the
   default branches of my world that are red now, with since when; and my
   PRs in a merge queue, with their place. A branch that is green only
-  after a re-run ngt saw fail says "passed on retry". CI that is not
+  after a re-run gic saw fail says "passed on retry". CI that is not
   known is counted, never shown as green. `r` reads the cache again;
   Enter on a branch opens its red commit in `:landed`.
 - Landed rows show the PR's title instead of "Merge pull request #n
   from …", and from 120 columns the author, the PR's size (when cached)
   and how long CI took. A direct push and a force push say "no PR": such
   a change skipped review. Activity rows name a push's PR and how many
-  commits a landing brought. `ngt landed` records gain `pr_title`,
+  commits a landing brought. `gic landed` records gain `pr_title`,
   `pr_author`, `size`, `no_pr`, `passed_on_retry`, `ci_took_ms` and
-  `ci_queued_ms`; `red[]` gains `red_since_ms`; `ngt activity` events
+  `ci_queued_ms`; `red[]` gains `red_since_ms`; `gic activity` events
   gain `pr` and `commits` (NEX-162).
-- Change areas and the overlap map (NEX-173). ngt stores each open PR's
+- Change areas and the overlap map (NEX-173). gic stores each open PR's
   changed files for its head and base: a sync reads them for PRs with a
   new head (1 point for 50 PRs), and opening a PR reads all its files.
   The PR view says where the PR changes (`Areas  src/api/ 3 · tests 2 ·
@@ -1519,7 +1519,7 @@ tool copies the matching section into the GitHub release notes.
   files. `:overlap` (or `O` in the list) groups the open PRs in my
   sections by the files they share, with GitHub's conflict mark; PRs
   whose files are not known (not read, or more than 100) are listed
-  apart, never as "no overlap". `ngt pr overlap [--repo] --json`, the
+  apart, never as "no overlap". `gic pr overlap [--repo] --json`, the
   MCP tool `pr_overlap`, and `areas` in `next` and `pr status` records
   give the same to agents.
 - Landed and activity history fills sooner (NEX-162). A busy repo whose
@@ -1528,16 +1528,16 @@ tool copies the matching section into the GitHub release notes.
   repo that joins my world syncs at once, not at the next 5-minute
   sync, and open feeds read again after each repo. The feeds say how
   far it is: "reading history: 3 of 7 repos (org/app from 5d ago)".
-- `ngt mcp`: an MCP server on stdin and stdout. Its tools `next`,
+- `gic mcp`: an MCP server on stdin and stdout. Its tools `next`,
   `pr_status`, `pr_threads`, `ci_failures`, `activity`, `landed` and
   `search` run the CLI commands and return their `--json` object;
   `pr_write_plan` shows what a review write or a CI re-run would send,
   and sends nothing. `--account` fixes the account; read-only mode
-  holds. `ngt skill install` now prints the setup line for Claude Code,
+  holds. `gic skill install` now prints the setup line for Claude Code,
   Codex, VS Code and Cursor (NEX-174, ADR 0028).
-- `ngt skill install [--agent all|claude|codex|copilot] [--scope
+- `gic skill install [--agent all|claude|codex|copilot] [--scope
   user|project] [--force]` writes the agent skill where Claude Code
-  (`.claude/skills/ngt`), Codex and GitHub Copilot (`.agents/skills/ngt`)
+  (`.claude/skills/gic`), Codex and GitHub Copilot (`.agents/skills/gic`)
   read it, and prints each file. Run it again after an update. A file
   you changed stays: nothing is written and it exits 6, unless
   `--force`. It never writes through a symbolic link, and edits no
@@ -1548,7 +1548,7 @@ tool copies the matching section into the GitHub release notes.
   `not_found` and `internal` errors had none (NEX-164).
 - The list filter (`/`) takes `org:`, `ci:fail|pass|pending|none|unknown`,
   `review:approved|changes|required|unknown` and `is:conflict`, and `|`
-  for OR inside a term (`repo:api|web`). A value ngt does not know
+  for OR inside a term (`repo:api|web`). A value gic does not know
   matches neither a term nor its negation (NEX-159).
 - Ctrl-D in the PR list hides drafts; the header counts them. The choice is
   saved per account (NEX-159).
@@ -1565,7 +1565,7 @@ tool copies the matching section into the GitHub release notes.
 - `/` in activity, landed, `:next` and the `:ci` board, with each view's
   own fields (`kind:`, `ref:`, `pr:`, `reason:`, `is:new`,
   `is:released`, …). A row at the bottom counts what passes (NEX-159).
-- `:search` and `ngt search` take qualifiers: `author:`, `repo:`,
+- `:search` and `gic search` take qualifiers: `author:`, `repo:`,
   `org:`, `is:pr|commit|open|closed|merged|draft`, `#123` and
   `since:7d`, alone or with terms (NEX-159).
 - Diff navigation (NEX-156). The file in view keeps its header on the
@@ -1577,7 +1577,7 @@ tool copies the matching section into the GitHub release notes.
 - `t` in the diff shows the file tree: folders first, with line and
   thread counts, and GitHub's Viewed marks (✓ viewed, ↻ changed since
   viewed, ? not known). The diff header says "12/40 viewed"; `n` goes to
-  the next file not viewed. ngt reads the marks and never sets them.
+  the next file not viewed. gic reads the marks and never sets them.
 - Generated files (lock files and other names GitHub Linguist marks
   generated) are folded in the diff, with a line that counts them. `z`
   shows or folds them.
@@ -1587,30 +1587,30 @@ tool copies the matching section into the GitHub release notes.
   and a Base line: "conflicts with main", "no conflicts with main", or
   "GitHub is still checking for conflicts". From 140 columns the list
   has a SIZE column (`+1.2k −340`) and a conflict column (`↯`, ascii
-  `X`; `?` while GitHub still checks or ngt has not read it; nothing for
+  `X`; `?` while GitHub still checks or gic has not read it; nothing for
   "no conflicts"); from 200 columns also FILES, and the title stops at
   80 cells. Narrower lists tag a conflict `[conflict]`, and leave the
-  repo column out when every row on screen is in one repo. `ngt next`
-  and `ngt pr status` records have `size` and `mergeable`. A list page
+  repo column out when every row on screen is in one repo. `gic next`
+  and `gic pr status` records have `size` and `mergeable`. A list page
   takes about 0.45 s longer to read.
-- `scripts/run-ngt` builds and runs a checkout with normal files (`cached`),
-  an empty cache and state (`cold`), or no saved ngt setup (`fresh`). Test
+- `scripts/run-gic` builds and runs a checkout with normal files (`cached`),
+  an empty cache and state (`cold`), or no saved gic setup (`fresh`). Test
   folders stay separate from normal files and remain available after exit.
 - `:next` marks a PR with activity you have not read, as GitHub says
   at the last sync: `[new activity]` before its title, `(new activity)`
-  in `ngt next`, and `read_by_viewer` in its record. GitHub's flag
-  follows the notification thread, so ngt claims nothing when it says
+  in `gic next`, and `read_by_viewer` in its record. GitHub's flag
+  follows the notification thread, so gic claims nothing when it says
   read (NEX-119).
 - Accessibility: `[ui] palette = "colorblind"` draws passing CI and added
   diff lines in blue, not green. `[ui] cursor = "selection"` puts the
   terminal's cursor on the selected row, so screen readers and magnifiers
   follow it (NEX-85).
-- Alerts: while you are away, ngt tells the terminal when a PR newly
+- Alerts: while you are away, gic tells the terminal when a PR newly
   asks for your review, CI newly fails on one of your PRs, or a default
   branch in your world turns red. OSC 9 desktop notifications in
   Ghostty, iTerm2, kitty and WezTerm; a bell elsewhere and in tmux. On
   by default; `[alerts] on = []` turns them off. To see new review
-  requests, ngt reads `:next`'s searches every 10 minutes (three search
+  requests, gic reads `:next`'s searches every 10 minutes (three search
   points) and keeps syncing for up to 8 idle hours (NEX-132).
 - Refs are links in terminals that show them (OSC 8): a PR's number in
   the list, its ref in the PR view and in `:next`, a commit's short ID in
@@ -1623,31 +1623,31 @@ tool copies the matching section into the GitHub release notes.
   a stacked PR `[stack 3/7]`. The PR view says its layer, the stack and
   its base, and counts the layers below by state ("1 merged, 1 draft
   below"), or says what it does not know (NEX-39).
-- Review writes in the grammar: `ngt pr approve`, `request-changes`,
+- Review writes in the grammar: `gic pr approve`, `request-changes`,
   `comment`, `reply <PR> <THREAD>`, `resolve`, `unresolve`, `ready`,
   `draft` and `request-review <PR> <LOGIN>`. In a shell, each prints a
   dry run with a `plan_id` and exits 6; `--confirm <plan_id>` sends it
   once, and a changed PR or text sends nothing (exit 11). Text comes from
   `--body` or `--body-file` (`-` reads stdin). In the TUI's `:` bar they
   open the PR and the same confirmation dialog as the keys (NEX-45).
-- `ngt next` marks each PR the user snoozed in the TUI and that has not
+- `gic next` marks each PR the user snoozed in the TUI and that has not
   changed since (`snoozed: true`, and a count in `meta`). It hides
   nothing and never changes the snoozes (NEX-120).
 - The agent skill has a recipe to take a PR to green or to merge
-  (`skills/ngt/references/babysit.md`): status, CI failures, review
-  threads, fix, then wait with `ngt watch pr`; with permission rules
+  (`skills/gic/references/babysit.md`): status, CI failures, review
+  threads, fix, then wait with `gic watch pr`; with permission rules
   that let an agent read and ask before it writes (NEX-81).
-- `ngt watch pr <PR> --until checks|failure|ready|merged|review` waits
+- `gic watch pr <PR> --until checks|failure|ready|merged|review` waits
   for a PR's state and prints one record per change, for agents'
   background monitors: no heartbeat, every end printed, exit 0 when the
   state came, 9 when the PR closed or merged first, 10 at the timeout
   (NEX-81).
-- `ngt pr threads <PR>` lists a PR's review threads for agents: each
+- `gic pr threads <PR>` lists a PR's review threads for agents: each
   with the ID to resolve it, its file, line and diff end, and its
   comments with each author's tie to the repo. Pending comments are left
   out; bodies are cut at 4 KB and marked when they hide markup; the
   output fits `--max-bytes` and pages with `--after` (NEX-81).
-- `ngt ci failures <PR>` says why a PR's CI failed: each failed check,
+- `gic ci failures <PR>` says why a PR's CI failed: each failed check,
   its annotations on code, and the log lines around each error, then the
   failing step's end, inside `--max-bytes` (32 KB by default). At most
   10 failed jobs are read (NEX-81).
@@ -1655,46 +1655,46 @@ tool copies the matching section into the GitHub release notes.
   confidentiality}`, and `meta.trust` is the strictest of the result.
   Host text is always `untrusted`; confidentiality comes from the repo's
   stored visibility, or `unknown` (NEX-82).
-- `ngt schema [COMMAND]` prints the JSON Schema of the records each
+- `gic schema [COMMAND]` prints the JSON Schema of the records each
   command prints, the error line and each error code's exit status, with
   no account and no network. The records are now built from types the
   schema comes from, and CI fails when a field is removed or renamed
   (NEX-82).
 - Agent mode: when a variable that only AI coding agents set is present
-  (`CLAUDECODE`, `CODEX_SANDBOX`, `GEMINI_CLI`, `AI_AGENT`, …), ngt prints
+  (`CLAUDECODE`, `CODEX_SANDBOX`, `GEMINI_CLI`, `AI_AGENT`, …), gic prints
   JSON also on a terminal, refuses to start the TUI, and puts the
   command's full help in a usage error. Nothing is recorded or sent
   (NEX-82).
-- Read-only mode: `NGT_READ_ONLY=1` or `[safety] read_only = true`
+- Read-only mode: `GIC_READ_ONLY=1` or `[safety] read_only = true`
   refuses every write (review actions and CI re-runs) before it is sent,
   in the CLI (exit 8, `read_only`) and the TUI. The variable cannot turn
-  off a lock the config sets. `ngt doctor` shows it (NEX-82).
+  off a lock the config sets. `gic doctor` shows it (NEX-82).
 - `:next` shows the same queue in the TUI, with each PR's reasons in
   words and how old the data is. It syncs in the background when the data
   is older than 5 minutes, and on `r`. `z` snoozes a PR until its head,
   CI or review decision changes; `Z` shows the snoozed PRs (NEX-64).
-- `ngt next --json|--ndjson [--sync]` lists the PRs that wait on you,
+- `gic next --json|--ndjson [--sync]` lists the PRs that wait on you,
   each with its reasons: review requested, new commits since your
   review, your PRs with changes requested or failing CI, your PRs blocked
   by something you can act on, and your PRs ready to merge or in the
-  merge queue. Others' PRs come first. Only stored facts: what ngt could
+  merge queue. Others' PRs come first. Only stored facts: what gic could
   not tell is counted, never guessed (NEX-64).
 - `:search <terms>` finds cached PRs by the words in their title, body,
   review comments or commit messages, and landed commits by their
   headline, as you type: words, word starts, parts of names such as
   `refresh_token`, and text inside words. Enter opens a PR, or the landed
   view at a commit.
-  `ngt search <terms> --json` prints the same for scripts and agents
+  `gic search <terms> --json` prints the same for scripts and agents
   (NEX-32).
 - `:ci` alone opens the CI board: the PRs of the section on screen whose
   CI fails or runs, failing first, each with the checks that fail or run.
   It reads only the cache, again after each sync, and says how old it
   is; Enter opens a PR's checks (NEX-31).
-- `ngt ci rerun <pr>` lists the failed workflow runs of a PR's head and
+- `gic ci rerun <pr>` lists the failed workflow runs of a PR's head and
   re-runs their failed jobs with `--confirm`, one run at a time, each
   sent once; without it nothing is sent and it exits 6 (NEX-31).
 - `R` in the CI view re-runs the failed jobs of the chosen job's workflow
-  run. ngt shows the run, its attempt and the jobs, asks (default No),
+  run. gic shows the run, its attempt and the jobs, asks (default No),
   sends once, and says when the new attempt started (NEX-31, ADR 0024).
 - `l` in the CI view opens a GitHub Actions job's log: a failed job's at
   its first error, with `n`/`N` between errors and `t` for times. A big
@@ -1706,38 +1706,38 @@ tool copies the matching section into the GitHub release notes.
 - The log says where a slow frame spent its time: drawing or waiting for
   the terminal, with the bytes written. Slow key handling, slow session
   updates and slow keys to frame get their own lines (NEX-116).
-- `ngt sync --full [--repo owner/name]`, and `:resync` (or `:sync --full`)
+- `gic sync --full [--repo owner/name]`, and `:resync` (or `:sync --full`)
   in the TUI, read my world's events and landings again and replace them,
-  one repo at a time, in one transaction each. Use it when `ngt doctor
+  one repo at a time, in one transaction each. Use it when `gic doctor
   --verify` finds drift. Agent cursors answer `cursor_gone` once after it.
-- `ngt sync` syncs every section and my world once, for scripts and
+- `gic sync` syncs every section and my world once, for scripts and
   agents: a record per section and one for my world, with any error. A
   failed part keeps the others; the exit status names the first failure.
-- `ngt doctor --verify` compares a sample of the cache with GitHub now:
+- `gic doctor --verify` compares a sample of the cache with GitHub now:
   20 recent PRs, the first section and 20 landed commits. It reports which
   fields differ on PRs GitHub says did not change, and how many rows, in
   counts and field names only. About 3 GraphQL points.
-- `ngt doctor` checks each cache file: SQLite's quick check (`--full`:
+- `gic doctor` checks each cache file: SQLite's quick check (`--full`:
   the full integrity check), references to rows that are gone, and stored
   times in the future. A damaged cache says how to rebuild it; other cache
   errors no longer suggest deleting the cache.
-- Opening a PR shows fresh detail at once more often: ngt fetches in the
+- Opening a PR shows fresh detail at once more often: gic fetches in the
   background the detail of the PRs you are likely to open next (the
   selected row, the 5 below it and the top 5 of the section) when they
   changed since their stored detail. At most 300 such fetches an hour
   (about 6% of the GraphQL budget), paused while you are away. Opening a
   PR no longer waits behind the fetch of the PR opened before.
-- ngt measures its own speed, locally: the log gets each startup phase
+- gic measures its own speed, locally: the log gets each startup phase
   (config, cache open, cached rows, first frame, fresh data), each frame
   over 16 ms with its view and size, and the run's frame and key-to-frame
-  times at exit. `ngt doctor` shows the last TUI run. Nothing leaves the
+  times at exit. `gic doctor` shows the last TUI run. Nothing leaves the
   machine.
 - The mouse wheel scrolls inside tmux with `mouse on`, the default from
-  tmux 3.8. ngt asks the terminal for mouse buttons and the wheel (no
+  tmux 3.8. gic asks the terminal for mouse buttons and the wheel (no
   motion); the wheel moves as the up and down keys do, and clicks do
   nothing. To select text, hold Shift (Option in iTerm2).
   `[ui] mouse = false` leaves the mouse to the terminal.
-- `ngt pr status <PR> [--sync] [--json|--ndjson]` says why a PR waits,
+- `gic pr status <PR> [--sync] [--json|--ndjson]` says why a PR waits,
   for agents and scripts: a `pr_status` record with the verdict (ready,
   blocked, in the merge queue, unknown), the blockers as fixed codes in
   the order to act on them, and the facts they come from. It reads the
@@ -1750,24 +1750,24 @@ tool copies the matching section into the GitHub release notes.
   workflows waiting for approval, changes requested, review required
   with the approvals the rules ask for, unresolved threads when the rules
   require resolving them). GitHub names no reason for a blocked PR; what
-  ngt cannot explain says "reason unknown", and a state GitHub has not
+  gic cannot explain says "reason unknown", and a state GitHub has not
   computed yet says "unknown" and is read again after 5 s.
-- `[ui] kitty_keyboard = false` and `NGT_KITTY_KEYBOARD=0` turn off the
+- `[ui] kitty_keyboard = false` and `GIC_KITTY_KEYBOARD=0` turn off the
   kitty keyboard protocol. It is off by default in VS Code's terminal on
-  WSL, where it breaks dead keys. `docs/specs/terminals.md` says what ngt
+  WSL, where it breaks dead keys. `docs/specs/terminals.md` says what gic
   needs from a terminal and what it sends.
 - When SAML single sign-on or an organization's OAuth-app restrictions
   hide PRs from a section, the list keeps the other PRs and says how many
   are hidden, why, and what to do (the authorize link, or "ask an org
-  owner"). Before, the whole section stopped updating. `ngt doctor` shows
+  owner"). Before, the whole section stopped updating. `gic doctor` shows
   the same for the review queue. A request refused for either reason says
   so instead of "HTTP 403".
-- REST calls ask for API version `2022-11-28`, the shapes ngt reads.
+- REST calls ask for API version `2022-11-28`, the shapes gic reads.
 - `:landed` links a revert to the change it reverts: the revert row says
   "reverts #14437", the reverted row "reverted by #14462", and the PR view
   of a reverted PR says so on its "Landed into" line. The link comes from
   git's "This reverts commit <oid>" in the commit, or in a merge's merged
-  branch tip, and only to a commit on the default branch. `ngt landed`
+  branch tip, and only to a commit on the default branch. `gic landed`
   rows gain `reverts` and `reverted_by`.
 - `o` opens the item in the browser: the PR in the list and the PR view,
   the PR's Files tab in the diff, the commit's PR (or the commit) in
@@ -1788,14 +1788,14 @@ tool copies the matching section into the GitHub release notes.
 - The diff marks the words that changed in a line in reverse video, when a
   run of removed lines is followed by as many added lines. It works
   without colour and in ascii.
-- For agents and scripts: `ngt activity` and `ngt landed` print records
+- For agents and scripts: `gic activity` and `gic landed` print records
   (`--json`, or `--ndjson`, one per line): `meta`, the rows, and `end`.
   They read the cache only, fast and with no network call; `--sync` reads
   GitHub first. `activity` pages follow the store's insertion order, and
   `--after <cursor>` resumes without losing an event GitHub listed late.
   `landed` adds a `branch` record per repo ("is main green"). A stale
   cursor exits with the new status 7 (`cursor_gone`). An agent skill
-  (`skills/ngt/SKILL.md`) says how to use them; host text is named as
+  (`skills/gic/SKILL.md`) says how to use them; host text is named as
   untrusted.
 - `?` help has a Symbols section: what each glyph means, and that `-`
   (none) is not `?` (unknown).
@@ -1816,7 +1816,7 @@ tool copies the matching section into the GitHub release notes.
 - The PR view of a merged PR says where it landed: the branch, when, as
   which commit (and how many more for a rebase merge), the CI on that
   commit and the first release that holds it. If the landing is not in
-  ngt's 30 days of history, it says why.
+  gic's 30 days of history, it says why.
 - `:landed` shows the first release that holds each commit: its tag
   (`ᵖ` marks a pre-release), `unreleased`, `no releases`, or `? release`
   when it is not known. A release is a published GitHub Release, or a tag
@@ -1828,7 +1828,7 @@ tool copies the matching section into the GitHub release notes.
   and merges; branch events with `--type branch`. Filters `--repo`,
   `--actor`, `--type`, `--since 12h|7d|last`. The header says how far to
   trust it: sync age, failed repos, incomplete history, hidden events.
-- The event store behind the change flow: ngt keeps the pushes, force
+- The event store behind the change flow: gic keeps the pushes, force
   pushes, merges and branch events of the repos in your sections (and
   `[changes] repos`) for 90 days, read every few minutes at no rate-limit
   cost when nothing changed. Views on it follow (`:activity`, `:landed`).
@@ -1859,7 +1859,7 @@ tool copies the matching section into the GitHub release notes.
   cached; `:pr list --section <title>` switches sections; `:sync` syncs.
   Completion from the grammar (ghost text, Tab accepts, Ctrl-N/P choose),
   history per account on ↑/↓ with prefix match, `[aliases]` in the config,
-  errors inline with the text kept. `ngt sync` and `ngt pr list --section`
+  errors inline with the text kept. `gic sync` and `gic pr list --section`
   exist in the CLI grammar, not implemented yet.
 - `?` shows every key that works now, grouped by view and global; typing
   filters it and Enter runs the chosen action. The header always shows
@@ -1873,7 +1873,7 @@ tool copies the matching section into the GitHub release notes.
   replaces them (`docs/specs/config.md`). A section's rows never show under
   another section's title.
 - Project skeleton: Cargo workspace, CI, docs and ADRs.
-- One `ngt` binary: headless commands, or the TUI on a terminal.
+- One `gic` binary: headless commands, or the TUI on a terminal.
 - TUI app shell: a placeholder list view, Enter to open, Esc to go back, `q` or
   Ctrl-C to quit. The header shows the active keys. `icons = "ascii"` also
   draws ASCII borders. SIGTERM, SIGHUP and SIGINT quit and restore the terminal.
@@ -1884,11 +1884,11 @@ tool copies the matching section into the GitHub release notes.
 - GitHub client: token from GH_TOKEN or the gh CLI, one GraphQL search per
   section page with review and CI state, strict mapping, rate-limit waits,
   retries on server errors, never follows redirects.
-- The review queue: `ngt` on a terminal lists the pull requests that request
+- The review queue: `gic` on a terminal lists the pull requests that request
   your review, with CI and review state, ages and sync freshness. Enter opens
   one, Esc goes back, r syncs. The cached list paints before any network call;
   a failed sync keeps the data on screen, marked stale, with its age.
-- `ngt doctor [--online]`: checks the config, token source, gh, and every
+- `gic doctor [--online]`: checks the config, token source, gh, and every
   cached account with its sync age; runs even with a broken config. JSON when
   piped. Never prints a token and never changes a cache.
 - A section larger than the list shows "1000 of 2000", not "1000".
@@ -1900,7 +1900,7 @@ tool copies the matching section into the GitHub release notes.
   retries a failed connect.
 - After a failure the list waits as GitHub says, or backs off up to 15 min,
   and shows when the next try is. The wait survives a restart.
-- Several ngt processes on one account share one schedule: one sync per
+- Several gic processes on one account share one schedule: one sync per
   interval between them.
 - Opening a PR no longer waits for a running sync.
 - Ctrl-Z suspends the TUI; `fg` brings it back (Unix).
@@ -1909,15 +1909,20 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
-- `ngt pr status --sync` no longer waits up to 90 s in a very busy repo
+- The product has its name: Git Console. The command is `gic`, and `git console`
+  works too when Homebrew or an installer installed it (NEX-7, ADR 0043). The
+  folders, the variables, the MCP server and the skill have the command's
+  name. The placeholder's folders are not read: move your config and state,
+  and delete the old cache.
+- `gic pr status --sync` no longer waits up to 90 s in a very busy repo
   (#1054). After 10 s it starts no new part of the PRs merged since the
   merge base, says that they are not all read, and the next call goes on
   from there. On an llvm PR that took 86 to 90 s, a call takes 21 to 30 s.
-  A long read, also of `ngt xray path --sync`, now keeps each part it
+  A long read, also of `gic xray path --sync`, now keeps each part it
   read, and a new part never replaces the longer one stored before.
 - The queue lists a piece of work once (NEX-458): an issue whose fix has
   its own row takes no second row, and the PR's preview names the issue. An
-  issue where someone asked you keeps its row. `ngt next` JSON keeps every
+  issue where someone asked you keeps its row. `gic next` JSON keeps every
   `issue` record and marks such a one `covered: true`.
 - A key no longer waits behind the read of the `:` bar's names after each
   sync. A sync of your repos with no new event does not read them (#1019).
@@ -1929,7 +1934,7 @@ tool copies the matching section into the GitHub release notes.
   PR's path no longer walk every stored event, and a sync of a cache older
   than 90 days no longer writes its search indexes again. Old events now go
   once a day.
-- `ngt schema` no longer names our issue numbers in the field descriptions
+- `gic schema` no longer names our issue numbers in the field descriptions
   (NEX-226).
 - The PR view and the preview say each fact once, and what blocks the
   merge comes first (NEX-449). A fact says its age only when it is not
@@ -1943,7 +1948,7 @@ tool copies the matching section into the GitHub release notes.
 - The top line lists the places with their keys and marks the one on
   screen: `PRs  Q queue  I issues  L landed  M CI  A activity`. In a view
   above a place it says where you are, as before (NEX-450).
-- The place of `Q` is called "queue" on screen. `:next` and `ngt next`
+- The place of `Q` is called "queue" on screen. `:next` and `gic next`
   stay (NEX-450).
 - One line of keys at every size. Ctrl-E shows the grid of keys by group
   from 120x35; the choice is kept per account (NEX-450).
@@ -1955,7 +1960,7 @@ tool copies the matching section into the GitHub release notes.
 - Activity marks what is new with `✦`, as every other view, and Landed
   says `new` in words. `◉` no longer means "new" (NEX-451).
 - The default section "Failing checks" is called "My failing PRs": it
-  lists only yours. `ngt pr list --section "Failing checks"` still finds
+  lists only yours. `gic pr list --section "Failing checks"` still finds
   it (NEX-451).
 - Following and Shipped keep the path beside the title on wide screens,
   and Following shows `?` for a time it does not know (NEX-451).
@@ -1984,11 +1989,11 @@ tool copies the matching section into the GitHub release notes.
   of 2h ago)` when they are more than a minute older than the diff, or
   when the last read of them failed. `at least 1/5 viewed` says that
   GitHub sent only a part of them. The files pane says the same.
-- `ngt landed` for people says `(pre-release)` after a prerelease's tag,
+- `gic landed` for people says `(pre-release)` after a prerelease's tag,
   as `xray path` does, and both say `v2.0.0-rc.1 (pre-release), also in a
   stable release` for a change that a stable release ships too (#973).
   The JSON does not change.
-- `ngt demo` shows what came of your own pull requests (NEX-440): the
+- `gic demo` shows what came of your own pull requests (NEX-440): the
   Shipped tab of `:next` counts 8, where it said `?`. Four of them
   merged: two are released, one is not yet, and the CI of one failed on
   main, so Following shows a merged change off track.
@@ -2047,10 +2052,10 @@ tool copies the matching section into the GitHub release notes.
   - A workflow is stale when its newest result on main is red, its
     newest run (of any end) landed more than 7 days ago, and a newer
     landing that both runs lists cover has no run of it: it stopped
-    running on push. ngt's own `CI`
+    running on push. gic's own `CI`
     and `Audit` moved to a daily schedule on 11 Nov and read "still
     red" since. A stale red is no longer `still_red` (red streaks in
-    `ngt landed`'s `meta` and the `red` entries of rows and `branch`
+    `gic landed`'s `meta` and the `red` entries of rows and `branch`
     records); Health says "not known" for it, not "red".
   - A rollup that passed no longer passes a check outside the push runs
     after it failed: the check passed there or did not run. Its red
@@ -2076,9 +2081,9 @@ tool copies the matching section into the GitHub release notes.
 - A cancelled check is no failure (founder, 2026-11-30 (#900)). This
   extends NEX-335 from cancelled Actions runs to every check in
   GitHub's rollup. GitHub's rollup counts a cancelled check run as
-  `FAILURE`. ngt now counts a landing as failed only when a check
+  `FAILURE`. gic now counts a landing as failed only when a check
   failed: a failed Actions run, or a failed check of another app,
-  workflow or commit status. These values change in `ngt landed`, in
+  workflow or commit status. These values change in `gic landed`, in
   `branch` records and in the Landed tab:
   - `ci` is `cancelled`, not `fail`, when only cancelled checks fail
     GitHub's rollup. The commit counts in no failed count and marks no
@@ -2096,12 +2101,12 @@ tool copies the matching section into the GitHub release notes.
     the cancelled workflows, when `ci` is `cancelled`.
   - A red streak of a check outside Actions skips a commit where the
     check was only cancelled.
-  ngt reads each check list stored before this change once more, in the
+  gic reads each check list stored before this change once more, in the
   existing read of failed checks (20 commits a sync), to tell the two
   apart. A sync reads the checks of a newly failed rollup in the same
   sync. Only past those 20 commits, or when that read fails, is `ci`
   `unknown` until the next sync, where it was `fail` before.
-- `ngt watch pr`: `checks.running` now counts only check runs in
+- `gic watch pr`: `checks.running` now counts only check runs in
   progress (#881). Before, it counted every check that had not
   finished. A script that waits while `running > 0` now stops while
   checks are still queued: wait on the new `checks.not_finished`
@@ -2133,10 +2138,10 @@ tool copies the matching section into the GitHub release notes.
     the preview and the `:overlap` facts say `pending` where they said
     `running` for a rollup (the board marks `waiting` with the expected
     glyph). An issue's fix PR says `CI pending`, not `CI running`. The
-    human `ngt ci` board says `pending`, `running` or `waiting` the
+    human `gic ci` board says `pending`, `running` or `waiting` the
     same way.
   - The checks view, the runs view, the preview's counts, the CI
-    board's check rows and `ngt ci <PR>` give a queued check run
+    board's check rows and `gic ci <PR>` give a queued check run
     `waiting` and a pending commit status `pending`, not `running`. A
     check's JSON `state` can be `waiting` or `pending`; `meta.counts`
     adds `waiting` and `pending`, and `running` counts only check runs
@@ -2147,23 +2152,23 @@ tool copies the matching section into the GitHub release notes.
   - Landed: runs that wait beside a pending rollup read `pending`, not
     `waiting`: another app's check or a commit status in the rollup has
     no stored status and can run.
-  - `ngt ci`'s `pr` records add `ci_runs` (`running`, `waiting` or
+  - `gic ci`'s `pr` records add `ci_runs` (`running`, `waiting` or
     `null`).
-  - `ngt watch pr`'s `checks.running` now splits the same way: see the
+  - `gic watch pr`'s `checks.running` now splits the same way: see the
     #881 line above.
 - `ci:running` means one thing in every view (#870). Landed now tells
-  CI that runs from CI that waits, from the run status ngt already
+  CI that runs from CI that waits, from the run status gic already
   stores: `running` when a workflow's newest run is in progress,
   `waiting` when none is and one is queued, waits for an approval, or is
-  requested or pending. CI that has not finished where ngt does not know
-  which of the two (a run status ngt does not know, or GitHub's rollup
+  requested or pending. CI that has not finished where gic does not know
+  which of the two (a run status gic does not know, or GitHub's rollup
   says pending where no stored run says why) shows `pending`. Landed's
   `ci:running` and `ci:waiting` now mean the same as on the `:ci` board,
   and `ci:pending` is any CI that has not finished; `f` offers
   `pending`. A queued run on a default branch shows "waiting" in Landed,
-  not "running". New JSON values for agents: `ngt landed`'s `ci` can be
+  not "running". New JSON values for agents: `gic landed`'s `ci` can be
   `waiting` or `pending`, and so can each field that gives a landing's
-  CI as `ngt landed` does (`ngt landed`'s `branch` records, `journey.ci_on_base.ci`,
+  CI as `gic landed` does (`gic landed`'s `branch` records, `journey.ci_on_base.ci`,
   `xray path`'s `ci_on_branch`). The `ci_took_unknown` reason `running` still means that a
   push run has not finished.
 - The filter word table in `docs/specs/cli.md` says that `@x`, `is:bot`
@@ -2184,7 +2189,7 @@ tool copies the matching section into the GitHub release notes.
   frame and now takes 3.6 ms.
   The values, counts, order and PR titles are the same as before.
 - Activity and Landed under a scope with many people read faster (#757):
-  from 3 login terms (Landed: 16), ngt decides the scope's people once
+  from 3 login terms (Landed: 16), gic decides the scope's people once
   per person, not once per row and term. 10,000 events: the counts, rows
   and heatmap of 12 terms take 20 ms, not 43; of 60 terms 22 ms, not
   203. A scope with fewer terms reads as before. What is not known (no
@@ -2198,14 +2203,14 @@ tool copies the matching section into the GitHub release notes.
 - rusqlite, the SQLite library, is now 0.43 (#811). The bundled SQLite
   stays 3.54.1, and the cache, its reads and their speed do not change.
   The update fixes three use-after-free bugs in parts of rusqlite that
-  ngt does not build (sessions, column metadata, virtual tables).
+  gic does not build (sessions, column metadata, virtual tables).
 - Update jiff, the time library, to 1.0.1 (#810). Local times, days and
   dates show as before: a comparison of 112 million times in 22 time
   zones found no difference. On Windows the bundled time-zone rules
   move from IANA 2026c to 2026f.
 - Large reads of the cache are faster (#722): the reader keeps a 16 MB page
   cache, not SQLite's 2 MB. Activity, CI board and completion reads of a
-  48 MB cache took 4 to 17 % less time; ngt uses up to 16 MB more memory.
+  48 MB cache took 4 to 17 % less time; gic uses up to 16 MB more memory.
 - Landed over many days opens faster (#704): the window's counts, Actions
   times, releases, Health and red streaks come from one read (36% fewer
   instructions for 30 days of 30 repos, 15% for one day).
@@ -2218,7 +2223,7 @@ tool copies the matching section into the GitHub release notes.
   a shorter wait. WORKING and MERGING show
   nothing: nobody waits on you there. The queue's order in YOUR MOVE and
   READY TO MERGE follows it, a time not known last.
-- JSON: `waits_since_ms` of `ngt next` and MCP `next` has a wider meaning
+- JSON: `waits_since_ms` of `gic next` and MCP `next` has a wider meaning
   (NEX-441). It was `null` for my own PRs outside `returned_to_you`; now
   it is set in `your_move` and `ready_to_merge` too, from the fact that
   made it my move. Of an issue it was when someone first asked; now a
@@ -2295,7 +2300,7 @@ tool copies the matching section into the GitHub release notes.
   (NEX-441). It opened the browser; `o` still does.
 - `_` hides or shows whitespace-only changes in the diff (NEX-441). `W`
   is ready or draft in the PR view.
-- A PR's CI shows as passing, or as no checks, only after ngt checked
+- A PR's CI shows as passing, or as no checks, only after gic checked
   its head for workflows that wait for approval (#658). Until then it is
   `?` in the list and in `:next`, `not known (workflows that wait for
   approval not checked yet)` in the preview and the PR view, and
@@ -2333,12 +2338,12 @@ tool copies the matching section into the GitHub release notes.
   read took 47 ms instead of 98 ms, a 30-day read 91 ms instead of
   155 ms. Schema step 84 adds two small indexes; the data shown does
   not change.
-- `ngt next --limit N` and MCP `next`'s `limit` count issue rows too
+- `gic next --limit N` and MCP `next`'s `limit` count issue rows too
   (NEX-426): the first N rows in lane order, PRs and issues, and
   `end.count` counts both. An agent that wants N PRs filters `type: pr`.
-- A usage error's hint names the command's own help (`Run \`ngt pr
-  approve --help\``), not always `ngt --help` (NEX-245). A crash says
-  where to report it: the bug form, with `ngt doctor`'s output.
+- A usage error's hint names the command's own help (`Run \`gic pr
+  approve --help\``), not always `gic --help` (NEX-245). A crash says
+  where to report it: the bug form, with `gic doctor`'s output.
 - The editor for a write's text is chosen as gh chooses it (NEX-245):
   `GH_EDITOR`, gh's `editor` setting, `GIT_EDITOR`, `VISUAL`, `EDITOR`,
   then `vi` (`notepad` on Windows, where `vi` is not there).
@@ -2350,7 +2355,7 @@ tool copies the matching section into the GitHub release notes.
   title puts its counts first, so they show at 80 columns, its last
   row ends with the ellipsis when it is cut, a bot is `(renovate)` as
   in the PR list, and `/` filters it as in the checks view.
-- `ngt ci` says `waiting` for GitHub's `EXPECTED` CI state, as the
+- `gic ci` says `waiting` for GitHub's `EXPECTED` CI state, as the
   TUI's CI board does (NEX-411): a required check that has not
   reported yet is expected too, not only a workflow that waits for
   approval.
@@ -2364,7 +2369,7 @@ tool copies the matching section into the GitHub release notes.
   commit (`last commit 2m ago`); a merged PR says CI on the default branch (red in alert) and
   its release, or `not released yet`, and a merge with no GitHub
   approval in warn.
-  A stage ngt does not know says so, with why. The stages are the ones
+  A stage gic does not know says so, with why. The stages are the ones
   `pr status` prints. As in the mockup, the line no longer marks the
   latest change request (the Review line shows each reviewer's latest
   opinion). The help names the stages.
@@ -2426,7 +2431,7 @@ tool copies the matching section into the GitHub release notes.
   the cache holds are not read again. A query GitHub stops as too slow
   is sent again in halves. A batch that fails keeps the files read, and
   the rest are read file by file with their own rules.
-- Activity links a push to its PR by the branch first (NEX-367). ngt
+- Activity links a push to its PR by the branch first (NEX-367). gic
   reads the branch's PRs first, by the NEX-319 rule, and asks GitHub's
   slow commit lookup only for the pushes that rule cannot link. On
   oven-sh/bun each sync now reads 50 pushes' PRs, not 0 to 50 (32 on
@@ -2460,7 +2465,7 @@ tool copies the matching section into the GitHub release notes.
 - In `:next`, YOUR MOVE puts failed CI and changes requested before a
   PR that is only blocked again (NEX-355, founder 2026-11-11). Inside
   each part, and in the other lanes, the oldest comes first (NEX-341).
-  `ngt next --json` keeps the same order.
+  `gic next --json` keeps the same order.
 - "Versions compared" after a rebase answers "did the author change
   anything?" first (NEX-346). The PR's own changes come first. Files the
   same at both heads (part of the PR went into the new base, `=`) fold
@@ -2468,7 +2473,7 @@ tool copies the matching section into the GitHub release notes.
   file whose two own changes differ only in context the new base
   changed folds with the base's files when the older change, merged
   onto the new base, gives the newer file exactly (Gerrit's trivial
-  rebase; ngt reads the four blobs of up to 8 such files). The header
+  rebase; gic reads the four blobs of up to 8 such files). The header
   says `rebase only: no change of the PR's own` when no file is the
   PR's. A file the newer version no longer changes says `the PR no
   longer changes it (was +4 −0)`. A patch of patches that differs from
@@ -2491,7 +2496,7 @@ tool copies the matching section into the GitHub release notes.
   names: WAITING ON ME (the tab says "Waiting on me" too), YOUR MOVE
   (changes requested, CI failing or a blocker you can fix), WORKING (a
   draft only), MERGING (the merge queue, before part of WORKING) and
-  READY TO MERGE. A draft says `[draft]` before its title. `ngt next
+  READY TO MERGE. A draft says `[draft]` before its title. `gic next
   --json` keeps the TUI's order, and each record says its `lane` and
   whether it is `stale`; human output says `(stale)`.
 - The x-ray, the compare and the path view polish (NEX-349). Under 35
@@ -2510,7 +2515,7 @@ tool copies the matching section into the GitHub release notes.
   while you type. A view back on top asks for its own rows again.
 - Prefetch leaves a tenth of the token's GraphQL budget to the user and
   the token's other tools (#459). Every tool on a token, such as gh, an
-  editor and ngt, shares its 5,000 points an hour. ngt now reads what is
+  editor and gic, shares its 5,000 points an hour. gic now reads what is
   left from each answer, and below 500 points prefetch waits for the
   hour's reset. Opening a PR and the list on screen do not wait.
 - Prefetch reads a PR's detail once the cursor rests on it for 150 ms,
@@ -2520,15 +2525,15 @@ tool copies the matching section into the GitHub release notes.
   details, now 11. Key to preview went from a median of 2.0 to 1.4 ms.
 - Help pages show `--ndjson`, `--after`, `--fields`, `--limit` and
   `--sync` only on the commands that take them (NEX-224). Each command
-  still accepts the same flags as before. `ngt --help` says where to
-  start (`ngt doctor`, then `ngt`), what "sections" and "my world" mean,
-  and lists `NGT_ALLOW_WRITES`.
-- `ngt skill install` and `ngt mcp --help` print the same MCP setup
-  lines (NEX-224). For sh, bash and zsh they give the client ngt's path
-  (`command -v ngt`) and your shell's PATH, so a client started from the
-  desktop finds ngt and gh. On Windows they stay the plain lines.
+  still accepts the same flags as before. `gic --help` says where to
+  start (`gic doctor`, then `gic`), what "sections" and "my world" mean,
+  and lists `GIC_ALLOW_WRITES`.
+- `gic skill install` and `gic mcp --help` print the same MCP setup
+  lines (NEX-224). For sh, bash and zsh they give the client gic's path
+  (`command -v gic`) and your shell's PATH, so a client started from the
+  desktop finds gic and gh. On Windows they stay the plain lines.
 - Moving through the list no longer waits for the prefetch's checks.
-  To pick the next PR to read ahead, ngt read each nearby PR whole from
+  To pick the next PR to read ahead, gic read each nearby PR whole from
   the cache, about 10 a key, with its description parsed and every
   review thread. The preview read the key asked for waited behind
   them. Now one read of three columns picks it. On 400 PRs, the cache
@@ -2542,7 +2547,7 @@ tool copies the matching section into the GitHub release notes.
   of 13.1 to 10.7 ms and a p99 of 14.1 to 12.4 ms. Other updates, and
   a second answer for the same row, keep the limit.
 - A PR with more than 100 review threads shows all of them, up to
-  1,000 (#411). GitHub lists threads oldest first, so ngt held only the
+  1,000 (#411). GitHub lists threads oldest first, so gic held only the
   oldest 100: on open kubernetes/kubernetes#140629, 54 of 62 unresolved
   threads were past them, and the unresolved count, search and
   `agent-context` saw only a floor. The PR view reads the rest page by
@@ -2660,12 +2665,12 @@ tool copies the matching section into the GitHub release notes.
   PR view's SINCE YOUR REVIEW head is in faint capitals, as its other
   section heads.
 - The breadcrumb names each view with one short noun and the PR's
-  number (NEX-282): `ngt · next › #4812 › diff`, `ngt · ci › #4812
+  number (NEX-282): `gic · next › #4812 › diff`, `gic · ci › #4812
   checks › log Tests`. The checks view says `checks`, not `ci #4812`;
   `:doctor` starts its breadcrumb, as other top-level views do; the
   versions compare says `compare v1..v5`. Below 120 columns the header
   keeps the last two steps (`#4812 › diff`), also in the PR view and
-  the diff, which showed only `ngt` before.
+  the diff, which showed only `gic` before.
 - Small navigation fixes (NEX-278): the help box keeps its place while
   you type, the versions-compared list shows the `›` cursor, activity
   says "nothing new since you looked" with no "new" mark beside a 0,
@@ -2717,7 +2722,7 @@ tool copies the matching section into the GitHub release notes.
   with no PR, and writes commit ranges as `before..after`. Landed says
   passing, failing and not known.
 - Every view says passing, failing and running for CI, and "not
-  known" when ngt cannot tell (NEX-259). The CI view and the CI board
+  known" when gic cannot tell (NEX-259). The CI view and the CI board
   show the cursor, faint heads and, in the CI view, column heads; Enter
   opens a job's log there, as `l` does.
 - `:next` puts a PR that only being a draft blocks under WORKING, not
@@ -2768,7 +2773,7 @@ tool copies the matching section into the GitHub release notes.
   view, go to. Smaller terminals get one header line and a footer of
   whole keys joined by `·`; there is no `+N` count any more. `esc back`,
   `q quit` and `? all keys` always show. Ctrl-E switches between the
-  small and the large header; ngt keeps the choice per account. The `?`
+  small and the large header; gic keeps the choice per account. The `?`
   key is now labelled "all keys".
 - A calmer look (NEX-252): titles and keys are no longer bold, and key
   labels in the header are muted. When the terminal reports its
@@ -2834,11 +2839,11 @@ tool copies the matching section into the GitHub release notes.
 - The PR view offers no approve, request changes, ready/draft, request
   review or merge on a merged or closed PR (NEX-231); comments stay.
 - In agent mode, a write with `--confirm` needs a person's opt-in
-  (founder, NEX-230): `NGT_ALLOW_WRITES=1` or `[safety] agent_writes =
-  true`. Without it, ngt stops with `read_only` (exit 8) before it reads
+  (founder, NEX-230): `GIC_ALLOW_WRITES=1` or `[safety] agent_writes =
+  true`. Without it, gic stops with `read_only` (exit 8) before it reads
   anything, and says how to opt in. Dry runs, people in a terminal and
-  `ngt mcp` (which needs `--allow-writes`) are as before.
-- `ngt mcp`: a result over the size limit names only the arguments the
+  `gic mcp` (which needs `--allow-writes`) are as before.
+- `gic mcp`: a result over the size limit names only the arguments the
   tool has, and `not_found` points to the `sync` tool or `sync: true`
   (NEX-230).
 - The cache takes its planner statistics again when one of its big
@@ -2848,7 +2853,7 @@ tool copies the matching section into the GitHub release notes.
   slower for up to a day after a first sync.
 - Esc no longer waits 100 ms in the first 10 s inside tmux 3.2 and 3.3a
   (Ubuntu 22.04, Debian 12) with 24-bit colour (NEX-213). tmux never
-  passes the background query on, so ngt no longer waits for a late
+  passes the background query on, so gic no longer waits for a late
   answer there.
 - A world sync no longer counts unchanged Actions runs as written
   (NEX-222). The full re-read of the runs lists every 15 minutes wrote
@@ -2864,7 +2869,7 @@ tool copies the matching section into the GitHub release notes.
   background read. A sync can cost one GraphQL point more.
 - A key reaches the screen without waiting for a timer (NEX-221). A
   frame that was due still fired through a tokio timer, which a worker
-  thread had to turn: under CPU load (a build beside ngt) keys took 27
+  thread had to turn: under CPU load (a build beside gic) keys took 27
   to 139 ms at p95. Now 2 to 4 ms at p95 with two busy threads per core.
 - The activity feed, the landed feed and the CI board read faster from a
   busy cache (NEX-219; 108,000 events, 10,000 PRs, medians): activity
@@ -2883,7 +2888,7 @@ tool copies the matching section into the GitHub release notes.
   writes of 1 KB.
 - `d` on a PR shows its diff at once when the PR changes at most 100
   files (NEX-217): after the open PR's detail read, or at once when its
-  stored detail is fresh, ngt fetches its diff in the background. It does not when a rate limit holds; a
+  stored detail is fresh, gic fetches its diff in the background. It does not when a rate limit holds; a
   failure there is only logged. A diff fetch now reads the PR's head and
   base with one GraphQL query, not REST: a small diff takes about 1.2 s,
   was 1.8 s (cli/cli, median of 32).
@@ -2922,9 +2927,9 @@ tool copies the matching section into the GitHub release notes.
   opening a PR no longer waits for the PR's next reads, only for the one
   in flight (median 3.6 s, was 4.0 s; measured apart from the line
   below). Syntax colour for the lines on screen no longer waits for
-  the colour of the next files, which ngt reads ahead in the background.
+  the colour of the next files, which gic reads ahead in the background.
 - What you ask for no longer waits for a background read in flight
-  (NEX-169): ngt sends one request you wait for next to one background
+  (NEX-169): gic sends one request you wait for next to one background
   request. `d` just after opening a PR showed the diff after 4.5 s, not
   6.9 s (median of 5); a search page in a sync takes up to 6 s.
 - The activity and landed feeds show a repo's newest events sooner on
@@ -2932,7 +2937,7 @@ tool copies the matching section into the GitHub release notes.
   before its landings are read. On a new cache with cli/cli's activity
   open, the first events came at about 30 s, not 80 to 90 s (medians of
   3, two rounds).
-- `R` in the CI view opens its dialog at once, while ngt reads the run
+- `R` in the CI view opens its dialog at once, while gic reads the run
   (NEX-169), as review writes do. `y` sends nothing until the run is
   read. Leaving a diff stops its queued syntax colour, so it no longer
   holds up what you do next.
@@ -2942,7 +2947,7 @@ tool copies the matching section into the GitHub release notes.
   page more. Until the first sync ends, the list shows no count, and a
   passing CI whose waiting workflows are not read yet says "checking",
   also when that sync stops early.
-- In `:search` and `ngt search`, `#123` is now the PR number, not text;
+- In `:search` and `gic search`, `#123` is now the PR number, not text;
   `author:`, `repo:`, `org:`, `is:` and `since:` words are qualifiers.
   Any other `name:value` is still text. The header no longer offers a
   global key that the view runs itself (Esc clears a feed's filter)
@@ -2998,7 +3003,7 @@ tool copies the matching section into the GitHub release notes.
   the diff), `:pr show 123` finds #123 in the selected row's repo,
   and `:pr 123` opens it. The popup names the argument to type next
   (NEX-153).
-- `ngt doctor` names checks in words, lists the age of each configured
+- `gic doctor` names checks in words, lists the age of each configured
   section under its account, warns when any configured section's last
   sync failed, and prints one line for a host and an account that share
   a token; `--online` then asks once. The JSON keeps its check IDs and
@@ -3045,7 +3050,7 @@ tool copies the matching section into the GitHub release notes.
   `--confirm` and `--body-file`, which run only in a shell.
 - `:<command> --help` shows the short help without shell-only notes;
   wrapped rows start under their option's text, and PgUp and PgDn
-  scroll it. `ngt <command> --help` wraps at 100 columns (NEX-153).
+  scroll it. `gic <command> --help` wraps at 100 columns (NEX-153).
 - Cmd+Backspace, Cmd+Delete, Cmd+Left and Cmd+Right work in text inputs
   in terminals with the kitty keyboard protocol;
   `docs/specs/terminals.md` says what to use in the others (NEX-153).
@@ -3055,11 +3060,11 @@ tool copies the matching section into the GitHub release notes.
 - `:search` results are links too: a PR's ref and a commit's short ID
   (NEX-136).
 - A day's log file stops at 64 MB and says so in a last line, so
-  `NGT_LOG=trace` in a long session cannot fill the disk (NEX-58).
+  `GIC_LOG=trace` in a long session cannot fill the disk (NEX-58).
 - The PR view moves to the next thread (`n`, `N`) in under 1 ms at its
   limit of 100 threads; it took up to 9 ms. Each thread's rows are now
   built again only when that thread changes (NEX-88).
-- `ngt ci rerun --confirm` takes the `plan_id` its dry run printed, and
+- `gic ci rerun --confirm` takes the `plan_id` its dry run printed, and
   sends only what that dry run showed. When the PR's head or its failed
   runs changed since, it sends nothing and exits 11 (`plan_stale`). A
   bare `--confirm` is now a usage error (NEX-45).
@@ -3091,20 +3096,20 @@ tool copies the matching section into the GitHub release notes.
   about 2 s for all files, the owners are `unknown`
   (`owners_unreadable`).
 - A comment with thousands of hidden blocks (`<details>`, HTML
-  comments) no longer stalls `ngt pr threads` and `agent-context`: 262 KB
+  comments) no longer stalls `gic pr threads` and `agent-context`: 262 KB
   took 7 s.
 - A comment with thousands of nested quotes or lists no longer fills
   memory: 24 KB of text took 260 MB, and 64 KB would take about 2 GB.
   Text deeper than 32 levels shows at level 32.
 - A change that landed more than a month ago keeps its release in the PR
   view, `pr status` and the issue path (#1028). When that release got older
-  than 31 days, ngt could name the next release, or say "not released".
-- ngt goes on when gh's token expires (#1020). Since gh 2.108 a new
+  than 31 days, gic could name the next release, or say "not released".
+- gic goes on when gh's token expires (#1020). Since gh 2.108 a new
   sign-in's token lasts 8 hours. Every read now asks gh for the new token
   once and goes out again; before, a diff, `:landed`, Activity and the
   issue tabs failed until the next sync. A write is still never sent
   again.
-- ngt no longer says "ready to merge" when a newer read of the list says
+- gic no longer says "ready to merge" when a newer read of the list says
   that the PR conflicts (#1016).
 - "Not released" and "N commits wait since v1.2" are not said when a plain
   tag named like the repo's releases may hold the change (#1016): a repo
@@ -3112,7 +3117,7 @@ tool copies the matching section into the GitHub release notes.
   `0.10.5`). The release is then not known.
 - "Merged into another branch" needs a read of the default branch around
   the merge that does not hold the PR (#1016). A layer of a stack, and a PR
-  from before the default branch was renamed, are now not known when ngt
+  from before the default branch was renamed, are now not known when gic
   did not read that far back.
 - An issue that was opened again takes its release from the last PR merged
   before it closed, not from the first one (#1016).
@@ -3123,7 +3128,7 @@ tool copies the matching section into the GitHub release notes.
   build. The main thread there has 1 MiB, and the commands need 2 to
   3 MiB. The Windows binary now has 8 MiB, as macOS and Linux give
   (NEX-225).
-- `ngt demo` says the same of a PR on every view (NEX-448): #318 is in the
+- `gic demo` says the same of a PR on every view (NEX-448): #318 is in the
   merge queue everywhere, #4812 and #4815 both name the file they share, a
   PR with commits since your review shows them and does not load for ever,
   and `S` hides the other repos in Landed, Activity, CI and `:search`.
@@ -3131,25 +3136,25 @@ tool copies the matching section into the GitHub release notes.
   Its numbers, times, ticked tasks and logs are ones that GitHub and git
   could give, and the Triage tab has its count at once.
 - After a force push, the PR view no longer says that the reviewed commit
-  left the PR: ngt reads the last 100 commits, and says that (NEX-451).
+  left the PR: gic reads the last 100 commits, and says that (NEX-451).
 - A followed PR that merged into another branch than the default now
   tells `merged`, as a closed one tells `closed` (NEX-438). And CI on
   `main` that ended before you followed the change is no news, also when
-  ngt read the landing before and its CI after (NEX-438).
+  gic read the landing before and its CI after (NEX-438).
 - A followed PR that you do not author and that no section holds now
-  tells `closed` when it is closed without a merge (NEX-438). ngt read
+  tells `closed` when it is closed without a merge (NEX-438). gic read
   its detail again only while it was open, and only the detail says when
   it closed, so the event never came.
 - Following a change after its merge no longer tells what `main` said
-  before: CI on `main` and a revert came as news when ngt first read the
+  before: CI on `main` and a revert came as news when gic first read the
   repo, hours after the fact (NEX-438).
-- `ngt watch mine` prints its state and the news of your PRs while the
+- `gic watch mine` prints its state and the news of your PRs while the
   first read of your repos still runs (NEX-438). Before, it printed
   nothing until that read ended: 26 minutes with 21 repos.
 - A snoozed change that is off track stays snoozed while its CI on main
   runs again (#1005). Before, the re-run dropped the snooze, and the row
   came back when the run failed again.
-- `ngt watch mine` and `ngt next --following` no longer say `left_queue`
+- `gic watch mine` and `gic next --following` no longer say `left_queue`
   when the merge queue merged the PR (NEX-438). GitHub removes a PR from
   the queue then too, with the reason `merged`. No alert was wrong.
 - `main is red since it landed` needs proof that main was green when the
@@ -3164,12 +3169,12 @@ tool copies the matching section into the GitHub release notes.
   the first key (NEX-251); `1 snoozed enter open` read as one text. Under
   160 columns `:next` says `6 waiting⋯` there; the Snoozed tab has its
   count.
-- `ngt demo` no longer marks old reviews as `new` (#994): each refresh,
+- `gic demo` no longer marks old reviews as `new` (#994): each refresh,
   every 15 s, moved the times of all its events. Now an event keeps its
   time, and its age grows while the demo runs.
 - Keys no longer wait for the sync schedule's writes (NEX-188). Before a
-  sync, and while one ran, ngt stored its claim on the shared schedule
-  before it took the next key: up to 30 s while another ngt held the
+  sync, and while one ran, gic stored its claim on the shared schedule
+  before it took the next key: up to 30 s while another gic held the
   cache, 0.5 to 2.3 s behind the daily prune. These writes, and the
   store of a rate limit that a PR read met, now run beside the keys.
 - Back at the terminal while a world sync for an away user runs, the
@@ -3191,7 +3196,7 @@ tool copies the matching section into the GitHub release notes.
     open PR whose checks stand as they were.
 - Landed keeps what it knows when a read is cut, partial or fails
   (#987):
-  - `ngt sync --full` keeps which commits a squash of several reverts
+  - `gic sync --full` keeps which commits a squash of several reverts
     reverts. Before, the changes read as released or not reverted, for
     good. It keeps stored events older than its new read: Activity from
     day 31 to 90 of a busy repo was gone for good. And it no longer
@@ -3230,9 +3235,9 @@ tool copies the matching section into the GitHub release notes.
   keeps the stored facts. An issue's row is as old as that read: past 2
   hours its fix's path cells are muted, and its words say the age (`· as
   of 3h ago`), also with no fix. The Following tab's age, its preview's
-  "as of" and `ngt status`'s off-track age count that read too.
+  "as of" and `gic status`'s off-track age count that read too.
 - Landed's records and `history.db` say when only a prerelease ships a
-  change (#946). `ngt landed` and `xray path` rows get
+  change (#946). `gic landed` and `xray path` rows get
   `ship_prerelease`: `true` when no stable release holds the change yet,
   or the repo publishes only prereleases; `false` when a stable release
   ships it; `null` when not known. `ship` stays `released`. The history
@@ -3280,7 +3285,7 @@ tool copies the matching section into the GitHub release notes.
   repo publishes only prereleases`). A fix reverted after a prerelease
   and before any stable release says the revert, not "no stable yet",
   and `ship:prereleased` leaves it out. A fix reverted before any stable
-  release, where ngt does not know whether a prerelease held it first,
+  release, where gic does not know whether a prerelease held it first,
   is not known; before, it showed as reverted before any release.
 - A followed PR with auto-merge on no longer reads "not known" an hour
   after its detail was last read (#928). The PR list now reads
@@ -3342,7 +3347,7 @@ tool copies the matching section into the GitHub release notes.
   Before, 30 days after its last read it showed as "title not read". A
   kept issue's own state and fixes stay as last read until a tab or
   opening it reads them again (#900 will re-read them). A pass runs after
-  each sync of the TUI; with `ngt sync` alone, none does.
+  each sync of the TUI; with `gic sync` alone, none does.
 - "Main red since 11 Nov" no longer stays for good when a red workflow
   stops running on push (#907), and a failure of a check outside the
   push runs no longer keeps a merged PR off track for good (#905). See
@@ -3353,7 +3358,7 @@ tool copies the matching section into the GitHub release notes.
   change it reverts, so such a landing now leaves the changes that landed
   after it known. On one account, 53 landings from a repo's first week
   made 433 of 451 landed PRs read "whether it was reverted later is not
-  known", in Landed, the PR's path, Following and `ngt shipped`.
+  known", in Landed, the PR's path, Following and `gic shipped`.
 - Following follows my PRs that no section stored (#897). A PR opened
   and merged between two syncs, or while no TUI ran, was never followed;
   on one account that was 301 of 582 recent PRs. A landing whose PR's
@@ -3376,13 +3381,13 @@ tool copies the matching section into the GitHub release notes.
   goes back. A letter the list uses (`q`, `/`, `d`) stays the list's.
 - `*` on my own PR that ended over 30 days ago now follows it, as the
   Following list counts it no longer mine (#865); before, it saved a mute
-  that changed nothing and the header said it was muted. When ngt cannot
+  that changed nothing and the header said it was muted. When gic cannot
   read whether the PR is mine, `*` says "cannot tell whether it is yours"
   and saves nothing, where it took the PR for another's and followed it.
 - In `:next`, `-is:bot` no longer keeps an issue whose author's kind
   GitHub did not give (#671): such an issue is on neither side of
   `is:bot`, as in every other view.
-- The PR view's Checked block and `checked_on_head` in `ngt pr status`
+- The PR view's Checked block and `checked_on_head` in `gic pr status`
   no longer say who approved the head from a stored detail read before
   the PR's last update (#856). A review after that read (same head) was
   missing, and the block could say "no person approved the head". The
@@ -3396,11 +3401,11 @@ tool copies the matching section into the GitHub release notes.
   "reverted", and the changes below the squash read their release
   again, not "not known". Before, such a commit was not known, and every
   change below it up to its release read "not known". Landed names each
-  reverted commit (`reverts #14 · reverts #12`), and `ngt landed` and
-  `ngt xray path` add `reverts_also` beside `reverts`. An abbreviated ID
+  reverted commit (`reverts #14 · reverts #12`), and `gic landed` and
+  `gic xray path` add `reverts_also` beside `reverts`. An abbreviated ID
   or `Reverts owner/repo#12` in the message still makes it not known.
   Commits stored before stay not known until they leave the store.
-- A revert that ngt cannot read from a commit message no longer makes a
+- A revert that gic cannot read from a commit message no longer makes a
   reverted change read as released or not released (#726). A message
   with an abbreviated ID (`This reverts commit 85d0447.`), with only
   `Reverts owner/repo#12` (GitHub's revert button, squashed), or with
@@ -3409,7 +3414,7 @@ tool copies the matching section into the GitHub release notes.
   "not known", and their "reverted by" is unknown. A line is read only
   where git and GitHub write a revert: a quote, a list item or a sentence
   that names one is not a revert.
-- `ngt next` and MCP `next` say when the snooze file cannot be read
+- `gic next` and MCP `next` say when the snooze file cannot be read
   (#822): `meta.snoozes_error` gives the reason, with no path, and human
   output has a line `cannot read the snooze file: …`. Every PR is
   `snoozed: false`, as before. Before, an agent could not tell such a
@@ -3419,7 +3424,7 @@ tool copies the matching section into the GitHub release notes.
   line says `cannot read the snooze file: …`, and every PR shows. Before,
   such a file looked like no snoozes.
 - Snoozing a PR, and `:next`, no longer hold the session while the
-  snooze file is read or saved (#815): when another ngt holds that file or
+  snooze file is read or saved (#815): when another gic holds that file or
   the disk is slow, a PR opened or a search asked for comes at once, and
   `:next` shows when the snoozes are read.
 - The preview keeps a time on one row: a long Merge or CI line no
@@ -3434,7 +3439,7 @@ tool copies the matching section into the GitHub release notes.
   after some pages shows as incomplete, never as complete with the old
   total.
 - An issue read no longer fails when the host refuses the issue fields
-  alone (#614): ngt reads the issue without them, and shows them as not
+  alone (#614): gic reads the issue without them, and shows them as not
   known. Only a lasting refusal counts (no permission, or no such field);
   another error on them fails the read, as before. A read without the
   fields no longer keeps old values under a new age.
@@ -3442,7 +3447,7 @@ tool copies the matching section into the GitHub release notes.
   (#806): a PR opened or a search asked for after `:next` comes at once,
   and `:next` shows when the save before it is done.
 - A PR that an issue links (an issue's closing PR, `:next`'s "open PRs
-  link issue") now shows its CI when ngt checked that PR's head before
+  link issue") now shows its CI when gic checked that PR's head before
   (#766). The links store the head (schema step 94), so an older approval
   check of the same head answers. A head that moved, or links stored
   before this, still say "not checked".
@@ -3453,22 +3458,22 @@ tool copies the matching section into the GitHub release notes.
   waited for each (report 75). A save that fails now says so on the
   status line.
 - The Triage tab with no repo to triage said that GitHub gives less than
-  triage permission in every repo it looked at, also where ngt does not
+  triage permission in every repo it looked at, also where gic does not
   know the permission (an organization's single sign-on). It now counts
   each as it is (#776). `:next`'s long error lines keep their margin,
-  `ngt doctor` with no cache names `ngt sync` too, an invalid TOML config
-  has no blank line before its hint, and `ngt ci` says to run again with
+  `gic doctor` with no cache names `gic sync` too, an invalid TOML config
+  has no blank line before its hint, and `gic ci` says to run again with
   `--sync` while repos are not synced.
 - A `[changes] repos` name whose lookup failed (a 502, no network) was
-  called "not found or not visible" (#775). ngt now says that it was not
-  read and why, and that the next sync tries again. `ngt sync` says it too:
+  called "not found or not visible" (#775). gic now says that it was not
+  read and why, and that the next sync tries again. `gic sync` says it too:
   in its human output, and in `not_found_config_repos` (the names GitHub
   did not find), a subset of `unknown_config_repos`.
   An organization that denies one such repo no longer stops the sync of
-  the others. A repo listed under a name it had before is read, and ngt
+  the others. A repo listed under a name it had before is read, and gic
   says its name now; before, it failed at each sync.
-- `ngt landed` and `ngt activity` before the first sync say once that the
-  repos are not synced, and to run again with `--sync` (#776). `ngt next`
+- `gic landed` and `gic activity` before the first sync say once that the
+  repos are not synced, and to run again with `--sync` (#776). `gic next`
   says how old its oldest search is.
 - Not logged in, or no network: every view says why and what helps, once,
   in one banner over it (#774). `:next` said "Reading the queue" for ever,
@@ -3483,20 +3488,20 @@ tool copies the matching section into the GitHub release notes.
   helps is on screen at each width. After a rate limit stopped the
   connect, `r` waits for its end, and no view offers it. A failed read of
   the cache no longer reads as a lost connection.
-- `:activity --repo` and `:landed --repo` of a repo that ngt does not read
-  say where to add it (`:doctor` shows the config) and that ngt reads the
+- `:activity --repo` and `:landed --repo` of a repo that gic does not read
+  say where to add it (`:doctor` shows the config) and that gic reads the
   config at its start (NEX-224).
 - A CLI command no longer fails with "database is locked" while the TUI
-  stores a big list (#781), nor the TUI while another ngt does. A write
+  stores a big list (#781), nor the TUI while another gic does. A write
   looks for the lock every 2 ms, not every 100 ms, and waits up to 30 s
   for it, not 5 s; the log says so after 5 s. The checkpoint after a sync
   copies the write-ahead log before it takes the write lock: on a busy disk
   it held the lock for up to 12 s.
 - A sync of landed commits that started before the stored one, such as a
-  slow one of another ngt, changes nothing any more (NEX-277): it replaced
+  slow one of another gic, changes nothing any more (NEX-277): it replaced
   the times, the error, the runs lists' ETags, the chain and the releases.
   An older failure no longer hides a newer answer.
-- After a failed sync the open TUI shows what another ngt synced since
+- After a failed sync the open TUI shows what another gic synced since
   within 15 s, and syncs as usual again (#760). Before, it kept the old
   rows and "sync failed" until its own wait ended, up to 15 minutes. The
   wait of a rate limit stays.
@@ -3516,7 +3521,7 @@ tool copies the matching section into the GitHub release notes.
   `source: "actions"`, and `ci_on_base.time_unknown`. Landed's preview and
   detail and the journeys say why a time is missing (`Actions time not known:
   re-run`), and the runs view says `No run yet · runs can start for 10
-  minutes after the landing`. On a busy repo ngt holds only the newest 500 runs: a
+  minutes after the landing`. On a busy repo gic holds only the newest 500 runs: a
   commit below them is `not_reached`, never `no_runs`, and a median names the
   days it covers (`median of 5 days`, `from_ms`). `no_runs`, in `ci` too, is
   said only when both run lists were read 10 minutes after the landing, and
@@ -3534,10 +3539,10 @@ tool copies the matching section into the GitHub release notes.
 - The triage dialog asks GitHub for no saved replies while a stored rate
   limit holds (#740): it shows the config's replies and says why. After a
   read that failed, its next opening asks again; before, the failure stayed
-  until ngt ended.
+  until gic ended.
 - A PR whose workflows all wait for approval no longer stays at "no
-  checks" when ngt checked its head seconds after the push, before GitHub
-  made the workflows (#713). ngt checks such a head once more, 2 minutes
+  checks" when gic checked its head seconds after the push, before GitHub
+  made the workflows (#713). gic checks such a head once more, 2 minutes
   after the PR's last update.
 - A linked PR says "passing" or "no checks" only after its check for
   workflows that wait for approval (#714), as the PR list does: in the
@@ -3569,7 +3574,7 @@ tool copies the matching section into the GitHub release notes.
   one poll after the daily prune, when no issue of the repo is stored
   (#747).
 - A power loss no longer loses a staged triage decision, or the sign that
-  a send took it (#645): these commits reach the disk before ngt goes on.
+  a send took it (#645): these commits reach the disk before gic goes on.
 - A change reverted before its release no longer reads as released
   (#662). The PR's journey, its Landed line, `pr status`, Landed, its
   release heads and `:xray path` give the answer the issue view gives: its
@@ -3590,7 +3595,7 @@ tool copies the matching section into the GitHub release notes.
   commits all still run reads its state from an older commit.
 - The check before Viewed marks go out reads an expired token again, as
   the other writes do (NEX-441). It said only that the token was refused.
-- `ngt issue triage --repo R` says `not_found` when the last sync found no
+- `gic issue triage --repo R` says `not_found` when the last sync found no
   such repo for the account, not `queued` (#645). The log no longer names
   the repo of an issue of another host, or of a bad duplicate.
 - `u` after a send in the Triage tab stages the inverse of a close and a
@@ -3600,7 +3605,7 @@ tool copies the matching section into the GitHub release notes.
   person added stays; what it cannot take back is said. A second `u`, or
   a failure to stage it, keeps it. The empty queue names the first tab of
   the config, not "Assigned".
-- Long text wraps faster in every view (#744). ngt measured the row it
+- Long text wraps faster in every view (#744). gic measured the row it
   built again for each word; it now adds each word's cells. A paragraph
   of 70 KB with non-ASCII text wrapped in 15 ms at 80 columns and in
   33 ms at 190; it now takes 2 ms at both. ASCII text is two to three
@@ -3610,7 +3615,7 @@ tool copies the matching section into the GitHub release notes.
   stop the screen on a PR with thousands of long comments. The text of
   the threads near the screen wraps at once; the rest wraps in the
   frames after, and no row on the screen moves when it comes (#657).
-- More reads wait for a rate limit that another ngt stored, send nothing
+- More reads wait for a rate limit that another gic stored, send nothing
   and say why (#659): a commit's files and diff, a compare of two versions
   (its line counts and its whole diff too), the change since a head,
   `:xray path`, the lines around a hunk, colours, a job's log and a run's
@@ -3619,19 +3624,19 @@ tool copies the matching section into the GitHub release notes.
   5 (`rate_limited`) before they ask GitHub.
 - The palette lists the issues view as a place and no longer lists
   "scroll preview", which only moves (#664).
-- `ngt issue triage --repo R` and MCP `triage_queue` say when the queue
+- `gic issue triage --repo R` and MCP `triage_queue` say when the queue
   of R was not read (`repo_status`, `repo_hint`), and no longer call such
   a repo public (#645).
 - The issues of a tab you removed from the config, and the triage rows of
   a repo you lost or no longer look at for 30 days, leave the cache
   (#645). A failed read, or one wrong answer, forgets nothing.
-- `ngt watch pr --until checks` no longer says "reached" while checks
+- `gic watch pr --until checks` no longer says "reached" while checks
   are still to come (#692). It said so when every check GitHub listed
   had finished, also while workflows waited for a maintainer's approval
   or a required check had not reported: on home-assistant/core#191641
   it ended on its first read with 2 of 2 checks passed, while 4
   workflows waited and 3 required checks were missing. Now it is
-  reached only when ngt can say that nothing is left to run. What ngt
+  reached only when gic can say that nothing is left to run. What gic
   cannot tell (workflows it could not count, a merge state GitHub has
   not computed, rules not read whole, a check state it does not know)
   is never "reached". Each `state` record says why not yet in the new
@@ -3639,13 +3644,13 @@ tool copies the matching section into the GitHub release notes.
   wait. An agent that waits for CI with this command got the wrong
   answer for most PRs of first-time contributors.
 - A token that expires no longer leaves the PR view, a write or
-  `ngt watch pr` with an auth error (#665). gh can use tokens that
+  `gic watch pr` with an auth error (#665). gh can use tokens that
   expire after 8 hours, and it renews them. Before, only a section sync
   read the token from gh again. Now a PR's detail read, a job's log and
   a prefetch that GitHub refuses (HTTP 401) ask for the same reconnect
   and run again after it: once, and only for the same account. A
-  refused write says that nothing was sent and that ngt reads the token
-  again; ngt never sends a write again by itself. `ngt watch pr`
+  refused write says that nothing was sent and that gic reads the token
+  again; gic never sends a write again by itself. `gic watch pr`
   connects again once and goes on. A token that is refused again, or
   that belongs to another account, still ends it with the auth error
   (exit 3).
@@ -3660,11 +3665,11 @@ tool copies the matching section into the GitHub release notes.
   in another place", and no line shows a label alone (#664).
 - `:next`'s preview of your own issue says "you" (#664).
 - Agent records say how old a PR's `ci` state is. GitHub deletes old CI
-  history, and ngt then keeps the state it saw for that head. The TUI
+  history, and gic then keeps the state it saw for that head. The TUI
   showed that state with its own age (`as of 3 months ago`), but the
   records gave it beside the time of the latest read. `next`, `pr list`,
   `pr status`, `ci`, `ci <PR>` and `xray path` now have `ci_at_ms`: when
-  ngt last saw the state.
+  gic last saw the state.
 - `:next` no longer reads the CI history of a repo for each of my PRs.
   It showed no check median, and in a repo with much CI the read of one
   PR's medians was 12,000 rows, each time `:next` opened, after each
@@ -3673,16 +3678,16 @@ tool copies the matching section into the GitHub release notes.
 - A search hit says how old the text is that matched (#693). A hit in a
   comment or a commit message showed the age of the PR row, which each
   list sync makes new, while the comments stay from the last detail read.
-  The TUI's `read … ago` is now the age of the matched text, and `ngt
+  The TUI's `read … ago` is now the age of the matched text, and `gic
   search --json` has `matched_read_at_ms` for it. `read_at_ms` stays the
   age of the row.
 - Activity and Landed no longer lose events for ever after a sync that
   stopped behind its first page (#691). A sync stores its first page at
-  once. When its next page failed, or ngt quit, or a rate limit ended
+  once. When its next page failed, or gic quit, or a rate limit ended
   the round, the next sync took that page as known, read only down to
   it, and still called the history whole. It now reads down to the
   newest event of the last whole sync.
-- `ngt activity` and the MCP tool `activity` no longer print stored
+- `gic activity` and the MCP tool `activity` no longer print stored
   events of a repo that left my world (#653), as the TUI's feed does not
   show them, also with `--filter`, `--after` and `--repo`. `--repo R` for
   such a repo prints no rows; `meta.repo_status` is `not_read`.
@@ -3697,7 +3702,7 @@ tool copies the matching section into the GitHub release notes.
   input: your keys went to it (NEX-441). The header says so; press the
   key again.
 - A PR that merged or closed after it left your lists no longer says
-  "open" in search, the preview, `pr status` and x-ray (#661). ngt reads
+  "open" in search, the preview, `pr status` and x-ray (#661). gic reads
   the state of such PRs after a sync: one request (1 point) for up to 100
   PRs, none when there are none. A closed PR is asked for once a day, as
   it can be opened again. A journey from before the merge says "not read"
@@ -3731,39 +3736,39 @@ tool copies the matching section into the GitHub release notes.
   does not pass. The last row's own lines show at the end (overlap's
   shared files), and on the first row the lines before it. A new
   overlap map keeps the cursor in its group when a PR is in two.
-- The overlap map no longer ends ngt when a sync brings fewer groups,
+- The overlap map no longer ends gic when a sync brings fewer groups,
   and the cursor stays on its PR when groups come or go (NEX-441).
 - With `[ui] cursor = "selection"`, the cursor sits on the chosen row in
   Triage too (NEX-441).
 - A PR with review threads no longer depends on a field GitHub is
-  removing (#666). ngt read each review comment's ID from `databaseId`,
+  removing (#666). gic read each review comment's ID from `databaseId`,
   which GitHub deprecated there with the removal date 2024-07-01. A host
   that drops the field refuses the whole query, so every PR with a
-  thread would fail to open. ngt now reads `fullDatabaseId`, which
+  thread would fail to open. gic now reads `fullDatabaseId`, which
   github.com, GHE.com and GitHub Enterprise Server 3.19 to 3.23 have.
   The IDs are the same numbers: the cache, `pr threads` cursors and the
   records' `id` do not change.
 - The Triage tab no longer shows a closed issue as open for ever (#645).
-  After a read cut at the newest 100 open issues, ngt reads the state of
+  After a read cut at the newest 100 open issues, gic reads the state of
   the rows it did not return (at most 200 a repo, 1 point per 100). A
-  closed, deleted or moved issue leaves; a row ngt could not read again
+  closed, deleted or moved issue leaves; a row gic could not read again
   says `open? not read again`, and one updated since says so: both with
   no wait. A closed or gone state also shows in the issue view, the tabs,
   `similar` and `issue list`, `show` and `status` (`state_unknown`,
-  `state_read_at_ms`). A decision on an issue that left stays on screen. `ngt issue triage` and MCP `triage_queue` add `state`,
+  `state_read_at_ms`). A decision on an issue that left stays on screen. `gic issue triage` and MCP `triage_queue` add `state`,
   `state_unknown`, `state_read_at_ms` and `facts_current` to each row,
   and `not_read` and `waiting_on_reporter_unknown` to `meta`; `waiting`
   leaves out rows whose state is not known.
 - A triage read that missed an issue no longer counts as complete
   (#645): the number of issues it gave must be GitHub's count, which
   must not change between pages.
-- A repo with more labels than ngt read is no longer said to have no
-  intake or "needs info" label (#645): ngt looks the known names up, and
+- A repo with more labels than gic read is no longer said to have no
+  intake or "needs info" label (#645): gic looks the known names up, and
   else says the label is not known (`intake_label` and
   `needs_info_label` are `"unknown"`, with a reason).
 - A parent or a duplicate that an organization keeps from the token is
   no longer stored as "none" (#645): it is not known.
-- CI of list rows is known sooner on a first sync (NEX-310). ngt reads
+- CI of list rows is known sooner on a first sync (NEX-310). gic reads
   the workflows that wait for approval while the search still runs, and
   each answer shows at once. On cli/cli (59 PRs) the first rows settle
   after about 5 s and the last after about 17 s, both about 32 s before.
@@ -3773,18 +3778,18 @@ tool copies the matching section into the GitHub release notes.
   (a preview, an open PR) showed rows as passing before their check
   answered.
 - Unsent triage decisions, issue snoozes and the mark of a send that may
-  have gone out stay when ngt builds the cache again for new token scopes
+  have gone out stay when gic builds the cache again for new token scopes
   or another version (#645). Before, they were deleted, and a decision
   could be sent a second time.
-- Opening a PR no longer asks GitHub while a rate limit that another ngt
+- Opening a PR no longer asks GitHub while a rate limit that another gic
   met still holds (NEX-371). The stored PR shows, the view says `rate
-  limited by github.com; retry in N s`, and ngt reads the PR when the
+  limited by github.com; retry in N s`, and gic reads the PR when the
   limit ends. The same holds for `r` in the PR view, its diff and Viewed
   marks, its file list, the commits of `:xray pr`, and a PR you name by
   number.
 - A fix whose merge was reverted no longer reads as `reverted` when a
   commit after the revert was not read (NEX-422): that commit could
-  revert the revert. The issues view and `ngt issue` say "its merge was
+  revert the revert. The issues view and `gic issue` say "its merge was
   reverted; whether a later commit undid the revert is not known"
   (`ship_unknown: revert_undone_not_known`), and a later merged PR does
   not decide the ship in its place.
@@ -3793,7 +3798,7 @@ tool copies the matching section into the GitHub release notes.
   first account now gives back its claim on the tab, as quitting does;
   before, the tab waited for the next poll. Quitting while a tab syncs
   gives its claim back too.
-- `ngt ci --json` (and the MCP `ci` tool) no longer drops all my PRs
+- `gic ci --json` (and the MCP `ci` tool) no longer drops all my PRs
   when red default branches and merge-queue rows alone fill its 52 KiB
   (NEX-419). Past the budget, rows keep their place in this order: my
   failing PRs, red default branches, my running and waiting PRs, my PRs
@@ -3802,8 +3807,8 @@ tool copies the matching section into the GitHub release notes.
   is larger. `meta.branches_left_out` and `meta.queue_left_out` count
   the branch and queue rows left out, as `meta.mine_left_out` counts
   PRs.
-- A token variable that ngt does not read now says so (NEX-245): with
-  `--account` or `NGT_ACCOUNT` the token comes from gh only, so `GH_TOKEN`
+- A token variable that gic does not read now says so (NEX-245): with
+  `--account` or `GIC_ACCOUNT` the token comes from gh only, so `GH_TOKEN`
   is not read, and the message no longer says "set GH_TOKEN" while it is
   set. It names the host the variable is for, also when `GH_TOKEN` is set
   for a GitHub Enterprise Server host.
@@ -3812,13 +3817,13 @@ tool copies the matching section into the GitHub release notes.
   since you looked" (NEX-318). GitHub shows a review's comments only
   when the review is sent, which can be minutes or hours after they
   were drafted (cli/cli#14796: 6 minutes; cli/cli#14475: 4 h 43 min).
-  ngt now reads and stores when GitHub sent each review comment
+  gic now reads and stores when GitHub sent each review comment
   (`publishedAt`), and uses it for "new", for how long a thread waits
   on you in `:next`, and for the age a thread comment shows in every
   view, in `pr threads` and in `agent-context`: the later of
   `publishedAt` and `createdAt`, as GitHub can date `publishedAt`
   before the comment was written. `pr threads` and `agent-context`
-  records add `published_at_ms` (GitHub's value). In `ngt next`
+  records add `published_at_ms` (GitHub's value). In `gic next`
   records, `waits_since_ms` and the `threads_wait_on_me` reason's
   `since_ms` now hold the time GitHub sent the reply. Comments stored
   before this change read as before until the next read of their PR.
@@ -3832,7 +3837,7 @@ tool copies the matching section into the GitHub release notes.
 - A PR with many outdated review threads opens without a timeout
   (NEX-388). GitHub took 6 to 9 s to compute the start line of 100
   outdated threads on kubernetes/kubernetes#137050, and its detail
-  read failed with HTTP 502 in 2 of 10 tries. ngt now takes a thread's
+  read failed with HTTP 502 in 2 of 10 tries. gic now takes a thread's
   start line from its first comment: that read takes 3.1 s instead of
   8.9 s, at the same cost. `start_line` in `pr threads` is now the
   start in the current diff, and `null` for a comment on one line
@@ -3843,29 +3848,29 @@ tool copies the matching section into the GitHub release notes.
   moved base, so a new conflict read MERGEABLE, UNKNOWN, CONFLICTING,
   and neither step counted. A view now compares with the last known
   answer for the same head; a push starts fresh.
-- `ngt pr status --sync` reads the PR's file list when the TUI stored a
+- `gic pr status --sync` reads the PR's file list when the TUI stored a
   base drift read without it (NEX-417). Before, the stored read counted
   as fresh, and the record said `prs_touching: null` for up to 10
   minutes. A fresh drift read is kept: only the file list is read.
 - The PR view's base drift read waits while a rate limit that another
-  ngt stored holds the account, as the diff read ahead does (NEX-417).
+  gic stored holds the account, as the diff read ahead does (NEX-417).
 - The PR view tints the Journey line when GitHub takes the PR out of
   the merge queue and it stays out (NEX-417). The line says `left the
   queue … (reason)` in warn, but it had no tint when the PR became ready
   to merge again.
-- `ngt ci <PR> --needs-look` and the MCP tool `ci_checks` print at most
+- `gic ci <PR> --needs-look` and the MCP tool `ci_checks` print at most
   20 running checks and at most 48 KiB of checks, and count the rest in
   `meta.left_out` (NEX-416). While a large PR's CI ran, every running
   check was printed: 400 were 171,754 bytes, and the MCP tool was
   refused for its size; 300 cancelled checks were about 131 KB.
-- `ngt ci --json` and the MCP tool `ci` keep the board under 48 KiB
+- `gic ci --json` and the MCP tool `ci` keep the board under 48 KiB
   (NEX-416): past that size each PR lists 5 checks, then the last PRs
-  are counted in `meta.mine_left_out` (`ngt pr list --mine` lists
+  are counted in `meta.mine_left_out` (`gic pr list --mine` lists
   them). 20 red PRs were 82 KB, over an
-  MCP result's 64 KiB. The human board says `and N more: ngt ci <PR>`
+  MCP result's 64 KiB. The human board says `and N more: gic ci <PR>`
   when a PR has more checks than it lists; it dropped them with no sign.
 - Without a token, a read whose last account's cache is gone, or is
-  from another ngt version, now says the token is missing (auth, exit 3)
+  from another gic version, now says the token is missing (auth, exit 3)
   with the `gh auth login` hint, as a read with no account does
   (NEX-398). Before, it said to run again with `--sync`, which failed
   too. The check asks for the token a sync would use.
@@ -3896,7 +3901,7 @@ tool copies the matching section into the GitHub release notes.
   `/ filter`. The skill says that `base_state: green` can also mean the
   base fixed it after the PR branched.
 - Base drift is read only by `pr status --sync` and the TUI's PR view
-  (NEX-410). `:next`'s sync, `ngt next --sync`, `ngt ci --sync`, review
+  (NEX-410). `:next`'s sync, `gic next --sync`, `gic ci --sync`, review
   writes and `ci rerun` read it no more: a `:next` refresh cost up to
   600 GraphQL points and 60 REST calls. `pr status --sync` reads it
   again only after 10 minutes, not while a rate limit holds the
@@ -3929,10 +3934,10 @@ tool copies the matching section into the GitHub release notes.
   commit step read the commits again. Until the new list comes, the
   tree says "commits read 2h ago · for an older base" and takes the
   list's age. A list read after the detail names the newer base: it is
-  not read again. `ngt xray pr` says `commits_current: false` for such a
+  not read again. `gic xray pr` says `commits_current: false` for such a
   list, and its `gone` and `old_list` records follow the base too.
-- With no cache and no token, `ngt next` and other reads exit 3 with
-  the auth error and its `gh auth login` hint, as `ngt doctor` does.
+- With no cache and no token, `gic next` and other reads exit 3 with
+  the auth error and its `gh auth login` hint, as `gic doctor` does.
   Before, they said "no local cache" and suggested `--sync`, which
   failed too. Each command's help now gives its own `--limit` and
   `--after` (NEX-398).
@@ -3974,7 +3979,7 @@ tool copies the matching section into the GitHub release notes.
   warning and Direct filter keep their existing meaning.
 - Missing PR previews name the global `:sync` command, which works in
   Search and every other view with a preview.
-- Landed: a landing that ngt maps after the first sync (its event came
+- Landed: a landing that gic maps after the first sync (its event came
   with the older events) now goes on the stored main chain. Before, the
   chain of a busy repo reached back only as far as the first sync's
   events (oven-sh/bun: 1 of 7 days), and the Health tab showed those
@@ -3996,7 +4001,7 @@ tool copies the matching section into the GitHub release notes.
   feed updates. Commit previews show failed external checks, sync
   failures and data age even with no workflow runs. Older-run counts
   no longer offer an unavailable `C` action.
-- `ngt doctor --verify` no longer counts drift for a landed commit
+- `gic doctor --verify` no longer counts drift for a landed commit
   whose stored PR is right (NEX-368, #519). It links each sampled
   commit as the sync does: a PR merged into the branch whose merge
   commit it is, then GitHub's association for the rest. GitHub can
@@ -4017,22 +4022,22 @@ tool copies the matching section into the GitHub release notes.
   sync, with two timeouts each time.
 - `:next` no longer sends its searches again while a stored rate limit
   holds (NEX-350). `r`, a stale view and the alert round ask the host
-  for nothing, also when another ngt stored the limit. The view says
-  why and syncs when the limit ends. `ngt next --sync` and `ngt pr list
+  for nothing, also when another gic stored the limit. The view says
+  why and syncs when the limit ends. `gic next --sync` and `gic pr list
   --sync` exit 5 before they ask the host. A rate limit that `:next`'s
   details meet is now stored for every process too.
 - A push to a stacked branch links its own PR in Activity (NEX-319).
   GitHub gives a commit on the default branch only the PR that brought
   it there, so pushes to a stack's upper branches showed no PR (7 of 8
   force pushes on cli/cli on 6 Nov). When the pushed commit gives no
-  PR from its branch, ngt reads the branch's PRs and links the one
+  PR from its branch, gic reads the branch's PRs and links the one
   that GitHub records with the pushed commit as a head: its head, or
   a force push to or from it. A reused branch name, two such PRs, or a
   branch with more than 10 PRs link none. Pushes stored with no PR are
   read again once.
 - An empty Activity or Landed says how many repos wait to be read and
-  what ngt reads first; it named only sections and `:next` as sources
-  (NEX-337). A `--repo` that ngt does not read says so and how to add
+  what gic reads first; it named only sections and `:next` as sources
+  (NEX-337). A `--repo` that gic does not read says so and how to add
   it to `[changes] repos`, and shows no `reading history: 0 of 0 repos`
   and no heatmap or hour bar of hours never read.
 - Landed names a failure older than the runs list's reach (NEX-356):
@@ -4055,7 +4060,7 @@ tool copies the matching section into the GitHub release notes.
   sync: a healthy sync of many repos takes longer than the 15-second
   poll, and Landed said STALE for minutes while the sync ran well.
 - A quiet world sync is faster (NEX-338): the Actions runs list asks
-  GitHub to leave out each run's PRs, which ngt does not use. A
+  GitHub to leave out each run's PRs, which gic does not use. A
   conditional read of 100 runs took 2.1 to 2.9 s even when GitHub
   answered "not modified"; this saves about 0.55 s per repo with
   Actions. The debug log names each repo's reads and their times.
@@ -4091,14 +4096,14 @@ tool copies the matching section into the GitHub release notes.
   covers. The old mark stays as the mark of each repo until that repo
   gets its own.
 - Landed says the true CI in three common cases (NEX-335). A re-run
-  that passed after a failed attempt said plain "passing": ngt now reads
+  that passed after a failed attempt said plain "passing": gic now reads
   the earlier attempt once and says "passed on retry", and a red line
   says "passed on retry at" such a commit, never "green again". A
   commit inside a push said "not known · CI history may have expired":
   GitHub runs push workflows only on the push's tip, so it now shows the
   tip's CI and says `CI ran on the push's tip`. A helper workflow
   cancelled before it started (a newer push) made a passing landing
-  "cancelled": ngt now reads a cancelled run's job count once and, as
+  "cancelled": gic now reads a cancelled run's job count once and, as
   GitHub's rollup does, leaves out a run with no job; a cancelled
   landing names its cancelled workflows. `C` opens the runs of any
   landing that did not pass. JSON: `ci_on`, `cancelled` and a red
@@ -4107,13 +4112,13 @@ tool copies the matching section into the GitHub release notes.
   nothing after it (NEX-349).
 - Landed links a stacked PR to its landing (NEX-334). A stacked PR
   merges with the layer below as its base, so its landing showed as a
-  direct push with no PR, in the Direct tab. ngt now also links the PR
+  direct push with no PR, in the Direct tab. gic now also links the PR
   whose merge commit is the landed commit. The upgrade maps stored
   landings with no PR again at the next sync.
 - `:next` (NEX-342): the header counts each PR not known once, says what
   is not known (`1 not known (merge, CI or review)`) and `· r syncs`
   when a sync reads it. It added three counts, so one PR could count
-  twice. `ngt next` says the same count, and its `meta.unknown` has a
+  twice. `gic next` says the same count, and its `meta.unknown` has a
   new `prs` field.
 - A PR leaves `:next` once you review it (NEX-342): your review, stored
   by the read after it, answers the request the last search saw. It
@@ -4129,23 +4134,23 @@ tool copies the matching section into the GitHub release notes.
 - SINCE YOUR REVIEW counts a reply by another person in a thread you
   started since your review (NEX-315). Before, your new thread hid it.
 - A `[changes] repos` entry that GitHub did not find says so in later
-  runs too, with when ngt looked (NEX-312). Only the run that synced
+  runs too, with when gic looked (NEX-312). Only the run that synced
   knew it; a later run said "has not synced yet: run again with
   --sync", which was untrue. The cache now keeps the answer until a
   sync finds the repo or the config drops it, and a repo stored since
   no longer counts as not found.
-- `ngt mcp`: an auth error without gh on ngt's PATH names the client's
+- `gic mcp`: an auth error without gh on gic's PATH names the client's
   short PATH first, then "if gh is not installed, install it"
   (NEX-312). It said to install gh first, which is wrong for most
   desktop clients.
 - The "not in your repos" note of `activity` and `landed` names all of
-  my world, as `ngt --help` does: also the repos of the PRs in `ngt
+  my world, as `gic --help` does: also the repos of the PRs in `gic
   next`'s searches (NEX-312).
 - An author GitHub gave no account for shows as `(unknown)` in every
   view and in the CLI's text, as in the PR list (NEX-311). Overlap, the
-  x-ray and `ngt xray` said `ghost`, which is also GitHub's real user
-  for a deleted account. `ngt pr show` and `ngt pr threads` said
-  `deleted account`, `ngt activity` said `-`, other views said `unknown
+  x-ray and `gic xray` said `ghost`, which is also GitHub's real user
+  for a deleted account. `gic pr show` and `gic pr threads` said
+  `deleted account`, `gic activity` said `-`, other views said `unknown
   author` or `?`, and landed's details, the CI board and the search
   preview left the author out. The x-ray no longer merges reviews with no account into the real
   `ghost` user's, which could show the wrong review state.
@@ -4163,17 +4168,17 @@ tool copies the matching section into the GitHub release notes.
   shows that state, and prefetch reads a detail again when the state or
   the head changed.
 - A PR that is not in the local cache yet is still `not_found` (4), but
-  the hint now says to run the command again with `--sync` (`ngt sync`
+  the hint now says to run the command again with `--sync` (`gic sync`
   first for `search` and `pr overlap`), not to check the repository and
-  number (NEX-224). `ngt ci <PR>` names
-  `:ci <PR>` in the TUI and `ngt ci failures <PR>` in a shell.
-- First-run polish (NEX-224). The human output of `ngt activity` and
-  `ngt landed` gives an event's age, the `--type` word (`merge`, not
+  number (NEX-224). `gic ci <PR>` names
+  `:ci <PR>` in the TUI and `gic ci failures <PR>` in a shell.
+- First-run polish (NEX-224). The human output of `gic activity` and
+  `gic landed` gives an event's age, the `--type` word (`merge`, not
   `pr_merge`), the branch name without `refs/heads/`, whole words for
   counts (`1 repo`, `1 commit`), and names what it counts (`2 events`,
   `3 landed commits`); the agent cursor shows only when more rows
   match. The JSON does not change. With no gh on `PATH`, the auth hint
-  says to install gh first. `ngt doctor --verify` with no cache to
+  says to install gh first. `gic doctor --verify` with no cache to
   compare warns that nothing was verified (check `verify`). A config
   error found after parsing names its line, and every such error shows.
   The TUI header keeps the age at 40 columns, also after an account
@@ -4196,10 +4201,10 @@ tool copies the matching section into the GitHub release notes.
   failing: `CI ✗ failing` showed with no check that said why. One
   column also shows at most 12 check rows now, as two columns do; the
   rest say `+N more · C lists all`.
-- `ngt activity --repo R` and `ngt landed --repo R` say when R is not
+- `gic activity --repo R` and `gic landed --repo R` say when R is not
   in my world (NEX-224). Before, they gave 0 rows and said "history not
   complete yet · not all repos synced yet", which was not true. Now the
-  `meta` record has `repo_in_world` (`false`: ngt reads no data for R;
+  `meta` record has `repo_in_world` (`false`: gic reads no data for R;
   `null` without `--repo`), and the human output says how to add R to
   `[changes] repos` in the config file. A repo already in `[changes]
   repos` counts as in my world before its first sync: the output says
@@ -4207,14 +4212,14 @@ tool copies the matching section into the GitHub release notes.
   `owner/name` (`--repo cli`) is a usage error (exit 2) in the shell and
   in the TUI's `:` bar, also for `sync --full --repo`.
 - Help text no longer names issue or ADR numbers, such as "(NEX-92)" in
-  `ngt sync --help` (NEX-224). A test reads every help page of the shell
+  `gic sync --help` (NEX-224). A test reads every help page of the shell
   and the `:` bar.
 - The PR list no longer shows a change mark (`✦`) of one account in
   another account on the same host. A mark on a row that the filter or
   Ctrl-D hides no longer keeps the rows in place or the "N updated"
   chip on screen; the row shows its mark when it shows again (NEX-279).
 - A sync no longer stalls behind the screen's reads (#416). After each
-  section sync ngt empties the cache's write-ahead log, which waits for
+  section sync gic empties the cache's write-ahead log, which waits for
   the read that is running. The lock it waited on let the next read in
   first, so while reads came one after another (scrolling, the preview
   pane), the sync, and every cache write queued behind it, waited for
@@ -4222,7 +4227,7 @@ tool copies the matching section into the GitHub release notes.
   and 1,000 PR sections. The lock is now first come, first served: the
   wait is the running read, under 2 ms at p95, and a section sync takes
   as long as with no reader. Reads take as long as before.
-- Activity's sync state stays with the newest read (#417). With two ngt
+- Activity's sync state stays with the newest read (#417). With two gic
   windows on one account, a manual sync in one can finish before an
   older sync in the other; the older one then replaced the newer ETag,
   newest event, history start and cursor, and an older failure marked
@@ -4232,7 +4237,7 @@ tool copies the matching section into the GitHub release notes.
   makes the sync that runs now the newest, as for sections. A sync that
   stops at the stored history no longer undoes older history read while
   it ran.
-- A job's log never shows its first bytes as its end (#415). ngt took
+- A job's log never shows its first bytes as its end (#415). gic took
   the storage's word that a range read sent the bytes it asked for, so
   storage that sent the head again showed it as the tail, hiding the
   final failure lines. A part is now believed only when its
@@ -4244,7 +4249,7 @@ tool copies the matching section into the GitHub release notes.
 - Landed names the right release on a repo that cuts each release on
   its own line and merges it back, as one private repo does (founder report
   2026-11-06). Such a release is its own merge base with the branch, off
-  the first-parent chain, and ngt stored it as holding no commit: rows
+  the first-parent chain, and gic stored it as holding no commit: rows
   showed "unreleased", and from the moment one release was placed on
   the chain, all 1,030 rows in reach named that newest release (988
   wrongly). A release whose merge base is off the chain is now placed
@@ -4267,7 +4272,7 @@ tool copies the matching section into the GitHub release notes.
   view above stored as merged stayed in the path view as open until
   `r`. Back to a compare reads nothing: its count goes on, and the
   "budget reached" note stays.
-- Two ngt windows on one account no longer lose each other's local
+- Two gic windows on one account no longer lose each other's local
   state. A read, change and write of a state file (seen hunks, snoozes,
   view choices, command history, "since I last looked") or of the config
   holds a lock on a `.lock` file beside it. Each change keeps the other
@@ -4291,7 +4296,7 @@ tool copies the matching section into the GitHub release notes.
   now shows its merged PR's size from the landed sync. For each push to
   a branch, the events sync reads the PR from that branch, with its head
   and size, after every repo has its new events. A push shows the PR's
-  size at its own head. When ngt read the PR only at a later head, SIZE
+  size at its own head. When gic read the PR only at a later head, SIZE
   shows that size muted and the detail says `PR later +12 −3`. Landed
   and Activity also show sizes as soon as a repo's sync stores them.
   Before, a sync that stored only sizes told the views at its end, after
@@ -4323,12 +4328,12 @@ tool copies the matching section into the GitHub release notes.
   that only the row under the cursor cannot use keeps its place in the
   header, blank, so no key moves as the cursor moves. The
   activity SIZE column says `?` for an event whose PR is not known; it
-  said `-` ("no PR"), which ngt cannot know there.
+  said `-` ("no PR"), which gic cannot know there.
 - Words and marks from the design audit (NEX-285). The `?` legend
   names the marks the diff's files pane draws: `V` for viewed on
   GitHub, a `V` in the warning colour for changed since, and `↻` for
   the last commit in the Life line. The path view says merged PRs' CI
-  in ngt's words (`CI failing`, not `CI fail`). The diff header keeps
+  in gic's words (`CI failing`, not `CI fail`). The diff header keeps
   a short seen count (`0/3 seen`) when it is narrow, and never ends in
   a bare ` · `. A running check shows its time up to the last read in
   TIME. The preview says `not known` and heads its text `DESCRIPTION`;
@@ -4434,11 +4439,11 @@ tool copies the matching section into the GitHub release notes.
   Enter on a file says the PR's diff opens, and a file a later commit
   undid says "the file is not in the PR's diff". Leaving the tree drops
   its queued file reads; long comment lines no longer cost a frame.
-- An `ngt mcp` result over the size limit is refused with a way to ask
+- A `gic mcp` result over the size limit is refused with a way to ask
   for less that names only the called tool's own arguments (NEX-228).
-- `ngt ci rerun --confirm` exits 5 or 3 when a rate limit or a refused
+- `gic ci rerun --confirm` exits 5 or 3 when a rate limit or a refused
   token stopped the re-runs, as `sync` does, not 1 (NEX-230).
-- The rate-limit hint no longer says that ngt retries on its own: only
+- The rate-limit hint no longer says that gic retries on its own: only
   the TUI does; a command stops (NEX-230).
 - Opening the cache no longer takes the planner statistics again on
   every start after a big table grew two to ten times, or after PRs
@@ -4456,9 +4461,9 @@ tool copies the matching section into the GitHub release notes.
   a failed resync. A failed read after a PR's detail, which skips the
   quick retry of a merge state GitHub still computes, was silent
   before. A worker task that panics is logged in fixed words, and a
-  stored row ngt cannot read is named by its part, so neither can bring
+  stored row gic cannot read is named by its part, so neither can bring
   host text into the log.
-- `ngt mcp` no longer reports a sent write as "too large" (NEX-210).
+- `gic mcp` no longer reports a sent write as "too large" (NEX-210).
   A body under GitHub's 65,536 characters could exceed the 64 KB tool
   result; the write went out, the tool said it failed, and an agent that
   tried again sent it twice. `pr_write_plan` and `pr_write_send` now
@@ -4490,51 +4495,51 @@ tool copies the matching section into the GitHub release notes.
   the thread by file and line. Write messages name the PR again ("done:
   comment on org/app#12", not "done: comment on"), and so do the
   failures of writes and re-runs, after the reason.
-- `ngt ci rerun --confirm` says `sent: false` when no request went out: no
+- `gic ci rerun --confirm` says `sent: false` when no request went out: no
   failed run, or every run held back after a rate limit (NEX-201). The PR
   view says "1 comment", not "1 comments".
-- `ngt pr unresolve` (and MCP `pr_write_plan` with `unresolve`) works on
+- `gic pr unresolve` (and MCP `pr_write_plan` with `unresolve`) works on
   a resolved thread again (NEX-199). It refused every one with "GitHub
   does not let you resolve this thread": GitHub says
-  `viewerCanResolve: false` on a resolved thread, and ngt read that
-  field for both directions. ngt now also reads `viewerCanUnresolve`
+  `viewerCanResolve: false` on a resolved thread, and gic read that
+  field for both directions. gic now also reads `viewerCanUnresolve`
   and checks the field of the write's own direction. `s` in the PR view
-  now keeps the same rule. `ngt pr threads` gives `viewer_can_unresolve`
+  now keeps the same rule. `gic pr threads` gives `viewer_can_unresolve`
   for each thread.
 - GitHub Enterprise Server: sections, `:next` and the PR view load again
   (NEX-193). GitHub Enterprise Server has no native stacks, and it
-  refused every list and PR query because they asked for them. ngt now
+  refused every list and PR query because they asked for them. gic now
   leaves the stack out of its queries there; the stack of a PR shows as
-  unknown. Each week CI checks every query ngt sends against the
+  unknown. Each week CI checks every query gic sends against the
   schemas of github.com, GHE.com and each supported GitHub Enterprise
   Server.
-- `m` and `ngt pr merge` refuse a PR in a native stack before the dialog
+- `m` and `gic pr merge` refuse a PR in a native stack before the dialog
   (NEX-192). GitHub merges a stack only through its new asynchronous merge
-  API and refused ngt's merge after you confirmed. Merge it in the browser.
+  API and refused gic's merge after you confirmed. Merge it in the browser.
 - The PR view's header says how old the summary on screen is while the
   checks and threads load, not "no data yet" (NEX-194).
 - `:search` snippets show text, not HTML tags (`<details>`, `<a href=…>`),
   and a term with punctuation such as `release?` still shows where it
   matched (NEX-194).
-- Windows (NEX-165): `ngt doctor` and `:doctor` show each path with
+- Windows (NEX-165): `gic doctor` and `:doctor` show each path with
   `\` only; the part below the home folder read `~/AppData\Local\…`.
-  Usage and help say `ngt`, not `ngt.exe`.
-- A rate limit stops the world sync in every ngt (NEX-183). Before,
-  only the process that met it waited; another ngt, or `r` in a feed
+  Usage and help say `gic`, not `gic.exe`.
+- A rate limit stops the world sync in every gic (NEX-183). Before,
+  only the process that met it waited; another gic, or `r` in a feed
   after a section's limit, sent a request GitHub refused again. `r` in
   a feed now syncs at most once per 5 s, as `r` in a list does.
-- The list says "connecting" while ngt reads the token and the account
+- The list says "connecting" while gic reads the token and the account
   (NEX-182). gh can wait up to a minute for a locked keyring, and the
   list showed no sign of it; it could also say STALE meanwhile.
 - `r` in the activity or landed feed reads the host now, also within 5
   minutes of the last world sync (NEX-172). Before, it read only the
   cache, so it looked as if it had synced. A rate limit still holds it.
-- `NGT_LOG=info,rmcp::service=debug` no longer writes whole MCP tool
+- `GIC_LOG=info,rmcp::service=debug` no longer writes whole MCP tool
   results (host text) to the log: every rmcp target is turned off
   (NEX-181; off, not capped at `info`, since NEX-209). The `f` facet counts follow a sync while the popup is open.
   The schema and MCP gates refuse a narrowed number range.
-- ngt no longer waits for ever for `gh auth token` (NEX-148). A gh that
-  waits on a locked keyring is stopped after 65 s, and when ngt exits;
+- gic no longer waits for ever for `gh auth token` (NEX-148). A gh that
+  waits on a locked keyring is stopped after 65 s, and when gic exits;
   `watch pr --timeout` covers connecting too. A gh failure now says
   that a locked keyring may be the cause: gh reports one as "not logged
   in".
@@ -4546,17 +4551,17 @@ tool copies the matching section into the GitHub release notes.
 - A draft PR no longer counts as ready to merge (NEX-180). GitHub says
   CLEAN or UNSTABLE for a draft that no rule blocks; the merge line now
   says "draft", `pr status` says `blocked` (was `ready`), `:next` lists
-  such drafts of mine as blocked, and `m` and `ngt pr merge` refuse
+  such drafts of mine as blocked, and `m` and `gic pr merge` refuse
   them. Auto-merge is
-  offered only when ngt sees every requirement it can know, so a review
+  offered only when gic sees every requirement it can know, so a review
   it cannot see no longer makes "merges when its checks pass" untrue.
-  `ngt pr merge --confirm` no longer waits 15 s after the merge: a
-  merged PR's merge state stays UNKNOWN, and ngt no longer reads it
+  `gic pr merge --confirm` no longer waits 15 s after the merge: a
+  merged PR's merge state stays UNKNOWN, and gic no longer reads it
   again and again.
 - A busy session no longer loses what a key asked for (NEX-145). While
   a long sync write held the cache, a PR opened then could stay on
   "Loading…", a search on "Searching…", and `r`, a copy or a sort was
-  lost. Now ngt asks again for the view on top, and sends what the user
+  lost. Now gic asks again for the view on top, and sends what the user
   did in order. The cache skips a read whose caller has gone: the last
   search key during a 50-PR sync answers in about 0.26 s, not 0.75 s.
 - A search, activity or landed view that replaced another no longer
@@ -4565,20 +4570,20 @@ tool copies the matching section into the GitHub release notes.
 - Leaving a PR drops its queued diff colours, so the next PR's colours
   do not wait behind them or read blobs nobody looks at (NEX-149).
 - A section or world sync that takes longer than its claim (about a
-  minute for a section) keeps it, so a second ngt on the same account
+  minute for a section) keeps it, so a second gic on the same account
   does not walk it again (NEX-149).
 - Activity and landed show each sync of my world, also one with no new
   rows: a repo that starts to fail, a recovery, and a quiet poll's newer
-  "synced" time. At its next poll they also show what another ngt synced
+  "synced" time. At its next poll they also show what another gic synced
   on the same cache, and they read again when you come back to them.
   Activity says "not all repos synced yet" while a repo of my world has
-  never synced, as landed does; `ngt activity` adds `unsynced_repos`
+  never synced, as landed does; `gic activity` adds `unsynced_repos`
   (NEX-144).
 - One PR that an SSO organization hides no longer stops a sync. Its
   waiting-workflow read failed as a refused token: the section showed
-  as blocked, and `ngt sync` stopped every later section. Now the hidden
+  as blocked, and `gic sync` stopped every later section. Now the hidden
   PR keeps its stored state and the rest is read. When a real rate limit
-  or a refused token stops `ngt sync` after a list synced, that section's record keeps
+  or a refused token stops `gic sync` after a list synced, that section's record keeps
   `complete` and `total` and says why in `stopped` (NEX-143).
 - A review with no decision from GitHub (NEX-168). GitHub sends no
   decision also where a ruleset asks for an approval. Three places still
@@ -4592,7 +4597,7 @@ tool copies the matching section into the GitHub release notes.
   ask for no approval, and has the new fields `approvals` and
   `changes_requested` (`null`: not known).
 - Landed CI (NEX-152). GitHub's Actions runs list sometimes answers from
-  a copy days or weeks old. ngt stored it: a finished run could show as
+  a copy days or weeks old. gic stored it: a finished run could show as
   running again, or with an old result. Now a finished run changes only
   for a re-run. An answer older than the stored runs changes nothing:
   `:landed` counts the repo as failed to sync, and the next sync reads
@@ -4628,7 +4633,7 @@ tool copies the matching section into the GitHub release notes.
   that read every page now drops the PRs that left it. Before, closed
   and merged PRs stayed in it as long as the organization was not
   authorized, and a review asked again never alerted. `:next` and
-  `ngt next` now mark a PR that the last sync of its search did not see
+  `gic next` now mark a PR that the last sync of its search did not see
   (`[not seen 3h]`, `not_seen_since_ms`), as the list does (NEX-140).
 - Alerts: a PR that wakes from a snooze no longer alerts as a new
   review request, and a renamed repo no longer makes its PRs alert
@@ -4645,7 +4650,7 @@ tool copies the matching section into the GitHub release notes.
   instead of the view below it; a file filter that matches nothing says
   "No file matches."; and the chosen reviewer stays in view when the list
   is longer than the box.
-- A key typed right after ngt starts, before the terminal answers its
+- A key typed right after gic starts, before the terminal answers its
   keyboard question, is no longer lost. Over SSH it was lost every time
   (NEX-114).
 - Alerts: a search that is never whole (an SSO org hides some PRs) no
@@ -4662,37 +4667,37 @@ tool copies the matching section into the GitHub release notes.
   longer runs out of the box unsaid or hides the `y send` key; a small
   screen gives up text rows first (NEX-123).
 - A PR above the base of its native stack no longer says "no required
-  checks": its Merge line and `ngt pr status` take the stack base's
+  checks": its Merge line and `gic pr status` take the stack base's
   rules, and name each open layer below that holds it back ("layer 1
   below (#14450): conflicts") (NEX-131).
-- An older ngt left open while a newer one migrates the cache no longer
+- An older gic left open while a newer one migrates the cache no longer
   rebuilds it back, which deleted every row each time: it stops and says
   why, and `r` rebuilds the cache for it. A PR opened just after another
-  ngt rebuilt the cache now shows (NEX-129).
-- `ngt sync` sends nothing while any section holds a rate limit, and the
+  gic rebuilt the cache now shows (NEX-129).
+- `gic sync` sends nothing while any section holds a rate limit, and the
   TUI list says "rate limited: next sync in …" when another section's
   rate limit holds it (NEX-129).
 - `:next` drops a cache read error at the next good read, never shows the
   last account's problems, and its header wraps between parts only
   (NEX-129).
-- `ngt sync` stops at a rate limit or a refused token instead of calling
+- `gic sync` stops at a rate limit or a refused token instead of calling
   GitHub for every other section and my world, and sends nothing while
   a stored rate limit holds. A rate-limited search now holds every
   section, as the other reads already did (NEX-128).
-- `ngt ci rerun` and `R` read every page of a run's jobs and a commit's
+- `gic ci rerun` and `R` read every page of a run's jobs and a commit's
   runs: a failure on page two no longer reads as "no job of this run
   failed". After a rate limit or a refused token, `--confirm` sends no
   more re-runs (`not_sent`). The plan id covers the failed jobs, the dry
   run names dependent jobs, and writes go at least 1 s apart (NEX-127).
-- `:next` and `ngt next` say when a merge reason (blocked, in the merge
+- `:next` and `gic next` say when a merge reason (blocked, in the merge
   queue, ready to merge) rests on facts more than 5 minutes old: a failed
   refresh, or a PR past the 30 details a sync reads. They also show a
   failed read of waiting workflows and a failed search from the cache,
   and `meta.sources` gains `total`, `hidden` and `waiting_error`. A rate
-  limit or a refused token stops the detail reads at once; `ngt next
+  limit or a refused token stops the detail reads at once; `gic next
   --sync` then fails with it. A cache read error reaches the view
   (NEX-126).
-- An ngt that opened the cache before another ngt rebuilt it for other
+- A gic that opened the cache before another gic rebuilt it for other
   token scopes no longer reads or writes the rebuilt cache. Rows read with
   the old token cannot come back under the new one. The TUI opens the new
   cache by itself; a CLI command fails with a `cache` error (NEX-125).
@@ -4722,10 +4727,10 @@ tool copies the matching section into the GitHub release notes.
   not shown, and a good sync did not clear an old error. Both now follow
   the clock-step rule that fetches already used (NEX-117).
 - The last log lines before a normal exit (the TUI's run times) are no
-  longer lost at times: ngt waits for the log to reach the disk.
+  longer lost at times: gic waits for the log to reach the disk.
 - Closed and merged PRs leave big sections of open PRs at once. On busy
   repos most syncs of a big section are incomplete (PRs open and close
-  while ngt reads the pages), and an incomplete sync removes nothing; ngt
+  while gic reads the pages), and an incomplete sync removes nothing; gic
   now reads the PRs that sync did not see and removes those that closed.
 - The first frame no longer shows an empty list for a moment before the
   cached rows: it waits for them, up to 50 ms, as meant.
@@ -4733,31 +4738,31 @@ tool copies the matching section into the GitHub release notes.
   keeps its PRs in the cache and its repos in "my world" for ever: the
   daily clean-up forgets it, and its PRs leave after 30 days as any other.
 - A cache rebuild (after `gh auth refresh` changed the token's scopes, or
-  another ngt version) deleted the file while another ngt process had it
+  another gic version) deleted the file while another gic process had it
   open; that process kept working on the deleted file until it restarted.
   The cache is now emptied in place, so every process sees one cache
   (NEX-108).
-- `ngt activity`, `ngt landed` and `ngt pr status` without `--sync`
-  rebuilt a cache from a newer ngt and printed an empty feed. They now
+- `gic activity`, `gic landed` and `gic pr status` without `--sync`
+  rebuilt a cache from a newer gic and printed an empty feed. They now
   leave it unchanged and answer `not_found` with the way out (`--sync`
   or the TUI). They also no longer create an empty cache.
 - Cache rules that some paths skipped (NEX-107):
   - The PR list could show one sync's status with another sync's rows
-    while a second ngt process synced. A section is now read as one
+    while a second gic process synced. A section is now read as one
     snapshot.
   - After the system clock stepped back, a new diff was dropped, and the
     old one was shown as current. A diff is now current only when the
     cache kept it.
   - Pruned PRs left their files' text (used for syntax colour) in the
     cache until another diff was stored. Pruning now removes it.
-- After a write (approve, resolve, draft, …) ngt said "the PR below is
+- After a write (approve, resolve, draft, …) gic said "the PR below is
   fresh" also when fetching the PR again had failed; the PR shown was
   from before the write. It now says that the fetch failed, and why
   (NEX-105). A write that the busy session never took could leave every
   later write refused; now the write ends with "nothing was sent, try
   again".
-- CI read as known when ngt could not know it (NEX-104):
-  - A public repo whose CI retention ngt cannot read (you are not a
+- CI read as known when gic could not know it (NEX-104):
+  - A public repo whose CI retention gic cannot read (you are not a
     member) showed "no checks" as a fact for 90 days. Public repos can
     keep CI history for only 1 day, and from 2026-10-01 GitHub deletes
     old checks too. After 1 day, "no checks" now reads "unknown (CI
@@ -4772,12 +4777,12 @@ tool copies the matching section into the GitHub release notes.
 - A failed command no longer writes GitHub's error message to the log
   file; the log gets the HTTP status only. The message can name private
   repos, and logs are shared in bug reports. The terminal still shows it.
-- `ngt activity` and `ngt landed` in human output now say when the feed
+- `gic activity` and `gic landed` in human output now say when the feed
   is partial: repos that failed to sync or are not synced yet, a history
   complete only from some time, and landings not read yet or too deep in
   the history. The JSON output already said so.
 - A repo now leaves "my world" 14 days after its last PR leaves your
-  sections. Before, each activity sync renewed its stay, so ngt polled
+  sections. Before, each activity sync renewed its stay, so gic polled
   every repo you ever reviewed, for ever.
 - The cache's `-wal` file no longer stays at its largest size (it grew
   to twice the cache after a few big syncs); it shrinks back after each
@@ -4795,7 +4800,7 @@ tool copies the matching section into the GitHub release notes.
     corrected), every sync counted as old news until the clock caught up,
     so the list froze. A fetch that runs now is now always stored.
   - A re-run of an older failed workflow run could stay unseen in
-    `:landed` ("is main green"): ngt now reads the runs lists in full every
+    `:landed` ("is main green"): gic now reads the runs lists in full every
     15 minutes while a run in reach failed or has not finished.
   - The PR view now says `STALE: checks and reviews from 45m ago` when its
     data is older than two missed polls, or its last fetch failed.
@@ -4803,7 +4808,7 @@ tool copies the matching section into the GitHub release notes.
   before its first sync: the quitting process kept its claim on the
   shared schedule. It now gives the claim back when it quits.
 - A section on a big repo (zephyr, a few hundred open PRs) never loaded:
-  GitHub stopped the list query after 10 s. ngt now reads 25 PRs per page
+  GitHub stopped the list query after 10 s. gic now reads 25 PRs per page
   instead of 100, and reads a page that still times out again with fewer
   PRs. A query GitHub stopped for taking too long is no longer sent again
   unchanged; each such try cost 10 s and extra rate-limit points.
@@ -4817,12 +4822,12 @@ tool copies the matching section into the GitHub release notes.
   each check, says how many replaced runs it left out, and reads every
   page of checks, so a failure past the first 100 counts.
 - The first frame no longer waits for the terminal's keyboard answer. A
-  terminal that never answers held the start for 2 s; now ngt draws at
+  terminal that never answers held the start for 2 s; now gic draws at
   once and reads keys after at most 250 ms. After the editor and after
-  `fg`, ngt no longer asks again.
-- `ngt` with `TERM=dumb` or no `TERM` exits 2 with a clear message instead
+  `fg`, gic no longer asks again.
+- `gic` with `TERM=dumb` or no `TERM` exits 2 with a clear message instead
   of drawing a broken TUI. CLI commands still work.
-- A section query with `OR` or parentheses showed 0 PRs with no error: ngt
+- A section query with `OR` or parentheses showed 0 PRs with no error: gic
   now uses GitHub's advanced search, which reads them. The default
   sections give the same rows as before.
 - A refused token is read from gh again once, before the sync stops: a
@@ -4832,19 +4837,19 @@ tool copies the matching section into the GitHub release notes.
 - Text hidden in Unicode Tag characters or the Variation Selectors
   Supplement is removed from host text: people cannot see it, but models
   read it.
-- ngt now runs gh with its telemetry off (`GH_TELEMETRY=0`,
-  `DO_NOT_TRACK=1`): `ngt doctor` made gh send a usage event.
-- A review decision ngt cannot read (a value new to it) shows as unknown
+- gic now runs gh with its telemetry off (`GH_TELEMETRY=0`,
+  `DO_NOT_TRACK=1`): `gic doctor` made gh send a usage event.
+- A review decision gic cannot read (a value new to it) shows as unknown
   (`?`), not as "no review required".
 - CI history expires: from 2026-10-01 GitHub deletes checks and runs
   older than a repo's retention (90 days by default). A PR whose head is
   older than that, with no checks, now reads "unknown (CI history may have
   expired)" in the list and the PR view, not "no checks"; so does a
-  landed commit with no runs. A CI state or checks ngt saw before are
+  landed commit with no runs. A CI state or checks gic saw before are
   kept, with the time they were seen, when a later answer for the same
   head is empty. Each repo's retention is read once a day.
 - CI reads "unknown" where the host's answer did not say (its last commit
-  was not the head, or a rollup value ngt does not know). Before, it read
+  was not the head, or a rollup value gic does not know). Before, it read
   "no checks".
 - The header's hidden-key count (`help +10`) no longer pushes `q quit`
   off a narrow terminal, and a breadcrumb cut to a letter or two is left
@@ -4859,11 +4864,11 @@ tool copies the matching section into the GitHub release notes.
   no longer shifts the list columns on tmux, Terminal.app, Alacritty or
   xterm. The TUI shows it without the modifier (👋, ❤), so it takes the
   same cells on every terminal. JSON output keeps the host text as it is.
-- `ngt --help` lists the exit statuses and the environment variables.
+- `gic --help` lists the exit statuses and the environment variables.
   Commands that only the TUI has say so in `--help`, and their error says
-  to run `ngt` on a terminal.
-- `ngt pr show foo` is a usage error (exit 2), not "not implemented".
-- `ngt --json` (or another output flag) without a command is a usage error;
+  to run `gic` on a terminal.
+- `gic pr show foo` is a usage error (exit 2), not "not implemented".
+- `gic --json` (or another output flag) without a command is a usage error;
   on a terminal it opened the TUI and ignored the flag.
 - REST paths with `...` (a compare of two commits) are no longer refused.
 - The PR view shows every comment of the chosen thread in full; other
@@ -4890,7 +4895,7 @@ tool copies the matching section into the GitHub release notes.
 - A write whose answer was a server error or could not be read says it
   may have gone through, so it is not sent twice.
 - A wrong rate-limit reset time from the host holds syncing for at most an
-  hour. A rate limit on a PR's detail now also holds other ngt processes.
+  hour. A rate limit on a PR's detail now also holds other gic processes.
 - A new review or CI value from GitHub no longer hides "changed since my
   review".
 - `[changes] repos` that cannot be found, and an event sync that stopped,
@@ -4908,7 +4913,7 @@ tool copies the matching section into the GitHub release notes.
   looked, and, when they submit a pending review, which commit it reviews.
 - "Since your review" marks files that are not in the PR's own diff (from
   the base branch, or reverted).
-- Closing the terminal window while ngt runs no longer logs a crash: ngt
+- Closing the terminal window while gic runs no longer logs a crash: gic
   exits quietly.
 - Two sections with the same title are a config error.
 - Repeated rate limits now wait longer each time; unexplained host errors wait
@@ -4927,36 +4932,36 @@ tool copies the matching section into the GitHub release notes.
 
 ### Security
 - A description or comment with thousands of nested quotes or lists shows
-  as plain text. Reading its markdown held up ngt for most of a second.
+  as plain text. Reading its markdown held up gic for most of a second.
 - All dependencies are up to date. A new version of a crate now waits 7
-  days before ngt's builds take it, so a hijacked release has time to be
+  days before gic's builds take it, so a hijacked release has time to be
   found.
 - A character of GitHub's text keeps at most 8 combining marks, and a text
   never starts with one. A tall stack of marks draws over the rows above
-  and below it, so a title could cover ngt's own words. Code counts the
+  and below it, so a title could cover gic's own words. Code counts the
   marks that were left out as hidden characters.
 - Text from your config or from an argument no longer reaches the terminal
-  with escape sequences or hidden characters in it: errors, `ngt doctor`,
+  with escape sequences or hidden characters in it: errors, `gic doctor`,
   and the titles of sections and issue tabs.
-- A host that sends a commit as its own parent no longer makes ngt take
+- A host that sends a commit as its own parent no longer makes gic take
   all memory.
 - `GH_ENTERPRISE_TOKEN` and `GITHUB_ENTERPRISE_TOKEN` go only to the host
-  that `GH_HOST` names. ngt could send the token of one GitHub Enterprise
+  that `GH_HOST` names. gic could send the token of one GitHub Enterprise
   server to another one that it knew from its cache or its last session.
   If you use one of them, set `GH_HOST` too.
-- ngt never starts `gh`, an editor, a browser opener or a clipboard tool
+- gic never starts `gh`, an editor, a browser opener or a clipboard tool
   from the current folder. An empty or relative entry in `PATH` made the
   current folder a place to look.
-- A proxy that ngt cannot use (SOCKS, or a value it cannot read) is now an
-  error. ngt connected directly, without a word.
+- A proxy that gic cannot use (SOCKS, or a value it cannot read) is now an
+  error. gic connected directly, without a word.
 - The log no longer holds a line of a config file with an error, or the
   name of a repo or branch that cannot be searched.
-- `ngt skill install --scope project` does not trust a `.git` folder that
+- `gic skill install --scope project` does not trust a `.git` folder that
   another user owns.
 - On Windows, the path of your editor or browser keeps its backslashes,
-  and a `.git` file cannot send ngt to a network path.
+  and a `.git` file cannot send gic to a network path.
 - A merge names its base branch, in the dialog and in the dry run. If the
-  branch changes before you confirm, ngt sends nothing: the plan ID is
+  branch changes before you confirm, gic sends nothing: the plan ID is
   stale, and the TUI reads the branch again after `y`.
 - `pr show`, `agent-context` and `issue show` find much more of the text
   that GitHub does not show to a reader, such as unused definitions and
@@ -4967,13 +4972,13 @@ tool copies the matching section into the GitHub release notes.
   mine` name all their fields with host text in `meta.untrusted_fields`.
 - Agent mode knows Cline, Roo Code, Qwen Code, Goose and Devin.
 - All dependencies are up to date. A new version of a crate now waits 7
-  days before ngt's builds take it, so a hijacked release has time to be
+  days before gic's builds take it, so a hijacked release has time to be
   found.
-- Text from the host is harder to take for ngt's own words: a
+- Text from the host is harder to take for gic's own words: a
   description and a title's later rows start deeper than the heads and
   labels, a title's `[approved]` differs from the tag also without
   colour, and the login `you` is `@you` (NEX-456).
-- `ngt shipped` builds each PR's link from the account's host, the
+- `gic shipped` builds each PR's link from the account's host, the
   repo and the number, also in its JSON and human output; a host's own
   URL never reaches the terminal. In `--format md` a release name is a
   code span, so a tag such as `www.example.com/x` makes no link when
@@ -4989,30 +4994,30 @@ tool copies the matching section into the GitHub release notes.
   the status line and detail lines are placed as ratatui draws them, and
   a popup's title shows whole.
 - An error that holds GitHub's text says so (#690). The JSON error of
-  the CLI and of `ngt mcp` has `"untrusted_fields": ["message"]` for
+  the CLI and of `gic mcp` has `"untrusted_fields": ["message"]` for
   `host`, `host_refused` and a `not_found` in GitHub's words: a
   required check's name or a pre-receive hook's output can stand in
   that message, and an agent must read it as data. The MCP
   instructions and the skill say so. The hints of `host_refused` and
   `not_found` no longer say to do what the message names. A release
-  build no longer reads any `NGT_DEBUG_*` variable, and holds none of
+  build no longer reads any `GIC_DEBUG_*` variable, and holds none of
   their names.
 - A diff line or a file path can no longer hide its end behind
-  halfwidth Japanese sound marks (#688). ngt counted 0 cells for U+FF9E
+  halfwidth Japanese sound marks (#688). gic counted 0 cells for U+FF9E
   and U+FF9F and 1 cell for an Arabic lam-alef pair; the screen draws 1
   and 2. So a line that looked whole lost its end at the screen's edge
   with no cut mark: `check(user); /* ｶﾞ… */ grant_admin(user);` showed
   no `grant_admin`, a path could push `(outdated) resolved` off a
   thread's row in the PR view, and one char under a long run of marks
-  (`if (!ﾞﾞﾞ…`) did not show at all. ngt now measures text in the cells
+  (`if (!ﾞﾞﾞ…`) did not show at all. gic now measures text in the cells
   the screen draws: such a line wraps, or ends in the cut mark, and `l`
   scrolls to its end.
 - A plan ID now names the account: the host and the user (#645). A dry
   run as one account never confirms a write as another. Plan IDs from
   an earlier version no longer match: run the dry run again.
 - rmcp, the MCP library, is now 3.9.0 for RUSTSEC-2026-0462 (NEX-323).
-  The advisory is about rmcp's HTTP client transports, which ngt does
-  not build. ngt builds only its server and stdio parts.
+  The advisory is about rmcp's HTTP client transports, which gic does
+  not build. gic builds only its server and stdio parts.
 - The auth hint no longer tells you to run `gh auth token`, which prints
   your token into the terminal, its scrollback and shared screens
   (NEX-224). It names `gh auth status` instead: it also asks for a
@@ -5020,11 +5025,11 @@ tool copies the matching section into the GitHub release notes.
   answer in time, that comes first. When gh says it is not logged in
   (gh says so for a locked keyring too), `gh auth login` comes first.
 - Update the Markdown parser to 0.13.6 for RUSTSEC-2026-0433 (quadratic
-  parsing of nested image wikilinks). ngt keeps the wikilink option off,
+  parsing of nested image wikilinks). gic keeps the wikilink option off,
   so it was not exposed.
 - Update the Markdown parser to 0.13.5 and require that patch version.
   It fixes RUSTSEC-2026-0414 and malformed Markdown panics. The wikilink
-  option affected by the advisory is off in ngt.
+  option affected by the advisory is off in gic.
 - TLS uses rustls's aws-lc-rs provider instead of ring and offers the
   post-quantum hybrid key exchange X25519MLKEM768 first (ADR 0008). A
   host that takes it keeps recorded traffic safe from a future quantum
@@ -5042,14 +5047,14 @@ tool copies the matching section into the GitHub release notes.
   them with no mark.
 - Spaces other than U+0020 (no-break, em, ideographic, narrow no-break,
   the line and paragraph separators) show as plain spaces in host text
-  (NEX-242). In a review body, comment or reply, ngt makes them plain
+  (NEX-242). In a review body, comment or reply, gic makes them plain
   spaces and the confirmation and the dry run say how many ("2 odd
   spaces became plain spaces"; `write.spaces_replaced`). The plan is of
   the text with plain spaces. A mix of them hid about 3.5 bits a
   character from a reader.
 - A failed cache write no longer puts repo names, file paths, check
   keys or release tags in the log; it names the repo by its ID (NEX-238).
-- Host text that ngt shows or prints (TUI, JSON, `ngt mcp`) loses every
+- Host text that gic shows or prints (TUI, JSON, `gic mcp`) loses every
   character a person cannot see that can hide text (NEX-240): runs of
   variation selectors ("emoji smuggling"), Hangul fillers, the combining
   grapheme joiner and the other default-ignorable characters. Before,
@@ -5059,7 +5064,7 @@ tool copies the matching section into the GitHub release notes.
   (Unicode Tags, runs of variation selectors, bidi controls, zero-width
   characters, Hangul fillers and the other default-ignorable or control
   characters) is refused before anything is sent, in the CLI, the TUI
-  and `ngt mcp` (NEX-230). Such text reached GitHub as it was, and a
+  and `gic mcp` (NEX-230). Such text reached GitHub as it was, and a
   model reads it there. Line breaks, tabs and emoji sequences pass.
 - rustls-webpki 0.103.16 and webpki-root-certs 1.0.10 (NEX-198): fix
   RUSTSEC-2026-0382 (certificate verification could accept distrusted
@@ -5068,6 +5073,6 @@ tool copies the matching section into the GitHub release notes.
 - A crash log keeps the panic's place and only a message written in the
   code (NEX-190). A formatted message can quote a private title, so it
   stays out of the log and the crash line.
-- rustls 0.23.46 (NEX-189): fixes RUSTSEC-2026-0346 to 0349. ngt does
+- rustls 0.23.46 (NEX-189): fixes RUSTSEC-2026-0346 to 0349. gic does
   not use ECH or Brotli certificate compression, and it never logs TLS
   session values; the update removes the advisories all the same.

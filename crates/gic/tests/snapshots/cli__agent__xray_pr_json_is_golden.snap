@@ -1,0 +1,506 @@
+---
+source: crates/gic/tests/cli.rs
+expression: v
+---
+{
+  "end": {
+    "count": 13,
+    "more": false,
+    "next": null,
+    "type": "end"
+  },
+  "items": [
+    {
+      "after": null,
+      "ci": "unknown",
+      "commits": "not_listed",
+      "first_position": null,
+      "head": "1673ecb45252f38ebbd69fb66c8f9a230c60e6a8",
+      "headline": "feat(block): enable clearing the area before rendering",
+      "how": "not_known",
+      "last_position": null,
+      "listed_commits": 0,
+      "my_review": false,
+      "new_since_my_review": false,
+      "number": 1,
+      "pushed_at_ms": null,
+      "pusher": null,
+      "replaced": true,
+      "reviews": [],
+      "reviews_complete": true,
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "version"
+    },
+    {
+      "after": null,
+      "ci": "unknown",
+      "commits": "not_listed",
+      "first_position": null,
+      "head": "9428c2a438aad89269e7be3b8d254f57aca92dad",
+      "headline": "feat(block): enable clearing the area before rendering",
+      "how": "force_push",
+      "last_position": null,
+      "listed_commits": 0,
+      "my_review": false,
+      "new_since_my_review": false,
+      "number": 2,
+      "pushed_at_ms": 1752854864000,
+      "pusher": "quietpigeon",
+      "replaced": true,
+      "reviews": [
+        {
+          "author": "j-g00da",
+          "commit": "9428c2a438aad89269e7be3b8d254f57aca92dad",
+          "state": "commented",
+          "submitted_at_ms": 1752871009000
+        },
+        {
+          "author": "quietpigeon",
+          "commit": "9428c2a438aad89269e7be3b8d254f57aca92dad",
+          "state": "commented",
+          "submitted_at_ms": 1752906975000
+        },
+        {
+          "author": "quietpigeon",
+          "commit": "9428c2a438aad89269e7be3b8d254f57aca92dad",
+          "state": "commented",
+          "submitted_at_ms": 1752907025000
+        },
+        {
+          "author": "quietpigeon",
+          "commit": "9428c2a438aad89269e7be3b8d254f57aca92dad",
+          "state": "commented",
+          "submitted_at_ms": 1752907112000
+        }
+      ],
+      "reviews_complete": true,
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "version"
+    },
+    {
+      "after": null,
+      "ci": "unknown",
+      "commits": "listed",
+      "first_position": 1,
+      "head": "de5cbc7ac9d5cdc5e1b68c88d7eae39c6b51a46d",
+      "headline": null,
+      "how": "force_push",
+      "last_position": 1,
+      "listed_commits": 1,
+      "my_review": false,
+      "new_since_my_review": false,
+      "number": 3,
+      "pushed_at_ms": 1752891136000,
+      "pusher": "quietpigeon",
+      "replaced": false,
+      "reviews": [],
+      "reviews_complete": true,
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "version"
+    },
+    {
+      "additions": 34,
+      "author": "quietpigeon",
+      "author_login": "quietpigeon",
+      "author_name": "Moreen",
+      "authored_at_ms": 1752891121000,
+      "ci": "unknown",
+      "committed_at_ms": 1752891121000,
+      "deletions": 0,
+      "files": 1,
+      "headline": "feat(block): enable clearing the area before rendering",
+      "oid": "de5cbc7ac9d5cdc5e1b68c88d7eae39c6b51a46d",
+      "open_threads": 0,
+      "position": 1,
+      "thread_ids": [],
+      "threads": 0,
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "commit",
+      "version": 3
+    },
+    {
+      "after": 3,
+      "ci": "success",
+      "commits": "listed",
+      "first_position": 2,
+      "head": "1c3c9cff55ab8acfbbe6cbb02a7718f6b4df028d",
+      "headline": null,
+      "how": "not_known",
+      "last_position": 8,
+      "listed_commits": 7,
+      "my_review": false,
+      "new_since_my_review": false,
+      "number": null,
+      "pushed_at_ms": null,
+      "pusher": null,
+      "replaced": false,
+      "reviews": [
+        {
+          "author": "j-g00da",
+          "commit": "cfa616e6cba31058f09c36cce84c432c40f129a6",
+          "state": "commented",
+          "submitted_at_ms": 1752907889000
+        },
+        {
+          "author": "orhun",
+          "commit": "cfa616e6cba31058f09c36cce84c432c40f129a6",
+          "state": "commented",
+          "submitted_at_ms": 1752908234000
+        },
+        {
+          "author": "orhun",
+          "commit": "d383856fdf7fca8583bfcc551182a88ed8cbfdfa",
+          "state": "approved",
+          "submitted_at_ms": 1752918068000
+        },
+        {
+          "author": "j-g00da",
+          "commit": "d383856fdf7fca8583bfcc551182a88ed8cbfdfa",
+          "state": "approved",
+          "submitted_at_ms": 1752919101000
+        },
+        {
+          "author": "quietpigeon",
+          "commit": "d383856fdf7fca8583bfcc551182a88ed8cbfdfa",
+          "state": "commented",
+          "submitted_at_ms": 1752927200000
+        },
+        {
+          "author": "quietpigeon",
+          "commit": "d383856fdf7fca8583bfcc551182a88ed8cbfdfa",
+          "state": "commented",
+          "submitted_at_ms": 1752927208000
+        },
+        {
+          "author": "joshka",
+          "commit": "cfa616e6cba31058f09c36cce84c432c40f129a6",
+          "state": "commented",
+          "submitted_at_ms": 1753038178000
+        },
+        {
+          "author": "joshka",
+          "commit": "cfa616e6cba31058f09c36cce84c432c40f129a6",
+          "state": "commented",
+          "submitted_at_ms": 1753038231000
+        },
+        {
+          "author": "joshka",
+          "commit": "4c552612b5d97ec090b41d793393767ecb718598",
+          "state": "commented",
+          "submitted_at_ms": 1753039274000
+        },
+        {
+          "author": "quietpigeon",
+          "commit": "4c552612b5d97ec090b41d793393767ecb718598",
+          "state": "commented",
+          "submitted_at_ms": 1753070758000
+        },
+        {
+          "author": "j-g00da",
+          "commit": "4c552612b5d97ec090b41d793393767ecb718598",
+          "state": "commented",
+          "submitted_at_ms": 1753248558000
+        },
+        {
+          "author": "quietpigeon",
+          "commit": "4c552612b5d97ec090b41d793393767ecb718598",
+          "state": "commented",
+          "submitted_at_ms": 1753249504000
+        },
+        {
+          "author": "j-g00da",
+          "commit": "4c552612b5d97ec090b41d793393767ecb718598",
+          "state": "commented",
+          "submitted_at_ms": 1753256936000
+        },
+        {
+          "author": "quietpigeon",
+          "commit": "4c552612b5d97ec090b41d793393767ecb718598",
+          "state": "commented",
+          "submitted_at_ms": 1753455181000
+        },
+        {
+          "author": "joshka",
+          "commit": "4c552612b5d97ec090b41d793393767ecb718598",
+          "state": "commented",
+          "submitted_at_ms": 1753482089000
+        },
+        {
+          "author": "j-g00da",
+          "commit": "4c552612b5d97ec090b41d793393767ecb718598",
+          "state": "commented",
+          "submitted_at_ms": 1753515146000
+        },
+        {
+          "author": "joshka",
+          "commit": "4c552612b5d97ec090b41d793393767ecb718598",
+          "state": "commented",
+          "submitted_at_ms": 1753516326000
+        },
+        {
+          "author": "quietpigeon",
+          "commit": "4c552612b5d97ec090b41d793393767ecb718598",
+          "state": "commented",
+          "submitted_at_ms": 1753838355000
+        },
+        {
+          "author": "joshka",
+          "commit": "4c552612b5d97ec090b41d793393767ecb718598",
+          "state": "commented",
+          "submitted_at_ms": 1753852987000
+        },
+        {
+          "author": "kdheepak",
+          "commit": "4c552612b5d97ec090b41d793393767ecb718598",
+          "state": "commented",
+          "submitted_at_ms": 1764337474000
+        }
+      ],
+      "reviews_complete": true,
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "version"
+    },
+    {
+      "additions": 35,
+      "author": "quietpigeon",
+      "author_login": "quietpigeon",
+      "author_name": "Moreen",
+      "authored_at_ms": 1752906259000,
+      "ci": "unknown",
+      "committed_at_ms": 1752906259000,
+      "deletions": 0,
+      "files": 1,
+      "headline": "code: add unit tests",
+      "oid": "10b05c4595c3ed19619bc84b3e3d1511e4e60de4",
+      "open_threads": 0,
+      "position": 2,
+      "thread_ids": [
+        "PRRT_kwDOI9DLB85VEJob"
+      ],
+      "threads": 1,
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "commit",
+      "version": null
+    },
+    {
+      "additions": 2,
+      "author": "quietpigeon",
+      "author_login": "quietpigeon",
+      "author_name": "Moreen",
+      "authored_at_ms": 1752906494000,
+      "ci": "unknown",
+      "committed_at_ms": 1752906494000,
+      "deletions": 2,
+      "files": 1,
+      "headline": "chore: appease clippy",
+      "oid": "cfa616e6cba31058f09c36cce84c432c40f129a6",
+      "open_threads": 2,
+      "position": 3,
+      "thread_ids": [
+        "PRRT_kwDOI9DLB85VEKj0",
+        "PRRT_kwDOI9DLB85VEKdC",
+        "PRRT_kwDOI9DLB85VELKm",
+        "PRRT_kwDOI9DLB85VEKQv"
+      ],
+      "threads": 4,
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "commit",
+      "version": null
+    },
+    {
+      "additions": 3,
+      "author": "quietpigeon",
+      "author_login": "quietpigeon",
+      "author_name": "Pigeon",
+      "authored_at_ms": 1752910293000,
+      "ci": "unknown",
+      "committed_at_ms": 1752910293000,
+      "deletions": 2,
+      "files": 1,
+      "headline": "docs: apply suggestions",
+      "oid": "ee7c78708da876ec52df2f053fdf89925e6274d8",
+      "open_threads": 0,
+      "position": 4,
+      "thread_ids": [],
+      "threads": 0,
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "commit",
+      "version": null
+    },
+    {
+      "additions": 42,
+      "author": "quietpigeon",
+      "author_login": "quietpigeon",
+      "author_name": "Moreen",
+      "authored_at_ms": 1752914199000,
+      "ci": "unknown",
+      "committed_at_ms": 1752914199000,
+      "deletions": 9,
+      "files": 1,
+      "headline": "code: update unit test and add a complementary unit test",
+      "oid": "be6d2db4be850d77e4ed23c90a7359eb98605163",
+      "open_threads": 0,
+      "position": 5,
+      "thread_ids": [],
+      "threads": 0,
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "commit",
+      "version": null
+    },
+    {
+      "additions": 22,
+      "author": "quietpigeon",
+      "author_login": "quietpigeon",
+      "author_name": "Moreen",
+      "authored_at_ms": 1752914252000,
+      "ci": "unknown",
+      "committed_at_ms": 1752914252000,
+      "deletions": 16,
+      "files": 5,
+      "headline": "code: update existing Clear usage to use clear_first()",
+      "oid": "d383856fdf7fca8583bfcc551182a88ed8cbfdfa",
+      "open_threads": 0,
+      "position": 6,
+      "thread_ids": [
+        "PRRT_kwDOI9DLB85VEZcp",
+        "PRRT_kwDOI9DLB85VEZnw"
+      ],
+      "threads": 2,
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "commit",
+      "version": null
+    },
+    {
+      "additions": 1,
+      "author": "quietpigeon",
+      "author_login": "quietpigeon",
+      "author_name": "Moreen",
+      "authored_at_ms": 1752927142000,
+      "ci": "unknown",
+      "committed_at_ms": 1752927142000,
+      "deletions": 2,
+      "files": 2,
+      "headline": "docs: fix comments",
+      "oid": "4c552612b5d97ec090b41d793393767ecb718598",
+      "open_threads": 2,
+      "position": 7,
+      "thread_ids": [
+        "PRRT_kwDOI9DLB85VGVJV",
+        "PRRT_kwDOI9DLB85VGVed"
+      ],
+      "threads": 2,
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "commit",
+      "version": null
+    },
+    {
+      "additions": 1949,
+      "author": "orhun",
+      "author_login": "orhun",
+      "author_name": "Orhun Parmaksız",
+      "authored_at_ms": 1758749423000,
+      "ci": "success",
+      "committed_at_ms": 1758749423000,
+      "deletions": 655,
+      "files": 79,
+      "headline": "Merge branch 'main' into pgn/render_clear_first_block",
+      "oid": "1c3c9cff55ab8acfbbe6cbb02a7718f6b4df028d",
+      "open_threads": 0,
+      "position": 8,
+      "thread_ids": [],
+      "threads": 0,
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "commit",
+      "version": null
+    },
+    {
+      "oid": "9428c2a438aad89269e7be3b8d254f57aca92dad",
+      "open_threads": 0,
+      "thread_ids": [
+        "PRRT_kwDOI9DLB85VDSp3",
+        "PRRT_kwDOI9DLB85VDTT8",
+        "PRRT_kwDOI9DLB85VDT-g"
+      ],
+      "threads": 3,
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "gone",
+      "why": null
+    }
+  ],
+  "meta": {
+    "account": "speed@github.com",
+    "command": "xray pr",
+    "commits_complete": true,
+    "commits_current": true,
+    "commits_head": "1c3c9cff55ab8acfbbe6cbb02a7718f6b4df028d",
+    "commits_left": 0,
+    "commits_listed": 8,
+    "commits_read_at_ms": "[time]",
+    "commits_total": 8,
+    "force_pushes": 2,
+    "open_threads": 4,
+    "pr": "ratatui/ratatui#1997",
+    "pr_id": "pr:gh:600886023:1997",
+    "push_boundaries": "partly_known",
+    "read_at_ms": "[time]",
+    "schema": 1,
+    "synced_at_ms": "[time]",
+    "threads_complete": true,
+    "threads_stored": 12,
+    "threads_total": 12,
+    "trust": {
+      "confidentiality": "public",
+      "integrity": "untrusted"
+    },
+    "type": "meta",
+    "unplaced_reviews": 0,
+    "untrusted_fields": [
+      "headline",
+      "author",
+      "author_login",
+      "author_name",
+      "pusher",
+      "reviews.author"
+    ],
+    "versions_read_at_ms": "[time]"
+  }
+}
