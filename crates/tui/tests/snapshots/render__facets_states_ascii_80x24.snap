@@ -23,6 +23,6 @@ expression: screen
 "    |    required  4                                                       |    "
 "    |    approved  1                                                       |    "
 "    |>   unknown  1                                                        |    "
-"    + type to find · enter add or remove · esc close ----------------------+    "
+"    + type to find · enter add or remove · tab hide · esc close -----------+    "
 "                                                              torben@github.com "
 " enter open                                                                     "

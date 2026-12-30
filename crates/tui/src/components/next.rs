@@ -1187,13 +1187,16 @@ impl NextView {
         if let Some(sh) = self.shipping() {
             return sh.facets();
         }
-        let all = self.tab_rows();
-        let rows = self
-            .passing
-            .iter()
-            .chain(&self.folded)
-            .filter_map(|&i| all.get(i));
-        gic_core::filter::Facets::for_rows(rows, self.now_ms.get())
+        use gic_core::filter::QueueRow;
+        let (prs, issues) = (self.tab_rows(), self.tab_issues());
+        // The issues count too, as `/` tests them (NEX-455). An issue that
+        // only a word brings back, because it hides the row of its PR, is
+        // not in the counts.
+        let rows: Vec<_> = (self.passing.iter().chain(&self.folded))
+            .filter_map(|&i| prs.get(i).map(QueueRow::Pr))
+            .chain((self.issue_passing.iter()).filter_map(|&i| issues.get(i).map(QueueRow::Issue)))
+            .collect();
+        gic_core::filter::Facets::for_rows(&rows, self.now_ms.get())
     }
 
     /// The tab's rows that pass the filter and the scope, folded or not,

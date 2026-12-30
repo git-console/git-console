@@ -524,8 +524,22 @@ mod tests {
             let kept = group(&rows, (0..rows.len()).filter(|&i| q.matches(&rows[i], 0)));
             assert_eq!(count(field, value), kept.len(), "{field}:{value}");
         }
+        // NEX-455: a group stays without a value when another event of it
+        // passes: PR 7 keeps its pushes by sam-k without lena-s.
+        for (field, values) in facets.side(true) {
+            for (value, stay) in values {
+                let q = Query::<FeedRow>::parse(&format!("-{field}:{value}")).unwrap();
+                let kept = group(&rows, (0..rows.len()).filter(|&i| q.matches(&rows[i], 0)));
+                assert_eq!(*stay, kept.len(), "-{field}:{value}");
+            }
+        }
         assert_eq!(count("actor", "sam-k"), 2);
         assert_eq!(count("kind", "force-push"), 1);
+        assert_eq!(facets.stay("actor", "lena-s"), Some(3));
+        // Each of these has a push by sam-k: hiding them still narrows.
+        let both = views.iter().filter(|v| matches!(v.group.pr(), Some(7 | 8)));
+        let both = Facets::for_rows(both, 0).narrowing("");
+        assert_eq!(both.stay("actor", "sam-k"), Some(1));
     }
 
     /// A push that made the branch has no head before it: the first head

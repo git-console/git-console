@@ -102,6 +102,18 @@ pub trait Fields {
     }
     /// A state field has `value` (one of its values), as of `now_ms`.
     fn value(&self, field: &str, value: &str, now_ms: i64) -> Option<bool>;
+    /// The row holds others, which a term tests one by one (By PR's
+    /// groups, NEX-314): it can have a value and still stay without it.
+    const GROUP: bool = false;
+    /// Whether the row stays under the negated term of a text field
+    /// (NEX-455). A row whose value is not known does not.
+    fn lacks(&self, field: &str, n: &Needle) -> bool {
+        self.text(field, n) == Some(false)
+    }
+    /// As `lacks`, for a state field.
+    fn lacks_value(&self, field: &str, value: &str, now_ms: i64) -> bool {
+        self.value(field, value, now_ms) == Some(false)
+    }
     /// The words of `FIELDS` that stand for other words (#671). The
     /// filter reads them as the words they stand for, and the `f`
     /// picker does not offer them.
@@ -1140,6 +1152,16 @@ impl Fields for InGroup<'_> {
     fn value(&self, field: &str, value: &str, now_ms: i64) -> Option<bool> {
         self.any(|r| r.value(field, value, now_ms))
     }
+
+    const GROUP: bool = true;
+
+    fn lacks(&self, field: &str, n: &Needle) -> bool {
+        self.events().any(|r| r.lacks(field, n))
+    }
+
+    fn lacks_value(&self, field: &str, value: &str, now_ms: i64) -> bool {
+        self.events().any(|r| r.lacks_value(field, value, now_ms))
+    }
 }
 
 /// `:landed` (NEX-159): a commit on a default branch.
@@ -1418,6 +1440,47 @@ impl Fields for crate::next::IssueRow {
             })),
             ("author-kind", _) | ("is", "open") => self.issue.value(field, value, now_ms),
             _ => None,
+        }
+    }
+}
+
+/// A row of `:next`: a PR or an issue. The `f` picker counts both, as the
+/// view's `/` tests both (NEX-455).
+pub enum QueueRow<'a> {
+    Pr(&'a crate::next::NextRow),
+    Issue(&'a crate::next::IssueRow),
+}
+
+impl Fields for QueueRow<'_> {
+    const FIELDS: &'static [Field] = NEXT_FIELDS;
+    const AT: &'static str = "author";
+    const ALIASES: &'static [Alias] = PR_ALIASES;
+
+    fn facet_texts<'a>(&'a self, field: &str, out: &mut Vec<Cow<'a, str>>) {
+        match self {
+            Self::Pr(r) => r.facet_texts(field, out),
+            Self::Issue(r) => r.facet_texts(field, out),
+        }
+    }
+
+    fn plain(&self, n: &Needle) -> bool {
+        match self {
+            Self::Pr(r) => r.plain(n),
+            Self::Issue(r) => r.plain(n),
+        }
+    }
+
+    fn text(&self, field: &str, n: &Needle) -> Option<bool> {
+        match self {
+            Self::Pr(r) => r.text(field, n),
+            Self::Issue(r) => r.text(field, n),
+        }
+    }
+
+    fn value(&self, field: &str, value: &str, now_ms: i64) -> Option<bool> {
+        match self {
+            Self::Pr(r) => r.value(field, value, now_ms),
+            Self::Issue(r) => r.value(field, value, now_ms),
         }
     }
 }
@@ -1870,10 +1933,21 @@ impl Fields for OverlapPr<'_> {
 /// One field's values among the rows shown, each with how many of them
 /// the word it writes would keep (NEX-159). A text field's values come
 /// the most first, then by name; a state field's in its fixed order
-/// (NEX-399), so a value does not move between opens. The last part is
-/// how many rows were counted.
+/// (NEX-399), so a value does not move between opens.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Facets(Vec<(&'static str, Vec<(String, usize)>)>, Notes, usize);
+pub struct Facets {
+    /// Each value with how many rows its word keeps.
+    keep: Vec<Values>,
+    /// The same values in the same order, with how many rows stay when
+    /// the negated word hides them (NEX-455).
+    hide: Vec<Values>,
+    notes: Notes,
+    /// How many rows were counted.
+    all: usize,
+}
+
+/// One field's values, each with a count of rows.
+type Values = (&'static str, Vec<(String, usize)>);
 
 /// Whether the picker offers `field:value` of `R` (NEX-399): an alias
 /// keeps the rows of words it does offer, so `is:bot` is not offered
@@ -1900,44 +1974,60 @@ impl Facets {
         now_ms: i64,
     ) -> Self {
         let rows: Vec<_> = rows.into_iter().collect();
-        let mut notes = Notes::new();
-        let counts = R::FIELDS
-            .iter()
-            .map(|field| {
-                let counts = match field.kind {
-                    Kind::Text => {
-                        let (counts, these) = text_field(&rows, field.name);
-                        if !these.is_empty() {
-                            notes.insert(field.name, these);
-                        }
-                        counts
+        let mut out = Self {
+            all: rows.len(),
+            ..Self::default()
+        };
+        for field in R::FIELDS {
+            let (keep, hide) = match field.kind {
+                Kind::Text => {
+                    let (counts, notes) = text_field(&rows, field.name);
+                    if !notes.is_empty() {
+                        out.notes.insert(field.name, notes);
                     }
-                    Kind::Values(values) => values
-                        .iter()
-                        .filter(|value| picker_offers::<R>(field.name, value))
-                        .filter_map(|value| {
-                            let count = rows
-                                .iter()
-                                .filter(|r| r.value(field.name, value, now_ms) == Some(true))
-                                .count();
-                            (count > 0).then(|| ((*value).to_owned(), count))
+                    counts
+                }
+                Kind::Values(values) => values
+                    .iter()
+                    .filter(|value| picker_offers::<R>(field.name, value))
+                    .filter_map(|value| {
+                        let has = |r: &&&R| r.value(field.name, value, now_ms) == Some(true);
+                        let count = rows.iter().filter(has).count();
+                        let stay = |r: &&&R| r.lacks_value(field.name, value, now_ms);
+                        (count > 0).then(|| {
+                            let stay = rows.iter().filter(stay).count();
+                            (((*value).to_owned(), count), ((*value).to_owned(), stay))
                         })
-                        .collect(),
-                };
-                (field.name, counts)
-            })
-            .collect();
-        Self(counts, notes, rows.len())
+                    })
+                    .unzip(),
+            };
+            out.keep.push((field.name, keep));
+            out.hide.push((field.name, hide));
+        }
+        out
     }
 
     /// Only the values that narrow the rows (NEX-399): a value every row
-    /// has keeps them all, so it filters nothing. It stays when its word
-    /// is in `active`, the `/` text, so Enter can take it out again.
+    /// has keeps them all, so it filters nothing, and one that every row
+    /// has leaves none when it is hidden (NEX-455). A value stays when its
+    /// word is in `active`, the `/` text, so Enter can take it out again.
     pub fn narrowing(mut self, active: &str) -> Self {
         let active: Vec<String> = words(active).iter().map(|w| quote(w)).collect();
-        let all = self.2;
-        for (field, values) in &mut self.0 {
+        let all = self.all;
+        for (field, values) in &mut self.keep {
             values.retain(|(value, n)| *n < all || active.contains(&facet_word(field, value)));
+        }
+        for (field, values) in &mut self.hide {
+            let head = format!("-{field}:");
+            let hidden = words_hidden(&active, &head);
+            values.retain(|(value, n)| (1..all).contains(n) || hidden.contains(value));
+            // No row shown has a value that the `/` text hides, or only
+            // beside others in its group: all of them stay.
+            for value in hidden {
+                if !values.iter().any(|(v, _)| *v == value) {
+                    values.push((value, all));
+                }
+            }
         }
         self
     }
@@ -1945,19 +2035,27 @@ impl Facets {
     /// The note beside `field:value` (NEX-339): a PR's title, or the
     /// titles of the PRs that share its number, joined by ` · `.
     pub fn note(&self, field: &str, value: &str) -> Option<&str> {
-        self.1.get(field)?.get(value).map(String::as_str)
+        self.notes.get(field)?.get(value).map(String::as_str)
     }
 
     /// Without `names`: a field with one value for every row says
     /// nothing (NEX-340: `repo:` and `org:` in a feed of one repo).
     pub fn without(mut self, names: &[&str]) -> Self {
-        self.0.retain(|(field, _)| !names.contains(field));
+        for side in [&mut self.keep, &mut self.hide] {
+            side.retain(|(field, _)| !names.contains(field));
+        }
         self
     }
 
     pub fn fields(&self) -> impl Iterator<Item = (&'static str, &[(String, usize)])> {
-        self.0
-            .iter()
+        self.side(false)
+    }
+
+    /// The values to keep, or to `hide` (NEX-455), each with the rows
+    /// that show with its word.
+    pub fn side(&self, hide: bool) -> impl Iterator<Item = (&'static str, &[(String, usize)])> {
+        let side = if hide { &self.hide } else { &self.keep };
+        side.iter()
             .map(|(field, values)| (*field, values.as_slice()))
     }
 
@@ -1965,7 +2063,17 @@ impl Facets {
     fn field(&self, name: &str) -> &[(String, usize)] {
         self.fields().find(|(field, _)| *field == name).unwrap().1
     }
+
+    /// The rows that stay without `field:value`.
+    #[cfg(test)]
+    pub(crate) fn stay(&self, field: &str, value: &str) -> Option<usize> {
+        let (_, values) = self.side(true).find(|(name, _)| *name == field)?;
+        values.iter().find(|(v, _)| v == value).map(|(_, n)| *n)
+    }
 }
+
+/// One field's values to keep and to hide.
+type Sides = (Vec<(String, usize)>, Vec<(String, usize)>);
 
 /// One text field's facets: each writable value with how many rows its
 /// word keeps, the most first, then by name. Also each value's notes:
@@ -1975,7 +2083,8 @@ impl Facets {
 /// A section of 1,000 PRs can have 1,000 authors, and a feed 5,000
 /// branches; the popup opens on a key (NEX-159, #845). So the count
 /// keeps its lists in flat buffers, not in one list per value.
-fn text_field<R: Fields>(rows: &[&R], field: &str) -> (Vec<(String, usize)>, ValueNotes) {
+/// The second list has the rows that stay without each value (NEX-455).
+fn text_field<R: Fields>(rows: &[&R], field: &str) -> (Sides, ValueNotes) {
     // Each distinct value once, numbered in the order the rows give them,
     // each (value, row) pair in the order of the rows, and each row's note
     // with its value.
@@ -2014,6 +2123,14 @@ fn text_field<R: Fields>(rows: &[&R], field: &str) -> (Vec<(String, usize)>, Val
         "repo" | "org" | "check" => Some(whole_holders(&values)),
         _ => Some(holders(&values)),
     };
+    // The rows that stay without a value that none has. The others do not
+    // know: a list GitHub cut can hold any value.
+    let none = Needle {
+        text: NO_VALUE.to_owned(),
+        case_sensitive: true,
+    };
+    let sure: Vec<bool> = rows.iter().map(|r| r.lacks(field, &none)).collect();
+    let all_sure = sure.iter().filter(|s| **s).count();
     let mut counted = vec![usize::MAX; rows.len()];
     let mut out = Vec::new();
     for (i, value) in values.iter().enumerate() {
@@ -2021,17 +2138,25 @@ fn text_field<R: Fields>(rows: &[&R], field: &str) -> (Vec<(String, usize)>, Val
             continue;
         }
         let held = held.as_ref().map_or(std::slice::from_ref(&i), |h| h.of(i));
-        let mut count = 0;
+        let (mut count, mut gone) = (0, 0);
+        let word = R::GROUP
+            .then(|| needles(value))
+            .and_then(|n| n.into_iter().next());
         for row in held.iter().flat_map(|&j| rows_of.of(j)) {
             if counted[*row] != i {
                 counted[*row] = i;
                 count += 1;
+                let stays = word.as_ref().is_some_and(|n| rows[*row].lacks(field, n));
+                gone += usize::from(sure[*row] && !stays);
             }
         }
-        out.push(((*value).to_owned(), count));
+        out.push(((*value).to_owned(), count, all_sure - gone));
     }
     // Values are distinct, so no two entries are equal.
     out.sort_unstable_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let out = (out.into_iter())
+        .map(|(value, count, stay)| ((value.clone(), count), (value, stay)))
+        .unzip();
     let noted = Lists::new(values.len(), &noted);
     let notes = (0..values.len())
         .filter(|&i| !noted.of(i).is_empty())
@@ -2047,6 +2172,9 @@ fn text_field<R: Fields>(rows: &[&R], field: &str) -> (Vec<(String, usize)>, Val
         .collect();
     (out, notes)
 }
+
+/// A text that no value holds.
+const NO_VALUE: &str = "\u{10ffff}";
 
 /// Lists of items by key, in one buffer: no allocation per key.
 struct Lists<T> {
@@ -2249,6 +2377,25 @@ impl Tree {
     }
 }
 
+/// The values that words of `active` (quoted) hide by `head`, such as
+/// `-repo:`. A word with several choices is not one value.
+fn words_hidden(active: &[String], head: &str) -> Vec<String> {
+    (active.iter())
+        .filter_map(|w| w.strip_prefix(head))
+        .map(|v| v.trim_matches('"'))
+        .filter(|v| !v.is_empty() && !v.contains('|'))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The word that hides what `word` keeps, or the other way round.
+fn opposite(word: &str) -> String {
+    match word.strip_prefix('-') {
+        Some(keeps) => keeps.to_owned(),
+        None => format!("-{word}"),
+    }
+}
+
 /// The word a facet writes: `repo:cli/cli`, `label:"good first issue"`.
 /// Text fields match a part of their text, so `repo:cli/cli` also keeps
 /// `cli/cli-extra`; the facet's count says how many rows it keeps.
@@ -2257,9 +2404,15 @@ pub fn facet_word(field: &str, value: &str) -> String {
 }
 
 /// `line` with `word` added, or removed when it is there (NEX-159): the
-/// filter text stays the truth, and a second choice undoes the first.
+/// filter text stays the truth, and a second choice undoes the first. It
+/// takes the place of its opposite: both together keep no row (NEX-455).
 pub fn toggle_word(line: &str, word: &str) -> String {
     let mut ws: Vec<String> = words(line).iter().map(|w| quote(w)).collect();
+    let other = opposite(word);
+    if let Some(at) = ws.iter().position(|w| *w == other) {
+        ws[at] = word.to_owned();
+        return ws.join(" ");
+    }
     match ws.iter().position(|w| w == word) {
         Some(at) => {
             ws.remove(at);
@@ -3157,6 +3310,10 @@ mod tests {
             for (value, count) in values {
                 let word = facet_word(field, value);
                 assert_eq!(hits_in(&rows, &word).len(), *count, "{word}");
+                // NEX-455: and what stays when the word hides them. A
+                // value not known is on neither side.
+                let left = hits_in(&rows, &format!("-{word}")).len();
+                assert_eq!(f.stay(field, value), Some(left), "-{word}");
             }
         }
         assert_eq!(
@@ -3169,6 +3326,12 @@ mod tests {
         let line = toggle_word("", r#"label:"good first issue""#);
         assert_eq!(hits_in(&rows, &line), [90]);
         assert_eq!(toggle_word(&line, r#"label:"good first issue""#), "");
+        // NEX-455: a word and the one that hides the same rows take each
+        // other's place.
+        let line = toggle_word("fix is:bot", "-is:bot");
+        assert_eq!(line, "fix -is:bot");
+        assert_eq!(toggle_word(&line, "-is:bot"), "fix");
+        assert_eq!(toggle_word(&line, "is:bot"), "fix is:bot");
     }
 
     /// NEX-399: a value that every counted row has filters nothing, so
@@ -3202,6 +3365,27 @@ mod tests {
         let f = all.clone().narrowing("fix is:open @lena");
         assert_eq!(offered(&f, "is"), ["open"]);
         assert!(offered(&f, "org").is_empty());
+        // NEX-455: a value the filter hides has no row, and stays too.
+        let offered = |f: &Facets, field: &str| -> Vec<String> {
+            f.side(true)
+                .find(|(name, _)| *name == field)
+                .map(|(_, values)| values.iter().map(|(v, _)| v.clone()).collect())
+                .unwrap_or_default()
+        };
+        let f = all
+            .clone()
+            .narrowing(r#"-is:draft -label:"good first issue" -org:a|b"#);
+        assert_eq!(offered(&f, "is"), ["draft"]);
+        assert!(offered(&f, "label").contains(&"good first issue".to_owned()));
+        assert!(offered(&f, "org").is_empty(), "two choices are no value");
+        // Without a row too: Enter takes the word out again.
+        let f = Facets::for_rows(&rows[..0], NOW).narrowing("-author:sam -is:bot");
+        assert_eq!(offered(&f, "author"), ["sam"]);
+        assert_eq!(offered(&f, "is"), ["bot"]);
+        assert_eq!(f.stay("author", "sam"), Some(0));
+        let offered = |f: &Facets, field: &str| -> Vec<String> {
+            f.field(field).iter().map(|(v, _)| v.clone()).collect()
+        };
         let mut bots = rows.clone();
         for r in &mut bots {
             r.author_kind = AuthorKind::Bot;
@@ -3254,6 +3438,7 @@ mod tests {
                     if next(9) == 0 {
                         p.author_login = None;
                     }
+                    p.labels_whole = next(6) > 0;
                     p
                 })
                 .collect();
@@ -3299,7 +3484,11 @@ mod tests {
                         0 => PrLink::Unknown,
                         _ => PrLink::Pr(next(kinds.min(300)) as u64),
                     };
-                    let mut l = landed(i as u64, "org/api", link, LandedCi::Unknown);
+                    let ci = match next(2) {
+                        0 => LandedCi::Unknown,
+                        _ => LandedCi::Pass,
+                    };
+                    let mut l = landed(i as u64, "org/api", link, ci);
                     l.checks = (0..next(3)).map(|_| word(&mut next, kinds)).collect();
                     l.actor_login = Some(word(&mut next, kinds));
                     l

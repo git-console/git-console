@@ -7,6 +7,8 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- Tab in the `f` picker hides a value in place of keeping it: `-bot  6
+  stay` adds `-author-kind:bot` (NEX-455).
 - The first three starts of an account say where to begin: `Q shows what
   needs you, with reasons · ? lists all keys`. The line goes when you open
   either. An empty queue names `gic demo` when GitHub has no PR for you

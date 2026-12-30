@@ -12,35 +12,54 @@ pub(super) fn for_rows<'a, R: Fields + 'a>(
     now_ms: i64,
 ) -> Facets {
     let rows: Vec<_> = rows.into_iter().collect();
-    Facets(
-        R::FIELDS
+    let keep: Vec<_> = R::FIELDS
+        .iter()
+        .map(|field| {
+            let counts = match field.kind {
+                Kind::Text => text_facets(&rows, field.name),
+                Kind::Values(values) => values
+                    .iter()
+                    .filter(|value| picker_offers::<R>(field.name, value))
+                    .filter_map(|value| {
+                        let count = rows
+                            .iter()
+                            .filter(|r| r.value(field.name, value, now_ms) == Some(true))
+                            .count();
+                        (count > 0).then(|| ((*value).to_owned(), count))
+                    })
+                    .collect(),
+            };
+            (field.name, counts)
+        })
+        .collect();
+    Facets {
+        hide: R::FIELDS
             .iter()
-            .map(|field| {
-                let counts = match field.kind {
-                    Kind::Text => text_facets(&rows, field.name),
-                    Kind::Values(values) => values
+            .zip(&keep)
+            .map(|(field, (name, values))| {
+                let stay = |value: &str| match field.kind {
+                    Kind::Text => {
+                        let word = &needles(value)[0];
+                        rows.iter().filter(|r| r.lacks(name, word)).count()
+                    }
+                    Kind::Values(_) => rows
                         .iter()
-                        .filter(|value| picker_offers::<R>(field.name, value))
-                        .filter_map(|value| {
-                            let count = rows
-                                .iter()
-                                .filter(|r| r.value(field.name, value, now_ms) == Some(true))
-                                .count();
-                            (count > 0).then(|| ((*value).to_owned(), count))
-                        })
-                        .collect(),
+                        .filter(|r| r.lacks_value(name, value, now_ms))
+                        .count(),
                 };
-                (field.name, counts)
+                let values = values.iter().map(|(v, _)| (v.clone(), stay(v)));
+                (*name, values.collect())
             })
             .collect(),
-        R::FIELDS
+        keep,
+        notes: R::FIELDS
             .iter()
             .filter(|field| field.kind == Kind::Text)
             .map(|field| (field.name, text_notes(&rows, field.name)))
             .filter(|(_, notes)| !notes.is_empty())
             .collect(),
-        rows.len(),
-    )
+        all: rows.len(),
+    }
 }
 
 fn text_notes<R: Fields>(rows: &[&R], field: &str) -> std::collections::HashMap<String, String> {

@@ -490,8 +490,19 @@ to the `/` text, or removes it when marked. The `/` text remains the filter;
 background update changes the counts. Enter and Esc both remember the
 chosen value for the next open; typed text does not return. These operations
 use only rows in memory. A key never reads the cache or the host.
-The picker also opens when no row passes the filter. It shows no values;
-Esc closes it, and a second Esc clears the filter.
+
+Tab turns the picker around, and Tab again turns it back. Each
+value then stands for its negated term, with the rows that stay without
+it: `-bot  6 stay` adds `-author-kind:bot`. A row whose value is not
+known does not stay, as in `/`. In activity's By PR, a PR stays while
+another of its events passes. In `:next` both counts include the rows of
+YOUR ISSUES. A term takes the place of its opposite in the `/` text. A
+value that the `/` text hides is offered on this side, marked, so Enter
+can take its term out. Each open starts with the terms that keep.
+
+The picker also opens when no row passes the filter. It shows only the
+values whose terms are in the `/` text; Esc closes it, and a second Esc
+clears the filter.
 
 `s` in the list opens the orders: `updated` (newest update
 first, the default), `created` (oldest first), `size` (most lines

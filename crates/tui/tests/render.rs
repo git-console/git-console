@@ -5839,6 +5839,67 @@ fn facet_counts_follow_a_sync_while_the_popup_is_open() {
     assert!(chosen, "no row of the popup shows as chosen");
 }
 
+/// NEX-455: Tab in `f` turns each word into the one that hides its rows,
+/// with the count that stays. The chosen value stays chosen; Enter adds the
+/// word, and takes it out again although no row has the value now.
+#[test]
+fn tab_in_the_picker_hides_a_value() {
+    let mut h = facets("kind:bot");
+    let screen = h.screen(120, 30);
+    assert!(screen.contains("›   bot  1 "), "{screen}");
+    h.press(KeyCode::Tab);
+    let screen = h.screen(120, 30);
+    assert!(screen.contains("hide by value"), "{screen}");
+    assert!(screen.contains("›   -bot  6 stay"), "{screen}");
+    h.press(KeyCode::Enter);
+    let screen = h.screen(200, 20);
+    assert_eq!(numbers_on(&screen), [4812, 9921, 4807, 1204, 57, 2210]);
+    assert!(screen.contains("/[-author-kind:bot] (6 of 7)"), "{screen}");
+    // Only the hide side lists the bots now: Tab moves the rows, and the
+    // chosen value stays chosen both ways.
+    h.press(KeyCode::Char('f'));
+    for _ in 0..40 {
+        if h.screen(120, 30).contains("›   org/billing  1 ") {
+            break;
+        }
+        h.press(KeyCode::Down);
+    }
+    h.press(KeyCode::Tab);
+    let screen = h.screen(120, 30);
+    assert!(screen.contains("›   -org/billing  5 stay"), "{screen}");
+    h.press(KeyCode::Tab);
+    let screen = h.screen(120, 30);
+    assert!(screen.contains("›   org/billing  1 "), "{screen}");
+    h.press(KeyCode::Esc);
+    // It opens again on that value, though a hidden one is above it.
+    h.press(KeyCode::Char('f'));
+    let screen = h.screen(120, 30);
+    assert!(screen.contains("›   org/billing  1 "), "{screen}");
+    h.press(KeyCode::Esc);
+    // It opens with the words that keep; the hidden value is under Tab.
+    h.press(KeyCode::Char('f'));
+    type_text(&mut h, "kind:bot");
+    assert!(h.screen(120, 30).contains("Nothing to filter by."));
+    h.press(KeyCode::Tab);
+    let screen = h.screen(120, 30);
+    assert!(
+        screen.contains("›   -bot  6 stay") || screen.contains("› ✓ -bot  6 stay"),
+        "{screen}"
+    );
+    h.press(KeyCode::Enter);
+    assert_eq!(numbers_on(&h.screen(200, 20)).len(), 7);
+    for (name, icons, w, ht) in [
+        ("80x24", IconSet::Unicode, 80, 24),
+        ("200x50", IconSet::Unicode, 200, 50),
+        ("ascii_80x24", IconSet::Ascii, 80, 24),
+    ] {
+        let mut h = Harness::new(icons).with(normal());
+        h.press(KeyCode::Char('f'));
+        h.press(KeyCode::Tab);
+        insta::assert_snapshot!(format!("facets_hide_{name}"), h.screen(w, ht));
+    }
+}
+
 /// NEX-399: the end of the list's `f`: the state, CI and review values,
 /// at both sizes and in ascii.
 #[test]
@@ -28191,6 +28252,36 @@ mod next_view {
         let mut h = opened(icons);
         answered(&mut h, issues_shown(), false, None);
         h
+    }
+
+    /// NEX-455: the picker counts YOUR ISSUES' rows too, as `/` does: each
+    /// count, to keep and to hide, is what the filter then says.
+    #[test]
+    fn the_picker_counts_the_issue_rows() {
+        let mut seen = 0;
+        for hide in [false, true] {
+            for at in 0..40 {
+                let mut h = with_issues(IconSet::Unicode);
+                h.press(KeyCode::Char('f'));
+                if hide {
+                    h.press(KeyCode::Tab);
+                }
+                for _ in 0..at {
+                    h.press(KeyCode::Down);
+                }
+                let screen = h.screen(200, 50);
+                let row = (screen.lines())
+                    .find_map(|l| Some(l.split_once("│›   ")?.1.split('│').next()?.trim()))
+                    .unwrap_or_else(|| panic!("{screen}"))
+                    .to_owned();
+                let (_, count) = row.trim_end_matches(" stay").rsplit_once("  ").unwrap();
+                h.press(KeyCode::Enter);
+                let screen = h.screen(200, 50);
+                assert!(screen.contains(&format!("({count} of ")), "{row}: {screen}");
+                seen += 1;
+            }
+        }
+        assert_eq!(seen, 80);
     }
 
     /// #664: the preview of an issue says "you" for its viewer's own, as
