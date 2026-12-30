@@ -504,6 +504,7 @@ mod tests {
 
     fn state(source: TagSource) -> TagState {
         TagState {
+            bare: None,
             source: Some(source),
             synced_ms: Some(READ),
             complete_from_ms: Some(FROM),
@@ -588,6 +589,7 @@ mod tests {
         assert_eq!(rhythm(&[], &state(TagSource::None)), Rhythm::NoReleases);
         assert_eq!(Rhythm::NoReleases.unknown_code(), None);
         let never = TagState {
+            bare: None,
             source: None,
             synced_ms: None,
             complete_from_ms: None,

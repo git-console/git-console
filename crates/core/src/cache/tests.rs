@@ -36,7 +36,7 @@ fn newer_than_any_step() -> i64 {
     i64::try_from(schema::STEPS.len()).unwrap() + 1
 }
 
-/// Undoes steps 109 (#879), 108 (#931), 107 (#900), 106 (#928), 105 (#908), 104
+/// Undoes steps 110 (#1016), 109 (#879), 108 (#931), 107 (#900), 106 (#928), 105 (#908), 104
 /// (#905), 103 (#904: its column; step 103 makes `change_events` again
 /// from its rows, so the table may stay) and 102 (#891): no whole flag of
 /// labels or read time of Viewed marks, no claim of a followed issue's
@@ -54,6 +54,9 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
+ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
+ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
 ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE review_wait_prs; DROP TABLE review_wait_reads;
@@ -73,6 +76,9 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
+ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
+ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
 ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
@@ -95,6 +101,9 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
+ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
+ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
 ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
@@ -119,6 +128,9 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
+ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
+ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
 ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
@@ -145,6 +157,9 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
+ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
+ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
 ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
@@ -172,6 +187,9 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
+ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
+ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
 ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
@@ -200,6 +218,9 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
+ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
+ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
 ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
@@ -230,6 +251,9 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
+ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
+ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
 ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
@@ -261,6 +285,9 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
+ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
+ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
 ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
@@ -294,6 +321,9 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
+ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
+ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
 ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
@@ -328,6 +358,9 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
+ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
+ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
 ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
@@ -366,6 +399,9 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
+ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
+ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
 ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
@@ -405,6 +441,9 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
+ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
+ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
 ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
@@ -449,6 +488,9 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
+ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
+ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
 ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
@@ -490,6 +532,9 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
+ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
+ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
 ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
@@ -533,6 +578,9 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
+ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
+ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
 ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
@@ -578,6 +626,9 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
+ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
+ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
 ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
@@ -624,6 +675,9 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
+ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
+ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
 ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
@@ -670,6 +724,9 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
+ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
+ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
 ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
@@ -718,6 +775,9 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
+ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
+ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
 ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
@@ -767,6 +827,9 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
+ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
+ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
 ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
@@ -820,6 +883,9 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
+ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
+ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
 ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
@@ -901,6 +967,9 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
+ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
+ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
 ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
@@ -989,6 +1058,9 @@ ALTER TABLE pull_requests DROP COLUMN auto_merge_enabled_ms;
 ALTER TABLE pull_requests DROP COLUMN auto_merge;
 ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_passed;
+ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
+ALTER TABLE landed_sync DROP COLUMN bare_tag;
 ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
 ALTER TABLE release_tags DROP COLUMN latest;
 DROP TABLE IF EXISTS review_wait_prs; DROP TABLE IF EXISTS review_wait_reads;
@@ -17651,6 +17723,7 @@ async fn an_old_busy_cache_reads_fast() {
                     // #662: ten releases, so each row's place, its revert
                     // and the release heads are read as a real cache's.
                     releases: Some(crate::landed::ReleasesRead::Read {
+                        bare: None,
                         source: crate::landed::TagSource::Releases,
                         tags: (1..=10i64)
                             .map(|k| crate::landed::StoredTag {
@@ -19039,6 +19112,7 @@ mod flow_rows {
             rows: vec![(oid(c), 1)],
         });
         l.releases = Some(crate::landed::ReleasesRead::Read {
+            bare: None,
             source: crate::landed::TagSource::Releases,
             tags: vec![crate::landed::StoredTag {
                 tag: crate::landed::Tag {
@@ -20013,6 +20087,7 @@ mod flow_rows {
                 .collect(),
         });
         first.releases = Some(ReleasesRead::Read {
+            bare: None,
             source: TagSource::Releases,
             tags: vec![StoredTag {
                 tag: Tag {
@@ -20127,6 +20202,7 @@ mod flow_rows {
             rows: vec![(oid('b'), 2), (oid('a'), 1)],
         });
         first.releases = Some(ReleasesRead::Read {
+            bare: None,
             source: TagSource::Releases,
             tags: vec![StoredTag {
                 tag: Tag {
@@ -20186,6 +20262,7 @@ mod flow_rows {
             rows: vec![(oid('b'), 2), (oid('a'), 1)],
         });
         first.releases = Some(ReleasesRead::Read {
+            bare: None,
             source: TagSource::Releases,
             tags: vec![StoredTag {
                 tag: Tag {
@@ -20266,6 +20343,7 @@ mod flow_rows {
             rows: vec![(oid('c'), 3), (oid('b'), 2), (oid('a'), 1)],
         });
         first.releases = Some(ReleasesRead::Read {
+            bare: None,
             source: TagSource::Releases,
             tags: vec![
                 // Published 30 s after `a` landed; `latest` moves.
@@ -20391,6 +20469,7 @@ mod flow_rows {
             rows: vec![(oid('c'), 3), (oid('b'), 2), (oid('a'), 1)],
         });
         first.releases = Some(ReleasesRead::Read {
+            bare: None,
             source: TagSource::Releases,
             tags: vec![StoredTag {
                 tag: Tag {
@@ -20508,6 +20587,7 @@ mod flow_rows {
             branch_point: None,
         };
         l.releases = Some(ReleasesRead::Read {
+            bare: None,
             source: TagSource::Releases,
             tags: vec![
                 release("v1.0.0", 'a', 10, 1, false),
@@ -20662,6 +20742,7 @@ mod flow_rows {
             rows: vec![(oid('d'), 4), (oid('c'), 3), (oid('b'), 2), (oid('a'), 1)],
         });
         read.releases = Some(ReleasesRead::Read {
+            bare: None,
             source: TagSource::Releases,
             tags: vec![
                 tag("v0.9.0", 'a', T - 570_000, 1),
@@ -20874,6 +20955,7 @@ mod flow_rows {
             rows: vec![(oid('c'), 3), (oid('b'), 2), (oid('a'), 1)],
         });
         read.releases = Some(ReleasesRead::Read {
+            bare: None,
             source: TagSource::Releases,
             tags: vec![
                 tag("v0.9.0", 'a', T - 570_000, 1),
@@ -21033,6 +21115,7 @@ mod flow_rows {
             rows: vec![(oid('d'), 4), (oid('c'), 3), (oid('b'), 2), (oid('a'), 1)],
         });
         read.releases = Some(ReleasesRead::Read {
+            bare: None,
             source: TagSource::Releases,
             tags: vec![StoredTag {
                 tag: Tag {
@@ -21266,6 +21349,7 @@ mod flow_rows {
             branch_point: None,
         };
         read.releases = Some(ReleasesRead::Read {
+            bare: None,
             source: TagSource::Releases,
             tags: vec![
                 tag("v2.0.0-rc.1", 'a', T - 570_000, 1, false),
@@ -21402,6 +21486,7 @@ mod flow_rows {
             branch_point: None,
         };
         read.releases = Some(ReleasesRead::Read {
+            bare: None,
             source: TagSource::Releases,
             tags: vec![
                 tag("v0.2.0-beta.1", 'a', T - 300_000, 1),
@@ -21551,6 +21636,7 @@ mod flow_rows {
                 .collect(),
         });
         read.releases = Some(ReleasesRead::Read {
+            bare: None,
             source: TagSource::Releases,
             tags: vec![StoredTag {
                 tag: Tag {
@@ -21595,6 +21681,106 @@ mod flow_rows {
                 (32, Ship::Reverted, Some(0)),
             ]
         );
+    }
+
+    /// #1016: a plain tag beside the releases is stored with the read of
+    /// them, placed by the chain, and goes with the next read that finds
+    /// none. The landing of a PR says where the stored events are whole:
+    /// from their start to the older of the two reads' starts.
+    #[tokio::test]
+    async fn a_plain_tag_is_stored_with_the_releases() {
+        use crate::landed::{ChainUpdate, Release, ReleasesRead, Tag, TagSource};
+        let main = "refs/heads/main";
+        let events = vec![ev(20, "push", main, 'a'), ev(19, "push", main, 'b')];
+        let (_dir, cache) = setup("landed-bare-tag", events).await;
+        let tag = |name: &str, c: char| Tag {
+            name: name.into(),
+            commit_oid: oid(c),
+            at_ms: T - 60_000,
+            prerelease: false,
+            latest: false,
+        };
+        let read = |bare: Option<Tag>| {
+            let mut read = landed(
+                vec![
+                    commit(20, 'a', 0, PrLink::Pr(5), Some("Five")),
+                    commit(19, 'b', 0, PrLink::None, None),
+                ],
+                &[20, 19],
+                vec![],
+            );
+            read.chain = Some(ChainUpdate {
+                reset: true,
+                cut_above: None,
+                rows: vec![(oid('b'), 1), (oid('a'), 2)],
+            });
+            read.releases = Some(ReleasesRead::Read {
+                source: TagSource::Releases,
+                tags: vec![],
+                complete_from_ms: 0,
+                only_prereleases: false,
+                bare,
+            });
+            read
+        };
+        // `b` is in 0.10.5, `a` is above it.
+        let store = async |bare| {
+            cache.record_landed(read(bare), T, T).await.unwrap();
+            let conn = Connection::open(cache.path()).unwrap();
+            let state = read::tag_state(&conn, 1).unwrap();
+            let of = |seq| crate::landed::first_release(Some(seq), T - 30_000, T, &[], &state);
+            (of(1), of(2), state.bare.map(|b| (b.name, b.seq)))
+        };
+        let known = (
+            Release::Unknown,
+            Release::NotYet,
+            Some(("0.10.5".into(), Some(1))),
+        );
+        assert_eq!(store(Some(tag("0.10.5", 'b'))).await, known);
+        assert_eq!(store(None).await, (Release::NotYet, Release::NotYet, None));
+
+        let id = ngt_proto::PrId {
+            host: Host::github_com(),
+            repo_db_id: 1,
+            number: 5,
+        };
+        let conn = Connection::open(cache.path()).unwrap();
+        let whole = || read::pr_landing(&conn, &id, None).unwrap().whole;
+        let stored: (Option<i64>, i64) = conn
+            .query_row(
+                "SELECT complete_since_ms, last_success_ms FROM event_sync",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(whole(), stored.0.map(|from| (from, stored.1.min(T))));
+        conn.execute("UPDATE event_sync SET complete_since_ms = 7", [])
+            .unwrap();
+        assert_eq!(whole(), Some((7, stored.1.min(T))));
+        // A landing that is not mapped to its commits is not known: only
+        // what merged after it is held whole.
+        let at = |id: u64| -> i64 {
+            conn.query_row(
+                "SELECT occurred_at_ms FROM events WHERE event_key = ?1",
+                [format!("activity:{id}")],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        conn.execute(
+            "UPDATE landed_events SET state = 'unreached' WHERE event_key = 'activity:19'",
+            [],
+        )
+        .unwrap();
+        assert_eq!(whole(), Some((at(19) + 1, stored.1.min(T))));
+        conn.execute_batch(
+            "UPDATE landed_events SET state = 'done';
+             DELETE FROM landed_events WHERE event_key = 'activity:20';",
+        )
+        .unwrap();
+        assert_eq!(whole().map(|(from, _)| from), Some(at(20) + 1));
+        conn.execute("DELETE FROM event_sync", []).unwrap();
+        assert_eq!(whole(), None);
     }
 
     /// NEX-422 follow-up (L-B): a revert is `reverted` only when every
@@ -21645,6 +21831,7 @@ mod flow_rows {
                 .collect(),
         });
         read.releases = Some(ReleasesRead::Read {
+            bare: None,
             source: TagSource::Releases,
             tags: vec![StoredTag {
                 tag: Tag {
@@ -21683,8 +21870,10 @@ mod flow_rows {
         assert_eq!(
             ships,
             [
-                (50, not_known.clone(), Some(0)),
-                (51, not_known, Some(0)),
+                (50, not_known, Some(0)),
+                // PR #6 merged last before the issue closed (#1016): what
+                // became of #5 does not matter.
+                (51, in_v1.clone(), Some(1)),
                 // Every commit after `e` was read: a clean revert.
                 (52, Ship::Reverted, Some(0)),
                 (53, in_v1, Some(1)),
@@ -21744,6 +21933,7 @@ mod flow_rows {
             (oid('b'), RevertRead::None),
         ];
         read.releases = Some(ReleasesRead::Read {
+            bare: None,
             source: TagSource::Releases,
             tags: vec![StoredTag {
                 tag: Tag {
@@ -22737,6 +22927,7 @@ mod flow_rows {
             let runs = vec![run(1, 1, "CI", 'b', "success", 1)];
             let mut read = listed(landed(commits, &[21], runs), T - 40 * DAY);
             read.releases = Some(ReleasesRead::Read {
+                bare: None,
                 source,
                 tags,
                 complete_from_ms: 0,
@@ -22869,6 +23060,7 @@ mod flow_rows {
             rows: vec![(oid('b'), 1)],
         });
         read.releases = Some(ReleasesRead::Read {
+            bare: None,
             source: TagSource::Releases,
             tags: vec![StoredTag {
                 tag: Tag {
@@ -22953,6 +23145,7 @@ mod flow_rows {
             let runs = vec![run(1, 1, "CI", 'b', "success", 1)];
             let mut read = listed(landed(commits, &[21], runs), T - 40 * DAY);
             read.releases = Some(ReleasesRead::Read {
+                bare: None,
                 source: TagSource::Releases,
                 tags,
                 complete_from_ms: 0,
@@ -23073,6 +23266,7 @@ mod flow_rows {
                 })
                 .collect();
             read.releases = Some(ReleasesRead::Read {
+                bare: None,
                 source: TagSource::Releases,
                 tags,
                 complete_from_ms: 0,
@@ -23212,6 +23406,7 @@ mod flow_rows {
                     })
                     .collect();
                 read.releases = Some(ReleasesRead::Read {
+                    bare: None,
                     source: TagSource::Releases,
                     tags,
                     complete_from_ms: 0,
@@ -23878,6 +24073,7 @@ mod flow_rows {
         });
         let place = rows.iter().position(|c| *c == tag).unwrap() as i64 + 1;
         read.releases = Some(ReleasesRead::Read {
+            bare: None,
             source: TagSource::Releases,
             tags: vec![StoredTag {
                 tag: Tag {
@@ -24309,6 +24505,7 @@ mod flow_rows {
                 .collect(),
         });
         read.releases = Some(ReleasesRead::Read {
+            bare: None,
             source: TagSource::Releases,
             tags: vec![StoredTag {
                 tag: Tag {
@@ -25160,6 +25357,7 @@ mod flow_rows {
                 .map(|c| (oid(c), reverts(c)))
                 .collect();
             read.releases = Some(ReleasesRead::Read {
+                bare: None,
                 source: TagSource::Releases,
                 tags: case
                     .tags
@@ -25304,6 +25502,7 @@ mod flow_rows {
             rows: vec![(oid('c'), 3), (oid('b'), 2), (oid('a'), 1)],
         });
         read.releases = Some(ReleasesRead::Read {
+            bare: None,
             source: TagSource::Releases,
             tags: vec![StoredTag {
                 tag: Tag {
@@ -25665,6 +25864,7 @@ mod flow_rows {
                 .collect(),
         });
         let tags = |source, base_seq| ReleasesRead::Read {
+            bare: None,
             source,
             tags: match source {
                 TagSource::None => vec![],
@@ -26813,6 +27013,7 @@ mod flow_rows {
             branch_point: None,
         };
         l.releases = Some(ReleasesRead::Read {
+            bare: None,
             source: TagSource::Releases,
             tags: vec![tag("v1", 'p', 4, 30), tag("v2", 'r', 23, 19)],
             complete_from_ms: 0,
@@ -29415,6 +29616,7 @@ mod flow_rows {
         });
         l.reverts.read = vec![(oid('b'), crate::landed::RevertRead::None)];
         l.releases = Some(ReleasesRead::Read {
+            bare: None,
             source: TagSource::Releases,
             tags: vec![],
             complete_from_ms: 0,
@@ -29454,6 +29656,7 @@ mod flow_rows {
         });
         l.reverts.read = vec![(oid('b'), crate::landed::RevertRead::None)];
         l.releases = Some(ReleasesRead::Read {
+            bare: None,
             source: TagSource::Releases,
             tags: vec![],
             complete_from_ms: 0,
@@ -29817,6 +30020,7 @@ mod flow_rows {
             .map(|c| (oid(c), crate::landed::RevertRead::None))
             .into();
         l.releases = Some(ReleasesRead::Read {
+            bare: None,
             source: TagSource::Releases,
             tags: vec![],
             complete_from_ms: 0,
@@ -30274,6 +30478,7 @@ mod flow_rows {
             .map(|c| (oid(c), crate::landed::RevertRead::None))
             .into();
         l.releases = Some(ReleasesRead::Read {
+            bare: None,
             source: TagSource::Releases,
             tags: vec![],
             complete_from_ms: 0,
@@ -38636,6 +38841,34 @@ mod triage {
             .unwrap_or_default()
     }
 
+    /// Issues of a repo with no good read show as read when they were seen.
+    /// ngt does not store this state itself; a debug build panicked on it.
+    #[tokio::test]
+    async fn a_repo_with_no_good_read_yet_shows_its_issues() {
+        let dir = Dir::new("triage-no-good-read");
+        let cache = Cache::open(&dir.0, &owner(1, "no-good-read")).unwrap();
+        cache
+            .record_triage_repos(vec![repo(7, "WRITE")], NOW - 10)
+            .await
+            .unwrap();
+        let first = read(vec![open(7, 1, "Tax ID missing on PDF")], true);
+        cache
+            .record_triage_read(7, NOW - 5, NOW - 4, first)
+            .await
+            .unwrap();
+        cache
+            .call(|conn| {
+                conn.execute_batch("DELETE FROM sync_state")
+                    .map_err(|e| Error::cache("test", e))
+            })
+            .await
+            .unwrap();
+        let q = cache.triage_queue(ask(vec![7])).await.unwrap();
+        assert_eq!(numbers(&q, Lane::New), [1]);
+        let row = q.rows().next().unwrap();
+        assert_eq!(row.known, crate::triage::Known::Current);
+    }
+
     /// A repo's read stores its issues, membership and facts in one
     /// transaction, and the queue judges them; a repo the viewer cannot
     /// triage shows no rows. A failed read keeps the rows and says why; an
@@ -43007,6 +43240,9 @@ fn step_103_keeps_the_change_log_and_its_sequence() {
          ALTER TABLE pull_requests DROP COLUMN auto_merge;
          ALTER TABLE landed_sync DROP COLUMN tip_read_ms; ALTER TABLE landed_sync DROP COLUMN tip_at_ms;
          ALTER TABLE landed_commits DROP COLUMN rollup_passed;
+         ALTER TABLE landed_sync DROP COLUMN bare_tag_ms;
+         ALTER TABLE landed_sync DROP COLUMN bare_tag_oid;
+         ALTER TABLE landed_sync DROP COLUMN bare_tag;
          ALTER TABLE landed_sync DROP COLUMN tags_only_prereleases;
          ALTER TABLE release_tags DROP COLUMN latest;",
     )

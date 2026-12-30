@@ -207,6 +207,7 @@ pub fn one(pr: &MergedPr) -> One {
         life: Some(&life),
         landing: None,
         base: None,
+        merged_at_ms: None,
         now_ms: pr.merged_at_ms,
     });
     let ready = j.stage(Kind::Ready);

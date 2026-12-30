@@ -121,7 +121,11 @@ config error.
   has stored releases and none holds it yet; nothing when the repo has
   no releases or the chain is not known. Other tags: `not planned`,
   `duplicate`, `moved`, `blocked`, `agent` (the fix PR is a bot's).
-  Built (NEX-422, `issues::ship_placed`): the fix is the first merged PR,
+  Built (NEX-422, `issues::ship_placed`): the fix of a closed issue is
+  the last PR merged up to its close (#1016; before, the first merged: an
+  issue opened again and fixed by a later PR then named the release of the
+  first, microsoft/vscode#329316). When all merged after the close (a
+  backport), and for an open issue, it is the first merged PR. It is
   placed against its repo's releases as Landed places a landed commit
   (`landed::first_release`: its number on the stored first-parent
   chain, its landing's time and when ngt read it). A merge commit Landed
@@ -130,8 +134,9 @@ config error.
   why it is not known. A merge commit that a stored commit of its repo
   reverts (NEX-69) below its release's place is in no release: the tag
   is `reverted` (notable), and the preview says "merged, but its merge
-  was reverted". When another merged PR was read, the next one by merge
-  time is placed instead (a fix reverted, then landed again). The first
+  was reverted". When another merged PR was read, the next one is placed
+  instead: for a closed issue back in time, then those merged after the
+  close, else by merge time (a fix reverted, then landed again). The first
   release published that holds the fix and no revert of it keeps the
   fix (#662): the
   tags are `in vX` and `reverted`, the preview says `in v1.0 · reverted
@@ -283,7 +288,9 @@ once; in the Triage tab decisions are staged (see Triage). Keys go into
   its open threads and "3 commits since v5.2.1" are not read for issues
   yet: the Fix line says CI failing, the Ship line `merged, not released`.
 - **Journey** is `issue_journey::of`, drawn as the PR's (NEX-385):
-  first reply is `first_reply` (only when the read reaches the first
+  first reply is `first_reply` (a member by the association GitHub shows,
+  or a person who labelled, assigned or typed the issue, since a hidden
+  membership reads as `CONTRIBUTOR`, #1016; only when the read reaches the first
   comment: GitHub's count above the comments held makes it not known);
   triaged is the first label, assignee or type a person who is not the
   reporter set (GitHub lets only people with triage access do that; a

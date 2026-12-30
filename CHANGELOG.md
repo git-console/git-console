@@ -3054,6 +3054,21 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- ngt no longer says "ready to merge" when a newer read of the list says
+  that the PR conflicts (#1016).
+- "Not released" and "N commits wait since v1.2" are not said when a plain
+  tag named like the repo's releases may hold the change (#1016): a repo
+  can ship by tags and leave its GitHub Releases behind (rust-random/rand
+  `0.10.5`). The release is then not known.
+- "Merged into another branch" needs a read of the default branch around
+  the merge that does not hold the PR (#1016). A layer of a stack, and a PR
+  from before the default branch was renamed, are now not known when ngt
+  did not read that far back.
+- An issue that was opened again takes its release from the last PR merged
+  before it closed, not from the first one (#1016).
+- "No member reply yet" is not said when a person who labelled or assigned
+  the issue replied (#1016): GitHub shows a member who hides the
+  membership as a contributor.
 - Windows: every command ended with "overflowed its stack" in a debug
   build. The main thread there has 1 MiB, and the commands need 2 to
   3 MiB. The Windows binary now has 8 MiB, as macOS and Linux give

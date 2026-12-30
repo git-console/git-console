@@ -3148,6 +3148,7 @@ mod journey_line {
             })
             .collect();
         let state = TagState {
+            bare: None,
             source: Some(TagSource::Releases),
             synced_ms: Some(READ),
             complete_from_ms: Some(READ - 31 * DAY),
@@ -21379,6 +21380,7 @@ mod landed_view {
             })
             .collect();
         let state = TagState {
+            bare: None,
             source: Some(TagSource::Releases),
             synced_ms: Some(read),
             complete_from_ms: Some(read - 31 * DAY),
@@ -58964,6 +58966,7 @@ mod following_tab {
             })
             .collect();
         let state = TagState {
+            bare: None,
             source: Some(TagSource::Releases),
             synced_ms: Some(READ),
             complete_from_ms: Some(READ - 31 * DAY),

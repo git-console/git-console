@@ -7165,6 +7165,7 @@ mod golden {
             })
             .collect();
         let state = TagState {
+            bare: None,
             source: Some(TagSource::Releases),
             synced_ms: Some(read),
             complete_from_ms: Some(read - 31 * DAY),
@@ -9049,6 +9050,7 @@ mod golden {
                 })
                 .collect();
             let held = crate::landed::TagState {
+                bare: None,
                 source: Some(crate::landed::TagSource::Releases),
                 synced_ms: Some(31 * day),
                 complete_from_ms: Some(0),

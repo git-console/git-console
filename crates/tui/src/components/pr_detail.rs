@@ -2244,6 +2244,7 @@ impl PrDetailView {
             state: p.state,
             author: p.author_login.as_deref(),
             life: Some(life),
+            merged_at_ms: None,
             landing: self.landing.as_ref(),
             base,
             now_ms: ctx.now_ms,

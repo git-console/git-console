@@ -3205,6 +3205,7 @@ mod conversation_tests {
             };
             let author = cut.author.map(|a| a.login);
             journey::of(&journey::Input {
+                merged_at_ms: None,
                 created_at_ms: at(&cut.created_at),
                 state: PrState::Merged,
                 author: author.as_deref(),
@@ -3488,6 +3489,7 @@ mod conversation_tests {
         );
         // The Journey line's first review (NEX-385) is the same one.
         let journey = ngt_core::journey::of(&ngt_core::journey::Input {
+            merged_at_ms: None,
             created_at_ms: opened,
             state: ngt_proto::PrState::Merged,
             author: author.as_deref(),

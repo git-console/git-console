@@ -456,8 +456,14 @@ pub fn waits(facts: Option<&MergeFacts>, cx: &Context<'_>) -> (Verdict, Vec<Bloc
     }
     match f.state.as_deref() {
         // GitHub no longer says DRAFT: a draft reads CLEAN or UNSTABLE when
-        // no rule blocks it (NEX-180), and cannot merge.
-        Some("CLEAN" | "HAS_HOOKS" | "UNSTABLE") if cx.is_draft => {
+        // no rule blocks it (NEX-180), and cannot merge. `mergeable` can be
+        // of a newer read than the state (`of`): GitHub never says CLEAN
+        // beside a conflict, so the state is then the old fact (#1016). It
+        // does say CLEAN beside CHANGES_REQUESTED, where no rule asks for a
+        // review (75 of 409 public PRs, 2026-12-30): ready stays ready.
+        Some("CLEAN" | "HAS_HOOKS" | "UNSTABLE")
+            if cx.is_draft || f.mergeable.as_deref() == Some("CONFLICTING") =>
+        {
             (Verdict::Blocked, blockers(f, cx))
         }
         Some("CLEAN" | "HAS_HOOKS" | "UNSTABLE") => (Verdict::Ready, Vec::new()),
@@ -942,6 +948,27 @@ mod tests {
                 (Verdict::Blocked, vec![Blocker::Draft]),
                 "{s}"
             );
+        }
+    }
+
+    /// #1016: a list read after the detail says that the PR conflicts now.
+    /// The stored CLEAN is older: never "ready to merge". Changes requested
+    /// change nothing: GitHub says both in one answer.
+    #[test]
+    fn a_newer_conflict_ends_ready() {
+        for s in ["CLEAN", "UNSTABLE", "HAS_HOOKS"] {
+            let mut f = facts(s, &[]);
+            f.mergeable = Some("CONFLICTING".into());
+            assert_eq!(
+                waits(Some(&f), &Context::default()),
+                (Verdict::Blocked, vec![Blocker::Conflicts]),
+                "{s}"
+            );
+            let asked = Context {
+                review: Some(Some(ReviewDecision::ChangesRequested)),
+                ..Context::default()
+            };
+            assert_eq!(waits(Some(&facts(s, &[])), &asked).0, Verdict::Ready);
         }
     }
 

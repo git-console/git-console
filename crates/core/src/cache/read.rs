@@ -2994,6 +2994,7 @@ fn standing_details(
             summary: pr,
             detail,
             landing: None,
+            merged_at_ms: None,
             now_ms,
         };
         if detail.is_some() && crate::standing::reads_checks(&facts) {
@@ -3308,6 +3309,7 @@ fn next_standings(
                 summary: pr,
                 detail,
                 landing,
+                merged_at_ms: None,
                 now_ms,
             })
         };
@@ -3930,6 +3932,7 @@ pub(super) fn pr_waits_for_review(
                 summary,
                 detail: detail.as_ref(),
                 landing: landing.as_ref(),
+                merged_at_ms: None,
                 now_ms,
             });
             Ok(crate::review_wait::waits(standing.stage, decision))
@@ -5122,6 +5125,7 @@ fn followed_pr_of(
             summary: &pr,
             detail: detail.as_ref(),
             landing: landing.as_ref(),
+            merged_at_ms: None,
             now_ms,
         })
     });
@@ -5496,16 +5500,15 @@ pub(super) fn pr_landing_in(
         facts,
         Streaks::All,
     )?;
-    let (branch, read_ms, releases_read_ms) = conn
-        .query_row(
-            "SELECT branch, last_success_ms, tags_success_ms FROM landed_sync
-             WHERE repo_db_id = ?1",
-            [repo],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .optional()
+    let sync = conn
+        .prepare_cached(LANDED_SYNCS_SQL)
+        .and_then(|mut s| {
+            let repos = format!("[{repo}]");
+            s.query_row([repos], |r| Ok(landed_sync_row(r)?.1))
+                .optional()
+        })
         .map_err(|e| Error::cache("read landed sync", e))?
-        .unwrap_or((None, None, None));
+        .unwrap_or_default();
     // The newest commit's rollup: no landed row holds it.
     let rollup = match commits.first() {
         Some(tip) => conn
@@ -5521,10 +5524,11 @@ pub(super) fn pr_landing_in(
     };
     Ok(crate::landed::PrLanding {
         commits,
-        branch,
-        synced: read_ms.is_some(),
-        read_ms,
-        releases_read_ms,
+        branch: sync.branch,
+        synced: sync.read_ms.is_some(),
+        read_ms: sync.read_ms,
+        whole: sync.whole,
+        releases_read_ms: sync.releases_read_ms,
         rollup,
         rhythm: None,
         unreleased: None,
@@ -5552,8 +5556,39 @@ pub(super) const PR_LANDINGS_FILTER: &str = "WHERE c.rowid IN (
 
 /// The landed sync of each repo of `?1`, a JSON list of repo IDs, as
 /// `pr_landing_in` reads it.
-const LANDED_SYNCS_SQL: &str = "SELECT s.repo_db_id, s.branch, s.last_success_ms, s.tags_success_ms
-     FROM json_each(?1) j CROSS JOIN landed_sync s ON s.repo_db_id = j.value";
+const LANDED_SYNCS_SQL: &str =
+    "SELECT s.repo_db_id, s.branch, s.last_success_ms, s.tags_success_ms,
+            max(e.complete_since_ms, coalesce(
+              (SELECT u.occurred_at_ms + 1 FROM events u
+               LEFT JOIN landed_events l ON l.event_key = u.event_key
+               WHERE u.repo_db_id = s.repo_db_id
+                 AND u.git_ref = 'refs/heads/' || s.branch
+                 AND u.kind IN ('push', 'pr_merge', 'merge_queue_merge', 'force_push')
+                 AND (l.state IS NULL OR l.state = 'unreached')
+               ORDER BY u.occurred_at_ms DESC LIMIT 1), 0)),
+            min(s.last_success_ms, e.last_success_ms)
+     FROM json_each(?1) j CROSS JOIN landed_sync s ON s.repo_db_id = j.value
+     LEFT JOIN event_sync e ON e.repo_db_id = s.repo_db_id";
+
+/// A row of `LANDED_SYNCS_SQL`, as `PrLanding` holds it.
+#[derive(Clone, Default)]
+struct LandedSync {
+    branch: Option<String>,
+    read_ms: Option<i64>,
+    releases_read_ms: Option<i64>,
+    whole: Option<(i64, i64)>,
+}
+
+fn landed_sync_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<(i64, LandedSync)> {
+    let (from, to): (Option<i64>, Option<i64>) = (r.get(4)?, r.get(5)?);
+    let sync = LandedSync {
+        branch: r.get(1)?,
+        read_ms: r.get(2)?,
+        releases_read_ms: r.get(3)?,
+        whole: from.zip(to),
+    };
+    Ok((r.get(0)?, sync))
+}
 
 /// The rollup of each commit of `?1`, a JSON list of `[repo ID, oid]`,
 /// as `pr_landing_in` reads a tip's.
@@ -5631,16 +5666,10 @@ pub(super) fn pr_landings_in(
             commits[*last].push(row);
         }
     }
-    type SyncRow = (Option<String>, Option<i64>, Option<i64>);
     let repos = serde_json::to_string(&repos).expect("integers serialize");
-    let syncs: HashMap<i64, SyncRow> = conn
+    let syncs: HashMap<i64, LandedSync> = conn
         .prepare_cached(LANDED_SYNCS_SQL)
-        .and_then(|mut s| {
-            s.query_map([repos], |r| {
-                Ok((r.get(0)?, (r.get(1)?, r.get(2)?, r.get(3)?)))
-            })?
-            .collect()
-        })
+        .and_then(|mut s| s.query_map([repos], landed_sync_row)?.collect())
         .map_err(|e| Error::cache("read landed sync", e))?;
     // The newest commit's rollup: no landed row holds it.
     let mut tips: Vec<(u64, &str)> = (commits.iter())
@@ -5677,7 +5706,7 @@ pub(super) fn pr_landings_in(
     let mut out = Vec::with_capacity(wanted.len());
     for (&(id, _), commits) in wanted.iter().zip(commits) {
         let repo = to_i64(id.repo_db_id, "repo ID")?;
-        let (branch, read_ms, releases_read_ms) = syncs.get(&repo).cloned().unwrap_or_default();
+        let sync = syncs.get(&repo).cloned().unwrap_or_default();
         let rollup = match commits.first() {
             Some(tip) => (rollups.get(&(tip.repo_db_id, tip.oid.clone())).copied())
                 .ok_or_else(|| Error::Internal("a landing's tip has no landed row".into()))?,
@@ -5685,10 +5714,11 @@ pub(super) fn pr_landings_in(
         };
         out.push(PrLanding {
             commits,
-            branch,
-            synced: read_ms.is_some(),
-            read_ms,
-            releases_read_ms,
+            branch: sync.branch,
+            synced: sync.read_ms.is_some(),
+            read_ms: sync.read_ms,
+            whole: sync.whole,
+            releases_read_ms: sync.releases_read_ms,
             rollup,
             rhythm: None,
             unreleased: None,
@@ -11908,12 +11938,32 @@ fn oid_at_seq(conn: &Connection, repo: i64) -> impl Fn(i64) -> Result<String> + 
 
 /// Where a repo's stored releases stand (NEX-65).
 pub(super) fn tag_state(conn: &Connection, repo: i64) -> Result<crate::landed::TagState> {
-    let (source, synced_ms, complete_from_ms, only): (Option<String>, _, _, Option<bool>) = conn
+    type Row = (
+        Option<String>,
+        Option<i64>,
+        Option<i64>,
+        Option<bool>,
+        Option<crate::landed::BareTag>,
+    );
+    let (source, synced_ms, complete_from_ms, only, bare): Row = conn
         .query_row(
-            "SELECT tags_source, tags_success_ms, tags_complete_from_ms, tags_only_prereleases
-             FROM landed_sync WHERE repo_db_id = ?1",
+            "SELECT s.tags_source, s.tags_success_ms, s.tags_complete_from_ms,
+                    s.tags_only_prereleases, s.bare_tag, s.bare_tag_ms, m.seq
+             FROM landed_sync s
+             LEFT JOIN main_chain m ON m.repo_db_id = s.repo_db_id AND m.oid = s.bare_tag_oid
+             WHERE s.repo_db_id = ?1",
             [repo],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            |r| {
+                let bare = match r.get::<_, Option<String>>(4)? {
+                    Some(name) => Some(crate::landed::BareTag {
+                        name,
+                        at_ms: r.get(5)?,
+                        seq: r.get(6)?,
+                    }),
+                    None => None,
+                };
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, bare))
+            },
         )
         .optional()
         .map_err(|e| Error::cache("read release state", e))?
@@ -11927,6 +11977,7 @@ pub(super) fn tag_state(conn: &Connection, repo: i64) -> Result<crate::landed::T
         complete_from_ms,
         // Not read since #904: not known, so no claim.
         only_prereleases: only == Some(true),
+        bare,
     })
 }
 

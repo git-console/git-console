@@ -4083,6 +4083,41 @@ No CLI or MCP command starts this optional work.
       part, every row stored before the step, and a branch point not
       read yet. A list
       of git tags keeps only those in the reach, as before.
+110. A plain tag beside the releases (schema step 110, #1016).
+    ```sql
+    ALTER TABLE landed_sync ADD COLUMN bare_tag TEXT
+      CHECK (bare_tag IS NULL OR (bare_tag <> '' AND tags_source IS 'releases'));
+    ALTER TABLE landed_sync ADD COLUMN bare_tag_oid TEXT
+      CHECK ((bare_tag_oid IS NULL) = (bare_tag IS NULL)
+             AND (bare_tag_oid IS NULL
+                  OR (length(bare_tag_oid) IN (40, 64) AND bare_tag_oid NOT GLOB '*[^0-9a-f]*')));
+    ALTER TABLE landed_sync ADD COLUMN bare_tag_ms INTEGER
+      CHECK ((bare_tag_ms IS NULL) = (bare_tag IS NULL));
+    ```
+    - A repo with GitHub Releases can ship by plain tags (rust-random/rand
+      `0.10.5`, rust-lang/regex, rust-lang/rustfmt, 2026-12-30). The read
+      of releases also gets the 20 newest tags by commit time, in the same
+      query and for the same point. `landed::bare_tag` picks the newest that
+      is a stable version, is named like one of the releases (the same text
+      before the number, a `v` aside), is on no commit a release names, and
+      is not older than the oldest release read.
+    - It is never called a release: no view names it as one. A commit it may
+      hold (by its place on the stored chain; else its commit's time plus
+      10 minutes is not before the landing) has a release that is not known,
+      never `NotYet`; and what waits to ship is not known (`unplaced`, with
+      its name).
+    - Written with each good read of the releases; a read that finds none
+      clears it, a failed read keeps it.
+111. When "merged into another branch" is known (#1016). The base's name is
+    not enough: a layer of a stack lands through its top (ratatui#2872), and
+    a default branch can be renamed (cli/cli `master` to `trunk`). It is
+    said only when no landed commit is the PR's and the merge is in the time
+    Landed holds whole: from `event_sync.complete_since_ms`, or from after
+    the newest landing that is not mapped to its commits (the events go
+    back 90 days, the mapped landings 30), to a minute
+    before the older of the two last good reads (events, landings)
+    (`PrLanding::covers`). Else it is `not_landed`, not known. No column.
+
 ## Tests the implementation must have
 
 - Upsert of an unchanged title does not rewrite the FTS row; a changed title does.

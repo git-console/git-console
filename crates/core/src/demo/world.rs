@@ -1169,6 +1169,7 @@ pub fn pr_view(now: Time, number: u64) -> PrView {
     let landing = (p.state == PrState::Merged).then(|| {
         let at = LANDINGS.iter().position(|n| *n == number);
         crate::landed::PrLanding {
+            whole: None,
             commits: at.map(|at| landed_row(now, at)).into_iter().collect(),
             branch: Some("main".into()),
             synced: true,

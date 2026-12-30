@@ -80,8 +80,11 @@ pub enum State {
     None,
     /// ngt does not know.
     Unknown(Why),
-    /// The PR merged into a branch that is not the default branch: CI on
-    /// the default branch and its release do not apply.
+    /// The PR merged into a branch that is not the default branch, and
+    /// Landed, whole around the merge, holds no landing of it: CI on the
+    /// default branch and its release do not apply. The base's name alone
+    /// does not say so (#1016): a stack's layer and a PR from before the
+    /// default branch was renamed are on it.
     NotOnDefaultBranch,
     /// The repo has no release and no tag.
     NoReleases,
@@ -306,6 +309,8 @@ pub struct Input<'a> {
     pub landing: Option<&'a PrLanding>,
     /// The PR's base branch.
     pub base: Option<&'a str>,
+    /// When it merged, where the detail does not say (the Shipped census).
+    pub merged_at_ms: Option<i64>,
     pub now_ms: i64,
 }
 
@@ -322,6 +327,7 @@ pub fn of_view(pr: &crate::cache::PrView, now_ms: i64) -> Journey {
             .details
             .as_ref()
             .and_then(|d| d.base_ref.as_deref()),
+        merged_at_ms: None,
         now_ms,
     })
 }
@@ -545,7 +551,9 @@ pub fn of(input: &Input<'_>) -> Journey {
         (PrState::Merged, None) => (NOT_READ, NOT_READ),
         (PrState::Merged, Some(l)) => match l.commits.first() {
             None => {
-                let away = matches!((input.base, &l.branch), (Some(b), Some(m)) if b != m);
+                let at = life.and_then(|l| l.merged_at_ms).or(input.merged_at_ms);
+                let away = matches!((input.base, &l.branch), (Some(b), Some(m)) if b != m)
+                    && at.is_some_and(|at| l.covers(at));
                 let not = if away {
                     (State::NotOnDefaultBranch, None)
                 } else if !l.synced {
@@ -768,6 +776,7 @@ mod tests {
 
     fn input<'a>(state: PrState, life: Option<&'a Life>) -> Input<'a> {
         Input {
+            merged_at_ms: None,
             created_at_ms: 0,
             state,
             author: Some("sam-k"),
@@ -1116,11 +1125,46 @@ mod tests {
             ..Default::default()
         };
         let mut i = input(PrState::Merged, Some(&life));
-        let away = landing(vec![], "trunk", true);
+        let mut away = landing(vec![], "trunk", true);
+        away.whole = Some((9 * H, 11 * H));
         i.landing = Some(&away);
         let j = of(&i);
         assert_eq!(j.stage(Kind::CiOnBase).state, State::NotOnDefaultBranch);
         assert_eq!(j.stage(Kind::Release).state, State::NotOnDefaultBranch);
+        // #1016: the base's name alone does not say so. cli/cli's `master`
+        // became `trunk`; a stack's layer lands through its top
+        // (ratatui#2872). Merged before what Landed holds, after its last
+        // read, or in the last minute before it: not known.
+        for whole in [
+            None,
+            Some((10 * H + 1, 20 * H)),
+            Some((0, 10 * H - 1)),
+            Some((0, 10 * H + 59_999)),
+        ] {
+            let mut l = landing(vec![], "trunk", true);
+            l.whole = whole;
+            let mut i = input(PrState::Merged, Some(&life));
+            i.landing = Some(&l);
+            for stage in [Kind::CiOnBase, Kind::Release] {
+                assert_eq!(
+                    of(&i).stage(stage).state,
+                    State::Unknown(Why::NotLanded),
+                    "{whole:?}"
+                );
+            }
+        }
+        // The census gives the merge time where no detail does.
+        let mut census = input(PrState::Merged, None);
+        census.landing = Some(&away);
+        assert_eq!(
+            of(&census).stage(Kind::Release).state,
+            State::Unknown(Why::NotLanded)
+        );
+        census.merged_at_ms = Some(10 * H);
+        assert_eq!(
+            of(&census).stage(Kind::Release).state,
+            State::NotOnDefaultBranch
+        );
         let unsynced = landing(vec![], "main", false);
         i.landing = Some(&unsynced);
         assert_eq!(

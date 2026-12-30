@@ -4140,6 +4140,7 @@ fn a_pr_view_with_the_numbers_that_wait_repaints_within_budget() {
         })
         .collect();
     let state = ngt_core::landed::TagState {
+        bare: None,
         source: Some(ngt_core::landed::TagSource::Releases),
         synced_ms: Some(read),
         complete_from_ms: Some(read - 31 * DAY),
@@ -5626,6 +5627,7 @@ fn a_following_tab_with_the_numbers_that_wait_repaints_within_budget() {
         })
         .collect();
     let state = ngt_core::landed::TagState {
+        bare: None,
         source: Some(ngt_core::landed::TagSource::Releases),
         synced_ms: Some(read),
         complete_from_ms: Some(read - 31 * DAY),

@@ -248,9 +248,9 @@ pub(super) fn record_states(
 }
 
 /// What ngt knows of one member of a triage repo, and when it last read
-/// that it is open. `synced`: the repo's last good read.
+/// that it is open. `synced`: the repo's last good read. With none yet, no
+/// read can have missed the member.
 fn known_of(m: &Member, synced: Option<i64>, issue_updated: i64) -> (Known, i64) {
-    let synced = synced.unwrap_or(i64::MIN);
     // The facts are of the issue's newest update the cache holds: a later
     // read of the issue alone moves its row, never its facts. Facts with
     // no update time of their own (before schema step 87) are not known
@@ -264,11 +264,15 @@ fn known_of(m: &Member, synced: Option<i64>, issue_updated: i64) -> (Known, i64)
         }
     };
     // A time far after the read is from before the clock went back.
-    if m.last_seen_ms >= synced && m.last_seen_ms - synced <= crate::time::CLOCK_STEP_MS {
+    let seen = synced
+        .is_none_or(|at| m.last_seen_ms >= at && m.last_seen_ms - at <= crate::time::CLOCK_STEP_MS);
+    if seen {
         return (of(issue_updated), m.last_seen_ms);
     }
     match m.open {
-        Some(o) if o.sync_ms >= synced => (of(issue_updated.max(o.updated_ms)), o.read_ms),
+        Some(o) if synced.is_none_or(|at| o.sync_ms >= at) => {
+            (of(issue_updated.max(o.updated_ms)), o.read_ms)
+        }
         open => (
             Known::NotRead,
             open.map_or(m.last_seen_ms, |o| o.read_ms.max(m.last_seen_ms)),

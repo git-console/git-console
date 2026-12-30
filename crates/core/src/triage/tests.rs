@@ -1037,3 +1037,23 @@ fn a_bad_duplicate_stays_out_of_the_log() {
         assert!(!e.log_text().contains("acme-leak"), "{}", e.log_text());
     }
 }
+
+/// #1016: GitHub hides a private membership (`CONTRIBUTOR`). A person who
+/// labelled another's issue is a member, so their comment is a member's
+/// reply. Without the act, or by the reporter alone, it is not known to be.
+#[test]
+fn a_person_who_triaged_the_issue_replies_as_a_member() {
+    let i = issue(&["bug"]);
+    let opened = i.created_at_ms;
+    let words = vec![said(1, "Lena", User, "CONTRIBUTOR", opened + 2 * H)];
+    let of = |login: &str| {
+        let acts = vec![act("labeled", login, User, opened + H, Some("bug"))];
+        judge(&i, &facts(words.clone(), acts), &rules(), None, NOW).first_reply
+    };
+    let lena = FirstReply::Yes {
+        login: "Lena".into(),
+        at_ms: opened + 2 * H,
+    };
+    assert_eq!(of("lena"), lena);
+    assert_eq!(of("pia"), FirstReply::No);
+}

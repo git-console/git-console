@@ -550,21 +550,22 @@ pub(super) fn stored(now: Time, i: &Issue) -> StoredIssue {
         prs: (i.fix.iter()).map(|n| fix_pr(now, find(*n))).collect(),
     };
     // Where Landed puts the merge of the fix, as the cache asks it.
-    let (ship, ship_at) = crate::issues::ship_placed(Some(&fixes), state, |pr, _| {
-        let landing = pr_view(now, pr.number).landing;
-        match landing.as_ref().and_then(|l| l.commits.first()) {
-            Some(row) => (
-                Placement::of(row.revert, &row.release),
-                Some(row.reverted_by.clone()),
-                false,
-            ),
-            None => (
-                Placement::Release(crate::landed::Release::Unknown),
-                None,
-                false,
-            ),
-        }
-    });
+    let (ship, ship_at) =
+        crate::issues::ship_placed(Some(&fixes), state, closed.map(|c| now - c.0), |pr, _| {
+            let landing = pr_view(now, pr.number).landing;
+            match landing.as_ref().and_then(|l| l.commits.first()) {
+                Some(row) => (
+                    Placement::of(row.revert, &row.release),
+                    Some(row.reverted_by.clone()),
+                    false,
+                ),
+                None => (
+                    Placement::Release(crate::landed::Release::Unknown),
+                    None,
+                    false,
+                ),
+            }
+        });
     StoredIssue {
         id: id_of(i),
         record: IssueRecord {

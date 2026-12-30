@@ -1182,10 +1182,17 @@ impl ShipUnknown {
     }
 }
 
-/// The merged PRs whose merge commits can decide `Ship`, first merged
-/// first (their places in `f.prs`): none when GitHub links more PRs than
-/// ngt read, since which merged first is then not known.
-fn merged_in_order(f: &Fixes) -> Vec<usize> {
+/// The merged PRs whose merge commits can decide `Ship` (their places in
+/// `f.prs`), the deciding one first: none when GitHub links more PRs than
+/// ngt read, since which one decides is then not known.
+///
+/// `closed_ms`, when the issue closed: the last PR merged up to then is
+/// the fix that closed it (#1016). An issue opened again after a first
+/// fix and closed by a later one is not fixed by the first
+/// (microsoft/vscode#329316). Then the others, back in time, then those
+/// merged after the close (a backport). `None` (an open issue, or no
+/// time): first merged first.
+fn merged_in_order(f: &Fixes, closed_ms: Option<i64>) -> Vec<usize> {
     if f.more() {
         return Vec::new();
     }
@@ -1193,6 +1200,13 @@ fn merged_in_order(f: &Fixes) -> Vec<usize> {
         .filter(|i| FixState::of(&f.prs[*i]) == FixState::Merged)
         .collect();
     merged.sort_by_key(|i| (f.prs[*i].merged_at_ms.unwrap_or(i64::MAX), *i));
+    if let Some(closed) = closed_ms {
+        let by_then = merged
+            .iter()
+            .take_while(|i| f.prs[**i].merged_at_ms.is_some_and(|at| at <= closed))
+            .count();
+        merged[..by_then].reverse();
+    }
     merged
 }
 
@@ -1225,22 +1239,23 @@ pub fn ship_placement(
 /// prerelease that holds the fix is its end.
 pub type ShipLanding = (Placement, Option<RevertLink>, bool);
 
-/// Whether the fix of an issue with closing PRs `fixes` shipped. `state`:
-/// the issue's own. `landing`: where Landed's store puts a merged PR's
+/// Whether the fix of an issue with closing PRs `fixes` shipped. `state`
+/// and `closed_ms`: the issue's own, and when it closed. `landing`: where Landed's store puts a merged PR's
 /// merge commit (`ShipLanding`), with the commit that reverts it, asked
 /// only when there is one.
 ///
 /// With the place in `fixes.prs` of the PR whose merge decides it (`None`:
-/// no PR does). The first merged PR decides, unless a stored commit
-/// reverts its merge and another merged PR was read: a fix reverted and
-/// then landed again (second review of NEX-422). Then the next merged PR
+/// no PR does). The first of `merged_in_order` decides, unless a stored
+/// commit reverts its merge and another merged PR was read: a fix reverted
+/// and then landed again (second review of NEX-422). Then the next one
 /// decides; with no other, a release that came before the revert has the
 /// fix (#662). A revert that was reverted itself, or one a
-/// later commit may have undone unseen, is not known: the next merged PR
+/// later commit may have undone unseen, is not known: the next one
 /// never decides as if the first were cleanly reverted.
 pub fn ship_placed(
     fixes: Option<&Fixes>,
     state: IssueState,
+    closed_ms: Option<i64>,
     mut landing: impl FnMut(&FixPr, &str) -> ShipLanding,
 ) -> (Ship, Option<usize>) {
     use crate::landed::Release;
@@ -1258,12 +1273,12 @@ pub fn ship_placed(
     let Some(f) = fixes else {
         return unknown(ShipUnknown::NotRead);
     };
-    let merged = merged_in_order(f);
+    let merged = merged_in_order(f, closed_ms.filter(|_| state == IssueState::Closed));
     let Some(&first) = merged.first() else {
         return unknown(ShipUnknown::MoreThanRead);
     };
-    // The first merged PR whose merge no stored commit reverts. Else the
-    // first one a release holds all the same: reverted after it (#662).
+    // The first PR in that order whose merge no stored commit reverts. Else
+    // the first one a release holds all the same: reverted after it (#662).
     let mut placed = None;
     let mut shipped = None;
     for &at in &merged {
@@ -1326,6 +1341,10 @@ pub fn ship_placed(
 /// The first reply of a member to an issue (NEX-422: the preview's
 /// Reply): a comment by the repo's owner, a member or a collaborator
 /// (`authorAssociation`) that is a person's, not the reporter's own.
+/// GitHub shows the association only as far as the reader may see it: a
+/// member who hides the membership reads as `CONTRIBUTOR` or `NONE`. One
+/// who labelled, assigned or typed the issue is a member all the same
+/// (#1016): only people with triage access can.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Reply {
     /// The first member reply, and how long after the issue opened.
@@ -1352,9 +1371,22 @@ pub fn first_reply(issue: &IssueRecord, detail: &crate::cache::StoredIssueDetail
     if detail.older || detail.comments_total > detail.comments.len() as u64 {
         return Reply::NotKnown;
     }
-    let member = |a: &str| matches!(a, "OWNER" | "MEMBER" | "COLLABORATOR");
+    let acted = |login: &str| {
+        detail.timeline.items.iter().any(|i| {
+            matches!(
+                i.kind.as_str(),
+                "labeled" | "unlabeled" | "assigned" | "unassigned" | "typed"
+            ) && (i.actor.as_ref()).is_some_and(|a| a.login == login)
+        })
+    };
+    let member = |c: &IssueComment| {
+        matches!(
+            c.author_association.as_str(),
+            "OWNER" | "MEMBER" | "COLLABORATOR"
+        ) || c.author_login.as_deref().is_some_and(acted)
+    };
     for c in &detail.comments {
-        if !member(&c.author_association) {
+        if !member(c) {
             continue;
         }
         let Some(login) = c.author_login.as_deref() else {
@@ -1471,7 +1503,9 @@ mod tests {
         state: IssueState,
         mut landing: impl FnMut(&FixPr, &str) -> Placement,
     ) -> (Ship, Option<usize>) {
-        super::ship_placed(fixes, state, |pr, oid| (landing(pr, oid), None, false))
+        super::ship_placed(fixes, state, None, |pr, oid| {
+            (landing(pr, oid), None, false)
+        })
     }
 
     fn ship_of(
@@ -1799,6 +1833,22 @@ mod tests {
         let mut cut = detail(all[1..].to_vec(), false);
         cut.comments_total = all.len() as u64;
         assert_eq!(first_reply(&record, &cut), Reply::NotKnown);
+        // #1016: `passer` hides the membership, and labelled the issue:
+        // only a member can.
+        let mut hidden = detail(all[..3].to_vec(), false);
+        hidden.timeline.items = vec![TimelineItem {
+            kind: "labeled".into(),
+            at_ms: 1_250,
+            actor: Some(Actor {
+                login: "passer".into(),
+                kind: AuthorKind::User,
+            }),
+            subject: Some("bug".into()),
+        }];
+        assert!(matches!(
+            first_reply(&record, &hidden),
+            Reply::First { login, at_ms: 1_300, .. } if login == "passer"
+        ));
     }
 
     /// NEX-422: a read marks a row new to the tab, a newer update and a
@@ -1996,7 +2046,7 @@ mod tests {
         let one = fixes(vec![merged(5, 10)]);
         for state in [IssueState::Closed, IssueState::Open] {
             assert_eq!(
-                super::ship_placed(Some(&one), state, |_, _| (in_v1(), link(), false)),
+                super::ship_placed(Some(&one), state, None, |_, _| (in_v1(), link(), false)),
                 (shipped.clone(), Some(0))
             );
             assert!(shipped.tagged(match state {
@@ -2010,7 +2060,7 @@ mod tests {
             _ => (Placement::Release(Release::NotYet), None, false),
         };
         assert_eq!(
-            super::ship_placed(Some(&two), IssueState::Closed, landing),
+            super::ship_placed(Some(&two), IssueState::Closed, None, landing),
             (Ship::NotReleased, Some(0))
         );
     }
@@ -2133,7 +2183,7 @@ mod tests {
         // only ever published prereleases.
         let one = fixes(vec![merged(5, 10)]);
         let ship = |stable: Placed, only: bool| {
-            super::ship_placed(Some(&one), IssueState::Closed, |_, _| {
+            super::ship_placed(Some(&one), IssueState::Closed, None, |_, _| {
                 let (placement, by) = ship_placement(rc(), Some(stable.clone()));
                 (placement, by, only)
             })
@@ -2232,6 +2282,40 @@ mod tests {
         assert_eq!(
             ship_placed(Some(&no_oid), closed, landing),
             (Ship::Unknown(ShipUnknown::NoMergeCommit), Some(0))
+        );
+    }
+
+    /// #1016: an issue closed by #5, opened again, and closed by #6 is
+    /// fixed by #6. The release of #5 does not hold the fix. A PR merged
+    /// after the close (a backport) decides only when no other does.
+    #[test]
+    fn the_last_fix_before_the_close_decides() {
+        use crate::landed::Release;
+        let all = fixes(vec![merged(5, 10), merged(6, 50), merged(7, 90)]);
+        let landing = |p: &FixPr, _: &str| {
+            let place = match p.number {
+                5 => Placement::Release(Release::Tag {
+                    name: "v1".into(),
+                    prerelease: false,
+                }),
+                _ => Placement::Release(Release::NotYet),
+            };
+            (place, None, false)
+        };
+        let ship = |state, closed| super::ship_placed(Some(&all), state, closed, landing);
+        let closed = IssueState::Closed;
+        assert_eq!(ship(closed, Some(51)), (Ship::NotReleased, Some(1)));
+        assert_eq!(ship(closed, Some(10)).1, Some(0), "at the close itself");
+        assert_eq!(ship(closed, Some(5)).1, Some(0), "all merged after it");
+        assert_eq!(ship(IssueState::Open, Some(51)).1, Some(0), "it is open");
+        // #6 reverted: the fix before it stands.
+        let reverted = |p: &FixPr, oid: &str| match p.number {
+            6 => (Placement::Reverted, None, false),
+            _ => landing(p, oid),
+        };
+        assert_eq!(
+            super::ship_placed(Some(&all), closed, Some(51), reverted).1,
+            Some(0)
         );
     }
 

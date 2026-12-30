@@ -5282,7 +5282,7 @@ mod landed {
                     .json_body_includes(json!({ "variables": { "after": null } }).to_string());
                 then.status(200).json_body(json!({ "data": { "node": {
                     "__typename": "Repository",
-                    "refs": { "totalCount": 63 },
+                    "refs": { "totalCount": 63, "nodes": [] },
                     "releases": {
                         "pageInfo": { "hasNextPage": true, "endCursor": "Y3Vyc29y" },
                         "nodes": [
@@ -5308,7 +5308,7 @@ mod landed {
                     .json_body_includes(json!({ "variables": { "after": "Y3Vyc29y" } }).to_string());
                 then.status(200).json_body(json!({ "data": { "node": {
                     "__typename": "Repository",
-                    "refs": { "totalCount": 63 },
+                    "refs": { "totalCount": 63, "nodes": [] },
                     "releases": {
                         "pageInfo": { "hasNextPage": false, "endCursor": "Y3Vyc29yMg==" },
                         "nodes": [
@@ -5354,6 +5354,55 @@ mod landed {
         page2.assert_async().await;
     }
 
+    /// #1016, cut from rust-random/rand (2026-12-30): `0.10.5` is a tag
+    /// with no Release beside a repo of Releases. It is given apart, never
+    /// in the list. A tag of an answer that ngt cannot read fails the read.
+    #[tokio::test]
+    async fn a_release_read_names_a_newer_plain_tag() {
+        let node = |date: &str| {
+            json!({ "data": { "node": {
+                "__typename": "Repository",
+                "refs": { "totalCount": 181, "nodes": [
+                    { "name": "0.10.5", "target": { "__typename": "Commit",
+                      "oid": "8833a502d339ae0a6a2be6272d5404a5b6eb8d54", "committedDate": date } },
+                    null,
+                    { "name": "0.10.4", "target": { "__typename": "Commit",
+                      "oid": "c03e547d051fee1e7c8b1217ff04b11bf0ea5138",
+                      "committedDate": "2026-11-15T13:51:51Z" } }
+                ] },
+                "releases": {
+                    "pageInfo": { "hasNextPage": false, "endCursor": null },
+                    "nodes": [
+                        { "tagName": "0.10.4", "isDraft": false, "isPrerelease": false, "isLatest": true,
+                          "createdAt": "2026-11-15T13:51:51Z", "publishedAt": "2026-11-15T14:01:17Z",
+                          "tagCommit": { "oid": "c03e547d051fee1e7c8b1217ff04b11bf0ea5138" } }
+                    ] }
+            } } })
+        };
+        for (date, fails) in [("2026-12-09T09:56:11Z", false), ("soon", true)] {
+            let (server, gh) = setup().await;
+            server
+                .mock_async(|when, then| {
+                    when.method("POST").body_includes("releases(first");
+                    then.status(200).json_body(node(date));
+                })
+                .await;
+            let got = gh.tags("R_1", 0, &Default::default()).await;
+            if fails {
+                assert!(got.is_err());
+                continue;
+            }
+            let got = got.unwrap();
+            let names: Vec<&str> = got.tags.iter().map(|t| t.name.as_str()).collect();
+            assert_eq!(names, ["0.10.4"]);
+            let bare = got.bare.unwrap();
+            assert_eq!(
+                (bare.name.as_str(), bare.at_ms),
+                ("0.10.5", 1_796_810_171_000)
+            );
+        }
+    }
+
     /// A release node: tag, prerelease, created, published, commit.
     type Node = (&'static str, bool, &'static str, &'static str, &'static str);
 
@@ -5369,7 +5418,7 @@ mod landed {
             .collect();
         json!({ "data": { "node": {
             "__typename": "Repository",
-            "refs": { "totalCount": 3482 },
+            "refs": { "totalCount": 3482, "nodes": [] },
             "releases": {
                 "pageInfo": { "hasNextPage": more, "endCursor": cursor },
                 "nodes": nodes }
@@ -5751,7 +5800,7 @@ mod landed {
                     .body_includes("releases(first")
                     .json_body_includes(json!({ "variables": { "after": c1 } }).to_string());
                 then.status(200).json_body(json!({ "data": { "node": {
-                    "__typename": "Repository", "refs": { "totalCount": 3482 }, "releases": null
+                    "__typename": "Repository", "refs": { "totalCount": 3482, "nodes": [] }, "releases": null
                 } } }));
             })
             .await;
@@ -5841,7 +5890,7 @@ mod landed {
             .mock_async(|when, then| {
                 when.method("POST").body_includes("releases(first");
                 then.status(200).json_body(json!({ "data": { "node": {
-                    "__typename": "Repository", "refs": { "totalCount": 947 },
+                    "__typename": "Repository", "refs": { "totalCount": 947, "nodes": [] },
                     "releases": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] }
                 } } }));
             })
@@ -5894,7 +5943,7 @@ mod landed {
                 when.method("POST").body_includes("releases(first");
                 then.status(200).json_body(json!({ "data": { "node": {
                     "__typename": "Repository",
-                    "refs": { "totalCount": 2 },
+                    "refs": { "totalCount": 2, "nodes": [] },
                     "releases": {
                         "pageInfo": { "hasNextPage": false, "endCursor": "Y3Vyc29y" },
                         "nodes": [
@@ -5929,7 +5978,7 @@ mod landed {
                 when.method("POST").body_includes("isLatest");
                 then.status(200).json_body(json!({ "data": { "node": {
                     "__typename": "Repository",
-                    "refs": { "totalCount": 4 },
+                    "refs": { "totalCount": 4, "nodes": [] },
                     "releases": {
                         "pageInfo": { "hasNextPage": false, "endCursor": "Y3Vyc29y" },
                         "nodes": [
@@ -5974,7 +6023,7 @@ mod landed {
             .mock_async(|when, then| {
                 when.method("POST");
                 then.status(200).json_body(json!({ "data": { "node": {
-                    "__typename": "Repository", "refs": { "totalCount": 0 },
+                    "__typename": "Repository", "refs": { "totalCount": 0, "nodes": [] },
                     "releases": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] }
                 } } }));
             })

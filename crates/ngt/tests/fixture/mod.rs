@@ -382,6 +382,7 @@ impl Events {
                 rows: (1..=3).map(|id| (oid(id), 4 - id as i64)).collect(),
             }),
             releases: Some(ReleasesRead::Read {
+                bare: None,
                 source: TagSource::Releases,
                 tags,
                 complete_from_ms: 0,
@@ -1061,6 +1062,7 @@ impl Events {
                         .collect(),
                 }),
                 releases: Some(ReleasesRead::Read {
+                    bare: None,
                     source: TagSource::Releases,
                     tags: vec![StoredTag {
                         tag: Tag {

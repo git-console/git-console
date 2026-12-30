@@ -686,10 +686,17 @@ pub fn judge(
         _ => false,
     };
     let reporter_member = rules.member(reporter, issue.author_kind, &issue.author_association);
+    // GitHub hides a private membership: a person who acted on another's
+    // issue as only a member can is one, also in the comments (#1016).
+    let acted = |login: Option<&str>| {
+        (facts.acts.iter().filter_map(|a| a.actor.as_ref()))
+            .any(|x| x.kind == AuthorKind::User && same(Some(&x.login), login))
+    };
     let who = |login: Option<&str>, kind: AuthorKind, association: &str| -> Who {
         if kind == AuthorKind::Bot {
             Who::Bot
-        } else if rules.member(login, kind, association) {
+        } else if rules.member(login, kind, association) || (!same(login, reporter) && acted(login))
+        {
             Who::Member
         } else if same(login, reporter) {
             Who::Reporter

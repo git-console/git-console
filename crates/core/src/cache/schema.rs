@@ -3011,6 +3011,21 @@ ALTER TABLE release_tags ADD COLUMN branch_point INTEGER
 ALTER TABLE release_tags ADD COLUMN line_known INTEGER
   CHECK (line_known IS NULL OR (line_known IN (0, 1) AND branch_point IS NOT NULL));
 "#,
+    // Step 110 (#1016): the newest tag that looks like a release of the
+    // repo and has none (`landed::bare_tag`), from the last good read of
+    // releases: its name, its commit and its commit's time, all or none.
+    // A commit it may hold is never "not released". NULL: none, or not
+    // read since this step.
+    r#"
+ALTER TABLE landed_sync ADD COLUMN bare_tag TEXT
+  CHECK (bare_tag IS NULL OR (bare_tag <> '' AND tags_source IS 'releases'));
+ALTER TABLE landed_sync ADD COLUMN bare_tag_oid TEXT
+  CHECK ((bare_tag_oid IS NULL) = (bare_tag IS NULL)
+         AND (bare_tag_oid IS NULL
+              OR (length(bare_tag_oid) IN (40, 64) AND bare_tag_oid NOT GLOB '*[^0-9a-f]*')));
+ALTER TABLE landed_sync ADD COLUMN bare_tag_ms INTEGER
+  CHECK ((bare_tag_ms IS NULL) = (bare_tag IS NULL));
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

@@ -2545,6 +2545,12 @@ pub struct PrLanding {
     /// When the last landed sync of the repo that ended well started: how
     /// old the landing, its CI and its release are. `None`: never.
     pub read_ms: Option<i64>,
+    /// From when to when the stored events of the repo are whole and each
+    /// landing event is mapped to its commits (#1016): only there does no
+    /// landed commit mean that the PR did not land on the default branch.
+    /// ngt maps the landings of `REACH`, so it starts after the newest
+    /// one that is not mapped. `None`: never read whole.
+    pub whole: Option<(i64, i64)>,
     /// When the last read of the repo's releases that ended well started
     /// (`landed_sync.tags_success_ms`, #900): how old "not released" and
     /// "this repo makes no releases" are. A landed sync can end well
@@ -2564,6 +2570,14 @@ pub struct PrLanding {
 }
 
 impl PrLanding {
+    /// Landed holds every landing on the default branch around a merge at
+    /// `merged_ms` (#1016). GitHub lists an event some seconds after it,
+    /// and its clock is not ngt's: a merge in the last minute before the
+    /// read is not covered yet.
+    pub fn covers(&self, merged_ms: i64) -> bool {
+        (self.whole).is_some_and(|(from, to)| from <= merged_ms && merged_ms + 60_000 <= to)
+    }
+
     /// No release holds the change yet, by its stored placement (NEX-407):
     /// the journey's release stage has not happened. Not for a reverted
     /// change, one that a prerelease holds, a repo that makes no releases,
@@ -3100,6 +3114,8 @@ pub enum ReleasesRead {
         complete_from_ms: i64,
         /// `TagList::only_prereleases`, of the whole list read (#904).
         only_prereleases: bool,
+        /// `TagList::bare` (#1016).
+        bare: Option<Tag>,
     },
     /// The read failed; what is stored stays.
     Failed(String),
@@ -3369,6 +3385,9 @@ pub struct TagList {
     /// The list holds every release (or tag) the repo ever published: the
     /// read came to the end of the pages (#904).
     pub whole: bool,
+    /// The newest tag that looks like a release and has none
+    /// (`bare_tag`, #1016). Always `None` in a list of tags.
+    pub bare: Option<Tag>,
 }
 
 impl TagList {
@@ -3379,6 +3398,57 @@ impl TagList {
     pub fn only_prereleases(&self) -> bool {
         let mut versions = self.tags.iter().filter(|t| !moving_name(&t.name));
         self.whole && self.tags.iter().any(|t| !moving_name(&t.name)) && versions.all(is_prerelease)
+    }
+}
+
+/// The text before a version in a tag's name, without a `v`: `v1.2` and
+/// `1.2` name one line of releases, `core-v1.2` another.
+fn version_line(name: &str) -> &str {
+    let at = name.find(|c: char| c.is_ascii_digit());
+    let line = &name[..at.unwrap_or(name.len())];
+    line.strip_suffix(['v', 'V']).unwrap_or(line)
+}
+
+/// The newest of `tags` (by commit time, as GitHub gives them) that looks
+/// like a release of the repo and has none (#1016): a repo that made
+/// GitHub Releases once and ships by plain tags now (rust-random/rand
+/// `0.10.5`). A stable version named like one of `releases`, on no commit
+/// a release names, and from `from_ms` on: an older one can have a release
+/// the list does not hold. It is never called a release: only "not
+/// released" ends at it.
+pub fn bare_tag(releases: &[Tag], tags: &[Tag], from_ms: i64) -> Option<Tag> {
+    let named: Vec<&Tag> = releases.iter().filter(|t| !moving_name(&t.name)).collect();
+    (tags.iter())
+        .filter(|t| t.at_ms >= from_ms)
+        .filter(|t| version_end(&t.name).is_some() && pre_part(&t.name).is_none())
+        .filter(|t| {
+            let line = version_line(&t.name);
+            named.iter().any(|r| version_line(&r.name) == line)
+                && !(releases.iter()).any(|r| r.name == t.name || r.commit_oid == t.commit_oid)
+        })
+        .max_by_key(|t| t.at_ms)
+        .cloned()
+}
+
+/// `bare_tag`, as stored: its place on the chain when the chain holds its
+/// commit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BareTag {
+    pub name: String,
+    pub at_ms: i64,
+    pub seq: Option<i64>,
+}
+
+impl BareTag {
+    /// Whether it can hold the commit with chain number `seq` that landed
+    /// at `landed_ms`: by its place, else by its commit's time. A commit is
+    /// made a little before it lands.
+    fn may_hold(&self, seq: i64, landed_ms: i64) -> bool {
+        const LANDS_WITHIN_MS: i64 = 10 * 60_000;
+        match self.seq {
+            Some(at) => at >= seq,
+            None => self.at_ms + LANDS_WITHIN_MS >= landed_ms,
+        }
     }
 }
 
@@ -3443,7 +3513,8 @@ pub enum Release {
         name: String,
         prerelease: bool,
     },
-    /// Checked against a complete list of releases: none holds it yet.
+    /// Checked against a complete list of releases: none holds it yet,
+    /// and no plain tag named like one can (`TagState::bare`).
     NotYet,
     /// The repo has no release and no tag.
     NoReleases,
@@ -3451,7 +3522,7 @@ pub enum Release {
 }
 
 /// What the store knows about a repo's releases.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TagState {
     pub source: Option<TagSource>,
     /// The last successful read of the list.
@@ -3460,6 +3531,8 @@ pub struct TagState {
     /// The last read found that the repo has only ever published
     /// prereleases (`TagList::only_prereleases`, #904).
     pub only_prereleases: bool,
+    /// The newest tag that looks like a release and has none (#1016).
+    pub bare: Option<BareTag>,
 }
 
 /// A repo's releases without its prereleases (#904), for the placement
@@ -3524,7 +3597,8 @@ fn release_in(
     }
     // A release published after the last read may hold it. Both times
     // are ngt's: GitHub's clock can run ahead of this one (review of #472).
-    if fetched_ms > synced {
+    let bare = (state.bare.as_ref()).is_some_and(|t| t.may_hold(seq, landed_ms));
+    if fetched_ms > synced || bare {
         Release::Unknown
     } else {
         Release::NotYet
@@ -3672,6 +3746,12 @@ pub fn unreleased(
     }
     if let Some(u) = unplaced(oldest_landed_ms) {
         return u;
+    }
+    // A plain tag named like a release may hold some of them (#1016).
+    if let Some(bare) = &state.bare
+        && oldest_landed_ms.is_none_or(|l| bare.may_hold(base + 1, l))
+    {
+        return Unreleased::Unknown(NotKnown::Unplaced(bare.name.clone()));
     }
     // A cut list misses releases published before its end: one of them
     // may hold a commit that landed before that end. The list also holds
@@ -5017,6 +5097,7 @@ async fn releases<P: crate::provider::Provider>(
         return Ok(ReleasesPlaced {
             chain: ChainUpdate::default(),
             read: ReleasesRead::Read {
+                bare: list.bare,
                 source: list.source,
                 tags,
                 complete_from_ms: list.complete_from_ms,
@@ -5127,6 +5208,7 @@ async fn releases<P: crate::provider::Provider>(
             tags,
             complete_from_ms: list.complete_from_ms,
             only_prereleases,
+            bare: list.bare,
         },
         reverts: reverts_in(&chain).collect(),
         cut,
@@ -6497,6 +6579,7 @@ mod tests {
             latest: false,
         };
         let list = |tags: Vec<Tag>, whole| TagList {
+            bare: None,
             source: TagSource::Releases,
             tags,
             complete_from_ms: 0,
@@ -6522,12 +6605,82 @@ mod tests {
         assert!(!list(latest, true).only_prereleases());
     }
 
+    /// #1016: rust-random/rand (2026-12-30) has Releases up to `0.10.4`,
+    /// and `0.10.5` is a tag alone. A commit it may hold is not known,
+    /// never "not released"; a commit above it is not released.
+    #[test]
+    fn a_plain_tag_named_like_a_release_ends_not_released() {
+        let at = |name: &str, at_ms, c: char| Tag {
+            name: name.into(),
+            commit_oid: c.to_string().repeat(40),
+            at_ms,
+            prerelease: false,
+            latest: false,
+        };
+        let releases = [at("0.10.4", 40, 'a'), at("nightly", 60, 'b')];
+        let newest = |tags: &[Tag]| bare_tag(&releases, tags, 10).map(|t| t.name);
+        let bare = at("0.10.5", 50, 'c');
+        assert_eq!(
+            newest(&[bare.clone(), at("0.10.4", 40, 'a')]),
+            Some("0.10.5".into())
+        );
+        for no in [
+            at("0.11.0-dev.1", 50, 'c'),
+            at("rand_core-0.10.5", 50, 'c'),
+            at("nightly-2", 50, 'c'),
+            at("v1", 50, 'c'),
+            at("0.10", 50, 'a'),
+            at("0.9.9", 9, 'c'),
+        ] {
+            assert_eq!(newest(std::slice::from_ref(&no)), None, "{}", no.name);
+        }
+        assert_eq!(newest(&[at("v0.10.5", 50, 'c')]), Some("v0.10.5".into()));
+
+        const H: i64 = 3_600_000;
+        let state = |seq| TagState {
+            source: Some(TagSource::Releases),
+            synced_ms: Some(9 * H),
+            complete_from_ms: Some(0),
+            only_prereleases: false,
+            bare: Some(BareTag {
+                name: "0.10.5".into(),
+                at_ms: 5 * H,
+                seq,
+            }),
+        };
+        let tags = [stored("0.10.4", 4 * H, Some(4), false)];
+        let first = |seq, at, bare| first_release(Some(seq), at, at, &tags, &state(bare));
+        // On the chain at 6.
+        assert_eq!(first(4, H, Some(6)), tagged("0.10.4", false));
+        assert_eq!(first(6, 5 * H, Some(6)), Release::Unknown);
+        assert_eq!(first(7, 5 * H, Some(6)), Release::NotYet);
+        // Not on the stored chain (a release branch): by its commit's time.
+        assert_eq!(first(6, 5 * H + 60_000, None), Release::Unknown);
+        assert_eq!(first(7, 6 * H, None), Release::NotYet);
+        // Nothing to say "N commits wait since 0.10.4" from.
+        let waits = |bare| {
+            unreleased(
+                &tags,
+                &state(bare),
+                Some(7),
+                Some((Some(7), H)),
+                Some(5 * H),
+            )
+        };
+        assert_eq!(
+            waits(Some(6)),
+            Unreleased::Unknown(NotKnown::Unplaced("0.10.5".into()))
+        );
+        assert!(matches!(waits(Some(4)), Unreleased::Known(_)));
+    }
+
     /// The earliest tag whose base is at or above the commit holds it; a
     /// moving tag never does; "not yet" needs a list read after the
     /// landing that reaches back to it.
     #[test]
     fn the_first_release_is_the_earliest_that_holds_the_commit() {
         let state = TagState {
+            bare: None,
             source: Some(TagSource::Releases),
             synced_ms: Some(100),
             complete_from_ms: Some(0),
@@ -6589,6 +6742,7 @@ mod tests {
         );
         // Never read, or a repo with nothing to release.
         let never = TagState {
+            bare: None,
             source: None,
             synced_ms: None,
             complete_from_ms: None,
@@ -6622,6 +6776,7 @@ mod tests {
         let num = |v: &serde_json::Value| v.as_i64().unwrap();
         Real {
             state: TagState {
+                bare: None,
                 source: TagSource::parse(v["source"].as_str().unwrap()),
                 synced_ms: Some(num(&v["read_ms"])),
                 complete_from_ms: Some(num(&v["complete_from_ms"])),
@@ -6909,6 +7064,7 @@ mod tests {
         let r = real("releases_cli_cli.json");
         let tags = r.stored(|_| Some(5));
         let never = TagState {
+            bare: None,
             source: None,
             synced_ms: None,
             complete_from_ms: None,
@@ -7205,6 +7361,7 @@ mod tests {
     fn a_release_lists_the_issues_its_own_prs_close() {
         use std::collections::{HashMap, HashSet};
         let state = TagState {
+            bare: None,
             source: Some(TagSource::Releases),
             synced_ms: Some(1_000),
             complete_from_ms: Some(0),
@@ -7293,6 +7450,7 @@ mod tests {
     fn a_pruned_chain_still_bounds_a_release() {
         use std::collections::{HashMap, HashSet};
         let state = TagState {
+            bare: None,
             source: Some(TagSource::Releases),
             synced_ms: Some(1_000),
             complete_from_ms: Some(0),
@@ -7344,6 +7502,7 @@ mod tests {
     fn a_later_patch_release_takes_no_commit_from_the_release_before() {
         use std::collections::{HashMap, HashSet};
         let state = TagState {
+            bare: None,
             source: Some(TagSource::Releases),
             synced_ms: Some(1_000),
             complete_from_ms: Some(0),

@@ -312,6 +312,7 @@ fn standing_of(
                 summary: &summary,
                 detail: detail.as_ref(),
                 landing: None,
+                merged_at_ms: None,
                 now_ms,
             });
             if s.since_ms.is_none() {
@@ -325,6 +326,7 @@ fn standing_of(
                     summary: &summary,
                     detail: detail.as_ref(),
                     landing: None,
+                    merged_at_ms: None,
                     now_ms,
                 })
             }),
@@ -341,6 +343,7 @@ fn standing_of(
                 summary: &summary,
                 detail: detail.as_ref(),
                 landing: Some(&landing),
+                merged_at_ms: pr.merged_at_ms,
                 now_ms,
             });
             // With no stored detail the standing has no merge time: the

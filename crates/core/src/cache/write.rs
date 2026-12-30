@@ -5986,6 +5986,7 @@ pub(super) fn record_landed(
             tags,
             complete_from_ms,
             only_prereleases,
+            bare,
         }) => {
             // The list read replaces the stored one as a whole.
             tx.execute("DELETE FROM release_tags WHERE repo_db_id = ?1", [repo])
@@ -6017,14 +6018,18 @@ pub(super) fn record_landed(
             tx.execute(
                 "UPDATE landed_sync SET tags_source = ?2, tags_complete_from_ms = ?3,
                    tags_attempt_ms = max(coalesce(tags_attempt_ms, ?4), ?4),
-                   tags_success_ms = ?4, tags_error = NULL, tags_only_prereleases = ?5
+                   tags_success_ms = ?4, tags_error = NULL, tags_only_prereleases = ?5,
+                   bare_tag = ?6, bare_tag_oid = ?7, bare_tag_ms = ?8
                  WHERE repo_db_id = ?1",
                 params![
                     repo,
                     source.as_str(),
                     complete_from_ms,
                     started_ms,
-                    only_prereleases
+                    only_prereleases,
+                    bare.as_ref().map(|t| &t.name),
+                    bare.as_ref().map(|t| &t.commit_oid),
+                    bare.as_ref().map(|t| t.at_ms)
                 ],
             )
             .map_err(|e| Error::cache("store releases state", e))?;

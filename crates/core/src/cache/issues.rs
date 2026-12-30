@@ -1061,6 +1061,7 @@ pub(super) fn read_issues(
         (issue.ship, issue.ship_at) = crate::issues::ship_placed(
             issue.record.fixes.as_ref(),
             state,
+            issue.record.closed_at_ms,
             |pr, oid| match releases.first(conn, pr, oid) {
                 Ok(r) => r,
                 Err(e) => {

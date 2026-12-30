@@ -365,6 +365,8 @@ pub struct Facts<'a> {
     pub detail: Option<&'a PrDetailView>,
     /// `None`: not merged, or not read.
     pub landing: Option<&'a PrLanding>,
+    /// When it merged, where no detail says so (the Shipped census).
+    pub merged_at_ms: Option<i64>,
     pub now_ms: i64,
 }
 
@@ -433,6 +435,7 @@ pub fn of_view(pr: &PrView, now_ms: i64) -> Standing {
         summary: &pr.summary,
         detail: pr.detail.as_ref(),
         landing: pr.landing.as_ref(),
+        merged_at_ms: None,
         now_ms,
     })
 }
@@ -445,6 +448,7 @@ pub fn of(f: &Facts<'_>) -> Standing {
         life: f.detail.and_then(|d| d.life.as_ref()),
         landing: f.landing,
         base: (f.summary.details.as_ref()).and_then(|d| d.base_ref.as_deref()),
+        merged_at_ms: f.merged_at_ms,
         now_ms: f.now_ms,
     });
     let end = End::default();
@@ -489,6 +493,7 @@ pub fn of_landing(landing: &PrLanding, now_ms: i64) -> Standing {
         life: None,
         landing: Some(landing),
         base: None,
+        merged_at_ms: None,
         now_ms,
     });
     let (stage, track, ages, end) = merged(Some(landing), now_ms, &journey);
@@ -1023,6 +1028,7 @@ mod tests {
     fn of_view(pr: &PrView, now_ms: i64) -> Standing {
         let s = super::of_view(pr, now_ms);
         let read = Facts {
+            merged_at_ms: None,
             summary: &pr.summary,
             detail: pr.detail.as_ref(),
             landing: pr.landing.as_ref(),
@@ -1852,7 +1858,9 @@ mod tests {
                 "merged into another branch",
                 9918,
                 |v| {
-                    v.landing.as_mut().unwrap().commits.clear();
+                    let l = v.landing.as_mut().unwrap();
+                    l.commits.clear();
+                    l.whole = Some((0, i64::MAX));
                     row(v).base_ref = Some("release-1".into());
                 },
                 Stage::MergedElsewhere,

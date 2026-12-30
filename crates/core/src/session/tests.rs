@@ -1140,6 +1140,7 @@ impl Provider for Fake {
         self.0.moved_calls.lock().unwrap().push(moved);
         let next = self.0.tags.lock().unwrap().pop_front();
         next.unwrap_or(Ok(crate::landed::TagList {
+            bare: None,
             source: crate::landed::TagSource::None,
             tags: Vec::new(),
             complete_from_ms: from_ms,
@@ -18240,6 +18241,7 @@ mod landed {
             .lock()
             .unwrap()
             .push_back(Ok(crate::landed::TagList {
+                bare: None,
                 source: crate::landed::TagSource::Releases,
                 tags: vec![crate::landed::Tag {
                     name: "v1.0".into(),
@@ -19214,6 +19216,7 @@ mod landed {
 
     fn releases(tags: Vec<crate::landed::Tag>) -> Result<crate::landed::TagList> {
         Ok(crate::landed::TagList {
+            bare: None,
             source: crate::landed::TagSource::Releases,
             tags,
             complete_from_ms: 0,
@@ -19570,6 +19573,48 @@ mod landed {
         }));
         sync().await;
         assert_eq!(stored().await, (want, Some(start)));
+    }
+
+    /// #1016: a plain tag that may hold a change stays with a read of the
+    /// releases that has nothing new to place.
+    #[tokio::test(start_paused = true)]
+    async fn a_quiet_read_of_releases_keeps_the_plain_tag() {
+        fresh_clock();
+        let (_dir, cache, state) = setup("landed-bare-quiet").await;
+        first_sync(&state);
+        let sync = || {
+            let (fake, cache) = (Fake(state.clone()), cache.clone());
+            let bare = tag("v1.1.0", 'c', 40 * MIN);
+            let list = releases(vec![tag("v1.0.0", 'b', 90 * MIN)]).unwrap();
+            let list = crate::landed::TagList {
+                bare: Some(bare),
+                ..list
+            };
+            state.tags.lock().unwrap().push_back(Ok(list));
+            async move {
+                let no = crate::follows::Choices::new();
+                let w = crate::events::sync_world(&fake, &cache, &[], &no, clock)
+                    .await
+                    .unwrap();
+                assert!(w.failed.is_empty(), "{:?}", w.failed);
+                rusqlite::Connection::open(cache.path())
+                    .unwrap()
+                    .query_row(
+                        "SELECT bare_tag, tags_success_ms FROM landed_sync",
+                        [],
+                        |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, i64>(1)?)),
+                    )
+                    .unwrap()
+            }
+        };
+        let (bare, first) = sync().await;
+        assert_eq!(bare.as_deref(), Some("v1.1.0"));
+        tokio::time::sleep(crate::landed::TAGS_EVERY).await;
+        let commits = vec![commit('c', 'b'), commit('b', 'a'), commit('a', '9')];
+        quiet_sync(&state, 'c', commits);
+        let (bare, second) = sync().await;
+        assert!(second > first, "read again");
+        assert_eq!(bare.as_deref(), Some("v1.1.0"));
     }
 
     /// Founder report 2026-11-06 (a private repo): each release is a merge

@@ -63,7 +63,7 @@ a meaning from `unreleased` on.
 | `landed` | merged, CI settled, and a complete read of the repo's tags found none: it makes no releases (end; a first release later makes it `released`). Words: "landed; this repo makes no releases", short "landed" |
 | `released` | a stable release holds it (end). In a repo that has only ever published prereleases, its first prerelease does (#949, founder 2026-12-06): released, marked (pre). `release` is that tag, and `prerelease` names it with `only` |
 | `closed` | closed without a merge (end) |
-| `merged_elsewhere` | merged into a branch that is not the default (end) |
+| `merged_elsewhere` | merged into a branch that is not the default (end); only where Landed holds the time of the merge whole (`cache-schema.md`, rule 111), else `main_ci`, `unknown not_landed` |
 
 `track`: `on`, `off` with one `why`, or `unknown` with one `why`. One why:
 the first that holds, in this order.

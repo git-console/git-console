@@ -287,6 +287,7 @@ impl PrRead<'_> {
             life: Some(life),
             landing: self.landing,
             base: self.pr.details.as_ref().and_then(|d| d.base_ref.as_deref()),
+            merged_at_ms: None,
             now_ms,
         }))
     }

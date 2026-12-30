@@ -157,7 +157,8 @@ pub const MERGED: &str = concat!(
 }"
 );
 
-/// 1 point per page. `refs … first: 0` only counts the tags.
+/// 1 point per page. The newest tags by commit time say whether the repo
+/// ships by plain tags beside its releases (`landed::bare_tag`, #1016).
 pub const RELEASES: &str = "query ($id: ID!, $after: String) {
   node(id: $id) {
     __typename
@@ -166,7 +167,18 @@ pub const RELEASES: &str = "query ($id: ID!, $after: String) {
         pageInfo { hasNextPage endCursor }
         nodes { tagName isDraft isPrerelease isLatest createdAt publishedAt tagCommit { oid } }
       }
-      refs(refPrefix: \"refs/tags/\", first: 0) { totalCount }
+      refs(refPrefix: \"refs/tags/\", first: 20,
+           orderBy: { field: TAG_COMMIT_DATE, direction: DESC }) {
+        totalCount
+        nodes {
+          name
+          target {
+            __typename
+            ... on Commit { oid committedDate }
+            ... on Tag { target { __typename ... on Commit { oid committedDate } } }
+          }
+        }
+      }
     }
   }
 }";
@@ -1769,13 +1781,14 @@ struct ReleasesRepo {
     #[serde(rename = "__typename")]
     typename: String,
     releases: Option<ReleasePage>,
-    refs: Option<Count>,
+    refs: Option<NewestTags>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Count {
+struct NewestTags {
     total_count: u64,
+    nodes: Vec<Option<TagRef>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1828,6 +1841,25 @@ struct Target {
     target: Option<Box<Target>>,
 }
 
+impl TagRef {
+    /// The tag with its commit's time; `None`: it names no commit.
+    fn tag(self, client: &Client) -> Result<Option<Tag>> {
+        let Some((oid, date)) = self.target.and_then(Target::commit) else {
+            return Ok(None);
+        };
+        if !is_oid(&oid) || self.name.is_empty() {
+            return Err(bad(client, "tag"));
+        }
+        Ok(Some(Tag {
+            name: self.name,
+            commit_oid: oid,
+            at_ms: parse_ms(&date).ok_or_else(|| bad(client, "tag time"))?,
+            prerelease: false,
+            latest: false,
+        }))
+    }
+}
+
 impl Target {
     /// The commit an annotated tag or a lightweight one points to. A tag
     /// of a tree or a blob has none.
@@ -1858,6 +1890,7 @@ pub async fn tags(
     let mut out = Vec::new();
     let mut after: Option<String> = None;
     let mut tag_count = 0;
+    let mut newest: Option<Vec<Tag>> = None;
     // The oldest release looked at, by creation: the list holds every
     // release created from then on.
     let mut oldest = i64::MAX;
@@ -1875,10 +1908,13 @@ pub async fn tags(
         if repo.typename != "Repository" {
             return Err(bad(client, "type"));
         }
-        tag_count = repo
-            .refs
-            .ok_or_else(|| bad(client, "tag count"))?
-            .total_count;
+        let refs = repo.refs.ok_or_else(|| bad(client, "tag count"))?;
+        tag_count = refs.total_count;
+        if newest.is_none() {
+            let tags = refs.nodes.into_iter().flatten();
+            let tags = tags.filter_map(|t| t.tag(client).transpose());
+            newest = Some(tags.collect::<Result<_>>()?);
+        }
         let page = repo.releases.ok_or_else(|| bad(client, "release list"))?;
         for r in page.nodes.into_iter().flatten() {
             let created = parse_ms(&r.created_at).ok_or_else(|| bad(client, "release time"))?;
@@ -1920,8 +1956,11 @@ pub async fn tags(
         );
     }
     if !out.is_empty() {
+        let since = if whole { i64::MIN } else { oldest };
+        let bare = ngt_core::landed::bare_tag(&out, &newest.unwrap_or_default(), since);
         return Ok(TagList {
             source: TagSource::Releases,
+            bare,
             tags: out,
             // A whole list holds every release; else only those created
             // from the oldest one looked at.
@@ -1940,6 +1979,7 @@ pub async fn tags(
     if tag_count == 0 {
         return Ok(TagList {
             source: TagSource::None,
+            bare: None,
             tags: Vec::new(),
             complete_from_ms: from_ms,
             whole: true,
@@ -1962,26 +2002,17 @@ pub async fn tags(
             .ok_or_else(|| bad(client, "tag list"))?;
         let mut reached = false;
         for t in page.nodes.into_iter().flatten() {
-            let Some((oid, date)) = t.target.and_then(Target::commit) else {
+            let Some(tag) = t.tag(client)? else {
                 continue;
             };
-            if !is_oid(&oid) || t.name.is_empty() {
-                return Err(bad(client, "tag"));
-            }
-            let at = parse_ms(&date).ok_or_else(|| bad(client, "tag time"))?;
-            oldest = oldest.min(at);
-            reached |= at < from_ms;
-            out.push(Tag {
-                name: t.name,
-                commit_oid: oid,
-                at_ms: at,
-                prerelease: false,
-                latest: false,
-            });
+            oldest = oldest.min(tag.at_ms);
+            reached |= tag.at_ms < from_ms;
+            out.push(tag);
         }
         if reached || !page.page_info.has_next_page {
             return Ok(TagList {
                 source: TagSource::Tags,
+                bare: None,
                 tags: out,
                 complete_from_ms: from_ms,
                 whole: !page.page_info.has_next_page,
@@ -1995,6 +2026,7 @@ pub async fn tags(
     }
     Ok(TagList {
         source: TagSource::Tags,
+        bare: None,
         tags: out,
         complete_from_ms: oldest,
         whole: false,
