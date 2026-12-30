@@ -21,9 +21,8 @@ pub fn stops_batch(e: &Error) -> bool {
     (e.stops_all() && !e.is_org_denial()) || e.is_transient()
 }
 
-/// Who waits for a host request (NEX-154). A provider sends one request
-/// per lane at a time: a `User` request never waits for a `Background`
-/// one (NEX-169). The default is `Background`.
+/// Who waits for a host request (NEX-154). A provider keeps the lanes
+/// apart: a `User` request never waits for a `Background` one (NEX-169). The default is `Background`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lane {
     /// The user asked for it and waits: a write step, the PR they opened,

@@ -1916,6 +1916,10 @@ tool copies the matching section into the GitHub release notes.
   folders, the variables, the MCP server and the skill have the command's
   name. The placeholder's folders are not read: move your config and state,
   and delete the old cache.
+- The first run is much faster (#1009). With 12 busy repos, every PR is
+  there after about 2.5 minutes in place of 11, and what landed shows
+  after 1.5 minutes in place of 4.5. gic sends up to three background
+  requests at once, one after a busy minute or a rate limit.
 - `gic pr status --sync` no longer waits up to 90 s in a very busy repo
   (#1054). After 10 s it starts no new part of the PRs merged since the
   merge base, says that they are not all read, and the next call goes on

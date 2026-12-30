@@ -602,9 +602,11 @@ actionable.
   without read times there; after a rate limit or a refused token,
   compare them whole (NEX-174).
 - Requests the user waits for go in the client's user lane (NEX-154):
-  wrap the future in `provider::as_user`. Each lane has one request in
-  flight, so a user request never waits for a background one (NEX-169,
-  ADR 0008). Background requests go in arrival order, except the next
+  wrap the future in `provider::as_user`. A user request never waits for
+  a background one (NEX-169, ADR 0008). The user lane has one request in
+  flight, the background lane up to three (#1009). The world sync reads
+  three repos side by side: a test that needs an order gives the fake a
+  delay, or more repos than workers. Background requests go in arrival order, except the next
   page of the walk on screen for its first 3 pages (`provider::as_walk`,
   NEX-220); in the user
   lane the newest `as_user` goes first (`provider::turn`). The turn is taken

@@ -2948,6 +2948,8 @@ pub struct LandedWork {
     pub unreached: Vec<EventRecord>,
     /// The stored chain commit a later walk reads on from (NEX-175).
     pub frontier: Option<String>,
+    /// Its landed read was stored whole before (#1009).
+    pub synced_before: bool,
     /// Commits landed in reach: their CI may still change.
     pub active: bool,
     /// Landed commits in reach, newest first (NEX-65).
@@ -3057,6 +3059,40 @@ pub struct RepoLanded {
     pub rollups: RollupsRead,
     /// What this sync read of the default branch's tip time (#908).
     pub tip: TipRead,
+}
+
+impl RepoLanded {
+    /// A sync that read nothing: what is stored stays.
+    fn nothing(repo_db_id: u64) -> Self {
+        Self {
+            repo_db_id,
+            branch: None,
+            commits: Vec::new(),
+            events: Vec::new(),
+            runs: Vec::new(),
+            push: None,
+            queue: None,
+            runs_full: false,
+            chain: None,
+            releases: None,
+            frontier: Frontier::Keep,
+            chain_below: None,
+            reverts: ChainReverts::default(),
+            sizes: Vec::new(),
+            closes: ClosesRead::default(),
+            run_facts: RunFacts::default(),
+            rollups: RollupsRead::default(),
+            tip: TipRead::Keep,
+        }
+    }
+}
+
+/// How much of a repo's landed read a store holds (#1009).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Part {
+    Whole,
+    /// A new repo's landings, without their runs, releases and sizes.
+    Landings,
 }
 
 /// A default branch and the commit time of its tip, as the host says it
@@ -4202,15 +4238,52 @@ pub async fn sync_repo<P: crate::provider::Provider>(
     repo_db_id: u64,
     now_ms: i64,
 ) -> crate::Result<RepoLanded> {
-    let mut steps = Steps::default();
-    let result = sync_repo_steps(provider, cache, repo_db_id, now_ms, &mut steps).await;
-    tracing::debug!(
-        repo = repo_db_id,
-        ms = steps.total(),
-        steps = %steps,
-        "landed read"
-    );
-    result
+    let landings = read_landings(provider, cache, repo_db_id, now_ms).await?;
+    read_facts(provider, landings).await
+}
+
+/// The first part of a repo's landed read: its new landings and their
+/// PRs. What belongs to them (runs, releases, sizes) is most of a first
+/// read of a busy repo, minutes of it, so the world sync stores the
+/// landings of every new repo before (`early`, #1009).
+pub(crate) struct Landings {
+    /// When the read started: its time for the store.
+    pub(crate) now_ms: i64,
+    host: String,
+    work: LandedWork,
+    out: RepoLanded,
+    /// The walk from the tip, which the releases go on with.
+    reader: Option<Reader>,
+    /// The chain of a walk from the tip that left events behind.
+    cut_chain: Option<Vec<MainCommit>>,
+    deep: Option<Below>,
+    steps: Steps,
+    /// Nothing landed in reach: there is no second part.
+    quiet: bool,
+}
+
+impl Landings {
+    /// Whether the second part waits for the landings of the other new
+    /// repos: of a repo with landings whose read was never whole. A quiet
+    /// repo has no second part.
+    pub(crate) fn waits(&self) -> bool {
+        !self.quiet && !self.work.synced_before
+    }
+
+    /// The new landings alone, to store before the second part is read.
+    /// Everything else stays not known, and the repo not synced
+    /// (`Cache::record_early_landings`). An event the walk left behind
+    /// stays unmapped until the whole read is stored.
+    pub(crate) fn early(&self) -> Option<RepoLanded> {
+        let mut early = RepoLanded::nothing(self.out.repo_db_id);
+        early.branch = self.out.branch.clone();
+        early.commits = self.out.commits.clone();
+        early.events = (self.out.events.iter())
+            .filter(|(_, state)| *state != EventState::Unreached)
+            .cloned()
+            .collect();
+        (!self.quiet && !early.commits.is_empty()).then_some(early)
+    }
 }
 
 /// How long each step of one repo's landed read took, for the debug log
@@ -4253,13 +4326,14 @@ impl std::fmt::Display for Steps {
     }
 }
 
-async fn sync_repo_steps<P: crate::provider::Provider>(
+/// `Landings`, from the events stored.
+pub(crate) async fn read_landings<P: crate::provider::Provider>(
     provider: &P,
     cache: &crate::cache::Cache,
     repo_db_id: u64,
     now_ms: i64,
-    steps: &mut Steps,
-) -> crate::Result<RepoLanded> {
+) -> crate::Result<Landings> {
+    let mut steps = Steps::default();
     steps.start();
     let from = now_ms - REACH.as_millis() as i64;
     let work = cache.landed_work(repo_db_id, from, now_ms).await?;
@@ -4281,26 +4355,11 @@ async fn sync_repo_steps<P: crate::provider::Provider>(
     let needs_deep =
         work.frontier.is_some() && !(work.unreached.is_empty() && work.off_chain.is_empty());
     let mut out = RepoLanded {
-        repo_db_id,
         branch: work.branch.clone(),
-        commits: Vec::new(),
-        events: Vec::new(),
-        runs: Vec::new(),
-        push: None,
-        queue: None,
-        runs_full: false,
-        chain: None,
-        releases: None,
-        frontier: Frontier::Keep,
-        chain_below: None,
-        reverts: ChainReverts::default(),
-        sizes: Vec::new(),
-        closes: ClosesRead::default(),
-        run_facts: RunFacts::default(),
-        rollups: RollupsRead::default(),
         // The history or the landings in reach move on from the tip that
         // a quiet sync read (#908).
         tip: TipRead::Clear,
+        ..RepoLanded::nothing(repo_db_id)
     };
     // No landing in reach waits below it: rows above it need not stay.
     if work.frontier.is_some() && !needs_deep {
@@ -4327,9 +4386,18 @@ async fn sync_repo_steps<P: crate::provider::Provider>(
             };
         }
         steps.mark("tip");
-        return Ok(out);
+        return Ok(Landings {
+            now_ms,
+            host,
+            work,
+            out,
+            reader: None,
+            cut_chain: None,
+            deep: None,
+            steps,
+            quiet: true,
+        });
     }
-    let mut answered = RunFacts::default();
     let mut reader = None;
     let mut pages = 0;
     // The chain of a walk from the tip that left events behind.
@@ -4431,6 +4499,55 @@ async fn sync_repo_steps<P: crate::provider::Provider>(
         }
         steps.mark("below");
     }
+    Ok(Landings {
+        now_ms,
+        host,
+        work,
+        out,
+        reader,
+        cut_chain,
+        deep,
+        steps,
+        quiet: false,
+    })
+}
+
+/// The second part of a repo's landed read: what belongs to its landings.
+pub(crate) async fn read_facts<P: crate::provider::Provider>(
+    provider: &P,
+    landings: Landings,
+) -> crate::Result<RepoLanded> {
+    let mut steps = Steps::default();
+    let repo = landings.out.repo_db_id;
+    steps.done.clone_from(&landings.steps.done);
+    let result = read_facts_steps(provider, landings, &mut steps).await;
+    tracing::debug!(repo, ms = steps.total(), steps = %steps, "landed read");
+    result
+}
+
+async fn read_facts_steps<P: crate::provider::Provider>(
+    provider: &P,
+    landings: Landings,
+    steps: &mut Steps,
+) -> crate::Result<RepoLanded> {
+    let Landings {
+        now_ms,
+        host,
+        work,
+        mut out,
+        reader,
+        cut_chain,
+        mut deep,
+        quiet,
+        ..
+    } = landings;
+    if quiet {
+        return Ok(out);
+    }
+    steps.start();
+    let repo_db_id = out.repo_db_id;
+    let from = now_ms - REACH.as_millis() as i64;
+    let mut answered = RunFacts::default();
     if let Some(branch) = out.branch.clone()
         && (work.active || !out.commits.is_empty())
     {
@@ -5185,6 +5302,12 @@ async fn releases<P: crate::provider::Provider>(
             // A first parent below the stored chain: it holds no commit in
             // reach.
             Some(0)
+        } else if tag.at_ms >= now_ms {
+            // Published after this read began, and not on its chain: the
+            // tip may be from before what it holds, and a place stays once
+            // stored. The next read places it. In a new repo minutes pass
+            // between the two (#1009).
+            None
         } else if tag.at_ms < from || places == 0 {
             // Published before the reach (#879), it holds no commit that
             // landed in it: not worth a compare. Or placed by a later

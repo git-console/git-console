@@ -1628,8 +1628,9 @@ fn branch_state(tx: &Connection, world: &[u64]) -> Result<(BranchRows, Vec<i64>)
                 .map_err(|e| Error::cache("read landed state", e))?;
             match &state {
                 Some((_, true, ..)) => failing += 1,
-                Some((_, false, ..)) => {}
-                None => unsynced += 1,
+                Some((Some(_), false, ..)) => {}
+                // A new repo's landings alone are no sync (#1009).
+                Some((None, false, ..)) | None => unsynced += 1,
             }
             let Some((at, failed, tip_at, tip_read, name)) = state else {
                 never = true;
@@ -9188,11 +9189,11 @@ pub(super) fn landed_work(
         queue_etag,
         push_since_ms,
         queue_since_ms,
-        (tags_attempt_ms, runs_full_ms, tags_complete_from_ms),
+        (tags_attempt_ms, runs_full_ms, tags_complete_from_ms, synced_before),
     ) = tx
         .query_row(
             "SELECT branch, push_etag, queue_etag, push_since_ms, queue_since_ms, tags_attempt_ms,
-                    runs_full_ms, tags_complete_from_ms
+                    runs_full_ms, tags_complete_from_ms, last_success_ms IS NOT NULL
              FROM landed_sync WHERE repo_db_id = ?1",
             [repo],
             |r| {
@@ -9202,7 +9203,7 @@ pub(super) fn landed_work(
                     r.get(2)?,
                     r.get(3)?,
                     r.get(4)?,
-                    (r.get(5)?, r.get(6)?, r.get(7)?),
+                    (r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?),
                 ))
             },
         )
@@ -9623,6 +9624,7 @@ pub(super) fn landed_work(
         .collect::<Result<Vec<_>>>()?;
     let passed_due = crate::landed::passed_due(&chain_rollups);
     Ok(LandedWork {
+        synced_before,
         node_id,
         full_name,
         branch,
@@ -12786,10 +12788,12 @@ pub(super) fn landed_feed(
         Option<i64>,
     ) = tx
         .query_row(
-            "SELECT count(s.repo_db_id),
+            // A new repo whose landings alone are stored (no success, no
+            // error) is not synced yet (#1009).
+            "SELECT count(coalesce(s.last_success_ms, s.last_error)),
                     count(*) FILTER (WHERE s.last_error IS NOT NULL),
-                    count(*) FILTER (WHERE s.repo_db_id IS NULL),
-                    count(*) FILTER (WHERE s.repo_db_id IS NOT NULL AND s.last_success_ms IS NULL),
+                    count(*) FILTER (WHERE coalesce(s.last_success_ms, s.last_error) IS NULL),
+                    count(*) FILTER (WHERE s.last_error IS NOT NULL AND s.last_success_ms IS NULL),
                     min(s.last_success_ms),
                     count(*) FILTER (WHERE es.complete_since_ms IS NULL),
                     max(es.complete_since_ms),

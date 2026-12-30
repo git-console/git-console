@@ -5441,6 +5441,7 @@ fn list_start(
 pub(super) fn record_landed(
     conn: &mut Connection,
     l: &crate::landed::RepoLanded,
+    part: crate::landed::Part,
     started_ms: i64,
     now_ms: i64,
 ) -> Result<usize> {
@@ -5975,11 +5976,13 @@ pub(super) fn record_landed(
     // An old copy is no read: its ETag and reach are not stored, the
     // runs are not complete, and the repo shows as not synced now. The
     // next sync reads the list again with the stored ETag.
+    // Landings stored alone are no success (#1009): the repo shows as not
+    // synced until its runs and releases are read too.
     tx.execute(
         "INSERT INTO landed_sync (repo_db_id, branch, push_etag, queue_etag, push_since_ms,
            queue_since_ms, last_attempt_ms, last_success_ms, last_error, runs_full_ms,
            push_kept_ms, queue_kept_ms, push_read_ms, queue_read_ms, tip_at_ms, tip_read_ms)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, CASE WHEN ?11 IS NULL THEN ?7 END, ?11,
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, CASE WHEN ?11 IS NULL AND ?19 THEN ?7 END, ?11,
                  CASE WHEN ?10 THEN ?7 END, ?12, ?13, ?14, ?15, ?17,
                  CASE WHEN ?17 IS NOT NULL THEN ?7 END)
          ON CONFLICT (repo_db_id) DO UPDATE SET
@@ -5995,7 +5998,7 @@ pub(super) fn record_landed(
            push_read_ms = coalesce(excluded.push_read_ms, landed_sync.push_read_ms),
            queue_read_ms = coalesce(excluded.queue_read_ms, landed_sync.queue_read_ms),
            last_attempt_ms = max(landed_sync.last_attempt_ms, excluded.last_attempt_ms),
-           last_success_ms = CASE WHEN ?11 IS NULL THEN excluded.last_success_ms
+           last_success_ms = CASE WHEN ?11 IS NULL AND ?19 THEN excluded.last_success_ms
                                   ELSE landed_sync.last_success_ms END,
            last_error = CASE WHEN ?16 THEN ?11 ELSE landed_sync.last_error END,
            runs_full_ms = CASE WHEN ?10 THEN excluded.last_attempt_ms
@@ -6018,7 +6021,8 @@ pub(super) fn record_landed(
             read(&l.queue, l.run_facts.queue_answered, queue_old),
             newest_attempt,
             tip_at,
-            tip_kept
+            tip_kept,
+            part == crate::landed::Part::Whole
         ],
     )
     .map_err(|e| Error::cache("store landed sync", e))?;

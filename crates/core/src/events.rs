@@ -22,6 +22,8 @@
 
 use std::time::Duration;
 
+use crate::landed::{Landings, read_facts, read_landings};
+
 /// Events are kept this long (founder, 2026-09-25).
 pub const RETENTION: Duration = Duration::from_secs(90 * 24 * 3600);
 
@@ -591,6 +593,14 @@ pub struct WorldSync {
 }
 
 impl WorldSync {
+    /// Add what one step did.
+    fn add(&mut self, step: WorldSync) {
+        self.new_events += step.new_events;
+        self.landed += step.landed;
+        self.failed.extend(step.failed);
+        self.history_left += step.history_left;
+    }
+
     /// What the config's names need, each cause once with its names (#775).
     /// `None`: every name was found.
     pub fn config_problem(&self) -> Option<String> {
@@ -755,12 +765,18 @@ async fn world<P: crate::provider::Provider>(
     // found, or one GitHub did not find and when gic looked.
     let mut found = Vec::new();
     let mut not_found = Vec::new();
+    let (mut looked_up, stopped) = look_up(provider, cache, extra, clock).await?;
     for name in extra {
         let id = match cache.repo_id(name.clone()).await? {
             Some(id) => id,
             None => {
-                let started = clock();
-                match provider.repo(name).await {
+                // A name twice in the config is looked up once, and is in
+                // the cache by now unless the lookup failed. Or an error
+                // stopped the lookups before this one.
+                let Some((started, answer)) = looked_up.remove(name) else {
+                    continue;
+                };
+                match answer {
                     Ok(repo) => {
                         let id = repo.db_id;
                         // With its world mark: a prune between the two
@@ -776,8 +792,6 @@ async fn world<P: crate::provider::Provider>(
                         }
                         id
                     }
-                    // One organization's denial says nothing of the others.
-                    Err(e) if e.stops_all() && !e.is_org_denial() => return Err(e),
                     Err(e) => {
                         tracing::warn!(code = e.code().as_str(), "a config repo cannot be read");
                         let fault = if e.code() == crate::ErrorCode::NotFound {
@@ -808,31 +822,27 @@ async fn world<P: crate::provider::Provider>(
         }
         current.push(id);
     }
+    // What was found before a rate limit is stored: it is not asked again.
+    if let Some(e) = stopped {
+        return Err(e);
+    }
     cache
         .record_config_lookups(extra.to_vec(), found, not_found)
         .await?;
     cache.mark_world(current, now).await?;
     let world = repos.clone();
-    let mut out = WorldSync {
+    let out = WorldSync {
         repos: repos.len(),
         unknown_config,
         ..WorldSync::default()
-    };
-    // Something is stored that the feeds were not told yet. They are told
-    // as soon as a repo's events or landings are stored (NEX-169),
-    // before later reads can hold them up.
-    let mut untold = false;
-    let tell = |untold: &mut bool| {
-        if std::mem::take(untold) {
-            progress();
-        }
     };
     // The order (NEX-337): the newest page of every repo first, cheap
     // with ETags; then the rest of each repo's new pages and its landings.
     // A repo the feed on screen asks for goes first, with all its reads;
     // then the repos never read, then by ID. A new repo shows within
-    // seconds, not after the landings of every repo before it.
-    let mut newest: std::collections::VecDeque<u64> = {
+    // seconds, not after the landings of every repo before it. `ABREAST`
+    // workers take the steps in this order (#1009).
+    let newest: std::collections::VecDeque<u64> = {
         let mut order = Vec::with_capacity(repos.len());
         for &repo in &repos {
             let read_before = cache.event_state(repo).await?.last_success_ms.is_some();
@@ -841,95 +851,150 @@ async fn world<P: crate::provider::Provider>(
         order.sort_unstable();
         order.into_iter().map(|(_, repo)| repo).collect()
     };
-    let mut asked = FocusId::default();
-    let mut rest: Vec<Rest> = Vec::new();
-    let mut read = Vec::new();
+    let order = newest.clone();
+    let steps = tokio::sync::Mutex::new(Steps {
+        newest,
+        ..Steps::default()
+    });
+    let done = std::sync::Mutex::new(out);
+    // The feeds are told as soon as a repo's events or landings are stored
+    // (NEX-169), before later reads can hold them up. A failure is told
+    // with the next step.
+    let told = Told {
+        untold: false.into(),
+        progress,
+    };
     let began = std::time::Instant::now();
-    loop {
-        let first_of = asked.id(cache, focus()).await?;
-        let task = match (
-            first_of.and_then(|f| newest.iter().position(|r| *r == f)),
-            first_of.and_then(|f| rest.iter().position(|r| r.repo == f)),
-        ) {
-            (Some(i), _) => newest.remove(i).map(Task::Newest),
-            (None, Some(i)) => Some(Task::Rest(Box::new(rest.remove(i)))),
-            (None, None) => match newest.pop_front() {
-                Some(repo) => Some(Task::Newest(repo)),
-                None => (!rest.is_empty()).then(|| Task::Rest(Box::new(rest.remove(0)))),
-            },
-        };
-        let Some(task) = task else { break };
-        match task {
-            Task::Newest(repo) => {
-                let state = cache.event_state(repo).await?;
-                tell(&mut untold);
-                let repo_began = std::time::Instant::now();
-                let mut t = Rest {
-                    repo,
-                    started: clock(),
-                    walk: None,
-                    // A first sync changes the feeds' counts, rows or not.
-                    first: state.last_success_ms.is_none(),
-                    early_added: 0,
-                    events_ms: 0,
-                };
-                let mut walk = NewWalk::new(repo, &state, t.started);
-                let got = walk_pages(provider, cache, &mut walk, 1, &mut t, progress).await;
-                t.events_ms = repo_began.elapsed().as_millis() as u64;
-                match got {
-                    Ok(Some(r)) => {
-                        store_new(cache, r, &t, &mut out, &mut untold).await?;
-                        tell(&mut untold);
-                    }
-                    Ok(None) => t.walk = Some(walk),
-                    Err(e) => {
-                        out.new_events += t.early_added;
-                        events_failed(cache, repo, t.started, e, &mut out).await?;
-                        untold = true;
-                        continue;
-                    }
-                }
-                rest.push(t);
-            }
-            Task::Rest(mut t) => {
-                let repo_began = std::time::Instant::now();
-                if let Some(mut walk) = t.walk.take() {
-                    let got = walk_pages(provider, cache, &mut walk, MAX_PAGES, &mut t, progress)
-                        .await
-                        .and_then(|r| {
-                            r.ok_or_else(|| {
-                                crate::Error::Internal("the new-events walk did not end".into())
-                            })
-                        });
-                    match got {
-                        Ok(r) => {
-                            store_new(cache, r, &t, &mut out, &mut untold).await?;
-                            tell(&mut untold);
+    abreast(|| async {
+        loop {
+            let mut out = WorldSync::default();
+            let task = steps.lock().await.next(cache, focus).await?;
+            match task {
+                None => return Ok(()),
+                Some(Task::Newest(repo)) => {
+                    let state = cache.event_state(repo).await?;
+                    told.tell();
+                    let repo_began = std::time::Instant::now();
+                    let mut t = Rest {
+                        repo,
+                        started: clock(),
+                        walk: None,
+                        // A first sync changes the feeds' counts, rows or not.
+                        first: state.last_success_ms.is_none(),
+                        early_added: 0,
+                        events_ms: 0,
+                    };
+                    let mut walk = NewWalk::new(repo, &state, t.started);
+                    let got = walk_pages(provider, cache, &mut walk, 1, &mut t, progress).await;
+                    t.events_ms = repo_began.elapsed().as_millis() as u64;
+                    let read = match got {
+                        Ok(Some(r)) => {
+                            told.note(store_new(cache, r, &t, &mut out).await?);
+                            told.tell();
+                            true
+                        }
+                        Ok(None) => {
+                            t.walk = Some(walk);
+                            true
                         }
                         Err(e) => {
                             out.new_events += t.early_added;
-                            events_failed(cache, t.repo, t.started, e, &mut out).await?;
-                            untold = true;
-                            continue;
+                            events_failed(cache, repo, t.started, e, &mut out).await?;
+                            told.note(true);
+                            false
+                        }
+                    };
+                    if read {
+                        steps.lock().await.rest.push(t);
+                    }
+                }
+                Some(Task::Rest(mut t)) => {
+                    let repo_began = std::time::Instant::now();
+                    let mut read = true;
+                    if let Some(mut walk) = t.walk.take() {
+                        let got =
+                            walk_pages(provider, cache, &mut walk, MAX_PAGES, &mut t, progress)
+                                .await
+                                .and_then(|r| {
+                                    r.ok_or_else(|| {
+                                        crate::Error::Internal(
+                                            "the new-events walk did not end".into(),
+                                        )
+                                    })
+                                });
+                        match got {
+                            Ok(r) => {
+                                told.note(store_new(cache, r, &t, &mut out).await?);
+                                told.tell();
+                            }
+                            Err(e) => {
+                                out.new_events += t.early_added;
+                                events_failed(cache, t.repo, t.started, e, &mut out).await?;
+                                told.note(true);
+                                read = false;
+                            }
+                        }
+                    }
+                    if read {
+                        let events_ms = t.events_ms + repo_began.elapsed().as_millis() as u64;
+                        // The feeds show the events before the repo's landings.
+                        // A new repo's landings show first (#1009): what
+                        // belongs to them waits for every new repo's.
+                        let mut facts = None;
+                        let started = clock();
+                        let landings = read_landings(provider, cache, t.repo, started).await;
+                        let whole = match landings {
+                            Ok(l) if l.waits() => {
+                                if let Some(early) = l.early() {
+                                    cache.record_early_landings(early, started, clock()).await?;
+                                    told.note(true);
+                                }
+                                facts = Some(l);
+                                None
+                            }
+                            Ok(l) => Some(read_facts(provider, l).await),
+                            Err(e) => Some(Err(e)),
+                        };
+                        if let Some(read) = whole {
+                            let landed =
+                                store_landed(cache, t.repo, started, read, clock, &mut out).await?;
+                            told.note(landed > 0);
+                        }
+                        told.tell();
+                        tracing::debug!(
+                            repo = t.repo,
+                            events_ms,
+                            ms = t.events_ms + repo_began.elapsed().as_millis() as u64,
+                            "repo read"
+                        );
+                        let mut steps = steps.lock().await;
+                        match facts {
+                            Some(landings) => steps.facts.push((t.repo, landings)),
+                            None => steps.read.push(t.repo),
                         }
                     }
                 }
-                let events_ms = t.events_ms + repo_began.elapsed().as_millis() as u64;
-                // The feeds show the events before the repo's landings.
-                let landed = landed_of(provider, cache, t.repo, clock, &mut out).await?;
-                untold |= landed > 0;
-                tell(&mut untold);
-                tracing::debug!(
-                    repo = t.repo,
-                    events_ms,
-                    ms = t.events_ms + repo_began.elapsed().as_millis() as u64,
-                    "repo read"
-                );
-                read.push(t.repo);
+                Some(Task::Facts(repo, landings)) => {
+                    let started = landings.now_ms;
+                    let read = read_facts(provider, *landings).await;
+                    let landed = store_landed(cache, repo, started, read, clock, &mut out).await?;
+                    told.note(landed > 0);
+                    told.tell();
+                    steps.lock().await.read.push(repo);
+                }
             }
+            lock(&done).add(out);
         }
-    }
-    // The feed's repo first in the passes below too.
+    })
+    .await?;
+    let Steps {
+        mut read,
+        mut asked,
+        ..
+    } = steps.into_inner();
+    // The passes below go in the order above, not in the order in which
+    // the repos' reads ended; the feed's repo first here too.
+    read.sort_by_key(|r| order.iter().position(|o| o == r));
     if let Some(f) = asked.id(cache, focus()).await?
         && let Some(i) = read.iter().position(|r| *r == f)
     {
@@ -944,10 +1009,12 @@ async fn world<P: crate::provider::Provider>(
     // reads would fail too, after the client's tries.
     let new_ms = began.elapsed().as_millis() as u64;
     let began = std::time::Instant::now();
+    // One repo at a time: each has `PUSH_PRS_FOR`, which counts the wait
+    // for the lane too, and a rate limit stores what was read before it.
     for &repo in &read {
         let pass = push_prs_of(provider, cache, repo, clock).await?;
-        untold |= pass.changed > 0;
-        tell(&mut untold);
+        told.note(pass.changed > 0);
+        told.tell();
         if pass.host_down {
             break;
         }
@@ -955,32 +1022,42 @@ async fn world<P: crate::provider::Provider>(
     let push_ms = began.elapsed().as_millis() as u64;
     let began = std::time::Instant::now();
     // Older events, once every repo has its new ones (NEX-162).
-    for repo in read {
-        let state = cache.event_state(repo).await?;
-        let started = clock();
-        if !history_due(&state, started) {
-            continue;
-        }
-        tell(&mut untold);
-        let got = read_older(repo, &state, started, |after| {
-            provider.repo_activity(repo, after, None)
-        })
-        .await;
-        match got {
-            Ok(None) => continue,
-            Ok(Some(older)) => {
-                let left = older.cursor.is_some();
-                if cache.record_older_events(older, started).await? && left {
-                    out.history_left += 1;
-                }
-                progress();
-                landed_of(provider, cache, repo, clock, &mut out).await?;
+    let queue = std::sync::Mutex::new(std::collections::VecDeque::from(read));
+    abreast(|| async {
+        while let Some(repo) = take(&queue) {
+            let state = cache.event_state(repo).await?;
+            let started = clock();
+            if !history_due(&state, started) {
+                continue;
             }
-            Err(e) => events_failed(cache, repo, started, e, &mut out).await?,
+            told.tell();
+            let mut out = WorldSync::default();
+            let got = read_older(repo, &state, started, |after| {
+                provider.repo_activity(repo, after, None)
+            })
+            .await;
+            match got {
+                Ok(None) => continue,
+                Ok(Some(older)) => {
+                    let left = older.cursor.is_some();
+                    if cache.record_older_events(older, started).await? && left {
+                        out.history_left += 1;
+                    }
+                    progress();
+                    landed_of(provider, cache, repo, clock, &mut out).await?;
+                }
+                Err(e) => events_failed(cache, repo, started, e, &mut out).await?,
+            }
+            told.note(true);
+            told.tell();
+            lock(&done).add(out);
         }
-        untold = true;
-        tell(&mut untold);
-    }
+        Ok(())
+    })
+    .await?;
+    let out = done
+        .into_inner()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let older_ms = began.elapsed().as_millis() as u64;
     let began = std::time::Instant::now();
     // How long each repo keeps CI history (NEX-75): once a day per repo,
@@ -1205,6 +1282,143 @@ enum Task {
     Newest(u64),
     /// The rest of its new pages, then its landings.
     Rest(Box<Rest>),
+    /// What belongs to a new repo's landings: runs, releases, sizes.
+    Facts(u64, Box<Landings>),
+}
+
+/// The answers for the config's repos that the cache does not know, each
+/// with when it was asked for.
+type LookedUp = std::collections::HashMap<String, (i64, crate::Result<crate::cache::RepoRecord>)>;
+
+/// Look up the config's repos that the cache does not know, side by side
+/// (#1009). An error that stops every read ends the lookups: it comes with
+/// the answers before it. One organization's denial says nothing of the
+/// others.
+async fn look_up<P: crate::provider::Provider>(
+    provider: &P,
+    cache: &crate::cache::Cache,
+    names: &[String],
+    clock: crate::session::Clock,
+) -> crate::Result<(LookedUp, Option<crate::Error>)> {
+    let mut unknown = std::collections::VecDeque::new();
+    for name in names {
+        if cache.repo_id(name.clone()).await?.is_none() && !unknown.contains(name) {
+            unknown.push_back(name.clone());
+        }
+    }
+    let unknown = std::sync::Mutex::new(unknown);
+    let found = std::sync::Mutex::new((LookedUp::new(), None));
+    abreast(|| async {
+        while let Some(name) = take(&unknown) {
+            let started = clock();
+            match provider.repo(&name).await {
+                Err(e) if e.stops_all() && !e.is_org_denial() => {
+                    lock(&unknown).clear();
+                    lock(&found).1 = Some(e);
+                }
+                answer => {
+                    lock(&found).0.insert(name, (started, answer));
+                }
+            }
+        }
+        Ok(())
+    })
+    .await?;
+    Ok(found
+        .into_inner()
+        .unwrap_or_else(std::sync::PoisonError::into_inner))
+}
+
+/// How many repos the world sync reads at a time (#1009). The client
+/// says how many of their requests go at once.
+const ABREAST: usize = 3;
+
+/// Run `work` `ABREAST` times side by side, on this task: each takes
+/// steps from a shared queue until none is left. The first error stops
+/// them all, also in the middle of a request: a rate limit or a refused
+/// token would stop each of them.
+async fn abreast<F: Future<Output = crate::Result<()>>>(work: impl Fn() -> F) -> crate::Result<()> {
+    const { assert!(ABREAST == 3) };
+    // Boxed: each holds a whole repo read, and three of them side by side
+    // in the caller's future overflowed a test thread's stack.
+    tokio::try_join!(Box::pin(work()), Box::pin(work()), Box::pin(work()))?;
+    Ok(())
+}
+
+fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The next item of a queue that the workers share.
+fn take<T>(queue: &std::sync::Mutex<std::collections::VecDeque<T>>) -> Option<T> {
+    lock(queue).pop_front()
+}
+
+/// What the workers of the world sync's first part share.
+#[derive(Default)]
+struct Steps {
+    /// Repos whose newest page is not read yet.
+    newest: std::collections::VecDeque<u64>,
+    rest: Vec<Rest>,
+    /// New repos whose landings are stored, without what belongs to them.
+    facts: Vec<(u64, Landings)>,
+    /// Repos read to the end.
+    read: Vec<u64>,
+    asked: FocusId,
+}
+
+impl Steps {
+    /// The step to do next: those of the repo on screen first.
+    async fn next(
+        &mut self,
+        cache: &crate::cache::Cache,
+        focus: &(dyn Fn() -> Option<String> + Sync),
+    ) -> crate::Result<Option<Task>> {
+        if let Some(f) = self.asked.id(cache, focus()).await? {
+            if let Some(i) = self.newest.iter().position(|r| *r == f) {
+                return Ok(self.newest.remove(i).map(Task::Newest));
+            }
+            if let Some(i) = self.rest.iter().position(|r| r.repo == f) {
+                return Ok(Some(Task::Rest(Box::new(self.rest.remove(i)))));
+            }
+            if let Some(i) = self.facts.iter().position(|(r, _)| *r == f) {
+                let (repo, landings) = self.facts.remove(i);
+                return Ok(Some(Task::Facts(repo, Box::new(landings))));
+            }
+        }
+        if let Some(repo) = self.newest.pop_front() {
+            return Ok(Some(Task::Newest(repo)));
+        }
+        if !self.rest.is_empty() {
+            return Ok(Some(Task::Rest(Box::new(self.rest.remove(0)))));
+        }
+        Ok((!self.facts.is_empty()).then(|| {
+            let (repo, landings) = self.facts.remove(0);
+            Task::Facts(repo, Box::new(landings))
+        }))
+    }
+}
+
+/// Whether something is stored that the feeds were not told yet.
+struct Told<'a> {
+    untold: std::sync::atomic::AtomicBool,
+    progress: &'a (dyn Fn() + Sync),
+}
+
+impl Told<'_> {
+    fn note(&self, changed: bool) {
+        self.untold
+            .fetch_or(changed, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn tell(&self) {
+        if self
+            .untold
+            .swap(false, std::sync::atomic::Ordering::Relaxed)
+        {
+            (self.progress)();
+        }
+    }
 }
 
 /// A repo whose newest page was read: what is left of its read.
@@ -1290,24 +1504,21 @@ async fn walk_pages<P: crate::provider::Provider>(
     got
 }
 
-/// Store a repo's whole new-events read.
+/// Store a repo's whole new-events read. Whether the feeds change.
 async fn store_new(
     cache: &crate::cache::Cache,
     r: RepoEvents,
     t: &Rest,
     out: &mut WorldSync,
-    untold: &mut bool,
-) -> crate::Result<()> {
+) -> crate::Result<bool> {
     let quiet = r.not_modified;
     let added = cache.record_repo_events(r, t.started).await?;
     out.new_events += added + t.early_added;
-    *untold |= !quiet || added > 0 || t.first;
-    Ok(())
+    Ok(!quiet || added > 0 || t.first)
 }
 
 /// Map what landed on a repo's default branch (NEX-50), from the events
-/// stored. Returns the rows written; a failure is recorded, and stops the
-/// run only if every next request would fail too.
+/// stored.
 async fn landed_of<P: crate::provider::Provider>(
     provider: &P,
     cache: &crate::cache::Cache,
@@ -1316,7 +1527,21 @@ async fn landed_of<P: crate::provider::Provider>(
     out: &mut WorldSync,
 ) -> crate::Result<usize> {
     let started = clock();
-    match crate::landed::sync_repo(provider, cache, repo, started).await {
+    let read = crate::landed::sync_repo(provider, cache, repo, started).await;
+    store_landed(cache, repo, started, read, clock, out).await
+}
+
+/// Store a repo's landed read. Returns the rows written; a failure is
+/// recorded, and stops the run only if every next request would fail too.
+async fn store_landed(
+    cache: &crate::cache::Cache,
+    repo: u64,
+    started: i64,
+    read: crate::Result<crate::landed::RepoLanded>,
+    clock: crate::session::Clock,
+    out: &mut WorldSync,
+) -> crate::Result<usize> {
+    match read {
         Ok(l) => {
             let written = cache.record_landed(l, started, clock()).await?;
             out.landed += written;

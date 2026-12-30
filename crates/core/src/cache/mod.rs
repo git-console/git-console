@@ -1535,7 +1535,10 @@ impl Cache {
     ) -> Result<usize> {
         let repo_db_id = landed.repo_db_id;
         let written = self
-            .call(move |conn| write::record_landed(conn, &landed, started_ms, now_ms))
+            .call(move |conn| {
+                let whole = crate::landed::Part::Whole;
+                write::record_landed(conn, &landed, whole, started_ms, now_ms)
+            })
             .await?;
         // After the commit: the history file reads what was stored, on
         // its own thread. Nothing waits for it (ADR 0037).
@@ -1543,6 +1546,22 @@ impl Cache {
             history.landed(repo_db_id, now_ms);
         }
         Ok(written)
+    }
+
+    /// Store a new repo's landings alone (`Landings::early`), before what
+    /// belongs to them is read. The repo is not synced by this, and the
+    /// history file waits for the whole read.
+    pub(crate) async fn record_early_landings(
+        &self,
+        landed: crate::landed::RepoLanded,
+        started_ms: i64,
+        now_ms: i64,
+    ) -> Result<usize> {
+        self.call(move |conn| {
+            let part = crate::landed::Part::Landings;
+            write::record_landed(conn, &landed, part, started_ms, now_ms)
+        })
+        .await
     }
 
     /// A repo's node ID and its pushes to a branch from `from_ms` on whose

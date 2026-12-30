@@ -508,7 +508,9 @@ sync remains on a 30-second focused schedule. Open PR detail refreshes every
 15 seconds while focused. A host delay, a long sync or a rate limit can make
 an update take longer.
 
-One world sync reads every repo of my world, one request at a time. Its events are a conditional read (about 0.35 s); a repo with
+One world sync reads three repos of my world at a time. At most
+three of its requests go at once, and one at a time after a busy minute or
+a rate limit (ADR 0008). Its events are a conditional read (about 0.35 s); a repo with
 Actions also reads its runs list (about 0.5 to 1 s when GitHub answers "not
 modified"; up to 5 pages of about 2 s when it changed, fewer where the rest
 stands as stored), and a merge queue's, in a repo that has one. With a dozen repos a quiet sync takes 20 to
@@ -523,6 +525,9 @@ The order of one world sync:
    then the others by repo ID.
 2. For each repo in the same order: the rest of its new pages (at most
    ten in all), then what landed on its default branch and its runs.
+   Of a repo never read, first only what landed. Its runs, releases and
+   sizes come after every new repo has its landings. Until then
+   its CI is not known, and the repo counts as not synced.
 3. The PRs of pushes, then older events (the history), then each repo's
    CI retention. A repo's push PRs take at most about 10 s of a sync,
    newest pushes first; the rest wait for the next sync.

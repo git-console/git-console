@@ -7,9 +7,10 @@
 //! - A read the host refuses with a 401 asks gh for the token again, once,
 //!   and goes out again when gh has a new one for the same account (#1020,
 //!   `renewed`). A write is never sent again.
-//! - Requests are serial per lane, with a minimum gap between starts: one
-//!   background request and one the user waits for can be in flight at
-//!   once, never more (`gate`, NEX-154, NEX-169).
+//! - Requests go in two lanes, with a minimum gap between starts in each
+//!   (`gate`, NEX-154, NEX-169): one the user waits for, and next to it
+//!   one background request, or up to three while the last minute was
+//!   light (#1009).
 //! - Bodies are capped; a larger answer is an error, not a truncated result.
 //! - Server errors and network errors are retried a few times. Rate limits are
 //!   not retried here: the caller gets the wait time and schedules.
@@ -33,10 +34,14 @@ use secrecy::{ExposeSecret, SecretString};
 use serde::de::DeserializeOwned;
 use tokio::sync::Mutex;
 
+use crate::gate::Kind;
+
 /// A search page holds up to 100 PRs with full bodies; bot PR bodies are often
 /// 10–30 KB and may reach 65,536 characters. 16 MiB covers a worst-case page.
 const BODY_CAP: usize = 16 * 1024 * 1024;
 const MAX_HOST_TEXT: usize = 200;
+/// What the log calls a GraphQL request.
+const GRAPHQL: &str = "POST graphql";
 /// The largest part of a job log read (NEX-31): its last 4 MiB, about
 /// 30,000 lines. A failure is near the end.
 pub const LOG_WINDOW: usize = 4 * 1024 * 1024;
@@ -45,6 +50,9 @@ pub const LOG_WINDOW: usize = 4 * 1024 * 1024;
 #[derive(Debug, Clone)]
 pub struct Pacing {
     pub min_gap: Duration,
+    /// The most background requests in flight, while the last minute was
+    /// light (`gate`, #1009). 1: always serial.
+    pub background_wide: usize,
     pub retries: u32,
     pub backoff_base: Duration,
     /// Connect, read and whole-request timeouts (ADR 0008).
@@ -70,6 +78,7 @@ impl Default for Pacing {
     fn default() -> Self {
         Self {
             min_gap: Duration::from_millis(250),
+            background_wide: 3,
             retries: 3,
             backoff_base: Duration::from_secs(1),
             connect_timeout: Duration::from_secs(5),
@@ -128,8 +137,7 @@ pub struct Client {
     /// for, so requests refused together ask once.
     renewing: Mutex<Option<Instant>>,
     pacing: Pacing,
-    /// One request in flight per lane, `min_gap` between starts in each
-    /// (NEX-169).
+    /// Whose turn it is, and how many go at once (NEX-169, #1009).
     gate: crate::gate::Gate,
     /// When the last write was sent, for `Pacing::mutation_gap`.
     last_mutation: Mutex<Option<Instant>>,
@@ -323,7 +331,7 @@ impl Client {
             renew: None,
             signed_in: std::sync::OnceLock::new(),
             renewing: Mutex::new(None),
-            gate: crate::gate::Gate::new(pacing.min_gap),
+            gate: crate::gate::Gate::new(pacing.min_gap, pacing.background_wide),
             pacing,
             last_mutation: Mutex::new(None),
             https_only,
@@ -423,7 +431,7 @@ impl Client {
                 "POST graphql",
             )
             .await?;
-        classify(&self.host, status, &headers, &bytes)?;
+        self.classified(status, &headers, &bytes)?;
         let answer: Answer<crate::ViewerData> =
             decode(&self.host, &headers, &bytes, (Asked::Query, false))?;
         Ok(SignedIn {
@@ -471,9 +479,9 @@ impl Client {
                     attempt += 1;
                 }
                 other => {
-                    return other.and_then(|(headers, bytes)| {
+                    return self.heed(other.and_then(|(headers, bytes)| {
                         decode(&self.host, &headers, &bytes, (asked, asks_status(query)))
-                    });
+                    }));
                 }
             }
         }
@@ -612,9 +620,9 @@ impl Client {
                     url = self.renamed(&headers).unwrap_or(url);
                     continue;
                 }
-                Ok((status, headers, bytes)) => {
-                    classify(&self.host, status, &headers, &bytes).map(|()| (headers, bytes))
-                }
+                Ok((status, headers, bytes)) => self
+                    .classified(status, &headers, &bytes)
+                    .map(|()| (headers, bytes)),
                 Err(e) => Err(e),
             };
             match answer {
@@ -739,13 +747,13 @@ impl Client {
     ) -> Result<(HeaderMap, Vec<u8>)> {
         self.send(
             |http| http.post(&self.endpoint).json(body),
-            "POST graphql",
+            GRAPHQL,
             refused,
         )
         .await
     }
 
-    /// One request: serial, paced, authorized, capped, classified.
+    /// One request: in its lane's turn, paced, authorized, capped, classified.
     async fn send(
         &self,
         make: impl Fn(&reqwest::Client) -> reqwest::RequestBuilder,
@@ -753,8 +761,22 @@ impl Client {
         refused: Refused,
     ) -> Result<(HeaderMap, Vec<u8>)> {
         let (status, headers, bytes) = self.send_raw(make, what, refused).await?;
-        classify(&self.host, status, &headers, &bytes)?;
+        self.classified(status, &headers, &bytes)?;
         Ok((headers, bytes))
+    }
+
+    /// `classify`, heeded.
+    fn classified(&self, status: StatusCode, headers: &HeaderMap, body: &[u8]) -> Result<()> {
+        self.heed(classify(&self.host, status, headers, body))
+    }
+
+    /// After a rate limit, background requests go one at a time for a
+    /// while (#1009).
+    fn heed<T>(&self, answer: Result<T>) -> Result<T> {
+        if matches!(answer, Err(Error::RateLimited { .. })) {
+            self.gate.narrow();
+        }
+        answer
     }
 
     /// `send` without the classification: the caller reads the status.
@@ -782,9 +804,14 @@ impl Client {
         make: impl FnOnce(&reqwest::Client) -> reqwest::RequestBuilder,
         what: &str,
     ) -> Result<(StatusCode, HeaderMap, Vec<u8>)> {
-        // One per lane: hold the lane for the whole request.
+        // Hold the place in the lane for the whole request.
         let lane = gic_core::provider::lane();
-        let permit = self.gate.enter(lane).await;
+        let kind = if what == GRAPHQL {
+            Kind::Graphql
+        } else {
+            Kind::Rest
+        };
+        let permit = self.gate.enter(lane, kind).await;
         let start = Instant::now();
 
         let mut auth = HeaderValue::from_str(&format!("Bearer {}", token.expose_secret()))
@@ -869,7 +896,7 @@ impl Client {
             });
         }
         if status != StatusCode::FOUND {
-            classify(&self.host, status, &headers, &bytes)?;
+            self.classified(status, &headers, &bytes)?;
             return Err(self.bad("GitHub sent no link to the log"));
         }
         let link = headers

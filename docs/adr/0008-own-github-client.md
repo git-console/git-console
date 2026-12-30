@@ -1,7 +1,7 @@
 # 0008. Own GitHub client on reqwest, with aws-lc-rs
 
 Date: 2026-09-24
-Status: Accepted. M1 uses GraphQL only (0013); ETag and Link handling wait for a REST endpoint. Amended 2026-09-27 (NEX-57), as built: REST now serves activity, PR files, Actions runs and compares (ETag and Link in use); one 16 MiB body cap for every answer, counted by chunk; no `X-GitHub-Api-Version` header yet (pinning it is NEX-63); a refused token stops automatic tries until `r` (ADR 0015) instead of re-reading it once. Amended 2026-09-29 (NEX-31): job logs, see the note at the end. Amended 2026-10-04 (NEX-154): two lanes, the user first. Amended 2026-10-09 (NEX-169): one request in flight per lane. Amended 2026-10-24 (NEX-220): the walk on screen first in the background lane. Amended 2026-10-26: rustls uses aws-lc-rs instead of ring, with post-quantum key exchange first. Amended 2026-11-08 (#419): tests mock GitHub with httpmock, not wiremock (ADR 0032). Amended 2026-11-08 (#459): the client keeps the GraphQL budget each answer names; prefetch leaves a tenth of it, see the note at the end. Amended 2026-11-24 (NEX-310): the first approval checks go first too. Amended 2026-12-30: ngt sets the order of the key exchange groups.
+Status: Accepted. M1 uses GraphQL only (0013); ETag and Link handling wait for a REST endpoint. Amended 2026-09-27 (NEX-57), as built: REST now serves activity, PR files, Actions runs and compares (ETag and Link in use); one 16 MiB body cap for every answer, counted by chunk; no `X-GitHub-Api-Version` header yet (pinning it is NEX-63); a refused token stops automatic tries until `r` (ADR 0015) instead of re-reading it once. Amended 2026-09-29 (NEX-31): job logs, see the note at the end. Amended 2026-10-04 (NEX-154): two lanes, the user first. Amended 2026-10-09 (NEX-169): one request in flight per lane. Amended 2026-10-24 (NEX-220): the walk on screen first in the background lane. Amended 2026-10-26: rustls uses aws-lc-rs instead of ring, with post-quantum key exchange first. Amended 2026-11-08 (#419): tests mock GitHub with httpmock, not wiremock (ADR 0032). Amended 2026-11-08 (#459): the client keeps the GraphQL budget each answer names; prefetch leaves a tenth of it, see the note at the end. Amended 2026-11-24 (NEX-310): the first approval checks go first too. Amended 2026-12-30: ngt sets the order of the key exchange groups. Amended 2026-12-30 (#1009): up to three background requests at once, see the note at the end.
 
 ## Context
 The sync design depends on raw response headers: ETags, rate-limit headers,
@@ -246,3 +246,44 @@ X25519 first among the classical groups there is none
 The test `the_first_hello_has_an_x25519_key_share` reads the ClientHello
 that ngt sends. Check GitHub's groups again on a rustls update that
 changes its defaults.
+
+## Amended 2026-12-30 (#1009): up to three background requests at once
+**Status: accepted by the founder on 2026-12-30. It changes the choice of
+2026-10-09 (one request per lane).**
+
+A first run was slow because each background request waited for the one
+before it. GitHub took 800 s of answers for 12 busy public repos, and ngt
+waited for them one by one.
+
+The background lane now sends up to three requests at once, but only
+while the last minute was light: less than 20 s of GraphQL response time
+and less than 45 s in all, in both lanes, with the requests in flight.
+After a busier minute it is serial, as before. After a rate limit it is
+serial for ten minutes. The user lane does not change: one request, the
+newest ask first. `min_gap` still holds between two starts.
+
+Why these numbers:
+- GitHub allows 100 requests at once, 60 s of GraphQL CPU time a minute
+  and 90 s for all requests. It says to estimate CPU time by the response
+  time. ngt opens the lane below a third of the first and half of the
+  second.
+- GitHub's best-practice page still says to send requests serially. Its
+  own Octokit throttling plugin sends ten reads at a time. `gh status`
+  and gh-dash read side by side too.
+- Three, not ten: ngt runs all day, and other tools share the token.
+
+Measured on 2026-12-30: an empty cache, 3 sections and 12 busy public
+repos, on a busy Mac. Two runs of each build, in turn. Times in seconds
+after the start.
+
+| | One at a time | Up to three |
+| --- | --- | --- |
+| Every PR of the sections stored | 663, 638 | 155, 156 |
+| First landing shown | 281, 262 | 88, 83 |
+| Landings of all 12 repos stored | not within 900 | 330, 325 |
+
+No request was refused in these runs. A third run of the old build lost
+the network and does not count.
+
+The world sync uses the room: it reads three repos at a time, and stores
+the landings of every new repo before their runs, releases and sizes.

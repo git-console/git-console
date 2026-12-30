@@ -1152,10 +1152,24 @@ fn arrived(
 }
 
 /// A test server that answers each request after `delay`, and a client
-/// with `min_gap` between starts.
+/// with `min_gap` between starts and a serial background lane.
 async fn arrivals(
     delay: Duration,
     min_gap: Duration,
+) -> (
+    MockServer,
+    std::sync::Arc<Client>,
+    std::sync::Arc<std::sync::Mutex<Vec<(std::time::Instant, String)>>>,
+) {
+    arrivals_wide(delay, min_gap, 1).await
+}
+
+/// `arrivals` with at most `background_wide` background requests in
+/// flight (#1009).
+async fn arrivals_wide(
+    delay: Duration,
+    min_gap: Duration,
+    background_wide: usize,
 ) -> (
     MockServer,
     std::sync::Arc<Client>,
@@ -1175,7 +1189,11 @@ async fn arrivals(
     let client = Client::for_local_test(
         &format!("{}/graphql", server.base_url()),
         SecretString::from(TOKEN.to_owned()),
-        Pacing { min_gap, ..fast() },
+        Pacing {
+            min_gap,
+            background_wide,
+            ..fast()
+        },
     )
     .unwrap();
     (server, std::sync::Arc::new(client), seen)
@@ -1224,6 +1242,84 @@ async fn a_user_request_does_not_wait_for_background_ones() {
     for (x, y) in [("a", "b1"), ("b1", "b2"), ("u", "u2")] {
         let between = at(y) - at(x);
         assert!(between >= delay, "{between:?} between {x} and {y}");
+    }
+}
+
+/// #1009: while the last minute was light, three background requests are
+/// in flight at once. The fourth waits for a place, and a request the
+/// user waits for needs none.
+#[tokio::test]
+async fn background_requests_go_three_at_a_time() {
+    let delay = Duration::from_millis(300);
+    let (_server, client, seen) = arrivals_wide(delay, Duration::ZERO, 3).await;
+    tokio::join!(
+        ask(&client, "a"),
+        ask(&client, "b"),
+        ask(&client, "c"),
+        ask(&client, "d"),
+        gic_core::provider::as_user(ask(&client, "u")),
+    );
+    let seen = seen.lock().unwrap().clone();
+    let at = |n: &str| seen.iter().find(|(_, m)| m == n).unwrap().0;
+    for n in ["b", "c", "u"] {
+        let after = at(n).saturating_duration_since(at("a"));
+        assert!(after < delay, "{n} waited for an answer: {after:?}");
+    }
+    let after = at("d") - at("a").min(at("b")).min(at("c"));
+    assert!(after >= delay, "d did not wait for a place: {after:?}");
+}
+
+/// #1009: after a rate limit the background lane is serial again, also
+/// when GitHub says it in a GraphQL answer with HTTP 200.
+#[tokio::test]
+async fn a_rate_limit_makes_background_requests_serial() {
+    // A REST read's rate limit counts as well (review of #1009).
+    for (method, status, body) in [
+        ("GET", 429, json!({ "message": "slow down" })),
+        ("POST", 429, json!({ "message": "slow down" })),
+        (
+            "POST",
+            200,
+            json!({ "errors": [ { "type": "RATE_LIMITED", "message": "API rate limit exceeded" } ] }),
+        ),
+    ] {
+        let delay = Duration::from_millis(200);
+        let (server, client, seen) = arrivals_wide(delay, Duration::ZERO, 3).await;
+        server.reset_async().await;
+        let refusal = server
+            .mock_async(|when, then| {
+                when.method(method);
+                then.status(status).json_body(body);
+            })
+            .await;
+        let refused = if method == "GET" {
+            client.rest_get::<Value>("/rate").await.map(|_| ())
+        } else {
+            client
+                .graphql::<Value>("query { ok }", json!({}))
+                .await
+                .map(|_| ())
+        };
+        assert!(
+            matches!(refused, Err(gic_core::Error::RateLimited { .. })),
+            "{refused:?}"
+        );
+        refusal.delete_async().await;
+        let arrivals = std::sync::Arc::clone(&seen);
+        server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.respond_with(move |req| arrived(&arrivals, req))
+                    .delay(delay);
+            })
+            .await;
+        tokio::join!(ask(&client, "a"), ask(&client, "b"));
+        let seen = seen.lock().unwrap().clone();
+        let between = seen[1].0 - seen[0].0;
+        assert!(
+            between >= delay,
+            "{method} {status}: {between:?} between the two"
+        );
     }
 }
 
