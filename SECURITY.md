@@ -64,6 +64,27 @@ with no token and no identifiers, off with `GIC_NO_UPDATE_NOTIFIER` or
   can share a cache. A read-only agent (`gic mcp` without
   `--allow-writes`) can read everything that your own sessions synced.
   To give an agent less, give it its own `GIC_CACHE_DIR`,
-  `GIC_STATE_DIR` and `GH_TOKEN`. To protect against a process that
-  runs as you, use another OS user. See T5 in
+  `GIC_STATE_DIR` and `GH_TOKEN` (next section). To protect against a
+  process that runs as you, use another OS user. See T5 in
   `docs/specs/threat-model.md`.
+
+## A token for an agent
+Use a fine-grained token (GitHub: Settings, Developer settings, Personal
+access tokens). Then GitHub itself limits what the agent can read and
+refuses every write, also with `--allow-writes`.
+
+- **Repository access:** "Only select repositories", and only those the
+  agent works on. "Public repositories" shows it no private repo.
+- **Permissions:** Contents, Issues, Pull requests, Actions and Commit
+  statuses, each "Read-only". Add nothing else.
+- **Expiration:** a short one.
+
+Give it to the agent in `GH_TOKEN`, with its own `GIC_CACHE_DIR` and
+`GIC_STATE_DIR`: two empty folders that only the agent uses. Set the
+three variables where the agent starts, for example from a password
+manager, and make sure that the MCP client passes them on to its server.
+Do not write the token in the client's config file.
+
+GitHub offers no permission to read check runs with such a token. In a
+private repo, Git Console shows the state of the CI, but not the single
+checks: it marks them as not known. Public repos are not affected.

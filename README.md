@@ -199,7 +199,7 @@ gic skill install
 Read-only stops writes. It does not limit what the agent reads: the
 agent reads the same local cache as you, whatever token it has. To give
 an agent less, give it its own `GIC_CACHE_DIR`, `GIC_STATE_DIR` and
-`GH_TOKEN` (see [SECURITY.md](SECURITY.md)).
+`GH_TOKEN` (which token: [SECURITY.md](SECURITY.md#a-token-for-an-agent)).
 
 Agent commands include `next`, `agent-context`, `activity`, `landed`,
 `search`, `pr status`, `pr threads`, `pr overlap`, `xray pr` and

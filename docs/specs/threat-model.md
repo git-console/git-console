@@ -1187,10 +1187,16 @@ Limits: colour has 10 s for a file (`COLOUR_MAX`,
 take most of a second. A PR's colour job stops after a file that took
 all of it. A markdown job has no time limit, and a cache read parses the
 PR's or issue's text on the cache's read thread, so other reads wait: 64 KB
-built for it takes up to about 0.1 s, and the UI stays live. The exception
-is a review comment in the diff: its hidden characters are looked for on
-the UI loop (`comment_lines`, `crates/tui/src/components/diff.rs`), so such
-a comment can stop the UI for that time.
+built for it takes up to about 0.1 s, and the UI stays live. The hidden
+characters of the comments' code are looked for there too.
+
+Memory: a view holds up to about twice the text of its PR (three times while
+it is built), and frees it when it closes. `b` lays out every comment at
+once. The most comments a read keeps (7,500), each with 2 KB of one-letter
+lines, then take 0.6 GB in the PR view and 0.9 GB in the diff, and the
+screen stands still for seconds. Only the user's key does this, never a
+read. A job log takes at most about 30 MB: GitHub puts a time on each line.
+A log with 4 million empty lines and no times would take 0.5 GB.
 
 ## T7. Child processes and opening URLs
 
