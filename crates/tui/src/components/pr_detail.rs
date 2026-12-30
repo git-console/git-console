@@ -3062,7 +3062,7 @@ impl PrDetailView {
             *replaced,
             row,
             known.age.of(d.checks_at_ms),
-            now,
+            checks::no_checks(d, row, now),
             t,
         ));
         out.extend(checks::head_note(d, row, t));

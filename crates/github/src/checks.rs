@@ -176,10 +176,12 @@ struct Workflow {
 
 /// Workflows that wait for a maintainer's approval: check suites that are
 /// `ACTION_REQUIRED` and have no runs. Outer `None`: the answer has no
-/// suites; inner `None`: more than the 100 suites listed.
+/// suites; inner `None`: more than the 100 suites listed, or a suite this
+/// token may not read (`null`, #1067).
 pub fn waiting(suites: Option<&Suites>) -> Option<Option<u64>> {
     let s = suites?;
-    let counted = (s.total_count <= s.nodes.len() as u64).then(|| {
+    let read = s.nodes.iter().flatten().count() as u64;
+    let counted = (s.total_count <= read).then(|| {
         s.nodes
             .iter()
             .flatten()
@@ -227,6 +229,9 @@ impl Read {
     /// Add one page; a check a page already gave is not added twice.
     fn add(&mut self, page: Contexts, commit_id: Option<&str>) -> std::result::Result<(), String> {
         self.total = page.total_count;
+        // Checks this token may not read (#1067): the next page has none
+        // either. The total says how many are missing.
+        let withheld = !page.nodes.is_empty() && page.nodes.iter().all(Option::is_none);
         let mut seen: std::collections::HashSet<String> =
             self.checks.iter().map(|c| c.key.clone()).collect();
         for c in page.nodes.into_iter().flatten() {
@@ -237,7 +242,9 @@ impl Read {
             }
         }
         self.next = match (page.page_info, commit_id) {
-            (Some(p), Some(id)) if p.has_next_page => p.end_cursor.map(|c| (id.to_owned(), c)),
+            (Some(p), Some(id)) if p.has_next_page && !withheld => {
+                p.end_cursor.map(|c| (id.to_owned(), c))
+            }
             _ => None,
         };
         Ok(())

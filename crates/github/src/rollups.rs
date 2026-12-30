@@ -307,6 +307,11 @@ pub async fn contexts(
             let mut page = rollup.contexts;
             let mut pages = 1;
             loop {
+                // A check this token may not read (#1067): a part is not
+                // the list.
+                if page.nodes.iter().any(Option::is_none) {
+                    continue 'commits;
+                }
                 found.extend(page.nodes.into_iter().flatten().map(Context::into_core));
                 let next = match (page.page_info.has_next_page, page.page_info.end_cursor) {
                     (true, Some(after)) if pages < CONTEXT_PAGES => after,
@@ -441,6 +446,8 @@ pub async fn branch_tip(
         let mut page = rollup.contexts;
         let mut pages = 1;
         loop {
+            // A check this token may not read (#1067).
+            complete &= page.nodes.iter().all(Option::is_some);
             contexts.extend(page.nodes.into_iter().flatten().map(Context::into_core));
             let after = match (page.page_info.has_next_page, page.page_info.end_cursor) {
                 (false, _) => break,

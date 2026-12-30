@@ -2489,9 +2489,14 @@ pub fn failures(
             }
             let end = &records[records.len() - 1];
             lines.push(format!(
-                "{} failed checks on {} · {} of {} bytes{} · {account}",
+                "{} failed checks on {}{} · {} of {} bytes{} · {account}",
                 end["jobs"],
                 report.pr_ref,
+                if records[0]["checks_complete"] == false {
+                    " · not every check was read"
+                } else {
+                    ""
+                },
                 end["bytes"],
                 report.max_bytes,
                 if end["truncated"] == true {
@@ -3046,6 +3051,40 @@ mod tests {
 
     const NOW: i64 = 1_790_000_000_000;
     const HOUR: i64 = 3_600_000;
+
+    /// #1067: with checks that were not read, "0 failed checks" is not the
+    /// whole answer, and the line says so.
+    #[test]
+    fn failures_say_when_not_every_check_was_read() {
+        use gic_proto::{Host, PrId, PrRef};
+        let line = |checks_complete| {
+            let report = agent::FailuresReport {
+                pr_ref: PrRef {
+                    host: Host::github_com(),
+                    full_name: "o/r".into(),
+                    number: 7,
+                },
+                pr_id: PrId {
+                    host: Host::github_com(),
+                    repo_db_id: 1,
+                    number: 7,
+                },
+                head: None,
+                checks_at_ms: Some(NOW),
+                checks_complete,
+                max_bytes: 1024,
+                jobs: Vec::new(),
+                bytes: 0,
+                truncated: false,
+                commits_read: false,
+            };
+            let who = ("me@github.com", None);
+            failures(&report, OutputMode::Human, who, NOW, &Visibility::default())
+        };
+        let words = "0 failed checks on o/r#7 · not every check was read · 0 of 1024";
+        assert!(line(false).starts_with(words), "{}", line(false));
+        assert!(!line(true).contains("not every"), "{}", line(true));
+    }
 
     /// NEX-372 (review of #619): a list GitHub cut stays cut after a
     /// sync, so a PR not known only for that is no reason to say "run

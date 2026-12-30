@@ -120,8 +120,8 @@ opt-level = 1
 [profile.dev.package.lru]
 opt-level = 1
 
-# Syntax colour has 10 s per file (`syntax::COLOUR_MAX`). Unoptimized, a
-# test's one file took 7.8 s while the other tests ran (#1030).
+# Syntax colour has 10 s per file in a release build (`syntax::COLOUR_MAX`).
+# Unoptimized, a test's one file took 7.8 s while the other tests ran (#1030).
 [profile.dev.package.syntect]
 opt-level = 1
 

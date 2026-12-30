@@ -788,7 +788,7 @@ impl CiView {
             self.replaced,
             row,
             Some(age),
-            ctx.now_ms,
+            checks::no_checks(d, row, ctx.now_ms),
             t,
         );
         // Before how old the read is: its last span.
@@ -1139,6 +1139,7 @@ impl Component for CiView {
         let Some(d) = self
             .detail
             .as_ref()
+            .filter(|d| !checks::withheld(d))
             .filter(|_| checks::counts_known(self.checks.len(), row, ctx.now_ms))
         else {
             return ["checks", "failing", "running"]

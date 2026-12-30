@@ -1247,6 +1247,10 @@ pub const TOO_LARGE: &str = "answer larger than";
 /// The message of a query GitHub stopped at its resource limits.
 pub const TOO_MUCH: &str = "GitHub stopped the query: it reads too much at once";
 
+/// The message when the token may not read commit statuses (#1067).
+pub const NO_STATUSES: &str = "this token may not read the state of the checks of a private repo; \
+                               give it the permission \"Commit statuses: read\"";
+
 /// The message of a query whose issue fields (#614) or issue status
 /// (#676) GitHub refused.
 pub const FIELDS_REFUSED: &str = "GitHub refused the issue fields or status";
@@ -1337,6 +1341,36 @@ fn asks_status(query: &str) -> bool {
 }
 
 impl GqlError {
+    /// The names in the path of what GitHub refused, by its type and not
+    /// by its words: they name the kind of token. An organization's denial
+    /// (`access::denied`) has the same type: ask for it first.
+    fn forbidden(&self) -> Option<Vec<&str>> {
+        (self.kind.as_deref() == Some("FORBIDDEN")).then(|| {
+            (self.path.iter().flatten())
+                .filter_map(serde_json::Value::as_str)
+                .collect()
+        })
+    }
+
+    /// One check run or check suite of a list that this token may not read
+    /// (#1067). A fine-grained token never can in a private repo: GitHub
+    /// has no "Checks" permission for it. The rest of the answer is good:
+    /// the rollup's state and the lists' counts are there, and each
+    /// withheld node is `null` with an error of its own.
+    fn withholds_check(&self) -> bool {
+        let node = matches!(self.path.as_deref(), Some([.., i]) if i.is_u64());
+        node && self
+            .forbidden()
+            .is_some_and(|names| matches!(names[..], [.., "contexts" | "checkSuites", "nodes"]))
+    }
+
+    /// The whole rollup refused: the token lacks "Commit statuses". Its
+    /// `null` would read as "no checks", so the read fails.
+    fn withholds_rollup(&self) -> bool {
+        self.forbidden()
+            .is_some_and(|names| matches!(names[..], [.., "statusCheckRollup" | "ci"]))
+    }
+
     /// It names the issue fields (#614) or the issue status (#676) by its
     /// path. The fields: as the query ran (`["node", "issueFieldValues"]`),
     /// or when GitHub has no such field (`["fragment IssueFields",
@@ -1407,6 +1441,9 @@ fn error_of(host: &Host, headers: &HeaderMap, first: &GqlError, asked: Asked) ->
         // Since 2025-09 a costly query stops with partial data (NEX-76).
         // Nothing of it is stored; the same query would stop again.
         return bad(format!("{TOO_MUCH} (resource limits)"));
+    }
+    if first.withholds_rollup() {
+        return Error::no_permission(host.to_string(), NO_STATUSES);
     }
     if first.kind.as_deref() == Some("NOT_FOUND") {
         // A node that is gone, or that this token cannot see.
@@ -1545,7 +1582,7 @@ fn decode<T: DeserializeOwned>(
         host: host.to_string(),
         message: what,
     };
-    let env: Envelope<T> = match serde_json::from_slice(bytes) {
+    let mut env: Envelope<T> = match serde_json::from_slice(bytes) {
         Ok(env) => env,
         Err(e) => {
             // GitHub sets the parent of a refused field to `null`, so the
@@ -1582,6 +1619,11 @@ fn decode<T: DeserializeOwned>(
             == Some(true);
         crate::access::denied(e.kind.as_deref(), saml, &e.message, headers, host)
     };
+    // Checks this token may not read (#1067): each is `null` in its list,
+    // so the reader sees that the list is not whole.
+    if asked != Asked::Mutation {
+        (env.errors).retain(|e| !e.withholds_check() || deny(e).is_some());
+    }
     if asked != Asked::Mutation
         && let Some(refused) = fields_refusal(&env.errors, headers, host, asks_status)
     {

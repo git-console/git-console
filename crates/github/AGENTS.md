@@ -737,6 +737,16 @@ actionable.
   alone is `Provider::default_tip`. A new call site of `.graphql` needs
   its document in `documents.rs` (both lists), and a new fixture a
   `contract.rs` case.
+- A token without "Checks" (#1067, live 2026-12-30): a private repo's
+  check runs and check suites are `null` in their lists, each with a
+  `FORBIDDEN` error at its path; `totalCount` and the rollup's `state`
+  still come. A fine-grained token has no such permission at all. Without
+  "Commit statuses" the whole `statusCheckRollup` is `null` with an error:
+  never "no checks". To record what a small token gets, run a workflow in a
+  private repo with a cut `permissions:` block and send the documents
+  (`write_every_document`) with its token; print types, paths and counts
+  only. A null node in a list of checks is unknown: count only what is
+  there (`checks::waiting`, `rollups`).
 - A gh token can expire while gic runs (#1020, gh 2.108 from
   2026-12-16). `Client::renewed` asks gh for the new one after a 401 on
   any read, so no caller needs its own code for it. It takes only a

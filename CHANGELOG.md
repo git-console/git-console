@@ -3093,6 +3093,11 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- A PR of a private repo loads with a token that may not read checks, such
+  as a fine-grained one (#1067). GitHub's state of the CI shows, and the
+  checks say `not known (this token may not read them)`. Before, the whole
+  read failed. An error for a missing permission no longer says to try
+  again later.
 - `gic watch mine` and `gic watch pr` end at `--timeout`, and `watch mine` at
   Ctrl-C, also when the program that reads their output keeps the pipe open
   but stopped reading (#1006).

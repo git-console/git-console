@@ -16374,3 +16374,185 @@ async fn a_text_that_is_no_object_id_fails_the_read() {
         assert!(!e.to_string().contains(BAD), "{e}");
     }
 }
+
+/// #1067: a token that may not read checks in a private repo. A
+/// fine-grained token never can: GitHub has no "Checks" permission for it.
+/// GitHub's shape, from a workflow's token without `checks: read` in a
+/// private repo (2026-12-30): HTTP 200, the rollup's state and the lists'
+/// counts are there, and each check run and check suite is `null` with a
+/// FORBIDDEN error at its place. A real fine-grained token was not tried.
+mod token_without_checks {
+    use super::*;
+    use gic_proto::CiState;
+
+    fn fixture(name: &str) -> Value {
+        let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    fn refusal(path: Vec<Value>) -> Value {
+        json!({
+            "type": "FORBIDDEN",
+            "path": path,
+            "extensions": { "saml_failure": false, "ip_allow_list_failure": false },
+            "message": "Resource not accessible by integration"
+        })
+    }
+
+    /// `v` without what the token may not read; the refusals go to `errors`.
+    fn withhold(v: &mut Value, path: &mut Vec<Value>, rollups: bool, errors: &mut Vec<Value>) {
+        if let Value::Object(fields) = v {
+            for (key, v) in fields {
+                path.push(key.as_str().into());
+                if rollups && matches!(key.as_str(), "statusCheckRollup" | "ci") && !v.is_null() {
+                    *v = Value::Null;
+                    errors.push(refusal(path.clone()));
+                }
+                if matches!(key.as_str(), "contexts" | "checkSuites")
+                    && let Some(nodes) = v.get_mut("nodes").and_then(Value::as_array_mut)
+                {
+                    for (i, node) in nodes.iter_mut().enumerate() {
+                        // A commit status is no check run.
+                        if node.get("context").is_none() {
+                            *node = Value::Null;
+                            let mut at = path.clone();
+                            at.extend(["nodes".into(), i.into()]);
+                            errors.push(refusal(at));
+                        }
+                    }
+                }
+                withhold(v, path, rollups, errors);
+                path.pop();
+            }
+        } else if let Value::Array(items) = v {
+            for (i, v) in items.iter_mut().enumerate() {
+                path.push(i.into());
+                withhold(v, path, rollups, errors);
+                path.pop();
+            }
+        }
+    }
+
+    /// GitHub's answer to such a token; `rollups`: it may not read commit
+    /// statuses either.
+    fn withheld(mut answer: Value, rollups: bool) -> Value {
+        let mut errors = Vec::new();
+        withhold(&mut answer["data"], &mut Vec::new(), rollups, &mut errors);
+        assert!(!errors.is_empty(), "the answer has checks");
+        answer["errors"] = errors.into();
+        answer
+    }
+
+    async fn host(answer: Value) -> (MockServer, GitHub) {
+        let (server, gh) = setup().await;
+        server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.status(200).json_body(answer);
+            })
+            .await;
+        (server, gh)
+    }
+
+    /// The PR loads: GitHub's state of its CI, its text and its reviews.
+    /// The checks are "not read", with GitHub's count: never "no checks".
+    #[tokio::test]
+    async fn a_pr_loads_and_its_checks_are_not_read() {
+        let whole = fixture("pr_detail_cli_14781.json");
+        let (_server, gh) = host(whole.clone()).await;
+        let all = gh.pr_by_number("cli/cli", 14781).await.unwrap();
+        assert_eq!((all.checks.len(), all.waiting), (18, Some(Some(0))));
+
+        let (_server, gh) = host(withheld(whole, false)).await;
+        let d = gh.pr_by_number("cli/cli", 14781).await.unwrap();
+        assert_eq!((d.checks.len(), d.checks_total), (0, 18));
+        assert_eq!(d.waiting, Some(None), "not known, never 0");
+        let details = d.pr.details.as_ref().unwrap();
+        let ci = (details.ci_state, details.ci_known);
+        assert_eq!(ci, (Some(CiState::Success), true));
+        assert_eq!((d.pr, d.threads), (all.pr, all.threads));
+    }
+
+    /// 340 checks: the other pages hold nothing for this token either, so
+    /// they are not asked for.
+    #[tokio::test]
+    async fn pages_of_withheld_checks_are_not_read() {
+        let (server, gh) = setup().await;
+        let answer = withheld(fixture("pr_detail_pytorch_196435.json"), false);
+        let mock = server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.status(200).json_body(answer);
+            })
+            .await;
+        let d = gh.pr_by_number("pytorch/pytorch", 196_435).await.unwrap();
+        assert_eq!((d.checks.len(), d.checks_total), (0, 340));
+        mock.assert_calls_async(1).await;
+    }
+
+    /// Nobody can say which jobs ran on the branch: the list is not whole,
+    /// so a job that is not in it is not "did not run".
+    #[tokio::test]
+    async fn a_branch_tip_is_not_complete() {
+        let mut tip = fixture("branch_tip_cli.json");
+        let (_server, gh) = host(tip.clone()).await;
+        assert!(
+            gh.branch_tip("R_cli", "trunk")
+                .await
+                .unwrap()
+                .unwrap()
+                .complete
+        );
+        tip = withheld(tip, false);
+        let (_server, gh) = host(tip).await;
+        let tip = gh.branch_tip("R_cli", "trunk").await.unwrap().unwrap();
+        assert_eq!((tip.contexts.len(), tip.complete), (0, false));
+    }
+
+    /// What failed on a landed commit: left out, never "nothing failed".
+    #[tokio::test]
+    async fn a_landed_commits_failures_are_left_out() {
+        let red = "b9959a107fb16eedc4a601abd80b066c45e03f0f".to_owned();
+        let answer = fixture("landed_rollup_contexts_ruff.json");
+        let (_server, gh) = host(answer.clone()).await;
+        let oids = std::slice::from_ref(&red);
+        assert_eq!(gh.rollup_contexts("R_ruff", oids).await.unwrap().len(), 1);
+        let (_server, gh) = host(withheld(answer, false)).await;
+        assert_eq!(gh.rollup_contexts("R_ruff", oids).await.unwrap(), []);
+    }
+
+    /// Without "Commit statuses" GitHub refuses the whole rollup. Its
+    /// `null` would read as "no checks": the read fails, and says what the
+    /// token needs.
+    #[tokio::test]
+    async fn without_commit_statuses_the_error_names_the_permission() {
+        let answer = withheld(fixture("pr_detail_cli_13788.json"), true);
+        let (_server, gh) = host(answer).await;
+        let e = gh.pr_detail("PR_x").await.unwrap_err();
+        assert_eq!(e.code(), ErrorCode::Host);
+        assert!(e.to_string().contains("Commit statuses: read"), "{e}");
+        assert!(e.is_no_permission(), "{e}");
+    }
+
+    /// The same type at another place, or an organization's denial at this
+    /// one, is no withheld check: it fails the read as before.
+    #[tokio::test]
+    async fn another_refusal_still_fails_the_read() {
+        let checks = json!([
+            "node", "commits", "nodes", 0, "commit", "ci", "contexts", "nodes", 0
+        ]);
+        let title = json!(["node", "reviews", "nodes", 0]);
+        for (path, saml, code) in [
+            (title, false, ErrorCode::Host),
+            (checks, true, ErrorCode::Auth),
+        ] {
+            let mut answer = fixture("pr_detail_cli_13788.json");
+            let mut e = refusal(path.as_array().unwrap().clone());
+            e["extensions"]["saml_failure"] = saml.into();
+            answer["errors"] = json!([e]);
+            let (_server, gh) = host(answer).await;
+            let e = gh.pr_detail("PR_x").await.unwrap_err();
+            assert_eq!(e.code(), code, "{path}");
+        }
+    }
+}

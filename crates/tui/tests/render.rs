@@ -6170,6 +6170,29 @@ fn old_ci_history_reads_unknown_and_kept_states_their_age() {
     );
 }
 
+/// #1067: GitHub counts 18 checks of a new head and gives this token none
+/// of them, as it does for a fine-grained token in a private repo. That is
+/// never "CHECKS none", in the PR view and in the view of its checks.
+#[test]
+fn checks_a_token_may_not_read_are_not_known() {
+    let mut v = with_detail(MIN);
+    let d = v.detail.as_mut().unwrap();
+    d.checks.clear();
+    d.checks_total = 18;
+    let mut h = opened_with(v);
+    let words = "CHECKS not known (this token may not read them)";
+    let screen = h.screen(200, 50);
+    assert!(screen.contains(words), "{screen}");
+    assert!(screen.contains("showing 0 of 18"), "{screen}");
+    h.press(KeyCode::Char(':'));
+    for c in "ci org/app#7".chars() {
+        h.press(KeyCode::Char(c));
+    }
+    h.press(KeyCode::Enter);
+    let screen = h.screen(200, 50);
+    assert!(screen.contains(words), "{screen}");
+}
+
 /// NEX-90: a review decision gic could not read is `?` in the list and
 /// "unknown" in the PR view, never "no review required".
 #[test]

@@ -94,14 +94,15 @@ fn counted(o: Outcome) -> &'static str {
 /// `age` is when they were read, for a view that does not say it.
 /// `required` is `required()` of `checks`. The failed count says how
 /// many of them block the merge (#676) only when gic knows it: for each
-/// failed check, or for at least one that is required.
+/// failed check, or for at least one that is required. `none`: what it says
+/// without a check (`no_checks`).
 pub(crate) fn summary_line(
     checks: &[(Outcome, &CheckRecord)],
     required: &[Option<bool>],
     replaced: usize,
     row: Option<&PrDetailsView>,
     age: Option<String>,
-    now: i64,
+    none: &'static str,
     t: &Theme,
 ) -> Line<'static> {
     let mut look: Vec<Span<'static>> = Vec::new();
@@ -153,13 +154,7 @@ pub(crate) fn summary_line(
     // A section head in faint capitals (NEX-259).
     let mut spans = vec![Span::styled(" CHECKS ", t.faint)];
     if checks.is_empty() {
-        // No checks on an old head may be expired history (NEX-75).
-        let expired = row.is_none_or(|x| x.retention.may_have_expired(x.head_at_ms, now));
-        spans.push(Span::raw(match (waiting > 0, expired) {
-            (false, true) => "not known (CI history may have expired)",
-            (false, false) => "none",
-            (true, _) => "none started",
-        }));
+        spans.push(Span::raw(none));
     } else if look.is_empty() {
         spans.push(Span::styled(rest.join(" · "), t.muted));
     } else {
@@ -254,6 +249,24 @@ fn failing_required(checks: &[(Outcome, &CheckRecord)], required: &[Option<bool>
         (0, _) => String::new(),
         (is, 0) => format!(" ({is} required)"),
         (is, unknown) => format!(" ({is} required, {unknown} not known)"),
+    }
+}
+
+/// GitHub counts checks and gives this token none of them (#1067): a
+/// fine-grained token may not read them in a private repo.
+pub(crate) fn withheld(d: &Detail) -> bool {
+    d.checks.is_empty() && d.checks_total > 0
+}
+
+/// What a detail without a check says. No checks on an old head may be
+/// expired history (NEX-75).
+pub(crate) fn no_checks(d: &Detail, row: Option<&PrDetailsView>, now: i64) -> &'static str {
+    let expired = row.is_none_or(|x| x.retention.may_have_expired(x.head_at_ms, now));
+    match (waiting(row) > 0, expired) {
+        _ if withheld(d) => "not known (this token may not read them)",
+        (false, true) => "not known (CI history may have expired)",
+        (false, false) => "none",
+        (true, _) => "none started",
     }
 }
 

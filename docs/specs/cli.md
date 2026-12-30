@@ -96,6 +96,16 @@ additive-only after 1.0.
   host. A token variable for the other kind of host is named in the
   message, with the hosts it is for. `gic doctor` checks the same host
   (`gh_host` in its JSON).
+- **A fine-grained token** (or an app's) reads a private repo with the
+  permissions Contents, Issues, Pull requests, Actions and Commit
+  statuses, each "read". GitHub has no "Checks" permission for a
+  fine-grained token, so it withholds each check run. Git Console then
+  shows the state of the CI, which GitHub still gives, and the checks as
+  not known: `checks_complete` is false, `checks_total` is GitHub's count,
+  and `ci failures` finds no job. It never says that a PR has no checks.
+  Without "Commit statuses" the state is refused too: the read fails with
+  `host` (1), and the message names the permission. A token from
+  `gh auth login` with the `repo` scope reads all of it.
 
 ## The repo of a bare PR number
 

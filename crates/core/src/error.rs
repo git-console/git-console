@@ -255,11 +255,11 @@ pub const ORG_DENIAL: &str = "an organization ";
 /// How a `Host` error starts when the host refused a write because the
 /// viewer lacks permission (GitHub's `FORBIDDEN` on a mutation): the same
 /// write on the repo's other issues gets the same answer (review of
-/// #610). Nothing was applied.
+/// #610). Nothing was applied. Also a read the token may not do (#1067).
 pub const NO_PERMISSION: &str = "no permission: ";
 
 impl Error {
-    /// The host refused a write for want of permission (`NO_PERMISSION`).
+    /// The host refused a request for want of permission (`NO_PERMISSION`).
     /// Every provider builds such a refusal with it, so
     /// `is_no_permission` knows it.
     pub fn no_permission(host: String, message: &str) -> Self {
@@ -269,7 +269,7 @@ impl Error {
         }
     }
 
-    /// The host refused a write for want of permission: built with
+    /// The host refused a request for want of permission: built with
     /// [`Error::no_permission`].
     pub fn is_no_permission(&self) -> bool {
         matches!(self, Self::Host { message, .. } if message.starts_with(NO_PERMISSION))
@@ -483,6 +483,13 @@ impl Error {
             Self::Io { .. } => Some(
                 "Check the path in the message: it must be a plain file or directory you can \
                  write, on a disk with room. Then run the command again."
+                    .into(),
+            ),
+            // Not "again later" (#1067): it gets the same answer.
+            Self::Host { .. } if self.is_no_permission() => Some(
+                "This account or its token lacks a permission for this; the same request gets \
+                 the same answer until that changes. If it is the token, give it the \
+                 permission, or sign in with `gh auth login`."
                     .into(),
             ),
             Self::Host { .. } => Some(
@@ -776,6 +783,14 @@ mod tests {
             let hint = e.remediation().unwrap_or_default();
             assert!(hint.len() > 20, "{e:?}: {hint:?}");
         }
+    }
+
+    #[test]
+    fn a_missing_permission_does_not_say_try_later() {
+        let e = Error::no_permission("github.com".into(), "Resource not accessible");
+        let hint = e.remediation().unwrap();
+        assert!(!hint.contains("again later"), "{hint}");
+        assert!(hint.contains("give it the permission"), "{hint}");
     }
 
     /// NEX-224: a PR that is only not cached yet is still `not_found`
