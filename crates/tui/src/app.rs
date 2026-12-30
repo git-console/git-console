@@ -3793,6 +3793,14 @@ impl App {
         }
     }
 
+    /// Whether the account's name tells accounts apart. The only one on
+    /// github.com needs none beside the places (NEX-462). Another host
+    /// always says so: `accounts` counts one host.
+    fn names_account(&self) -> bool {
+        let other_host = |account: &str| !account.ends_with("@github.com");
+        self.accounts > 1 || self.account.as_deref().is_some_and(other_host)
+    }
+
     /// What the top line shows of the places (NEX-450). They take only
     /// what the rest of the line leaves: the freshness, the scope, the
     /// account, the red branch and what is off track come first. Then the
@@ -3813,7 +3821,7 @@ impl App {
         if let Some(now) = &self.account {
             if let Some(was) = &self.previous_account {
                 used += cells(now) + cells(was) + 10;
-            } else if width >= WIDE_HEADER && !large {
+            } else if width >= WIDE_HEADER && !large && self.names_account() {
                 used += cells(now) + 3;
             }
         }
@@ -6318,9 +6326,11 @@ impl App {
         // header has it in its context block. Narrow, it takes the cells
         // the freshness's words leave: the previous account goes first,
         // then the login is cut. The host stays whole: the same login on
-        // two hosts must not look the same (review of #453).
+        // two hosts must not look the same (review of #453). The only
+        // account leaves its room to the places (`names_account`).
         if let Some(account) = &self.account
-            && ((wide && !large) || self.previous_account.is_some())
+            && ((wide && !large && (places.is_none() || self.names_account()))
+                || self.previous_account.is_some())
         {
             let shown = match line_width(&status) {
                 0 => 0,

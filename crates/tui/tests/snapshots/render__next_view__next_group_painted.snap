@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "super::diff_view::painted(&h, 120, 24)"
 ---
- gic · torben@github.com  PRs  queue    issues    landed    CI    activity                                synced 3m ago
+ gic  PRs  queue    issues    landed    CI    activity                                                    synced 3m ago
 ccccc
  1 Queue 6   2 Snoozed 1 · 1 not known (merge, CI or review) · r syncs   ──────────────────────────────────────────────
 ........cc..............yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy

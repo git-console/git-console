@@ -33080,9 +33080,12 @@ mod status_row {
                 "· #1204 checks › #1204 ",
             ),
         ]);
-        for (name, h, wide, narrow) in &views {
+        for (name, h, wide, narrow) in &mut views {
+            // The top line names the account of several (NEX-462).
+            h.app.update(&Update::AccountsOnHost(2));
+            let h = &*h;
             let head = header(h, 200);
-            assert!(head.contains(wide), "{name} at 200: {head}");
+            assert!(head.contains(*wide), "{name} at 200: {head}");
             // At 140 the crumb shows, cut in the middle when long.
             let head = header(h, 140);
             // The breadcrumb or the places stand after it (NEX-450).
@@ -33098,7 +33101,7 @@ mod status_row {
                 .trim();
             assert!(head.contains(last), "{name} at 140: {head}");
             let head = header(h, 80);
-            assert!(head.contains(narrow), "{name} at 80: {head}");
+            assert!(head.contains(*narrow), "{name} at 80: {head}");
         }
         // No step says `ci #`: the board is `ci`, the checks `checks`;
         // no step is empty.
@@ -57648,8 +57651,7 @@ mod place_bar {
             );
             let words = line.split_whitespace().filter(|w| w.len() == 1).count();
             assert_eq!(words, shown, "a key with no name, {w}: {line}");
-            // At 120 columns the freshness's room grows once.
-            assert!(shown >= most || w == 120, "{w}: {line}");
+            assert!(shown >= most, "{w}: {line}");
             most = shown;
             assert!(w < 80 || shown == 5, "{w}: {line}");
         }
@@ -57681,7 +57683,8 @@ mod place_bar {
         let words = [
             "PRs", "[PRs]", "Q", "queue", "I", "issues", "L", "landed", "M", "CI", "A", "activity",
         ];
-        for h in [failed(), super::red_badge::one(failed())] {
+        for mut h in [failed(), super::red_badge::one(failed())] {
+            h.app.update(&Update::AccountsOnHost(2));
             for w in 80..=200 {
                 let line = line(&h, w);
                 let (left, right) = line.split_once('✗').expect("the failure");
@@ -57697,6 +57700,46 @@ mod place_bar {
                 assert_eq!(red, right.contains("main"), "{w}: {line}");
             }
         }
+    }
+
+    /// NEX-462: the only account takes no place's room, so one more column
+    /// never takes a place away. With a red branch one step may: the
+    /// freshness's room grows by 13 cells at 120. With a second account
+    /// the name says which one acts.
+    #[test]
+    fn the_only_account_takes_no_place_away() {
+        let name = "torben@github.com";
+        let places = [" queue", " issues", " landed", " CI", " activity"];
+        let u = IconSet::Unicode;
+        for (what, mut h) in [
+            ("list", Harness::new(u).with(normal())),
+            ("off track", super::off_track::opened(u)),
+            ("red", super::red_badge::one(super::off_track::opened(u))),
+        ] {
+            let mut most = 0;
+            for w in 80..=200 {
+                let line = line(&h, w).replace(['[', ']'], " ");
+                let shown = places.iter().filter(|p| line.contains(**p)).count();
+                let grows = what == "red" && w == 120;
+                assert!(shown >= most || grows, "{what}, {w}: {line}");
+                assert!(!line.contains(name), "{what}, {w}: {line}");
+                most = shown;
+            }
+            assert_eq!(most, 5, "{what}");
+            h.app.update(&Update::AccountsOnHost(2));
+            for w in 120..=200 {
+                let line = line(&h, w);
+                assert!(line.contains(name), "{what}, {w}: {line}");
+            }
+        }
+        // Another host always says so, also with one account.
+        let mut h = Harness::new(u).with(normal());
+        h.app.update(&Update::Account {
+            label: "torben@ghe.example.com".into(),
+            previous: None,
+        });
+        let line = line(&h, 120);
+        assert!(line.contains("torben@ghe.example.com"), "{line}");
     }
 
     /// Letters typed into an input, the bar or the help open nothing: the
@@ -57792,7 +57835,7 @@ mod off_track {
         s
     }
 
-    fn opened(icons: IconSet) -> Harness {
+    pub(super) fn opened(icons: IconSet) -> Harness {
         let mut h = super::next_view::opened(icons);
         sent(&mut h, rows(), Some(NOW));
         super::next_view::answered(&mut h, shown(), false, None);

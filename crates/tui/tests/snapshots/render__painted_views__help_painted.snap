@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "shot(&h, 120, 30)"
 ---
- gic · torben@github.com  PRs    queue    issues    landed    CI    activity                              synced 1m ago
+ gic  PRs    queue    issues    landed    CI    activity                                                  synced 1m ago
 ccccc
  1 Needs my review 7   2 My PRs ?   3 My failing PRs ?   4 Involved ?   ── sort updated ▾ ──────────────────────────────
 ..................cc

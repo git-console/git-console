@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(120, 30)"
 ---
-" gic · torben@github.com  PRs  Q queue  [issues]  L landed  M CI  A activity                              synced 1m ago "
+" gic  PRs  Q queue  [issues]  L landed  M CI  A activity                                                  synced 1m ago "
 " [1 Assigned 9]  2 Reported 6   3 Mentioned ?   4 Triage ?   ── sort: updated ▾ ────────────────────────────────────────"
 " S FIX       REPO            # TITLE                                                                                UPD "
 "›◦ ✗ #4812+1 api-gateway #4788 Sessions drop after token refresh under load                                  [bug]  12m "

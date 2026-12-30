@@ -283,7 +283,11 @@ is the form for a column or a cut line; wide is the form for text.
   ```
   The places take only what the rest of the line leaves: the demo mark,
   the scope, the account, the freshness's room, the red branch and what
-  is off track all come first. In that room stand the PR list, the queue
+  is off track all come first. From 120 columns the line names the
+  account beside the places only when that tells accounts apart
+  (NEX-462): this machine has a cache of two or more on the host, the
+  host is not github.com, or the account just changed. Before, the name
+  took the room of CI and activity from 120 to 139 columns. In that room stand the PR list, the queue
   and the place on screen, or none of them; then the other places in
   their order while each fits whole. A place that is not there has its
   key in the hints when they have room, and always in `?`. With no room,

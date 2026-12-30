@@ -4498,7 +4498,8 @@ impl<P: Provider + Send + Sync> Session<P> {
     }
 
     /// How many accounts of this host have a cache on this machine, off
-    /// the loop. Last of what a connect sends: only the copy menu needs it.
+    /// the loop. Last of what a connect sends: only the copy menu
+    /// and the account's name beside the places need it.
     async fn send_accounts(&self) -> bool {
         let Some((cache, _)) = &self.shown else {
             return true;

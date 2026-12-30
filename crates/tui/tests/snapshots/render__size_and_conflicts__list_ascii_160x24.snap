@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: screen
 ---
-" gic · torben@github.com  [PRs]  Q queue  I issues  L landed  M CI  A activity                                                                    synced 1m ago "
+" gic  [PRs]  Q queue  I issues  L landed  M CI  A activity                                                                                        synced 1m ago "
 " [1 Needs my review 5]  2 My PRs ?   3 My failing PRs ?   4 Involved ?   -- sort: updated v --------------------------------------------------------------------"
 " C R  M REPO         # TITLE                                                                    AUTHOR        SIZE CMT  AGE  UPD                                "
 ">+ o  X api-gateway #1 Conflicts with main                                                      mkoenig +1.2k -340  3    5d   1h                                "

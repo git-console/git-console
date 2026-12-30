@@ -2349,7 +2349,6 @@ fn gic_demo_runs_with_no_token_and_leaves_nothing_behind() {
         pty.screen.screen().contents()
     );
     let screen = pty.screen.screen().contents();
-    assert!(screen.contains(" ana-oc@github.com "), "{screen}");
     assert!(screen.contains("#4812"), "{screen}");
     // The PR on top, then a write key: approve.
     pty.master.write_all(b"\r").unwrap();
@@ -2360,6 +2359,9 @@ fn gic_demo_runs_with_no_token_and_leaves_nothing_behind() {
         "no PR view:\n{}",
         pty.screen.screen().contents()
     );
+    // The places leave out an only account (NEX-462); the crumb names it.
+    let screen = pty.screen.screen().contents();
+    assert!(screen.contains(" ana-oc@github.com "), "{screen}");
     pty.master.write_all(b"v").unwrap();
     assert!(
         pty.until(secs, |s| marked(s)

@@ -103,7 +103,8 @@ Research: `docs/research/engineering/12-multiple-accounts.md`.
 - The account is pinned at session start. If gh's active account changes while
   the TUI runs, show a notice ("gh now uses X. `:ctx X` to switch"). Never switch
   silently.
-- The header always shows `login@host`. Optional colour per context in config.
+- The header shows `login@host` where it tells accounts apart
+  (`design.md`, "Layout"). Optional colour per context in config.
 - CLI: `--account login@host` and `GIC_ACCOUNT`; default is gh's active account
   for the target host. Every JSON result carries an `account` field.
 - MCP: the server binds to one account at launch and no tool can switch or read

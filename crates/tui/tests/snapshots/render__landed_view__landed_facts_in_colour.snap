@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "super::diff_view::painted(&h, 200, 11)"
 ---
- gic · torben@github.com  PRs  Q queue  I issues  landed  M CI  A activity                                                                                             ✗ data from 2m ago · sync failed
+ gic  PRs  Q queue  I issues  landed  M CI  A activity                                                                                                                 ✗ data from 2m ago · sync failed
 ccccc.................................................................................................................................................................rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr
  Landed · last 24 hours · 5 commits in 4 repos · ✗ 1 failed CI · 1 reverted
 .................................................rrrrrrrrrrrrr...mmmmmmmmmm

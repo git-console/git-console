@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(120, 35)"
 ---
-" gic · torben@github.com  PRs  Q queue  I issues  L landed  [CI]  A activity                   STALE · data from 2m ago "
+" gic  PRs  Q queue  I issues  L landed  [CI]  A activity                                       STALE · data from 2m ago "
 "                                                                                                                        "
 " CI · 2 of 5 branches red, 1 not known · my PRs: 2 failing, 1 waiting, 1 pending, 2 not known · 1 in a merge queue      "
 "                                                                                                                        "
