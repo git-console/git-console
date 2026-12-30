@@ -2,13 +2,13 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(120, 35)"
 ---
-" ngt · activity                                                                        ✗ data from 2m ago · sync failed "
+" ngt  PRs  Q queue  I issues  L landed  M CI  [activity]                               ✗ data from 2m ago · sync failed "
 "                                                                                                                        "
 "  CONTEXT                       NAVIGATE              ACT             VIEW             GO TO           MORE             "
-"  account  torben@github.com    j/k     move          o browser       r sync           : command       C      checks    "
-"  showing  7 events             enter   open PR                       / filter         L landed        p      preview   "
-"  window   last 7 days          tab/1-2 tabs                          m older          d diff          ctrl-e header    "
-"  filter   none                 esc     back                          f values         ? all keys      S      scope     "
+"  account  torben@github.com    j/k     move          o browser       r sync           : command       p      preview   "
+"  showing  7 events             enter   open PR                       / filter         d diff          ctrl-e header    "
+"  window   last 7 days          tab/1-2 tabs                          m older          C checks        S      scope     "
+"  filter   none                 esc     back                          f values         ? all keys      .      go to     "
 "                                                                                                                        "
 " Activity · ◉ 4 new since you looked 3h ago · 5 repos · last 7 days · 7 events                                          "
 " ✗ 1 repo failed to sync · 312 branch events hidden (--type branch)                                                     "

@@ -2,13 +2,13 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(w, ht)"
 ---
-" ngt · landed                                                                                                                                                          ✗ data from 2m ago · sync failed "
+" ngt  PRs  Q queue  I issues  [landed]  M CI  A activity                                                                                                               ✗ data from 2m ago · sync failed "
 "                                                                                                                                                                                                        "
 "  CONTEXT                               NAVIGATE                        ACT                             VIEW                            GO TO                           MORE                            "
-"  account  torben@github.com            esc   clear filter              o open in browser               r sync          p      preview  : command       I issues        tab/1-7 quick filter            "
-"  showing  2 of 5 commits               j/k   move                                                      / filter        ctrl-e header   A activity      . go to         J/K     scroll preview          "
-"  main     1 red, 2 green, 1 ?          enter CI runs                                                   m older                         C runs          Q next          M       CI board                "
-"  filter   -ci:fail @lena-s             n/N   next/previous red                                         f values                        S scope         ? all keys                                      "
+"  account  torben@github.com            esc   clear filter              o open in browser               r sync          p      preview  : command                       tab/1-7 quick filter            "
+"  showing  2 of 5 commits               j/k   move                                                      / filter        ctrl-e header   C runs                          J/K     scroll preview          "
+"  main     1 red, 2 green, 1 ?          enter CI runs                                                   m older                         S scope                                                         "
+"  filter   -ci:fail @lena-s             n/N   next/previous red                                         f values                        . go to         ? all keys                                      "
 "                                                                                                                                                                                                        "
 " Landed · last 24 hours · 5 commits in 4 repos · ✗ 1 failed CI · 1 reverted                                                                                                                             "
 " per hour     ▁▂▁⋅⋅▃▅▇█▆▅▃▂▃▅▆▄▃▂▁ ▁▂▃▁ now   ⋅ not read  ✗ red on main  ▁ 1 to █ 8 commits per hour                                                                                                    "

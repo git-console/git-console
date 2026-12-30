@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(80, 24)"
 ---
-" ngt · landed                                                 ✗ failed · 2m ago "
+" ngt  PRs  Q queue  I issues  [landed]  M CI  A activity      ✗ failed · 2m ago "
 " Landed · last 24 hours · 5 commits in 4 repos · ✗ 1 failed CI · 1 reverted     "
 " per hour     ▁▂▁⋅⋅▃▅▇█▆▅▃▂▃▅▆▄▃▂▁ ▁▂▃▁ now                                     "
 " ✗ main red in org/api-gateway for 2h · Lint first failed at #4812 · 2 changes  "

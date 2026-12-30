@@ -2,13 +2,13 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(200, 50)"
 ---
-" ngt · issues                                                                                                                                                                             synced 1m ago "
+" ngt  PRs  Q queue  [issues]  L landed  M CI  A activity                                                                                                                                  synced 1m ago "
 "                                                                                                                                                                                                        "
 "  CONTEXT                               NAVIGATE                        ACT                             VIEW                            GO TO                           MORE                            "
 "  account  torben@github.com            enter   open                    o open in browser               / filter        ctrl-e header   : command       . go to         J/K scroll preview              "
-"  showing  9 issues                     j/k     move                                                    r sync                          A activity      d diff          T   x-ray                       "
-"  sort     updated, newest first        tab/1-9 tabs                                                    p preview                       L landed        C checks        Q   next                        "
-"  filter   none                         esc     back                                                    f values                        S scope         ? all keys      M   CI board                    "
+"  showing  9 issues                     j/k     move                                                    r sync                          d diff          T x-ray                                         "
+"  sort     updated, newest first        tab/1-9 tabs                                                    p preview                       C checks                                                        "
+"  filter   none                         esc     back                                                    f values                        S scope         ? all keys                                      "
 "                                                                                                                                                                                                        "
 " [1 Assigned 9]  2 Reported 6   3 Mentioned ?   4 Triage ?   ── sort: updated ▾ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────"
 " S FIX       REPO            # TITLE                                                                     UPD           │ Sessions drop after token refresh under load                                   "

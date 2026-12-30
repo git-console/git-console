@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "Harness::new(IconSet::Unicode).with(view).screen(80, 12)"
 ---
-" ngt                                                                   ✗ failed "
+" ngt  [PRs]  Q queue  I issues  L landed  M CI  A activity             ✗ failed "
 " [1 Needs my review ?]  2 My PRs ?   3 ?   4 ?   ── sort: updated ▾ ────────────"
 " ! sync failed 1m ago: cannot reach github.com: timed out                       "
 "   Not read yet · the last sync failed · r retries                              "
@@ -13,4 +13,4 @@ expression: "Harness::new(IconSet::Unicode).with(view).screen(80, 12)"
 "                                                                                "
 "                                                                                "
 "                                                              torben@github.com "
-" : command · / filter · A activity · L landed · r sync · q quit · ? all keys    "
+" : command · / filter · r sync · tab/1-9 section · q quit · ? all keys          "

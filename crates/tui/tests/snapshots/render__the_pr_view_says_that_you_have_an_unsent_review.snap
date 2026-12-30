@@ -25,4 +25,4 @@ expression: screen
 " CHECKS 1 failed, 1 running, 1 not known · 1 passed · 1 skipped · as of 1m ago  "
 "   ✗ test (linux)    failing    CI  2m ago                                      "
 "   ◉ test (macos)    running    CI  started 2m ago                              "
-" j/k scroll · : command · r sync · d diff · A activity · esc back · ? all keys  "
+" j/k scroll · : command · r sync · d diff · Q queue · esc back · ? all keys     "

@@ -2,13 +2,13 @@
 source: crates/tui/tests/render.rs
 expression: "running_shown(IconSet::Unicode).screen(150, 40)"
 ---
-" ngt · ci                                                                                                                    STALE · data from 2m ago "
+" ngt  PRs  Q queue  I issues  L landed  [CI]  A activity                                                                     STALE · data from 2m ago "
 "                                                                                                                                                      "
 "  CONTEXT                       NAVIGATE                    ACT                   VIEW                   GO TO                 MORE                   "
-"  account  torben@github.com    j/k   move                  o open in browser     r sync                 : command             C      checks          "
-"  main     2 red, 2 green, 1 ?  enter open                                        / filter               A activity            d      diff            "
-"  my PRs   2 of 8 failing, 2 ?  J/K   scroll preview                              f filter by value      L landed              ctrl-e header          "
-"  filter   none                 esc   back                                        p preview              ? all keys            S      scope           "
+"  account  torben@github.com    j/k   move                  o open in browser     r sync                 : command             ctrl-e header          "
+"  main     2 red, 2 green, 1 ?  enter open                                        / filter               C checks              S      scope           "
+"  my PRs   2 of 8 failing, 2 ?  J/K   scroll preview                              f filter by value      d diff                .      go to           "
+"  filter   none                 esc   back                                        p preview              ? all keys            T      x-ray           "
 "                                                                                                                                                      "
 " CI · 2 of 5 branches red, 1 not known · my PRs: 2 failing, 1 running, 1 waiting, 1 pending, 2 not known · 1 in a merge queue                         "
 "                                                                                                                                                      "

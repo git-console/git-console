@@ -2,10 +2,10 @@
 source: crates/tui/tests/render.rs
 expression: "with_approvals(IconSet::Ascii).screen(80, 24)"
 ---
-" ngt · next                                                       synced 3m ago "
+" ngt  PRs  [queue]  I issues  L landed  M CI  A activity          synced 3m ago "
 " [1 Waiting on me 6]  2 Snoozed 1 · 1 not known (merge, CI or review) · r syncs "
 "                                                                                "
-"       PR                TITLE                       WHY IT IS HERE        WAIT "
+"  C R  PR                TITLE                       WHY IT IS HERE        WAIT "
 "  WAITING ON ME  2                                                              "
 "> x o  api-gateway#4812  [new activity] Fix token ~  2 workflows wait fo~     ? "
 "  ! o  billing#1204      [approval old] Handle Str~  3 commits since you~     ? "

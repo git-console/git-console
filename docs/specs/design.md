@@ -261,6 +261,28 @@ is the form for a column or a cut line; wide is the form for text.
 
 ## Layout
 
+- The top line, on a place, lists the places with their keys (NEX-450):
+  the PR list, the queue, issues, landed, CI, activity. A fresh reader
+  found neither the queue nor the CI board without it (doc 77). The one
+  on screen is marked as a tab is: underlined, in brackets without
+  colour, and without its key.
+  ```
+  ngt  PRs  Q queue  I issues  L landed  M CI  A activity   F 4 off track · synced 3m ago
+  ```
+  The places take only what the rest of the line leaves: the demo mark,
+  the scope, the account, the freshness's room, the red branch and what
+  is off track all come first. In that room stand the PR list, the queue
+  and the place on screen, or none of them; then the other places in
+  their order while each fits whole. A place that is not there has its
+  key in the hints when they have room, and always in `?`. With no room,
+  in a view above a place, or in one with a filter of its own
+  (`:landed --repo x`), the breadcrumb stands there. A message stands
+  beside the places when it fits, else in their room, until the next key.
+  While letters go to an input, a dialog or the help, the cells of the
+  keys are blank and nothing moves. In Following opened with `F` the line
+  says `Q queue`, marked: `Q` opens the queue as it was left.
+- The hints say first what to do with the row, then the queue, then the
+  row's diff and checks, then the other places (NEX-450).
 - Large terminals (120x35 and up): a header with a context block and a
   hint grid grouped by purpose (navigate, act, view, go to), then a
   last column, MORE (founder, 2026-11-03, NEX-293). Each heading names
@@ -297,7 +319,7 @@ is the form for a column or a cut line; wide is the form for text.
   Ctrl-E switches to the small header, saved per account.
 - The breadcrumb (NEX-282, founder 2026-11-03) is on the top line,
   after `ngt`: one step per view, joined by `›`. Each step names its
-  view with one short noun (`next`, `ci`, `x-ray`, `diff`, `doctor`);
+  view with one short noun (`queue`, `ci`, `x-ray`, `diff`, `doctor`);
   the list's step is its section's title. A step that shows a PR adds
   the PR's number before its noun (`#4812 checks`), unless the step
   before it shows the same PR; the PR view's step is the number alone.
@@ -309,7 +331,7 @@ is the form for a column or a cut line; wide is the form for text.
   one `:xray pr` or `:pr` opens: the breadcrumb does not say it came
   from there (NEX-349).
   ```
-  wide:   ngt · next › #4812 › diff
+  wide:   ngt · queue › #4812 › diff
           ngt · ci › #4812 checks › log Tests
           ngt · ci › landed › a1b2c3d runs › log Tests
           ngt · doctor
@@ -343,8 +365,8 @@ is the form for a column or a cut line; wide is the form for text.
   my world is red now, with the repo and how long. More than one: how
   many, with no repo and no time.
   ```
-  ngt · next                     ✗ main red · org/api-gateway 2h · synced 3m ago
-  ngt · next                               ✗ main red · 3 repos · synced 3m ago
+  ngt · queue                    ✗ main red · org/api-gateway 2h · synced 3m ago
+  ngt · queue                              ✗ main red · 3 repos · synced 3m ago
   ngt · #4812 checks › log Tests                  ✗ main red · synced 3m ago
   ```
   My world is every repo with a PR in my sections or in `:next`'s
@@ -375,8 +397,8 @@ is the form for a column or a cut line; wide is the form for text.
   the age of that sync, not how long it is red. With no good sync it
   shows no time. A count shows none either.
   ```
-  ngt · next                 ✗ main was red · org/api 14h ago · synced 3m ago
-  ngt · next                       ✗ main was red · 3 repos · synced 3m ago
+  ngt · queue                ✗ main was red · org/api 14h ago · synced 3m ago
+  ngt · queue                      ✗ main was red · 3 repos · synced 3m ago
   ngt · #4812 checks › log Tests        ✗ main was red · synced 3m ago
   ```
   It turns stale as time passes, with no new read: the frame compares
@@ -424,7 +446,8 @@ is the form for a column or a cut line; wide is the form for text.
      host stays whole (`· torb⋯@github.com`), so the same login on two
      hosts never looks the same.
   5. A message, then the breadcrumb, by their own rules. The badge
-     never shortens them. A long message hides it until the next key.
+     never shortens them. The places, which stand where the breadcrumb
+     does, come last of all (NEX-450, see "Layout"). A long message hides it until the next key.
      A message at start must fit whole at 80 columns, about 50 cells
      (the cache rebuild's, NEX-431, in `cache-schema.md`).
   6. The badge: what is left. It shows whole, or as `✗ main red`, or
@@ -439,13 +462,15 @@ is the form for a column or a cut line; wide is the form for text.
   51 cells or more at 120 columns, `updating · data from 1m ago` leaves
   9 cells, and it needs 10. The badge has no key: `:ci` lists the
   branches.
-  7. What is off track (#670): `3 off track`, before the badge. It takes
+  7. What is off track (#670): `F 3 off track`, with the key that opens
+     it, before the badge. It takes
      what the badge leaves beside the freshness's room, whole or not at
      all, so it goes first, and it never moves or shortens the badge, or
      stands where the badge found no room. Old, it says its age, `3 off
      track (2h ago)`, in `warn` with `alert`'s bold, as a stale badge.
+     In Following it has no key: it is open.
   ```
-  ngt · next   3 off track · ✗ main red · org/api-gateway 2h · synced 3m ago
+  ngt · queue  3 off track · ✗ main red · org/api-gateway 2h · synced 3m ago
   ```
   It is in `alert`, bold without colour, and has no glyph: the words say
   it. `F` opens the changes. Which ones count: `follow.md`, section 4.
@@ -456,7 +481,7 @@ is the form for a column or a cut line; wide is the form for text.
   cannot apply (its name left the config) says `scope work?` in
   `alert`, and a message says why: views then show all they read.
   ```
-  ngt · scope work · next › #4812 › diff         synced 3m ago
+  ngt · scope work · queue › #4812 › diff         synced 3m ago
   ngt · outside scope work · #9001 › diff        synced 3m ago
   ```
   Outside means: a `/` filter with a full `repo:owner/name` the scope

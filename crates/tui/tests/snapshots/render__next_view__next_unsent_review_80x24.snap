@@ -2,11 +2,11 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(80, 24)"
 ---
-" ngt · next                                                       synced 3m ago "
+" ngt  PRs  [queue]  I issues  L landed  M CI  A activity          synced 3m ago "
 " [1 Waiting on me 7]  2 Snoozed 1 · 1 not known (merge, CI or review) · r syncs "
 " 1 with old facts                                                               "
 "                                                                                "
-"       PR                TITLE                  WHY IT IS HERE             WAIT "
+"  C R  PR                TITLE                  WHY IT IS HERE             WAIT "
 "  WAITING ON ME  2                                                              "
 "› ✗ ◦  api-gateway#4812  [new activity] Fix t⋯  2 workflows wait fo⋯          ? "
 "  ! ◦  billing#1204      Handle Stripe webhoo⋯  3 commits since you⋯          ? "

@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "counted(theme).screen(200, 30)"
 ---
-" ngt · torben@github.com                                                                                                                                                                  synced 1m ago "
+" ngt · torben@github.com  [PRs]  Q queue  I issues  L landed  M CI  A activity                                                                                                            synced 1m ago "
 " [1 Needs my review 7]  2 My PRs ?   3 Failing checks ?   4 Involved ?   -- sort: updated v ------------------------------------------------------------------------------------------------------------"
 " C R  M REPO                        # TITLE                                                                    LABELS       AUTHOR     SIZE FILES CMT  AGE  UPD                                         "
 ">x o  ? api-gateway             #4812 Fix token refresh race in session middleware                                          mkoenig       ?     ?  3    5d  12m                                         "
@@ -31,4 +31,4 @@ expression: "counted(theme).screen(200, 30)"
 "                                                                                                                                                                                                        "
 "                                                                                                                                                                                                        "
 "                                                                                                                                                                                                        "
-" enter open · : command · j/k move · / filter · A activity · L landed · r sync · tab/1-9 section · C checks · d diff · p preview · o browser · O overlap · ctrl-d drafts · q quit · ? all keys          "
+" enter open · : command · j/k move · / filter · r sync · tab/1-9 section · C checks · d diff · p preview · o browser · O overlap · ctrl-d drafts · f values · s sort · T x-ray · q quit · ? all keys    "

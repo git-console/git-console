@@ -228,17 +228,10 @@ pub const XRAY: Entry = Entry {
     short: "x-ray",
 };
 
-/// The three on the rows of the views that had none before (NEX-441):
-/// last, as `S` and `I`, so they take only cells the other keys leave
-/// free, and no header or footer loses a key it showed.
-pub const ROW_DIFF: Entry = Entry {
-    priority: 10,
-    ..DIFF
-};
-pub const ROW_CHECKS: Entry = Entry {
-    priority: 10,
-    ..CHECKS
-};
+/// The x-ray on the rows of the views that had none before (NEX-441):
+/// last, as `S` and `I`, so it takes only cells the other keys leave
+/// free. `d` and `C` come sooner (NEX-450): what a row's PR changes and
+/// why its CI fails are what a reader looks for next.
 pub const ROW_XRAY: Entry = Entry {
     priority: 10,
     ..XRAY

@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: screen
 ---
-" ngt · torben@github.com · issues                                                                         synced 1m ago "
+" ngt · torben@github.com  PRs  Q queue  [issues]  L landed  M CI  A activity                              synced 1m ago "
 " [1 Assigned 9]  2 Reported 6   3 Mentioned ?   4 Triage ?   ── sort: updated ▾ ────────────────────────────────────────"
 " S FIX       REPO            # TITLE                                                                                UPD "
 "›◦ ✗ #4812+1 api-gateway #4788 Sessions drop after token refresh under load                                  [bug]  12m "
@@ -31,4 +31,4 @@ expression: screen
 "         review required · CI pending                                                                                   "
 "                                                                                                                        "
 " updated 12m ago · 9 comments · data from 1m ago                                                                        "
-" enter open · : command · j/k move · / filter · A activity · L landed · r sync · tab/1-9 tabs · esc back · ? all keys   "
+" enter open · : command · j/k move · / filter · r sync · tab/1-9 tabs · p preview · d diff · esc back · ? all keys      "

@@ -3,10 +3,10 @@ source: crates/tui/tests/render.rs
 expression: "format!(\"healthy\\n{healthy}copied\\n{copied}failed\\n{failed}info\\n{info}\")"
 ---
 healthy
- enter open · : command · j/k move · / filter · q quit · ? all keys
+ enter open · : command · j/k move · / filter · r sync · q quit · ? all keys
 copied
- enter open · : command · j/k move · / filter · q quit · ? all keys
+ enter open · : command · j/k move · / filter · r sync · q quit · ? all keys
 failed
- enter open · : command · j/k move · / filter · q quit · ? all keys
+ enter open · : command · j/k move · / filter · r sync · q quit · ? all keys
 info
- enter open · : command · j/k move · / filter · q quit · ? all keys
+ enter open · : command · j/k move · / filter · r sync · q quit · ? all keys

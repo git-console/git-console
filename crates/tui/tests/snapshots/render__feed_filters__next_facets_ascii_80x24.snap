@@ -2,10 +2,10 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(width, height)"
 ---
-" ngt · next                                                       synced 3m ago "
+" ngt  PRs  [queue]    issues    landed    CI    activity          synced 3m ago "
 " [1 Waiting on me 6]  2 Snoozed 1 · 1 not known (merge, CI or review) · r syncs "
 "    + filter by value -----------------------------------------------------+    "
-"    | f                                                                    |AIT "
+"  C | f                                                                    |AIT "
 "  WA|                                                                      |    "
 "> x | AUTHOR                                                               |  ? "
 "  ! |>   akira  1                                                          |  ? "

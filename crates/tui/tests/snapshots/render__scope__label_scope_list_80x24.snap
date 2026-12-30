@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(80, 24)"
 ---
-" ngt · scope team                                                 synced 1m ago "
+" ngt · scope team  [PRs]  Q queue  I issues  L landed  M CI       synced 1m ago "
 " [1 Needs my review 2]  2 My PRs ?   3 ?   4 ?   ── sort: updated ▾ ────────────"
 " C R      # TITLE in org/api-gateway                               AUTHOR   UPD "
 "›✗ ◦  #4812 Fix token refresh race in session middleware           mkoenig  12m "
@@ -25,4 +25,4 @@ expression: "h.screen(80, 24)"
 "                                                                                "
 " 5 PRs outside scope team · S changes the scope                                 "
 "                                                              torben@github.com "
-" enter open · : command · j/k move · / filter · q quit · ? all keys             "
+" enter open · : command · j/k move · / filter · r sync · q quit · ? all keys    "

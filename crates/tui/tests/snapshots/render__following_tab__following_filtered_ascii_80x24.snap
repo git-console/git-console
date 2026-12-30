@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "filtered(IconSet::Ascii, \"is:off\").screen(80, 24)"
 ---
-" ngt · next                                        2+ off track · synced 3m ago "
+" ngt  PRs    [queue]    issues    landed           2+ off track · synced 3m ago "
 " 1 Waiting on me 6   2 Snoozed 1   [3 Following 7]  4 Shipped ?   ------------- "
 "                                                                                "
 "  PR                   TITLE                 PATH  WHERE IT IS NOW        SINCE "

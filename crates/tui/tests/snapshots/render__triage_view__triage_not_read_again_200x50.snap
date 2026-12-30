@@ -2,13 +2,13 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(200, 50)"
 ---
-" ngt · issues                                                                                                                                                                             synced 1m ago "
+" ngt  PRs  Q queue  [issues]  L landed  M CI  A activity                                                                                                                                  synced 1m ago "
 "                                                                                                                                                                                                        "
 "  CONTEXT                               NAVIGATE                        ACT                             VIEW                            GO TO                           MORE                            "
-"  account  torben@github.com            J/K scroll preview              a accept        = duplicate     p      preview                  : command       . go to         space mark                      "
-"  waiting  4 issues                                                     l labels        x close         ctrl-e small or large header    A activity      Q next          w     send                      "
-"  staged   2                                                            @ assign        ! spam                                          L landed        M CI board                                      "
-"  repos    5                            esc back                        i needs info    z snooze                                        S scope         ? all keys                                      "
+"  account  torben@github.com            J/K scroll preview              a accept        = duplicate     p      preview                  : command                       space mark                      "
+"  waiting  4 issues                                                     l labels        x close         ctrl-e small or large header    S scope                         w     send                      "
+"  staged   2                                                            @ assign        ! spam                                          . go to                                                         "
+"  repos    5                            esc back                        i needs info    z snooze                                        ? all keys                                                      "
 "                                                                                                                                                                                                        "
 " 1 Assigned ?   2 Reported ?   3 Mentioned ?   [4 Triage 4]  ── 5 repos · 2 staged, w sends · 2 not read again ─────────────────────────────────────────────────────────────────────────────────────────"
 " WAIT  REPO            # TITLE                                           REPORTER  LAST        WHY                     │ Dark mode: chart labels are unreadable                                         "

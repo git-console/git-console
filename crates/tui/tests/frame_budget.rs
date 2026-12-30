@@ -5253,7 +5253,7 @@ fn a_keystroke_in_a_full_following_tab_repaints_within_budget() {
     let update = ngt_core::session::Update::Followed(view);
     app.update(&update);
     app.handle_key(KeyEvent::from(KeyCode::Char('F')));
-    assert_eq!(app.view_name(), "Next");
+    assert_eq!(app.view_name(), "Queue");
     let arrivals: Vec<Duration> = (0..20)
         .map(|_| {
             let start = Instant::now();
@@ -5714,7 +5714,7 @@ fn a_following_tab_with_the_numbers_that_wait_repaints_within_budget() {
     let update = ngt_core::session::Update::Followed(view);
     app.update(&update);
     app.handle_key(KeyEvent::from(KeyCode::Char('F')));
-    assert_eq!(app.view_name(), "Next");
+    assert_eq!(app.view_name(), "Queue");
     let mut shown = ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 50)).unwrap();
     shown.draw(|f| app.render(f)).unwrap();
     let screen = shown.backend().to_string();

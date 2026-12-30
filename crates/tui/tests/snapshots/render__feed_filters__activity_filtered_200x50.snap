@@ -2,13 +2,13 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(w, ht)"
 ---
-" ngt · activity                                                                                                                                                        ✗ data from 2m ago · sync failed "
+" ngt  PRs  Q queue  I issues  L landed  M CI  [activity]                                                                                                               ✗ data from 2m ago · sync failed "
 "                                                                                                                                                                                                        "
 "  CONTEXT                               NAVIGATE                        ACT                             VIEW                            GO TO                           MORE                            "
-"  account  torben@github.com            esc     clear filter            o open in browser               r sync          p      preview  : command       S scope         J/K scroll preview              "
-"  showing  2 of 7 events                j/k     move                    i what changed                  / filter        ctrl-e header   L landed        I issues        T   x-ray                       "
-"  window   last 7 days                  enter   open PR                                                 m older                         d diff          . go to         Q   next                        "
-"  filter   org:org -kind:push           tab/1-2 events or by PR                                         f values                        C checks        ? all keys      M   CI board                    "
+"  account  torben@github.com            esc     clear filter            o open in browser               r sync          p      preview  : command       . go to         J/K scroll preview              "
+"  showing  2 of 7 events                j/k     move                    i what changed                  / filter        ctrl-e header   d diff          T x-ray                                         "
+"  window   last 7 days                  enter   open PR                                                 m older                         C checks                                                        "
+"  filter   org:org -kind:push           tab/1-2 events or by PR                                         f values                        S scope         ? all keys                                      "
 "                                                                                                                                                                                                        "
 " Activity · ◉ 4 new since you looked 3h ago · 5 repos · last 7 days · 7 events                                                                                                                          "
 " ✗ 1 repo failed to sync · 312 branch events hidden (--type branch)                                                                                                                                     "

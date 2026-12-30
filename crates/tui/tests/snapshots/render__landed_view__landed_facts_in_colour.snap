@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "super::diff_view::painted(&h, 200, 11)"
 ---
- ngt · torben@github.com · landed                                                                                                                                      ✗ data from 2m ago · sync failed
+ ngt · torben@github.com  PRs  Q queue  I issues  landed  M CI  A activity                                                                                             ✗ data from 2m ago · sync failed
 ccccc.................................................................................................................................................................rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr
  Landed · last 24 hours · 5 commits in 4 repos · ✗ 1 failed CI · 1 reverted
 .................................................rrrrrrrrrrrrr...mmmmmmmmmm
@@ -20,4 +20,4 @@ c.ggggggggggg........................................................mmmmmmmmmmm
 .................................................................................ggggrrrr
  ✓ passing · Actions took 12m (median 6m), waited 2m to start · reverted by #14462
 gggggggggg......................................................mmmmmmmmmmmmmmmmmm
- j/k move · enter open PR · : command · r sync · / filter · m older · n/N next red · A activity · o browser · f values · tab/1-7 tabs · d diff · C checks · ctrl-e header · esc back · ? all keys
+ j/k move · enter open PR · : command · r sync · / filter · m older · n/N next red · o browser · f values · tab/1-7 tabs · d diff · C checks · ctrl-e header · S scope · esc back · ? all keys

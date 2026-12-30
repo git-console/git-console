@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(width, height)"
 ---
-" ngt · landed                                                                                                                                                          ✗ data from 2m ago · sync failed "
+" ngt  PRs    queue    issues  [landed]    CI    activity                                                                                                               ✗ data from 2m ago · sync failed "
 "                                                                                                                                                                                                        "
 "  CONTEXT                                                                                                                                                                                               "
 "  account  torben@github.com                                                                                                                                                                            "

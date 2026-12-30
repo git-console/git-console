@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "harness(IconSet::Unicode).screen(80, 24)"
 ---
-" ngt                                                              synced 1m ago "
+" ngt  [PRs]  Q queue  I issues  L landed  M CI  A activity        synced 1m ago "
 " [1 Needs my review 7]  2 My PRs ?   3 ?   4 ?   ── sort: updated ▾ ────────────"
 " C R  REPO               # TITLE                                AUTHOR      UPD "
 "›✗ ◦  api-gateway    #4812 [stack 3/7] Fix token refresh race ⋯ mkoenig     12m "
@@ -25,4 +25,4 @@ expression: "harness(IconSet::Unicode).screen(80, 24)"
 "                                                                                "
 "                                                                                "
 "                                                              torben@github.com "
-" enter open · : command · j/k move · / filter · q quit · ? all keys             "
+" enter open · : command · j/k move · / filter · r sync · q quit · ? all keys    "

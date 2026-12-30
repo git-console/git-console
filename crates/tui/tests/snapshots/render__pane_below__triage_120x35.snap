@@ -2,12 +2,12 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(120, 35)"
 ---
-" ngt · issues                                                                                             synced 1m ago "
+" ngt  PRs  Q queue  [issues]  L landed  M CI  A activity                                                  synced 1m ago "
 "                                                                                                                        "
 "  CONTEXT                       NAVIGATE              ACT             VIEW             GO TO           MORE             "
 "  account  torben@github.com    J/K scroll preview    a accept        p      preview   : command       = duplicate      "
-"  waiting  7 issues                                   l labels        ctrl-e header    A activity      x close          "
-"  staged   0                                          @ assign                         L landed        ! spam           "
+"  waiting  7 issues                                   l labels        ctrl-e header    S scope         x close          "
+"  staged   0                                          @ assign                         . go to         ! spam           "
 "  repos    5                    esc back              i needs info                     ? all keys      z snooze         "
 "                                                                                                                        "
 " 1 Assigned ?   2 Reported ?   3 Mentioned ?   [4 Triage 7]  ── 5 repos · oldest wait first ────────────────────────────"

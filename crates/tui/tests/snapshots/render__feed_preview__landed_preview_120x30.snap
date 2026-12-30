@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(120, 30)"
 ---
-" ngt · torben@github.com · landed                                                      ✗ data from 2m ago · sync failed "
+" ngt · torben@github.com  PRs  Q queue  I issues  [landed]  M CI  A activity           ✗ data from 2m ago · sync failed "
 " Landed · last 24 hours · 5 commits in 4 repos · ✗ 1 failed CI · 1 reverted                                             "
 " per hour     ▁▂▁⋅⋅▃▅▇█▆▅▃▂▃▅▆▄▃▂▁ ▁▂▃▁ now   ⋅ not read  ✗ red on main  ▁ 1 to █ 8 commits per hour                    "
 "  −24h                  ✗    ✗                                                                                          "
@@ -31,4 +31,4 @@ expression: "h.screen(120, 30)"
 "                                                                     thread                                             "
 "                                                             Labels  bug · auth                                         "
 " updated 3h ago · 3 comments · data from 2m ago · detail from 1m ago                                                   ▾"
-" j/k move · enter open PR · : command · r sync · / filter · m older · n/N next red · A activity · esc back · ? all keys "
+" j/k move · enter open PR · : command · r sync · / filter · m older · n/N next red · o browser · esc back · ? all keys  "

@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(w, ht)"
 ---
-" ngt                                                                                                                                                                                      synced 1m ago "
+" ngt  [PRs]    queue    issues    landed    CI    activity                                                                                                                                synced 1m ago "
 "                                                                                                                                                                                                        "
 "  CONTEXT                               NAVIGATE                                                                                                                                                        "
 "  account  torben@github.com            esc   clear filter                                                                                                                                              "

@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: screen
 ---
-" ngt                                                              synced 1m ago "
+" ngt  [PRs]    queue    issues    landed    CI    activity        synced 1m ago "
 " [1 Needs my review 7]  2 My PRs ?   3 ?   4 ?   ── sort: updated ▾ ────────────"
 " C┌ 1 of 17 ─────────────────────────────────────────────────────────────────┐D "
 "›✗│ :pr list                                                                 │m "

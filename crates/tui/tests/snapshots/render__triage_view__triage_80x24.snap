@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "open(IconSet::Unicode).screen(80, 24)"
 ---
-" ngt · issues                                                     synced 1m ago "
+" ngt  PRs  Q queue  [issues]  L landed  M CI  A activity          synced 1m ago "
 " 1 Assigned ?   2 ?   3 ?   [4 Triage 7]  ── 5 repos · oldest wait first ───────"
 " WAIT  REPO            # TITLE                        LAST        WHY           "
 "  REPORTER REPLIED  1                                                           "

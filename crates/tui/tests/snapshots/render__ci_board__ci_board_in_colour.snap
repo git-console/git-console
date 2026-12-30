@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "super::diff_view::painted(&h, 150, 26)"
 ---
- ngt · torben@github.com · ci                                                                                                STALE · data from 2m ago
+ ngt · torben@github.com  PRs  Q queue  I issues  L landed  CI  A activity                                                   STALE · data from 2m ago
 ccccc.......................................................................................................................yyyyyyyyyyyyyyyyyyyyyyyyy
  CI · 2 of 5 branches red, 1 not known · my PRs: 2 failing, 1 waiting, 1 pending, 2 not known · 1 in a merge queue
 ......rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr
@@ -44,4 +44,4 @@ rrrrrrrrrrrrrrrrrrrrrrrrrr
       1 landing after it, CI not settled yet
  ✓ cli/cli                      aaaaaaa  Fix the lock in refresh                           passed on retry                           landed 20m ago
 .g.........................................................................................mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm
- j/k move · enter open · : command · r sync · / filter · A activity · L landed · o browser · f values · C checks · d diff · esc back · ? all keys
+ j/k move · enter open · : command · r sync · / filter · o browser · f values · C checks · d diff · ctrl-e header · S scope · esc back · ? all keys

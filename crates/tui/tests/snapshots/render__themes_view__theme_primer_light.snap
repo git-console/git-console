@@ -2,8 +2,8 @@
 source: crates/tui/tests/render.rs
 expression: "roles(&draw(&h, 96, 12), &s)"
 ---
- ngt                                                                              synced 1m ago
-aaaaa............................................................................mmmmmmmmmmmmmm
+ ngt  PRs  Q queue  I issues  L landed  M CI  A activity                          synced 1m ago
+aaaaa........mmmmm....mmmmmm....mmmmmm....mm....mmmmmmmm.........................mmmmmmmmmmmmmm
  1 Needs my review 7   2 My PRs ?   3 Failing checks ?   4 Involved ?   ── sort updated ▾ ──────
 ..................aa...ffmmmmmmmm...ffmmmmmmmmmmmmmmmm...ffmmmmmmmmmm...rrffffffmmmmmmmmmmrrrrrr
  C R  REPO                        # TITLE                                       AUTHOR      UPD
@@ -21,5 +21,5 @@ ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss
  /  ci:fail   2 of 7 · esc clears                                             torben@github.com
 .a..........wwwwwwwwwmmmmmmmmmmmm.............................................mmmmmmmmmmmmmmmmmm
 ...uuuuuuuuu
- esc clear filter · enter open · : command · j/k move · / filter · q quit · ? all keys
-.aaammmmmmmmmmmmmfff.....mmmmmfff.mmmmmmmmfff...mmmmmfff.mmmmmmmfff.mmmmmfff.mmmmmmmmm
+ esc clear filter · enter open · : command · j/k move · / filter · r sync · q quit · ? all keys
+.aaammmmmmmmmmmmmfff.....mmmmmfff.mmmmmmmmfff...mmmmmfff.mmmmmmmfff.mmmmmfff.mmmmmfff.mmmmmmmmm

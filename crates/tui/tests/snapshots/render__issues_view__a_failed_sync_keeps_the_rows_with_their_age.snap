@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: screen
 ---
-" ngt · issues                                                ✗ failed · 20m ago "
+" ngt  PRs  Q queue  [issues]  L landed  M CI  A activity     ✗ failed · 20m ago "
 " [1 Assigned 9]  2 Reported 6   3 Mentioned ?   4 Triage ?   ── sort: updated ▾ "
 " ! sync failed 3m ago: rate limited by github.com · showing data from 20m ago   "
 " S FIX       REPO            # TITLE                                        UPD "
@@ -25,4 +25,4 @@ expression: screen
 "                                                                                "
 "                                                                                "
 "                                                                                "
-" enter open · : command · j/k move · / filter · esc back · ? all keys           "
+" enter open · : command · j/k move · / filter · r sync · esc back · ? all keys  "

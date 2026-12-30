@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "diff_view::painted(&h, 80, 12)"
 ---
- ngt                                                              synced 1m ago
+ ngt  PRs  Q queue  I issues  L landed  M CI  A activity          synced 1m ago
 ccccc
  1 Needs my review 7   2 My PRs ?   3 ?   4 ?   ── sort updated ▾ ──────────────
 ..................cc
@@ -20,4 +20,4 @@ cr
  - -  dotfiles-shar⋯   #57 Document the new zsh prompt setup    (unknown)    4d
  ? ?  mobile-ios     #2210 Cache avatar images on disk          nina         2w
                                                               torben@github.com
- enter open · : command · j/k move · / filter · q quit · ? all keys
+ enter open · : command · j/k move · / filter · r sync · q quit · ? all keys

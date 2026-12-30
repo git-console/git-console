@@ -44,7 +44,7 @@ use crate::event::AppEvent;
 use crate::keys::{Entry, Group, HELP_ONLY, Key};
 use crate::subject::Subject;
 
-pub const NAME: &str = "Next";
+pub const NAME: &str = "Queue";
 
 const KEYS_2: [Entry; XRAY + 1] = [
     Entry {
@@ -2219,7 +2219,7 @@ impl NextView {
         };
         let mut text = format!(
             "{:7}{}  {mark:<w$}{}",
-            "",
+            "  C R",
             fit("PR", c.pr, ell),
             fit("TITLE", c.title, ell),
         );
@@ -2572,7 +2572,7 @@ impl Component for NextView {
     }
 
     fn crumb(&self) -> Option<super::Crumb> {
-        Some(super::Crumb::new("next"))
+        Some(super::Crumb::new("queue"))
     }
 
     fn take_message(&mut self) -> Option<super::status::Message> {

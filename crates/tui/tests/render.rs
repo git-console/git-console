@@ -5148,7 +5148,7 @@ fn a_single_section_has_no_tabs() {
     terminal.draw(|f| app.render(f)).unwrap();
     let screen = terminal.backend().to_string();
     assert!(screen.contains(" Needs my review 7 ──"), "{screen}");
-    assert!(!screen.contains('['), "{screen}");
+    assert!(!screen.contains("[1"), "{screen}");
 }
 
 /// NEX-40: a row whose live state is not open says so, even in an `is:open`
@@ -6301,6 +6301,7 @@ fn bar_popup_80x24() {
     let h = bar_popup(IconSet::Unicode);
     let screen = h.screen(80, 24);
     // NEX-259: the count in the title, the keys on the bottom border.
+    // The queue shows once: as the action `Q`, not as `next` too.
     assert!(screen.contains(" 9 of 35 "), "{screen}");
     assert!(screen.contains("up/down choose · enter run"), "{screen}");
     assert!(screen.contains("› copy menu "), "{screen}");
@@ -6441,7 +6442,7 @@ fn the_help_keeps_its_top_while_typing() {
 }
 
 /// Review of #330: Enter takes the best match over every section, not
-/// the first row: `qu` is quit, never "request changes" (its letters in
+/// the first row: `qui` is quit, never "request changes" (its letters in
 /// order) above it; `draft` finds Ctrl-D. In the PR view `q` goes back,
 /// so "quit" runs Ctrl-C (NEX-278).
 #[test]
@@ -6449,7 +6450,7 @@ fn the_palette_takes_the_best_match() {
     let mut h = opened_with(with_detail(MIN));
     let _ = h.screen(80, 24);
     h.press(KeyCode::Char(':'));
-    type_text(&mut h, "qu");
+    type_text(&mut h, "qui");
     let screen = h.screen(80, 24);
     assert!(screen.contains("› quit"), "{screen}");
     h.press(KeyCode::Enter);
@@ -16386,7 +16387,7 @@ mod activity_view {
         let screen = h.screen(220, 50);
         let head = screen.lines().next().unwrap_or_default();
         assert!(
-            head.contains("· activity ") && !head.contains('›'),
+            head.contains("[activity] ") && !head.contains('›'),
             "{head}"
         );
 
@@ -16610,7 +16611,7 @@ mod activity_view {
             .next()
             .unwrap_or_default()
             .to_owned();
-        assert!(head.contains("· activity"), "{head}");
+        assert!(head.contains("[activity]"), "{head}");
         assert_eq!(feed_reads(&commands_of(&mut h)), [None], "`-`");
     }
 }
@@ -27468,7 +27469,7 @@ mod next_view {
         let lanes: Vec<&str> = screen
             .lines()
             .map(|l| l.trim_matches('"').trim())
-            .filter(|l| l.chars().next().is_some_and(char::is_uppercase) && !l.starts_with("PR "))
+            .filter(|l| l.chars().next().is_some_and(char::is_uppercase) && !l.starts_with("C R "))
             .collect();
         assert_eq!(
             lanes,
@@ -27608,7 +27609,7 @@ mod next_view {
                 .lines()
                 .map(|l| l.trim_matches('"').trim().to_owned())
                 .filter(|l| {
-                    l.chars().next().is_some_and(char::is_uppercase) && !l.starts_with("PR ")
+                    l.chars().next().is_some_and(char::is_uppercase) && !l.starts_with("C R ")
                 })
                 .collect::<Vec<String>>()
         };
@@ -30134,13 +30135,13 @@ mod navigation {
         bar(&mut h, "landed");
         assert_eq!(h.app.depth(), 2);
         let head = header(&h);
-        assert!(head.contains("· landed "), "{head}");
+        assert!(head.contains("[landed] "), "{head}");
         assert!(!head.contains('›'), "one part: {head}");
         assert!(commands_of(&mut h).contains(&Command::Close));
         h.press(KeyCode::Esc);
         assert_eq!(h.app.depth(), 1);
         h.press(KeyCode::Char(']'));
-        assert!(header(&h).contains("· landed "));
+        assert!(header(&h).contains("[landed] "));
     }
 
     /// The view on top opened again is read again, not added; one lower
@@ -30186,7 +30187,7 @@ mod navigation {
         bar(&mut h, "ci");
         assert_eq!(h.app.depth(), depth);
         let head = header(&h);
-        assert!(head.contains("· ci "), "{head}");
+        assert!(head.contains("[CI] "), "{head}");
     }
 
     /// NEX-278 (H1): `-` right after a top-level view brings back the
@@ -30201,7 +30202,7 @@ mod navigation {
         h.press(KeyCode::Char('A'));
         assert_eq!(h.app.depth(), 2);
         let head = header(&h);
-        assert!(head.contains("· activity"), "{head}");
+        assert!(head.contains("[activity]"), "{head}");
         // `A` again only reads again.
         h.press(KeyCode::Char('A'));
         let _ = commands_of(&mut h);
@@ -30209,10 +30210,10 @@ mod navigation {
         assert_eq!(h.app.depth(), 3, "the PR and its diff");
         let asked = commands_of(&mut h);
         assert!(asked.contains(&Command::Open(pr)), "{asked:?}");
-        assert!(!header(&h).contains("· activity"), "{}", header(&h));
+        assert!(!header(&h).contains("[activity]"), "{}", header(&h));
         h.press(KeyCode::Char('-'));
         assert_eq!(h.app.depth(), 2);
-        assert!(header(&h).contains("· activity"), "{}", header(&h));
+        assert!(header(&h).contains("[activity]"), "{}", header(&h));
         h.press(KeyCode::Char('-'));
         assert_eq!(h.app.depth(), 3);
         // A move inside the views makes `-` the last two views again.
@@ -32592,13 +32593,13 @@ mod status_row {
                         "· #4812 checks › log test (linux) ",
                     ),
                     "diff" => ("· Needs my review › #4812 › diff ", "· #4812 › diff "),
-                    "activity" => ("· activity ", "· activity "),
-                    "landed" => ("· landed ", "· landed "),
-                    "issues" => ("· issues ", "· issues "),
+                    "activity" => ("[activity] ", "[activity] "),
+                    "landed" => ("[landed] ", "[landed] "),
+                    "issues" => ("[issues] ", "[issues] "),
                     "issue" => ("· issues › issue #4788 ", "· issues › issue #4788 "),
                     "runs" => ("· landed › ccccccc runs ", "· landed › ccccccc runs "),
-                    ":next" => ("· next ", "· next "),
-                    ":ci" => ("· ci ", "· ci "),
+                    ":next" => ("[queue] ", "[queue] "),
+                    ":ci" => ("[CI] ", "[CI] "),
                     "search" => ("· search ", "· search "),
                     _ => ("· doctor ", "· doctor "),
                 };
@@ -32659,8 +32660,9 @@ mod status_row {
             assert!(head.contains(wide), "{name} at 200: {head}");
             // At 140 the crumb shows, cut in the middle when long.
             let head = header(h, 140);
+            // The breadcrumb or the places stand after it (NEX-450).
             assert!(
-                head.contains("torben@github.com · "),
+                head.contains(" ngt · torben@github.com "),
                 "{name} at 140: {head}"
             );
             let last = wide
@@ -37935,12 +37937,15 @@ mod review_fixes {
     /// other one stays.
     #[test]
     fn a_and_l_are_not_offered_inside_their_own_view() {
-        let a = header(&activity_view::opened(IconSet::Unicode), 200);
-        assert!(!a.contains("A activity"), "{a}");
-        assert!(a.contains("L landed"), "{a}");
-        let l = header(&landed_view::opened(IconSet::Unicode), 200);
-        assert!(!l.contains("L landed"), "{l}");
-        assert!(l.contains("A activity"), "{l}");
+        // The top line says them (NEX-450).
+        for w in [80, 200] {
+            let of = |h: Harness| format!("{} {}", h.screen(w, 24), header(&h, w));
+            let a = of(activity_view::opened(IconSet::Unicode));
+            assert!(!a.contains("A activity"), "{a}");
+            assert!(a.contains("L landed"), "{a}");
+            let l = of(landed_view::opened(IconSet::Unicode));
+            assert!(!l.contains("L landed"), "{l}");
+        }
     }
 
     /// A merged or closed PR offers no review, draft switch, review
@@ -46768,6 +46773,27 @@ mod red_badge {
         assert!(top(&ascii, 80, 24).contains("x main red · org/api-gateway 2h · synced"));
     }
 
+    /// The rows stay, and so does the breadcrumb. On a place the places
+    /// give the badge their room, the last first, then all of them, and
+    /// the hints say their keys (NEX-450): there the footer may change.
+    fn nothing_moved(name: &str, w: u16, before: &[&str], after: &[&str]) {
+        let place = before[0].contains("PRs") && before[0].contains("queue");
+        let to = before.len() - usize::from(place);
+        assert_eq!(after[1..to], before[1..to], "{name} at {w}: a row moved");
+        let crumb = match place {
+            true => before[0].split_inclusive("queue").next(),
+            false => before[0].split("   ").next(),
+        };
+        let crumb = crumb.unwrap_or_default();
+        // All of them: none stands alone.
+        let gave_way = place && !after[0].contains("PRs");
+        assert!(
+            after[0].starts_with(crumb) || (gave_way && after[0].contains("main")),
+            "{name} at {w}: the crumb {crumb:?}\n{}",
+            after[0]
+        );
+    }
+
     /// Every view says it, at every width, beside its freshness. It
     /// changes nothing else: the breadcrumb, the freshness and every row
     /// stay as they were.
@@ -46781,10 +46807,8 @@ mod red_badge {
                 let after = h.screen(w, 24);
                 let (b, a): (Vec<&str>, Vec<&str>) =
                     (before.lines().collect(), after.lines().collect());
-                assert_eq!(a[1..], b[1..], "{name} at {w}: a row moved");
+                nothing_moved(name, w, &b, &a);
                 assert!(a[0].contains("✗ main red"), "{name} at {w}\n{after}");
-                let crumb = b[0].split("   ").next().unwrap_or_default();
-                assert!(a[0].starts_with(crumb), "{name} at {w}: the crumb\n{after}");
                 let fresh = status_row::fresh(b[0]);
                 assert!(
                     a[0].trim_end_matches(['"', ' ']).ends_with(fresh),
@@ -47253,10 +47277,8 @@ mod red_badge {
                 let after = h.screen(w, 24);
                 let (b, a): (Vec<&str>, Vec<&str>) =
                     (before.lines().collect(), after.lines().collect());
-                assert_eq!(a[1..], b[1..], "{name} at {w}: a row moved");
+                nothing_moved(name, w, &b, &a);
                 assert!(a[0].contains("✗ main was red"), "{name} at {w}\n{after}");
-                let crumb = b[0].split("   ").next().unwrap_or_default();
-                assert!(a[0].starts_with(crumb), "{name} at {w}: the crumb\n{after}");
                 let fresh = status_row::fresh(b[0]);
                 assert!(
                     a[0].trim_end_matches(['"', ' ']).ends_with(fresh),
@@ -47573,7 +47595,7 @@ mod scope {
         bar(&mut h, "scope off");
         bar(&mut h, "next");
         let screen = h.screen(200, 50);
-        assert!(top(&screen).starts_with(" ngt · next"), "{screen}");
+        assert!(top(&screen).starts_with(" ngt  PRs  [queue]"), "{screen}");
         assert!(!screen.contains(outside), "{screen}");
     }
 
@@ -49930,7 +49952,7 @@ mod base_moved {
             screen
                 .lines()
                 .next()
-                .is_some_and(|l| l.contains("ngt · activity")),
+                .is_some_and(|l| l.contains("[activity]")),
             "{screen}"
         );
         assert!(!screen.contains("touch your files ·"), "{screen}");
@@ -50260,7 +50282,7 @@ mod places {
         assert_eq!(
             rows[..6],
             [
-                "next | Q",
+                "queue | Q",
                 "issues | I",
                 "landed | L",
                 "CI board | M",
@@ -50284,7 +50306,7 @@ mod places {
             rows[..6],
             [
                 "pull requests | 7 in Needs my review, 1m ago | esc",
-                "next | 6 waiting, 1 ?, 3m ago | Q",
+                "queue | 6 waiting, 1 ?, 3m ago | Q",
                 "issues | I",
                 "landed | L",
                 "CI board | 2 of my PRs failing, 2 ?, 1m ago | M",
@@ -50332,7 +50354,7 @@ mod places {
             hint: String::new(),
         };
         let mut h = kept(shown(), board());
-        assert_eq!(of(&mut h, "next"), "next | 6 waiting, 1 ?, 3m ago | Q");
+        assert_eq!(of(&mut h, "queue"), "queue | 6 waiting, 1 ?, 3m ago | Q");
         assert_eq!(
             of(&mut h, "CI board"),
             "CI board | 2 of my PRs failing, 2 ?, 1m ago | M"
@@ -50350,7 +50372,7 @@ mod places {
             b(&mut last.1, hidden());
             b(&mut c.mine_sync, hidden());
             let mut h = kept(s, c);
-            assert_eq!(of(&mut h, "next"), "next | Q", "{i}");
+            assert_eq!(of(&mut h, "queue"), "queue | Q", "{i}");
             assert_eq!(of(&mut h, "CI board"), "CI board | M", "{i}");
             let mut list = normal();
             b(&mut list.sync, hidden());
@@ -50362,7 +50384,7 @@ mod places {
         let mut s = shown();
         s.queue.unknown = Default::default();
         let mut h = kept(s, board());
-        assert_eq!(of(&mut h, "next"), "next | 6 waiting, 3m ago | Q");
+        assert_eq!(of(&mut h, "queue"), "queue | 6 waiting, 3m ago | Q");
         // A repo never read can have a red branch.
         for (unsynced, want) in [(0, "landed | main 1 red"), (1, "landed | L")] {
             let mut h = super::landed_view::opened(IconSet::Unicode);
@@ -50402,7 +50424,7 @@ mod places {
         let scope = ngt_core::scope::Scope::parse(Some("api".into()), "repo:org/api-gateway");
         let scope = ngt_core::scope::Active::On(std::sync::Arc::new(scope.expect("a scope")));
         h.app.update(&Update::Scope(scope.clone()));
-        assert_eq!(of(&mut h, "next"), "next | Q");
+        assert_eq!(of(&mut h, "queue"), "queue | Q");
         assert_eq!(of(&mut h, "CI board"), "CI board | M");
         // The board reads again under it.
         h.press(KeyCode::Char('M'));
@@ -56805,6 +56827,179 @@ mod fitted_columns {
     }
 }
 
+/// NEX-450: the top line names the places with their keys.
+mod place_bar {
+    use super::*;
+
+    const ALL: &str = "PRs  Q queue  I issues  L landed  M CI  A activity";
+
+    fn line(h: &Harness, w: u16) -> String {
+        let screen = h.screen(w, 24);
+        screen.lines().next().unwrap().trim_matches('"').to_owned()
+    }
+
+    /// The footer's or the grid's rows, without the top line.
+    fn below(h: &Harness, w: u16, rows: u16) -> String {
+        h.screen(w, rows)
+            .lines()
+            .skip(1)
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// Each place marks itself and names the others. Without colour the
+    /// brackets say where you are.
+    #[test]
+    fn each_place_shows_all_places() {
+        let u = IconSet::Unicode;
+        for (h, on) in [
+            (Harness::new(u).with(normal()), "PRs"),
+            (next_view::with_queue(u), "queue"),
+            (issues_view::open(u), "issues"),
+            (landed_view::opened(u), "landed"),
+            (ci_board::shown(u), "CI"),
+            (activity_view::opened(u), "activity"),
+        ] {
+            let line = line(&h, 120);
+            assert!(line.contains(&format!("[{on}]")), "{on}: {line}");
+            for place in [
+                "PRs",
+                "Q queue",
+                "I issues",
+                "L landed",
+                "M CI",
+                "A activity",
+            ] {
+                let marked = place.ends_with(on);
+                assert!(marked || line.contains(place), "{on}, {place}: {line}");
+            }
+            assert_eq!(line.matches('[').count(), 1, "one mark: {line}");
+        }
+        let colour = Harness::themed(Theme::new(u, true)).with(normal());
+        assert!(line(&colour, 120).contains(ALL), "{}", line(&colour, 120));
+    }
+
+    /// A view one level deeper says the way there, not the places.
+    #[test]
+    fn a_deeper_view_keeps_its_breadcrumb() {
+        for h in [
+            opened_with(with_detail(MIN)),
+            issue_view::from_issues(IconSet::Unicode),
+        ] {
+            let line = line(&h, 200);
+            assert!(!line.contains("Q queue"), "{line}");
+            assert!(line.contains(" › ") || line.contains(" · "), "{line}");
+        }
+    }
+
+    /// Each place shows whole; the last go first, and the queue stays as
+    /// long as any place does.
+    #[test]
+    fn the_last_places_give_way_and_each_shows_whole() {
+        let places = ["Q queue", "I issues", "L landed", "M CI", "A activity"];
+        let h = Harness::new(IconSet::Unicode).with(normal());
+        let mut most = 0;
+        for w in 30..=200 {
+            let line = line(&h, w);
+            let shown = places.iter().filter(|p| line.contains(**p)).count();
+            assert!(
+                places[..shown].iter().all(|p| line.contains(p)),
+                "{w}: {line}"
+            );
+            let words = line.split_whitespace().filter(|w| w.len() == 1).count();
+            assert_eq!(words, shown, "a key with no name, {w}: {line}");
+            // At 120 columns the freshness's room grows once.
+            assert!(shown >= most || w == 120, "{w}: {line}");
+            most = shown;
+            assert!(w < 80 || shown == 5, "{w}: {line}");
+        }
+        assert_eq!(most, 5);
+    }
+
+    /// The place on screen always shows, also where it would go first.
+    #[test]
+    fn a_narrow_line_keeps_the_place_on_screen() {
+        let h = super::red_badge::one(activity_view::opened(IconSet::Unicode));
+        let line = line(&h, 90);
+        assert!(line.contains("[activity]"), "{line}");
+        assert!(line.contains("Q queue"), "{line}");
+        assert!(line.contains("✗ main red · org/api-gateway"), "{line}");
+        assert!(!line.contains("M CI"), "{line}");
+    }
+
+    /// The places take only what the rest leaves (review of NEX-450): a
+    /// failed sync has a wider room than a usual one, the red repo, what
+    /// is off track and the account keep theirs, and no place is cut.
+    #[test]
+    fn the_places_take_nothing_from_the_rest() {
+        let failed = || {
+            Harness::new(IconSet::Unicode).with(SectionView {
+                sync: Some(synced(MIN, Some("rate limited"))),
+                ..normal()
+            })
+        };
+        let words = [
+            "PRs", "[PRs]", "Q", "queue", "I", "issues", "L", "landed", "M", "CI", "A", "activity",
+        ];
+        for h in [failed(), super::red_badge::one(failed())] {
+            for w in 80..=200 {
+                let line = line(&h, w);
+                let (left, right) = line.split_once('✗').expect("the failure");
+                let own = left.trim_start_matches(" ngt ");
+                let own = own.trim_start_matches("· torben@github.com ");
+                for word in own.split_whitespace() {
+                    assert!(words.contains(&word), "{w}, {word:?}: {line}");
+                }
+                // Large, the header says the account in its own block.
+                assert!(w < 120 || left.contains("torben@github.com"), "{line}");
+                let red = right.contains("main red · org/api-gateway 2h · ✗");
+                assert!(red || !right.contains("main"), "{w}: {line}");
+                assert_eq!(red, right.contains("main"), "{w}: {line}");
+            }
+        }
+    }
+
+    /// Letters typed into an input, the bar or the help open nothing: the
+    /// line keeps its cells and names no key.
+    #[test]
+    fn no_key_is_offered_while_letters_are_typed() {
+        for open in ['/', ':', '?'] {
+            let mut h = Harness::new(IconSet::Unicode).with(normal());
+            let before = line(&h, 200);
+            h.press(KeyCode::Char(open));
+            let after = line(&h, 200);
+            assert_eq!(after.find("queue"), before.find("queue"), "{open}: {after}");
+            for key in ["Q queue", "I issues", "L landed", "M CI", "A activity"] {
+                assert!(before.contains(key), "{before}");
+                assert!(!after.contains(key), "{open}: {after}");
+            }
+        }
+    }
+
+    /// The hints leave out a key the top line names; `Q` stands on one of
+    /// the two at each width.
+    #[test]
+    fn a_key_is_named_once() {
+        let h = Harness::new(IconSet::Unicode).with(normal());
+        for w in [80, 120, 200] {
+            let says = below(&h, w, 24).contains("Q queue");
+            assert_eq!(says, !line(&h, w).contains("Q queue"), "{w}");
+        }
+        // An alert takes the room of the last places.
+        let red = super::red_badge::one(Harness::new(IconSet::Unicode).with(normal()));
+        for w in [80, 100, 120, 200] {
+            let top = line(&red, w);
+            let below = below(&red, w, 24);
+            for place in ["Q queue", "I issues", "L landed", "M CI", "A activity"] {
+                assert!(
+                    !(top.contains(place) && below.contains(place)),
+                    "{w}, {place} twice: {top}\n{below}"
+                );
+            }
+        }
+    }
+}
+
 /// NEX-438: what I follow that is off track, outside its own tab: a row in
 /// YOUR MOVE, the top line's count, and Landed.
 mod off_track {
@@ -56936,6 +57131,19 @@ mod off_track {
         h
     }
 
+    /// `F` opens Following as a place of its own: `Q` still opens the
+    /// queue, so the line says it, and `F` does nothing there.
+    #[test]
+    fn following_names_the_queue_and_not_itself() {
+        let mut h = counting(list(), rows());
+        assert!(top(&h, 200).contains("F 3 off track"));
+        h.press(KeyCode::Char('F'));
+        let line = top(&h, 200);
+        assert!(line.contains("Q [queue]"), "{line}");
+        assert!(line.contains("3 off track"), "{line}");
+        assert!(!line.contains("F 3 off track"), "{line}");
+    }
+
     /// The rows, each read `ago` before now, past Following's limit.
     fn old_rows(ago: i64) -> Vec<FollowedRow> {
         let mut rows = rows();
@@ -56964,8 +57172,8 @@ mod off_track {
         let mut hidden = 0;
         for badge in [super::red_badge::one, super::red_badge::stale_one] {
             for (rows, said) in [
-                (rows(), "3 off track ·"),
-                (old_rows(120 * MIN), "3 off track (2h ago) ·"),
+                (rows(), "F 3 off track ·"),
+                (old_rows(120 * MIN), "F 3 off track (2h ago) ·"),
             ] {
                 for &(w, n) in &places {
                     let of = |h: Harness| match n {
@@ -56974,9 +57182,25 @@ mod off_track {
                     };
                     let plain = of(badge(list()));
                     let both = of(counting(badge(list()), rows.clone()));
+                    // The last places give way to it (NEX-450): compared
+                    // from the badge on, and without them.
+                    let from = |s: &str| match s.find('✗') {
+                        Some(at) => words(&s[at..]),
+                        None => Vec::new(),
+                    };
                     let left = both.replace(said, "");
-                    assert_eq!(words(&left), words(&plain), "{w} {n}: {both}");
+                    assert_eq!(from(&left), from(&plain), "{w} {n}: {both}");
                     assert!(both.contains(said) || !both.contains("track"), "{both}");
+                    // The places never take its room: it shows from the
+                    // width that holds it beside the badge and the
+                    // freshness's room.
+                    let whole = top(&badge(list()), 200);
+                    let red = whole[whole.find('✗').unwrap()..].to_owned();
+                    let red = red.split(" · synced").next().unwrap().chars().count();
+                    let need = 5 + (said.chars().count() + 1) + (red + 3) + 21;
+                    if n == 0 && usize::from(w) >= need && w < 120 {
+                        assert!(both.contains(said), "{w}, needs {need}: {both}");
+                    }
                     if !plain.contains("red") {
                         assert!(!both.contains("track"), "in its place, {w} {n}: {both}");
                         hidden += 1;
@@ -56986,7 +57210,7 @@ mod off_track {
         }
         assert!(hidden > 0, "the badge has no room somewhere");
         let both = counting(super::red_badge::one(list()), rows());
-        assert!(top(&both, 120).contains("3 off track · ✗ main red · org/api-gateway 2h · "));
+        assert!(top(&both, 120).contains("F 3 off track · ✗ main red · org/api-gateway 2h · "));
     }
 
     /// With no pass ended, outside the scope and with nothing off track
@@ -57414,7 +57638,7 @@ mod following_tab {
         assert!(cursor(&h).contains("#4812 "), "{}", cursor(&h));
         h.press(KeyCode::Char('F'));
         assert!(cursor(&h).contains("#4812 "), "{}", cursor(&h));
-        assert_eq!(h.app.view_name(), "Next");
+        assert_eq!(h.app.view_name(), "Queue");
     }
 
     /// `F` on an issue goes to the issue's row when it is followed, else to
@@ -57483,7 +57707,7 @@ mod following_tab {
             h.press(KeyCode::Char('-'));
             assert_eq!(h.app.view_name(), pr, "{key}");
             h.press(KeyCode::Esc);
-            assert_eq!(h.app.view_name(), "Next", "{key}");
+            assert_eq!(h.app.view_name(), "Queue", "{key}");
             assert!(!on_tab(&h, 3), "{key}: the queue as it was");
             let (mut h, _) = from(key);
             h.press(KeyCode::Esc);
@@ -57688,6 +57912,14 @@ mod following_tab {
         assert!(!screen.contains("7 followed"), "{screen}");
     }
 
+    /// The top line's words. `1` then `3` leaves the place that `F` opened
+    /// for the queue's own tab, where `Q` has nothing to open (NEX-450).
+    fn top_words(screen: &str) -> Vec<String> {
+        let top = screen.lines().next().unwrap_or_default();
+        let top = top.replace("Q [queue]", "[queue]");
+        top.split_whitespace().map(str::to_owned).collect()
+    }
+
     /// The other tabs' `/` filter is not of this one: the header does not
     /// say that it asks outside the scope.
     #[test]
@@ -57708,8 +57940,7 @@ mod following_tab {
             "{queue}"
         );
         h.press(KeyCode::Char('3'));
-        let top = |s: &str| s.lines().next().unwrap_or_default().to_owned();
-        assert_eq!(top(&h.screen(200, 50)), top(&before));
+        assert_eq!(top_words(&h.screen(200, 50)), top_words(&before));
         // What the scope hides of it, and how much of that is off track.
         assert!(
             before.contains("6 more followed (1 off track) outside scope"),
@@ -57741,7 +57972,9 @@ mod following_tab {
         h.press(KeyCode::Char(':'));
         type_text(&mut h, "following");
         let screen = h.screen(200, 50);
-        assert!(!screen.contains(" F "), "{screen}");
+        // The top line names `F` with its count: only the rows below.
+        let (_, below) = screen.split_once('\n').expect("rows");
+        assert!(!below.contains(" F "), "{screen}");
     }
 
     /// `.` and the copy menu know the row: an issue with no fix leads to
@@ -57975,7 +58208,9 @@ mod following_tab {
         type_text(&mut h, "author:lena");
         h.press(KeyCode::Enter);
         h.press(KeyCode::Char('3'));
-        assert_eq!(h.screen(120, 34), before);
+        let after = h.screen(120, 34);
+        assert!(after.lines().skip(1).eq(before.lines().skip(1)), "{after}");
+        assert_eq!(top_words(&after), top_words(&before));
         // Its Esc is the app's: back.
         h.press(KeyCode::Esc);
         assert_eq!(h.app.view_name(), "PR list");
@@ -58258,7 +58493,7 @@ mod following_tab {
         let mut h = Harness { app, commands };
         h.app.update(&super::not_logged_in());
         h.press(KeyCode::Char('Q'));
-        assert_eq!(h.app.view_name(), "Next");
+        assert_eq!(h.app.view_name(), "Queue");
         // As quiet as a wait at first: the cache answers before.
         h.screen(120, 35);
         h.app.set_now(NOW + 5_000);

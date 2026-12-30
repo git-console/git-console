@@ -2,11 +2,11 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(80, 24)"
 ---
-" ngt · next                                                       synced 3m ago "
+" ngt  PRs  [queue]  I issues  L landed  M CI  A activity          synced 3m ago "
 " 1 Waiting on me 6   [2 Snoozed 1] · each comes back when it changes            "
 " 1 not known (merge, CI or review) · r syncs                                    "
 "                                                                                "
-"       PR                  TITLE                         WHY IT IS HERE    WAIT "
+"  C R  PR                  TITLE                         WHY IT IS HERE    WAIT "
 "  WAITING ON ME  1                                                              "
 "› - -  dotfiles-shared#57  Document the new zsh prompt⋯  review requested     ? "
 "                                                                                "

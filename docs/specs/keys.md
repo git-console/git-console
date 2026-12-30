@@ -57,15 +57,28 @@ same change as a key.
   - "read again": `r` reads the cache only. No request goes to GitHub.
   - "run again": `r` runs the doctor's checks again.
 
-## The header and the footer (NEX-253)
+## The header and the footer (NEX-253, NEX-450)
 
-From 120x35 the header is large: a top line (`ngt`, where you are,
-freshness), a context block (the account and the view's facts) and a
-grid of keys in four groups: navigate, act, view, go to. Each group
-shows up to four keys by priority, eight from 192 columns (two
-sub-columns); the `?` overlay lists the rest. Below 120x35, or after
-Ctrl-E, the header is one line and the keys are in a footer line,
-joined by `·`.
+The top line says where you are and how fresh the data is. On a place
+(the PR list, the queue, issues, landed, the CI board, activity) it
+lists the places with their keys and marks the one on screen:
+
+```
+ngt  PRs  Q queue  I issues  L landed  M CI  A activity       synced 3m ago
+```
+
+On a narrow terminal, or beside alerts, the last places go first; their
+keys are then in the hints when there is room, and always in `?`. The
+queue stays the longest. A view above a place shows the breadcrumb
+instead. The hints do not repeat the key of a place that the line shows.
+While you type, the line keeps the names and leaves out the keys.
+
+From 120x35 the header is large: under the top line stand a context
+block (the account and the view's facts) and a grid of keys in four
+groups: navigate, act, view, go to. Each group shows up to four keys by
+priority, eight from 192 columns (two sub-columns); the `?` overlay
+lists the rest. Below 120x35, or after Ctrl-E, the header is the top
+line alone and the keys are in a footer line, joined by `·`.
 
 A hint is never cut. The footer shows every key with its long label
 when all fit; else short labels, the view's mode keys (`esc clear
@@ -93,7 +106,7 @@ and short label in its table (`Entry::group`, `Entry::short`).
 | Ctrl-C | quit from any view; also cancels what you type |
 | Ctrl-Z | suspend (`fg` returns) |
 | Ctrl-E | small or large header (NEX-253); kept per account |
-| `:` | command bar and palette (NEX-257): an empty line lists this view's actions with their keys, the places (pull requests, next, issues, landed, CI board, activity; NEX-441) with what each holds and how old that is when its view is open or kept (only a whole count, read under the scope in use), the PRs opened last, the commands and recent lines; type to narrow them, Enter runs the chosen one; `#48` finds a PR among the 200 newest cached by number, `@bil` filters the list with `repo:`; `:xray path owner/name ` completes the path one folder at a time from the paths of the repo's stored PR and commit file lists, folders first; Tab on a folder adds no space, so the list shows what it holds (NEX-352, `docs/specs/cli.md`); `:theme` picks the colours (NEX-256, NEX-306): `j` `k` preview each theme at once, `h` `l` (`←` `→`) pick Cendre's depth on its row only, `b` cycles the mode (auto, dark, light), `t` gives the background to the theme or the terminal; Enter keeps them and writes what changed to `[ui]` in `config.toml`, Esc or `q` puts all three back; `:theme dark` or `:theme cendre-soft` sets and saves one at once |
+| `:` | command bar and palette (NEX-257): an empty line lists this view's actions with their keys, the places (pull requests, queue, issues, landed, CI board, activity; NEX-441) with what each holds and how old that is when its view is open or kept (only a whole count, read under the scope in use), the PRs opened last, the commands and recent lines; type to narrow them, Enter runs the chosen one; `#48` finds a PR among the 200 newest cached by number, `@bil` filters the list with `repo:`; `:xray path owner/name ` completes the path one folder at a time from the paths of the repo's stored PR and commit file lists, folders first; Tab on a folder adds no space, so the list shows what it holds (NEX-352, `docs/specs/cli.md`); `:theme` picks the colours (NEX-256, NEX-306): `j` `k` preview each theme at once, `h` `l` (`←` `→`) pick Cendre's depth on its row only, `b` cycles the mode (auto, dark, light), `t` gives the background to the theme or the terminal; Enter keeps them and writes what changed to `[ui]` in `config.toml`, Esc or `q` puts all three back; `:theme dark` or `:theme cendre-soft` sets and saves one at once |
 | `[` `]` | back, forward (the diff uses them for hunks) |
 | `-` | last view: `-` `-` switches between the last two views. Esc counts as a move, so `-` after Esc goes forward again. Right after a top-level view (`A`, `L`, `I`, `Q`, `M`, search, overlap, doctor, the x-ray of a path), `-` brings back the views it replaced, for example a PR and its diff (NEX-278) |
 | `S` | scope (NEX-321): show only some repos, people and labels in every view. The picker lists `none` first, then the config's `[[scopes]]` and the last scopes you typed, each with what it shows and hides in the view under it, then `hide` and `only` the repo of the PR under the cursor. It opens on the scope in use, so off and back on is one move each way. Type to narrow them, or type a scope with no name: `owner/name` or a link for a repo, `acme` or `acme/*` for an org, `@login`, `author:`, `actor:` or `author-kind:bot` for people and bots, `label:bug` for a label (NEX-320, `config.md`), `-` (or `!`) before one to hide it. As you type, it completes the repos, orgs, people and labels ngt knows (for a typo, the nearest names) and counts what the line shows; a word still being typed lists its completions first, so Enter never takes a repo that does not exist, and a word that names no repo you know says so. Tab puts the chosen completion, or the chosen scope's words, in the line to change. Enter uses it and keeps it per account, Esc closes. Turning a scope off says how to bring it back. `:scope work`, `:scope acme/api` and `:scope off` do the same from the bar, with the same completion. The top line shows `scope work`, or `outside scope work` while a full `repo:` filter or a PR opened by number asks outside it |
@@ -101,8 +114,8 @@ and short label in its table (`Entry::group`, `Entry::short`).
 | `L` | landed (as you left it: the tab, the row, the filter; it reads again) |
 | `I` | issues (NEX-422, `docs/specs/issues.md`; as you left it: the tab, the row, the filter; it reads again). Last among the keys of the header's grid and footer, so no view's key gives way to it; `?` and the palette list it |
 | `.` | go to (NEX-441): a picker of where the thing under the cursor leads, in every view whose row leads somewhere: the landed row, its CI runs, the PR's checks, the PR it reverts or that reverted it, the issues it fixes or the PRs that fix it, the parent, blockers and sub-issues (issue view), the stack's other layers, the author's PRs in the cache, the path view, and from the diff's line card the merged PRs that hold the line's commit (NEX-234). It lists only what ngt knows and reads nothing to build the list; a fact older than 5 minutes says its age, and a state with no stored read time (a landing's CI) is not said. A kind shows 20 entries and says how many more. The palette lists it under THIS ROW. Typing finds: a letter alone puts its entry first, and only Enter opens, so a letter never jumps. Esc closes, and Esc from the view it opened comes back to the same row. It opens again on the kind last chosen in that view |
-| `Q` | `:next`, the queue (NEX-441; as you left it; it reads again). With `M` the last of all keys in the header's grid and footer, after `d` `C` `T`: no key gives way to them |
-| `M` | the CI board, `:ci` (NEX-441; as you left it; it reads again) |
+| `Q` | the queue, `:next` (NEX-441; as you left it; it reads again). The first of the places in the grid and the footer (NEX-450): it says what to do next |
+| `M` | the CI board, `:ci` (NEX-441; as you left it; it reads again). The last of the places in the grid and the footer |
 | `F` | Following, tab 3 of `:next` (NEX-438), on the row of the issue or the PR under the cursor, or the issue's fix, when it is followed. A place of its own, as `L` and `M`: `Q` still opens the tab that you chose last by a digit or Tab. Only once the session sent what is followed (then the tabs' hint is `tab/1-4`: Shipped is tab 4, NEX-440); after `M` the last key in the grid and footer |
 | `*` | follow or mute (NEX-438) the change of the row; once the whole set is read, its label says what it will do there: `follow`, `unfollow`, `mute` or `unmute`, by core's rule (`follows::after_toggle`), each in the same cells (NEX-280): on a Following row its own change, also when it is not stored; elsewhere the issue under the cursor, else its stored PR, in every view. Mine are followed by themselves: `*` mutes one, and again follows it again. Another's: `*` follows it, and again no longer. The session decides it against the follow file, so a second press always undoes the first, and the header says what it did (`#4812 muted`). Kept per account in the follow file (`docs/specs/follow.md`, section 2); `ngt demo` keeps it for the run. Only once the session sent what is followed; while the follow file cannot be read, `*` says so and changes nothing. In the grid's act column, after the view's own keys |
 | `y` `Y` | copy menu, copy the ref (views with `o`). On a PR the menu's last row is `agent context` (NEX-441): the command `ngt agent-context '<the PR's URL>'`, never host text; with `--account login@host` when a second account of the host has a cache on this machine |

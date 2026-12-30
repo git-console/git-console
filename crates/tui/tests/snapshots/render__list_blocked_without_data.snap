@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(80, 12)"
 ---
-" ngt                                                                   ✗ failed "
+" ngt  [PRs]  Q queue  I issues  L landed  M CI  A activity             ✗ failed "
 " ✗ gh is not logged in to github.com · Run `gh auth login`, or set GH_TOKEN.    "
 " [1 Needs my review ?]  2 My PRs ?   3 ?   4 ?   ── sort: updated ▾ ────────────"
 "   Not read yet · r retries                                                     "
@@ -13,4 +13,4 @@ expression: "h.screen(80, 12)"
 "                                                                                "
 "                                                                                "
 "                                                              torben@github.com "
-" : command · / filter · A activity · L landed · r sync · q quit · ? all keys    "
+" : command · / filter · r sync · tab/1-9 section · q quit · ? all keys          "

@@ -2607,8 +2607,10 @@ fn an_issue_rows_verbs_push_no_key_out_of_the_footer() {
                 .map(|h| h.split(' ').next().unwrap_or_default().to_owned())
                 .collect()
         };
-        // `Q` and `M` come after the verbs (NEX-441): they give way.
-        for key in keys(&without).into_iter().filter(|k| k != "Q" && k != "M") {
+        // The keys to move, read and leave. What stands after the row's
+        // diff and checks gives way to them (NEX-441, NEX-450).
+        let kept = ["enter", ":", "j/k", "/", "r", "tab/1-9", "p", "esc", "?"];
+        for key in (keys(&without).into_iter()).filter(|k| kept.contains(&k.as_str())) {
             assert!(
                 keys(&with).contains(&key),
                 "{w}: {key:?}\n{with}\n{without}"
@@ -2632,7 +2634,7 @@ fn q_and_m_open_their_place_from_every_view() {
         let works = ['I', 'L', 'A'].map(|c| opens(v, c)) == ["issues", "Landed", "Activity"];
         places += usize::from(works);
         let new = ['Q', 'M'].map(|c| opens(v, c));
-        if works && new != ["Next", "CI board"] {
+        if works && new != ["Queue", "CI board"] {
             wrong.push(format!("{}: {new:?}", v.name));
         }
     }

@@ -6,11 +6,11 @@ expression: "painted(&h, 140, 35)"
 ccccc
 
   CONTEXT                       NAVIGATE                                      VIEW                 GO TO               MORE
-  account  torben@github.com    tab/esc back to the diff                      /      filter names  : command           S scope
+  account  torben@github.com    tab/esc back to the diff                      /      filter names  : command           L landed
 ................................cccccccc
-  files    7, +40910 −40017     j/k     move                                  z      generated     A activity          I issues
-  seen     2 of 3 files         enter   jump                                  ctrl-e header        L landed            . go to
-  viewed   at least 2 of 7                                                                         ? all keys          Q next
+  files    7, +40910 −40017     j/k     move                                  z      generated     Q queue             S scope
+  seen     2 of 3 files         enter   jump                                  ctrl-e header        A activity          I issues
+  viewed   at least 2 of 7                                                                         ? all keys          . go to
 
  org/api-gateway#4812 · on 3f7d57f · unified (auto) · moves partial                                        2 of 3 files seen · 4 of 7 lines
 ...................................................yyyyyyyyyyyyyyyy

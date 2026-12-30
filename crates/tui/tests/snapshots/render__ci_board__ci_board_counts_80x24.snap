@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "counted(IconSet::Unicode).screen(80, 24)"
 ---
-" ngt · ci                                                        STALE · 2m ago "
+" ngt  PRs  Q queue  I issues  L landed  [CI]  A activity         STALE · 2m ago "
 " CI · 2 of 5 branches red, 1 ? · my PRs: 2 failing, 1 waiting, 1 pending, 2 ?   "
 "                                                                                "
 "   REPO        REF      TITLE                        STATE             WHEN     "

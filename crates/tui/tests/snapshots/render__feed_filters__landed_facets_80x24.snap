@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(width, height)"
 ---
-" ngt · landed                                                 ✗ failed · 2m ago "
+" ngt  PRs    queue    issues  [landed]    CI    activity      ✗ failed · 2m ago "
 " Landed · last 24 hours · 5 commits in 4 repos · ✗ 1 failed CI · 1 reverted     "
 " per┌ filter by value ─────────────────────────────────────────────────────┐    "
 " ✗ m│ f                                                                    │es  "

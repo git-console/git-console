@@ -2,12 +2,12 @@
 source: crates/tui/tests/render.rs
 expression: "super::diff_view::painted(&h, 120, 24)"
 ---
- ngt · torben@github.com · next                                                                           synced 3m ago
+ ngt · torben@github.com  PRs  queue  I issues  L landed  M CI  A activity                                synced 3m ago
 ccccc
  1 Waiting on me 10   2 Snoozed 2 · 1 not known (merge, CI or review) · 1 issue not known (fix or asks) · r syncs   ───
 ................ccc..............yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
 
-       PR                              TITLE                                     WHY IT IS HERE                    WAIT
+  C R  PR                              TITLE                                     WHY IT IS HERE                    WAIT
   WAITING ON ME  2
 ...............ccc
 › ✗ ◦  org/api-gateway#4812            [new activity] Fix token refresh race i⋯  2 workflows wait for approval ·      ?
@@ -38,4 +38,4 @@ c.g.g...........................................................................
 
 
 
- j/k move · enter open · : command · z snooze · r sync · / filter · A activity · L landed · esc back · ? all keys
+ j/k move · enter open · : command · z snooze · r sync · / filter · tab/1-2 tabs · o browser · esc back · ? all keys

@@ -2,13 +2,13 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(200, 50)"
 ---
-" ngt                                                                                                                                                    ✗ main red · org/api-gateway 2h · synced 1m ago "
+" ngt  [PRs]  Q queue  I issues  L landed  M CI  A activity                                                                                              ✗ main red · org/api-gateway 2h · synced 1m ago "
 "                                                                                                                                                                                                        "
 "  CONTEXT                               NAVIGATE                        ACT                             VIEW                            GO TO                           MORE                            "
-"  account  torben@github.com            enter   open                    o open in browser               /      filter   f      values   : command       d diff          J/K scroll preview              "
-"  showing  7 PRs                        j/k     move                                                    r      sync     s      sort     A activity      O overlap       S   scope                       "
-"  sort     newest update first          tab/1-9 section                                                 p      preview  ctrl-e header   L landed        T x-ray         I   issues                      "
-"  filter   none                         q       quit                                                    ctrl-d drafts                   C checks        ? all keys      .   go to                       "
+"  account  torben@github.com            enter   open                    o open in browser               /      filter   f      values   : command       T x-ray         J/K scroll preview              "
+"  showing  7 PRs                        j/k     move                                                    r      sync     s      sort     C checks        S scope                                         "
+"  sort     newest update first          tab/1-9 section                                                 p      preview  ctrl-e header   d diff          . go to                                         "
+"  filter   none                         q       quit                                                    ctrl-d drafts                   O overlap       ? all keys                                      "
 "                                                                                                                                                                                                        "
 " [1 Needs my review 7]  2 My PRs ?   3 Failing checks ?   4 Involved ?   ── sort: updated ▾ ────────────────────────────────────────────────────────────────────────────────────────────────────────────"
 " C R  REPO                        # TITLE                                                              AUTHOR      UPD │ Fix token refresh race in session middleware                                   "

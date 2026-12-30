@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "open(IconSet::Unicode).screen(80, 24)"
 ---
-" ngt · issues                                                     synced 1m ago "
+" ngt  PRs  Q queue  [issues]  L landed  M CI  A activity          synced 1m ago "
 " [1 Assigned 9]  2 Reported 6   3 Mentioned ?   4 Triage ?   ── sort: updated ▾ "
 " S FIX       REPO            # TITLE                                        UPD "
 "›◦ ✗ #4812+1 api-gateway #4788 Sessions drop after token refresh un⋯ [bug]  12m "
@@ -25,4 +25,4 @@ expression: "open(IconSet::Unicode).screen(80, 24)"
 "                                                                                "
 "                                                                                "
 "                                                                                "
-" enter open · : command · j/k move · / filter · esc back · ? all keys           "
+" enter open · : command · j/k move · / filter · r sync · esc back · ? all keys  "

@@ -2,13 +2,13 @@
 source: crates/tui/tests/shots/demo.rs
 expression: screen
 ---
-" ngt demo data                                                                            4 off track · synced just now "
+" ngt demo data  [PRs]  Q queue  I issues  L landed  M CI  A activity                    F 4 off track · synced just now "
 "                                                                                                                        "
 "  CONTEXT                       NAVIGATE              ACT             VIEW             GO TO           MORE             "
-"  account  ana-oc@github.com    enter   open          o browser       /      filter    : command       C checks         "
-"  showing  7 PRs                j/k     move          * unfollow      r      sync      A activity      d diff           "
-"  sort     newest update first  tab/1-9 section                       p      preview   L landed        O overlap        "
-"  filter   none                 q       quit                          ctrl-d drafts    ? all keys      f values         "
+"  account  ana-oc@github.com    enter   open          o browser       /      filter    : command       O overlap        "
+"  showing  7 PRs                j/k     move          * unfollow      r      sync      C checks        f values         "
+"  sort     newest update first  tab/1-9 section                       p      preview   d diff          s sort           "
+"  filter   none                 q       quit                          ctrl-d drafts    ? all keys      T x-ray          "
 "                                                                                                                        "
 " [1 Needs my review 7]  2 My PRs 4   3 Failing checks 0   4 Involved 7   ── sort: updated ▾ ────────────────────────────"
 " C R  REPO            #   PATH TITLE                                                                   AUTHOR       UPD "

@@ -1895,6 +1895,14 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- The top line lists the places with their keys and marks the one on
+  screen: `PRs  Q queue  I issues  L landed  M CI  A activity`. In a view
+  above a place it says where you are, as before (NEX-450).
+- The place of `Q` is called "queue" on screen. `:next` and `ngt next`
+  stay (NEX-450).
+- `4 off track` on the top line says its key, `F` (NEX-450).
+- The hints name a row's diff and checks before the other places
+  (NEX-450).
 - In the ascii icon set the mark of a change is `$`: `*` is also a check
   that runs (NEX-418).
 - The large header cuts a value with no `⋯` where the same screen says the

@@ -6,10 +6,10 @@ expression: "super::diff_view::painted(&h, 160, 40)"
 ccccc.........................................................................................................................rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr
 
   CONTEXT                               NAVIGATE                ACT                     VIEW                    GO TO                   MORE
-  account  torben@github.com            j/k   move              o open in browser       r      sync             : command               d diff
-  overlap  4 of 9 PRs, 2 ?              enter open                                      /      filter           A activity              C checks
-  groups   2                            J/K   scroll preview                            p      preview          L landed                S scope
-  files    5 shared                     esc   back                                      ctrl-e header           ? all keys              I issues
+  account  torben@github.com            j/k   move              o open in browser       r      sync             : command               C checks
+  overlap  4 of 9 PRs, 2 ?              enter open                                      /      filter           Q queue                 A activity
+  groups   2                            J/K   scroll preview                            p      preview          d diff                  L landed
+  files    5 shared                     esc   back                                      ctrl-e header           ? all keys              S scope
 
  Overlap in 2 repos · 2 groups · 4 of 9 open PRs overlap, 2 not known
  ! the last file read failed: github.com is rate limited; try again in 5 minutes

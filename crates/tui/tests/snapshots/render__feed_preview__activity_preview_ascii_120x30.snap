@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(120, 30)"
 ---
-" ngt · torben@github.com · activity                                                    x data from 2m ago · sync failed "
+" ngt · torben@github.com  PRs  Q queue  I issues  L landed  M CI  [activity]           x data from 2m ago · sync failed "
 " Activity · * 4 new since you looked 3h ago · 5 repos · last 7 days · 7 events                                          "
 " x 1 repo failed to sync · 312 branch events hidden (--type branch)                                                     "
 " [1 Events 7]  2 By PR 6   -------------------------------------------------------------------------------------------- "
@@ -31,4 +31,4 @@ expression: "h.screen(120, 30)"
 " Commits 3                                                           thread                                             "
 " Actor   BagToad                                             Labels  bug · auth                                         "
 " updated 3h ago · 3 comments · data from 2m ago · detail from 1m ago                                                   v"
-" j/k move · enter open PR · : command · r sync · / filter · m older · L landed · o browser · esc back · ? all keys      "
+" j/k move · enter open PR · : command · r sync · / filter · m older · o browser · f values · esc back · ? all keys      "

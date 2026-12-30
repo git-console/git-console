@@ -66,6 +66,7 @@ the founder are tracked in Linear, not here.
 | `67-issues.md` | Issues: competitors (gh-dash, ghr up close, octo.nvim), triage practice (Triage Party, Linear, Kubernetes, Rust, VS Code, Neovim), maintainer pain, the API for triage, measured list and triage query cost; mockups in `67-mockups/` | NEX-420 |
 | `73-one-ui.md` | Why views drift, the interaction contract, shared rows, key paths, one word per fact | Founder request 2026-11-24; #671 |
 | `76-follow-soak.md` | 7 days of Follow events compared with GitHub: 467 events, none false; two gaps fixed; the claim | NEX-438 |
+| `77-calm-screens.md` | A fresh reader of the demo and a study of peers: too many keys and repeated facts, places nobody finds; ranked changes | NEX-447 |
 
 ## Corrections to the handoff brief found by this research
 - Synchronized output is not automatic in ratatui 0.30. We wrap every draw in

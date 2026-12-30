@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(200, 50)"
 ---
-" ngt                                                                                                                                                                                      synced 1m ago "
+" ngt  [PRs]    queue    issues    landed    CI    activity                                                                                                                                synced 1m ago "
 "                                                                                                                                                                                                        "
 "  CONTEXT                                                                                                                                                                                               "
 "  account  torben@github.com                                                                                                                                                                            "
@@ -25,7 +25,7 @@ expression: "h.screen(200, 50)"
 "            │ PR LIST · ACT                                               S          scope                                          -          none: the host reported none                │            "
 "            │   o          open in browser                                I          issues                                         ?          unknown: not known, or CI history expired   │            "
 "            │   y/Y        copy menu / copy ref                           .          go to                                          ↯          conflicts with the base branch              │            "
-"            │   m          merge, when ready                              Q          next                                           V          viewed on GitHub (diff files pane)          │            "
+"            │   m          merge, when ready                              Q          queue                                          V          viewed on GitHub (diff files pane)          │            "
 "            │                                                             M          CI board                                       V          in warning colour: changed since viewed     │            "
 "            │ PR LIST · VIEW                                                                                                        Journey    ready, first review, approved, queued       │            "
 "            │   r          sync                                                                                                     Journey    merged, CI on the default branch, release   │            "

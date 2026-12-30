@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "diff_view::painted(&h, 80, 24)"
 ---
- ngt · issues                                                     synced 1m ago
+ ngt  PRs  Q queue  issues  L landed  M CI  A activity            synced 1m ago
 ccccc
  1 Assigned 9   2 Reported 6   3 Mentioned ?   4 Triage ?   ── sort updated ▾ ──
 ...........cc
@@ -31,4 +31,4 @@ c..r
 
 
 
- enter open · : command · j/k move · / filter · esc back · ? all keys
+ enter open · : command · j/k move · / filter · r sync · esc back · ? all keys

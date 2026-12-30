@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.waited(80, 24)"
 ---
-" ngt · ci                                                          not read yet "
+" ngt  PRs  Q queue  I issues  L landed  [CI]  A activity           not read yet "
 " Reading the board⋯                                                             "
 "                                                                                "
 "                                                                                "
@@ -25,4 +25,4 @@ expression: "h.waited(80, 24)"
 "                                                                                "
 "                                                                                "
 "                                                                                "
-" : command · r sync · / filter · A activity · L landed · esc back · ? all keys  "
+" : command · r sync · / filter · f values · esc back · ? all keys               "

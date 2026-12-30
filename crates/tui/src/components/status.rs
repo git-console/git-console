@@ -227,22 +227,28 @@ impl RedBadge {
     /// and keeps `alert`'s bold, which alone marks it without colour.
     pub fn span(&self, ctx: &Ctx<'_>, whole: usize, short: usize) -> Option<Span<'static>> {
         let t = ctx.theme;
-        let stale = self.stale(ctx.now_ms);
-        let words = if stale { stale_words() } else { "main red" };
-        let bare = format!("{} {words}", t.icons.bad);
-        let mut named = format!("{bare} · {}", self.what);
-        if let Some(time) = self.time(ctx.now_ms, stale) {
-            named = format!("{named} {time}");
-        }
-        let style = if stale {
+        let style = if self.stale(ctx.now_ms) {
             t.warn.add_modifier(t.alert.add_modifier)
         } else {
             t.alert
         };
+        let [named, bare] = self.forms(ctx.now_ms, t);
         [(named, whole), (bare, short)]
             .into_iter()
             .find(|(form, room)| width(form) <= *room)
             .map(|(form, _)| Span::styled(form, style))
+    }
+
+    /// Its forms: with what is red, and the bare words.
+    pub fn forms(&self, now_ms: i64, t: &crate::theme::Theme) -> [String; 2] {
+        let stale = self.stale(now_ms);
+        let words = if stale { stale_words() } else { "main red" };
+        let bare = format!("{} {words}", t.icons.bad);
+        let mut named = format!("{bare} · {}", self.what);
+        if let Some(time) = self.time(now_ms, stale) {
+            named = format!("{named} {time}");
+        }
+        [named, bare]
     }
 
     /// The time after the repo. Current: how long it is red, `2h`. Stale:

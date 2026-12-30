@@ -2,13 +2,13 @@
 source: crates/tui/tests/render.rs
 expression: "opened(IconSet::Unicode).screen(200, 50)"
 ---
-" ngt · landed                                                                                                                                                          ✗ data from 2m ago · sync failed "
+" ngt  PRs  Q queue  I issues  [landed]  M CI  A activity                                                                                                               ✗ data from 2m ago · sync failed "
 "                                                                                                                                                                                                        "
 "  CONTEXT                               NAVIGATE                        ACT                             VIEW                            GO TO                           MORE                            "
-"  account  torben@github.com            j/k   move      tab/1-7 tabs    o open in browser               r sync          p      preview  : command       S scope         J/K scroll preview              "
-"  showing  5 commits                    enter open PR                                                   / filter        ctrl-e header   A activity      I issues        T   x-ray                       "
-"  main     1 red, 2 green, 1 ?          n/N   next red                                                  m older                         d diff          . go to         Q   next                        "
-"  filter   none                                         esc     back                                    f values                        C checks        ? all keys      M   CI board                    "
+"  account  torben@github.com            j/k   move      tab/1-7 tabs    o open in browser               r sync          p      preview  : command       . go to         J/K scroll preview              "
+"  showing  5 commits                    enter open PR                                                   / filter        ctrl-e header   d diff          T x-ray                                         "
+"  main     1 red, 2 green, 1 ?          n/N   next red                                                  m older                         C checks                                                        "
+"  filter   none                                         esc     back                                    f values                        S scope         ? all keys                                      "
 "                                                                                                                                                                                                        "
 " Landed · last 24 hours · 5 commits in 4 repos · ✗ 1 failed CI · 1 reverted                                                                                                                             "
 " per hour     ▁▂▁⋅⋅▃▅▇█▆▅▃▂▃▅▆▄▃▂▁ ▁▂▃▁ now   ⋅ not read  ✗ red on main  ▁ 1 to █ 8 commits per hour                                                                                                    "

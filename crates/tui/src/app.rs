@@ -111,7 +111,7 @@ const GLOBAL: &[Entry] = &[
         keys: &[Key::char('A')],
         hint: "A",
         label: "activity",
-        priority: 2,
+        priority: 6,
         group: Group::GoTo,
         short: "activity",
     },
@@ -119,7 +119,7 @@ const GLOBAL: &[Entry] = &[
         keys: &[Key::char('L')],
         hint: "L",
         label: "landed",
-        priority: 2,
+        priority: 6,
         group: Group::GoTo,
         short: "landed",
     },
@@ -166,15 +166,16 @@ const GLOBAL: &[Entry] = &[
         group: Group::GoTo,
         short: "go to",
     },
-    // NEX-441 (founder, 2026-11-24): the places that had no key. Last of
-    // all: after the row verbs, whose cells they never take.
+    // NEX-441 (founder, 2026-11-24): the places that had no key. The
+    // queue comes first of the places (NEX-450): it says what to do next.
+    // The CI board comes after the row verbs, whose cells it never takes.
     Entry {
         keys: &[Key::char('Q')],
         hint: "Q",
-        label: "next",
-        priority: 11,
+        label: "queue",
+        priority: 2,
         group: Group::GoTo,
-        short: "next",
+        short: "queue",
     },
     Entry {
         keys: &[Key::char('M')],
@@ -204,6 +205,27 @@ const GLOBAL: &[Entry] = &[
         short: "follow",
     },
 ];
+
+/// The places on the top line, in the palette's order (NEX-441): the PR
+/// list, which has no key (Esc goes there), then each with its key.
+const PLACES: [(Option<usize>, &str); 6] = [
+    (None, "PRs"),
+    (Some(NEXT), "queue"),
+    (Some(ISSUES), "issues"),
+    (Some(LANDED), "landed"),
+    (Some(BOARD), "CI"),
+    (Some(ACTIVITY), "activity"),
+];
+
+/// What the top line shows of `PLACES`: the one on screen, and which.
+#[derive(Debug, Clone, Copy)]
+struct PlaceBar {
+    on: usize,
+    /// Its key does something else here, so it is named too: `Q` in the
+    /// Following tab that `F` opened.
+    keyed: bool,
+    shown: [bool; PLACES.len()],
+}
 
 /// The palette's key of the PR list, which has no key of its own (Esc goes
 /// there step by step): no terminal sends it.
@@ -3546,6 +3568,171 @@ impl App {
         key.is_some() && self.top().view_key() == key
     }
 
+    /// `4+ off track (2h ago)`, and whether its facts are old: then with
+    /// their age.
+    fn off_track_words(&self) -> Option<(String, bool)> {
+        let off = self.off_track?;
+        let floor = if off.floor { "+" } else { "" };
+        let count = format!("{}{floor} off track", off.count);
+        Some(match off.old_at(self.now_ms) {
+            Some(at) => (
+                format!("{count} ({})", crate::format::ago(self.now_ms, at)),
+                true,
+            ),
+            None => (count, false),
+        })
+    }
+
+    /// The place on screen, by its index in `PLACES`: the PR list, or a
+    /// place opened straight over it, as its key opens it. Following is a
+    /// tab of the queue. A view with a filter of its own (`:landed --repo
+    /// x`) is not the place.
+    fn place(&self) -> Option<usize> {
+        let opens = |i| self.opens_the_top(i) || (i == NEXT && self.opens_the_top(FOLLOWING));
+        match self.stack.len() {
+            1 => Some(0),
+            2 => PLACES.iter().position(|(i, _)| i.is_some_and(opens)),
+            _ => None,
+        }
+    }
+
+    /// What the views know of the app, in a frame `width` wide.
+    fn ctx(&self, width: u16) -> Ctx<'_> {
+        Ctx {
+            theme: &self.theme,
+            now_ms: self.now_ms,
+            me: self
+                .account
+                .as_deref()
+                .map(crate::components::text::login_of),
+            account: self.account.as_deref().filter(|_| width < WIDE_HEADER),
+            narrow: width < WIDE_HEADER,
+            links: &self.links,
+            blocked: self.blocked.as_ref(),
+            selection: &self.selection,
+            follows: self.follows.as_ref(),
+        }
+    }
+
+    /// The freshness's room in the top line: by state, never by its words
+    /// (NEX-231). A failure line is the one in `alert` (`status::Fresh`).
+    fn status_room(&self, status: &Line<'_>, width: u16) -> usize {
+        let failed = (status.spans.iter()).any(|s| s.style == self.theme.alert);
+        match (width >= WIDE_HEADER, failed) {
+            (false, _) => STATUS_NARROW,
+            (true, false) => STATUS_USUAL,
+            (true, true) => STATUS_WIDE,
+        }
+    }
+
+    /// The key that opens what is off track, which does nothing where it
+    /// is open.
+    fn off_track_key(&self) -> &'static str {
+        match self.opens_the_top(FOLLOWING) {
+            true => "",
+            false => GLOBAL[FOLLOWING].hint,
+        }
+    }
+
+    /// What the top line shows of the places (NEX-450). They take only
+    /// what the rest of the line leaves: the freshness, the scope, the
+    /// account, the red branch and what is off track come first. Then the
+    /// PR list, the queue and the place on screen, or none; then the
+    /// others in their order while each fits whole. `None`: not on a
+    /// place, or no room for the first.
+    fn places_on(&self) -> Option<PlaceBar> {
+        let on = self.place()?;
+        let (width, rows) = self.size.get();
+        let cells = crate::components::text::width;
+        let mut used = cells(" ngt ");
+        if self.demo {
+            used += cells(ngt_core::demo::MARK) + 1;
+        }
+        used += (self.scope_badge()).map_or(0, |(text, _)| cells(&text) + 3);
+        // As the header shows it: `· now ` and `(was old) `.
+        let large = self.large_header(Rect::new(0, 0, width, rows));
+        if let Some(now) = &self.account {
+            if let Some(was) = &self.previous_account {
+                used += cells(now) + cells(was) + 10;
+            } else if width >= WIDE_HEADER && !large {
+                used += cells(now) + 3;
+            }
+        }
+        used += self.status_room(&self.top().status(&self.ctx(width)), width);
+        if let Some(badge) = &self.red_badge {
+            // The joint and the gap.
+            used += (badge.forms(self.now_ms, &self.theme).iter())
+                .map(|form| cells(form) + 3)
+                .find(|red| used + red <= width.into())?;
+        }
+        if let Some((text, _)) = self.off_track_words() {
+            let key = self.off_track_key();
+            let key = cells(key) + usize::from(!key.is_empty());
+            // The joint and the gap. It shows whole or not at all, so
+            // with no room it takes none.
+            let off = key + cells(&text) + 3;
+            if used + off <= width.into() {
+                used += off;
+            }
+        }
+        let fits = |bar: PlaceBar| {
+            let places: usize = self.place_spans(bar).iter().map(span_width).sum();
+            used + places <= width.into()
+        };
+        let mut bar = PlaceBar {
+            on,
+            keyed: self.opens_the_top(FOLLOWING) && !self.opens_the_top(NEXT),
+            shown: std::array::from_fn(|n| n < 2 || n == on),
+        };
+        if !fits(bar) {
+            return None;
+        }
+        for n in 2..PLACES.len() {
+            let mut more = bar;
+            more.shown[n] = true;
+            if !fits(more) {
+                break;
+            }
+            bar = more;
+        }
+        Some(bar)
+    }
+
+    /// A letter key on the top line. Under an input, a dialog or the help
+    /// the letters go there: then its cells are blank, and nothing moves.
+    fn top_line_key(&self, key: &'static str) -> Span<'static> {
+        match self.typing() || self.help.is_some() {
+            true => Span::raw(" ".repeat(crate::components::text::width(key))),
+            false => Span::styled(key, self.theme.key),
+        }
+    }
+
+    /// The places with their keys, the one on screen marked as a tab is.
+    fn place_spans(&self, bar: PlaceBar) -> Vec<Span<'static>> {
+        let t = &self.theme;
+        let mut spans = Vec::new();
+        for (n, (global, name)) in PLACES.iter().enumerate() {
+            if !bar.shown[n] {
+                continue;
+            }
+            spans.push(Span::raw(if n == 0 { " " } else { "  " }));
+            let on = n == bar.on;
+            if let Some(i) = global.filter(|_| !on || bar.keyed) {
+                spans.push(self.top_line_key(GLOBAL[i].hint));
+                spans.push(Span::raw(" "));
+            }
+            if on && t.has_colour() {
+                let style = t.body.add_modifier(ratatui::style::Modifier::UNDERLINED);
+                spans.push(Span::styled(*name, style));
+            } else if on {
+                spans.push(Span::styled(format!("[{name}]"), t.body));
+            } else {
+                spans.push(Span::styled(*name, t.muted));
+            }
+        }
+        spans
+    }
+
     /// The `view_key` of the place global entry `index` opens.
     fn place_key(&self, index: usize) -> Option<String> {
         Some(match index {
@@ -4933,23 +5120,7 @@ impl App {
         };
         self.links.take();
         self.selection.set(None);
-        let ctx = Ctx {
-            theme: &self.theme,
-            now_ms: self.now_ms,
-            me: self
-                .account
-                .as_deref()
-                .map(crate::components::text::login_of),
-            account: self
-                .account
-                .as_deref()
-                .filter(|_| frame.area().width < WIDE_HEADER),
-            narrow: frame.area().width < WIDE_HEADER,
-            links: &self.links,
-            blocked: self.blocked.as_ref(),
-            selection: &self.selection,
-            follows: self.follows.as_ref(),
-        };
+        let ctx = self.ctx(frame.area().width);
         // Messages and freshness are in the header (NEX-157): a message
         // never moves the view's rows.
         let hints = self.hints();
@@ -5916,17 +6087,10 @@ impl App {
             let mark = format!("{} ", ngt_core::demo::MARK);
             spans.push(Span::styled(mark, self.theme.warn));
         }
-        // The freshness room: by state, never by width (NEX-231). A
-        // failure line is the one in `alert` (`status::Fresh`). It comes
-        // before the account: every view says how old its data is
-        // (NEX-224).
+        // The freshness's room comes before the account: every view says
+        // how old its data is (NEX-224).
         let line = top.status(ctx);
-        let failed = line.spans.iter().any(|s| s.style == self.theme.alert);
-        let want = match (wide, failed) {
-            (false, _) => STATUS_NARROW,
-            (true, false) => STATUS_USUAL,
-            (true, true) => STATUS_WIDE,
-        };
+        let want = self.status_room(&line, area.width);
         let ngt = spans.iter().map(span_width).sum::<usize>();
         let reserve = want.min(width.saturating_sub(ngt));
         let status = if reserve < STATUS_MIN {
@@ -5953,6 +6117,10 @@ impl App {
             }
         }
         let ngt = spans.iter().map(span_width).sum::<usize>();
+        // On a place, all the places stand where the breadcrumb does: a
+        // new user sees what there is, and the key to it. A message takes
+        // their room, as it takes the breadcrumb's.
+        let places = self.places_on();
         // After an account switch the header always says so. The large
         // header has it in its context block. Narrow, it takes the cells
         // the freshness's words leave: the previous account goes first,
@@ -6057,8 +6225,14 @@ impl App {
                     .enumerate()
                     .filter_map(|(i, c)| crumb_in(c.as_deref()?, room, cut(i)))
                     .find(|c| span_width(c) + need < room);
-                let free = room.saturating_sub(crumb.as_ref().map_or(0, span_width) + 1);
-                spans.extend(crumb);
+                // The places stay when the message fits beside them.
+                let bar = places
+                    .map(|bar| self.place_spans(bar))
+                    .filter(|bar| bar.iter().map(span_width).sum::<usize>() + need < room);
+                let said: Vec<Span> = bar.unwrap_or_else(|| crumb.into_iter().collect());
+                let shown = said.iter().map(span_width).sum::<usize>();
+                let free = room.saturating_sub(shown + 1);
+                spans.extend(said);
                 spans.push(Span::raw(" "));
                 let mut span = m.span(ctx, free);
                 // A write or a copy went through: a short accent tint
@@ -6072,6 +6246,7 @@ impl App {
                 }
                 spans.push(span);
             }
+            None if let Some(bar) = places => spans.extend(self.place_spans(bar)),
             // The first form that fits.
             None => spans.extend(
                 forms
@@ -6133,23 +6308,26 @@ impl App {
         // badge's, its room does not depend on the freshness's words. A
         // badge that found no room has the first claim on it: then none.
         let hidden = badge.is_some() && badged == 0;
-        if let Some(off) = self.off_track.filter(|_| !hidden) {
-            let floor = if off.floor { "+" } else { "" };
-            let count = format!("{}{floor} off track", off.count);
+        if let Some((text, old)) = self.off_track_words().filter(|_| !hidden) {
             // Old as the badge's: `warn`, with `alert`'s bold.
-            let (text, style) = match off.old_at(self.now_ms) {
-                Some(at) => (
-                    format!("{count} ({})", crate::format::ago(self.now_ms, at)),
-                    self.theme.warn.add_modifier(self.theme.alert.add_modifier),
-                ),
-                None => (count, self.theme.alert),
+            let style = if old {
+                self.theme.warn.add_modifier(self.theme.alert.add_modifier)
+            } else {
+                self.theme.alert
             };
             let joint = match badged {
                 0 => joint,
                 _ => Span::styled(" ·", self.theme.muted),
             };
             let gap = usize::from(badged > 0);
-            let line = Line::from(vec![Span::styled(text, style), joint]);
+            let mut line = Line::default();
+            let key = self.off_track_key();
+            if !key.is_empty() {
+                line.push_span(self.top_line_key(key));
+                line.push_span(" ");
+            }
+            line.push_span(Span::styled(text, style));
+            line.push_span(joint);
             let n = line_width(&line) + gap;
             if taken + 1 + n + badged + reserve.max(w + 1) <= width {
                 let at = Rect {
@@ -6234,7 +6412,15 @@ impl App {
             }
         }
         let mut pinned = Vec::new();
+        let places = self.places_on();
         for (i, global) in GLOBAL.iter().enumerate() {
+            // The top line says these keys already.
+            let said = |b: PlaceBar| {
+                (PLACES.iter().zip(b.shown)).any(|((p, _), shown)| shown && *p == Some(i))
+            };
+            if places.is_some_and(said) {
+                continue;
+            }
             // `*` says what it will do, once that is known (NEX-438).
             let e = if i == FOLLOW {
                 self.follow_entry()

@@ -25,4 +25,4 @@ expression: "activity(IconSet::Unicode, Some(\"astral-sh/uv\"), not_read).screen
 "                                                                                "
 "                                                                                "
 "                                                                                "
-" : command · r sync · / filter · m older · A activity · esc back · ? all keys   "
+" : command · r sync · / filter · m older · Q queue · esc back · ? all keys      "

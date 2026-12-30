@@ -2,13 +2,13 @@
 source: crates/tui/tests/render.rs
 expression: "empty_window(IconSet::Unicode).screen(200, 50)"
 ---
-" ngt · landed                                                                                                                                                          ✗ data from 2m ago · sync failed "
+" ngt  PRs  Q queue  I issues  [landed]  M CI  A activity                                                                                                               ✗ data from 2m ago · sync failed "
 "                                                                                                                                                                                                        "
 "  CONTEXT                               NAVIGATE                                                        VIEW                            GO TO                                                           "
-"  account  torben@github.com            n/N     next/previous red                                       r sync          p      preview  : command       Q next                                          "
-"  showing  0 commits                    tab/1-7 quick filter                                            / filter        ctrl-e header   A activity      M CI board                                      "
-"  main     1 red, 2 green, 1 ?                                                                          m older                         S scope                                                         "
-"  filter   none                         esc     back                                                    f values                        I issues        ? all keys                                      "
+"  account  torben@github.com            n/N     next/previous red                                       r sync          p      preview  : command                                                       "
+"  showing  0 commits                    tab/1-7 quick filter                                            / filter        ctrl-e header   S scope                                                         "
+"  main     1 red, 2 green, 1 ?                                                                          m older                                                                                         "
+"  filter   none                         esc     back                                                    f values                        ? all keys                                                      "
 "                                                                                                                                                                                                        "
 " Landed · last 24 hours · 0 commits in 4 repos                                                                                                                                                          "
 " ✗ main red in org/api-gateway for 2h · Lint first failed at #4812 · 2 changes since green at 9999999 · also Tests · 1 newer landing not settled                                                        "

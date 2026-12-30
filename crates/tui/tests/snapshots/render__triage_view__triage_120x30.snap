@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(120, 30)"
 ---
-" ngt · torben@github.com · issues                                                                         synced 1m ago "
+" ngt · torben@github.com  PRs  Q queue  [issues]  L landed  M CI  A activity                              synced 1m ago "
 " 1 Assigned ?   2 Reported ?   3 Mentioned ?   [4 Triage 7]  ── 5 repos · oldest wait first ────────────────────────────"
 " WAIT  REPO            # TITLE                                REPORTER  LAST        WHY                                 "
 "  REPORTER REPLIED  1                                                                                                   "

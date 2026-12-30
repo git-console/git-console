@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "filtered(IconSet::Unicode, \"is:off\").screen(200, 50)"
 ---
-" ngt · next                                                                                                                                                                2+ off track · synced 3m ago "
+" ngt  PRs    [queue]    issues    landed    CI    activity                                                                                                                 2+ off track · synced 3m ago "
 "                                                                                                                                                                                                        "
 "  CONTEXT                               NAVIGATE                                                                                                                                                        "
 "  account  torben@github.com            enter apply                                                                                                                                                     "

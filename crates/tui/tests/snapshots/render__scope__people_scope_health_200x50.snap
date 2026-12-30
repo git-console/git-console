@@ -2,13 +2,13 @@
 source: crates/tui/tests/render.rs
 expression: "unicode.screen(200, 50)"
 ---
-" ngt · scope people · landed                                                                                                                                           ✗ data from 2m ago · sync failed "
+" ngt · scope people  PRs  Q queue  I issues  [landed]  M CI  A activity                                                                                                ✗ data from 2m ago · sync failed "
 "                                                                                                                                                                                                        "
 "  CONTEXT                               NAVIGATE                                                        VIEW                            GO TO                           MORE                            "
-"  account  torben@github.com            j/k     move                                                    r      sync                     : command       Q next          J/K scroll preview              "
-"  showing  7 checks                     enter   its landings                                            m      older                    A activity      M CI board                                      "
-"  main     1 red, 2 green, 1 ?          tab/1-7 quick filter                                            p      preview                  S scope                                                         "
-"  filter   Health                       esc     back                                                    ctrl-e small or large header    I issues        ? all keys                                      "
+"  account  torben@github.com            j/k     move                                                    r      sync                     : command                       J/K scroll preview              "
+"  showing  7 checks                     enter   its landings                                            m      older                    S scope                                                         "
+"  main     1 red, 2 green, 1 ?          tab/1-7 quick filter                                            p      preview                                                                                  "
+"  filter   Health                       esc     back                                                    ctrl-e small or large header    ? all keys                                                      "
 "                                                                                                                                                                                                        "
 " Landed · last 24 hours · 5 commits in 4 repos · ✗ 1 failed CI · 1 reverted                                                                                                                             "
 " per hour     ▁▂▁⋅⋅▃▅▇█▆▅▃▂▃▅▆▄▃▂▁ ▁▂▃▁ now   ⋅ not read  ✗ red on main  ▁ 1 to █ 8 commits per hour                                                                                                    "

@@ -2,14 +2,14 @@
 source: crates/tui/tests/render.rs
 expression: "super::diff_view::painted(&h, 160, 40)"
 ---
- ngt · landed                                                                                                                  ✗ data from 2m ago · sync failed
+ ngt  PRs  Q queue  I issues  landed  M CI  A activity                                                                         ✗ data from 2m ago · sync failed
 ccccc.........................................................................................................................rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr
 
   CONTEXT                               NAVIGATE                ACT                     VIEW                    GO TO                   MORE
   account  torben@github.com            j/k   move              o open in browser       r sync                  : command               tab/1-7 quick filter
-  showing  5 commits                    enter open PR                                   / filter                A activity              C       checks
-  main     1 red, 2 green, 1 ?          n/N   next red                                  m older                 d diff                  p       preview
-  filter   none                         esc   back                                      f filter by value       ? all keys              J/K     scroll preview
+  showing  5 commits                    enter open PR                                   / filter                d diff                  p       preview
+  main     1 red, 2 green, 1 ?          n/N   next red                                  m older                 C checks                J/K     scroll preview
+  filter   none                         esc   back                                      f filter by value       ? all keys              ctrl-e  header
 
  Landed · last 24 hours · 5 commits in 4 repos · ✗ 1 failed CI · 1 reverted
 .................................................rrrrrrrrrrrrr...mmmmmmmmmm

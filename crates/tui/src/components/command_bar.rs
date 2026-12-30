@@ -264,14 +264,21 @@ impl CommandBar {
             section("recent prs".into(), recent);
         }
         // A command an action already offers (`activity`, `landed`) shows
-        // once: as the action, with its key. Core lists the commands
-        // that hold the word; their rank says how well.
+        // once: as the action, with its key. The queue's command is
+        // `next`: it shows where the action does not answer the word.
+        // Core lists the commands that hold the word; their rank says how
+        // well.
+        let queue = (acts.iter()).any(|(_, i)| {
+            let a = &p.actions[*i];
+            a.global && a.label == "queue"
+        });
         let commands = c
             .candidates
             .iter()
             .enumerate()
             .filter(|(_, k)| !k.whole_line)
             .filter(|(_, k)| !p.actions.iter().any(|a| a.global && a.label == k.text))
+            .filter(|(_, k)| !(queue && k.text == "next"))
             .map(|(j, k)| Row::Cand(j, keys::rank(&k.text, word).unwrap_or(3)))
             .collect();
         section("commands".into(), commands);

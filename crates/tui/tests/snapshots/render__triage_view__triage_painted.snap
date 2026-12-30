@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "diff_view::painted(&h, 120, 30)"
 ---
- ngt · torben@github.com · issues                                                                         synced 1m ago
+ ngt · torben@github.com  PRs  Q queue  issues  L landed  M CI  A activity                                synced 1m ago
 ccccc
  1 Assigned ?   2 Reported ?   3 Mentioned ?   4 Triage 5   ── 5 repos · 2 staged, w sends ─────────────────────────────
 .......................................................cc

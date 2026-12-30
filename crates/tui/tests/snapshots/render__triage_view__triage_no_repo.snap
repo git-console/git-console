@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: screen
 ---
-" ngt · issues                                                                         synced 1m ago "
+" ngt  PRs  Q queue  [issues]  L landed  M CI  A activity                              synced 1m ago "
 " 1 Assigned ?   2 Reported ?   3 Mentioned ?   [4 Triage 0]  ── oldest wait first ──────────────────"
 "   No repo here that you can triage                                                                 "
 "   ngt looked at 5 repos: 5 give you less than triage permission.                                   "
@@ -17,4 +17,4 @@ expression: screen
 "                                                                                                    "
 "                                                                                                    "
 "                                                                                                    "
-" : command · A activity · L landed · ctrl-e header · S scope · Q next · esc back · ? all keys       "
+" : command · ctrl-e small or large header · S scope · esc back · ? all keys                         "

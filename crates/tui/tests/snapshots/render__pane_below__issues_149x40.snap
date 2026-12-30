@@ -2,13 +2,13 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(149, 40)"
 ---
-" ngt · issues                                                                                                                          synced 1m ago "
+" ngt  PRs  Q queue  [issues]  L landed  M CI  A activity                                                                               synced 1m ago "
 "                                                                                                                                                     "
 "  CONTEXT                       NAVIGATE                    ACT                   VIEW                   GO TO                 MORE                  "
 "  account  torben@github.com    enter   open                o open in browser     / filter               : command             J/K scroll preview    "
-"  showing  9 issues             j/k     move                                      r sync                 A activity            S   scope             "
-"  sort     updated              tab/1-9 tabs                                      p preview              L landed              .   go to             "
-"  filter   none                 esc     back                                      f filter by value      ? all keys            d   diff              "
+"  showing  9 issues             j/k     move                                      r sync                 d diff                S   scope             "
+"  sort     updated              tab/1-9 tabs                                      p preview              C checks              .   go to             "
+"  filter   none                 esc     back                                      f filter by value      ? all keys            T   x-ray             "
 "                                                                                                                                                     "
 " [1 Assigned 9]  2 Reported 6   3 Mentioned ?   4 Triage ?   ── sort: updated ▾ ─────────────────────────────────────────────────────────────────────"
 " S FIX       REPO            # TITLE                                                                                                             UPD "

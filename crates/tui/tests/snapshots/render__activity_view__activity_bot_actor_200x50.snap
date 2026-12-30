@@ -2,13 +2,13 @@
 source: crates/tui/tests/render.rs
 expression: "on_the_bot(IconSet::Unicode).screen(200, 50)"
 ---
-" ngt · activity                                                                                                                                                        ✗ data from 2m ago · sync failed "
+" ngt  PRs  Q queue  I issues  L landed  M CI  [activity]                                                                                                               ✗ data from 2m ago · sync failed "
 "                                                                                                                                                                                                        "
 "  CONTEXT                               NAVIGATE                        ACT                             VIEW                            GO TO                           MORE                            "
-"  account  torben@github.com            j/k     move                    o open in browser               r sync          p      preview  : command       S scope         J/K scroll preview              "
-"  showing  7 events                                                                                     / filter        ctrl-e header   L landed        I issues                                        "
-"  window   last 7 days                  tab/1-2 events or by PR                                         m older                                                         Q   next                        "
-"  filter   none                         esc     back                                                    f values                                        ? all keys      M   CI board                    "
+"  account  torben@github.com            j/k     move                    o open in browser               r sync          p      preview  : command                       J/K scroll preview              "
+"  showing  7 events                                                                                     / filter        ctrl-e header                                                                   "
+"  window   last 7 days                  tab/1-2 events or by PR                                         m older                                                                                         "
+"  filter   none                         esc     back                                                    f values                        S scope         ? all keys                                      "
 "                                                                                                                                                                                                        "
 " Activity · ◉ 4 new since you looked 3h ago · 5 repos · last 7 days · 7 events                                                                                                                          "
 " ✗ 1 repo failed to sync · 312 branch events hidden (--type branch)                                                                                                                                     "

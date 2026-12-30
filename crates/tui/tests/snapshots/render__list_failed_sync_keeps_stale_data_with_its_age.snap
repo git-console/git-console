@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "Harness::new(IconSet::Unicode).with(view).screen(80, 24)"
 ---
-" ngt                                                         ✗ failed · 47m ago "
+" ngt  [PRs]  Q queue  I issues  L landed  M CI  A activity   ✗ failed · 47m ago "
 " [1 Needs my review 7]  2 My PRs ?   3 ?   4 ?   ── sort: updated ▾ ────────────"
 " ! sync failed 3m ago: rate limited by github.com; retry in 60 s · showing data "
 " C R  REPO               # TITLE                                AUTHOR      UPD "
@@ -25,4 +25,4 @@ expression: "Harness::new(IconSet::Unicode).with(view).screen(80, 24)"
 "                                                                                "
 "                                                                                "
 "                                                              torben@github.com "
-" enter open · : command · j/k move · / filter · q quit · ? all keys             "
+" enter open · : command · j/k move · / filter · r sync · q quit · ? all keys    "

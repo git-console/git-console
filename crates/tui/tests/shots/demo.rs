@@ -71,7 +71,7 @@ impl Take {
         take.settle();
         take.shot(
             "start",
-            &[" ngt    ", "Needs my review 7", "My PRs 4", "Involved 7"],
+            &["PRs", "Needs my review 7", "My PRs 4", "Involved 7"],
         );
         take
     }
@@ -308,8 +308,8 @@ fn takes(p: &'static Palette, dir: Option<&str>) {
     let mut t = Take::new(p, 96, 30);
     t.step(Char(':'))
         .typed("next")
-        .key(Enter, "next", &["ngt · next ", "WAITING ON ME"]);
-    t.key(Char('L'), "landed", &["ngt · landed ", "main red in"]);
+        .key(Enter, "next", &["  queue ", "WAITING ON ME"]);
+    t.key(Char('L'), "landed", &["  landed ", "main red in"]);
     t.step(Esc);
     t.step(Enter)
         .key(Char('d'), "diff", &["#4812 › diff ", "src/session.rs"]);
@@ -325,35 +325,34 @@ fn takes_at(p: &'static Palette, w: u16, end: &str, dir: Option<&str>) {
     t.step(Char(':')).typed("next").key(
         Enter,
         "next",
-        &["ngt · next ", "WAITING ON ME", "Following 11", "Shipped 8"],
+        &["  queue ", "WAITING ON ME", "Following 11", "Shipped 8"],
     );
-    t.key(Enter, "pr", &["ngt · next › #4812 "]);
+    t.key(Enter, "pr", &["ngt · queue › #4812 "]);
     t.key(
         Char('d'),
         "diff",
-        &["ngt · next › #4812 › diff ", "src/session.rs"],
+        &["ngt · queue › #4812 › diff ", "src/session.rs"],
     );
-    t.key(Char('L'), "landed", &["ngt · landed ", "main red in"]);
+    t.key(Char('L'), "landed", &["  landed ", "main red in"]);
     t.step(Char(':'))
         .typed("ci")
-        .key(Enter, "ci", &["ngt · ci ", "branches red"]);
+        .key(Enter, "ci", &["  CI ", "branches red"]);
     t.step(Char(':'))
         .typed("search lock")
         .key(Enter, "search", &["ngt · search ", "search lock"]);
-    t.step(Esc)
-        .key(Esc, "end", &[" ngt    ", "Needs my review 7"]);
+    t.step(Esc).key(Esc, "end", &["PRs", "Needs my review 7"]);
     t.write(dir, &format!("hero{end}"));
 
     // Why a PR waits, and its history: commits, versions, threads.
     let mut t = Take::new(p, w, 35);
     t.step(Char(':'))
         .typed("next")
-        .key(Enter, "next", &["ngt · next ", "WAITING ON ME"]);
-    t.key(Enter, "pr", &["ngt · next › #4812 "]);
+        .key(Enter, "next", &["  queue ", "WAITING ON ME"]);
+    t.key(Enter, "pr", &["ngt · queue › #4812 "]);
     t.key(
         Char('T'),
         "xray",
-        &["ngt · next › #4812 › x-ray ", "›▸ v1 "],
+        &["ngt · queue › #4812 › x-ray ", "›▸ v1 "],
     );
     // Unfold v1, the version I reviewed, then its gone head: my
     // thread on it.
@@ -368,7 +367,7 @@ fn takes_at(p: &'static Palette, w: u16, end: &str, dir: Option<&str>) {
     // What landed, the red landing, its runs, the failed job's log at
     // its first error, once the "reading" message went.
     let mut t = Take::new(p, w, 35);
-    t.key(Char('L'), "landed", &["ngt · landed ", "main red in"]);
+    t.key(Char('L'), "landed", &["  landed ", "main red in"]);
     t.step(Char('n')).step(Char('n')).key(
         Char('n'),
         "red",
@@ -449,16 +448,12 @@ fn takes_at(p: &'static Palette, w: u16, end: &str, dir: Option<&str>) {
 
     // Activity, and the theme picker.
     let mut t = Take::new(p, w, 35);
-    t.key(
-        Char('A'),
-        "activity",
-        &["ngt · activity ", "since you looked"],
-    );
+    t.key(Char('A'), "activity", &["  activity ", "since you looked"]);
     t.step(Esc);
     t.step(Char(':'))
         .typed("theme")
         .key(Enter, "theme", &["┌ theme "]);
-    t.key(Esc, "back", &[" ngt    ", "Needs my review 7"]);
+    t.key(Esc, "back", &["PRs", "Needs my review 7"]);
     t.write(dir, &format!("tour{end}"));
 
     // How it feels: from view to view, one key each.
@@ -470,10 +465,10 @@ fn takes_at(p: &'static Palette, w: u16, end: &str, dir: Option<&str>) {
     t.step(Char('n')).step(Char('A')).step(Char('j'));
     t.step(Char(':'))
         .typed("ci")
-        .key(Enter, "ci", &["ngt · ci ", "branches red"]);
+        .key(Enter, "ci", &["  CI ", "branches red"]);
     t.step(Char(':'))
         .typed("next")
-        .key(Enter, "next", &["ngt · next ", "WAITING ON ME"]);
+        .key(Enter, "next", &["  queue ", "WAITING ON ME"]);
     t.write(dir, &format!("speed{end}"));
 }
 

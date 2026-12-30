@@ -175,8 +175,8 @@ const KEYS: &[Entry] = &[
     crate::keys::PREVIEW,
     crate::keys::SCROLL_PREVIEW,
     // NEX-441: the PR the FIX column shows.
-    crate::keys::ROW_DIFF,
-    crate::keys::ROW_CHECKS,
+    crate::keys::DIFF,
+    crate::keys::CHECKS,
     crate::keys::ROW_XRAY,
 ];
 
