@@ -33,7 +33,23 @@ keys.
   no file in Debian or Fedora, no AUR package, no alias of Oh My Zsh or
   Prezto. npm and PyPI have packages with that name, and we publish on
   neither.
+- The founder asked for a second look the same day. `gic` stays. What was
+  checked: Homebrew's formulas, casks and binaries, crates.io, npm, PyPI, the
+  AUR, GitHub, and the git aliases of Oh My Zsh, Prezto and fish.
+  - Two old tools have the command `gic`: one for GitHub issues (npm, last
+    change 2015) and one for commit messages (2019, 7 stars). No package
+    manager for the system has either.
+  - `gic` is one letter from `git`. A slip does no harm: of git's commands,
+    only `config`, `status` and `version` exist in both, and `gic` changes
+    nothing on the host without `--confirm`. The README says once what the
+    letters mean.
 - One name for all, `git-console`: too long to type and for the header.
+- `gcon`: another terminal UI, for Google Cloud, has that name. A command of
+  four letters also takes a key hint from some headers.
+- `gcx` (Grafana), `gk` (GitKraken), `gix` (gitoxide), `gcli` (another
+  GitHub client): taken. `gcs`, `gcn`, `gcl` and `gcm` are git aliases of
+  Oh My Zsh. `con` is a reserved name on Windows.
+- `gtc`, `gcw`, `gkn`: free or nearly so, but nobody can guess what they mean.
 - `gc` or `gco`: aliases of Oh My Zsh's git plugin.
 - `NGT_*` variables and `~/.config/ngt` get no fallback: no release had
   them.

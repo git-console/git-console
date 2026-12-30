@@ -57,8 +57,8 @@ token, opens no connection and leaves no file behind. Then sign in once
 with the [GitHub CLI](https://cli.github.com/), and start:
 
 ```sh
-gh auth login   # gic takes the token from gh
-gic
+gh auth login   # Git Console takes the token from gh
+gic             # short for Git Console
 ```
 
 <details>
