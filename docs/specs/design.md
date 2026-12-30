@@ -1884,7 +1884,8 @@ is the form for a column or a cut line; wide is the form for text.
   WAITING ON ME, YOUR ISSUES and RETURNED TO YOU say `· oldest waits 17h`.
   Merge facts older than a refresh say `facts 2h` there in warn, in place
   of the wait of my own PR.
-  The tabs read `[1 Waiting on me 6]  2 Snoozed 1`,
+  The tabs read `[1 Queue 6]  2 Snoozed 1` (NEX-461: the tab counts every
+  lane, so it does not take the name of one),
   as landed's. Each row starts with
   the cursor, then CI and review glyphs, as in the list. The reason's
   tone follows its lane: failing in alert, a blocker notable, returned

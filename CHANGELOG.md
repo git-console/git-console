@@ -1915,6 +1915,9 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- The queue's first tab says `Queue 11`, not `Waiting on me 11` (NEX-461).
+  It counts every lane, and the lane WAITING ON ME under it has a count of
+  its own.
 - The product has its name: Git Console. The command is `gic`, and `git console`
   works too when Homebrew or an installer installed it (NEX-7, ADR 0043). The
   folders, the variables, the MCP server and the skill have the command's

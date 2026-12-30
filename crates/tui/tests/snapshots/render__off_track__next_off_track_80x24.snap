@@ -3,7 +3,7 @@ source: crates/tui/tests/render.rs
 expression: "opened(IconSet::Unicode).screen(80, 24)"
 ---
 " gic  PRs  [queue]  I issues  L landed            F 3 off track · synced 3m ago "
-" [1 Waiting on me 9]  2 Snoozed 1   3 Following 3   4 Shipped ?                 "
+" [1 Queue 9]  2 Snoozed 1   3 Following 3   4 Shipped ?                         "
 " 1 not known (merge, CI or review) · r syncs                                    "
 "                                                                                "
 "  C R  PR                  PATH TITLE                 WHY IT IS HERE       WAIT "

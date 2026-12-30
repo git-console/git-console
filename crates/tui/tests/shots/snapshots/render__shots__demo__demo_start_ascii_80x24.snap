@@ -3,7 +3,7 @@ source: crates/tui/tests/shots/demo.rs
 expression: "start(icons, w, rows).h.screen(w, rows)"
 ---
 " gic demo data  PRs  [queue]  I issues          F 4 off track · synced just now "
-" [1 Waiting on me 11]  2 Snoozed 1   3 Following 11   4 Shipped 8   ----------- "
+" [1 Queue 11]  2 Snoozed 1   3 Following 11   4 Shipped 8   ------------------- "
 "                                                                                "
 "  C R  PR                  PATH TITLE                 WHY IT IS HERE       WAIT "
 "  WAITING ON ME  6 · oldest waits 20h                                           "

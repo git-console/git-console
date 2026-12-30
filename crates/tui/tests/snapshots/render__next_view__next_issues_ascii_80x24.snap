@@ -3,7 +3,7 @@ source: crates/tui/tests/render.rs
 expression: "with_issues(IconSet::Ascii).screen(80, 24)"
 ---
 " gic  PRs  [queue]  I issues  L landed  M CI  A activity          synced 3m ago "
-" [1 Waiting on me 10]  2 Snoozed 2 · 1 not known (merge, CI or review)          "
+" [1 Queue 10]  2 Snoozed 2 · 1 not known (merge, CI or review)                  "
 " 1 issue not known (fix or asks) · r syncs                                      "
 "                                                                                "
 "  C R  PR                      TITLE                 WHY IT IS HERE        WAIT "

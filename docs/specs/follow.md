@@ -810,7 +810,7 @@ line says when the first red landing is one that I follow: `Tests first
 failed at #4809 (yours)`, or `(you follow it)`. It says that I follow it,
 never that it broke main.
 
-The tabs of `:next`: 1 waiting, 2 snoozed, 3 Following, 4 Shipped. Digits
+The tabs of `:next`: 1 Queue, 2 Snoozed, 3 Following, 4 Shipped. Digits
 are additive: 1 and 2 keep their tabs (the mockup has Following at 2).
 Until the session sent what is followed there is no tab 3 and no tab 4
 (tabs are numbered by their place), and `3`, `4` and `F` are in no

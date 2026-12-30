@@ -2338,8 +2338,7 @@ fn gic_demo_runs_with_no_token_and_leaves_nothing_behind() {
     let marked = |s: &vt100::Screen| row(s, 0).contains(" gic demo data ");
     let secs = Duration::from_secs(10);
     assert!(
-        pty.until(secs, |s| marked(s)
-            && s.contents().contains("Waiting on me 11")),
+        pty.until(secs, |s| marked(s) && s.contents().contains("Queue 11")),
         "no list:\n{}",
         pty.screen.screen().contents()
     );
@@ -2509,7 +2508,7 @@ fn gic_demo_paints_its_list_within_the_cold_start_budget() {
         assert!(
             pty.until(Duration::from_secs(5), |s| s
                 .contents()
-                .contains("Waiting on me 11")),
+                .contains("Queue 11")),
             "run {run}: no list within 5 s:\n{}",
             pty.screen.screen().contents()
         );

@@ -3,7 +3,7 @@ source: crates/tui/tests/render.rs
 expression: "h.waited(80, 24)"
 ---
 " gic  PRs  [queue]  I issues  L landed  M CI  A activity               updating "
-" [1 Waiting on me ?]  2 Snoozed 0 · 3 of 3 searches not read yet   ──────────── "
+" [1 Queue ?]  2 Snoozed 0 · 3 of 3 searches not read yet   ──────────────────── "
 "                                                                                "
 "   Reading your PRs and issues from GitHub⋯                                     "
 "                                                                                "

@@ -3,7 +3,7 @@ source: crates/tui/tests/render.rs
 expression: "h.screen(80, 24)"
 ---
 " gic · scope work  PRs  [queue]  I issues  L landed  M CI         synced 3m ago "
-" [1 Waiting on me 5]  2 Snoozed 0 · 1 not known (merge, CI or review) · r syncs "
+" [1 Queue 5]  2 Snoozed 0 · 1 not known (merge, CI or review) · r syncs   ───── "
 "                                                                                "
 "  C R  PR                TITLE                       WHY IT IS HERE        WAIT "
 "  WAITING ON ME  2                                                              "

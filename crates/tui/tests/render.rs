@@ -28463,7 +28463,7 @@ mod next_view {
             let screen = h.screen(200, 50);
             assert_eq!(screen.matches("#4788").count(), 1, "{screen}");
             assert!(screen.contains(named), "{screen}");
-            let tab = format!("[1 Waiting on me {count}]");
+            let tab = format!("[1 Queue {count}]");
             assert!(screen.contains(&tab), "{tab}: {screen}");
         }
     }
@@ -28485,10 +28485,7 @@ mod next_view {
         assert!(!screen.contains(&pr.pr_ref.to_string()), "{screen}");
         // It counts like any row: in the tab, and in the scope picker.
         let all = s.queue.rows.len() + s.queue.issues.len();
-        assert!(
-            screen.contains(&format!("Waiting on me {all}]")),
-            "{screen}"
-        );
+        assert!(screen.contains(&format!("Queue {all}]")), "{screen}");
         h.press(KeyCode::Char('S'));
         let screen = h.screen(160, 50);
         assert!(screen.contains("1 shown"), "{screen}");
@@ -28522,7 +28519,7 @@ mod next_view {
         h.app.update(&of("repo:acme/tracker"));
         let screen = h.screen(160, 50);
         assert!(screen.contains("#4788"), "{screen}");
-        assert!(screen.contains("Waiting on me 1]"), "{screen}");
+        assert!(screen.contains("Queue 1]"), "{screen}");
     }
 
     /// NEX-441: `d`, `C` and `T` on an issue row act on the fix it shows;
@@ -29208,7 +29205,7 @@ mod next_view {
             let screen = h.screen(200, 50);
             screen
                 .lines()
-                .find(|l| l.contains("Waiting on me"))
+                .find(|l| l.contains("Queue"))
                 .unwrap_or_default()
                 .to_owned()
         };
@@ -29535,11 +29532,11 @@ mod next_view {
             let head = screen.lines().nth(1).unwrap_or_default().to_owned();
             match (screen.contains(waiting), screen.contains(snoozed)) {
                 (true, false) => {
-                    assert!(head.contains("[1 Waiting on me 6]  2 Snoozed 1"), "{head}");
+                    assert!(head.contains("[1 Queue 6]  2 Snoozed 1"), "{head}");
                     1
                 }
                 (false, true) => {
-                    assert!(head.contains("1 Waiting on me 6   [2 Snoozed 1]"), "{head}");
+                    assert!(head.contains("1 Queue 6   [2 Snoozed 1]"), "{head}");
                     2
                 }
                 _ => panic!("{screen}"),
@@ -41542,7 +41539,7 @@ mod one_look {
             (
                 ":next",
                 (|| next_view::with_queue(IconSet::Unicode)) as fn() -> Harness,
-                "1 Waiting on me",
+                "1 Queue",
                 " 6",
                 "Snoozed",
             ),
@@ -57838,7 +57835,7 @@ mod off_track {
                 "{line}"
             );
         }
-        assert!(screen.contains("Waiting on me 9"), "{screen}");
+        assert!(screen.contains("Queue 9"), "{screen}");
         let mut h = opened(IconSet::Unicode);
         while !(h.screen(200, 50).lines()).any(|l| l.contains("› ") && l.contains("web-app#9950"))
         {
@@ -58483,7 +58480,7 @@ mod following_tab {
 
     fn on_tab(h: &Harness, n: usize) -> bool {
         let screen = h.screen(200, 50);
-        let names = ["1 Waiting on me", "2 Snoozed", "3 Following"];
+        let names = ["1 Queue", "2 Snoozed", "3 Following"];
         screen.contains(&format!("[{} ", names[n - 1]))
     }
 
@@ -58729,9 +58726,9 @@ mod following_tab {
                 .map(|e| format!("{} {}", e.hint, e.label))
                 .collect()
         };
-        assert_eq!(hint(&h), ["tab/1-2 waiting/snoozed"]);
+        assert_eq!(hint(&h), ["tab/1-2 queue/snoozed"]);
         send(&mut h);
-        assert_eq!(hint(&h), ["tab/1-4 waiting/snoozed/following/shipped"]);
+        assert_eq!(hint(&h), ["tab/1-4 queue/snoozed/following/shipped"]);
         // No row of the palette does nothing: not the place it is on.
         h.press(KeyCode::Char('3'));
         h.press(KeyCode::Char(':'));

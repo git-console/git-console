@@ -4,7 +4,7 @@ expression: out
 ---
 main CI 80x24
 " gic  PRs  Q [queue]  I issues  L landed  M CI  A activity        synced 3m ago "
-" 1 Waiting on me 6   2 Snoozed 1   [3 Following 1]  4 Shipped ?   ───────────── "
+" 1 Queue 6   2 Snoozed 1   [3 Following 1]  4 Shipped ?   ───────────────────── "
 "                                                                                "
 "  PR            TITLE                           PATH  WHERE IT IS NOW     SINCE "
 "  ON THE WAY  1                                                                 "
@@ -37,7 +37,7 @@ main CI 120x35
 "  track    0 off                J/K   scroll preview                  tab/1-4 tabs     C checks        ctrl-e header    "
 "  filter   none                 esc   back                            f       values   ? all keys      S      scope     "
 "                                                                                                                        "
-" 1 Waiting on me 6   2 Snoozed 1   [3 Following 1]  4 Shipped ?   ───────────────────────────────────────────────────── "
+" 1 Queue 6   2 Snoozed 1   [3 Following 1]  4 Shipped ?   ───────────────────────────────────────────────────────────── "
 "                                                                                                                        "
 "  PR            TITLE                                     PATH  WHERE IT IS NOW     SINCE                               "
 "  ON THE WAY  1                                                                                                         "
@@ -67,7 +67,7 @@ main CI 120x35
 
 not released 80x24
 " gic  PRs  Q [queue]  I issues  L landed  M CI  A activity        synced 3m ago "
-" 1 Waiting on me 6   2 Snoozed 1   [3 Following 1]  4 Shipped ?   ───────────── "
+" 1 Queue 6   2 Snoozed 1   [3 Following 1]  4 Shipped ?   ───────────────────── "
 "                                                                                "
 "  PR            TITLE                           PATH  WHERE IT IS NOW     SINCE "
 "  ON THE WAY  1                                                                 "
@@ -100,7 +100,7 @@ not released 120x35
 "  track    0 off                J/K   scroll preview                  tab/1-4 tabs     C checks        ctrl-e header    "
 "  filter   none                 esc   back                            f       values   ? all keys      S      scope     "
 "                                                                                                                        "
-" 1 Waiting on me 6   2 Snoozed 1   [3 Following 1]  4 Shipped ?   ───────────────────────────────────────────────────── "
+" 1 Queue 6   2 Snoozed 1   [3 Following 1]  4 Shipped ?   ───────────────────────────────────────────────────────────── "
 "                                                                                                                        "
 "  PR            TITLE                                     PATH  WHERE IT IS NOW     SINCE                               "
 "  ON THE WAY  1                                                                                                         "

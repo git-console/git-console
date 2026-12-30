@@ -4,7 +4,7 @@ expression: "h.screen(120, 35)"
 ---
 " gic · torben@github.com  PRs  [queue]  I issues  L landed  M CI  A activity                              synced 3m ago "
 "                                                                                                                        "
-" [1 Waiting on me 6]  2 Snoozed 1 · 1 not known (merge, CI or review) · r syncs   ───────────────────────────────────── "
+" [1 Queue 6]  2 Snoozed 1 · 1 not known (merge, CI or review) · r syncs   ───────────────────────────────────────────── "
 "                                                                                                                        "
 "  C R  PR                           TITLE                                     WHY IT IS HERE                       WAIT "
 "  WAITING ON ME  2                                                                                                      "

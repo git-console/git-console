@@ -4,7 +4,7 @@ expression: "start(icons, w, rows).h.screen(w, rows)"
 ---
 " gic demo data · ana-oc@github.com  PRs  [queue]  I issues  L landed  M CI  A activity                                                                                  F 4 off track · synced just now "
 "                                                                                                                                                                                                        "
-" [1 Waiting on me 11]  2 Snoozed 1   3 Following 11   4 Shipped 8   ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── "
+" [1 Queue 11]  2 Snoozed 1   3 Following 11   4 Shipped 8   ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── "
 "                                                                                                                                                                                                        "
 "  C R  PR                  PATH TITLE                                     WHY IT IS HERE                          WAIT │ Fix token refresh race in session middleware                                   "
 "  WAITING ON ME  6 · oldest waits 20h                                                                                  │ ochre_labs/api-gateway#4812 · max-ochre · open · opened 2d ago                 "

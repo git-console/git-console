@@ -533,8 +533,8 @@ mod tests {
             KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL)
         );
         // `1-2` names no key: one action, on the first key.
-        let tabs = e(TABS, "tab/1-2", "waiting/snoozed");
-        assert_eq!(names(&tabs), [("waiting/snoozed".into(), "tab/1-2".into())]);
+        let tabs = e(TABS, "tab/1-2", "queue/snoozed");
+        assert_eq!(names(&tabs), [("queue/snoozed".into(), "tab/1-2".into())]);
         // Ctrl-D alone is no page key.
         assert!(!moves(&e(DRAFTS, "ctrl-d", "hide/show drafts")));
         assert!(moves(&e(PAGE, "pgdn", "page")));

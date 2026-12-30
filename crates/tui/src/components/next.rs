@@ -85,7 +85,7 @@ const KEYS_2: [Entry; XRAY + 1] = [
             Key::char('2'),
         ],
         hint: "tab/1-2",
-        label: "waiting/snoozed",
+        label: "queue/snoozed",
         priority: 3,
         group: Group::View,
         short: "tabs",
@@ -207,7 +207,7 @@ const KEYS_3: &[Entry] = &{
             Key::char('4'),
         ],
         hint: "tab/1-4",
-        label: "waiting/snoozed/following/shipped",
+        label: "queue/snoozed/following/shipped",
         ..keys[TABS]
     };
     keys
@@ -2396,9 +2396,9 @@ impl NextView {
             true => n.to_string(),
             false => t.icons.unknown.to_owned(),
         };
-        let waiting = count(self.held.0, read && self.unread_searches().0 == 0);
+        let queue = count(self.held.0, read && self.unread_searches().0 == 0);
         let mut out = vec![
-            tab("Waiting on me", waiting),
+            tab("Queue", queue),
             tab("Snoozed", count(self.held.1, read)),
         ];
         if let Some(f) = &self.followed {

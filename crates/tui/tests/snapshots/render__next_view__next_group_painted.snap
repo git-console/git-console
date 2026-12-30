@@ -4,8 +4,8 @@ expression: "super::diff_view::painted(&h, 120, 24)"
 ---
  gic · torben@github.com  PRs  queue    issues    landed    CI    activity                                synced 3m ago
 ccccc
- 1 Waiting on me 6   2 Snoozed 1 · 1 not known (merge, CI or review) · r syncs   ──────────────────────────────────────
-................cc..............yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
+ 1 Queue 6   2 Snoozed 1 · 1 not known (merge, CI or review) · r syncs   ──────────────────────────────────────────────
+........cc..............yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
 
   C R  PR                           TITLE                                     WHY IT IS HERE                       WAIT
   WAITING ON ME  2
