@@ -3,6 +3,7 @@ source: crates/tui/tests/render.rs
 expression: "h.screen(80, 40)"
 ---
 " ngt · Needs my review > #4812                                   STALE · 1m ago "
+"                                                                                "
 " Fix token refresh race in session middleware                                   "
 " org/api-gateway#4812 · open · by mkoenig · opened 5d ago, updated 12m ago      "
 " (as of 2m ago)                                                                 "
@@ -40,5 +41,4 @@ expression: "h.screen(80, 40)"
 "     +    let _guard = lock.lock();                                             "
 "     +    if token.expired() {                                                  "
 "     lena-s · 1h ago: This lock is held across the await.                       "
-"     mkoenig · 30m ago: Good catch, moving it.                                  "
 " j/k scroll · : command · r sync · d diff · Q queue · esc back · ? all keys     "

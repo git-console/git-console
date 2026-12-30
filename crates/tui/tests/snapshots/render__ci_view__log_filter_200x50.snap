@@ -8,7 +8,7 @@ expression: "log_filtered(IconSet::Unicode, \"goroutine\", true).screen(200, 50)
 "  account  torben@github.com            esc clear filter                o open in browser               /      filter                   : command       S scope         M CI board                      "
 "  job      test (linux)                 j/k scroll                                                      t      times                    Q queue         I issues                                        "
 "  lines    29                           g/G start/end                                                   r      sync                     A activity      . go to                                         "
-"  errors   3 marked                                                                                     ctrl-e small or large header    L landed        ? all keys                                      "
+"  errors   3 marked                                                                                     ctrl-e header                   L landed        ? all keys                                      "
 "                                                                                                                                                                                                        "
 " test (linux) org/api-gateway#4812 · CI                                                                                                                                                                 "
 " 29 lines · 3 errors marked                                                                                                                                                                             "

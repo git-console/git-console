@@ -3,6 +3,7 @@ source: crates/tui/tests/render.rs
 expression: "h.screen(80, 40)"
 ---
 " ngt · Needs my review > #4812                                   STALE · 1m ago "
+"                                                                                "
 " Fix token refresh race in session middleware                                   "
 " org/api-gateway#4812 · open · into main · by mkoenig · opened 5d ago, updated  "
 " 12m ago (as of 2m ago)                                                         "
@@ -40,5 +41,4 @@ expression: "h.screen(80, 40)"
 "                                                                                "
 " CHECKS 2 passed · 1 replaced run not counted · as of 1m ago                    "
 "                                                                                "
-" REVIEWS                                                                        "
 " j/k scroll · : command · r sync · d diff · Q queue · esc back · ? all keys     "

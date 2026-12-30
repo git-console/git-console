@@ -902,7 +902,7 @@ impl Demo {
             | Command::Remember(_)
             | Command::HideDrafts(_)
             | Command::DiffWrap(_)
-            | Command::SmallHeader(_)
+            | Command::LargeHeader(_)
             | Command::HidePreview(_)
             | Command::HideDiffFiles(_)
             | Command::DiffHideSpace(_)

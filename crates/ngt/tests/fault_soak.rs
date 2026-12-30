@@ -1154,7 +1154,7 @@ impl Rig {
             now.rows == want && now.error.is_none()
         });
         // The new rows come over the chosen one, which stays in sight.
-        let all = format!("showing  {} PRs", want.len());
+        let all = format!(" Soak {} ", want.len());
         tui.until("the burst's rows", |s| s.contains(&all));
         assert_eq!(chosen_now(&tui), chosen, "burst: the chosen row");
         // The newest is first, whatever page it came with (#761): the

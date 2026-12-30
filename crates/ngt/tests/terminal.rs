@@ -320,9 +320,9 @@ fn selected_ref(screen: &vt100::Screen) -> (String, u64) {
     (repo, number)
 }
 
-/// The rows of the large header at `COLS`x`ROWS` (NEX-253): the list's
-/// section line is the first row under it.
-const HEADER_ROWS: u16 = 8;
+/// The rows of the header at `COLS`x`ROWS`: its line and a blank row
+/// (NEX-450). The list's section line is the first row under it.
+const HEADER_ROWS: u16 = 2;
 /// The screen row of the first PR in the list.
 const FIRST_ROW: u16 = HEADER_ROWS + 2;
 
@@ -386,12 +386,8 @@ fn cold_start_paints_the_cached_list_within_budget() {
         if run == 0 {
             // The smoke checks, once.
             let screen = pty.screen.screen();
-            // The large header's context block names the account.
-            assert!(
-                row(screen, 3).contains("account  speed@github.com"),
-                "{}",
-                screen.contents()
-            );
+            // The top line names the places (NEX-450).
+            assert!(row(screen, 0).contains("Q queue"), "{}", screen.contents());
             assert!(
                 row(screen, first_row(screen)).contains("#10"),
                 "{}",
@@ -2308,7 +2304,7 @@ fn ngt_demo_runs_with_no_token_and_leaves_nothing_behind() {
         pty.screen.screen().contents()
     );
     let screen = pty.screen.screen().contents();
-    assert!(screen.contains("account  ana-oc@github.com"), "{screen}");
+    assert!(screen.contains(" ana-oc@github.com "), "{screen}");
     assert!(screen.contains("#4812"), "{screen}");
     // The PR on top, then a write key: approve.
     pty.master.write_all(b"\r").unwrap();

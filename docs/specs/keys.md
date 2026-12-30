@@ -71,14 +71,14 @@ On a narrow terminal, or beside alerts, the last places go first; their
 keys are then in the hints when there is room, and always in `?`. The
 queue stays the longest. A view above a place shows the breadcrumb
 instead. The hints do not repeat the key of a place that the line shows.
-While you type, the line keeps the names and leaves out the keys.
+While you type, the line keeps the names and leaves out the keys. The
+other keys are in a footer line, joined by `·`.
 
-From 120x35 the header is large: under the top line stand a context
-block (the account and the view's facts) and a grid of keys in four
-groups: navigate, act, view, go to. Each group shows up to four keys by
+Ctrl-E, from 120x35, shows a context block (the account and the view's
+facts) and a grid of keys in four groups in place of the footer:
+navigate, act, view, go to. Each group shows up to four keys by
 priority, eight from 192 columns (two sub-columns); the `?` overlay
-lists the rest. Below 120x35, or after Ctrl-E, the header is the top
-line alone and the keys are in a footer line, joined by `·`.
+lists the rest. The choice is kept per account.
 
 A hint is never cut. The footer shows every key with its long label
 when all fit; else short labels, the view's mode keys (`esc clear
@@ -105,7 +105,7 @@ and short label in its table (`Entry::group`, `Entry::short`).
 | `q` | above the list, what `esc` does there (back, or first clear a filter); at the list, quit (founder, 2026-11-02, NEX-278). The header shows only the `esc` hint for it, and the palette's "quit" runs Ctrl-C |
 | Ctrl-C | quit from any view; also cancels what you type |
 | Ctrl-Z | suspend (`fg` returns) |
-| Ctrl-E | small or large header (NEX-253); kept per account |
+| Ctrl-E | the grid of keys by group, on or off (NEX-253, NEX-450; from 120x35); kept per account |
 | `:` | command bar and palette (NEX-257): an empty line lists this view's actions with their keys, the places (pull requests, queue, issues, landed, CI board, activity; NEX-441) with what each holds and how old that is when its view is open or kept (only a whole count, read under the scope in use), the PRs opened last, the commands and recent lines; type to narrow them, Enter runs the chosen one; `#48` finds a PR among the 200 newest cached by number, `@bil` filters the list with `repo:`; `:xray path owner/name ` completes the path one folder at a time from the paths of the repo's stored PR and commit file lists, folders first; Tab on a folder adds no space, so the list shows what it holds (NEX-352, `docs/specs/cli.md`); `:theme` picks the colours (NEX-256, NEX-306): `j` `k` preview each theme at once, `h` `l` (`←` `→`) pick Cendre's depth on its row only, `b` cycles the mode (auto, dark, light), `t` gives the background to the theme or the terminal; Enter keeps them and writes what changed to `[ui]` in `config.toml`, Esc or `q` puts all three back; `:theme dark` or `:theme cendre-soft` sets and saves one at once |
 | `[` `]` | back, forward (the diff uses them for hunks) |
 | `-` | last view: `-` `-` switches between the last two views. Esc counts as a move, so `-` after Esc goes forward again. Right after a top-level view (`A`, `L`, `I`, `Q`, `M`, search, overlap, doctor, the x-ray of a path), `-` brings back the views it replaced, for example a PR and its diff (NEX-278) |

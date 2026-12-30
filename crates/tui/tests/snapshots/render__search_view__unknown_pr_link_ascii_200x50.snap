@@ -7,7 +7,7 @@ expression: screen
 "  CONTEXT                               NAVIGATE                        ACT                             VIEW                            GO TO                           MORE                            "
 "  account  torben@github.com            j/k   move                      o open in browser               /      change the search        : command       S scope         M CI board                      "
 "  query    token refresh                enter open                                                      p      preview                  Q queue         I issues                                        "
-"  PRs      0                            J/K   scroll preview                                            ctrl-e small or large header    A activity      . go to                                         "
+"  PRs      0                            J/K   scroll preview                                            ctrl-e header                   A activity      . go to                                         "
 "  commits  1                            esc   back                                                                                      L landed        ? all keys                                      "
 "                                                                                                                                                                                                        "
 " search token refresh                                                                                                                                                                                   "

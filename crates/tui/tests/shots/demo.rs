@@ -47,7 +47,8 @@ impl Take {
     /// `ngt demo` does: with what the session sends before any request
     /// (the account, the first section, every tab's count).
     fn new(p: &'static Palette, w: u16, rows: u16) -> Self {
-        let mut h = Harness::themed(themed(p));
+        // The header a new account has: the films show what one sees.
+        let mut h = Harness::themed(themed(p)).one_line_header();
         h.app
             .set_time_zone(jiff::tz::TimeZone::fixed(jiff::tz::offset(2)));
         let demo = demo::Demo::film(NOW);
@@ -334,11 +335,11 @@ fn takes_at(p: &'static Palette, w: u16, end: &str, dir: Option<&str>) {
             "Shipped 8",
         ],
     );
-    t.key(Enter, "pr", &["ngt · queue › #4812 "]);
+    t.key(Enter, "pr", &["· queue › #4812 "]);
     t.key(
         Char('d'),
         "diff",
-        &["ngt · queue › #4812 › diff ", "src/session.rs"],
+        &["· queue › #4812 › diff ", "src/session.rs"],
     );
     t.key(Char('L'), "landed", &["  landed ", "main red in"]);
     t.step(Char(':'))
@@ -346,7 +347,7 @@ fn takes_at(p: &'static Palette, w: u16, end: &str, dir: Option<&str>) {
         .key(Enter, "ci", &["  CI ", "branches red"]);
     t.step(Char(':'))
         .typed("search lock")
-        .key(Enter, "search", &["ngt · search ", "search lock"]);
+        .key(Enter, "search", &["· search ", "search lock"]);
     t.step(Esc).key(Esc, "end", &["PRs", "Needs my review 7"]);
     t.write(dir, &format!("hero{end}"));
 
@@ -355,12 +356,8 @@ fn takes_at(p: &'static Palette, w: u16, end: &str, dir: Option<&str>) {
     t.step(Char(':'))
         .typed("next")
         .key(Enter, "next", &["  queue ", "WAITING ON ME"]);
-    t.key(Enter, "pr", &["ngt · queue › #4812 "]);
-    t.key(
-        Char('T'),
-        "xray",
-        &["ngt · queue › #4812 › x-ray ", "›▸ v1 "],
-    );
+    t.key(Enter, "pr", &["· queue › #4812 "]);
+    t.key(Char('T'), "xray", &["· queue › #4812 › x-ray ", "›▸ v1 "]);
     // Unfold v1, the version I reviewed, then its gone head: my
     // thread on it.
     t.step(Char('l')).step(Char('j')).step(Char('j'));
@@ -515,7 +512,7 @@ struct Live {
 
 impl Live {
     fn new(icons: IconSet, w: u16, rows: u16) -> Self {
-        let mut h = Harness::new(icons);
+        let mut h = Harness::new(icons).one_line_header();
         h.app.set_demo(true);
         h.app
             .set_time_zone(jiff::tz::TimeZone::fixed(jiff::tz::offset(2)));

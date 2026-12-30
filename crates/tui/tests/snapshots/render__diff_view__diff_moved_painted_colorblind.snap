@@ -4,6 +4,7 @@ expression: "painted(&moved_in(t), 100, 36)"
 ---
  ngt · #4812 › diff                                                                   synced 2m ago
 ccccc
+
  org/api-gateway#4812 · 2 files · +16 −8 · on 3f7d57f · 0/2 seen · unified (auto)
 ..................................bbb.rr
 ─ A src/lock.rs  +13 −0 · not seen · file 1/2 ─────────────────────────────────────────────────────┃
@@ -56,20 +57,18 @@ b.bbbbbbbbbb....................................................................
 ...................................................................................................c
          ⋯ 48 unchanged lines · lines 134-135 · hunk 2/3 · impl Session { · ◦ not seen             ┃
 .........................................................................ccccccccccccc.............c
-╎ 134 134                                                                                          ┃
-...................................................................................................c
+╎ 134 134                                                                                          −
+...................................................................................................r
 ╎        lines 135-139 · ⇄ moved to src/lock.rs 6-11 · 1 line changed in it                        −
 .........................ccccccccccccccccccccccccccc...............................................r
-╎ 135     ⇄     fn release(&mut self) {                                                            −
-..........crrrrrrrrrrrrrrrrrrrrrrrrrrrr............................................................r
+╎ 135     ⇄     fn release(&mut self) {                                                            ⋅
+..........crrrrrrrrrrrrrrrrrrrrrrrrrrrr
 ╎ 136     ⇄         self.held = false;                                                             ⋅
 ..........crrrrrrrrrrrrrrrrrrrrrrrrrrr
 ╎ 137     ⇄         self.waiters.notify_all();                                                     ⋅
 ..........crrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr
-╎ 138     ⇄         self.released_at = Instant::now();                                             ⋅
-..........crrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr
+╎ 138     ⇄         self.released_at = Instant::now();                                             +
+..........crrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr.............................................b
 ╎ 139     ⇄     }                                                                                  +
 ..........crrrrrr..................................................................................b
-╎        lines 140-141 · ⇄ moved to lines 154-155 · indent +4                                      +
-.........................cccccccccccccccccccccccc..................................................b
  j/k scroll · : command · ]/[ hunks · }/{ files · n/N threads · / filter · esc back · ? all keys

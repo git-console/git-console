@@ -128,7 +128,7 @@ const GLOBAL: &[Entry] = &[
     Entry {
         keys: &[Key::ctrl('e')],
         hint: "ctrl-e",
-        label: "small or large header",
+        label: "keys by group, on or off",
         priority: 9,
         group: Group::View,
         short: "header",
@@ -318,9 +318,9 @@ const fn follow_as(label: &'static str) -> Entry {
     }
 }
 
-/// From this size the header is large: a context block and a grid of
-/// hints by group (NEX-253, k9s). Smaller, or after Ctrl-E, it is one
-/// line, and the hints go to a footer line.
+/// The header is one line, and the hints go to a footer line. Ctrl-E
+/// turns on the large one, a context block and a grid of hints by group
+/// (NEX-253, k9s; NEX-450). It draws from this size only.
 const LARGE_HEADER: (u16, u16) = (120, 35);
 /// The large header: its top line, a blank, the grid's heading and its
 /// rows, and a blank before the view.
@@ -724,9 +724,9 @@ pub struct App {
     active_sent_ms: Option<i64>,
     /// The `?` overlay: a filter over every key that works now.
     help: Option<Filter>,
-    /// The user keeps the small header on large terminals (Ctrl-E,
-    /// NEX-253), saved per account.
-    small_header: bool,
+    /// The user asked for the grid of keys on large terminals (Ctrl-E,
+    /// NEX-253, NEX-450), saved per account.
+    large_header: bool,
     /// The terminal's size at the last frame: Ctrl-E says when the large
     /// header does not fit.
     size: std::cell::Cell<(u16, u16)>,
@@ -911,7 +911,7 @@ impl Sent {
             | Command::HideDrafts(_)
             | Command::DiffWrap(_)
             | Command::DiffOrder { .. }
-            | Command::SmallHeader(_)
+            | Command::LargeHeader(_)
             | Command::HidePreview(_)
             | Command::HideDiffFiles(_)
             | Command::DiffHideSpace(_)
@@ -1069,7 +1069,7 @@ impl App {
             clipboard: None,
             links: crate::components::Links::default(),
             selection: std::cell::Cell::new(None),
-            small_header: false,
+            large_header: false,
             size: std::cell::Cell::new((0, 0)),
             cursor: ngt_core::config::Cursor::default(),
             alerts: std::collections::VecDeque::new(),
@@ -3981,18 +3981,17 @@ impl App {
             }
             SUSPEND => Action::Suspend,
             HEADER => {
-                self.small_header = !self.small_header;
-                self.send(Command::SmallHeader(self.small_header));
+                self.large_header = !self.large_header;
+                self.send(Command::LargeHeader(self.large_header));
                 let (w, h) = self.size.get();
                 let fits = w >= LARGE_HEADER.0 && h >= LARGE_HEADER.1;
-                self.say(Message::info(match (self.small_header, fits) {
-                    (true, true) => "small header; ctrl-e brings back the large one".to_owned(),
-                    (true, false) => "small header kept on large terminals too".to_owned(),
-                    (false, true) => "large header".to_owned(),
-                    (false, false) => format!(
-                        "the large header shows from {}x{}; this terminal is {w}x{h}",
+                self.say(Message::info(match (self.large_header, fits) {
+                    (true, true) => "the keys by group; ctrl-e hides them".to_owned(),
+                    (true, false) => format!(
+                        "the keys by group show from {}x{}; this terminal is {w}x{h}",
                         LARGE_HEADER.0, LARGE_HEADER.1
                     ),
+                    (false, _) => "one line of keys; ? lists all".to_owned(),
                 }));
                 Action::Consumed
             }
@@ -4460,7 +4459,7 @@ impl App {
                         | (Command::HideDrafts(_), Command::HideDrafts(_))
                         | (Command::DiffWrap(_), Command::DiffWrap(_))
                         | (Command::DiffOrder { .. }, Command::DiffOrder { .. })
-                        | (Command::SmallHeader(_), Command::SmallHeader(_))
+                        | (Command::LargeHeader(_), Command::LargeHeader(_))
                         | (Command::HidePreview(_), Command::HidePreview(_))
                         | (Command::HideDiffFiles(_), Command::HideDiffFiles(_))
                         | (Command::DiffHideSpace(_), Command::DiffHideSpace(_))
@@ -4936,7 +4935,7 @@ impl App {
             Update::Syncing(true) => self.blocked = None,
             Update::Reading(r) if r.connecting => self.blocked = None,
             Update::Prefs(prefs) => {
-                self.small_header = prefs.small_header;
+                self.large_header = prefs.large_header;
                 self.pane.set_hidden(prefs.hide_preview);
                 self.prefs = Some(prefs.clone());
             }
@@ -5107,8 +5106,10 @@ impl App {
                 Layout::vertical([Constraint::Length(LARGE_ROWS), Constraint::Fill(1)]).areas(area);
             (header, body, None)
         } else {
+            // A tall terminal has room for a blank row under the top line.
+            let top = 1 + u16::from(area.height >= LARGE_HEADER.1);
             let [header, body, footer] = Layout::vertical([
-                Constraint::Length(1),
+                Constraint::Length(top),
                 Constraint::Fill(1),
                 Constraint::Length(1),
             ])
@@ -6057,10 +6058,10 @@ impl App {
         help.render(frame, area, t, &look, lines);
     }
 
-    /// The header is large on large terminals unless the user keeps it
-    /// small (NEX-253).
+    /// The header is one line until the user asks for the grid of keys
+    /// (Ctrl-E, NEX-253, NEX-450), which needs a large terminal.
     fn large_header(&self, area: Rect) -> bool {
-        !self.small_header && area.width >= LARGE_HEADER.0 && area.height >= LARGE_HEADER.1
+        self.large_header && area.width >= LARGE_HEADER.0 && area.height >= LARGE_HEADER.1
     }
 
     /// The header's top line (NEX-55, NEX-157, NEX-253): `ngt`, the

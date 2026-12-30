@@ -185,10 +185,10 @@ actionable.
   Terminal.app in 4, while ratatui assumes 2. The TUI's `text::clean`
   drops skin tones and emoji variation selectors, so every terminal agrees
   (NEX-67). Test widths per code point, not only in ratatui's buffer.
-- The header (NEX-253): from 120x35 (`LARGE_HEADER`) a top line, a
-  context block (`Component::facts`) and a grid of keys by
-  `Entry::group`; smaller, or after Ctrl-E (`Prefs::small_header`), one
-  line and a footer of whole hints (`keys::fit`). `App::hints` is the one
+- The header (NEX-253, NEX-450): one line and a footer of whole hints
+  (`keys::fit`). After Ctrl-E (`Prefs::large_header`), from 120x35
+  (`LARGE_HEADER`), a top line, a context block (`Component::facts`) and
+  a grid of keys by `Entry::group`. `App::hints` is the one
   list both draw from: mode keys (view priority 0), others by priority,
   then the pinned `esc back`, `q quit` (at the list only: above it `q`
   does what Esc does, NEX-278), `? all keys`. The grid (NEX-293) puts

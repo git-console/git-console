@@ -3,6 +3,7 @@ source: crates/tui/tests/render.rs
 expression: "visited(IconSet::Ascii, Some(visit())).screen(80, 40)"
 ---
 " ngt · Needs my review > #4812                                  synced just now "
+"                                                                                "
 " Fix token refresh race in session middleware                                   "
 " org/api-gateway#4812 · open · by mkoenig · opened 5d ago, updated 12m ago      "
 " (as of 2m ago)                                                                 "
@@ -40,5 +41,4 @@ expression: "visited(IconSet::Ascii, Some(visit())).screen(80, 40)"
 "   * src/retry.rs:84 · new                                                      "
 "          let token = cache.get();                                              "
 "     +    let _guard = lock.lock();                                             "
-"     +    if token.expired() {                                                  "
 " j/k scroll · : command · r sync · d diff · Q queue · esc back · ? all keys     "

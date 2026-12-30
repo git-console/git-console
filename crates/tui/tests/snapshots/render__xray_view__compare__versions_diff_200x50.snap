@@ -5,7 +5,7 @@ expression: "lines_shown(IconSet::Unicode, lines_of(old_session())).screen(200, 
 " ngt · Needs my review › #4812 › x-ray › compare v2..after v2 › diff                                                                                                        updating · data from 1m ago "
 "                                                                                                                                                                                                        "
 "  CONTEXT                               NAVIGATE                        ACT                             VIEW                            GO TO                           MORE                            "
-"  account  torben@github.com            j/k scroll                      o open in browser               /   filter      w wrap          : command       T path          ctrl-e small or large header    "
+"  account  torben@github.com            j/k scroll                      o open in browser               /   filter      w wrap          : command       T path          ctrl-e header                   "
 "  files    4, 1 read                    ]/[ next/previous hunk                                          tab files       s split         Q queue         S scope         .      go to                    "
 "                                        }/{ next/previous file                                          t   files pane  E whole file    A activity      I issues        M      CI board                 "
 "                                        esc back                                                        r   sync        _ whitespace    L landed        ? all keys                                      "

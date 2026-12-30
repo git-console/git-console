@@ -8,7 +8,7 @@ expression: screen
 "  account  torben@github.com            j/k   move                      o open in browser               r      sync                     : command       A activity      I issues                        "
 "  overlap  4 of 9 PRs, 2 ?              enter open                                                      /      filter                   Q queue         L landed        . go to                         "
 "  groups   2                            J/K   scroll preview                                            p      preview                  d diff          S scope         T x-ray                         "
-"  files    5 shared                     esc   back                                                      ctrl-e small or large header    C checks        ? all keys      M CI board                      "
+"  files    5 shared                     esc   back                                                      ctrl-e header                   C checks        ? all keys      M CI board                      "
 "                                                                                                                                                                                                        "
 " Overlap in 2 repos · 2 groups · 4 of 9 open PRs overlap, 2 not known                                                                                                                                   "
 " ! the last file read failed: github.com is rate limited; try again in 5 minutes                                                                                                                        "

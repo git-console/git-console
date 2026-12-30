@@ -1915,6 +1915,8 @@ tool copies the matching section into the GitHub release notes.
   above a place it says where you are, as before (NEX-450).
 - The place of `Q` is called "queue" on screen. `:next` and `ngt next`
   stay (NEX-450).
+- One line of keys at every size. Ctrl-E shows the grid of keys by group
+  from 120x35; the choice is kept per account (NEX-450).
 - `4 off track` on the top line says its key, `F` (NEX-450).
 - The hints name a row's diff and checks before the other places
   (NEX-450).

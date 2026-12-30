@@ -7,7 +7,7 @@ expression: screen
 "  CONTEXT                               NAVIGATE                        ACT                             VIEW                            GO TO                           MORE                            "
 "  account  torben@github.com            j/k scroll                      o open in browser               r      sync                     : command       L landed        S scope                         "
 "  state    open                                                                                         b      show all / folded        d diff          C checks        I issues                        "
-"  CI       not known                                                                                    ctrl-e small or large header    Q queue         T x-ray         . go to                         "
+"  CI       not known                                                                                    ctrl-e header                   Q queue         T x-ray         . go to                         "
 "  updated  2w ago                       esc back                                                                                        A activity      ? all keys      M CI board                      "
 "                                                                                                                                                                                                        "
 " Cache avatar images on disk                                                                                                                                                                            "

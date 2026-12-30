@@ -228,6 +228,16 @@ struct Harness {
     commands: mpsc::Receiver<Command>,
 }
 
+/// The preferences of an account that shows the grid of keys (Ctrl-E).
+/// The harness has them, so each view's large snapshots test the grid;
+/// `one_line_header` gives the default.
+fn grid_prefs() -> ngt_core::prefs::Prefs {
+    ngt_core::prefs::Prefs {
+        large_header: true,
+        ..Default::default()
+    }
+}
+
 impl Harness {
     fn new(icons: IconSet) -> Self {
         Self::themed(
@@ -245,7 +255,16 @@ impl Harness {
             label: "torben@github.com".into(),
             previous: None,
         });
+        app.update(&Update::Prefs(grid_prefs()));
         Self { app, commands }
+    }
+
+    /// The header as a new account has it: one line, with no grid of
+    /// keys on a large terminal (NEX-450).
+    fn one_line_header(mut self) -> Self {
+        let prefs = ngt_core::prefs::Prefs::default();
+        self.app.update(&Update::Prefs(prefs));
+        self
     }
 
     fn with(mut self, view: SectionView) -> Self {
@@ -259,7 +278,7 @@ impl Harness {
     fn no_preview(mut self) -> Self {
         self.app.update(&Update::Prefs(ngt_core::prefs::Prefs {
             hide_preview: true,
-            ..Default::default()
+            ..grid_prefs()
         }));
         self
     }
@@ -5465,7 +5484,7 @@ fn the_saved_draft_choice_applies_per_account() {
     let mut h = Harness::new(IconSet::Unicode).with(normal());
     h.app.update(&Update::Prefs(ngt_core::prefs::Prefs {
         hide_drafts: true,
-        ..Default::default()
+        ..grid_prefs()
     }));
     let screen = h.screen(200, 20);
     assert!(!numbers_on(&screen).contains(&9921), "{screen}");
@@ -10744,7 +10763,7 @@ mod diff_view {
     pub(super) fn no_pane(h: &mut Harness) {
         h.app.update(&Update::Prefs(ngt_core::prefs::Prefs {
             hide_diff_files: true,
-            ..Default::default()
+            ..grid_prefs()
         }));
     }
 
@@ -11526,7 +11545,7 @@ mod diff_view {
         let mut h = Harness::new(IconSet::Unicode).with(normal());
         h.app.update(&Update::Prefs(ngt_core::prefs::Prefs {
             diff_no_wrap: true,
-            ..ngt_core::prefs::Prefs::default()
+            ..grid_prefs()
         }));
         h.press(KeyCode::Char('d'));
         let mut d = sample();
@@ -12463,7 +12482,7 @@ mod diff_view {
         h.app.update(&Update::Prefs(ngt_core::prefs::Prefs {
             hide_diff_files: true,
             diff_hide_space: true,
-            ..Default::default()
+            ..grid_prefs()
         }));
         assert!(!h.screen(120, 30).contains("let guard = lock.lock();"));
     }
@@ -12509,7 +12528,7 @@ mod diff_view {
         h.app.update(&Update::Prefs(ngt_core::prefs::Prefs {
             hide_diff_files: true,
             diff_hide_space: true,
-            ..Default::default()
+            ..grid_prefs()
         }));
         h.press(KeyCode::Enter);
         h.app.update(&Update::Pr(Box::new(with_detail(MIN))));
@@ -39591,47 +39610,73 @@ mod header_size {
         }
     }
 
-    /// Ctrl-E keeps the small header on a large terminal and back; the
-    /// session saves the choice for the account, and a saved choice
-    /// applies when the views come. On a small terminal it says why the
-    /// large header does not show.
+    /// A new account has one line of keys (NEX-450). Ctrl-E shows the
+    /// grid on a large terminal and hides it again; the session saves the
+    /// choice for the account, and a saved choice applies when the views
+    /// come. On a small terminal it says why the grid does not show.
     #[test]
-    fn ctrl_e_switches_the_header_and_the_choice_is_kept() {
-        let mut h = Harness::new(IconSet::Unicode).with(normal());
-        assert!(grid(&h.screen(200, 50)));
-        let _ = commands_of(&mut h);
-        ctrl_e(&mut h);
-        assert!(commands_of(&mut h).contains(&Command::SmallHeader(true)));
+    fn ctrl_e_shows_the_grid_and_the_choice_is_kept() {
+        let new = || {
+            Harness::new(IconSet::Unicode)
+                .with(normal())
+                .one_line_header()
+        };
+        let mut h = new();
         let small = h.screen(200, 50);
         assert!(!grid(&small), "{small}");
-        assert!(
-            small.lines().next().unwrap().contains("small header"),
-            "{small}"
-        );
         assert!(
             small.lines().last().unwrap().contains("? all keys"),
             "{small}"
         );
+        let _ = commands_of(&mut h);
         ctrl_e(&mut h);
-        assert!(commands_of(&mut h).contains(&Command::SmallHeader(false)));
-        assert!(grid(&h.screen(200, 50)));
+        assert!(commands_of(&mut h).contains(&Command::LargeHeader(true)));
+        let large = h.screen(200, 50);
+        assert!(grid(&large), "{large}");
+        let top = large.lines().next().unwrap();
+        assert!(top.contains("ctrl-e hides them"), "{large}");
+        ctrl_e(&mut h);
+        assert!(commands_of(&mut h).contains(&Command::LargeHeader(false)));
+        assert!(!grid(&h.screen(200, 50)));
 
-        let mut saved = Harness::new(IconSet::Unicode).with(normal());
-        saved.app.update(&Update::Prefs(ngt_core::prefs::Prefs {
-            small_header: true,
-            ..Default::default()
-        }));
-        assert!(!grid(&saved.screen(200, 50)));
+        let mut saved = new();
+        saved.app.update(&Update::Prefs(grid_prefs()));
+        assert!(grid(&saved.screen(200, 50)));
 
-        let mut narrow = Harness::new(IconSet::Unicode).with(normal());
+        let mut narrow = new();
         let _ = narrow.screen(100, 30);
-        ctrl_e(&mut narrow);
         ctrl_e(&mut narrow);
         let screen = narrow.screen(100, 30);
         assert!(
-            screen.contains("the large header shows from 120x35"),
+            screen.contains("the keys by group show from 120x35"),
             "{screen}"
         );
+    }
+
+    /// What a new account sees on a large terminal: each place with one
+    /// line at the top, one of keys below, and more rows between.
+    #[test]
+    fn the_places_with_the_one_line_header() {
+        let u = IconSet::Unicode;
+        for (name, h) in [
+            ("list", Harness::new(u).with(normal())),
+            ("list_ascii", Harness::new(IconSet::Ascii).with(normal())),
+            ("queue", next_view::with_queue(u)),
+            ("issues", issues_view::open(u)),
+            ("landed", landed_view::opened(u)),
+            ("ci", ci_board::shown(u)),
+            ("activity", activity_view::opened(u)),
+            ("pr", opened_with(with_detail(MIN))),
+            ("diff", diff_view::diff_open(u)),
+        ] {
+            let h = h.one_line_header();
+            insta::assert_snapshot!(format!("one_line_{name}_120x35"), h.screen(120, 35));
+            let wide = h.screen(200, 50);
+            assert!(!grid(&wide), "{name}: {wide}");
+            if name == "list" || name == "queue" {
+                insta::assert_snapshot!(format!("one_line_{name}_200x50"), wide);
+            }
+        }
     }
 
     /// The help and the bar take every key: no key shows under them, and

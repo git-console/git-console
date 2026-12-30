@@ -1050,9 +1050,9 @@ pub enum Command {
     /// The diff wraps long lines (`true`) or cuts them: save it for the
     /// account on screen (NEX-177).
     DiffWrap(bool),
-    /// The TUI keeps its small header (`true`) or shows the large one
-    /// where it fits: save it for the account on screen (NEX-253).
-    SmallHeader(bool),
+    /// The TUI shows the grid of keys where it fits (`true`) or one line
+    /// of them: save it for the account on screen (NEX-253, NEX-450).
+    LargeHeader(bool),
     /// The PR list hides its preview pane (`true`) or shows it where it
     /// fits: save it for the account on screen (NEX-254).
     HidePreview(bool),
@@ -9958,8 +9958,8 @@ async fn run_loop<P, C, F>(
                     // diff on top asked for no read (review of #347).
                     s.reorder_diff(id, None).await
                 }
-                Some(Command::SmallHeader(small)) => {
-                    s.save_prefs(move |p| p.small_header = small);
+                Some(Command::LargeHeader(large)) => {
+                    s.save_prefs(move |p| p.large_header = large);
                     true
                 }
                 Some(Command::HidePreview(hide)) => {

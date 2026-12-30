@@ -33,10 +33,10 @@ pub struct Prefs {
     /// Default: lines wrap.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub diff_no_wrap: bool,
-    /// The TUI keeps its small header on large terminals (Ctrl-E,
-    /// NEX-253). Default: the large header from 120x35.
+    /// The TUI shows the grid of keys on large terminals (Ctrl-E,
+    /// NEX-253). Default: one line of keys at every size (NEX-450).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub small_header: bool,
+    pub large_header: bool,
     /// The PR list hides its preview pane on wide terminals (`p`,
     /// NEX-254). Default: the preview shows from 120x30.
     #[serde(skip_serializing_if = "std::ops::Not::not")]

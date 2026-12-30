@@ -7815,7 +7815,7 @@ async fn the_draft_switch_survives_a_restart() {
     );
     run.send(Command::HideDrafts(true)).await;
     // NEX-253: the header's size is saved too.
-    run.send(Command::SmallHeader(true)).await;
+    run.send(Command::LargeHeader(true)).await;
     // NEX-254: and whether the list hides its preview.
     run.send(Command::HidePreview(true)).await;
     // NEX-258: and whether the diff hides its files pane.
@@ -7836,7 +7836,7 @@ async fn the_draft_switch_survives_a_restart() {
 
     let mut want = Prefs {
         hide_drafts: true,
-        small_header: true,
+        large_header: true,
         hide_preview: true,
         hide_diff_files: true,
         diff_hide_space: true,

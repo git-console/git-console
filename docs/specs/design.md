@@ -293,10 +293,12 @@ is the form for a column or a cut line; wide is the form for text.
   While letters go to an input, a dialog or the help, the cells of the
   keys are blank and nothing moves. In Following opened with `F` the line
   says `Q queue`, marked: `Q` opens the queue as it was left.
-- The hints say first what to do with the row, then the queue, then the
-  row's diff and checks, then the other places (NEX-450).
-- Large terminals (120x35 and up): a header with a context block and a
-  hint grid grouped by purpose (navigate, act, view, go to), then a
+- One line of keys at every size, the footer (NEX-450). From 35 rows a
+  blank row stands under the top line. The hints say first what to do
+  with the row, then the queue, then the row's diff and checks, then the
+  other places.
+- After Ctrl-E, on large terminals (120x35 and up): a context block and
+  a hint grid grouped by purpose (navigate, act, view, go to), then a
   last column, MORE (founder, 2026-11-03, NEX-293). Each heading names
   only its own keys. A key its group has no room for goes to MORE, the
   most used first; what still does not fit is in `?`. The headings are
@@ -328,7 +330,7 @@ is the form for a column or a cut line; wide is the form for text.
   rows keeps its cell, blank, in the grid and the footer: moving the
   cursor moves no key. A key that cannot act in the view drops out
   (founder, 2026-11-03, NEX-280).
-  Ctrl-E switches to the small header, saved per account.
+  Ctrl-E hides the grid again; the choice is saved per account.
 - The breadcrumb (NEX-282, founder 2026-11-03) is on the top line,
   after `ngt`: one step per view, joined by `›`. Each step names its
   view with one short noun (`queue`, `ci`, `x-ray`, `diff`, `doctor`);
