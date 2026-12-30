@@ -428,6 +428,22 @@ WAIT reads, the oldest first; then by the issue's last update, the oldest
 first; ties by the issue's ID. Enter
 opens the issue view, `o` the issue on GitHub, `y` copies the ref.
 
+**One row for one piece of work** (NEX-458, founder 2026-12-30). A closing
+PR's own row can say an issue's work (`IssueRow::covered`): each closing PR
+that needs me has a row in the queue with the same reason, and ngt knows
+that no one asked me on the issue. It knows that from the issue's stored
+comments, or from the Mentioned search: that search read every match after
+the issue's last update and did not give the issue. The issue then has no
+row in the TUI or in human output, and no count holds it. The PR's preview
+names it (`Fixes #4788 Sessions drop… · assigned to you`, with the repo when
+it is not the PR's). A snoozed PR says it too, and so does a stale one in
+its fold: the issue does not come in its place. Where a PR's row is not
+there, the issue shows again, and counts: the scope leaves the PR out, or
+only the issue passes the `/` filter. A PR that the scope leaves out counts
+as outside it, also when its issue shows. JSON keeps each `issue` record,
+marks such a one `covered: true`, and gives it last, so `--limit` cuts it
+first.
+
 **Snooze.** `z` snoozes an issue row in the snooze file of `:next`,
 keyed by the issue's ID (`issue:gh:…`), so no PR snooze changes. The
 fingerprint is `fix=<codes>|asked=<ms>`: the fix rules that hold, and

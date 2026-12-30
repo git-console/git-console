@@ -417,13 +417,22 @@ pub async fn next(limit: Option<usize>, out: OutputMode, src: &Source) -> Result
         Issue(&'a ngt_core::next::IssueRow),
     }
     let before = |r: &&ngt_core::next::NextRow| r.lane() < ngt_core::next::Lane::YourIssues;
+    let json = out != OutputMode::Human;
     let items: Vec<Item<'_>> = q
         .rows
         .iter()
         .filter(before)
         .map(Item::Pr)
-        .chain(q.issues.iter().map(Item::Issue))
+        .chain(q.issues.iter().filter(|r| !r.covered).map(Item::Issue))
         .chain(q.rows.iter().filter(|r| !before(r)).map(Item::Pr))
+        // JSON keeps an issue whose PR's row says the same work, last, so
+        // `--limit` cuts it first; people see the work once (NEX-458).
+        .chain(
+            q.issues
+                .iter()
+                .filter(|r| json && r.covered)
+                .map(Item::Issue),
+        )
         .collect();
     let shown = limit.unwrap_or(usize::MAX).min(items.len());
     // The TUI's snoozes (NEX-120): read, never changed here. A file that
@@ -568,7 +577,7 @@ pub async fn next(limit: Option<usize>, out: OutputMode, src: &Source) -> Result
         if shown < items.len() {
             notes.push(format!("{shown} shown"));
         }
-        let waits = match q.issues.len() {
+        let waits = match q.issues.iter().filter(|r| !r.covered).count() {
             0 => count(q.rows.len() as u64, "PR waits", "PRs wait"),
             n => format!(
                 "{} and {} wait",

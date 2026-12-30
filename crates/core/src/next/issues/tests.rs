@@ -149,8 +149,20 @@ fn lane(
     rows: &[NextRow],
     mine: &[u64],
 ) -> (Vec<IssueRow>, IssueUnknown) {
+    lane_synced(assigned, mentioned, rows, mine, None)
+}
+
+/// `lane` after a Mentioned search that ended so.
+fn lane_synced(
+    assigned: Vec<StoredIssue>,
+    mentioned: Vec<(StoredIssue, Option<StoredIssueDetail>)>,
+    rows: &[NextRow],
+    mine: &[u64],
+    sync: Option<SyncStatus>,
+) -> (Vec<IssueRow>, IssueUnknown) {
     let mut inputs = IssueInputs {
         assigned,
+        syncs: vec![(IssueSource::Mentioned, sync)],
         ..Default::default()
     };
     for (i, d) in mentioned {
@@ -214,6 +226,68 @@ fn my_reply_hidden_words_and_my_own_mentions_ask_nothing() {
         asked(&i, Some(&detail(noise, false, Some(100))), ME),
         AskState::No
     );
+}
+
+/// NEX-458: the row of each closing PR that needs me says an issue's work
+/// when it gives the same reason. Not when someone asked me, when that is
+/// not known, when a PR has no row, or when its row is there for another
+/// reason.
+#[test]
+fn a_prs_own_row_says_its_issues_work() {
+    let failed = |n| {
+        let mut f = fix(n, ME);
+        f.ci_state = Some(CiState::Failure);
+        f
+    };
+    let closed_by = |n, prs: Vec<FixPr>| with_fixes(issue(n, 100), prs.len() as u64, prs);
+    let words = detail(vec![comment(1, "lena", 50, "@torben?")], false, Some(100));
+    let (asks, unread) = (
+        closed_by(2, vec![failed(11)]),
+        closed_by(3, vec![failed(11)]),
+    );
+    let (issues, _) = lane_synced(
+        vec![
+            closed_by(1, vec![failed(11)]),
+            asks.clone(),
+            unread.clone(),
+            // PR 12 is mine, and the queue has no row of it.
+            closed_by(4, vec![failed(11), failed(12)]),
+            // PR 13 is in the queue for a review, not for its CI.
+            closed_by(5, vec![failed(13)]),
+        ],
+        vec![(asks, Some(words)), (unread, None)],
+        &[
+            pr_row(11, vec![Reason::CiFailedOnMine]),
+            pr_row(13, vec![Reason::ReReview]),
+        ],
+        &[11],
+        mentions_read(true, 100),
+    );
+    let mut covered: Vec<(u64, bool)> = (issues.iter())
+        .map(|r| (r.issue.record.number, r.covered))
+        .collect();
+    covered.sort();
+    assert_eq!(
+        covered,
+        [(1, true), (2, false), (3, false), (4, false), (5, false)]
+    );
+    // An issue that the Mentioned search did not give: no one asked me
+    // only when that search read every match, after its last update.
+    for (sync, said) in [
+        (mentions_read(true, 100), true),
+        (None, false),
+        (mentions_read(false, 100), false),
+        (mentions_read(true, 99), false),
+    ] {
+        let (issues, _) = lane_synced(
+            vec![closed_by(1, vec![failed(11)])],
+            vec![],
+            &[pr_row(11, vec![Reason::CiFailedOnMine])],
+            &[11],
+            sync.clone(),
+        );
+        assert_eq!(issues[0].covered, said, "{sync:?}");
+    }
 }
 
 /// NEX-441: an issue waits since the PR that fixes it began to wait on me,
@@ -487,6 +561,7 @@ fn an_issue_snooze_wakes_on_a_new_rule_or_a_newer_ask() {
             by: vec![(Some("lena".into()), AuthorKind::User)],
         }),
         standing: None,
+        covered: false,
     };
     let snoozed = row(vec![(FixNeed::CiFailed, 11)], Some(50));
     let mut snoozes = crate::next::snooze::Snoozes::new();
@@ -525,6 +600,13 @@ fn an_issue_snooze_wakes_on_a_new_rule_or_a_newer_ask() {
     // A PR's fingerprint under an issue's key holds nothing.
     snoozes.insert(fix_only.issue.id.to_string(), "aaa|success|APPROVED".into());
     assert!(!holds(&snoozes, &fix_only));
+}
+
+/// A Mentioned search that ended at `at`.
+fn mentions_read(complete: bool, at: i64) -> Option<SyncStatus> {
+    let mut read = sync(complete)?;
+    read.last_synced_at_ms = Some(at);
+    Some(read)
 }
 
 fn sync(complete: bool) -> Option<SyncStatus> {
@@ -582,6 +664,7 @@ fn split_wakes_an_issue_only_by_the_issue_searches() {
         }],
         asked: None,
         standing: None,
+        covered: false,
     };
     q.issues = vec![row];
     let (shown, woken) = crate::next::split(q, &snoozes);

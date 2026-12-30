@@ -1905,6 +1905,10 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- The queue lists a piece of work once (NEX-458): an issue whose fix has
+  its own row takes no second row, and the PR's preview names the issue. An
+  issue where someone asked you keeps its row. `ngt next` JSON keeps every
+  `issue` record and marks such a one `covered: true`.
 - A key no longer waits behind the read of the `:` bar's names after each
   sync. A sync of your repos with no new event does not read them (#1019).
 - An open `:next` uses far less of your GitHub API budget (#1018): it

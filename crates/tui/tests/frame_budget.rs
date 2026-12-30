@@ -5804,6 +5804,7 @@ fn a_keystroke_in_next_with_a_full_issue_lane_repaints_within_budget() {
                 ],
             }),
             standing: None,
+            covered: false,
         })
         .collect();
     shown.queue.issue_unknown = IssueUnknown {
@@ -5900,6 +5901,7 @@ fn a_keystroke_in_next_with_every_rows_path_repaints_within_budget() {
             fixes: Vec::new(),
             asked: None,
             standing: (!i.is_multiple_of(5)).then(|| standing(i as u64)),
+            covered: false,
         })
         .collect();
     // The set holds the first rows: followed, every tenth muted; and the

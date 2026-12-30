@@ -1475,6 +1475,7 @@ mod tests {
                 fixes: Vec::new(),
                 asked: None,
                 standing: None,
+                covered: false,
             }
         };
         let rows = [

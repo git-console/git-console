@@ -1313,7 +1313,7 @@ pub fn next_meta(
             .count()
             + q.issues
                 .iter()
-                .filter(|r| crate::next::issues::holds(snoozes, r))
+                .filter(|r| !r.covered && crate::next::issues::holds(snoozes, r))
                 .count(),
         snoozes_error: snoozes_error.map(clean),
         follows_error: q.followed_problem.as_deref().map(clean),
@@ -1710,6 +1710,7 @@ pub fn next_issue(
             &i.id.host,
         ),
         snoozed: crate::next::issues::holds(snoozes, row),
+        covered: row.covered,
         trust: next_issue_trust(row, vis),
     })))
 }
@@ -6157,6 +6158,7 @@ mod golden {
                 }],
                 asked: None,
                 standing: None,
+                covered: false,
             };
             assert_eq!(
                 next_issue(&row, &vis, &snoozes)["trust"],
@@ -8697,6 +8699,7 @@ mod golden {
                 ],
             }),
             standing: None,
+            covered: false,
         };
         let mut with_issues = queue.clone();
         with_issues.issues = vec![issue_row.clone()];

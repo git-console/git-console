@@ -1596,7 +1596,8 @@ pub enum NextRecord {
 
 /// A row of YOUR ISSUES (NEX-426, `docs/specs/issues.md`): an open issue
 /// assigned to me whose fix needs me, or where someone asked me since my
-/// last reply. The rows come in lane order: after `waiting_on_me`.
+/// last reply. The rows come in lane order: after `waiting_on_me`; the
+/// `covered` ones last.
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct NextIssue {
     /// The issue's stable ID (`issue:gh:<repo_id>:<number>`).
@@ -1634,6 +1635,11 @@ pub struct NextIssue {
     pub url: Option<String>,
     /// The user snoozed it in the TUI.
     pub snoozed: bool,
+    /// Each PR of `fixes` has its own `pr` row in this queue with the
+    /// same reason, and ngt knows that no one asked me here: the same work
+    /// twice. The TUI and human output leave this row out. Such rows come
+    /// last, after every other row.
+    pub covered: bool,
     pub trust: Trust,
 }
 

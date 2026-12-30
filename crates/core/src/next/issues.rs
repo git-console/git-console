@@ -3,7 +3,7 @@
 //! issues where someone asked me since my last reply. From stored facts
 //! only: a fact ngt did not read is not known, never "no".
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use ngt_proto::{IssueId, PrState, ReviewDecision};
 
@@ -93,6 +93,11 @@ pub struct IssueRow {
     /// `None`: not known, no PR closes it, or not asked
     /// (`IssueInputs::standings`). Never a guess.
     pub standing: Option<crate::standing::Standing>,
+    /// The PRs' own rows say the same work (NEX-458): the row of each
+    /// closing PR that needs me gives the same reason, and it is known
+    /// that nothing else on the issue waits on me. The TUI and human output
+    /// show the PRs' rows in its place; JSON keeps this one.
+    pub covered: bool,
 }
 
 impl IssueRow {
@@ -249,6 +254,16 @@ fn by_pr(rows: &[NextRow]) -> HashMap<(u64, u64), &NextRow> {
         .collect()
 }
 
+/// The needs that a PR's own row says.
+fn row_needs(row: &NextRow) -> impl Iterator<Item = FixNeed> {
+    row.reasons.iter().filter_map(|r| match r {
+        Reason::CiFailedOnMine => Some(FixNeed::CiFailed),
+        Reason::ChangesRequestedOnMine => Some(FixNeed::ChangesRequested),
+        Reason::ReviewRequested => Some(FixNeed::ReviewAsked),
+        _ => None,
+    })
+}
+
 /// What one closing PR says about me: the needs, and whether one could
 /// not be told.
 fn fix_needs(
@@ -264,14 +279,7 @@ fn fix_needs(
     let mut needs = Vec::new();
     let mut unknown = false;
     if let Some(row) = row {
-        for r in &row.reasons {
-            match r {
-                Reason::CiFailedOnMine => needs.push(FixNeed::CiFailed),
-                Reason::ChangesRequestedOnMine => needs.push(FixNeed::ChangesRequested),
-                Reason::ReviewRequested => needs.push(FixNeed::ReviewAsked),
-                _ => {}
-            }
-        }
+        needs.extend(row_needs(row));
     }
     let mine = pr
         .author_login
@@ -320,6 +328,7 @@ pub fn derive(
                 fixes: Vec::new(),
                 asked: None,
                 standing: inputs.standings.get(&issue.id).cloned(),
+                covered: false,
             });
             out.len() - 1
         })
@@ -372,6 +381,26 @@ pub fn derive(
     }
     unknown.issues = not_known.len();
     unknown.ids = not_known;
+    // The last Mentioned search that read every match: an issue it did not
+    // give has no word that names me, up to then.
+    let mentions_ms = (inputs.syncs.iter())
+        .find(|(s, _)| *s == IssueSource::Mentioned)
+        .and_then(|(_, sync)| sync.as_ref())
+        .filter(|sync| sync.complete_for_token())
+        .and_then(|sync| sync.last_synced_at_ms);
+    let mentioned: HashSet<&IssueId> = inputs.mentioned.iter().map(|i| &i.id).collect();
+    for row in &mut out {
+        let words_known = mentioned.contains(&row.issue.id)
+            || mentions_ms.is_some_and(|at| at >= row.issue.record.updated_at_ms);
+        let says = |f: &FixReason| {
+            (prs.get(&(f.repo_db_id, f.number)))
+                .is_some_and(|pr| row_needs(pr).any(|n| n == f.need))
+        };
+        row.covered = words_known
+            && row.asked.is_none()
+            && !unknown.ids.contains(&row.issue.id.to_string())
+            && row.fixes.iter().all(says);
+    }
     order(&mut out);
     (out, unknown)
 }

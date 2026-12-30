@@ -37,7 +37,7 @@
 //! scope does not hold shows that repo, and the view says it is outside
 //! the scope.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use ngt_proto::AuthorKind;
@@ -916,6 +916,9 @@ type TallyKey = (String, Option<String>, &'static str, Vec<String>);
 pub struct Tally {
     /// Rows under the view's `/` filter.
     rows: BTreeMap<TallyKey, usize>,
+    /// Rows that show only when the scope leaves out one of the rows that
+    /// say the same work: each with the keys of those rows (NEX-458).
+    said: Vec<(TallyKey, Vec<TallyKey>)>,
     /// The full repos the `/` filter asks for: a scope that leaves one
     /// out does not apply ([`Scope::asked_outside`]).
     asked: Vec<String>,
@@ -925,48 +928,66 @@ impl Tally {
     pub fn new(asked: impl IntoIterator<Item = String>) -> Self {
         Self {
             rows: BTreeMap::new(),
+            said: Vec::new(),
             asked: asked.into_iter().collect(),
         }
     }
 
-    /// One row of `full_name`.
-    pub fn add(&mut self, full_name: &str, who: Who<'_>) {
-        let key = (
+    fn key(full_name: &str, who: Who<'_>) -> TallyKey {
+        (
             full_name.to_owned(),
             who.author.map(str::to_owned),
             who.kind.as_str(),
             who.labels.names().map(str::to_owned).collect(),
-        );
-        *self.rows.entry(key).or_default() += 1;
+        )
+    }
+
+    /// One row of `full_name`.
+    pub fn add(&mut self, full_name: &str, who: Who<'_>) {
+        *self.rows.entry(Self::key(full_name, who)).or_default() += 1;
+    }
+
+    /// A row whose work the rows `by` say: it counts only where the scope
+    /// holds it and leaves one of them out.
+    pub fn add_said<'a>(
+        &mut self,
+        (full_name, who): (&str, Who<'_>),
+        by: impl IntoIterator<Item = (&'a str, Who<'a>)>,
+    ) {
+        let by = by.into_iter().map(|(r, w)| Self::key(r, w)).collect();
+        self.said.push((Self::key(full_name, who), by));
     }
 
     /// The repos it counted rows of, by name.
     pub fn repos(&self) -> impl Iterator<Item = &str> {
-        let mut last = None;
-        self.rows
-            .keys()
-            .map(|(repo, ..)| repo.as_str())
-            .filter(move |repo| last.replace(*repo) != Some(*repo))
+        let said = self.said.iter().map(|((repo, ..), _)| repo.as_str());
+        let repos: BTreeSet<&str> = (self.rows.keys().map(|(repo, ..)| repo.as_str()))
+            .chain(said)
+            .collect();
+        repos.into_iter()
     }
 
     /// The rows the view shows with `scope` (`None`: no scope), and the
     /// rows the scope leaves out.
     pub fn counts(&self, scope: Option<&Scope>) -> (usize, usize) {
         let scope = scope.filter(|s| self.asked.iter().all(|r| s.holds(r)));
-        self.rows
-            .iter()
-            .fold((0, 0), |(held, out), ((repo, author, kind, labels), n)| {
-                let kind = AuthorKind::parse(kind).unwrap_or(AuthorKind::Unknown);
-                let who = Who {
-                    labels: Labels::Names(labels),
-                    ..Who::author(author.as_deref(), kind)
-                };
-                if scope.is_none_or(|s| s.holds(repo) && s.holds_who(People::PRS, who)) {
-                    (held + n, out)
-                } else {
-                    (held, out + n)
-                }
-            })
+        let holds = |(repo, author, kind, labels): &TallyKey| {
+            let kind = AuthorKind::parse(kind).unwrap_or(AuthorKind::Unknown);
+            let who = Who {
+                labels: Labels::Names(labels),
+                ..Who::author(author.as_deref(), kind)
+            };
+            scope.is_none_or(|s| s.holds(repo) && s.holds_who(People::PRS, who))
+        };
+        let (held, out) = self.rows.iter().fold((0, 0), |(held, out), (key, n)| {
+            if holds(key) {
+                (held + n, out)
+            } else {
+                (held, out + n)
+            }
+        });
+        let said = (self.said.iter()).filter(|(key, by)| holds(key) && !by.iter().all(holds));
+        (held + said.count(), out)
     }
 }
 

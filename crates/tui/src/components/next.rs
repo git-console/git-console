@@ -10,6 +10,7 @@
 //! and fold them (NEX-341).
 
 use std::cell::Cell;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyEvent};
@@ -366,6 +367,11 @@ impl Tab {
 enum Pick {
     Pr(ngt_proto::PrId, Option<usize>),
     Issue(ngt_proto::IssueId),
+}
+
+/// A row's PR: its repo's ID and its number.
+fn pr_key(row: &NextRow) -> (u64, u64) {
+    (row.pr.id.repo_db_id, row.pr.id.number)
 }
 
 /// The issues the row's PR closes that other open PRs close too
@@ -1399,16 +1405,38 @@ impl NextView {
         // YOUR ISSUES (NEX-426): the same filter, read as the issues
         // view reads an issue, and the same scope.
         let issue_filter = filter.map(|f| f.cast::<IssueRow>());
-        let held_issue = |r: &IssueRow| scope.is_none_or(|s| s.holds_issue(&r.issue));
+        // An issue gives its place to the PRs' rows that say its work
+        // (NEX-458) only while each of them is there, on either tab: held
+        // by the scope, and passed by the filter.
+        let any_covered = (self.shown.iter())
+            .flat_map(|s| s.queue.issues.iter().chain(&s.snoozed_issues))
+            .any(|r| r.covered);
+        let prs = |keep: &dyn Fn(&NextRow) -> bool| -> HashSet<(u64, u64)> {
+            (self.shown.iter().filter(|_| any_covered))
+                .flat_map(|s| s.queue.rows.iter().chain(&s.snoozed))
+                .filter(|r| keep(r))
+                .map(pr_key)
+                .collect()
+        };
+        let there = prs(&held);
+        let hit = prs(&|r| filter.is_none_or(|f| f.matches(r, now)));
+        let said = |r: &IssueRow, by: &[&HashSet<(u64, u64)>]| {
+            r.covered
+                && (r.fixes.iter())
+                    .all(|f| by.iter().all(|s| s.contains(&(f.repo_db_id, f.number))))
+        };
+        let in_scope = |r: &IssueRow| scope.is_none_or(|s| s.holds_issue(&r.issue));
+        let held_issue = |r: &IssueRow| in_scope(r) && !said(r, &[&there]);
         self.issue_passing = self
             .tab_issues()
             .iter()
             .enumerate()
             .filter(|(_, r)| issue_filter.as_ref().is_none_or(|f| f.matches(r, now)))
             .filter(|(_, r)| {
-                let held = held_issue(r);
-                outside += usize::from(!held);
-                held
+                let held = in_scope(r);
+                // PRs that pass the filter are counted by themselves.
+                outside += usize::from(!held && !said(r, &[&hit]));
+                held && !said(r, &[&there, &hit])
             })
             .map(|(i, _)| i)
             .collect();
@@ -1425,7 +1453,12 @@ impl NextView {
             self.widest = widest;
             self.measured = Some((self.tab, scoped));
         }
-        self.held = self.shown.as_ref().map_or((0, 0), |s| {
+        // The issues that only the filter brings back count too: no more
+        // rows than their total.
+        let back = (self.issue_passing.iter())
+            .filter(|&&i| !held_issue(&self.tab_issues()[i]))
+            .count();
+        let mut counts = self.shown.as_ref().map_or((0, 0), |s| {
             (
                 s.queue.rows.iter().filter(|r| held(r)).count()
                     + s.queue.issues.iter().filter(|r| held_issue(r)).count(),
@@ -1433,6 +1466,12 @@ impl NextView {
                     + s.snoozed_issues.iter().filter(|r| held_issue(r)).count(),
             )
         });
+        if self.snoozed() {
+            counts.1 += back;
+        } else {
+            counts.0 += back;
+        }
+        self.held = counts;
         // The rows in their lanes (NEX-261), the stale last; core's
         // order within each (NEX-341).
         let mut passing = std::mem::take(&mut self.passing);
@@ -1620,6 +1659,22 @@ impl NextView {
             why.push(Span::styled(clean(&text), style));
         }
         lines.extend(fact("Why", why, cols, t));
+        // The issue it closes that waits on me for this PR (NEX-458).
+        for issue in (self.shown.iter()).flat_map(|s| s.issues_of(&row.pr.id)) {
+            let r = &issue.issue.record;
+            // `#1` alone is an issue of the PR's repo.
+            let of = if r.repo.db_id == row.pr.id.repo_db_id {
+                String::new()
+            } else {
+                clean(&r.repo.full_name)
+            };
+            let words = vec![
+                Span::styled(format!("{of}#{} ", r.number), t.muted),
+                Span::styled(clean(&r.title), t.body),
+                Span::styled(" · assigned to you", t.muted),
+            ];
+            lines.extend(fact("Fixes", words, cols, t));
+        }
         let mut waits = Vec::new();
         // NEX-343: how long the oldest reply waits on me.
         if let Some(w) = row.replies() {
@@ -2573,11 +2628,29 @@ impl Component for NextView {
             tally.add(&r.pr.pr_ref.full_name, Who::of_pr(&r.pr));
         }
         let issue_filter = filter.map(|f| f.cast::<IssueRow>());
+        let prs: HashMap<(u64, u64), &NextRow> = (self.shown.iter())
+            .flat_map(|s| s.queue.rows.iter().chain(&s.snoozed))
+            .filter(|r| filter.is_none_or(|f| f.matches(r, now)))
+            .map(|r| (pr_key(r), r))
+            .collect();
         for r in self.tab_issues() {
             if issue_filter.as_ref().is_some_and(|f| !f.matches(r, now)) {
                 continue;
             }
-            tally.add(&r.issue.record.repo.full_name, Who::of_issue(&r.issue));
+            let repo = r.issue.record.repo.full_name.as_str();
+            let who = Who::of_issue(&r.issue);
+            // The rows that say its work; not when the filter cuts one.
+            let by: Option<Vec<&NextRow>> = (r.covered)
+                .then(|| (r.fixes.iter()).map(|f| prs.get(&(f.repo_db_id, f.number)).copied()))
+                .and_then(Iterator::collect);
+            match by {
+                Some(by) => {
+                    let by =
+                        (by.iter()).map(|p| (p.pr.pr_ref.full_name.as_str(), Who::of_pr(&p.pr)));
+                    tally.add_said((repo, who), by);
+                }
+                None => tally.add(repo, who),
+            }
         }
         Some(tally)
     }
@@ -3357,15 +3430,7 @@ impl Component for NextView {
             // An empty tab says why and names the key that helps
             // (design.md, NEX-259).
             let (unread, searches) = self.unread_searches();
-            let snoozed = self
-                .shown
-                .as_ref()
-                .map_or(0, |s| s.snoozed.len() + s.snoozed_issues.len());
-            let snoozed = if self.scope.scope().is_some() {
-                self.held.1
-            } else {
-                snoozed
-            };
+            let snoozed = self.held.1;
             let line = if self.snoozed() {
                 form::says(
                     &format!("No PR is snoozed{within}"),

@@ -1192,7 +1192,9 @@ fn ask(client: &std::sync::Arc<Client>, n: &str) -> impl Future<Output = ()> + u
 /// next background request starts only after the answer before it.
 #[tokio::test]
 async fn a_user_request_does_not_wait_for_background_ones() {
-    let delay = Duration::from_millis(200);
+    // Long, so a CI runner that stalls between two requests does not read
+    // as a wait for the answer (200 ms failed once).
+    let delay = Duration::from_millis(800);
     let gap = Duration::from_millis(50);
     let (_server, client, seen) = arrivals(delay, gap).await;
     let pause = || tokio::time::sleep(Duration::from_millis(20));

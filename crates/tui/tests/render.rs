@@ -28139,24 +28139,28 @@ mod next_view {
                     ]),
                 )),
                 standing: None,
+                covered: false,
             },
             IssueRow {
                 issue: settings,
                 fixes: vec![],
                 asked: Some(asked(HOUR, HOUR, by(&[("lena-ochre", AuthorKind::User)]))),
                 standing: None,
+                covered: false,
             },
             IssueRow {
                 issue: sessions,
                 fixes: vec![need(FixNeed::CiFailed, "api-gateway", 4812)],
                 asked: None,
                 standing: None,
+                covered: false,
             },
             IssueRow {
                 issue: deep,
                 fixes: vec![need(FixNeed::ReviewAsked, "web-app", 9950)],
                 asked: None,
                 standing: None,
+                covered: false,
             },
         ];
         s.queue.issue_unknown = IssueUnknown {
@@ -28174,6 +28178,7 @@ mod next_view {
             fixes: vec![],
             asked: Some(asked(DAY, DAY, by(&[("max-ochre", AuthorKind::User)]))),
             standing: None,
+            covered: false,
         }];
         s
     }
@@ -28239,6 +28244,100 @@ mod next_view {
             h.press(KeyCode::Char('j'));
         }
         insta::assert_snapshot!(h.screen(200, 50));
+    }
+
+    /// The queue with issue api-gateway#4788, whose work the first PR's
+    /// row says (NEX-458), and that PR.
+    fn with_a_covered_issue() -> (Shown, ngt_core::cache::PrSummary) {
+        let mut s = issues_shown();
+        let pr = s.queue.rows[0].pr.clone();
+        let issue = &mut s.queue.issues[2];
+        assert_eq!(issue.issue.record.number, 4788);
+        issue.covered = true;
+        issue.fixes[0].repo_db_id = pr.id.repo_db_id;
+        issue.fixes[0].number = pr.id.number;
+        (s, pr)
+    }
+
+    /// NEX-458: an issue whose fix has its own row takes no row and no
+    /// count; the PR's preview names it, with its repo when that is not
+    /// the PR's.
+    #[test]
+    fn a_pr_row_says_the_issue_it_closes() {
+        let (mut s, pr) = with_a_covered_issue();
+        let count = s.queue.rows.len() + s.queue.issues.len() - 1;
+        for (repo, named) in [
+            (pr.id.repo_db_id, "Fixes   #4788 Sessions drop"),
+            (77, "Fixes   ochre-labs/api-gateway#4788 Sessions drop"),
+        ] {
+            s.queue.issues[2].issue.record.repo.db_id = repo;
+            let mut h = opened(IconSet::Unicode);
+            answered(&mut h, s.clone(), false, None);
+            h.screen(200, 50);
+            h.press(KeyCode::Char('g'));
+            let screen = h.screen(200, 50);
+            assert_eq!(screen.matches("#4788").count(), 1, "{screen}");
+            assert!(screen.contains(named), "{screen}");
+            let tab = format!("[1 Waiting on me {count}]");
+            assert!(screen.contains(&tab), "{tab}: {screen}");
+        }
+    }
+
+    /// NEX-458: the issue shows again where its PR's row does not: under a
+    /// `/` filter that only the issue passes, and in a scope that leaves
+    /// the PR out. The work never leaves the screen.
+    #[test]
+    fn an_issue_shows_where_its_prs_row_does_not() {
+        let (mut s, pr) = with_a_covered_issue();
+        let mut h = opened(IconSet::Unicode).no_preview();
+        answered(&mut h, s.clone(), false, None);
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, "sessions drop");
+        h.press(KeyCode::Enter);
+        let screen = h.screen(160, 50);
+        assert!(screen.contains("#4788"), "{screen}");
+        // Its why names the PR as `#4812`; the PR's own row has its repo.
+        assert!(!screen.contains(&pr.pr_ref.to_string()), "{screen}");
+        // It counts like any row: in the tab, and in the scope picker.
+        let all = s.queue.rows.len() + s.queue.issues.len();
+        assert!(
+            screen.contains(&format!("Waiting on me {all}]")),
+            "{screen}"
+        );
+        h.press(KeyCode::Char('S'));
+        let screen = h.screen(160, 50);
+        assert!(screen.contains("1 shown"), "{screen}");
+        h.press(KeyCode::Esc);
+        // Out of the scope it is counted, for its PR is not.
+        let of = |repo: &str| {
+            let scope = ngt_core::scope::Scope::parse(None, repo).unwrap();
+            Update::Scope(ngt_core::scope::Active::On(std::sync::Arc::new(scope)))
+        };
+        h.app.update(&of("repo:acme/other"));
+        let screen = h.screen(160, 50);
+        assert!(screen.contains("1 more waits on you outside"), "{screen}");
+        // Its PR is snoozed: that row is on the other tab, and `/` cuts it
+        // there too.
+        let mut away = s.clone();
+        let row = away.queue.rows.remove(0);
+        away.snoozed.push(row);
+        let mut h = opened(IconSet::Unicode).no_preview();
+        answered(&mut h, away, false, None);
+        let screen = h.screen(160, 50);
+        assert!(!screen.contains("#4788"), "{screen}");
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, "sessions drop");
+        h.press(KeyCode::Enter);
+        let screen = h.screen(160, 50);
+        assert!(screen.contains("#4788"), "{screen}");
+        // The issue is of another repo than the PR; the scope holds it.
+        s.queue.issues[2].issue.record.repo.full_name = "acme/tracker".into();
+        let mut h = opened(IconSet::Unicode).no_preview();
+        answered(&mut h, s, false, None);
+        h.app.update(&of("repo:acme/tracker"));
+        let screen = h.screen(160, 50);
+        assert!(screen.contains("#4788"), "{screen}");
+        assert!(screen.contains("Waiting on me 1]"), "{screen}");
     }
 
     /// NEX-441: `d`, `C` and `T` on an issue row act on the fix it shows;

@@ -107,7 +107,12 @@ jobs:
       # Must match the gungraun version in Cargo.lock. rust-cache keeps the
       # binary; cargo install skips the same version and replaces another.
       - name: Install gungraun-runner
-        run: cargo install gungraun-runner --version 0.20.1 --locked
+        # The runner must be the version of the library: read it from the
+        # lock, or a dependency update stops the gates (#1032).
+        run: |
+          set -euo pipefail
+          version=$(awk '/^name = "gungraun-runner"$/ { getline; gsub(/[^0-9.]/, ""); print }' Cargo.lock)
+          cargo install gungraun-runner --version "$version" --locked
       - name: Instructions per keystroke and frame (fixed caps)
         id: instructions
         env:
@@ -136,7 +141,7 @@ jobs:
           fi
       # Whether Valgrind read the bench's own symbols: without them no
       # entry point matches and every count is 0 (#410). The arguments
-      # run the first case, as gungraun-runner 0.20.1 dispatches it.
+      # run the first case, as gungraun-runner dispatches it.
       - name: Diagnose failed instruction counts
         if: ${{ failure() && steps.instructions.outcome == 'failure' }}
         timeout-minutes: 2

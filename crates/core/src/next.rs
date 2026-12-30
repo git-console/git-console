@@ -1933,6 +1933,16 @@ pub struct Shown {
     pub snoozed_issues: Vec<IssueRow>,
 }
 
+impl Shown {
+    /// My issues that `pr` closes and that wait on me for it.
+    pub fn issues_of(&self, pr: &ngt_proto::PrId) -> impl Iterator<Item = &IssueRow> {
+        let key = (pr.repo_db_id, pr.number);
+        (self.queue.issues.iter())
+            .chain(&self.snoozed_issues)
+            .filter(move |r| r.fixes.iter().any(|f| (f.repo_db_id, f.number) == key))
+    }
+}
+
 /// Split the queue by the snoozes. A snoozed PR whose fingerprint
 /// changed wakes: it shows again, and its ID is returned so the snooze
 /// can be dropped. Snoozes of PRs no longer in the queue are returned too,

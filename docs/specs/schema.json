@@ -10953,7 +10953,7 @@
           "type": "string"
         },
         "NextIssue": {
-          "description": "A row of YOUR ISSUES (`docs/specs/issues.md`): an open issue\nassigned to me whose fix needs me, or where someone asked me since my\nlast reply. The rows come in lane order: after `waiting_on_me`.",
+          "description": "A row of YOUR ISSUES (`docs/specs/issues.md`): an open issue\nassigned to me whose fix needs me, or where someone asked me since my\nlast reply. The rows come in lane order: after `waiting_on_me`; the\n`covered` ones last.",
           "properties": {
             "asked_by": {
               "description": "Who asked me, oldest first, each login once; `[]` with no\n`asked`. `null`: GitHub gave no account for that word (never\nmerged with another, nor with the user `ghost`).",
@@ -10980,6 +10980,10 @@
             },
             "author_kind": {
               "type": "string"
+            },
+            "covered": {
+              "description": "Each PR of `fixes` has its own `pr` row in this queue with the\nsame reason, and ngt knows that no one asked me here: the same work\ntwice. The TUI and human output leave this row out. Such rows come\nlast, after every other row.",
+              "type": "boolean"
             },
             "fixes": {
               "description": "Each closing PR that needs me, with its reason.",
@@ -11063,6 +11067,7 @@
             "synced_at_ms",
             "url",
             "snoozed",
+            "covered",
             "trust"
           ],
           "type": "object"

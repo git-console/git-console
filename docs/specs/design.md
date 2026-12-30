@@ -1951,7 +1951,8 @@ is the form for a column or a cut line; wide is the form for text.
   answer for fails. The preview shows the row's Lane and Why and the
   issue's Fix and Ship from the row; Enter opens the issue view. `z`
   snoozes an issue as a PR, `d`, `C` and `T` act on the closing PR the row
-  shows (NEX-441), and `i` is for PRs only. The
+  shows (NEX-441), and `i` is for PRs only. An issue whose closing PR has
+  its own row takes no row: that PR's preview names it (NEX-458). The
   issue rules, the snooze and what is not known are in
   `docs/specs/issues.md`.
   A row that waits on my review says its gates in place of "review
