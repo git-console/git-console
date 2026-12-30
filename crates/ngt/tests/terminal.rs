@@ -2327,7 +2327,8 @@ fn ngt_demo_runs_with_no_token_and_leaves_nothing_behind() {
         pty.screen.screen().contents()
     );
     let screen = pty.screen.screen().contents();
-    assert!(!screen.contains("Approve ochre-labs"), "a dialog: {screen}");
+    let dialog = format!("Approve {}", ngt_core::demo::world::ORG);
+    assert!(!screen.contains(&dialog), "a dialog: {screen}");
     // What landed: another view, the same mark.
     pty.master.write_all(b"L").unwrap();
     assert!(
@@ -2339,7 +2340,7 @@ fn ngt_demo_runs_with_no_token_and_leaves_nothing_behind() {
     pty.master.write_all(b"o").unwrap();
     assert!(
         pty.until(secs, |s| marked(s)
-            && row(s, 0).contains("the demo does not hold this")),
+            && row(s, 0).contains(ngt_core::demo::NOT_HELD)),
         "the browser key said nothing:\n{}",
         pty.screen.screen().contents()
     );

@@ -1,0 +1,55 @@
+commit Tighten CORS for the admin routes
+file M src/cors.rs
+@@ -1 @@
+-use axum::http::Method;
+-use tower_http::cors::{Any, CorsLayer};
++use axum::http::{Method, header::AUTHORIZATION, header::CONTENT_TYPE};
++use tower_http::cors::{AllowOrigin, CorsLayer};
+
++const HOUR: Duration = Duration::from_secs(3600);
+@@ -22 @@ pub fn layer(config: &CorsConfig) -> CorsLayer {
+     CorsLayer::new()
+-        .allow_origin(Any)
++        .allow_origin(AllowOrigin::list(config.origins()))
+         .allow_methods([Method::GET, Method::POST])
+-        .allow_headers(Any)
+-        .max_age(Duration::from_secs(60))
++        .allow_headers([AUTHORIZATION, CONTENT_TYPE])
++        .max_age(HOUR)
++}
++
++/// The admin routes answer the console alone.
++pub fn admin_layer(config: &CorsConfig) -> CorsLayer {
++    CorsLayer::new()
++        .allow_origin(AllowOrigin::exact(config.console.clone()))
++        .allow_methods([Method::GET, Method::POST, Method::DELETE])
++        .allow_headers([AUTHORIZATION, CONTENT_TYPE])
++        .allow_credentials(true)
+ }
+@@ -71 @@ mod tests {
+     #[test]
+-    fn every_origin_is_allowed() {
+-        let layer = layer(&config("https://console.ochre.example"));
++    fn only_the_origins_of_the_config_are_allowed() {
++        let layer = layer(&config("https://ochre.example"));
+         assert!(allows(&layer, "https://ochre.example"));
++        assert!(!allows(&layer, "https://other.example"));
+     }
++
++    #[test]
++    fn admin_routes_allow_the_console_only() {
++        let layer = admin_layer(&config("https://console.ochre.example"));
++        assert!(allows(&layer, "https://console.ochre.example"));
++        assert!(!allows(&layer, "https://ochre.example"));
++    }
+ }
+file M src/routes/admin.rs
+@@ -16 @@ pub fn routes(state: AppState) -> Router {
+     Router::new()
+         .route("/admin/keys", get(keys::list).post(keys::create))
+         .route("/admin/audit", get(audit::list))
+-        .layer(cors::layer(&state.config.cors))
+-        .layer(auth::require(Role::Member))
++        .layer(cors::admin_layer(&state.config.cors))
++        .layer(auth::require(Role::Admin))
+         .with_state(state)

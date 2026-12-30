@@ -45,8 +45,23 @@ but that world lived in the TUI's test code: only a test could show it.
   host, so no view calls its data stale; a sync key does so at once.
   Nothing changes in the world between two reads.
 - **What the world does not hold gets its failure answer** with the
-  words "demo data: the demo does not hold this". Never an empty
-  result: an empty list would say "nothing is there".
+  words "this part is not in the demo". Never an empty result: an empty
+  list would say "nothing is there". (Amended 2026-12-30, NEX-448: it
+  was "demo data: the demo does not hold this", which read as a broken
+  app after a view's own "cannot read the log:".)
+- **One fact has one source** (NEX-448). A PR's size, files, areas,
+  commits, versions, overlap and "since your review" all come from one
+  patch per PR (`demo/changes.rs`, `demo/diffs/`). An issue names its fix
+  by number only: its state, release and journey come from that PR
+  (`demo/issues.rs`). The tests in `demo/tests/agree.rs` ask the demo as
+  the front-end does and compare the views. They also hold the facts to
+  what GitHub and git would allow: a repo gives its numbers in the order
+  of opening, no text names a later number, a ticked task has its file,
+  and a log has the tests and the crates of its commit.
+- **The queue lists each piece of work once** (NEX-448). It is the first
+  thing that a visitor sees, so its last lane must be on a screen of 35
+  rows. The facts of the issues keep YOUR ISSUES empty: a PR that waits
+  has its own row.
 - **The binary takes the demo branch first**, before the account, the
   folders, the log, the config and the cache (`run_demo` in
   `crates/ngt/src/main.rs`).
@@ -73,8 +88,12 @@ binary checks it (`crates/ngt/tests/terminal.rs`).
   turns it off. The session answers every write command as refused,
   whatever the front-end sends.
 - **Start a browser or fill the clipboard**, or write a terminal link
-  or show a URL of a demo page. The demo's org and logins do not exist
-  on GitHub: a link would lead to whoever takes those names.
+  or show a URL of a demo page: it would lead to whoever has the name on
+  GitHub. The demo's logins are no accounts there (checked 2026-12-30;
+  `renovate` is a real app). The org's name is taken: `ochre-labs` is an
+  organization since 2026-12-18, with no public repo (checked
+  2026-12-30). It did not exist when the demo was built. In the code the
+  name is `world::ORG` alone.
 - **Show a real account, repo or person.** `demo::DENIED` guards the
   films' frames, every answer of the world and the demo's screens.
 
@@ -82,12 +101,12 @@ binary checks it (`crates/ngt/tests/terminal.rs`).
 - The demo shows the real views, keys and layout. It does not show the
   sync, the cache, the search index or the CLI. The ADR and the help
   text say so.
-- The world holds one day of one org: four sections, `:next`, landed,
-  the CI board, activity, and one PR with a diff, a history and
-  threads. It holds no issues; `:search` finds only `lock`; a feed
-  filter other than the default, the overlap map, a compare and
-  `:xray path` answer "the demo does not hold this". More world is more
-  fixture, not more code.
+- The world holds one week of one org: four sections, `:next`, landed
+  (one day), the CI board, activity, the issues with Triage, the overlap
+  map, and each open PR with a diff and a history. Threads are on one PR.
+  `:search` finds only `lock`; a feed filter other than the default,
+  `:xray path`, a line's origin and a merged PR's history answer "this part
+  is not in the demo". More world is more fixture, not more code.
 - A new `session::Command` does not compile until `Demo::answer` says
   what the demo does with it.
 - A change to the world or to an answer changes the films' takes too.

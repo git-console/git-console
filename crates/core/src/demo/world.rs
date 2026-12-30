@@ -2,25 +2,35 @@
 //! `api-gateway`'s main is red for about 2 h since the TLS bump
 //! (#4790). #4801 added a test with a cert signed with SHA-1, which
 //! the new TLS crate refuses; #4790's own CI ran before #4801 landed,
-//! so it passed. Every later landing fails that test, and so does
-//! #4812's last push: GitHub runs a PR's CI on its merge with main.
-//! Every other repo is green.
+//! so it passed. Every later landing fails that test. #4812 fails for
+//! its own reason: its last push made the auth middleware wait for a slow
+//! IdP. Every other repo is green.
 //!
-//! Each fact has one source, and every view reads it from there: the
-//! sizes come from the patches, the CI times from the runs, the queue
-//! from `crate::next::derive`, the main's health from
-//! `landed::health::Health::of`. No login here is a GitHub account
-//! (checked 2026-11-14), except `renovate`, a real GitHub app.
+//! Each fact has one source, and every view reads it from there: what a
+//! PR changed from its commits (`changes`), the issues and their fixes
+//! from `issues`, the CI times from the runs, the queue from
+//! `crate::next::derive`, the main's health from
+//! `landed::health::Health::of`.
+//!
+//! No login here is a GitHub account (checked 2026-12-30), except
+//! `renovate`, a real GitHub app. The org's name is taken: `ochre-labs` is
+//! an organization on GitHub since 2026-12-18, with no public repo
+//! (checked 2026-12-30). `ORG` is its one place in the code.
+
+use std::collections::BTreeMap;
 
 use crate::cache::{
     CheckKind, CheckRecord, CommentRecord, Conversation, ConversationComment, Opinionated,
     PrDetailView, PrDetailsView, PrSummary, PrView, ReviewRecord, SectionView, Size, SyncStatus,
     ThreadRecord,
 };
-use crate::files::{Area, Areas, ChangeType, ChangedFile, FileList};
+use crate::files::{Area, Areas};
 use crate::landed::{Ci, Feed, LandedRow, PrFacts, PrLink, RedWorkflow, Release, RevertLink};
 use crate::merge::{BaseRules, MergeFacts, QueueEntry};
+use crate::scope::{Active, Labels, People, Who};
 use ngt_proto::{AuthorKind, CiState, Host, Mergeable, PrId, PrRef, PrState, ReviewDecision};
+
+use super::{changes, issues};
 
 /// When the world is looked at. Every event in the world is "this long
 /// before its start", so the world reads the same on any day, and an
@@ -68,7 +78,7 @@ impl Time {
     }
 
     /// When data was read: `ago` before a film's moment, else now.
-    fn read(self, ago: i64) -> i64 {
+    pub(super) fn read(self, ago: i64) -> i64 {
         if self.live { self.ms } else { self.ms - ago }
     }
 }
@@ -82,20 +92,21 @@ impl std::ops::Sub<i64> for Time {
     }
 }
 
-const MIN: i64 = 60_000;
-const HOUR: i64 = 60 * MIN;
-const DAY: i64 = 24 * HOUR;
+pub(super) const MIN: i64 = 60_000;
+pub(super) const HOUR: i64 = 60 * MIN;
+pub(super) const DAY: i64 = 24 * HOUR;
 
 /// The viewer.
 pub const ME: &str = "ana-oc";
-const MAX: &str = "max-ochre";
-const LENA: &str = "lena-ochre";
-const JO: &str = "jo-ochre";
-const AKIRA: &str = "akira-ochre";
-const NINA: &str = "nina-ochre";
+pub(super) const MAX: &str = "max-ochre";
+pub(super) const LENA: &str = "lena-ochre";
+pub(super) const JO: &str = "jo-ochre";
+pub(super) const AKIRA: &str = "akira-ochre";
+pub(super) const NINA: &str = "nina-ochre";
 /// GraphQL names the app's account `renovate`, a `Bot`.
-const RENOVATE: &str = "renovate";
-const ORG: &str = "ochre-labs";
+pub(super) const RENOVATE: &str = "renovate";
+/// The org. The films' script and the docs write it too.
+pub const ORG: &str = "ochre-labs";
 
 /// A realistic object ID, the same for the same seed.
 pub fn sha(seed: &str) -> String {
@@ -112,7 +123,7 @@ pub fn sha(seed: &str) -> String {
 }
 
 /// A time as GitHub writes it, to the second.
-fn utc(at_ms: i64) -> String {
+pub(super) fn utc(at_ms: i64) -> String {
     // `2025-03-01 14:05 UTC`.
     let minute = crate::time::utc_minute(at_ms);
     let (date, rest) = minute.split_once(' ').unwrap_or_default();
@@ -122,7 +133,7 @@ fn utc(at_ms: i64) -> String {
 }
 
 /// A sync that ended well a minute ago.
-fn synced(now: Time) -> SyncStatus {
+pub(super) fn synced(now: Time) -> SyncStatus {
     SyncStatus {
         last_attempt_at_ms: now.read(MIN),
         last_synced_at_ms: Some(now.read(MIN)),
@@ -140,12 +151,13 @@ fn synced(now: Time) -> SyncStatus {
     }
 }
 
-fn full(repo: &str) -> String {
+pub(super) fn full(repo: &str) -> String {
     format!("{ORG}/{repo}")
 }
 
-fn repo_id(repo: &str) -> u64 {
-    match repo.trim_start_matches("ochre-labs/") {
+pub(super) fn repo_id(repo: &str) -> u64 {
+    let name = repo.strip_prefix(ORG).unwrap_or(repo);
+    match name.trim_start_matches('/') {
         "api-gateway" => 11,
         "web-app" => 12,
         "billing" => 13,
@@ -155,28 +167,29 @@ fn repo_id(repo: &str) -> u64 {
     }
 }
 
-const REPOS: [&str; 5] = ["api-gateway", "web-app", "billing", "mobile-ios", "infra"];
+pub(super) const REPOS: [&str; 5] = ["api-gateway", "web-app", "billing", "mobile-ios", "infra"];
 
 fn user_id(login: &str) -> u64 {
     u64::from_str_radix(&sha(login)[..8], 16).unwrap()
 }
 
 /// One PR of the world. Times are how long ago.
-struct Pr {
-    repo: &'static str,
-    number: u64,
-    title: &'static str,
-    author: &'static str,
-    opened: i64,
+pub(super) struct Pr {
+    pub repo: &'static str,
+    pub number: u64,
+    pub title: &'static str,
+    pub author: &'static str,
+    pub opened: i64,
     /// Its last push.
-    pushed: i64,
+    pub pushed: i64,
     /// Its last update; a merged PR's merge.
-    upd: i64,
-    ci: CiState,
-    review: ReviewDecision,
-    /// Lines added and removed, and files; `None`: its diff's (#4812).
-    size: Option<(u64, u64, u64)>,
-    state: PrState,
+    pub upd: i64,
+    pub ci: CiState,
+    pub review: ReviewDecision,
+    /// Lines added and removed, and files; `None`: its diff's
+    /// (`changes::size`).
+    pub size: Option<(u64, u64, u64)>,
+    pub state: PrState,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -188,7 +201,6 @@ const fn open(
     (opened, pushed, upd): (i64, i64, i64),
     ci: CiState,
     review: ReviewDecision,
-    size: Option<(u64, u64, u64)>,
 ) -> Pr {
     Pr {
         repo,
@@ -200,7 +212,7 @@ const fn open(
         upd,
         ci,
         review,
-        size,
+        size: None,
         state: PrState::Open,
     }
 }
@@ -211,7 +223,7 @@ const fn merged(
     title: &'static str,
     author: &'static str,
     landed: i64,
-    size: (u64, u64, u64),
+    size: Option<(u64, u64, u64)>,
 ) -> Pr {
     Pr {
         repo,
@@ -223,7 +235,7 @@ const fn merged(
         upd: landed,
         ci: Success,
         review: Approved,
-        size: Some(size),
+        size,
         state: PrState::Merged,
     }
 }
@@ -231,8 +243,11 @@ const fn merged(
 use CiState::{Failure, Pending, Success};
 use ReviewDecision::{Approved, ChangesRequested, ReviewRequired};
 
+/// When I added #318 to the merge queue.
+const QUEUED: i64 = 4 * MIN;
+
 /// Every PR the cache holds.
-const PRS: &[Pr] = &[
+pub(super) const PRS: &[Pr] = &[
     // Others' PRs.
     open(
         "api-gateway",
@@ -242,7 +257,6 @@ const PRS: &[Pr] = &[
         (2 * DAY, 12 * MIN, 12 * MIN),
         Failure,
         ReviewRequired,
-        None,
     ),
     open(
         "web-app",
@@ -252,27 +266,25 @@ const PRS: &[Pr] = &[
         (3 * DAY, 14 * MIN, 14 * MIN),
         Pending,
         ReviewRequired,
-        Some((212, 148, 14)),
     ),
     open(
         "api-gateway",
         4807,
         "Add rate-limit headers to public endpoints",
         JO,
-        (4 * DAY, 3 * HOUR, 3 * HOUR),
+        (2 * DAY + HOUR, 3 * HOUR, 3 * HOUR),
         Success,
         Approved,
-        Some((96, 12, 5)),
     ),
     open(
         "infra",
         311,
         "Bump aws provider to 6.14",
         RENOVATE,
-        (6 * HOUR, 6 * HOUR, 6 * HOUR),
+        // Max asked me 6 h ago.
+        (2 * DAY + 6 * HOUR, 2 * DAY + 6 * HOUR, 6 * HOUR),
         Success,
         ReviewRequired,
-        Some((4, 4, 2)),
     ),
     open(
         "billing",
@@ -283,7 +295,6 @@ const PRS: &[Pr] = &[
         (6 * DAY, 23 * HOUR, 19 * HOUR),
         Success,
         ReviewRequired,
-        Some((143, 37, 7)),
     ),
     open(
         "mobile-ios",
@@ -293,7 +304,6 @@ const PRS: &[Pr] = &[
         (2 * DAY, 26 * HOUR, 26 * HOUR),
         Success,
         ReviewRequired,
-        Some((58, 9, 3)),
     ),
     open(
         "mobile-ios",
@@ -303,7 +313,6 @@ const PRS: &[Pr] = &[
         (9 * DAY, 2 * DAY, 2 * HOUR),
         Success,
         Approved,
-        Some((131, 20, 6)),
     ),
     // Mine.
     open(
@@ -314,7 +323,6 @@ const PRS: &[Pr] = &[
         (2 * DAY, 40 * MIN, 40 * MIN),
         Success,
         ChangesRequested,
-        Some((64, 18, 4)),
     ),
     open(
         "api-gateway",
@@ -324,7 +332,6 @@ const PRS: &[Pr] = &[
         (DAY, 6 * MIN, 6 * MIN),
         Pending,
         ReviewRequired,
-        Some((37, 8, 3)),
     ),
     open(
         "billing",
@@ -334,68 +341,77 @@ const PRS: &[Pr] = &[
         (3 * DAY, 2 * HOUR, 2 * HOUR),
         Success,
         Approved,
-        Some((49, 6, 3)),
     ),
     open(
         "infra",
         318,
         "Rotate the staging database credentials",
         ME,
-        (2 * DAY, 50 * MIN, 50 * MIN),
+        // I added it to the merge queue since.
+        (2 * DAY, 50 * MIN, QUEUED),
         Success,
         Approved,
-        Some((22, 14, 4)),
     ),
     // Merged: what landed, newest first. Four are mine, for Following
     // and Shipped: #4798 and #1201 are released, #1207 is not yet, and
-    // #4809's CI on main failed.
-    merged(
-        "web-app",
-        9918,
-        "Add keyboard shortcuts to the command menu",
-        LENA,
-        13 * MIN,
-        (88, 14, 5),
-    ),
+    // #4809's CI on main failed. Most opened two days before; the others
+    // say when, since a repo gives its numbers in the order of opening.
+    Pr {
+        opened: 3 * DAY + 2 * HOUR,
+        ..merged(
+            "web-app",
+            9918,
+            "Add keyboard shortcuts to the command menu",
+            LENA,
+            13 * MIN,
+            Some((88, 14, 5)),
+        )
+    },
     merged(
         "api-gateway",
         4809,
         "Tighten CORS for the admin routes",
         ME,
         31 * MIN,
-        (27, 9, 2),
+        None,
     ),
-    merged(
-        "billing",
-        1207,
-        "Store Stripe event IDs for dedupe",
-        ME,
-        49 * MIN,
-        (61, 4, 3),
-    ),
+    Pr {
+        opened: 4 * DAY,
+        ..merged(
+            "billing",
+            1207,
+            "Round each invoice's tax only once",
+            ME,
+            49 * MIN,
+            Some((61, 4, 3)),
+        )
+    },
     merged(
         "api-gateway",
         4805,
         "Return 503 when the IdP times out",
         MAX,
         79 * MIN,
-        (34, 7, 3),
+        Some((34, 7, 3)),
     ),
-    merged(
-        "api-gateway",
-        4790,
-        "Bump the TLS crate to 0.24",
-        RENOVATE,
-        123 * MIN,
-        (12, 12, 2),
-    ),
+    Pr {
+        opened: 3 * DAY,
+        ..merged(
+            "api-gateway",
+            4790,
+            "Bump the TLS crate to 0.24",
+            RENOVATE,
+            123 * MIN,
+            None,
+        )
+    },
     merged(
         "api-gateway",
         4801,
         "Test the IdP client with its rotated cert",
         LENA,
         144 * MIN,
-        (45, 11, 3),
+        Some((45, 11, 3)),
     ),
     merged(
         "infra",
@@ -403,56 +419,68 @@ const PRS: &[Pr] = &[
         "Add a staging alert for queue depth",
         AKIRA,
         161 * MIN,
-        (31, 0, 2),
+        Some((31, 0, 2)),
     ),
-    merged(
-        "mobile-ios",
-        2207,
-        "Fix a crash when camera access is denied",
-        NINA,
-        4 * HOUR,
-        (19, 6, 2),
-    ),
-    merged(
-        "web-app",
-        9914,
-        "Lazy-load the billing charts",
-        LENA,
-        6 * HOUR,
-        (73, 40, 6),
-    ),
-    merged(
-        "billing",
-        1201,
-        "Show tax IDs on invoices",
-        ME,
-        18 * HOUR,
-        (102, 23, 7),
-    ),
-    // #4812 was rebased on it (`REBASED`).
+    Pr {
+        opened: 10 * DAY,
+        ..merged(
+            "mobile-ios",
+            2207,
+            "Fix a crash when camera access is denied",
+            NINA,
+            4 * HOUR,
+            Some((19, 6, 2)),
+        )
+    },
+    Pr {
+        opened: 3 * DAY + 6 * HOUR,
+        ..merged(
+            "web-app",
+            9914,
+            "Lazy-load the billing charts",
+            LENA,
+            6 * HOUR,
+            Some((73, 40, 6)),
+        )
+    },
+    Pr {
+        opened: 6 * DAY + 12 * HOUR,
+        ..merged(
+            "billing",
+            1201,
+            "Show tax IDs on invoices",
+            ME,
+            18 * HOUR,
+            Some((102, 23, 7)),
+        )
+    },
+    // #4812 was rebased on it (`changes::REBASED`).
     merged(
         "api-gateway",
         4798,
         "Add the /healthz/ready probe",
         ME,
         21 * HOUR,
-        (40, 2, 3),
+        Some((40, 2, 3)),
     ),
-    merged(
-        "web-app",
-        9910,
-        "Upgrade to React 19.1",
-        LENA,
-        22 * HOUR,
-        (310, 287, 41),
-    ),
+    Pr {
+        opened: 3 * DAY + 12 * HOUR,
+        ..merged(
+            "web-app",
+            9910,
+            "Upgrade to React 19.1",
+            LENA,
+            22 * HOUR,
+            Some((310, 287, 41)),
+        )
+    },
     merged(
         "api-gateway",
         4772,
         "Add a single-flight lock for JWKS refresh",
         LENA,
         6 * DAY,
-        (52, 9, 3),
+        Some((52, 9, 3)),
     ),
     merged(
         "infra",
@@ -460,11 +488,11 @@ const PRS: &[Pr] = &[
         "Add a lock table for Terraform state",
         AKIRA,
         9 * DAY,
-        (28, 0, 2),
+        Some((28, 0, 2)),
     ),
 ];
 
-fn find(number: u64) -> &'static Pr {
+pub(super) fn find(number: u64) -> &'static Pr {
     PRS.iter()
         .find(|p| p.number == number)
         .unwrap_or_else(|| panic!("#{number} is not a PR of the world"))
@@ -477,7 +505,11 @@ pub fn holds(repo: &str, number: u64) -> bool {
         .any(|p| p.number == number && full(p.repo).eq_ignore_ascii_case(repo))
 }
 
-/// The world holds the PR with this ID.
+/// The world holds the repo `name` (`owner/name`).
+pub(super) fn holds_repo(name: &str) -> bool {
+    REPOS.iter().any(|r| full(r).eq_ignore_ascii_case(name))
+}
+
 /// The PR is the world's user's: followed by itself (NEX-438).
 pub fn is_mine(id: &PrId) -> bool {
     id.host == Host::github_com()
@@ -486,6 +518,7 @@ pub fn is_mine(id: &PrId) -> bool {
             .any(|p| p.number == id.number && repo_id(p.repo) == id.repo_db_id && p.author == ME)
 }
 
+/// The world holds the PR with this ID.
 pub fn holds_id(id: &PrId) -> bool {
     id.host == Host::github_com()
         && PRS
@@ -497,7 +530,7 @@ fn bot(login: &str) -> bool {
     login == RENOVATE
 }
 
-fn kind(login: &str) -> AuthorKind {
+pub(super) fn kind(login: &str) -> AuthorKind {
     if bot(login) {
         AuthorKind::Bot
     } else {
@@ -506,7 +539,7 @@ fn kind(login: &str) -> AuthorKind {
 }
 
 /// Who merged `p`: its author, or for a bot's PR, Max.
-fn merger(p: &Pr) -> &'static str {
+pub(super) fn merger(p: &Pr) -> &'static str {
     if bot(p.author) { MAX } else { p.author }
 }
 
@@ -524,7 +557,7 @@ pub fn head(number: u64) -> String {
 }
 
 /// The head I reviewed, for the PRs I reviewed (`reviewed`).
-fn reviewed_head(number: u64) -> String {
+pub(super) fn reviewed_head(number: u64) -> String {
     sha(&format!("old head {number}"))
 }
 
@@ -558,7 +591,7 @@ fn asked(now: Time, number: u64) -> Option<i64> {
 
 /// The PRs I reviewed before: when, and on which head. Both changed
 /// since.
-fn my_review(now: Time, number: u64) -> Option<crate::review::ReviewedAt> {
+pub(super) fn my_review(now: Time, number: u64) -> Option<crate::review::ReviewedAt> {
     matches!(number, 4812 | 1204).then(|| crate::review::ReviewedAt {
         commit_oid: reviewed_head(number),
         submitted_at_ms: now - DAY,
@@ -571,29 +604,19 @@ const ASKING: [u64; 7] = [4812, 9921, 4807, 311, 2214, 2210, 1204];
 const REVIEWED: [u64; 2] = [4812, 1204];
 const MINE: [u64; 4] = [9935, 4815, 1212, 318];
 
+/// What a PR touches: by its files where the world holds them, else as a
+/// list says it.
 fn areas(now: Time, p: &Pr) -> Areas {
-    let (_, _, files) = size3(p);
-    let mut areas: Vec<(Area, u64)> = Vec::new();
-    if p.number == 4812 {
-        for f in diff(now).files {
-            let area = match f.path.rsplit_once('/') {
-                Some(("tests", _)) => Area::Tests,
-                Some((dir, _)) => Area::Dir(dir.into()),
-                None => Area::Dir(String::new()),
-            };
-            match areas.iter_mut().find(|(a, _)| *a == area) {
-                Some((_, n)) => *n += 1,
-                None => areas.push((area, 1)),
-            }
-        }
-        areas.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
-    } else if files > 2 {
-        areas = vec![(Area::Dir("src".into()), files - 1), (Area::Tests, 1)];
-    } else {
-        areas = vec![(Area::Dir("src".into()), files)];
+    if let Some(files) = changes::files(now, p.number) {
+        return Areas::of(&files);
     }
+    let (_, _, files) = size3(p);
+    let src = |n| (Area::Dir("src".into()), n);
     Areas {
-        areas,
+        areas: match files > 2 {
+            true => vec![src(files - 1), (Area::Tests, 1)],
+            false => vec![src(files)],
+        },
         listed: files,
         total: files,
         fetched_at_ms: now.read(MIN),
@@ -601,7 +624,7 @@ fn areas(now: Time, p: &Pr) -> Areas {
 }
 
 fn size3(p: &Pr) -> (u64, u64, u64) {
-    p.size.unwrap_or_else(diff_size)
+    (p.size.or_else(|| changes::size(p.number))).expect("a size, or a diff")
 }
 
 fn size_of(p: &Pr) -> Size {
@@ -813,32 +836,33 @@ fn review(now: Time, who: &str, state: &str, ago: i64) -> ReviewRecord {
     }
 }
 
-/// Who reviewed what on #4812, oldest first: each reply in a thread is
-/// a review on GitHub, on the commit its writer looked at.
-fn reviews_4812() -> Vec<(&'static str, i64, String)> {
-    vec![
-        (ME, DAY, reviewed_head(4812)),
-        (AKIRA, 150 * MIN, commit_oid(3)),
-        (MAX, 2 * HOUR, commit_oid(3)),
-        (LENA, 40 * MIN, commit_oid(3)),
-        // Jo reviewed commit by commit.
-        (JO, 20 * MIN, commit_oid(1)),
-    ]
+/// Who reviewed what on a PR, oldest first: who, GitHub's word, when, and
+/// the commit when it is not the head of then. On #4812 each reply in a
+/// thread is a review, on the commit its writer looked at.
+pub(super) fn reviewed(p: &Pr) -> Vec<(&'static str, &'static str, i64, Option<String>)> {
+    let on = |n| Some(changes::commit_4812(n));
+    match (p.number, p.review, p.state) {
+        (4812, ..) => vec![
+            (ME, "COMMENTED", DAY, Some(reviewed_head(4812))),
+            (AKIRA, "COMMENTED", 150 * MIN, on(3)),
+            (MAX, "COMMENTED", 2 * HOUR, on(3)),
+            (LENA, "COMMENTED", 40 * MIN, on(3)),
+            // Jo reviewed commit by commit.
+            (JO, "COMMENTED", 20 * MIN, on(1)),
+        ],
+        (1204, ..) => vec![(ME, "COMMENTED", DAY, None)],
+        (9935, ..) => vec![(LENA, "CHANGES_REQUESTED", 3 * HOUR, None)],
+        (_, Approved, PrState::Merged) => vec![(approver(p), "APPROVED", p.upd + HOUR, None)],
+        (_, Approved, _) => vec![(approver(p), "APPROVED", 5 * HOUR, None)],
+        _ => vec![],
+    }
 }
 
 /// Who said what on each PR.
 fn reviews(now: Time, p: &Pr) -> Vec<ReviewRecord> {
-    match (p.number, p.review, p.state) {
-        (4812, ..) => reviews_4812()
-            .into_iter()
-            .map(|(who, ago, _)| review(now, who, "COMMENTED", ago))
-            .collect(),
-        (1204, ..) => vec![review(now, ME, "COMMENTED", DAY)],
-        (9935, ..) => vec![review(now, LENA, "CHANGES_REQUESTED", 3 * HOUR)],
-        (_, Approved, PrState::Merged) => vec![review(now, approver(p), "APPROVED", p.upd + HOUR)],
-        (_, Approved, _) => vec![review(now, approver(p), "APPROVED", 5 * HOUR)],
-        _ => vec![],
-    }
+    (reviewed(p).into_iter())
+        .map(|(who, state, ago, _)| review(now, who, state, ago))
+        .collect()
 }
 
 /// A review comment. `render.rs`'s `comment` has another file's hunk;
@@ -895,7 +919,7 @@ fn threads_4812(now: Time) -> (Vec<ThreadRecord>, Vec<(&'static str, String)>) {
             now,
             "T_1",
             "src/session.rs",
-            at_line(&session_patch(), "let _flight"),
+            changes::at_line(4812, "src/session.rs", "let _flight"),
             false,
             vec![
                 (
@@ -916,7 +940,7 @@ fn threads_4812(now: Time) -> (Vec<ThreadRecord>, Vec<(&'static str, String)>) {
             now,
             "T_2",
             "src/lock.rs",
-            at_line(LOCK_PATCH, "inner: Mutex"),
+            changes::at_line(4812, "src/lock.rs", "inner: Mutex"),
             false,
             vec![(3, JO, "Use a RwLock here?", 20 * MIN)],
         ),
@@ -924,7 +948,11 @@ fn threads_4812(now: Time) -> (Vec<ThreadRecord>, Vec<(&'static str, String)>) {
             now,
             "T_3",
             "tests/refresh.rs",
-            at_line(TEST_PATCH, "async fn two_requests_refresh_once"),
+            changes::at_line(
+                4812,
+                "tests/refresh.rs",
+                "async fn two_requests_refresh_once",
+            ),
             true,
             vec![
                 (
@@ -944,8 +972,8 @@ fn threads_4812(now: Time) -> (Vec<ThreadRecord>, Vec<(&'static str, String)>) {
     ];
     let written_on = vec![
         ("T_1", reviewed_head(4812)),
-        ("T_2", commit_oid(1)),
-        ("T_3", commit_oid(3)),
+        ("T_2", changes::commit_4812(1)),
+        ("T_3", changes::commit_4812(3)),
     ];
     (threads, written_on)
 }
@@ -975,7 +1003,8 @@ fn conversation(now: Time, p: &Pr) -> Vec<ConversationComment> {
                 2,
                 LENA,
                 "Take a row lock before the retry, or two workers apply it twice.",
-                22 * HOUR,
+                // Akira's next commit, a few minutes later, answers it.
+                23 * HOUR + 58 * MIN,
             ),
         ],
         _ => vec![spoke(1, p.author, "Ready for review.", p.opened - MIN)],
@@ -989,7 +1018,23 @@ fn body(p: &Pr) -> String {
         4812 => BODY_4812.into(),
         4790 => "Bumps [rustls](https://crates.io/crates/rustls) from 0.23.12 to 0.24.1.\n\n## Release notes\n\n- Certificates signed with SHA-1 are refused by default.\n- `ClientConfig::builder` takes the crypto provider first.\n\n---\n\n- [ ] If you want to rebase this PR, check this box".into(),
         311 => "This PR updates [hashicorp/aws](https://registry.terraform.io/providers/hashicorp/aws) from `6.13.0` to `6.14.0`.\n\n---\n\n- [ ] If you want to rebase this PR, check this box".into(),
-        _ => format!("## Summary\n\n{}.\n\n- [x] Tests\n- [x] Docs", p.title),
+        n => {
+            let fixes: String = (issues::closes(n).iter())
+                .map(|(_, issue)| format!("\n\nFixes #{issue}."))
+                .collect();
+            // A task is ticked for the files that do it.
+            let paths = changes::paths(n);
+            let tasks: Vec<&str> = [(Area::Tests, "- [x] Tests"), (Area::Docs, "- [x] Docs")]
+                .into_iter()
+                .filter(|(area, _)| paths.iter().any(|p| crate::files::area_of(p) == *area))
+                .map(|(_, task)| task)
+                .collect();
+            let tasks = match tasks[..] {
+                [] => String::new(),
+                _ => format!("\n\n{}", tasks.join("\n")),
+            };
+            format!("## Summary\n\n{}.{tasks}{fixes}", p.title)
+        }
     }
 }
 
@@ -1005,6 +1050,13 @@ fn detail(now: Time, p: &Pr) -> PrDetailView {
         (_, Success, Approved) => "CLEAN",
         _ => "BLOCKED",
     };
+    let queued: Vec<crate::life::Item> = (p.number == 318)
+        .then(|| crate::life::Item {
+            kind: crate::life::ItemKind::Queued,
+            at_ms: now - QUEUED,
+        })
+        .into_iter()
+        .collect();
     let conversation = conversation(now, p);
     let checks = checks(now, p);
     let all = reviews(now, p);
@@ -1053,7 +1105,7 @@ fn detail(now: Time, p: &Pr) -> PrDetailView {
             state: Some(state.into()),
             mergeable: Some("MERGEABLE".into()),
             // Mine, in the merge queue while its group's checks run.
-            queue: (p.number == 318).then(|| QueueEntry {
+            queue: (!queued.is_empty()).then(|| QueueEntry {
                 position: 1,
                 state: "AWAITING_CHECKS".into(),
                 eta_secs: Some(300),
@@ -1095,6 +1147,8 @@ fn detail(now: Time, p: &Pr) -> PrDetailView {
             journey: Some(crate::life::JourneyFacts {
                 approvals_total: approvals.len() as u64,
                 approvals,
+                items_total: queued.len() as u64,
+                items: queued,
                 ..Default::default()
             }),
             reviews: all,
@@ -1110,40 +1164,6 @@ pub fn pr_view(now: Time, number: u64) -> PrView {
     let p = find(number);
     let body = body(p);
     let detail = detail(now, p);
-    let files = (p.number == 4812).then(|| {
-        let d = diff(now);
-        std::sync::Arc::new(FileList {
-            head_oid: head(4812),
-            base_ref: "main".into(),
-            total: d.files.len() as u64,
-            files: d
-                .files
-                .iter()
-                .map(|f| ChangedFile {
-                    path: f.path.clone(),
-                    additions: f.additions,
-                    deletions: f.deletions,
-                    change: Some(if f.status == crate::diff::FileStatus::Added {
-                        ChangeType::Added
-                    } else {
-                        ChangeType::Modified
-                    }),
-                })
-                .collect(),
-            fetched_at_ms: now.read(MIN),
-        })
-    });
-    let overlap = (p.state == PrState::Open).then(|| crate::overlap::ForPr {
-        base: "main".into(),
-        with: if p.number == 4812 {
-            vec![(pr(now, 4815), vec!["src/middleware/auth.rs".into()])]
-        } else {
-            vec![]
-        },
-        compared: 3,
-        not_known: 0,
-        complete: true,
-    });
     // A merged PR's landing, as the landed store holds it: the world holds
     // the last 24 hours.
     let landing = (p.state == PrState::Merged).then(|| {
@@ -1171,11 +1191,11 @@ pub fn pr_view(now: Time, number: u64) -> PrView {
         doc: std::sync::Arc::new(crate::markdown::Doc::parse(&body)),
         body,
         node_id: format!("PR_kwDO{number}"),
-        since_review: None,
+        since_review: changes::since_review(now, number),
         landing,
         detail: Some(detail),
-        files,
-        overlap,
+        files: changes::files(now, number).map(std::sync::Arc::new),
+        overlap: changes::overlap(now, number),
         summary: summary(now, p),
         checked: None,
         main_ci_time: None,
@@ -1191,11 +1211,13 @@ pub fn pr_view(now: Time, number: u64) -> PrView {
 pub const SNOOZED: [u64; 1] = [2214];
 
 /// The queue as the session derives it from the cache, with the PRs
-/// of `snoozed` apart (`next::split` keeps them so). With `follows`, what
-/// is followed and left its path is in it too (NEX-438).
+/// of `snoozed` and the issues of `snoozed_issues` apart (`next::split`
+/// keeps them so). With `follows`, what is followed and left its path is
+/// in it too (NEX-438).
 pub fn next(
     now: Time,
     snoozed: &std::collections::BTreeSet<u64>,
+    snoozed_issues: &crate::next::snooze::Snoozes,
     follows: &crate::follows::Choices,
 ) -> crate::next::Shown {
     use crate::next::{Inputs, Shown, Source, derive};
@@ -1227,7 +1249,7 @@ pub fn next(
                 .collect(),
             details,
             me: Some(ME.into()),
-            issues: Default::default(),
+            issues: issues::next_inputs(now),
             standings,
             followed: Some(std::sync::Arc::new(followed(now, follows))),
         },
@@ -1237,550 +1259,19 @@ pub fn next(
         .into_iter()
         .partition(|r| snoozed.contains(&r.pr.id.number));
     queue.rows = rows;
+    let (snoozed_issues, rows) = std::mem::take(&mut queue.issues)
+        .into_iter()
+        .partition(|r| crate::next::issues::holds(snoozed_issues, r));
+    queue.issues = rows;
     Shown {
         queue,
         snoozed,
-        ..Default::default()
-    }
-}
-
-// ---- #4812's diff ----
-
-/// `src/session.rs`, its first hunk: from commit 1.
-const SESSION_STRUCT: &str = "@@ -24 +24 @@ pub struct State {
- pub struct Session {
-     client: Arc<AuthClient>,
--    state: tokio::sync::Mutex<State>,
-+    state: tokio::sync::RwLock<State>,
-+    refresh: crate::lock::SingleFlight,
-     clock: Arc<dyn Clock>,
- }";
-
-/// `src/session.rs`, its second hunk: commit 2.
-const SESSION_TOKEN: &str = "@@ -80 +81 @@ impl Session {
-     pub async fn token(&self) -> Result<Token> {
--        let mut state = self.state.lock().await;
--        if !state.token.expired(self.clock.now()) {
--            return Ok(state.token.clone());
-+        if let Some(token) = self.fresh().await {
-+            return Ok(token);
-         }
--        let token = self.client.refresh(&state.refresh_token).await?;
-+        let _flight = self.refresh.acquire().await;
-+        // Another request may have refreshed while this one waited.
-+        if let Some(token) = self.fresh().await {
-+            return Ok(token);
-+        }
-+        let refresh_token = self.state.read().await.refresh_token.clone();
-+        let token = self.client.refresh(&refresh_token).await?;
-+        let mut state = self.state.write().await;
-         state.token = token.clone();
--        tracing::debug!(user = %state.user, \"token refreshed\");
-+        tracing::debug!(user = %state.user, \"token refreshed once\");
-         Ok(token)
-     }
-
--    pub fn user(&self) -> String {
--        self.state.blocking_lock().user.clone()
-+    /// The stored token, if it has not expired.
-+    async fn fresh(&self) -> Option<Token> {
-+        let state = self.state.read().await;
-+        (!state.token.expired(self.clock.now())).then(|| state.token.clone())
-+    }
-+
-+    pub async fn user(&self) -> String {
-+        self.state.read().await.user.clone()
-     }
- }";
-
-fn session_patch() -> String {
-    format!("{SESSION_STRUCT}\n{SESSION_TOKEN}")
-}
-
-const LIB_PATCH: &str = "@@ -6 +6 @@
- pub mod auth;
- pub mod clock;
-+pub mod lock;
- pub mod middleware;
- pub mod session;";
-
-const LOCK_PATCH: &str = "@@ -0 +1 @@
-+//! One token refresh in flight per session (#4779).
-+
-+use tokio::sync::{Mutex, MutexGuard};
-+
-+/// Lets one task refresh while the others wait for its token.
-+#[derive(Debug, Default)]
-+pub struct SingleFlight {
-+    inner: Mutex<()>,
-+}
-+
-+impl SingleFlight {
-+    pub fn new() -> Self {
-+        Self::default()
-+    }
-+
-+    /// Waits for the refresh in flight, if one runs. Hold the guard
-+    /// for the whole refresh: a waiter then reads the new token.
-+    pub async fn acquire(&self) -> MutexGuard<'_, ()> {
-+        self.inner.lock().await
-+    }
-+}";
-
-const AUTH_PATCH: &str = "@@ -40 +40 @@ pub async fn authenticate(
-     let claims = verify(&jwks, bearer)?;
-     let session = sessions.get(&claims.sub).await?;
--    let token = match session.cached_token() {
--        Some(t) if !t.expired(clock.now()) => t,
--        _ => {
--            let t = session.refresh().await?;
--            session.store(t.clone()).await;
--            t
--        }
--    };
-+    // The session refreshes, once for all waiting requests.
-+    let token = session.token().await?;
-+    tracing::trace!(user = %claims.sub, \"token ready\");
-     req.extensions_mut().insert(token);
-     Ok(next.run(req).await)
- }";
-
-const TEST_PATCH: &str = "@@ -0 +1 @@
-+use std::time::Duration;
-+
-+use api_gateway::session::Session;
-+use api_gateway::testing::{FakeIdp, FrozenClock};
-+
-+/// Two requests see the expired token at once: the IdP must see one
-+/// refresh, and both requests the same new token.
-+#[tokio::test]
-+async fn two_requests_refresh_once() {
-+    let idp = FakeIdp::slow(Duration::from_millis(50));
-+    let session = Session::expired(idp.client(), FrozenClock::at(1_000));
-+
-+    let (a, b) = tokio::join!(session.token(), session.token());
-+
-+    assert_eq!(a.unwrap(), b.unwrap());
-+    assert_eq!(idp.refreshes(), 1, \"token refreshed twice\");
-+}
-+
-+/// A refresh that fails lets the next request try again.
-+#[tokio::test]
-+async fn a_failed_refresh_is_not_kept() {
-+    let idp = FakeIdp::failing_once();
-+    let session = Session::expired(idp.client(), FrozenClock::at(1_000));
-+
-+    assert!(session.token().await.is_err());
-+    assert!(session.token().await.is_ok());
-+    assert_eq!(idp.refreshes(), 2);
-+}";
-
-/// A patch as GitHub sends it: each hunk head counts its lines, and
-/// an empty context line is one space.
-fn counted(raw: &str) -> String {
-    let mut out: Vec<String> = Vec::new();
-    let mut head: Option<(usize, String, String, String)> = None;
-    let (mut old, mut new) = (0, 0);
-    let close = |out: &mut Vec<String>,
-                 head: &mut Option<(usize, String, String, String)>,
-                 old: u64,
-                 new: u64| {
-        if let Some((at, a, c, rest)) = head.take() {
-            out[at] = format!("@@ -{a},{old} +{c},{new} @@{rest}");
-        }
-    };
-    for l in raw.trim_end_matches('\n').lines() {
-        if let Some(h) = l.strip_prefix("@@ -") {
-            close(&mut out, &mut head, old, new);
-            let (ranges, rest) = h.split_once(" @@").unwrap();
-            let (a, c) = ranges.split_once(" +").unwrap();
-            head = Some((out.len(), a.into(), c.into(), rest.into()));
-            (old, new) = (0, 0);
-            out.push(String::new());
-            continue;
-        }
-        let l = if l.is_empty() { " " } else { l };
-        match l.as_bytes()[0] {
-            b'+' => new += 1,
-            b'-' => old += 1,
-            b' ' => {
-                old += 1;
-                new += 1;
-            }
-            _ => panic!("not a patch line: {l:?}"),
-        }
-        out.push(l.to_owned());
-    }
-    close(&mut out, &mut head, old, new);
-    out.join("\n")
-}
-
-/// Lines added and removed by `raw`.
-fn counts(raw: &str) -> (u64, u64) {
-    let patch = counted(raw);
-    let n = |c: char| patch.lines().filter(|l| l.starts_with(c)).count() as u64;
-    (n('+'), n('-'))
-}
-
-/// The new-side line of the first line that holds `needle`, and the
-/// diff hunk GitHub sends with a comment on it: its hunk up to there.
-fn at_line(raw: &str, needle: &str) -> (u64, String) {
-    let patch = counted(raw);
-    let mut hunk: Vec<&str> = Vec::new();
-    let mut new = 0;
-    for l in patch.lines() {
-        if let Some(h) = l.strip_prefix("@@ -") {
-            let plus = h.split(' ').nth(1).unwrap();
-            new = plus[1..].split(',').next().unwrap().parse::<u64>().unwrap() - 1;
-            hunk = vec![l];
-            continue;
-        }
-        hunk.push(l);
-        if !l.starts_with('-') {
-            new += 1;
-            if l.contains(needle) {
-                return (new, hunk.join("\n"));
-            }
-        }
-    }
-    panic!("{needle} is not in the patch")
-}
-
-/// #4812's diff, its files by path, as GitHub sends them.
-pub fn diff(now: Time) -> crate::diff::PrDiff {
-    use crate::diff::{FileDiff, FileStatus};
-    let file = |path: &str, status: &str, raw: &str| {
-        let (additions, deletions) = counts(raw);
-        FileDiff {
-            path: path.into(),
-            previous_path: None,
-            status: FileStatus::parse(status),
-            additions,
-            deletions,
-            patch: Some(counted(raw)),
-            blob_oid: Some(sha(path)),
-        }
-    };
-    let files = vec![
-        file("src/lib.rs", "modified", LIB_PATCH),
-        file("src/lock.rs", "added", LOCK_PATCH),
-        file("src/middleware/auth.rs", "modified", AUTH_PATCH),
-        file("src/session.rs", "modified", &session_patch()),
-        file("tests/refresh.rs", "added", TEST_PATCH),
-    ];
-    crate::diff::PrDiff {
-        head_oid: head(4812),
-        base_oid: landing_oid(REBASED),
-        base_ref: Some("main".into()),
-        files_total: files.len() as u64,
-        files,
-        fetched_at_ms: now.read(MIN),
-        blob_oids_known: true,
+        snoozed_issues,
     }
 }
 
 /// The order the viewer keeps for diffs (`O`): the largest file first.
 pub const ORDER: crate::diff::order::Order = crate::diff::order::Order::Largest;
-
-/// GitHub's Viewed marks of #4812: I looked at the test.
-pub fn viewed(now: Time) -> crate::diff::ViewedFiles {
-    use crate::diff::Viewed;
-    crate::diff::ViewedFiles {
-        head_oid: head(4812),
-        files: diff(now)
-            .files
-            .iter()
-            .map(|f| {
-                let v = if f.path.starts_with("tests") {
-                    Viewed::Viewed
-                } else {
-                    Viewed::Unviewed
-                };
-                (f.path.clone(), v)
-            })
-            .collect(),
-        complete: true,
-        fetched_at_ms: now.read(MIN),
-    }
-}
-
-/// Syntax colour of each line of #4812's diff, as the session sends
-/// it: each hunk's lines coloured in order.
-pub fn colours(now: Time, paths: &[String]) -> Vec<(String, Vec<crate::syntax::LineColours>)> {
-    diff(now)
-        .files
-        .iter()
-        .filter(|f| paths.contains(&f.path))
-        .filter_map(|f| {
-            let hunks = crate::diff::parse_patch(f.patch.as_deref()?).ok()?;
-            let texts: Vec<&str> = hunks
-                .iter()
-                .flat_map(|h| &h.lines)
-                .map(|l| l.text.as_str())
-                .collect();
-            Some((f.path.clone(), crate::syntax::colour_text(&f.path, &texts)?))
-        })
-        .collect()
-}
-
-/// #4812's size: its diff's.
-fn diff_size() -> (u64, u64, u64) {
-    // The sizes do not depend on when the diff was read.
-    let d = diff(Time::film(0));
-    (
-        d.files.iter().map(|f| f.additions).sum(),
-        d.files.iter().map(|f| f.deletions).sum(),
-        d.files.len() as u64,
-    )
-}
-
-// ---- #4812's x-ray ----
-
-/// The landing #4812 was rebased on, 20 h ago.
-const REBASED: u64 = 4798;
-/// #4812's force push: the rebase, a few minutes after `REBASED` landed.
-const FORCE_PUSHED: i64 = 20 * HOUR + 5 * MIN;
-
-pub fn commit_oid(n: u64) -> String {
-    if n == 4 {
-        head(4812)
-    } else {
-        sha(&format!("4812 commit {n}"))
-    }
-}
-
-/// #4812's commits, oldest first: headline, authored and committed
-/// ago, and the files each changed with their patches. Together they
-/// are the PR's diff. Commits 1 and 2 were rebased at the force push.
-#[allow(clippy::type_complexity)]
-fn commits_4812() -> Vec<(
-    &'static str,
-    i64,
-    i64,
-    Vec<(&'static str, &'static str, String)>,
-)> {
-    vec![
-        (
-            "Add a single-flight lock for session refresh",
-            2 * DAY + 40 * MIN,
-            FORCE_PUSHED,
-            vec![
-                ("src/lib.rs", "modified", LIB_PATCH.into()),
-                ("src/lock.rs", "added", LOCK_PATCH.into()),
-                ("src/session.rs", "modified", SESSION_STRUCT.into()),
-            ],
-        ),
-        (
-            "Hold the session lock only while the token is read",
-            2 * DAY + 15 * MIN,
-            FORCE_PUSHED,
-            vec![("src/session.rs", "modified", SESSION_TOKEN.into())],
-        ),
-        (
-            "Add a test for two refreshes at once",
-            3 * HOUR,
-            3 * HOUR,
-            vec![("tests/refresh.rs", "added", TEST_PATCH.into())],
-        ),
-        (
-            "Let the session refresh for the auth middleware",
-            12 * MIN,
-            12 * MIN,
-            vec![("src/middleware/auth.rs", "modified", AUTH_PATCH.into())],
-        ),
-    ]
-}
-
-/// #4812's branch, as the host's push events give it: created with
-/// v1, rebased (v2), then two pushes. The x-ray and activity read it.
-fn pushes_4812() -> Vec<(i64, &'static str, Option<String>, String)> {
-    vec![
-        (2 * DAY + MIN, "branch_creation", None, reviewed_head(4812)),
-        (
-            FORCE_PUSHED,
-            "force_push",
-            Some(reviewed_head(4812)),
-            commit_oid(2),
-        ),
-        (3 * HOUR, "push", Some(commit_oid(2)), commit_oid(3)),
-        (12 * MIN, "push", Some(commit_oid(3)), commit_oid(4)),
-    ]
-}
-
-pub fn xray(now: Time) -> crate::xray::Stored {
-    use crate::xray::versions::{
-        BranchEvents, BranchPush, CiState as Cs, CommitFacts, EventKind, Facts, MyReview, PushKind,
-        Review, ReviewState, TimelineEvent,
-    };
-    use crate::xray::{Commit, CommitFile, CommitFiles, CommitList, LineCounts, Stored};
-    let commits = commits_4812();
-    let mut list = CommitList {
-        head_oid: head(4812),
-        commits: commits
-            .iter()
-            .enumerate()
-            .map(|(i, (headline, authored, committed, files))| {
-                let (additions, deletions) = files.iter().fold((0, 0), |(a, d), f| {
-                    let (fa, fd) = counts(&f.2);
-                    (a + fa, d + fd)
-                });
-                Commit {
-                    oid: commit_oid(i as u64 + 1),
-                    headline: (*headline).into(),
-                    author_name: Some("Max Ochre".into()),
-                    author_login: Some(MAX.into()),
-                    authored_at_ms: Some(now - *authored),
-                    committed_at_ms: now - *committed,
-                    additions,
-                    deletions,
-                    changed_files: Some(files.len() as u64),
-                    facts: Some(CommitFacts {
-                        // The last push met main's red test.
-                        ci: Some(if i == 3 { Cs::Failure } else { Cs::Success }),
-                        parent_count: 1,
-                        first_parent: Some(if i == 0 {
-                            landing_oid(REBASED)
-                        } else {
-                            commit_oid(i as u64)
-                        }),
-                    }),
-                }
-            })
-            .collect(),
-        total: commits.len() as u64,
-        fetched_at_ms: now.read(MIN),
-        versions: None,
-    };
-    let files = commits
-        .iter()
-        .enumerate()
-        .map(|(i, c)| {
-            (
-                commit_oid(i as u64 + 1),
-                CommitFiles {
-                    files: c
-                        .3
-                        .iter()
-                        .map(|(path, status, raw)| {
-                            let (additions, deletions) = counts(raw);
-                            CommitFile {
-                                path: (*path).into(),
-                                previous_path: None,
-                                status: crate::diff::FileStatus::parse(status),
-                                lines: Some(LineCounts {
-                                    additions,
-                                    deletions,
-                                }),
-                                patch: None,
-                            }
-                        })
-                        .collect(),
-                    complete: true,
-                    fetched_at_ms: now.read(MIN),
-                    patches: false,
-                },
-            )
-        })
-        .collect();
-    let reviews: Vec<Review> = reviews_4812()
-        .into_iter()
-        .enumerate()
-        .map(|(i, (who, ago, commit))| Review {
-            id: format!("PRR_{}", i + 1),
-            author: Some(who.into()),
-            state: ReviewState::Commented,
-            submitted_at_ms: Some(now - ago),
-            commit: Some(commit),
-        })
-        .collect();
-    let facts = Facts {
-        base_oid: landing_oid(REBASED),
-        base_ref: None,
-        opened_at_ms: now - find(4812).opened,
-        events: vec![TimelineEvent {
-            id: "HRFPE_1".into(),
-            kind: EventKind::HeadForcePush,
-            at_ms: now - FORCE_PUSHED,
-            actor: Some(MAX.into()),
-            before: Some(reviewed_head(4812)),
-            before_headline: Some(commits[1].0.into()),
-            before_ci: Some(Cs::Success),
-            after: Some(commit_oid(2)),
-            after_ci: Some(Cs::Success),
-            from_ref: None,
-            to_ref: None,
-            automatic: false,
-        }],
-        events_listed: 1,
-        events_total: 1,
-        reviews_listed: reviews.len() as u64,
-        reviews_total: reviews.len() as u64,
-        reviews,
-    };
-    let mine = MyReview::At {
-        oid: reviewed_head(4812),
-        at_ms: now - DAY,
-    };
-    let branch = BranchEvents {
-        covered_from_ms: now - 90 * DAY,
-        covered_to_ms: now.read(40_000),
-        pushes: pushes_4812()
-            .into_iter()
-            .map(|(ago, kind, before, after)| BranchPush {
-                at_ms: now - ago,
-                kind: match kind {
-                    "branch_creation" => PushKind::Created,
-                    "force_push" => PushKind::ForcePush,
-                    _ => PushKind::Push,
-                },
-                before,
-                after,
-                actor: Some(MAX.into()),
-            })
-            .collect(),
-    };
-    let versions = crate::xray::Versions::derive(&list, &facts, Some(&branch), &mine);
-    list.versions = Some(facts);
-    use crate::xray::compare::Step;
-    let step = |raw: &[&str]| {
-        let (additions, deletions) = raw
-            .iter()
-            .map(|r| counts(r))
-            .fold((0, 0), |(a, d), (x, y)| (a + x, d + y));
-        Step::Size {
-            additions,
-            deletions,
-            files: raw.len(),
-            not_counted: 0,
-        }
-    };
-    // v1 to v2: the rebase also changed commit 2. Only this step is
-    // not one of the PR's patches: the patch between v1's and v2's
-    // own changes.
-    const AMENDED: &str = "@@ -88 +88 @@
--        let token = self.client.refresh(&state.refresh_token).await?;
--        let mut state = self.state.write().await;
--        state.token = token.clone();
-+        let refresh_token = self.state.read().await.refresh_token.clone();
-+        let token = self.client.refresh(&refresh_token).await?;
-+        let mut state = self.state.write().await;
-+        state.token = token.clone();
-+        tracing::debug!(user = %state.user, \"token refreshed once\");
-+    }
-+";
-    Stored {
-        left: Default::default(),
-        steps: [
-            ((reviewed_head(4812), commit_oid(2)), step(&[AMENDED])),
-            ((commit_oid(2), commit_oid(3)), step(&[TEST_PATCH])),
-            ((commit_oid(3), commit_oid(4)), step(&[AUTH_PATCH])),
-        ]
-        .into(),
-        commits: Some(list),
-        versions: Some(versions),
-        files,
-    }
-}
 
 // ---- followed ----
 
@@ -1797,21 +1288,39 @@ pub fn followed(now: Time, choices: &crate::follows::Choices) -> crate::followed
         .collect();
     let rows = (crate::follows::set(&mine, choices).into_iter())
         .filter_map(|(key, follow, _)| {
-            let Key::Pr(id) = key else {
-                return None;
+            let (what, repo, standing, fix_row) = match key {
+                Key::Pr(id) => {
+                    let p = (PRS.iter())
+                        .find(|p| p.number == id.number && repo_id(p.repo) == id.repo_db_id)?;
+                    let view = pr_view(now, p.number);
+                    (
+                        What::Pr(id, Some(Box::new(view.summary))),
+                        p.repo,
+                        view.standing,
+                        None,
+                    )
+                }
+                // An issue stands where its fix does.
+                Key::Issue(id) => {
+                    let i = issues::held(&id)?;
+                    let stored = Box::new(issues::stored(now, i));
+                    (
+                        What::Issue(id, Some(stored)),
+                        i.repo,
+                        issues::standing(now, i),
+                        i.fix.map(|n| Box::new(pr_view(now, n).summary)),
+                    )
+                }
             };
-            let p =
-                (PRS.iter()).find(|p| p.number == id.number && repo_id(p.repo) == id.repo_db_id)?;
-            let view = pr_view(now, p.number);
             Some(FollowedRow {
-                what: What::Pr(id, Some(Box::new(view.summary.clone()))),
-                repo: full(p.repo),
+                what,
+                repo: full(repo),
                 follow,
                 past_end: false,
-                standing: view.standing,
+                standing,
                 title: None,
                 waits: None,
-                fix_row: None,
+                fix_row,
             })
         })
         .collect();
@@ -1972,6 +1481,20 @@ fn release(p: &Pr) -> Release {
     }
 }
 
+/// When the first release that holds `p` was published: how long ago.
+fn released(p: &Pr) -> Option<i64> {
+    match release(p) {
+        Release::Tag { name, .. } => Some(match name.as_str() {
+            "v2.14.0" => 130 * MIN,
+            "v5.3.1" => 210 * MIN,
+            "v3.42.0" => 5 * HOUR,
+            "v1.18.0" => 17 * HOUR,
+            other => panic!("{other} is not a release of the world"),
+        }),
+        _ => None,
+    }
+}
+
 /// The workflows each landing runs, with how long each took. Tests'
 /// time varies by landing.
 fn workflows(number: u64) -> [(&'static str, i64); 4] {
@@ -2064,7 +1587,7 @@ fn landed_row(now: Time, landing: usize) -> LandedRow {
     let mut checks: Vec<String> = runs.iter().map(|r| r.name.clone()).collect();
     checks.sort();
     LandedRow {
-        closes: Vec::new(),
+        closes: issues::closes(number),
         followed: None,
         reverted_at_ms: None,
         repo: full(p.repo),
@@ -2085,7 +1608,7 @@ fn landed_row(now: Time, landing: usize) -> LandedRow {
         release: release(p),
         seq: Some(10_000 - p.upd / MIN),
         rewritten: false,
-        released_after_ms: None,
+        released_after_ms: released(p).map(|ago| p.upd - ago),
         fetched_at_ms: now - p.upd + 20_000,
         red: if red(number) {
             red_tests(now, number)
@@ -2127,8 +1650,9 @@ fn landed_row(now: Time, landing: usize) -> LandedRow {
     }
 }
 
-/// Each workflow on each repo's main over the window, from the runs.
-fn health(now: Time, rows: &[LandedRow]) -> crate::landed::health::Health {
+/// Each workflow on the main of each of `repos` over the window, from the
+/// runs.
+fn health(now: Time, rows: &[LandedRow], repos: &[&str]) -> crate::landed::health::Health {
     use crate::landed::health::{Check, Health, Now, Point, run_mark};
     let points: Vec<Point> = rows
         .iter()
@@ -2138,9 +1662,12 @@ fn health(now: Time, rows: &[LandedRow]) -> crate::landed::health::Health {
             landed_at_ms: r.landed_at_ms,
         })
         .collect();
-    let runs: Vec<_> = (0..rows.len()).map(|i| workflow_runs(now, i)).collect();
+    let landing = |oid: &str| LANDINGS.iter().position(|n| landing_oid(*n) == oid);
+    let runs: Vec<_> = (rows.iter())
+        .filter_map(|r| Some(workflow_runs(now, landing(&r.oid)?)))
+        .collect();
     let mut checks = Vec::new();
-    for repo in REPOS {
+    for repo in repos {
         for (name, _) in workflows(0) {
             // Oldest first.
             let marks = (0..rows.len())
@@ -2182,14 +1709,47 @@ fn red_tip(now: Time) -> LandedRow {
     landing_of(now, *LANDINGS.iter().find(|n| red(**n)).unwrap())
 }
 
-pub fn landed(now: Time) -> Feed {
+/// The repos of my world that `scope` holds, and how many it hides.
+fn in_scope(scope: &Active) -> (Vec<&'static str>, usize) {
+    let (held, hid): (Vec<_>, Vec<_>) = (REPOS.into_iter()).partition(|r| scope.holds(&full(r)));
+    (held, hid.len())
+}
+
+/// The red default branches of the repos in `scope`: api-gateway's.
+fn red_mains(now: Time, scope: &Active) -> Vec<crate::ci::BranchRow> {
+    (Some(red_tip(now)).into_iter())
+        .filter(|tip| scope.holds(&tip.repo))
+        .map(|tip| crate::ci::BranchRow {
+            tip,
+            newer: 0,
+            red_since: crate::ci::RedSince::Commit {
+                oid: landing_oid(4790),
+                at_ms: Some(now - find(4790).upd),
+            },
+        })
+        .collect()
+}
+
+/// What landed in the last day, under `scope` as the session reads it:
+/// only its repos, and of their landings only its people's.
+pub fn landed(now: Time, scope: &Active) -> Feed {
     use crate::landed::{HOUR_MS, Hour, Hours, Took};
+    let (repos, outside) = in_scope(scope);
     // The window moves with now: a landing leaves it when it is a day old.
     let since_ms = now.ms() - DAY;
-    let rows: Vec<LandedRow> = (0..LANDINGS.len())
+    let (rows, others): (Vec<LandedRow>, Vec<LandedRow>) = (0..LANDINGS.len())
         .map(|i| landed_row(now, i))
-        .filter(|r| r.landed_at_ms >= since_ms)
-        .collect();
+        .filter(|r| r.landed_at_ms >= since_ms && scope.holds(&r.repo))
+        .partition(|r| {
+            let author = r.author_login.as_deref();
+            let who = Who {
+                actor: r.actor_login.as_deref(),
+                ..Who::author(author, kind(author.unwrap_or_default()))
+            };
+            scope
+                .scope()
+                .is_none_or(|s| s.holds_who(People::LANDED, who))
+        });
     let first_ms = since_ms.div_euclid(HOUR_MS) * HOUR_MS;
     let mut hours = vec![
         Hour {
@@ -2217,19 +1777,12 @@ pub fn landed(now: Time) -> Feed {
                 .collect()
         },
         main: crate::landed::MainState {
-            red: vec![crate::ci::BranchRow {
-                tip: red_tip(now),
-                newer: 0,
-                red_since: crate::ci::RedSince::Commit {
-                    oid: landing_oid(4790),
-                    at_ms: Some(now - find(4790).upd),
-                },
-            }],
-            repos: REPOS.len() as u64,
+            red: red_mains(now, scope),
+            repos: repos.len() as u64,
             unknown: 0,
         },
         hours: Hours { first_ms, hours },
-        health: std::sync::Arc::new(health(now, &rows)),
+        health: std::sync::Arc::new(health(now, &rows, &repos)),
         ..Default::default()
     };
     Feed {
@@ -2238,7 +1791,9 @@ pub fn landed(now: Time) -> Feed {
         rows,
         facts: Some(facts),
         since_ms,
-        repos: REPOS.len() as u64,
+        outside: outside as u64,
+        commits_outside: others.len() as u64,
+        repos: repos.len() as u64,
         failing: 0,
         releases_failing: 0,
         unsynced: 0,
@@ -2318,21 +1873,92 @@ pub fn jobs(now: Time, run_id: u64) -> Option<Vec<crate::rerun::JobInfo>> {
     })
 }
 
-/// The log of a failed `test (linux)` job: the TLS bump broke a test.
-/// Its times fill the job, from its start.
-/// The log of a failed job. `None`: the world holds no log for it
-/// (only the failed test jobs of the red landings have one).
+/// How a failed `test (linux)` job of api-gateway ended: the versions it
+/// built, and the test that failed with what it printed.
+struct Broken {
+    crates: [(&'static str, &'static str); 5],
+    test: &'static str,
+    /// Where it panicked, and the panic's message.
+    at: &'static str,
+    said: [&'static str; 3],
+}
+
+/// Main since #4790: the TLS bump refuses the cert of #4801's test.
+const MAIN_BROKEN: Broken = Broken {
+    crates: [
+        ("rustls", "0.24.1"),
+        ("tokio-rustls", "0.27.0"),
+        ("hyper-rustls", "0.28.2"),
+        ("axum", "0.8.4"),
+        ("api-gateway", "2.14.0"),
+    ],
+    test: "client::tls::tests::accepts_a_rotated_cert",
+    at: "src/client/tls.rs:91:9",
+    said: [
+        "assertion `left == right` failed: handshake with the rotated cert",
+        "  left: Err(InvalidCertificate(UnsupportedSignatureAlgorithm))",
+        " right: Ok(())",
+    ],
+};
+
+/// #4812: its last push made the auth middleware wait for the session's
+/// refresh, so one slow IdP holds each request. My comment on
+/// `src/session.rs` says so. Its branch is older than the TLS bump.
+const BROKEN_4812: Broken = Broken {
+    crates: [
+        ("rustls", "0.23.12"),
+        ("tokio-rustls", "0.26.2"),
+        ("hyper-rustls", "0.27.7"),
+        ("axum", "0.8.4"),
+        ("api-gateway", "2.13.2"),
+    ],
+    test: "middleware::auth::tests::a_slow_idp_does_not_hold_other_requests",
+    at: "src/middleware/auth.rs:118:9",
+    said: [
+        "assertion `left == right` failed: the second request waited for the refresh",
+        "  left: 504",
+        " right: 200",
+    ],
+};
+
+/// The tests of `src/cors.rs`: #4809 changed them, and no other commit
+/// with a log has its change.
+fn cors_tests(number: u64) -> &'static [&'static str] {
+    match number {
+        4809 => &[
+            "cors::tests::only_the_origins_of_the_config_are_allowed",
+            "cors::tests::admin_routes_allow_the_console_only",
+        ],
+        _ => &["cors::tests::every_origin_is_allowed"],
+    }
+}
+
+/// The log of a failed job: of a red landing's tests, or of #4812's.
+/// `None`: the world holds no log for it.
 pub fn log(now: Time, job_id: u64) -> Option<crate::ci::JobLog> {
+    let failed = find(4812);
+    if let Some(c) = (checks(now, failed).iter()).find(|c| c.key == format!("run:{job_id}")) {
+        let (start, end) = (c.started_at_ms?, c.completed_at_ms?);
+        return (c.conclusion.as_deref() == Some("FAILURE"))
+            .then(|| test_log(start, end, &BROKEN_4812, cors_tests(4812)));
+    }
     let (landing, workflow) = run_of(job_id / 10)?;
-    let number = LANDINGS[landing];
-    if !(workflow == 0 && job_id % 10 == 1 && red(number)) {
+    if !(workflow == 0 && job_id % 10 == 1 && red(LANDINGS[landing])) {
         return None;
     }
     let job = jobs(now, job_id / 10)?.remove(0);
-    let (start, end) = (
-        job.started_at_ms.unwrap() / 1000,
-        job.completed_at_ms.unwrap() / 1000,
-    );
+    Some(test_log(
+        job.started_at_ms?,
+        job.completed_at_ms?,
+        &MAIN_BROKEN,
+        cors_tests(LANDINGS[landing]),
+    ))
+}
+
+/// The log of a `cargo test` job that failed. Its times fill the job, from
+/// its start.
+fn test_log(start_ms: i64, end_ms: i64, broken: &Broken, cors: &[&str]) -> crate::ci::JobLog {
+    let (start, end) = (start_ms / 1000, end_ms / 1000);
     // The build takes what the other steps leave.
     let build = end - start - 12;
     let mut t = start;
@@ -2346,7 +1972,8 @@ pub fn log(now: Time, job_id: u64) -> Option<crate::ci::JobLog> {
         ));
     };
     at("##[group]Run actions/checkout@v4", 0);
-    at("Syncing repository: ochre-labs/api-gateway", 1);
+    let repo = full("api-gateway");
+    at(&format!("Syncing repository: {repo}"), 1);
     at("##[endgroup]", 2);
     at("##[group]Run actions/cache@v4", 0);
     at(
@@ -2359,13 +1986,7 @@ pub fn log(now: Time, job_id: u64) -> Option<crate::ci::JobLog> {
         "[command]/home/runner/.cargo/bin/cargo test --locked --all-features",
         0,
     );
-    let crates = [
-        ("rustls", "0.24.1"),
-        ("tokio-rustls", "0.27.0"),
-        ("hyper-rustls", "0.28.2"),
-        ("reqwest", "0.13.1"),
-        ("api-gateway", "2.14.0"),
-    ];
+    let crates = broken.crates;
     for (c, v) in crates {
         at(
             &format!("   Compiling {c} v{v}"),
@@ -2385,39 +2006,33 @@ pub fn log(now: Time, job_id: u64) -> Option<crate::ci::JobLog> {
         1,
     );
     at("", 0);
-    let tests = [
+    let failed = broken.test;
+    let mut tests = vec![
         "auth::jwks::tests::caches_keys_for_ten_minutes",
         "auth::jwks::tests::refetches_on_unknown_kid",
         "client::retry::tests::backs_off_on_503",
         "client::tls::tests::loads_the_pem_bundle",
         "client::tls::tests::rejects_an_expired_cert",
-        "client::tls::tests::accepts_a_rotated_cert",
-        "cors::tests::admin_routes_allow_the_console_only",
-        "session::tests::refresh_keeps_the_user",
+        failed,
     ];
-    let failed = "client::tls::tests::accepts_a_rotated_cert";
+    tests.extend(cors);
+    tests.extend([
+        "limits::window::tests::a_window_starts_again",
+        "session::tests::refresh_keeps_the_user",
+    ]);
     at(&format!("running {} tests", tests.len()), 0);
-    for name in tests {
-        let r = if name == failed { "FAILED" } else { "ok" };
+    for name in &tests {
+        let r = if *name == failed { "FAILED" } else { "ok" };
         at(&format!("test {name} ... {r}"), 0);
     }
     at("", 2);
     at("failures:", 0);
     at("", 0);
     at(&format!("---- {failed} stdout ----"), 0);
-    at(
-        &format!("thread '{failed}' panicked at src/client/tls.rs:91:9:"),
-        0,
-    );
-    at(
-        "assertion `left == right` failed: handshake with the rotated cert",
-        0,
-    );
-    at(
-        "  left: Err(InvalidCertificate(UnsupportedSignatureAlgorithm))",
-        0,
-    );
-    at(" right: Ok(())", 0);
+    at(&format!("thread '{failed}' panicked at {}:", broken.at), 0);
+    for said in broken.said {
+        at(said, 0);
+    }
     at(
         "note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace",
         0,
@@ -2440,17 +2055,22 @@ pub fn log(now: Time, job_id: u64) -> Option<crate::ci::JobLog> {
     at("##[group]Post job cleanup.", 1);
     assert_eq!(t, end, "the log ends when its job does");
     let text = lines.join("\r\n") + "\r\n";
-    Some(crate::ci::JobLog {
+    crate::ci::JobLog {
         total: text.len() as u64,
         bytes: text.into_bytes(),
         start: 0,
-    })
+    }
 }
 
 // ---- :ci ----
 
-pub fn board(now: Time) -> crate::ci::CiBoard {
+/// The board under `scope`: my PRs it holds, and the branches of its
+/// repos.
+pub fn board(now: Time, scope: &Active) -> crate::ci::CiBoard {
     use crate::ci::{BoardRow, BranchRow, CiBoard, QueueRow, RedSince};
+    let (repos, outside) = in_scope(scope);
+    let (held, hid): (Vec<u64>, Vec<u64>) =
+        (MINE.into_iter()).partition(|n| scope.scope().is_none_or(|s| s.holds_pr(&pr(now, *n))));
     let mine = |n: u64| {
         let p = find(n);
         BoardRow {
@@ -2461,41 +2081,40 @@ pub fn board(now: Time) -> crate::ci::CiBoard {
     };
     CiBoard {
         // My PRs that are not green: #4815 runs.
-        mine: MINE
-            .iter()
+        mine: (held.iter())
             .filter(|n| find(**n).ci != Success)
             .map(|n| mine(*n))
             .collect(),
         mine_sync: Some(synced(now)),
-        mine_total: MINE.len(),
+        mine_total: held.len(),
         mine_unknown: 0,
-        red: vec![BranchRow {
-            tip: red_tip(now),
-            newer: 0,
-            red_since: RedSince::Commit {
-                oid: landing_oid(4790),
-                at_ms: Some(now - find(4790).upd),
-            },
-        }],
-        retried: vec![BranchRow {
-            tip: landing_of(now, RETRIED),
-            newer: 0,
-            red_since: RedSince::Unknown,
-        }],
-        branches: REPOS.len(),
+        red: red_mains(now, scope),
+        retried: (Some(landing_of(now, RETRIED)).into_iter())
+            .filter(|tip| scope.holds(&tip.repo))
+            .map(|tip| BranchRow {
+                tip,
+                newer: 0,
+                red_since: RedSince::Unknown,
+            })
+            .collect(),
+        branches: repos.len(),
         branches_unknown: 0,
         quiet: Vec::new(),
         landed_synced_at_ms: Some(now.read(MIN)),
         branch_synced_at_ms: Default::default(),
         failing_repos: 0,
         unsynced_repos: 0,
-        queue: vec![QueueRow {
-            pr: pr(now, 318),
-            entry: detail(now, find(318)).merge.unwrap().queue.unwrap(),
-            read_at_ms: now.read(MIN),
-        }],
-        outside: 0,
-        mine_outside: 0,
+        queue: (held.iter())
+            .filter_map(|n| {
+                Some(QueueRow {
+                    pr: pr(now, *n),
+                    entry: detail(now, find(*n)).merge?.queue?,
+                    read_at_ms: now.read(MIN),
+                })
+            })
+            .collect(),
+        outside,
+        mine_outside: hid.len(),
     }
 }
 
@@ -2503,8 +2122,8 @@ pub fn board(now: Time) -> crate::ci::CiBoard {
 
 /// What the cache's full-text search finds for `lock`: the PRs whose
 /// title, body or comments hold the word, and the landed commits whose
-/// headline does.
-pub fn found(now: Time) -> crate::search::Found {
+/// headline does. Under `scope`, only its repos' and its people's.
+pub fn found(now: Time, scope: &Active) -> crate::search::Found {
     use crate::search::{CommitHit, Field, Found, Hit, Part, Snippet};
     let snip = |parts: &[(&str, bool)], cut_start| Snippet {
         parts: parts
@@ -2581,7 +2200,18 @@ pub fn found(now: Time) -> crate::search::Found {
         hit(301, Field::Title, title(301), None),
     ];
     let commits = vec![commit(4772), commit(301)];
+    let (hits, hits_outside): (Vec<_>, Vec<_>) =
+        (hits.into_iter()).partition(|h| scope.scope().is_none_or(|s| s.holds_pr(&h.pr)));
+    let (commits, commits_outside): (Vec<_>, Vec<_>) = commits.into_iter().partition(|c| {
+        scope.scope().is_none_or(|s| {
+            let author = c.author.as_deref();
+            let who = Who::author(author, kind(author.unwrap_or_default()));
+            s.holds(&c.repo) && s.holds_who(People::SEARCH, who)
+        })
+    });
     Found {
+        outside: hits_outside.len(),
+        commits_outside: commits_outside.len(),
         total: hits.len(),
         hits,
         commits_total: commits.len(),
@@ -2594,7 +2224,6 @@ pub fn found(now: Time) -> crate::search::Found {
             unread: 0,
             failing: 0,
         },
-        ..Default::default()
     }
 }
 
@@ -2630,28 +2259,12 @@ fn events() -> Vec<(
         ));
     }
     for p in PRS {
-        let first = sha(&format!("first head {}", p.number));
-        let pushes = match p.number {
-            4812 => pushes_4812(),
-            1204 => vec![
-                (p.opened + MIN, "branch_creation", None, reviewed_head(1204)),
-                (p.pushed, "push", Some(reviewed_head(1204)), head(1204)),
-            ],
-            // Mine, after the changes asked for.
-            9935 => vec![
-                (p.opened + MIN, "branch_creation", None, first.clone()),
-                (p.pushed, "force_push", Some(first), head(9935)),
-            ],
-            _ if p.state == PrState::Merged => {
+        let pushes = match p.state {
+            PrState::Merged => {
+                let first = sha(&format!("first head {}", p.number));
                 vec![(p.opened + MIN, "branch_creation", None, first)]
             }
-            _ if p.pushed == p.opened => {
-                vec![(p.opened + MIN, "branch_creation", None, head(p.number))]
-            }
-            _ => vec![
-                (p.opened + MIN, "branch_creation", None, first.clone()),
-                (p.pushed, "push", Some(first), head(p.number)),
-            ],
+            _ => changes::pushes(p),
         };
         for (ago, kind, before, after) in pushes {
             out.push((p, kind, p.author, ago, before, after));
@@ -2662,13 +2275,16 @@ fn events() -> Vec<(
     out
 }
 
-pub fn activity(now: Time) -> crate::events::Feed {
+/// My world's activity, under `scope` as the session reads it: only its
+/// repos, and of their events only its people's.
+pub fn activity(now: Time, scope: &Active) -> crate::events::Feed {
     use crate::events::{EventRecord, Feed, FeedRow, HIDDEN_KINDS, Looks, Mark};
+    let (repos, outside) = in_scope(scope);
     let all = events();
     // The store's order is the events' order; my last look was 1 h ago.
     let looked = now - HOUR;
     let cursor = all.iter().filter(|e| now - e.3 < looked).count() as i64;
-    let mut rows: Vec<FeedRow> = all
+    let rows: Vec<FeedRow> = all
         .iter()
         .enumerate()
         .map(|(i, (p, what, who, ago, before, after))| {
@@ -2712,7 +2328,29 @@ pub fn activity(now: Time) -> crate::events::Feed {
         .collect();
     // The window moves with now; each event keeps its key.
     let since_ms = now.ms() - crate::events::DEFAULT_SINCE.as_millis() as i64;
-    rows.retain(|r| r.event.occurred_at_ms >= since_ms);
+    let (mut rows, others): (Vec<_>, Vec<_>) = (rows.into_iter())
+        .filter(|r| r.event.occurred_at_ms >= since_ms && scope.holds(&r.repo))
+        .partition(|r| {
+            let who = Who {
+                author: None,
+                actor: r.event.actor_login.as_deref(),
+                kind: r.event.actor_kind,
+                labels: Labels::NONE,
+            };
+            scope
+                .scope()
+                .is_none_or(|s| s.holds_who(People::EVENTS, who))
+        });
+    let others: Vec<FeedRow> = (others.into_iter())
+        .filter(|r| !HIDDEN_KINDS.contains(&r.event.kind.as_str()))
+        .collect();
+    // Leaving the feed moves a repo's mark only up to the first new event
+    // that the scope hides.
+    let mut hid: BTreeMap<u64, i64> = BTreeMap::new();
+    for r in others.iter().filter(|r| r.new) {
+        let first = hid.entry(r.event.repo_db_id).or_insert(r.seq);
+        *first = r.seq.min(*first);
+    }
     let hidden = rows
         .iter()
         .filter(|r| HIDDEN_KINDS.contains(&r.event.kind.as_str()))
@@ -2720,15 +2358,15 @@ pub fn activity(now: Time) -> crate::events::Feed {
     rows.retain(|r| !HIDDEN_KINDS.contains(&r.event.kind.as_str()));
     rows.reverse();
     Feed {
-        outside: 0,
-        events_outside: 0,
+        outside: outside as u64,
+        events_outside: others.len() as u64,
         asked: crate::events::RepoAsked::Read,
         filter: Default::default(),
         total: rows.len() as u64,
         new_count: rows.iter().filter(|r| r.new).count() as u64,
         rows,
         hidden,
-        repos: REPOS.len() as u64,
+        repos: repos.len() as u64,
         failing: 0,
         unsynced: 0,
         synced_at_ms: Some(now.read(40_000)),
@@ -2738,7 +2376,7 @@ pub fn activity(now: Time) -> crate::events::Feed {
         last_looked: Some(Looks {
             cache_id: "c1".into(),
             base: None,
-            repos: REPOS
+            repos: repos
                 .iter()
                 .map(|r| {
                     (
@@ -2752,8 +2390,8 @@ pub fn activity(now: Time) -> crate::events::Feed {
                 .collect(),
         }),
         looked_at_ms: Some(looked),
-        hid: Default::default(),
-        held: false,
+        held: !hid.is_empty(),
+        hid,
         cursor: all.len() as i64,
         cache_id: "c1".into(),
         look_lost: false,

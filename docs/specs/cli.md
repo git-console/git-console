@@ -2031,23 +2031,30 @@ before they give it a token.
 - It reads and writes no file of ngt's: no config, cache, state,
   history or log, also not where the `NGT_*_DIR` variables point. It
   leaves no file behind. What you change in a run (a snooze, a sort, a
-  theme) ends with it.
+  scope, a follow, a triage decision, a theme) ends with it.
 - The header's top line says `demo data` on every screen.
 - Read-only mode is on, whatever the environment or a config says.
   Every write key answers `demo data: nothing is sent`.
 - It writes no terminal link and shows no URL: the demo's pages do not
-  exist. The browser key and the copy menu answer `demo data: the demo
-  does not hold this`.
-- The demo holds one day of one organization: the four default
+  exist. The browser key and the copy menu answer `this part is not in
+  the demo`.
+- The demo holds one week of one organization: the four default
   sections, `:next` with Following and Shipped, `:landed`, `:ci`,
-  `:activity`, and one pull request with its diff, history and threads
-  (`ochre-labs/api-gateway#4812`). Of your own 8 pull requests, 4 merged:
-  2 are released, 1 is not yet, and the CI of 1 failed on main.
-  What it does not hold answers `demo data: the demo does not hold
-  this`, never an empty list: the issues view, a diff or history of
-  another PR, `:search` for another word than `lock`, a feed with
-  `--repo`, `--since` or another filter argument, `:overlap`, a
-  compare, `:xray path`, and `:doctor` (run `ngt doctor` in a shell: it
+  `:activity`, `:overlap`, and each open pull request with its diff,
+  commits and versions. `ochre-labs/api-gateway#4812` has threads, a
+  failing check with its log, and a new version since your review. Of
+  your own 8 pull requests, 4 merged: 2 are released, 1 is not yet, and
+  the CI of 1 failed on main.
+- It holds 14 issues with the PRs that fix them: in the three default
+  tabs, on the PRs, and as sub-issues. #4775 shows the whole way: the issue, its fix,
+  the merge, CI on main and the release. Triage has a few rows. A
+  decision stays for the run; the send answers `demo data: nothing is
+  sent`.
+- What it does not hold answers `this part is not in the demo`, never an
+  empty list: a merged PR's history and, but for #4790 and #4809, its
+  diff, a line's origin, more lines around a hunk, `:search` for another
+  word than `lock`, a feed with `--repo`, `--since` or another filter
+  argument, `:xray path`, and `:doctor` (run `ngt doctor` in a shell: it
   reads your real setup).
 - The world starts with the demo: on any day its first ages read the
   same, and they grow while the demo runs. The session reads the world

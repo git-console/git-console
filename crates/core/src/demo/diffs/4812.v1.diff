@@ -1,0 +1,74 @@
+commit Add a single-flight lock for session refresh
+file M src/lib.rs
+@@ -6 @@
+ pub mod auth;
+ pub mod clock;
++pub mod lock;
+ pub mod middleware;
+ pub mod session;
+file A src/lock.rs
+@@ -0 @@
++//! One token refresh in flight per session (#4779).
++
++use tokio::sync::{Mutex, MutexGuard};
++
++/// Lets one task refresh while the others wait for its token.
++#[derive(Debug, Default)]
++pub struct SingleFlight {
++    inner: Mutex<()>,
++}
++
++impl SingleFlight {
++    pub fn new() -> Self {
++        Self::default()
++    }
++
++    /// Waits for the refresh in flight, if one runs. Hold the guard
++    /// for the whole refresh: a waiter then reads the new token.
++    pub async fn acquire(&self) -> MutexGuard<'_, ()> {
++        self.inner.lock().await
++    }
++}
+file M src/session.rs
+@@ -24 @@ pub struct State {
+ pub struct Session {
+     client: Arc<AuthClient>,
+-    state: tokio::sync::Mutex<State>,
++    state: tokio::sync::RwLock<State>,
++    refresh: crate::lock::SingleFlight,
+     clock: Arc<dyn Clock>,
+ }
+commit Hold the session lock only while the token is read
+file M src/session.rs
+@@ -80 @@ impl Session {
+     pub async fn token(&self) -> Result<Token> {
+-        let mut state = self.state.lock().await;
+-        if !state.token.expired(self.clock.now()) {
+-            return Ok(state.token.clone());
++        if let Some(token) = self.fresh().await {
++            return Ok(token);
+         }
++        let _flight = self.refresh.acquire().await;
++        // Another request may have refreshed while this one waited.
++        if let Some(token) = self.fresh().await {
++            return Ok(token);
++        }
++        let mut state = self.state.write().await;
+         let token = self.client.refresh(&state.refresh_token).await?;
+         state.token = token.clone();
+         tracing::debug!(user = %state.user, "token refreshed");
+         Ok(token)
+     }
+
+-    pub fn user(&self) -> String {
+-        self.state.blocking_lock().user.clone()
++    /// The stored token, if it has not expired.
++    async fn fresh(&self) -> Option<Token> {
++        let state = self.state.read().await;
++        (!state.token.expired(self.clock.now())).then(|| state.token.clone())
++    }
++
++    pub async fn user(&self) -> String {
++        self.state.read().await.user.clone()
+     }
+ }

@@ -1,0 +1,67 @@
+commit Rotate the staging database password every 30 days
+file M terraform/staging/database.tf
+@@ -8 @@ resource "aws_db_instance" "staging" {
+   engine_version = "17.2"
+   username       = "app"
+-  password       = var.staging_db_password
++  manage_master_user_password = true
++  master_user_secret_kms_key_id = aws_kms_key.staging.arn
+   storage_type   = "gp3"
+ }
+
++resource "aws_secretsmanager_secret_rotation" "staging_db" {
++  secret_id = aws_db_instance.staging.master_user_secret[0].secret_arn
++
++  rotation_rules {
++    automatically_after_days = 30
++  }
++}
+file M terraform/staging/variables.tf
+@@ -14 @@ variable "staging_db_size" {
+ }
+
+-variable "staging_db_password" {
+-  description = "The password of the staging database"
+-  type        = string
+-  sensitive   = true
+-}
+-
+ variable "staging_region" {
+commit Read the password from the secret
+file M terraform/staging/services.tf
+@@ -3 @@ locals {
+   environment = "staging"
+-  db_password = var.staging_db_password
++  db_secret   = aws_db_instance.staging.master_user_secret[0].secret_arn
++  # The services read it when they start.
++  db_user     = "app"
+ }
+@@ -31 @@ module "billing" {
+   environment = {
+-    DB_PASSWORD = var.staging_db_password
++    DB_SECRET = local.db_secret
+   }
+@@ -43 @@ module "billing" {
+-  depends_on = [var.staging_db_password]
++  depends_on = [aws_db_instance.staging]
+ }
+@@ -52 @@ module "api_gateway" {
+   environment = {
+-    DB_PASSWORD = var.staging_db_password
++    DB_SECRET = local.db_secret
+   }
+file M docs/runbooks/staging-database.md
+@@ -5 @@
+ ## Credentials
+
+-The password is in the team vault, as `staging-db`.
+-Change it by hand once a year:
++AWS makes a new password every 30 days. No person knows it.
++To read it for a repair, use the `staging-admin` role:
+
+-    terraform apply -var staging_db_password=<new>
++    aws secretsmanager get-secret-value --secret-id staging-db
++
++To make a new one now:
++
++    aws secretsmanager rotate-secret --secret-id staging-db

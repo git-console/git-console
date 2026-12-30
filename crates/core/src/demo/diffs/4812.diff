@@ -1,0 +1,127 @@
+commit Add a single-flight lock for session refresh
+file M src/lib.rs
+@@ -6 @@
+ pub mod auth;
+ pub mod clock;
++pub mod lock;
+ pub mod middleware;
+ pub mod session;
+file A src/lock.rs
+@@ -0 @@
++//! One token refresh in flight per session (#4779).
++
++use tokio::sync::{Mutex, MutexGuard};
++
++/// Lets one task refresh while the others wait for its token.
++#[derive(Debug, Default)]
++pub struct SingleFlight {
++    inner: Mutex<()>,
++}
++
++impl SingleFlight {
++    pub fn new() -> Self {
++        Self::default()
++    }
++
++    /// Waits for the refresh in flight, if one runs. Hold the guard
++    /// for the whole refresh: a waiter then reads the new token.
++    pub async fn acquire(&self) -> MutexGuard<'_, ()> {
++        self.inner.lock().await
++    }
++}
+file M src/session.rs
+@@ -24 @@ pub struct State {
+ pub struct Session {
+     client: Arc<AuthClient>,
+-    state: tokio::sync::Mutex<State>,
++    state: tokio::sync::RwLock<State>,
++    refresh: crate::lock::SingleFlight,
+     clock: Arc<dyn Clock>,
+ }
+commit Hold the session lock only while the token is read
+file M src/session.rs
+@@ -80 @@ impl Session {
+     pub async fn token(&self) -> Result<Token> {
+-        let mut state = self.state.lock().await;
+-        if !state.token.expired(self.clock.now()) {
+-            return Ok(state.token.clone());
++        if let Some(token) = self.fresh().await {
++            return Ok(token);
+         }
+-        let token = self.client.refresh(&state.refresh_token).await?;
++        let _flight = self.refresh.acquire().await;
++        // Another request may have refreshed while this one waited.
++        if let Some(token) = self.fresh().await {
++            return Ok(token);
++        }
++        let refresh_token = self.state.read().await.refresh_token.clone();
++        let token = self.client.refresh(&refresh_token).await?;
++        let mut state = self.state.write().await;
+         state.token = token.clone();
+-        tracing::debug!(user = %state.user, "token refreshed");
++        tracing::debug!(user = %state.user, "token refreshed once");
+         Ok(token)
+     }
+
+-    pub fn user(&self) -> String {
+-        self.state.blocking_lock().user.clone()
++    /// The stored token, if it has not expired.
++    async fn fresh(&self) -> Option<Token> {
++        let state = self.state.read().await;
++        (!state.token.expired(self.clock.now())).then(|| state.token.clone())
++    }
++
++    pub async fn user(&self) -> String {
++        self.state.read().await.user.clone()
+     }
+ }
+commit Add a test for two refreshes at once
+file A tests/refresh.rs
+@@ -0 @@
++use std::time::Duration;
++
++use api_gateway::session::Session;
++use api_gateway::testing::{FakeIdp, FrozenClock};
++
++/// Two requests see the expired token at once: the IdP must see one
++/// refresh, and both requests the same new token.
++#[tokio::test]
++async fn two_requests_refresh_once() {
++    let idp = FakeIdp::slow(Duration::from_millis(50));
++    let session = Session::expired(idp.client(), FrozenClock::at(1_000));
++
++    let (a, b) = tokio::join!(session.token(), session.token());
++
++    assert_eq!(a.unwrap(), b.unwrap());
++    assert_eq!(idp.refreshes(), 1, "token refreshed twice");
++}
++
++/// A refresh that fails lets the next request try again.
++#[tokio::test]
++async fn a_failed_refresh_is_not_kept() {
++    let idp = FakeIdp::failing_once();
++    let session = Session::expired(idp.client(), FrozenClock::at(1_000));
++
++    assert!(session.token().await.is_err());
++    assert!(session.token().await.is_ok());
++    assert_eq!(idp.refreshes(), 2);
++}
+commit Let the session refresh for the auth middleware
+file M src/middleware/auth.rs
+@@ -40 @@ pub async fn authenticate(
+     let claims = verify(&jwks, bearer)?;
+     let session = sessions.get(&claims.sub).await?;
+-    let token = match session.cached_token() {
+-        Some(t) if !t.expired(clock.now()) => t,
+-        _ => {
+-            let t = session.refresh().await?;
+-            session.store(t.clone()).await;
+-            t
+-        }
+-    };
++    // The session refreshes, once for all waiting requests.
++    let token = session.token().await?;
++    tracing::trace!(user = %claims.sub, "token ready");
+     req.extensions_mut().insert(token);
+     Ok(next.run(req).await)
+ }

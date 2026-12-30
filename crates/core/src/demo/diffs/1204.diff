@@ -1,0 +1,271 @@
+commit Keep each Stripe event once
+file A migrations/0042_webhook_deliveries.sql
+@@ -0 @@
++-- Stripe sends an event again until we answer 200. The event's ID is
++-- the key, so a second delivery finds the first.
++CREATE TABLE webhook_deliveries (
++    event_id    text PRIMARY KEY,
++    kind        text NOT NULL,
++    received_at timestamptz NOT NULL DEFAULT now(),
++    applied_at  timestamptz
++);
++
++-- The runbook lists the events that wait for a retry.
++CREATE INDEX webhook_deliveries_open ON webhook_deliveries (received_at)
++    WHERE applied_at IS NULL;
+file A internal/stripe/store.go
+@@ -0 @@
++package stripe
++
++import (
++	"context"
++	"database/sql"
++)
++
++// Store keeps each event that Stripe sent. A change to an invoice and
++// the mark on its event are one transaction, so a crash between the two
++// leaves neither.
++type Store struct {
++	db *sql.DB
++}
++
++// NewStore keeps the events in the billing database.
++func NewStore(db *sql.DB) *Store {
++	return &Store{db: db}
++}
++
++// Apply runs change once for the event: a second delivery does nothing.
++func (s *Store) Apply(ctx context.Context, e Event, change func(*sql.Tx) error) error {
++	tx, err := s.db.BeginTx(ctx, nil)
++	if err != nil {
++		return err
++	}
++	defer tx.Rollback()
++	if err := insert(ctx, tx, e); err != nil {
++		return err
++	}
++	done, err := applied(ctx, tx, e.ID)
++	if err != nil || done {
++		return err
++	}
++	if err := change(tx); err != nil {
++		return err
++	}
++	if err := markApplied(ctx, tx, e.ID); err != nil {
++		return err
++	}
++	return tx.Commit()
++}
++
++func insert(ctx context.Context, tx *sql.Tx, e Event) error {
++	_, err := tx.ExecContext(ctx,
++		`INSERT INTO webhook_deliveries (event_id, kind) VALUES ($1, $2)
++		 ON CONFLICT (event_id) DO NOTHING`, e.ID, e.Kind)
++	return err
++}
++
++func markApplied(ctx context.Context, tx *sql.Tx, id string) error {
++	_, err := tx.ExecContext(ctx,
++		`UPDATE webhook_deliveries SET applied_at = now() WHERE event_id = $1`, id)
++	return err
++}
++
++// applied says whether the event was applied before.
++func applied(ctx context.Context, tx *sql.Tx, id string) (bool, error) {
++	var at sql.NullTime
++	err := tx.QueryRowContext(ctx,
++		`SELECT applied_at FROM webhook_deliveries WHERE event_id = $1`, id).Scan(&at)
++	return at.Valid, err
++}
+commit Lock the event's row before a retry
+file A internal/stripe/lock.go
+@@ -0 @@
++package stripe
++
++import (
++	"context"
++	"database/sql"
++)
++
++// lock takes the event's row, so two workers never apply it at once. It
++// says whether the event was applied before.
++func lock(ctx context.Context, tx *sql.Tx, id string) (bool, error) {
++	var applied sql.NullTime
++	err := tx.QueryRowContext(ctx,
++		`SELECT applied_at FROM webhook_deliveries
++		 WHERE event_id = $1 FOR UPDATE`, id).Scan(&applied)
++	if err != nil {
++		return false, err
++	}
++	return applied.Valid, nil
++}
+file M internal/stripe/store.go
+@@ -29 @@ func (s *Store) Apply(ctx context.Context, e Event, change func(*sql.Tx) error) error {
+ 	}
+-	done, err := applied(ctx, tx, e.ID)
++	done, err := lock(ctx, tx, e.ID)
+ 	if err != nil || done {
+@@ -53 @@ func markApplied(ctx context.Context, tx *sql.Tx, id string) error {
+ 	return err
+ }
+-
+-// applied says whether the event was applied before.
+-func applied(ctx context.Context, tx *sql.Tx, id string) (bool, error) {
+-	var at sql.NullTime
+-	err := tx.QueryRowContext(ctx,
+-		`SELECT applied_at FROM webhook_deliveries WHERE event_id = $1`, id).Scan(&at)
+-	return at.Valid, err
+-}
+commit Answer 200 to an event we applied before
+file M internal/stripe/webhook.go
+@@ -11 @@ import (
+-// Handler takes Stripe's events. It keeps the IDs in memory, so a
+-// restart forgets them.
++// Handler takes Stripe's events. The store keeps their IDs, so a restart
++// or a second worker never applies one again.
+ type Handler struct {
+ 	secret   string
+ 	invoices *invoice.Invoices
+-	seen     map[string]bool
++	store    *Store
+ }
+
+-func NewHandler(secret string, invoices *invoice.Invoices) *Handler {
+-	return &Handler{secret: secret, invoices: invoices, seen: map[string]bool{}}
++func NewHandler(secret string, invoices *invoice.Invoices, store *Store) *Handler {
++	return &Handler{secret: secret, invoices: invoices, store: store}
+ }
+@@ -27 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+ 		http.Error(w, "bad signature", http.StatusBadRequest)
+ 		return
+ 	}
+-	if h.seen[event.ID] {
+-		http.Error(w, "duplicate event", http.StatusConflict)
+-		return
+-	}
+-	h.seen[event.ID] = true
+-	if err := h.apply(event); err != nil {
+-		delete(h.seen, event.ID)
+-		http.Error(w, err.Error(), http.StatusInternalServerError)
++	err = h.store.Apply(r.Context(), event, func(tx *sql.Tx) error {
++		return h.apply(tx, event)
++	})
++	if err != nil {
++		log.Printf("event %s not applied: %v", event.ID, err)
++		http.Error(w, "not applied", http.StatusInternalServerError)
+ 		return
+ 	}
+ 	w.WriteHeader(http.StatusOK)
+ }
+
+-func (h *Handler) apply(e Event) error {
++func (h *Handler) apply(tx *sql.Tx, e Event) error {
+ 	switch e.Kind {
+ 	case "invoice.paid":
+-		return h.invoices.MarkPaid(e.InvoiceID)
++		return h.invoices.MarkPaid(tx, e.InvoiceID)
+ 	case "charge.refunded":
+-		return h.invoices.Refund(e.InvoiceID, e.Amount)
++		return h.invoices.Refund(tx, e.InvoiceID, e.Amount)
+ 	case "invoice.voided":
+-		return h.invoices.Void(e.InvoiceID)
++		return h.invoices.Void(tx, e.InvoiceID)
+ 	case "invoice.payment_failed":
+-		return h.invoices.MarkFailed(e.InvoiceID)
++		return h.invoices.MarkFailed(tx, e.InvoiceID)
+ 	}
+ 	return nil
+ }
+@@ -66 @@ func (h *Handler) apply(e Event) error {
+-// forget drops the IDs of old events, so the map does not grow.
+-func (h *Handler) forget() {
+-	clear(h.seen)
+-}
+-
+file M internal/invoice/invoice.go
+@@ -44 @@ type Invoices struct {
+-func (i *Invoices) MarkPaid(id string) error {
+-	_, err := i.db.Exec(`UPDATE invoices SET paid = true WHERE id = $1`, id)
++func (i *Invoices) MarkPaid(tx *sql.Tx, id string) error {
++	_, err := tx.Exec(`UPDATE invoices SET paid = true WHERE id = $1`, id)
+ 	return err
+ }
+
+-func (i *Invoices) Refund(id string, amount int64) error {
+-	_, err := i.db.Exec(`UPDATE invoices SET refunded = refunded + $2
++func (i *Invoices) Refund(tx *sql.Tx, id string, amount int64) error {
++	_, err := tx.Exec(`UPDATE invoices SET refunded = refunded + $2
+ 		WHERE id = $1`, id, amount)
+ 	return err
+ }
+@@ -71 @@ func (i *Invoices) Refund(id string, amount int64) error {
+-func (i *Invoices) Void(id string) error {
+-	_, err := i.db.Exec(`UPDATE invoices SET void = true WHERE id = $1`, id)
++func (i *Invoices) Void(tx *sql.Tx, id string) error {
++	_, err := tx.Exec(`UPDATE invoices SET void = true WHERE id = $1`, id)
+ 	return err
+ }
+
+-func (i *Invoices) MarkFailed(id string) error {
+-	_, err := i.db.Exec(`UPDATE invoices SET failed = true WHERE id = $1`, id)
++func (i *Invoices) MarkFailed(tx *sql.Tx, id string) error {
++	_, err := tx.Exec(`UPDATE invoices SET failed = true WHERE id = $1`, id)
+ 	return err
+ }
+commit Test two deliveries at once
+file M internal/stripe/webhook_test.go
+@@ -8 @@ import (
+ func newHandler(t *testing.T) *Handler {
+ 	t.Helper()
+-	return NewHandler("whsec_test", invoice.InMemory(t))
++	db := testdb.New(t)
++	return NewHandler("whsec_test", invoice.New(db), NewStore(db))
+ }
+@@ -19 @@ func deliver(t *testing.T, h http.Handler, e Event) int {
+-func TestDuplicateEventIsRefused(t *testing.T) {
++func TestTwoDeliveriesAtOnceApplyOnce(t *testing.T) {
+ 	h := newHandler(t)
+-	if got := deliver(t, h, paid("evt_1")); got != 200 {
++	var wg sync.WaitGroup
++	for range 2 {
++		wg.Go(func() {
++			if got := deliver(t, h, refund("evt_1", 500)); got != 200 {
++				t.Errorf("delivery: %d", got)
++			}
++		})
++	}
++	wg.Wait()
++	if got := h.refunded(t, "in_1"); got != 500 {
++		t.Errorf("refunded %d, expected 500", got)
++	}
++}
++
++func TestAnEventThatFailedIsAppliedAtTheRetry(t *testing.T) {
++	h := newHandler(t)
++	h.failNext(t)
++	if got := deliver(t, h, paid("evt_2")); got != 500 {
+ 		t.Fatalf("first delivery: %d", got)
+ 	}
+-	if got := deliver(t, h, paid("evt_1")); got != 409 {
++	if got := deliver(t, h, paid("evt_2")); got != 200 {
+ 		t.Fatalf("second delivery: %d", got)
+ 	}
++	if !h.paid(t, "in_2") {
++		t.Error("the retry did not mark the invoice as paid")
++	}
+ }
+file M docs/webhooks.md
+@@ -11 @@
+ ## Retries
+
+-Stripe sends an event again after an error. We refuse the second one
+-with 409, and Stripe tries for 3 days.
++Stripe sends an event again until we answer 200. We keep each event's
++ID in `webhook_deliveries` and apply it once. A second delivery gets 200 and
++changes nothing.
++
++An event that failed stays open, and the retry applies it. To see the
++events that wait for a retry:
++
++    SELECT event_id, kind, received_at FROM webhook_deliveries
++    WHERE applied_at IS NULL ORDER BY received_at;

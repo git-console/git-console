@@ -1,0 +1,111 @@
+commit Show when the session ends in the account menu
+file A src/account/SessionExpiry.tsx
+@@ -0 @@
++import { useNow } from "../time/useNow";
++import { minutesLeft } from "./session";
++
++type Props = { expiresAt: number };
++
++/** "Signed in for 11 more hours", then the minutes; a warning near the end. */
++export function SessionExpiry({ expiresAt }: Props) {
++  const now = useNow(30_000);
++  const left = minutesLeft(expiresAt, now);
++  if (left <= 0) {
++    return <p role="alert">Your session ended. Sign in again.</p>;
++  }
++  const [n, unit] = left < 60 ? [left, "minute"] : [Math.floor(left / 60), "hour"];
++  return (
++    <p className={left <= 5 ? "session session--soon" : "session"}>
++      Signed in for {n} more {n === 1 ? unit : `${unit}s`}
++    </p>
++  );
++}
+file M src/account/AccountMenu.tsx
+@@ -1 @@
+ import { Menu } from "../ui/Menu";
+-import { SignInAgain } from "./SignInAgain";
+-import { signOut } from "./session";
++import { SessionExpiry } from "./SessionExpiry";
++import { extendSession, signOut } from "./session";
+ import type { Account } from "./types";
+@@ -11 @@ export function AccountMenu({ account }: Props) {
+-  const [expired, setExpired] = useState(false);
+-  useEffect(() => {
+-    const timer = setInterval(() => {
+-      setExpired(isExpired(account.session));
+-    }, 60_000);
+-    return () => clearInterval(timer);
+-  }, [account.session]);
+-  if (expired) {
+-    return <SignInAgain />;
+-  }
+-
+   return (
+     <Menu label={account.name}>
++      <Menu.Header>
++        <SessionExpiry expiresAt={account.session.expiresAt} />
++      </Menu.Header>
+       <Menu.Item href="/account">Account</Menu.Item>
+       <Menu.Item href="/settings">Settings</Menu.Item>
++      <Menu.Item onSelect={extendSession}>Stay signed in</Menu.Item>
+       <Menu.Item onSelect={signOut}>Sign out</Menu.Item>
+     </Menu>
+   );
+ }
+file M src/account/session.ts
+@@ -9 @@ export async function signOut() {
+-  window.location.assign("/login");
++  window.location.assign("/login?signed-out");
+ }
+
+-export function isExpired(session: Session) {
+-  return session.expiresAt < Date.now();
++/** Whole minutes until the session ends; 0 once it did. */
++export function minutesLeft(expiresAt: number, now: number) {
++  return Math.max(0, Math.ceil((expiresAt - now) / 60_000));
+ }
++
++/** Starts the session's time again. */
++export async function extendSession() {
++  const res = await fetch("/api/session", { method: "POST" });
++  if (!res.ok) {
++    throw new Error(`The session was not extended: ${res.status}`);
++  }
++}
+commit Test the last five minutes
+file M src/account/AccountMenu.test.tsx
+@@ -4 @@
+-const ana = { name: "Ana", session: null };
++const NOW = Date.UTC(2027, 0, 4, 9);
++
++function signedInFor(minutes: number) {
++  return { name: "Ana", session: { expiresAt: NOW + minutes * 60_000 } };
++}
+
+ test("shows the account's links", () => {
+-  render(<AccountMenu account={ana} />);
++  render(<AccountMenu account={signedInFor(30)} />);
+   open("Ana");
+   expect(screen.getByText("Settings")).toBeVisible();
+ });
++
++test("says how long the session lasts", () => {
++  render(<AccountMenu account={signedInFor(30)} />);
++  open("Ana");
++  expect(screen.getByText(/30 more minutes/)).toBeVisible();
++});
++
++test("warns when the session ended", () => {
++  render(<AccountMenu account={signedInFor(0)} />);
++  open("Ana");
++  expect(screen.getByRole("alert")).toHaveTextContent("Sign in again");
++});
++
++test("starts the session's time again", async () => {
++  const post = mockPost("/api/session", 204);
++  render(<AccountMenu account={signedInFor(3)} />);
++  open("Ana");
++  expect(screen.getByText(/3 more minutes/)).toHaveClass("session--soon");
++  await click("Stay signed in");
++  expect(post).toHaveBeenCalledTimes(1);
++});

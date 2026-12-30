@@ -1,0 +1,94 @@
+commit Load the avatars before the rows show
+file A Sources/Team/AvatarPrefetcher.swift
+@@ -0 @@
++import UIKit
++
++/// Loads the avatars of the rows that come next, so that they show
++/// with their row.
++final class AvatarPrefetcher: NSObject, UITableViewDataSourcePrefetching {
++    private let loader: AvatarLoader
++    private let members: () -> [Member]
++    private var running: [IndexPath: Task<Void, Never>] = [:]
++
++    init(loader: AvatarLoader, members: @escaping () -> [Member]) {
++        self.loader = loader
++        self.members = members
++    }
++
++    func tableView(_ table: UITableView, prefetchRowsAt paths: [IndexPath]) {
++        for path in paths where running[path] == nil {
++            let member = members()[path.row]
++            running[path] = Task { [loader] in
++                _ = try? await loader.image(for: member.avatar)
++            }
++        }
++    }
++
++    func tableView(_ table: UITableView, cancelPrefetchingForRowsAt paths: [IndexPath]) {
++        for path in paths {
++            running.removeValue(forKey: path)?.cancel()
++        }
++    }
++}
+file M Sources/Team/TeamViewController.swift
+@@ -21 @@ final class TeamViewController: UITableViewController {
+     private let loader: AvatarLoader
+     private var members: [Member] = []
++    private lazy var prefetcher = AvatarPrefetcher(loader: loader) { [weak self] in
++        self?.members ?? []
++    }
+
+     override func viewDidLoad() {
+         super.viewDidLoad()
+         tableView.register(MemberCell.self, forCellReuseIdentifier: "member")
++        tableView.prefetchDataSource = prefetcher
+     }
+@@ -48 @@ final class TeamViewController: UITableViewController {
+         let member = members[path.row]
+-        cell.avatar.image = nil
++        cell.show(member, image: loader.cached(member.avatar))
+         Task {
+-            cell.avatar.image = try? await loader.image(for: member.avatar)
++            // The cell can show another row when the image is here.
++            let image = try? await loader.image(for: member.avatar)
++            if let image, tableView.indexPath(for: cell) == path {
++                cell.avatar.image = image
++            }
+         }
+-        cell.name.text = member.name
+-        cell.role.text = member.role
+-        cell.accessoryType = .disclosureIndicator
+         return cell
+commit Test that a row that left stops its load
+file M Tests/TeamTests/TeamViewControllerTests.swift
+@@ -5 @@
+ final class TeamViewControllerTests: XCTestCase {
++    private var loader: FakeLoader!
++
++    override func setUp() {
++        super.setUp()
++        loader = FakeLoader()
++    }
++
+@@ -12 @@ final class TeamViewControllerTests: XCTestCase {
+     func testShowsEachMember() {
+-        let view = TeamViewController(loader: .fake, members: .three)
+-        XCTAssertEqual(view.rows, 3)
++        let view = TeamViewController(loader: loader, members: .three)
++        XCTAssertEqual(view.tableView.numberOfRows(inSection: 0), 3)
+     }
++
++    func testLoadsTheNextRowsEarly() async {
++        let view = TeamViewController(loader: loader, members: .three)
++        view.prefetch(rows: [1, 2])
++        await loader.settle()
++        XCTAssertEqual(loader.asked, [.maxim, .lena])
++    }
++
++    func testStopsTheLoadOfARowThatLeft() async {
++        let view = TeamViewController(loader: loader, members: .three)
++        view.prefetch(rows: [2])
++        view.cancelPrefetch(rows: [2])
++        await loader.settle()
++        XCTAssertEqual(loader.stopped, [.lena])
++    }

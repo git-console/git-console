@@ -1,0 +1,44 @@
+commit Bump the TLS crate to 0.24
+file M Cargo.toml
+@@ -31 @@ [dependencies]
+-rustls = "0.23"
+-tokio-rustls = "0.26"
+-hyper-rustls = "0.27"
++rustls = "0.24"
++tokio-rustls = "0.27"
++hyper-rustls = "0.28"
+ serde = { version = "1", features = ["derive"] }
+file M Cargo.lock
+@@ -152 @@ name = "api-gateway"
+  "axum",
+- "hyper-rustls 0.27.7",
++ "hyper-rustls 0.28.2",
+  "jsonwebtoken",
+@@ -164 @@ name = "api-gateway"
+  "tokio",
+- "tokio-rustls 0.26.2",
++ "tokio-rustls 0.27.0",
+  "tower-http",
+@@ -1184 @@ name = "hyper-rustls"
+-version = "0.27.7"
++version = "0.28.2"
+ source = "registry+index.crates.io"
+-checksum = "e3c93eb611681b207e1fe55d5a71ecf91572ec8a6705cdb6857f7d8d5242cf58"
++checksum = "0c71b9a3f5e84d62a1f07be93c5d4e8812f6a7b09d3e5c4f81a2b6d7e9f03c15"
+@@ -2210 @@ name = "rustls"
+-version = "0.23.12"
++version = "0.24.1"
+ source = "registry+index.crates.io"
+-checksum = "c58f8c84392efc0a126acce10fa59ff7b3d2ac06ab451a33f2741989b806b044"
++checksum = "8d2f61b7c0a94e35f7281c6d0be4a953f1870c2d6e5b9a34c7f0e1d2b3a49586"
+@@ -2689 @@ name = "tokio-rustls"
+-version = "0.26.2"
++version = "0.27.0"
+ source = "registry+index.crates.io"
+-checksum = "8e727b36a1a0e8b74c376ac2211e40c2c8af09fb4013c60d910495810f008e9b"
++checksum = "b7a40e2c9d816f53e0a7c4d28b1f695e3c0d7a8f42e6b9531d0c7f8a2e4b6d93"
+ dependencies = [
+- "rustls 0.23.12",
++ "rustls 0.24.1",
+  "tokio",
+ ]

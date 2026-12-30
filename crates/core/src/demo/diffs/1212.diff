@@ -1,0 +1,77 @@
+commit Retry the invoice sync with a wait
+file A internal/sync/retry.go
+@@ -0 @@
++package sync
++
++import (
++	"context"
++	"time"
++)
++
++const maxTries = 5
++
++// retry calls send until it ends well, or fails for good. It waits
++// longer after each 5xx answer.
++func retry(ctx context.Context, send func() error) error {
++	wait := time.Second
++	for try := 1; ; try++ {
++		err := send()
++		if err == nil || !isServerError(err) || try == maxTries {
++			return err
++		}
++		select {
++		case <-ctx.Done():
++			return ctx.Err()
++		case <-time.After(wait):
++		}
++		wait *= 2
++	}
++}
+file M internal/sync/invoices.go
+@@ -14 @@ type Syncer struct {
+ 	ledger Ledger
+-	done   int
++	done   int      // sent in this run
++	failed []string // sent again at the next run
+ }
+@@ -38 @@ func (s *Syncer) Run(ctx context.Context) error {
+ 	for _, inv := range due {
+-		if err := s.ledger.Send(ctx, inv); err != nil {
+-			return err
++		err := retry(ctx, func() error { return s.ledger.Send(ctx, inv) })
++		if err != nil {
++			s.failed = append(s.failed, inv.ID)
++			continue
+ 		}
+ 		s.done++
+ 	}
+-	return nil
++	return s.report()
+ }
+@@ -56 @@ func (s *Syncer) Run(ctx context.Context) error {
+ func (s *Syncer) report() error {
+-	log.Printf("%d invoices sent", s.done)
+-	return nil
++	log.Printf("%d invoices sent, %d failed", s.done, len(s.failed))
++	return errFailed(s.failed)
+ }
+commit Test the retry on a 503
+file M internal/sync/invoices_test.go
+@@ -61 @@ func TestRunSendsEachInvoice(t *testing.T) {
+ }
+
++func TestRunTriesAgainAfterA503(t *testing.T) {
++	ledger := fakeLedger(t, 503, 503, 200)
++	s := New(ledger, invoices("in_1", "in_2"))
++	if err := s.Run(t.Context()); err != nil {
++		t.Fatal(err)
++	}
++	if ledger.calls != 4 {
++		t.Errorf("4 calls expected, got %d", ledger.calls)
++	}
++	if len(s.failed) != 0 {
++		t.Errorf("no invoice may fail, got %v", s.failed)
++	}
++}
++
+ func invoices(ids ...string) []Invoice {

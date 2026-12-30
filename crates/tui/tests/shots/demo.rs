@@ -1,7 +1,7 @@
 //! Takes for the README and launch videos (`docs/demo/README.md`):
 //! the real app, driven by keys at a fixed time, with the scripted
 //! session of `ngt demo` (`ngt_core::demo`), which answers each request
-//! from its world: the org `ochre-labs`, the viewer `ana-oc`. Each
+//! from its world: the org `world::ORG`, the viewer `ana-oc`. Each
 //! frame is written as JSON cells for the studio page to draw.
 //! `node docs/demo/record.mjs --takes` runs it; by hand:
 //! `NGT_DEMO=<absolute dir>
@@ -320,12 +320,19 @@ fn takes(p: &'static Palette, dir: Option<&str>) {
 fn takes_at(p: &'static Palette, w: u16, end: &str, dir: Option<&str>) {
     // The hero loop: queue, why, one PR, its diff, what landed,
     // what is red, search, and back to the queue. Every tab of the
-    // queue knows its count.
+    // queue knows its count, and its last lane is on the screen.
     let mut t = Take::new(p, w, 35);
     t.step(Char(':')).typed("next").key(
         Enter,
         "next",
-        &["  queue ", "WAITING ON ME", "Following 11", "Shipped 8"],
+        &[
+            "  queue ",
+            "WAITING ON ME",
+            "READY TO MERGE",
+            "billing#1212",
+            "Following 11",
+            "Shipped 8",
+        ],
     );
     t.key(Enter, "pr", &["ngt · queue › #4812 "]);
     t.key(
@@ -441,7 +448,7 @@ fn takes_at(p: &'static Palette, w: u16, end: &str, dir: Option<&str>) {
     t.key(
         Char('v'),
         "approve",
-        &["Approve ochre-labs/api-gateway#4812"],
+        &[&format!("Approve {}/api-gateway#4812", world::ORG)],
     );
     t.key(Esc, "cancelled", &["cancelled; nothing was sent"]);
     t.write(dir, &format!("review{end}"));
@@ -672,8 +679,8 @@ fn every_screen_of_the_demo_says_demo_data() {
         // Its history, its checks and a job's log.
         &[Enter, Char('T'), Char('l'), Char('j'), Char('l'), Esc],
         &[Enter, Char('C'), Enter, Char('R')],
-        // A PR the world holds no diff of.
-        &[Char('j'), Char('d'), Char('T')],
+        // Another PR's diff, history and a compare.
+        &[Char('j'), Char('d'), Esc, Enter, Char('T'), Char('i')],
         // The tabs, the copy menu, the browser, the overlap map.
         &[Tab, Tab, Tab, Char('y'), Char('o'), Char('O'), Char('r')],
         // What landed, a red landing, its runs and log; activity.
@@ -690,6 +697,7 @@ fn every_screen_of_the_demo_says_demo_data() {
         ],
         // Issues and triage.
         &[Char('I'), Tab, Char('4'), Char('w'), Char('r')],
+        &[Char('I'), Char('j'), Enter, Char('?'), Esc, Esc],
         // Following, a change off track, where it leads; Shipped.
         &[
             Char('F'),
@@ -707,6 +715,7 @@ fn every_screen_of_the_demo_says_demo_data() {
             Enter,
         ],
     ];
+    let org = world::ORG;
     let lines = [
         "next",
         "ci",
@@ -714,12 +723,14 @@ fn every_screen_of_the_demo_says_demo_data() {
         "search rustls",
         "doctor",
         "theme",
-        "issue ochre-labs/api-gateway#7",
-        "pr show ochre-labs/api-gateway#4801",
+        &format!("issue {org}/api-gateway#4775"),
+        &format!("issue {org}/api-gateway#7"),
+        &format!("scope repo:{org}/infra"),
+        &format!("pr show {org}/api-gateway#4801"),
         "pr show someone/else#1",
-        "landed --repo ochre-labs/infra",
-        "xray path ochre-labs/api-gateway src",
-        "pr approve ochre-labs/api-gateway#4812",
+        &format!("landed --repo {org}/infra"),
+        &format!("xray path {org}/api-gateway src"),
+        &format!("pr approve {org}/api-gateway#4812"),
         "shipped --since 7d",
         "demo",
     ];
@@ -785,7 +796,7 @@ fn a_write_key_in_the_demo_sends_and_asks_nothing() {
     live.press(Char('n'));
     live.press(Char('a'));
     said(&live.press(Enter), "a reply in the diff");
-    let bar = live.run("pr approve ochre-labs/api-gateway#4812");
+    let bar = live.run(&format!("pr approve {}/api-gateway#4812", world::ORG));
     assert!(bar.contains(demo::NO_WRITE), "{bar}");
     let writes: Vec<&Command> = live
         .asked
@@ -856,7 +867,8 @@ fn a_refresh_of_the_demo_marks_nothing_new() {
         }
         checks(&format!("{walk:?}"), &mut live, &first);
     }
-    for line in ["next", "ci", "pr show ochre-labs/api-gateway#4809"] {
+    let show = format!("pr show {}/api-gateway#4809", world::ORG);
+    for line in ["next", "ci", &show] {
         let mut live = Live::new(IconSet::Unicode, 200, 50);
         let first = live.run(line);
         checks(line, &mut live, &first);
@@ -875,6 +887,19 @@ fn every_tab_of_the_demo_s_queue_knows_its_count() {
         week.contains("[4 Shipped 8] · last 7 days ") && week.contains("8 of 8 PRs read"),
         "{week}"
     );
+}
+
+/// The issues view knows each tab's count on its first tab, and a snooze in
+/// Triage says how long the demo keeps it: no cache holds it.
+#[test]
+fn the_demo_s_triage_counts_at_once_and_keeps_a_snooze_for_the_run() {
+    let mut live = Live::new(IconSet::Unicode, 120, 35);
+    let first = live.press(Char('I'));
+    assert!(first.contains(" 4 Triage 3 "), "{first}");
+    live.press(Char('4'));
+    let picker = live.press(Char('z'));
+    assert!(picker.contains("Kept for this run."), "{picker}");
+    assert!(!picker.contains("cache"), "{picker}");
 }
 
 /// Outside the demo nothing changed: read-only mode keeps its own

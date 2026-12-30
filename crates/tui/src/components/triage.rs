@@ -590,7 +590,7 @@ pub struct TriageTab {
     edit: Option<EditFor>,
     pane: Pane,
     pub(super) read_only: bool,
-    /// `ngt demo`: `w` says so in the demo's words.
+    /// `ngt demo`: `w` and the snooze picker say so in the demo's words.
     pub(super) demo: bool,
     /// The viewer's login, for "you".
     pub(super) viewer: Option<String>,
@@ -1107,7 +1107,10 @@ impl TriageTab {
             Opt::new("a date \u{2026}", Value::Date).note("YYYY-MM-DD"),
             Opt::head(""),
             Opt::head("It comes back early on new activity that is not a bot's."),
-            Opt::head("Kept in this account's cache."),
+            Opt::head(match self.demo {
+                true => "Kept for this run.",
+                false => "Kept in this account's cache.",
+            }),
         ];
         let title = format!("Snooze {}", self.about(&targets));
         self.open(Kind::Snooze, title, opts, Vec::new(), targets);

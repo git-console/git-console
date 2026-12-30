@@ -7,6 +7,12 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `ngt demo` has issues (NEX-448): rows in the Assigned, Reported and
+  Mentioned tabs, each with its preview and its view, the issue that a PR
+  fixes, and a Triage tab whose decisions stay for the run. One issue shows
+  the whole way from the report to the release.
+- `ngt demo` has the diff, the commits, the versions and the overlap of each
+  open PR, and the log of #4812's failing check (NEX-448).
 - A change you follow tells you when it leaves its path (#670). While you
   are away, ngt alerts: main is red since it landed, it left the merge
   queue, it was reverted, it was released. `[alerts] on` has the names
@@ -3040,6 +3046,13 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- `ngt demo` says the same of a PR on every view (NEX-448): #318 is in the
+  merge queue everywhere, #4812 and #4815 both name the file they share, a
+  PR with commits since your review shows them and does not load for ever,
+  and `S` hides the other repos in Landed, Activity, CI and `:search`.
+  What the demo does not hold now says `this part is not in the demo`.
+  Its numbers, times, ticked tasks and logs are ones that GitHub and git
+  could give, and the Triage tab has its count at once.
 - After a force push, the PR view no longer says that the reviewed commit
   left the PR: ngt reads the last 100 commits, and says that (NEX-451).
 - A followed PR that merged into another branch than the default now

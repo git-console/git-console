@@ -11,6 +11,9 @@
 //! [`NOT_HELD`], never an empty result: an empty list would say
 //! "nothing there".
 
+mod changes;
+mod issues;
+mod triage;
 pub mod world;
 
 use std::collections::BTreeSet;
@@ -19,18 +22,24 @@ use std::sync::Arc;
 use tokio::sync::mpsc;
 
 use crate::ci_log::LogRows;
+use crate::diff::order::Order;
 use crate::diff::rows::DiffRows;
-use crate::grammar::PrTarget;
+use crate::grammar::{IssueTarget, PrTarget};
+use crate::issues::Tab;
+use crate::scope::{Active, RowsOf};
 use crate::session::{Command, Section, Update};
 use crate::xray::line::Part;
+use ngt_proto::{IssueId, PrId};
 use world::Time;
 
 /// On every screen of the demo, in the header.
 pub const MARK: &str = "demo data";
 /// What a write key says in the demo.
 pub const NO_WRITE: &str = "demo data: nothing is sent";
-/// What a request says that the demo's world does not hold.
-pub const NOT_HELD: &str = "demo data: the demo does not hold this";
+/// What a request says that the demo's world does not hold. Some views put
+/// their own words before it ("cannot read the log: …"): it says that
+/// nothing is broken.
+pub const NOT_HELD: &str = "this part is not in the demo";
 /// What a setting says that the demo does not keep.
 pub const NOT_SAVED: &str = "demo data: nothing is saved";
 
@@ -40,7 +49,7 @@ pub const NOT_SAVED: &str = "demo data: nothing is saved";
 /// each answer of the world.
 pub const DENIED: [&str; 2] = ["torben", "github.com/"];
 
-/// The PR whose diff, history and write context the world holds.
+/// The PR whose write context the world holds.
 const DETAILED: u64 = 4812;
 /// The one query the world holds hits for.
 const QUERY: &str = "lock";
@@ -105,15 +114,29 @@ pub struct Demo {
     /// What is followed by choice, and mutes (NEX-438): kept for this run
     /// only, as the snoozes.
     follows: crate::follows::Choices,
+    /// The issues of `:next` snoozed, each at its fingerprint.
+    snoozed_issues: crate::next::snooze::Snoozes,
+    /// What the user decided in the Triage tab.
+    decisions: triage::Decisions,
+    /// The scope the feeds, the board and a search read under (`S`).
+    scope: Active,
+    /// The order the user reads diffs in (`O`).
+    order: Order,
+    /// The views the user left with a visit (`IssueOpened::left`).
+    left: u64,
     /// The section on screen.
     shown: usize,
     /// What the views on screen read last, each read again by `poll`:
     /// the open PR, the preview, a landing's runs, a PR's history, and
-    /// whether the queue and the board were asked for.
+    /// the issue tab, its preview and the open issue, and whether the
+    /// queue and the board were asked for.
     open: Option<Command>,
     preview: Option<Command>,
     runs: Option<Command>,
     xray: Option<Command>,
+    issue_tab: Option<usize>,
+    issue_preview: Option<IssueId>,
+    issue: Option<IssueTarget>,
     next: bool,
     board: bool,
 }
@@ -134,11 +157,19 @@ impl Demo {
             now,
             snoozed: world::SNOOZED.into_iter().collect(),
             follows: world::follows(),
+            snoozed_issues: Default::default(),
+            decisions: Default::default(),
+            scope: Active::Off,
+            order: world::ORDER,
+            left: 0,
             shown: 0,
             open: None,
             preview: None,
             runs: None,
             xray: None,
+            issue_tab: None,
+            issue_preview: None,
+            issue: None,
             next: false,
             board: false,
         }
@@ -164,6 +195,13 @@ impl Demo {
         ];
         for command in again.into_iter().flatten() {
             updates.extend(self.answer(command, now_ms).updates);
+        }
+        if let Some(tab) = self.issue_tab {
+            updates.extend(self.issue_tab(tab));
+        }
+        updates.extend(self.issue_preview.iter().map(|id| self.issue_preview(id)));
+        if let Some(target) = &self.issue {
+            updates.extend(self.issue_page(target).updates);
         }
         updates
     }
@@ -194,33 +232,17 @@ impl Demo {
         let views = world::sections(self.now);
         let sizes = views
             .iter()
-            .map(|v| {
-                // Per repo, author and labels, as the cache counts them.
-                let mut rows_of: Vec<crate::scope::RowsOf> = Vec::new();
-                for pr in &v.prs {
-                    let labels: Vec<String> = pr.labels.iter().map(|l| l.name.clone()).collect();
-                    let same = |r: &&mut crate::scope::RowsOf| {
-                        r.repo == pr.pr_ref.full_name
-                            && r.author == pr.author_login
-                            && r.kind == pr.author_kind
-                            && r.labels == labels
-                    };
-                    match rows_of.iter_mut().find(same) {
-                        Some(r) => r.n += 1,
-                        None => rows_of.push(crate::scope::RowsOf {
-                            repo: pr.pr_ref.full_name.clone(),
-                            author: pr.author_login.clone(),
-                            kind: pr.author_kind,
-                            labels,
-                            n: 1,
-                        }),
-                    }
-                }
-                crate::cache::SectionSize {
-                    key: v.key.clone(),
-                    sync: v.sync.clone(),
-                    rows_of,
-                }
+            .map(|v| crate::cache::SectionSize {
+                key: v.key.clone(),
+                sync: v.sync.clone(),
+                rows_of: rows_of((v.prs.iter()).map(|p| {
+                    (
+                        &p.pr_ref.full_name,
+                        &p.author_login,
+                        p.author_kind,
+                        &p.labels,
+                    )
+                })),
             })
             .collect();
         let mut updates = Vec::new();
@@ -231,7 +253,12 @@ impl Demo {
 
     fn next(&self) -> Update {
         Update::Next {
-            shown: Arc::new(world::next(self.now, &self.snoozed, &self.follows)),
+            shown: Arc::new(world::next(
+                self.now,
+                &self.snoozed,
+                &self.snoozed_issues,
+                &self.follows,
+            )),
             syncing: false,
             problem: None,
         }
@@ -247,6 +274,78 @@ impl Demo {
         }
     }
 
+    /// A tab of the issues view, with every tab's size. After the default
+    /// tabs comes Triage, as in a session with no config. Its queue comes
+    /// with each tab: the demo has it read, so its tab counts at once.
+    fn issue_tab(&self, index: usize) -> Vec<Update> {
+        let tabs = issues::tabs(self.now);
+        let mut sizes: Vec<_> = tabs
+            .iter()
+            .map(|(tab, view)| crate::cache::IssueTabSize {
+                key: tab.key.clone(),
+                sync: view.sync.clone(),
+                rows_of: rows_of((view.issues.iter()).map(|i| {
+                    let r = &i.record;
+                    (&r.repo.full_name, &r.author_login, r.author_kind, &r.labels)
+                })),
+            })
+            .collect();
+        // No search lists the Triage tab's rows: its count is its queue's.
+        sizes.push(crate::cache::IssueTabSize {
+            key: crate::triage::TAB_KEY.into(),
+            sync: Some(world::synced(self.now)),
+            rows_of: Vec::new(),
+        });
+        let sizes = Update::IssueTabSizes(sizes);
+        match tabs.into_iter().nth(index) {
+            Some((tab, view)) => {
+                let view = Arc::new(issues::listed(view));
+                let tab = Update::IssueTab { key: tab.key, view };
+                vec![tab, sizes, self.triage()]
+            }
+            None => vec![self.triage(), sizes],
+        }
+    }
+
+    fn triage(&self) -> Update {
+        Update::TriageQueue(Arc::new(triage::queue(self.now, &self.decisions)))
+    }
+
+    fn issue_preview(&self, id: &IssueId) -> Update {
+        Update::IssuePreview {
+            id: id.clone(),
+            preview: issues::preview(self.now, id).map(Arc::new),
+        }
+    }
+
+    /// The issue view's issue, with the Triage tab's queue: the view's
+    /// triage keys act on an issue that the queue lists.
+    fn issue_page(&self, target: &IssueTarget) -> Answer {
+        let id = match target {
+            IssueTarget::Id(id) => Some(id.clone()),
+            IssueTarget::Ref {
+                full_name, number, ..
+            } => issues::id(full_name, *number),
+        };
+        let page = id.and_then(|id| issues::page(self.now, &id));
+        let held = page.is_some();
+        Answer {
+            updates: vec![
+                Update::IssuePage {
+                    target: target.clone(),
+                    page: page.map(Arc::new),
+                },
+                self.triage(),
+                Update::IssueRead {
+                    target: target.clone(),
+                    reading: false,
+                    failed: (!held).then(|| NOT_HELD.to_owned()),
+                },
+            ],
+            held,
+        }
+    }
+
     /// Answer one request at `now_ms`. A sync key reads the world again
     /// as it is then; every other answer keeps the world's time, so two
     /// answers never disagree about when something happened.
@@ -259,6 +358,8 @@ impl Demo {
             | Command::Resync(_)
             | Command::Next { sync: true }
             | Command::Shipped { sync: true, .. }
+            | Command::IssueTab { sync: true, .. }
+            | Command::OpenIssue { refresh: true, .. }
             | Command::Xray { refresh: true, .. } => {
                 self.now = self.now.at(second(now_ms));
                 self.now
@@ -279,6 +380,14 @@ impl Demo {
                 });
             }
             Command::XrayLeft(_) => self.xray = None,
+            Command::IssueTab { tab, .. } => self.issue_tab = Some(*tab),
+            Command::IssuePreview(id) => self.issue_preview = Some(id.clone()),
+            Command::IssuesLeft => (self.issue_tab, self.issue_preview) = (None, None),
+            Command::OpenIssue { target, .. } => self.issue = Some(target.clone()),
+            Command::IssueLeft { target } if self.issue.as_ref() == Some(target) => {
+                self.issue = None;
+            }
+            Command::LeftPr { .. } | Command::LeftIssue { .. } => self.left += 1,
             Command::Next { .. } => self.next = true,
             Command::CiBoard | Command::SyncBoard => self.board = true,
             _ => {}
@@ -297,12 +406,18 @@ impl Demo {
                 Answer::of(self.section())
             }
             Command::SyncBoard | Command::CiBoard => {
-                Answer::one(Update::CiBoard(Arc::new(world::board(now))))
+                Answer::one(Update::CiBoard(Arc::new(world::board(now, &self.scope))))
             }
             // An open feed reads again.
             Command::SyncEvents | Command::Resync(_) => Answer::one(Update::EventsChanged),
             Command::Open(id) => match world::holds_id(&id) {
-                true => Answer::one(Update::Pr(Box::new(world::pr_view(now, id.number)))),
+                true => Answer::of(vec![
+                    Update::Pr(Box::new(world::pr_view(now, id.number))),
+                    Update::PrFixes {
+                        issues: Arc::new(issues::closed_by(now, id.number)),
+                        id,
+                    },
+                ]),
                 false => Answer::not_held(Update::PrMissing(id)),
             },
             Command::Preview(id) => {
@@ -362,7 +477,13 @@ impl Demo {
                 };
                 Answer::one(self.next())
             }
-            Command::SnoozeIssue { .. } => Answer::one(self.next()),
+            Command::SnoozeIssue { id, fingerprint } => {
+                match fingerprint {
+                    Some(at) => self.snoozed_issues.insert(id.to_string(), at),
+                    None => self.snoozed_issues.remove(&id.to_string()),
+                };
+                Answer::one(self.next())
+            }
             // Kept for this run only: Following shows it, no file does.
             Command::Follow { key } => {
                 // The real rule: mine is the world's user's.
@@ -392,7 +513,7 @@ impl Demo {
                 match filter == default {
                     true => Answer::one(Update::Activity(Box::new(crate::events::Feed {
                         filter,
-                        ..world::activity(now)
+                        ..world::activity(now, &self.scope)
                     }))),
                     false => Answer::not_held(Update::ActivityFailed {
                         filter,
@@ -408,7 +529,7 @@ impl Demo {
                 match filter == default {
                     true => Answer::one(Update::Landed(Box::new(crate::landed::Feed {
                         filter,
-                        ..world::landed(now)
+                        ..world::landed(now, &self.scope)
                     }))),
                     false => Answer::not_held(Update::LandedFailed {
                         filter,
@@ -461,7 +582,7 @@ impl Demo {
             Command::Search { seq, query } => match query.trim().eq_ignore_ascii_case(QUERY) {
                 true => Answer::one(Update::Searched {
                     seq,
-                    found: Arc::new(world::found(now)),
+                    found: Arc::new(world::found(now, &self.scope)),
                 }),
                 false => Answer::not_held(Update::SearchFailed {
                     seq,
@@ -469,53 +590,79 @@ impl Demo {
                     message: format!("{NOT_HELD}; try `{QUERY}`"),
                 }),
             },
-            Command::OpenDiff(id) if detailed(&id) => Answer::of(vec![
-                Update::Diff {
-                    id: id.clone(),
-                    diff: Arc::new(DiffRows::ordered(world::diff(now), world::ORDER)),
-                    current: true,
-                },
-                Update::Viewed {
-                    id,
-                    viewed: Arc::new(world::viewed(now)),
-                },
-            ]),
-            Command::DiffOrder { id, order } if detailed(&id) => Answer::one(Update::Diff {
-                id,
-                diff: Arc::new(DiffRows::ordered(world::diff(now), order)),
-                current: true,
-            }),
-            Command::OpenDiff(id) | Command::DiffOrder { id, .. } => {
-                Answer::not_held(Update::DiffFailed {
+            Command::OpenDiff(id) => match changed(&id).and_then(|n| changes::diff(now, n)) {
+                Some(diff) => Answer::of(vec![
+                    Update::Diff {
+                        id: id.clone(),
+                        diff: Arc::new(DiffRows::ordered(diff, self.order)),
+                        current: true,
+                    },
+                    Update::Viewed {
+                        viewed: Arc::new(changes::viewed(now, id.number)),
+                        id,
+                    },
+                ]),
+                None => Answer::not_held(Update::DiffFailed {
                     id,
                     message: not_held(),
-                })
+                }),
+            },
+            // Kept for this run only, as the session keeps it in a file.
+            Command::DiffOrder { id, order } => {
+                self.order = order;
+                match changed(&id).and_then(|n| changes::diff(now, n)) {
+                    Some(diff) => Answer::one(Update::Diff {
+                        id,
+                        diff: Arc::new(DiffRows::ordered(diff, order)),
+                        current: true,
+                    }),
+                    None => Answer::not_held(Update::DiffFailed {
+                        id,
+                        message: not_held(),
+                    }),
+                }
             }
-            Command::Colour { id, paths, .. } if detailed(&id) => Answer::one(Update::Colours {
-                id,
-                head_oid: world::head(DETAILED),
-                files: world::colours(now, &paths),
-            }),
-            Command::Colour { id, .. } => Answer::not_held(Update::ColoursFailed {
-                id,
-                message: not_held(),
-            }),
-            Command::Xray { id, .. } if detailed(&id) => Answer::one(Update::Xray {
-                id,
-                stored: Arc::new(world::xray(now)),
-                reading: false,
-                files_of: None,
-            }),
-            Command::Xray { id, .. } => Answer::not_held(Update::XrayFailed {
-                id,
-                oid: None,
-                message: not_held(),
-            }),
-            Command::CommitFiles { id, oid } => Answer::not_held(Update::XrayFailed {
-                id,
-                oid: Some(oid),
-                message: not_held(),
-            }),
+            Command::Colour { id, paths, .. } => match changed(&id) {
+                Some(n) => Answer::one(Update::Colours {
+                    id,
+                    head_oid: world::head(n),
+                    files: changes::colours(n, &paths),
+                }),
+                None => Answer::not_held(Update::ColoursFailed {
+                    id,
+                    message: not_held(),
+                }),
+            },
+            Command::Xray { id, .. } => match changed(&id).and_then(|n| changes::xray(now, n)) {
+                Some(stored) => Answer::one(Update::Xray {
+                    id,
+                    stored: Arc::new(stored),
+                    reading: false,
+                    files_of: None,
+                }),
+                None => Answer::not_held(Update::XrayFailed {
+                    id,
+                    oid: None,
+                    message: not_held(),
+                }),
+            },
+            Command::CommitFiles { id, oid } => {
+                let stored = (changed(&id).and_then(|n| changes::xray(now, n)))
+                    .filter(|s| s.files.contains_key(&oid));
+                match stored {
+                    Some(stored) => Answer::one(Update::Xray {
+                        id,
+                        stored: Arc::new(stored),
+                        reading: false,
+                        files_of: Some(oid),
+                    }),
+                    None => Answer::not_held(Update::XrayFailed {
+                        id,
+                        oid: Some(oid),
+                        message: not_held(),
+                    }),
+                }
+            }
             // The search itself is the real one: it reads the rows on
             // screen only.
             Command::DiffSearch {
@@ -534,6 +681,47 @@ impl Demo {
                     context: world::context(),
                 })
             }
+
+            // ---- issues ----
+            Command::IssueTab { tab, .. } => {
+                // The session has no other tab, and says nothing of one.
+                match tab <= Tab::defaults().len() {
+                    true => Answer::of(self.issue_tab(tab)),
+                    false => Answer::none(),
+                }
+            }
+            Command::IssuePreview(id) => match self.issue_preview(&id) {
+                missing @ Update::IssuePreview { preview: None, .. } => Answer::not_held(missing),
+                preview => Answer::one(preview),
+            },
+            Command::OpenIssue { target, .. } => {
+                let mut answer = self.issue_page(&target);
+                // The demo keeps no visit: nothing is new since one.
+                answer.updates.push(Update::IssueOpened {
+                    target,
+                    opened: None,
+                    left: self.left,
+                });
+                answer
+            }
+            // Decisions are staged for this run only, as in the session;
+            // `w` then says that nothing is sent.
+            Command::TriageStage { items } => {
+                let staged = self.decisions.stage(items, now_ms);
+                Answer::of(vec![Update::TriageStaged(staged), self.triage()])
+            }
+            Command::TriageUnstage { items } => {
+                self.decisions.unstage(items);
+                Answer::one(self.triage())
+            }
+            Command::TriageSnooze { items } => {
+                self.decisions.snooze(items);
+                Answer::one(self.triage())
+            }
+            Command::TriageReplies => Answer::one(Update::TriageReplies {
+                replies: Arc::new(crate::triage::replies(&Default::default(), &[])),
+                error: None,
+            }),
 
             // ---- what the demo never sends ----
             Command::Prepare { target, kind } => Answer::not_held(Update::WriteFailed {
@@ -580,29 +768,89 @@ impl Demo {
             }),
 
             // ---- what the world does not hold ----
-            Command::Overlap(_) => Answer::not_held(Update::OverlapFailed(not_held())),
+            Command::Overlap(repo) => {
+                // An explicit ask wins over the scope, as in the session.
+                let map = match &repo {
+                    None => Some(changes::overlap_map(now, None, &self.scope)),
+                    Some(name) if world::holds_repo(name) => {
+                        Some(changes::overlap_map(now, Some(name), &Active::Off))
+                    }
+                    Some(_) => None,
+                };
+                match map {
+                    Some(map) => Answer::one(Update::Overlap(Arc::new(map))),
+                    None => Answer::not_held(Update::OverlapFailed(not_held())),
+                }
+            }
             Command::XrayPath { ask, .. } => Answer::not_held(Update::XrayPathFailed {
                 ask,
                 message: not_held(),
             }),
-            Command::Compare { id, a, b, .. } => Answer::not_held(Update::CompareFailed {
-                id,
-                a,
-                b,
-                message: not_held(),
-                counting: false,
-            }),
-            Command::CompareDiff { id, a, b, .. } => Answer::not_held(Update::CompareDiffFailed {
-                id,
-                a,
-                b,
-                message: not_held(),
-            }),
-            Command::CommitDiff { id, oid } => Answer::not_held(Update::CommitDiffFailed {
-                id,
-                oid,
-                message: not_held(),
-            }),
+            Command::Compare { id, a, b, .. } => {
+                match changed(&id).and_then(|n| changes::compare(now, n, &a, &b)) {
+                    Some(compare) => Answer::one(Update::Compare {
+                        id,
+                        a,
+                        b,
+                        compare: Some(Arc::new(compare)),
+                        reading: false,
+                        counting: false,
+                        slow: Vec::new(),
+                        budget_reached: false,
+                    }),
+                    None => Answer::not_held(Update::CompareFailed {
+                        id,
+                        a,
+                        b,
+                        message: not_held(),
+                        counting: false,
+                    }),
+                }
+            }
+            // Whole at once: nothing is left to read.
+            Command::CompareDiff {
+                id, a, b, paths, ..
+            } => match changed(&id).and_then(|n| changes::compare_diff(now, n, &a, &b, &paths)) {
+                Some((whole, colours)) => {
+                    let mut updates = vec![Update::CompareDiff {
+                        id: id.clone(),
+                        a: a.clone(),
+                        b: b.clone(),
+                        whole: Arc::new(whole),
+                    }];
+                    updates.extend(colours.into_iter().map(|colours| Update::CompareColours {
+                        id: id.clone(),
+                        a: a.clone(),
+                        b: b.clone(),
+                        colours: Arc::new(colours),
+                    }));
+                    Answer::of(updates)
+                }
+                None => Answer::not_held(Update::CompareDiffFailed {
+                    id,
+                    a,
+                    b,
+                    message: not_held(),
+                }),
+            },
+            Command::CommitDiff { id, oid } => {
+                let of = changed(&id)
+                    .and_then(|n| changes::commit_diff(now, n, oid.as_deref(), self.order));
+                match of {
+                    Some(d) => Answer::one(Update::CommitDiff {
+                        id,
+                        steps: Arc::new(d.steps),
+                        at: d.at,
+                        total: d.total,
+                        diff: Arc::new(d.rows),
+                    }),
+                    None => Answer::not_held(Update::CommitDiffFailed {
+                        id,
+                        oid,
+                        message: not_held(),
+                    }),
+                }
+            }
             // The world holds no blame: each part of the card says so.
             Command::LineOrigin(ask) => {
                 let mut origin = crate::xray::line::Origin::new(*ask);
@@ -614,50 +862,38 @@ impl Demo {
             }
             // No read runs to stop.
             Command::LineLeft(_) => Answer::none(),
-            Command::SinceDiff { id, from, to } => Answer::not_held(Update::SinceDiffFailed {
-                id,
-                from,
-                to,
-                message: not_held(),
-            }),
+            Command::SinceDiff { id, from, to } => {
+                let since =
+                    changed(&id).and_then(|n| changes::since_diff(now, n, &from, &to, self.order));
+                match since {
+                    Some(since) => Answer::one(Update::SinceDiff {
+                        id,
+                        from,
+                        to,
+                        since: Arc::new(since),
+                    }),
+                    None => Answer::not_held(Update::SinceDiffFailed {
+                        id,
+                        from,
+                        to,
+                        message: not_held(),
+                    }),
+                }
+            }
             Command::Context { id, path, .. } => Answer::not_held(Update::ContextFailed {
                 id,
                 path,
                 message: not_held(),
             }),
-            Command::IssueTab { tab, .. } => match crate::issues::Tab::defaults().get(tab) {
-                Some(tab) => Answer::not_held(Update::IssueTabFailed {
-                    key: tab.key.clone(),
-                    message: not_held(),
-                }),
-                // The Triage tab.
-                None => Answer::not_held(Update::TriageFailed(not_held())),
-            },
-            Command::IssuePreview(id) => {
-                Answer::not_held(Update::IssuePreview { id, preview: None })
-            }
-            Command::OpenIssue { target, .. } => Answer {
-                updates: vec![
-                    Update::IssuePage {
-                        target: target.clone(),
-                        page: None,
-                    },
-                    Update::IssueRead {
-                        target,
-                        reading: false,
-                        failed: Some(not_held()),
-                    },
-                ],
-                held: false,
-            },
-            Command::TriageStage { .. }
-            | Command::TriageUnstage { .. }
-            | Command::TriageSnooze { .. }
-            | Command::TriageReplies => Answer::not_held(Update::TriageFailed(not_held())),
             Command::Doctor(_) => Answer::not_held(Update::DoctorFailed(not_held())),
 
             // What the user did or saw, which the real session keeps
-            // for later: the demo keeps nothing, and says nothing.
+            // for later: the demo says nothing. It keeps the scope for this
+            // run: each view asks again under it.
+            Command::Scope(saved) => {
+                self.scope = Active::of(saved.as_ref(), &[]);
+                Answer::none()
+            }
             Command::Prefetch(_)
             | Command::FeedOnScreen(_)
             | Command::Close
@@ -665,7 +901,6 @@ impl Demo {
             | Command::Active
             | Command::Remember(_)
             | Command::HideDrafts(_)
-            | Command::Scope(_)
             | Command::DiffWrap(_)
             | Command::SmallHeader(_)
             | Command::HidePreview(_)
@@ -694,8 +929,45 @@ fn second(ms: i64) -> i64 {
     ms.div_euclid(1_000) * 1_000
 }
 
-fn detailed(id: &ngt_proto::PrId) -> bool {
+fn detailed(id: &PrId) -> bool {
     id.number == DETAILED && world::holds_id(id)
+}
+
+/// The number of a PR of the world: what `changes` is asked by.
+fn changed(id: &PrId) -> Option<u64> {
+    world::holds_id(id).then_some(id.number)
+}
+
+/// How many rows each author has in each repo with the same labels, as the
+/// cache counts a list for its tab: a scope counts from them.
+fn rows_of<'a>(
+    rows: impl Iterator<
+        Item = (
+            &'a String,
+            &'a Option<String>,
+            ngt_proto::AuthorKind,
+            &'a Vec<crate::cache::Label>,
+        ),
+    >,
+) -> Vec<RowsOf> {
+    let mut out: Vec<RowsOf> = Vec::new();
+    for (repo, author, kind, labels) in rows {
+        let row = RowsOf {
+            repo: repo.clone(),
+            author: author.clone(),
+            kind,
+            labels: labels.iter().map(|l| l.name.clone()).collect(),
+            n: 0,
+        };
+        let at = (out.iter())
+            .position(|r| RowsOf { n: 0, ..r.clone() } == row)
+            .unwrap_or_else(|| {
+                out.push(row);
+                out.len() - 1
+            });
+        out[at].n += 1;
+    }
+    out
 }
 
 /// The demo's session, in place of `session::run`: it answers each

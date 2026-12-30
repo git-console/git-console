@@ -1,0 +1,185 @@
+commit Keep the avatars on disk
+file A Sources/Images/DiskCache.swift
+@@ -0 @@
++import CryptoKit
++import Foundation
++
++/// Keeps downloaded images in the caches folder. iOS can delete that
++/// folder when the disk is full, so each read can miss.
++actor DiskCache {
++    private let folder: URL
++    private let limit: Int
++
++    init(folder: URL, limit: Int = 50_000_000) {
++        self.folder = folder
++        self.limit = limit
++    }
++
++    func data(for url: URL) -> Data? {
++        let file = path(for: url)
++        guard let data = try? Data(contentsOf: file) else { return nil }
++        touch(file)
++        return data
++    }
++
++    func store(_ data: Data, for url: URL) throws {
++        try FileManager.default.createDirectory(
++            at: folder, withIntermediateDirectories: true)
++        try data.write(to: path(for: url), options: .atomic)
++        try trim()
++    }
++
++    /// Deletes the oldest files until the folder is under its limit.
++    private func trim() throws {
++        var files = try CachedFile.all(in: folder).sorted { $0.used < $1.used }
++        var total = files.reduce(0) { $0 + $1.size }
++        while total > limit, let oldest = files.first {
++            try FileManager.default.removeItem(at: oldest.url)
++            total -= oldest.size
++            files.removeFirst()
++        }
++    }
++
++    private func touch(_ file: URL) {
++        try? FileManager.default.setAttributes(
++            [.modificationDate: Date()], ofItemAtPath: file.path)
++    }
++
++    private func path(for url: URL) -> URL {
++        let digest = SHA256.hash(data: Data(url.absoluteString.utf8))
++        let name = digest.map { String(format: "%02x", $0) }.joined()
++        return folder.appendingPathComponent(name)
++    }
++}
+file A Sources/Images/CachedFile.swift
+@@ -0 @@
++import Foundation
++
++/// A file of the cache, with its size and its last use.
++struct CachedFile {
++    let url: URL
++    let size: Int
++    let used: Date
++
++    static func all(in folder: URL) throws -> [CachedFile] {
++        let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey]
++        return try FileManager.default
++            .contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys))
++            .map { url in
++                let values = try url.resourceValues(forKeys: keys)
++                return CachedFile(
++                    url: url,
++                    size: values.fileSize ?? 0,
++                    used: values.contentModificationDate ?? .distantPast)
++            }
++    }
++}
+commit Read an avatar from the disk first
+file M Sources/Images/AvatarLoader.swift
+@@ -3 @@ import UIKit
+-/// Downloads avatars. It keeps them in memory until the app stops.
++/// Loads avatars: from memory, then from the disk, then from the network.
+ final class AvatarLoader {
+     private let session: URLSession
+-    private var images: [URL: UIImage] = [:]
++    private let disk: DiskCache
++    private let memory = NSCache<NSURL, UIImage>()
+
+-    init(session: URLSession = .shared) {
++    init(session: URLSession = .shared, disk: DiskCache) {
+         self.session = session
++        self.disk = disk
+     }
+
+     func cached(_ url: URL) -> UIImage? {
+-        images[url]
++        memory.object(forKey: url as NSURL)
+     }
+
+     func image(for url: URL) async throws -> UIImage {
+-        if let image = images[url] {
++        if let image = cached(url) {
+             return image
+         }
+-        let (data, _) = try await session.data(from: url)
+-        guard let image = UIImage(data: data) else {
+-            throw AvatarError.notAnImage
++        if let data = await disk.data(for: url), let image = UIImage(data: data) {
++            memory.setObject(image, forKey: url as NSURL)
++            return image
+         }
+-        images[url] = image
+-        return image
++        return try await download(url)
+     }
++
++    private func download(_ url: URL) async throws -> UIImage {
++        let (data, _) = try await session.data(from: url)
++        guard let image = UIImage(data: data) else {
++            throw AvatarError.notAnImage
++        }
++        memory.setObject(image, forKey: url as NSURL)
++        // A full disk only means that we download the image again.
++        try? await disk.store(data, for: url)
++        return image
++    }
+ }
+file M Sources/App/AppDelegate.swift
+@@ -18 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
+-    let avatars = AvatarLoader()
++    let avatars = AvatarLoader(disk: DiskCache(folder: .avatars))
+@@ -41 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
+     func applicationDidReceiveMemoryWarning(_ app: UIApplication) {
+-        // The images are in memory only: the next screen downloads
+-        // each of them again.
+-        avatars.forgetAll()
+-        log.info("memory warning: avatars deleted")
++        log.info("memory warning")
+     }
+commit Test the size limit of the disk cache
+file A Tests/ImagesTests/DiskCacheTests.swift
+@@ -0 @@
++import XCTest
++@testable import Images
++
++final class DiskCacheTests: XCTestCase {
++    func testDeletesTheOldestImageFirst() async throws {
++        let cache = DiskCache(folder: .temporary(), limit: 20)
++        try await cache.store(Data(count: 10), for: .avatar("ana"))
++        try await cache.store(Data(count: 10), for: .avatar("max"))
++        try await cache.store(Data(count: 10), for: .avatar("lena"))
++        let oldest = await cache.data(for: .avatar("ana"))
++        let newest = await cache.data(for: .avatar("lena"))
++        XCTAssertNil(oldest)
++        XCTAssertEqual(newest?.count, 10)
++    }
++
++    func testAnEmptyFolderIsAMiss() async {
++        let cache = DiskCache(folder: .temporary())
++        let data = await cache.data(for: .avatar("ana"))
++        XCTAssertNil(data)
++    }
++}
+file M Tests/ImagesTests/AvatarLoaderTests.swift
+@@ -9 @@ final class AvatarLoaderTests: XCTestCase {
+-    func testDownloadsAnImageOnce() async throws {
+-        let loader = AvatarLoader(session: .stub(.avatar))
+-        _ = try await loader.image(for: .avatar("ana"))
+-        _ = try await loader.image(for: .avatar("ana"))
+-        XCTAssertEqual(URLSession.stubbedRequests, 1)
++    func testDownloadsAnImageOnceAndKeepsItForTheNextStart() async throws {
++        let disk = DiskCache(folder: .temporary())
++        let first = AvatarLoader(session: .stub(.avatar), disk: disk)
++        _ = try await first.image(for: .avatar("ana"))
++        let next = AvatarLoader(session: .stub(.avatar), disk: disk)
++        _ = try await next.image(for: .avatar("ana"))
++        XCTAssertEqual(URLSession.stubbedRequests, 1, "read from the disk")
+     }
++
++    func testAFileThatIsNoImageIsDownloadedAgain() async throws {
++        let disk = DiskCache(folder: .temporary())
++        try await disk.store(Data("not an image".utf8), for: .avatar("ana"))
++        let loader = AvatarLoader(session: .stub(.avatar), disk: disk)
++        _ = try await loader.image(for: .avatar("ana"))
++        XCTAssertEqual(URLSession.stubbedRequests, 1)
++    }

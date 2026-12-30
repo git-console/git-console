@@ -7,6 +7,8 @@ use crate::landed::PrLink;
 use crate::review::{Write, WriteKind, WriteTarget};
 use crate::session::PrNumber;
 
+mod agree;
+
 /// 2026-09-24T10:11:12Z.
 const THEN: i64 = 1_790_244_672_000;
 const DAY: i64 = 86_400_000;
@@ -48,7 +50,8 @@ fn listed(demo: &mut Demo, now: i64) -> Vec<(PrId, PrRef)> {
 /// What a visitor can ask for from the rows on screen, each with the
 /// world's answer: every tab, each PR's view and preview, the queue,
 /// the board, both feeds with each landing's runs, jobs and logs, the
-/// search, and the one PR with a diff and a history.
+/// search, each open PR's diff, history and compares, the overlap map, and
+/// the issues with the Triage tab.
 fn tour(mut demo: Demo, now: i64) -> Vec<Update> {
     let mut all = demo.start();
     let prs = listed(&mut demo, now);
@@ -157,23 +160,97 @@ fn tour(mut demo: Demo, now: i64) -> Vec<Update> {
         query: "lock".into(),
     };
     all.push(held(&mut demo, search, now));
-    let (id, _) = prs
-        .iter()
-        .find(|(id, _)| id.number == 4812)
-        .expect("the PR with a diff")
-        .clone();
-    all.extend(updates(&mut demo, Command::OpenDiff(id.clone()), now));
+    all.push(held(&mut demo, Command::Overlap(None), now));
+    let open: std::collections::BTreeMap<u64, PrId> =
+        prs.into_iter().map(|(id, _)| (id.number, id)).collect();
+    for id in open.into_values() {
+        all.extend(changes_of(&mut demo, id, now));
+    }
+    for tab in 0..=Tab::defaults().len() {
+        let shown = updates(&mut demo, Command::IssueTab { tab, sync: false }, now);
+        if let Some(Update::IssueTab { view, .. }) = shown.first() {
+            for issue in &view.issues {
+                let target = IssueTarget::Id(issue.id.clone());
+                let open = Command::OpenIssue {
+                    target,
+                    refresh: false,
+                };
+                all.extend(updates(&mut demo, open, now));
+                all.push(held(
+                    &mut demo,
+                    Command::IssuePreview(issue.id.clone()),
+                    now,
+                ));
+            }
+        }
+        all.extend(shown);
+    }
+    all
+}
+
+/// What the diff, the x-ray and the compare show of one open PR.
+fn changes_of(demo: &mut Demo, id: PrId, now: i64) -> Vec<Update> {
+    let mut all = Vec::new();
+    let shown = updates(demo, Command::OpenDiff(id.clone()), now);
+    if let Some(Update::Diff { diff, .. }) = shown.first() {
+        let colour = Command::Colour {
+            id: id.clone(),
+            paths: diff.diff.files.iter().map(|f| f.path.clone()).collect(),
+            ahead: vec![],
+        };
+        all.push(held(demo, colour, now));
+    }
+    all.extend(shown);
     let xray = Command::Xray {
         id: id.clone(),
         refresh: false,
     };
-    all.push(held(&mut demo, xray, now));
-    let colour = Command::Colour {
-        id,
-        paths: vec!["src/session.rs".into()],
-        ahead: vec![],
+    let Update::Xray { stored, .. } = held(demo, xray, now) else {
+        panic!("no history of #{}", id.number);
     };
-    all.push(held(&mut demo, colour, now));
+    for c in &stored.commits.as_ref().expect("its commits").commits {
+        let ask = Command::CommitDiff {
+            id: id.clone(),
+            oid: Some(c.oid.clone()),
+        };
+        all.push(held(demo, ask, now));
+    }
+    let heads: Vec<String> = (stored.versions.iter())
+        .flat_map(|v| v.versions.iter().filter_map(|v| v.head.clone()))
+        .collect();
+    for pair in heads.windows(2) {
+        let (a, b) = (pair[0].clone(), pair[1].clone());
+        let compare = Command::Compare {
+            id: id.clone(),
+            a: a.clone(),
+            b: b.clone(),
+            refresh: false,
+        };
+        let update = held(demo, compare, now);
+        let Update::Compare {
+            compare: Some(compare),
+            ..
+        } = &update
+        else {
+            panic!("{update:?}");
+        };
+        let paths: Vec<String> = compare.files.iter().map(|f| f.path.clone()).collect();
+        all.push(update);
+        let ask = Command::CompareDiff {
+            id: id.clone(),
+            a,
+            b,
+            paths,
+            first: 0,
+        };
+        all.extend(updates(demo, ask, now));
+    }
+    all.push(Update::Xray {
+        id,
+        stored,
+        reading: false,
+        files_of: None,
+    });
     all
 }
 
@@ -304,23 +381,23 @@ fn a_request_outside_the_world_says_so() {
             refresh: false,
         },
         Command::LandingRuns {
-            repo: "ochre-labs/api-gateway".into(),
+            repo: world::full("api-gateway"),
             oid: "0".repeat(40),
         },
         Command::RunJobs {
-            repo: "ochre-labs/api-gateway".into(),
+            repo: world::full("api-gateway"),
             run_id: 1,
             attempt: 1,
             open: true,
         },
         Command::RunJobs {
-            repo: "ochre-labs/api-gateway".into(),
+            repo: world::full("api-gateway"),
             run_id: u64::MAX,
             attempt: 1,
             open: true,
         },
         Command::JobLog {
-            repo: "ochre-labs/api-gateway".into(),
+            repo: world::full("api-gateway"),
             job_id: 7,
         },
         Command::Search {
@@ -329,7 +406,7 @@ fn a_request_outside_the_world_says_so() {
         },
         Command::Landed {
             filter: crate::landed::Filter {
-                repo: Some("ochre-labs/infra".into()),
+                repo: Some(world::full("infra")),
                 ..Default::default()
             },
             pinned: None,
@@ -341,11 +418,21 @@ fn a_request_outside_the_world_says_so() {
             },
             pinned: None,
         },
-        Command::IssueTab {
-            tab: 0,
-            sync: false,
+        Command::OpenIssue {
+            target: IssueTarget::Ref {
+                host: None,
+                full_name: world::full("api-gateway"),
+                number: 1,
+            },
+            refresh: false,
         },
-        Command::Overlap(None),
+        Command::Overlap(Some("someone/else".into())),
+        Command::Compare {
+            id: id.clone(),
+            a: "a".repeat(40),
+            b: "b".repeat(40),
+            refresh: false,
+        },
         // The world holds no blame (NEX-234).
         Command::LineOrigin(Box::new(crate::xray::line::Ask {
             id: id.clone(),
@@ -371,8 +458,8 @@ fn a_request_outside_the_world_says_so() {
         );
     }
     // A PR of another repo with a number of the world is not its PR.
-    assert!(world::holds("ochre-labs/api-gateway", 4812));
-    assert!(!world::holds("ochre-labs/web-app", 4812));
+    assert!(world::holds(&world::full("api-gateway"), 4812));
+    assert!(!world::holds(&world::full("web-app"), 4812));
     assert!(!world::holds_id(&id));
 }
 
@@ -440,7 +527,7 @@ fn every_write_is_refused_and_says_nothing_is_sent() {
     }
     // No browser, no clipboard, no config file.
     let page = crate::web::Page::Pr {
-        repo: "ochre-labs/api-gateway".into(),
+        repo: world::full("api-gateway"),
         number: 4812,
         files: false,
     };

@@ -1,0 +1,73 @@
+commit Add a request ID type
+file A src/request_id.rs
+@@ -0 @@
++//! One ID per request, so that log lines of one request can be found.
++
++use std::fmt;
++
++/// The caller's `x-request-id`, or a new one.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct RequestId(String);
++
++impl RequestId {
++    /// A longer header is not taken: it could fill the logs.
++    pub fn from_header(value: Option<&str>) -> Self {
++        match value.filter(|v| v.len() <= 64) {
++            Some(v) => Self(v.to_owned()),
++            None => Self(uuid::Uuid::now_v7().to_string()),
++        }
++    }
++}
++
++impl fmt::Display for RequestId {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        f.write_str(&self.0)
++    }
++}
+commit Write the request ID to each auth log line
+file M src/middleware/auth.rs
+@@ -24 @@ use crate::{Error, Result, metrics};
+-/// Checks the bearer token of a request.
++/// Checks the bearer token of a request. Each log line names the
++/// request.
+ pub async fn authenticate(
+     State(sessions): State<Sessions>,
+     State(keys): State<Keys>,
+     mut req: Request<Body>,
+     next: Next,
+ ) -> Result<Response> {
+-    tracing::debug!("auth started");
++    let id = RequestId::from_header(header(&req, "x-request-id"));
++    tracing::debug!(request_id = %id, "auth started");
++    req.extensions_mut().insert(id.clone());
+     let bearer = bearer_token(req.headers())?;
+     let jwks = keys.current().await?;
+     if jwks.revoked(bearer) {
+-        return Ok(reject(Reason::Revoked));
++        return Ok(reject(&id, Reason::Revoked));
+     }
+@@ -58 @@
+-fn reject(reason: Reason) -> Response {
+-    tracing::warn!(?reason, "auth rejected");
++fn reject(id: &RequestId, reason: Reason) -> Response {
++    tracing::warn!(request_id = %id, ?reason, "auth rejected");
+     metrics::rejected(reason);
+     StatusCode::UNAUTHORIZED.into_response()
+ }
+file M src/logging.rs
+@@ -12 @@ pub fn init(config: &LogConfig) {
+     let format = tracing_subscriber::fmt::layer()
+         .json()
+-        .with_target(false)
+-        .with_current_span(false);
++        .with_target(true)
++        .with_current_span(true)
++        .with_span_list(false);
+     let filter = EnvFilter::new(&config.level);
+-    tracing_subscriber::registry().with(format).init();
+-    tracing::debug!("logging started");
++    tracing_subscriber::registry()
++        .with(format.with_filter(filter))
++        .init();
++    tracing::debug!(level = %config.level, "logging started");
+ }

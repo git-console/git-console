@@ -1,0 +1,461 @@
+commit Add the routes of the settings pages
+file A src/settings/routes.tsx
+@@ -0 @@
++import { lazy } from "react";
++import type { Route } from "../router/types";
++import { load } from "./load";
++
++const page = (name: string) =>
++  lazy(() => import(`./pages/${name}.tsx`));
++
++/** One route for each settings page. The router loads the data of a
++ * page before it shows the page. */
++export const settingsRoutes: Route[] = [
++  { path: "profile", title: "Profile", page: page("ProfilePage"), load: load.profile },
++  { path: "team", title: "Team", page: page("TeamPage"), load: load.members },
++  { path: "billing", title: "Billing", page: page("BillingPage"), load: load.plan },
++  { path: "api-keys", title: "API keys", page: page("ApiKeysPage"), load: load.keys },
++  { path: "notifications", title: "Notifications", page: page("NotificationsPage"), load: load.rules },
++  { path: "security", title: "Security", page: page("SecurityPage"), load: load.sessions },
++  { path: "webhooks", title: "Webhooks", page: page("WebhooksPage"), load: load.hooks },
++  { path: "audit", title: "Audit log", page: page("AuditPage"), load: load.events },
++  { path: "*", title: "Not found", page: page("NotFound") },
++];
+file A src/settings/load.ts
+@@ -0 @@
++import { get } from "../api/client";
++import type { LoadArgs } from "../router/types";
++
++const from = <T>(path: string) =>
++  ({ signal }: LoadArgs) => get<T>(path, { signal });
++
++/** What each page reads. The router stops a read when the user leaves
++ * the page before it ends. */
++export const load = {
++  profile: from<Profile>("/api/settings/profile"),
++  members: from<Member[]>("/api/settings/team"),
++  plan: from<Plan>("/api/settings/billing"),
++  keys: from<ApiKey[]>("/api/settings/api-keys"),
++  rules: from<Rule[]>("/api/settings/notifications"),
++  sessions: from<Session[]>("/api/settings/security"),
++  hooks: from<Hook[]>("/api/settings/webhooks"),
++  events: from<AuditEvent[]>("/api/settings/audit"),
++};
+commit Read the data of a page from its route
+file M src/settings/pages/ProfilePage.tsx
+@@ -1 @@
+-import { useEffect, useState } from "react";
+-import { useSettingsTab } from "../useSettingsTab";
+-import { Spinner } from "../../components/Spinner";
++import { useLoaded } from "../../router/useLoaded";
++import type { load } from "../load";
++import { LoadError, SettingsSection } from "../components";
+ import { ProfileForm } from "../components/ProfileForm";
+
+ export function ProfilePage() {
+-  const tab = useSettingsTab("profile");
+-  const [profile, setProfile] = useState(tab.initial);
+-  useEffect(() => {
+-    tab.fetch().then(setProfile);
+-  }, [tab]);
+-  if (!profile) return <Spinner />;
++  const profile = useLoaded<typeof load.profile>();
+   return (
+-    <section id="profile" hidden={!tab.open}>
+-      <h2>Profile</h2>
++    <SettingsSection title="Profile">
+       <ProfileForm profile={profile} />
+-    </section>
++    </SettingsSection>
+   );
+ }
++
++/** The router shows this when the load of the page failed. */
++export function ProfilePageError({ retry }: ErrorProps) {
++  return <LoadError what="your profile" retry={retry} />;
++}
+file M src/settings/pages/TeamPage.tsx
+@@ -1 @@
+-import { useEffect, useState } from "react";
+-import { useSettingsTab } from "../useSettingsTab";
+-import { Spinner } from "../../components/Spinner";
++import { useLoaded } from "../../router/useLoaded";
++import type { load } from "../load";
++import { LoadError, SettingsSection } from "../components";
+ import { MemberList } from "../components/MemberList";
+
+ export function TeamPage() {
+-  const tab = useSettingsTab("team");
+-  const [members, setMembers] = useState(tab.initial);
+-  useEffect(() => {
+-    tab.fetch().then(setMembers);
+-  }, [tab]);
+-  if (!members) return <Spinner />;
++  const members = useLoaded<typeof load.members>();
+   return (
+-    <section id="team" hidden={!tab.open}>
+-      <h2>Team</h2>
+-      <MemberList members={members} onChange={tab.reload} />
+-    </section>
++    <SettingsSection title="Team">
++      <MemberList members={members} />
++    </SettingsSection>
+   );
+ }
++
++/** The router shows this when the load of the page failed. */
++export function TeamPageError({ retry }: ErrorProps) {
++  return <LoadError what="the team" retry={retry} />;
++}
+file M src/settings/pages/BillingPage.tsx
+@@ -2 @@
+-import { useEffect, useState } from "react";
+-import { useSettingsTab } from "../useSettingsTab";
+-import { Spinner } from "../../components/Spinner";
++import { useLoaded } from "../../router/useLoaded";
++import type { load } from "../load";
++import { LoadError, SettingsSection } from "../components";
+ import { PlanCard } from "../components/PlanCard";
+
+ export function BillingPage() {
+-  const tab = useSettingsTab("billing");
+-  const [plan, setPlan] = useState(tab.initial);
+-  useEffect(() => {
+-    tab.fetch().then(setPlan);
+-  }, [tab]);
+-  if (!plan) return <Spinner />;
++  const plan = useLoaded<typeof load.plan>();
+   return (
+-    <section id="billing" hidden={!tab.open}>
+-      <h2>Billing</h2>
++    <SettingsSection title="Billing">
+       <PlanCard plan={plan} />
+-    </section>
++    </SettingsSection>
+   );
+ }
++
++/** The router shows this when the load of the page failed. */
++export function BillingPageError({ retry }: ErrorProps) {
++  return <LoadError what="your plan" retry={retry} />;
++}
+file M src/settings/pages/ApiKeysPage.tsx
+@@ -1 @@
+-import { useEffect, useState } from "react";
+-import { useSettingsTab } from "../useSettingsTab";
+-import { Spinner } from "../../components/Spinner";
++import { useLoaded } from "../../router/useLoaded";
++import type { load } from "../load";
++import { LoadError, SettingsSection } from "../components";
+ import { KeyList } from "../components/KeyList";
+
+ export function ApiKeysPage() {
+-  const tab = useSettingsTab("api-keys");
+-  const [keys, setKeys] = useState(tab.initial);
+-  useEffect(() => {
+-    tab.fetch().then(setKeys);
+-  }, [tab]);
+-  if (!keys) return <Spinner />;
++  const keys = useLoaded<typeof load.keys>();
+   return (
+-    <section id="api-keys" hidden={!tab.open}>
+-      <h2>API keys</h2>
++    <SettingsSection title="API keys">
+       <KeyList keys={keys} />
+-    </section>
++    </SettingsSection>
+   );
+ }
++
++/** The router shows this when the load of the page failed. */
++export function ApiKeysPageError({ retry }: ErrorProps) {
++  return <LoadError what="the API keys" retry={retry} />;
++}
+file M src/settings/pages/NotificationsPage.tsx
+@@ -1 @@
+-import { useEffect, useState } from "react";
+-import { useSettingsTab } from "../useSettingsTab";
+-import { Spinner } from "../../components/Spinner";
++import { useLoaded } from "../../router/useLoaded";
++import type { load } from "../load";
++import { LoadError, SettingsSection } from "../components";
+ import { RuleList } from "../components/RuleList";
+
+ export function NotificationsPage() {
+-  const tab = useSettingsTab("notifications");
+-  const [rules, setRules] = useState(tab.initial);
+-  useEffect(() => {
+-    tab.fetch().then(setRules);
+-  }, [tab]);
+-  if (!rules) return <Spinner />;
++  const rules = useLoaded<typeof load.rules>();
+   return (
+-    <section id="notifications" hidden={!tab.open}>
+-      <h2>Notifications</h2>
+-      <RuleList rules={rules} onChange={tab.reload} />
+-    </section>
++    <SettingsSection title="Notifications">
++      <RuleList rules={rules} />
++    </SettingsSection>
+   );
+ }
++
++/** The router shows this when the load of the page failed. */
++export function NotificationsPageError({ retry }: ErrorProps) {
++  return <LoadError what="the rules" retry={retry} />;
++}
+file M src/settings/pages/SecurityPage.tsx
+@@ -2 @@
+-import { useEffect, useState } from "react";
+-import { useSettingsTab } from "../useSettingsTab";
+-import { Spinner } from "../../components/Spinner";
++import { useLoaded } from "../../router/useLoaded";
++import type { load } from "../load";
++import { LoadError, SettingsSection } from "../components";
+ import { SessionList } from "../components/SessionList";
+
+ export function SecurityPage() {
+-  const tab = useSettingsTab("security");
+-  const [sessions, setSessions] = useState(tab.initial);
+-  useEffect(() => {
+-    tab.fetch().then(setSessions);
+-  }, [tab]);
+-  if (!sessions) return <Spinner />;
++  const sessions = useLoaded<typeof load.sessions>();
+   return (
+-    <section id="security" hidden={!tab.open}>
+-      <h2>Security</h2>
++    <SettingsSection title="Security">
+       <SessionList sessions={sessions} />
+-    </section>
++    </SettingsSection>
+   );
+ }
++
++/** The router shows this when the load of the page failed. */
++export function SecurityPageError({ retry }: ErrorProps) {
++  return <LoadError what="your sessions" retry={retry} />;
++}
+file M src/settings/pages/WebhooksPage.tsx
+@@ -1 @@
+-import { useEffect, useState } from "react";
+-import { useSettingsTab } from "../useSettingsTab";
+-import { Spinner } from "../../components/Spinner";
++import { useLoaded } from "../../router/useLoaded";
++import type { load } from "../load";
++import { LoadError, SettingsSection } from "../components";
+ import { HookList } from "../components/HookList";
+
+ export function WebhooksPage() {
+-  const tab = useSettingsTab("webhooks");
+-  const [hooks, setHooks] = useState(tab.initial);
+-  useEffect(() => {
+-    tab.fetch().then(setHooks);
+-  }, [tab]);
+-  if (!hooks) return <Spinner />;
++  const hooks = useLoaded<typeof load.hooks>();
+   return (
+-    <section id="webhooks" hidden={!tab.open}>
+-      <h2>Webhooks</h2>
+-      <HookList hooks={hooks} onChange={tab.reload} />
+-    </section>
++    <SettingsSection title="Webhooks">
++      <HookList hooks={hooks} />
++    </SettingsSection>
+   );
+ }
++
++/** The router shows this when the load of the page failed. */
++export function WebhooksPageError({ retry }: ErrorProps) {
++  return <LoadError what="the webhooks" retry={retry} />;
++}
+file M src/settings/pages/AuditPage.tsx
+@@ -3 @@
+-import { useEffect, useState } from "react";
+-import { useSettingsTab } from "../useSettingsTab";
+-import { Spinner } from "../../components/Spinner";
++import { useLoaded } from "../../router/useLoaded";
++import type { load } from "../load";
++import { LoadError, SettingsSection } from "../components";
+ import { EventList } from "../components/EventList";
+
+ export function AuditPage() {
+-  const tab = useSettingsTab("audit");
+-  const [events, setEvents] = useState(tab.initial);
+-  useEffect(() => {
+-    tab.fetch().then(setEvents);
+-  }, [tab]);
+-  if (!events) return <Spinner />;
++  const events = useLoaded<typeof load.events>();
+   return (
+-    <section id="audit" hidden={!tab.open}>
+-      <h2>Audit log</h2>
++    <SettingsSection title="Audit log">
+       <EventList events={events} />
+-    </section>
++    </SettingsSection>
+   );
+ }
++
++/** The router shows this when the load of the page failed. */
++export function AuditPageError({ retry }: ErrorProps) {
++  return <LoadError what="the audit log" retry={retry} />;
++}
+file D src/settings/useSettingsTab.ts
+@@ -1 @@
+-import { useMemo } from "react";
+-import { get } from "../api/client";
+-import { useLegacyRouter } from "../legacy/router";
+-
+-/** The open tab, from the part of the address after `#`. */
+-export function useSettingsTab(slug: string) {
+-  const router = useLegacyRouter();
+-  return useMemo(
+-    () => ({
+-      initial: router.cache.get(slug),
+-      fetch: () => get(`/api/settings/${slug}`),
+-      reload: () => router.refresh(slug),
+-      open: router.hash === `#${slug}`,
+-    }),
+-    [router, slug],
+-  );
+-}
+commit Show the settings pages in the new router
+file M src/settings/SettingsPage.tsx
+@@ -1 @@
+-import { LegacyRouter, LegacyRoute } from "../legacy/router";
+-import * as pages from "./pages";
++import { Suspense } from "react";
++import { NavLink, Outlet } from "../router";
++import { settingsRoutes } from "./routes";
+
+ export function SettingsPage() {
+   return (
+-    <main className="settings">
+-      <LegacyRouter mode="hash">
+-        <LegacyRoute at="#profile" component={pages.ProfilePage} />
+-        <LegacyRoute at="#team" component={pages.TeamPage} />
+-        <LegacyRoute at="#billing" component={pages.BillingPage} />
+-        <LegacyRoute at="#api-keys" component={pages.ApiKeysPage} />
+-        <LegacyRoute at="#notifications" component={pages.NotificationsPage} />
+-        <LegacyRoute at="#security" component={pages.SecurityPage} />
+-        <LegacyRoute at="#webhooks" component={pages.WebhooksPage} />
+-        <LegacyRoute at="#audit" component={pages.AuditPage} />
+-      </LegacyRouter>
++    <main className="settings" aria-label="Settings">
++      <nav aria-label="Settings pages">
++        {settingsRoutes.map(({ path, title }) => (
++          <NavLink key={path} to={path}>
++            {title}
++          </NavLink>
++        ))}
++      </nav>
++      <Suspense fallback={<SettingsSkeleton />}>
++        <Outlet />
++      </Suspense>
+     </main>
+   );
+ }
+
+-/** The old router does not tell React about a new hash. */
+-function useHash() {
+-  const [hash, setHash] = useState(window.location.hash);
+-  useEffect(() => {
+-    const changed = () => setHash(window.location.hash);
+-    window.addEventListener("hashchange", changed);
+-    return () => window.removeEventListener("hashchange", changed);
+-  }, []);
+-  return hash;
++/** Grey lines in the shape of a page, so nothing jumps. */
++function SettingsSkeleton() {
++  return (
++    <div className="skeleton" aria-busy="true">
++      <span />
++      <span />
++      <span />
++    </div>
++  );
+ }
+file M src/router/index.tsx
+@@ -34 @@ export const routes: Route[] = [
+   { path: "/", page: Home },
+-  { path: "/projects/:id", page: Project, load: loadProject },
+-  { path: "/settings", legacy: true, page: SettingsPage },
++  { path: "/projects/:id", page: Project, load: load.project },
++  {
++    path: "/settings",
++    page: SettingsPage,
++    children: settingsRoutes,
++    index: "profile",
++  },
+ ];
+@@ -61 @@ export function start(root: HTMLElement) {
+-  const router = createRouter(routes);
++  const router = createRouter(routes, { notFound: NotFound });
++  // Old links and bookmarks: /settings#team opens /settings/team.
++  router.redirect(/^\/settings#(.+)$/, "/settings/$1");
+   render(<RouterProvider router={router} />, root);
+file M src/settings/SettingsPage.test.tsx
+@@ -8 @@ import { SettingsPage } from "./SettingsPage";
+ const pages = [
+-  ["#profile", "Profile"],
+-  ["#team", "Team"],
+-  ["#billing", "Billing"],
+-  ["#api-keys", "API keys"],
++  ["/settings/profile", "Profile"],
++  ["/settings/team", "Team"],
++  ["/settings/billing", "Billing"],
++  ["/settings/api-keys", "API keys"],
++  ["/settings/notifications", "Notifications"],
++  ["/settings/security", "Security"],
++  ["/settings/webhooks", "Webhooks"],
++  ["/settings/audit", "Audit log"],
+ ];
+
+-test.each(pages)("%s shows its tab", async (hash, title) => {
+-  window.location.hash = hash;
+-  render(<SettingsPage />);
++test.each(pages)("%s shows its page", async (path, title) => {
++  renderAt(path);
+   expect(await screen.findByRole("heading", { name: title })).toBeVisible();
+ });
++
++test("an old link opens the same page", async () => {
++  renderAt("/settings#team");
++  expect(await screen.findByRole("heading", { name: "Team" })).toBeVisible();
++  expect(window.location.pathname).toBe("/settings/team");
++});
++
++test("a page that does not exist says so", async () => {
++  renderAt("/settings/no-such-page");
++  expect(await screen.findByText("This page does not exist.")).toBeVisible();
++  expect(screen.getByRole("link", { name: "Profile" })).toBeVisible();
++});
++
++test("the page keeps its place while it loads", async () => {
++  server.slow("/api/settings/audit");
++  renderAt("/settings/audit");
++  expect(await screen.findByRole("navigation")).toBeVisible();
++  expect(document.querySelector("[aria-busy]")).not.toBeNull();
++});
++
++test("/settings opens the profile", async () => {
++  renderAt("/settings");
++  await screen.findByRole("heading", { name: "Profile" });
++  expect(window.location.pathname).toBe("/settings/profile");
++});
++
++test("a load that failed can be tried again", async () => {
++  server.failOnce("/api/settings/team");
++  renderAt("/settings/team");
++  await click(await screen.findByRole("button", { name: "Try again" }));
++  expect(await screen.findByText("Lena")).toBeVisible();
++});
++
++test("the menu marks the open page", async () => {
++  renderAt("/settings/team");
++  const link = await screen.findByRole("link", { name: "Team" });
++  expect(link).toHaveAttribute("aria-current", "page");
++  await click(screen.getByRole("link", { name: "Webhooks" }));
++  expect(link).not.toHaveAttribute("aria-current");
++});

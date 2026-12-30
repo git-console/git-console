@@ -1,0 +1,23 @@
+commit Update Terraform aws to v6.14.0
+file M terraform/versions.tf
+@@ -3 @@ terraform {
+   required_providers {
+     aws = {
+       source  = "hashicorp/aws"
+-      version = "6.13.0"
++      version = "6.14.0"
+     }
+   }
+ }
+file M terraform/.terraform.lock.hcl
+@@ -4 @@
+ provider "registry.terraform.io/hashicorp/aws" {
+-  version     = "6.13.0"
+-  constraints = "6.13.0"
++  version     = "6.14.0"
++  constraints = "6.14.0"
+   hashes = [
+-    "h1:7mCj0q3vYxk1Yb9sLwT2uQe5rHnAaK8dPzVfXgJcM4E=",
++    "h1:Qz4tRk9WbN2cYpV6xLdE8uHsJ1mGfA3oTi7ZnKeCw5M=",
+   ]
+ }

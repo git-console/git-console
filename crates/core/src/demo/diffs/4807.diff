@@ -1,0 +1,149 @@
+commit Count the requests left in each window
+file M src/limits/window.rs
+@@ -18 @@ pub struct Window {
+     started: Instant,
+     used: u32,
+ }
+
++/// What a client may still do in its window.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub struct Left {
++    pub limit: u32,
++    pub remaining: u32,
++    /// Seconds until the window starts again.
++    pub reset_secs: u64,
++}
++
+ impl Window {
+-    pub fn take(&mut self, limit: u32, now: Instant) -> bool {
++    pub fn take(&mut self, limit: u32, now: Instant) -> Result<Left, Left> {
+         if now.duration_since(self.started) >= LENGTH {
+             self.started = now;
+             self.used = 0;
+         }
+         if self.used >= limit {
+-            return false;
++            return Err(self.left(limit, now));
+         }
+         self.used += 1;
+-        true
++        Ok(self.left(limit, now))
++    }
++
++    fn left(&self, limit: u32, now: Instant) -> Left {
++        let age = now.duration_since(self.started);
++        Left {
++            limit,
++            remaining: limit.saturating_sub(self.used),
++            reset_secs: LENGTH.saturating_sub(age).as_secs(),
++        }
+     }
+ }
+@@ -52 @@ mod tests {
+     #[test]
+     fn a_window_starts_again() {
+         let mut w = Window::new(START);
+-        assert!(w.take(1, START));
+-        assert!(!w.take(1, START));
+-        assert!(w.take(1, START + LENGTH));
++        assert!(w.take(1, START).is_ok());
++        assert!(w.take(1, START).is_err());
++        assert!(w.take(1, START + LENGTH).is_ok());
+     }
++
++    #[test]
++    fn it_says_what_is_left() {
++        let mut w = Window::new(START);
++        w.take(5, START).unwrap();
++        // Half the window is over, and one request is used.
++        let left = w.take(5, START + LENGTH / 2).unwrap();
++        assert_eq!(left.limit, 5);
++        assert_eq!(left.remaining, 3);
++        assert_eq!(left.reset_secs, 30);
++    }
+ }
+commit Send the rate-limit headers
+file A src/limits/headers.rs
+@@ -0 @@
++//! The rate-limit headers of each public answer.
++
++use axum::http::{HeaderMap, HeaderName, HeaderValue, header};
++
++use super::window::Left;
++
++const LIMIT: HeaderName = HeaderName::from_static("ratelimit-limit");
++const REMAINING: HeaderName = HeaderName::from_static("ratelimit-remaining");
++const RESET: HeaderName = HeaderName::from_static("ratelimit-reset");
++
++/// Write what the client has left. A refused request also gets
++/// `retry-after`.
++pub fn write(headers: &mut HeaderMap, left: Left, refused: bool) {
++    headers.insert(LIMIT, HeaderValue::from(left.limit));
++    headers.insert(REMAINING, HeaderValue::from(left.remaining));
++    headers.insert(RESET, HeaderValue::from(left.reset_secs));
++    if refused {
++        headers.insert(header::RETRY_AFTER, HeaderValue::from(left.reset_secs));
++    }
++}
+file M src/limits/mod.rs
+@@ -1 @@
+-//! Rate limits per client and route.
++//! Rate limits per client and route, and the headers that show them.
+
++pub mod headers;
+ pub mod store;
+ pub mod window;
+
+-pub use window::Window;
++pub use window::{Left, Window};
+file M src/routes/public.rs
+@@ -44 @@ async fn limited(
+     req: Request<Body>,
+     next: Next,
+ ) -> Response {
+-    let client = client_of(&req);
+-    if !limits.take(&client, route.limit()) {
+-        return StatusCode::TOO_MANY_REQUESTS.into_response();
++    let client = Client::of(&req);
++    match limits.take(&client, route.limit()) {
++        Ok(left) => {
++            let mut res = next.run(req).await;
++            headers::write(res.headers_mut(), left, false);
++            res
++        }
++        Err(left) => {
++            let mut res = StatusCode::TOO_MANY_REQUESTS.into_response();
++            headers::write(res.headers_mut(), left, true);
++            res
++        }
+     }
+-    next.run(req).await
+ }
+file A tests/rate_limit_headers.rs
+@@ -0 @@
++use api_gateway::testing::{Gateway, client};
++
++#[tokio::test]
++async fn each_answer_says_what_is_left() {
++    let gateway = Gateway::with_limit(2).await;
++    let first = client(&gateway).get("/v1/status").await;
++    assert_eq!(first.header("ratelimit-limit"), Some("2"));
++    assert_eq!(first.header("ratelimit-remaining"), Some("1"));
++    assert_eq!(first.header("retry-after"), None);
++}
++
++#[tokio::test]
++async fn a_refused_request_says_when_to_try_again() {
++    let gateway = Gateway::with_limit(1).await;
++    client(&gateway).get("/v1/status").await;
++    let second = client(&gateway).get("/v1/status").await;
++    assert_eq!(second.status(), 429);
++    assert!(second.header("retry-after").is_some());
++}
++
++#[tokio::test]
++async fn the_admin_routes_send_no_headers() {
++    let gateway = Gateway::with_limit(1).await;
++    let answer = client(&gateway).get("/admin/keys").await;
++    assert_eq!(answer.header("ratelimit-limit"), None);
++}

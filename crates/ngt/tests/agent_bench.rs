@@ -248,9 +248,13 @@ fn reference_answers(b: &Bench) -> Vec<(&'static str, serde_json::Value)> {
     let queue = rows(&queue, "pr");
     let mine = b.json(&["pr", "list", "--mine", "--json"]);
     let mine = rows(&mine, "pr");
-    let show = b.json(&["pr", "show", "ochre-labs/web-app#9935", "--json"]);
-    let checks = b.json(&["ci", "ochre-labs/api-gateway#4812", "--json"]);
-    let threads = b.json(&["pr", "threads", "ochre-labs/api-gateway#4812", "--json"]);
+    let (mine_red, red) = (
+        format!("{}/web-app#9935", world::ORG),
+        format!("{}/api-gateway#4812", world::ORG),
+    );
+    let show = b.json(&["pr", "show", &mine_red, "--json"]);
+    let checks = b.json(&["ci", &red, "--json"]);
+    let threads = b.json(&["pr", "threads", &red, "--json"]);
     let open: Vec<&serde_json::Value> = rows(&threads, "thread")
         .into_iter()
         .filter(|t| t["resolved"] == false)
