@@ -591,10 +591,10 @@ actionable.
   prefetch) keeps its own mark (`detail_again`, `prefetch_again`, the
   loop's `log_again`): the sync's success must not allow its next ask,
   or a read that alone stays refused connects again every 5 s. A write
-  only asks and says that nothing was sent; it is never sent again. The
-  re-run, the Viewed marks, triage and the other reads (diff, x-ray,
-  feeds, issue tabs) do not ask yet: they work again after the next
-  section sync. `watch::run` has the same rule with its own flag and
+  only asks and says that nothing was sent; it is never sent again.
+  Since #1020 the GitHub client asks gh first, on every read
+  (`Client::renewed`), so these paths see a refusal only when gh has no
+  token that fits. `watch::run` has the same rule with its own flag and
   takes the connect as a closure. In session tests one `State` is one
   token: give each connect its own (`expiring_token::token`).
 - A write reads the PR before it checks the plan, so after `plan_stale`

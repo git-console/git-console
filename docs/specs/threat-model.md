@@ -51,13 +51,18 @@ Controls:
   capped at 64 KiB; its stderr is dropped (`auth.rs:156-175`).
 - The token is a `SecretString`. One place exposes it: the
   `Authorization` header, marked sensitive
-  (`send_raw` in `crates/github/src/client.rs`). `Token`'s `Debug` prints
+  (`send_with` in `crates/github/src/client.rs`). `Token`'s `Debug` prints
   `[redacted]`. ngt never writes the token to disk or injects the resolved
   token into a child's environment. Children can inherit token variables
   already in the user's environment; see T7.
 - A token the host refuses (HTTP 401) is resolved again the same way,
-  never kept or stored: gh can renew a token that expires (#665,
-  NEX-76). A sync, a detail read, a log read, a prefetch or a write
+  never kept or stored: since gh 2.108 a new sign-in's token expires
+  after 8 hours, and gh renews it (#665, #1020, NEX-76). The client asks
+  first, for every read (`Client::renewed`): it runs `gh auth token`
+  once, at most once a minute, reads whose token the new one is, and
+  sends the read again only for the same user ID and the same scopes. A
+  token from a variable is not asked for again. When the client has no
+  token that fits, the refusal goes on as before. A sync, a detail read, a log read, a prefetch or a write
   that meets the refusal asks for one reconnect
   (`Session::reread_token`), and `watch pr` and `watch mine` connect
   again once per row of refusals (`watch::run`, `session::mine`). Each
@@ -71,7 +76,8 @@ Controls:
   loops. An organization's denial is no refusal
   (`session::token_refused`). Tests: `expiring_token` in
   `crates/core/src/session/tests.rs`,
-  `watch_pr_reads_an_expired_token_again_once`.
+  `watch_pr_reads_an_expired_token_again_once`, `renewed_token` in
+  `client.rs`.
 - Requests go only to URLs ngt builds: the host's GraphQL endpoint
   (`graphql_endpoint`) and REST paths that `checked_path` accepts (no
   other host, no `.` or `..` segment, no `\`). https only; no

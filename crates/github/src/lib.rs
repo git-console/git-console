@@ -426,8 +426,20 @@ impl GitHub {
 const VIEWER: &str = "query { viewer { login databaseId } }";
 
 #[derive(Deserialize)]
-struct ViewerData {
+pub(crate) struct ViewerData {
     viewer: ViewerNode,
+}
+
+impl ViewerData {
+    pub(crate) fn user_db_id(&self, host: &ngt_proto::Host) -> Result<u64> {
+        self.viewer
+            .database_id
+            .filter(|id| *id > 0)
+            .ok_or_else(|| Error::Host {
+                host: host.to_string(),
+                message: "viewer has no database ID".into(),
+            })
+    }
 }
 
 #[derive(Deserialize)]
@@ -447,14 +459,9 @@ impl Provider for GitHub {
             .client
             .graphql::<ViewerData>(VIEWER, serde_json::json!({}))
             .await?;
+        let user_db_id = answer.data.user_db_id(self.client.host())?;
         let v = answer.data.viewer;
-        let user_db_id = v
-            .database_id
-            .filter(|id| *id > 0)
-            .ok_or_else(|| Error::Host {
-                host: self.client.host().to_string(),
-                message: "viewer has no database ID".into(),
-            })?;
+        self.client.signed_in(user_db_id, &answer.scopes);
         Ok(Viewer {
             account: AccountId {
                 host: self.client.host().clone(),

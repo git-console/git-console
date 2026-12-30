@@ -737,3 +737,9 @@ actionable.
   alone is `Provider::default_tip`. A new call site of `.graphql` needs
   its document in `documents.rs` (both lists), and a new fixture a
   `contract.rs` case.
+- A gh token can expire while ngt runs (#1020, gh 2.108 from
+  2026-12-16). `Client::renewed` asks gh for the new one after a 401 on
+  any read, so no caller needs its own code for it. It takes only a
+  token of the same user ID and scopes, and asks at most once per
+  `Pacing::renew_gap`. A new write function sends `Refused::Says`: a
+  write is never sent again. Only a client from `renewed_by` asks.

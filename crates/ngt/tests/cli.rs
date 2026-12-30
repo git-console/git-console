@@ -6513,14 +6513,16 @@ if [ -e "{called}" ]; then echo "{later}"; else : > "{called}"; echo "{first}"; 
             (
                 "refused twice",
                 3,
-                &["viewer", "pr", "viewer", "pr"],
-                &[OLD, OLD, NEW, NEW],
+                // The client's new token (#1020), then the watch's own
+                // reconnect, once.
+                &["viewer", "pr", "viewer", "pr", "viewer"],
+                &[OLD, OLD, NEW, NEW, NEW],
             ),
             (
                 "another account",
                 3,
-                &["viewer", "pr", "viewer"],
-                &[OLD, OLD, NEW],
+                &["viewer", "pr", "viewer", "viewer"],
+                &[OLD, OLD, NEW, NEW],
             ),
         ] {
             let sb = Sandbox::new(&format!("watch-token-{}", case.replace(' ', "-")));

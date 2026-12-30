@@ -29,7 +29,8 @@ calls and a few GraphQL queries.
   5. Timeouts: 5 s connect, 15 s read, 30 s total.
   6. Read the body with a cap (8 MiB REST, 1 MiB GraphQL); parse only the
      fields we need.
-  7. Classify: 304 fresh; 401 re-read token once; 403/429 per ADR 0007;
+  7. Classify: 304 fresh; 401 re-read token once (reads only, #1020);
+     403/429 per ADR 0007;
      5xx and network errors retried up to 3 times with backoff; GraphQL
      `errors` never overwrite good cached rows.
 

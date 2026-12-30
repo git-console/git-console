@@ -950,11 +950,20 @@ async fn connect(
                 auth::run_gh,
             )?;
             tracing::info!(source = ?token.source, host = %host, "token found");
+            let from_gh = token.source == auth::TokenSource::GhCli;
             let client = match debug_github_url() {
                 Some(url) => Client::for_local_test(&url, token.secret, debug_pacing())?,
-                None => Client::new(host, token.secret)?,
+                None => Client::new(host.clone(), token.secret)?,
             };
-            Ok(GitHub::new(client))
+            if !from_gh {
+                return Ok(GitHub::new(client));
+            }
+            // gh's token can expire while ngt runs (#1020).
+            let again = move || {
+                let env = |k: &str| std::env::var(k).ok();
+                auth::resolve(&host, login.as_deref(), env, auth::run_gh).map(|t| t.secret)
+            };
+            Ok(GitHub::new(client.renewed_by(std::sync::Arc::new(again))))
         })
         .await
         .map_err(|e| Error::stopped("client setup", &e))??

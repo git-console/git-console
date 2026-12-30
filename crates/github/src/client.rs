@@ -4,6 +4,9 @@
 //! Rules:
 //! - The token goes only to the one configured endpoint. Redirects are never
 //!   followed, so the token cannot leak to another origin.
+//! - A read the host refuses with a 401 asks gh for the token again, once,
+//!   and goes out again when gh has a new one for the same account (#1020,
+//!   `renewed`). A write is never sent again.
 //! - Requests are serial per lane, with a minimum gap between starts: one
 //!   background request and one the user waits for can be in flight at
 //!   once, never more (`gate`, NEX-154, NEX-169).
@@ -17,7 +20,7 @@
 //!   read with a second client that never sends the token, from allowed
 //!   hosts only, and the link, a credential for 10 minutes, is never logged.
 
-use std::sync::Once;
+use std::sync::{Arc, Once};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ngt_core::{Error, Result};
@@ -58,6 +61,9 @@ pub struct Pacing {
     /// The least time between two writes: GitHub asks for at least one
     /// second between mutating requests (NEX-127).
     pub mutation_gap: Duration,
+    /// The least time between two asks for a new token (#1020): a sign-in
+    /// that stays refused does not start gh for each request.
+    pub renew_gap: Duration,
 }
 
 impl Default for Pacing {
@@ -73,8 +79,37 @@ impl Default for Pacing {
             body_cap: BODY_CAP,
             log_window: LOG_WINDOW,
             mutation_gap: Duration::from_secs(1),
+            renew_gap: Duration::from_secs(60),
         }
     }
+}
+
+/// Asks for the token again (`gh auth token`). It blocks: the client runs
+/// it on the blocking pool.
+pub type Renew = Arc<dyn Fn() -> Result<SecretString> + Send + Sync>;
+
+/// The token in use, and how many a refusal replaced before it.
+#[derive(Clone)]
+struct Held {
+    turn: u64,
+    secret: SecretString,
+}
+
+/// Whose token it is: the user's database ID and the token's scopes. The
+/// cache is one account's, built for these scopes.
+#[derive(Debug, PartialEq, Eq)]
+struct SignedIn {
+    user_db_id: u64,
+    scopes: String,
+}
+
+/// What a 401 does to a request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Refused {
+    /// A read: with a new token it goes out again.
+    ReadAgain,
+    /// A write: the caller says that nothing was sent.
+    Says,
 }
 
 pub struct Client {
@@ -83,7 +118,15 @@ pub struct Client {
     endpoint: String,
     /// REST root, for example `https://api.github.com`.
     rest_base: String,
-    token: SecretString,
+    token: std::sync::RwLock<Held>,
+    /// How to get a newer token. `None`: it came from the environment,
+    /// which does not change while ngt runs.
+    renew: Option<Renew>,
+    /// Set by the first good `viewer` read: a new token must be its.
+    signed_in: std::sync::OnceLock<SignedIn>,
+    /// When gh was asked for a new token last. Held while one is asked
+    /// for, so requests refused together ask once.
+    renewing: Mutex<Option<Instant>>,
     pacing: Pacing,
     /// One request in flight per lane, `min_gap` between starts in each
     /// (NEX-169).
@@ -268,13 +311,119 @@ impl Client {
             host,
             endpoint,
             rest_base,
-            token,
+            token: std::sync::RwLock::new(Held {
+                turn: 0,
+                secret: token,
+            }),
+            renew: None,
+            signed_in: std::sync::OnceLock::new(),
+            renewing: Mutex::new(None),
             gate: crate::gate::Gate::new(pacing.min_gap),
             pacing,
             last_mutation: Mutex::new(None),
             https_only,
             blob: std::sync::OnceLock::new(),
             graphql_budget: std::sync::Mutex::new(None),
+        })
+    }
+
+    /// Ask `renew` for the token again when the host refuses it (#1020).
+    #[must_use]
+    pub fn renewed_by(mut self, renew: Renew) -> Self {
+        self.renew = Some(renew);
+        self
+    }
+
+    /// The host named the token's owner: a later token must be the same
+    /// account's, with the same scopes.
+    pub(crate) fn signed_in(&self, user_db_id: u64, scopes: &str) {
+        let _ = self.signed_in.set(SignedIn {
+            user_db_id,
+            scopes: scopes.to_owned(),
+        });
+    }
+
+    fn held(&self) -> Held {
+        self.token
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The host refused the token of `turn`: whether a newer one is in
+    /// use now. gh's token can expire while ngt runs (after 8 hours,
+    /// since gh 2.108), and gh then has a new one. Never a loop: at most
+    /// one ask per `renew_gap`. A token of another account or with other
+    /// scopes is not taken: the caller's reconnect opens the right cache.
+    async fn renewed(&self, turn: u64) -> bool {
+        let (Some(renew), Some(owner)) = (&self.renew, self.signed_in.get()) else {
+            return false;
+        };
+        let mut asked = self.renewing.lock().await;
+        let held = self.held();
+        if held.turn != turn {
+            return true;
+        }
+        if asked.is_some_and(|at| at.elapsed() < self.pacing.renew_gap) {
+            return false;
+        }
+        tracing::info!(host = %self.host, "the token was refused; asking for a new one");
+        let renew = Arc::clone(renew);
+        let got = tokio::task::spawn_blocking(move || renew()).await;
+        *asked = Some(Instant::now());
+        let secret = match got {
+            Ok(Ok(secret)) => secret,
+            Ok(Err(e)) => {
+                tracing::warn!("no new token: {}", e.log_text());
+                return false;
+            }
+            Err(e) => {
+                tracing::warn!("no new token: {}", Error::stopped("token", &e).log_text());
+                return false;
+            }
+        };
+        if secret.expose_secret() == held.secret.expose_secret() {
+            tracing::info!("the token did not change");
+            return false;
+        }
+        match self.owner_of(&secret).await {
+            Ok(now) if now == *owner => {}
+            Ok(_) => {
+                tracing::warn!("the new token is another account's, or has other scopes");
+                return false;
+            }
+            Err(e) => {
+                tracing::warn!("the new token does not work: {}", e.log_text());
+                return false;
+            }
+        }
+        *self
+            .token
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Held {
+            turn: turn + 1,
+            secret,
+        };
+        tracing::info!("a new token is in use");
+        true
+    }
+
+    /// Whose token `secret` is, as the host says.
+    async fn owner_of(&self, secret: &SecretString) -> Result<SignedIn> {
+        let body = serde_json::json!({ "query": crate::VIEWER, "variables": {} });
+        let (status, headers, bytes) = self
+            .send_with(
+                secret,
+                |http| http.post(&self.endpoint).json(&body),
+                "POST graphql",
+            )
+            .await?;
+        classify(&self.host, status, &headers, &bytes)?;
+        let answer: Answer<crate::ViewerData> =
+            decode(&self.host, &headers, &bytes, (Asked::Query, false))?;
+        Ok(SignedIn {
+            user_db_id: answer.data.user_db_id(&self.host)?,
+            scopes: answer.scopes,
         })
     }
 
@@ -309,7 +458,7 @@ impl Client {
         let body = serde_json::json!({ "query": query, "variables": variables });
         let mut attempt = 0;
         loop {
-            match self.send_once(&body).await {
+            match self.send_once(&body, Refused::ReadAgain).await {
                 Err(e) if retryable(&e) && attempt < self.pacing.retries => {
                     let wait = self.pacing.backoff_base * 2u32.pow(attempt);
                     tracing::warn!(host = %self.host, attempt, "retrying after: {}", e.log_text());
@@ -358,7 +507,7 @@ impl Client {
         variables: serde_json::Value,
     ) -> Result<serde_json::Value> {
         let body = serde_json::json!({ "query": query, "variables": variables });
-        let (_, bytes) = self.send_once(&body).await?;
+        let (_, bytes) = self.send_once(&body, Refused::ReadAgain).await?;
         serde_json::from_slice(&bytes)
             .map_err(|e| Error::Internal(format!("unexpected answer: {e}")))
     }
@@ -372,7 +521,7 @@ impl Client {
     ) -> Result<Answer<T>> {
         let body = serde_json::json!({ "query": query, "variables": variables });
         let mut last = self.space_mutation().await;
-        let sent = self.send_once(&body).await;
+        let sent = self.send_once(&body, Refused::Says).await;
         *last = Some(Instant::now());
         let (headers, bytes) = sent.map_err(refused_write)?;
         decode(&self.host, &headers, &bytes, (Asked::Mutation, false))
@@ -389,7 +538,7 @@ impl Client {
     ) -> Result<Vec<Result<serde_json::Value>>> {
         let body = serde_json::json!({ "query": query, "variables": variables });
         let mut last = self.space_mutation().await;
-        let sent = self.send_once(&body).await;
+        let sent = self.send_once(&body, Refused::Says).await;
         *last = Some(Instant::now());
         let (headers, bytes) = sent.map_err(refused_write)?;
         decode_each(&self.host, &headers, &bytes, fields)
@@ -448,6 +597,7 @@ impl Client {
                 .send_raw(
                     |http| http.get(&url).header("X-GitHub-Api-Version", API_VERSION),
                     "GET",
+                    Refused::ReadAgain,
                 )
                 .await;
             let answer = match sent {
@@ -507,6 +657,7 @@ impl Client {
                         .json(body)
                 },
                 "POST",
+                Refused::Says,
             )
             .await;
         *last = Some(Instant::now());
@@ -539,12 +690,13 @@ impl Client {
             .send(
                 |http| {
                     let req = http.get(&url).header("X-GitHub-Api-Version", API_VERSION);
-                    match etag_value {
+                    match &etag_value {
                         Some(v) => req.header(reqwest::header::IF_NONE_MATCH, v),
                         None => req,
                     }
                 },
                 "GET",
+                Refused::ReadAgain,
             )
             .await;
         let (headers, bytes) = match result {
@@ -576,18 +728,27 @@ impl Client {
         })
     }
 
-    async fn send_once(&self, body: &serde_json::Value) -> Result<(HeaderMap, Vec<u8>)> {
-        self.send(|http| http.post(&self.endpoint).json(body), "POST graphql")
-            .await
+    async fn send_once(
+        &self,
+        body: &serde_json::Value,
+        refused: Refused,
+    ) -> Result<(HeaderMap, Vec<u8>)> {
+        self.send(
+            |http| http.post(&self.endpoint).json(body),
+            "POST graphql",
+            refused,
+        )
+        .await
     }
 
     /// One request: serial, paced, authorized, capped, classified.
     async fn send(
         &self,
-        make: impl FnOnce(&reqwest::Client) -> reqwest::RequestBuilder,
+        make: impl Fn(&reqwest::Client) -> reqwest::RequestBuilder,
         what: &str,
+        refused: Refused,
     ) -> Result<(HeaderMap, Vec<u8>)> {
-        let (status, headers, bytes) = self.send_raw(make, what).await?;
+        let (status, headers, bytes) = self.send_raw(make, what, refused).await?;
         classify(&self.host, status, &headers, &bytes)?;
         Ok((headers, bytes))
     }
@@ -595,6 +756,25 @@ impl Client {
     /// `send` without the classification: the caller reads the status.
     async fn send_raw(
         &self,
+        make: impl Fn(&reqwest::Client) -> reqwest::RequestBuilder,
+        what: &str,
+        refused: Refused,
+    ) -> Result<(StatusCode, HeaderMap, Vec<u8>)> {
+        let held = self.held();
+        let sent = self.send_with(&held.secret, &make, what).await?;
+        if sent.0 != StatusCode::UNAUTHORIZED
+            || refused == Refused::Says
+            || !self.renewed(held.turn).await
+        {
+            return Ok(sent);
+        }
+        self.send_with(&self.held().secret, &make, what).await
+    }
+
+    /// One request with this token.
+    async fn send_with(
+        &self,
+        token: &SecretString,
         make: impl FnOnce(&reqwest::Client) -> reqwest::RequestBuilder,
         what: &str,
     ) -> Result<(StatusCode, HeaderMap, Vec<u8>)> {
@@ -603,7 +783,7 @@ impl Client {
         let permit = self.gate.enter(lane).await;
         let start = Instant::now();
 
-        let mut auth = HeaderValue::from_str(&format!("Bearer {}", self.token.expose_secret()))
+        let mut auth = HeaderValue::from_str(&format!("Bearer {}", token.expose_secret()))
             .map_err(|_| Error::Auth {
                 message: "the token contains characters that cannot be sent".into(),
                 remediation: "Check GH_TOKEN, or run `gh auth login` again.".into(),
@@ -667,6 +847,7 @@ impl Client {
             .send_raw(
                 |http| http.get(&url).header("X-GitHub-Api-Version", API_VERSION),
                 "GET job log",
+                Refused::ReadAgain,
             )
             .await?;
         if status == StatusCode::NOT_FOUND {
@@ -1948,5 +2129,204 @@ mod refusal_tests {
             message: format!("{FIELDS_REFUSED} (TIMEOUT): slow"),
         };
         assert_eq!(refusal_of(&said), None);
+    }
+}
+
+/// #1020: a gh token can expire while ngt runs. One place in the client
+/// asks gh for the new one, so no caller can forget it.
+#[cfg(test)]
+mod renewed_token {
+    use super::*;
+    use crate::GitHub;
+    use httpmock::MockServer;
+    use ngt_core::ErrorCode;
+    use ngt_core::provider::Provider;
+    use serde_json::{Value, json};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    const TOKEN: &str = "gho_testtoken123";
+
+    const NEW: &str = "gho_testtoken456";
+
+    /// A gh that gives `token`, and how often it was asked.
+    fn gives(token: &'static str) -> (Renew, Arc<AtomicUsize>) {
+        let asks = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&asks);
+        let renew: Renew = Arc::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+            Ok(SecretString::from(token.to_owned()))
+        });
+        (renew, asks)
+    }
+
+    fn client(server: &MockServer, renew: Renew) -> Client {
+        Client::for_local_test(
+            &format!("{}/graphql", server.base_url()),
+            SecretString::from(TOKEN.to_owned()),
+            Pacing {
+                min_gap: Duration::ZERO,
+                mutation_gap: Duration::ZERO,
+                retries: 0,
+                ..Pacing::default()
+            },
+        )
+        .unwrap()
+        .renewed_by(renew)
+    }
+
+    fn viewer(id: u64) -> Value {
+        json!({ "data": { "viewer": { "login": "octo", "databaseId": id } } })
+    }
+
+    /// A host that takes only the new token, once `viewer` read the
+    /// account with the old one.
+    async fn expired(server: &MockServer, gh: &GitHub, new_id: u64, scopes: &str) {
+        let first = server
+            .mock_async(|when, then| {
+                when.method("POST").body_includes("viewer");
+                then.status(200)
+                    .header("x-oauth-scopes", "repo")
+                    .json_body(viewer(7));
+            })
+            .await;
+        gh.viewer().await.unwrap();
+        first.delete_async().await;
+        let scopes = scopes.to_owned();
+        server
+            .mock_async(move |when, then| {
+                when.header("authorization", format!("Bearer {NEW}"))
+                    .body_includes("viewer");
+                then.status(200)
+                    .header("x-oauth-scopes", scopes)
+                    .json_body(viewer(new_id));
+            })
+            .await;
+        server
+            .mock_async(|when, then| {
+                when.header("authorization", format!("Bearer {TOKEN}"));
+                then.status(401)
+                    .json_body(json!({ "message": "Bad credentials" }));
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn every_read_goes_on_with_it() {
+        let server = MockServer::start_async().await;
+        let (renew, asks) = gives(NEW);
+        // One client per read: each one meets the refusal itself.
+        for read in ["query", "page", "poll"] {
+            server.reset_async().await;
+            let gh = GitHub::new(client(&server, renew.clone()));
+            expired(&server, &gh, 7, "repo").await;
+            server
+                .mock_async(|when, then| {
+                    when.header("authorization", format!("Bearer {NEW}"))
+                        .path_prefix("/graphql")
+                        .body_includes("hello");
+                    then.status(200).json_body(json!({ "data": { "n": 1 } }));
+                })
+                .await;
+            server
+                .mock_async(|when, then| {
+                    when.method("GET")
+                        .header("authorization", format!("Bearer {NEW}"));
+                    then.status(200).json_body(json!({ "n": 1 }));
+                })
+                .await;
+            asks.store(0, Ordering::SeqCst);
+            let c = &gh.client;
+            for _ in 0..2 {
+                let got: Value = match read {
+                    "query" => c.graphql("query { hello }", json!({})).await.unwrap().data,
+                    "page" => c.rest_get("/repos/o/r").await.unwrap().0,
+                    _ => match c.rest_get_if("/repos/o/r", Some("\"e\"")).await.unwrap() {
+                        Conditional::Page { data, .. } => data,
+                        Conditional::NotModified => panic!("not a 304"),
+                    },
+                };
+                assert_eq!(got["n"], 1, "{read}");
+            }
+            assert_eq!(asks.load(Ordering::SeqCst), 1, "{read}: asked once");
+        }
+    }
+
+    /// Reads refused together ask gh once.
+    #[tokio::test]
+    async fn two_lanes_ask_once() {
+        let server = MockServer::start_async().await;
+        let (renew, asks) = gives(NEW);
+        let gh = GitHub::new(client(&server, renew));
+        expired(&server, &gh, 7, "repo").await;
+        server
+            .mock_async(|when, then| {
+                when.method("GET")
+                    .header("authorization", format!("Bearer {NEW}"));
+                then.status(200).json_body(json!({ "n": 1 }));
+            })
+            .await;
+        let c = &gh.client;
+        let (a, b) = tokio::join!(
+            c.rest_get::<Value>("/repos/o/a"),
+            ngt_core::provider::as_user(c.rest_get::<Value>("/repos/o/b")),
+        );
+        assert!(a.is_ok() && b.is_ok(), "{a:?} {b:?}");
+        assert_eq!(asks.load(Ordering::SeqCst), 1);
+    }
+
+    /// A sign-in that stays refused, another account's token and one with
+    /// other scopes are not taken: the caller says so, and gh runs once.
+    #[tokio::test]
+    async fn a_token_that_does_not_fit_is_not_taken() {
+        for (case, token, id, scopes) in [
+            ("the same token", TOKEN, 7, "repo"),
+            ("another account", NEW, 8, "repo"),
+            ("other scopes", NEW, 7, "read:org, repo"),
+        ] {
+            let server = MockServer::start_async().await;
+            let (renew, asks) = gives(token);
+            let gh = GitHub::new(client(&server, renew));
+            expired(&server, &gh, id, scopes).await;
+            let read = server
+                .mock_async(|when, then| {
+                    when.method("GET")
+                        .header("authorization", format!("Bearer {NEW}"));
+                    then.status(200).json_body(json!({ "n": 1 }));
+                })
+                .await;
+            for _ in 0..3 {
+                let e = gh.client.rest_get::<Value>("/repos/o/r").await.unwrap_err();
+                assert_eq!(e.code(), ErrorCode::Auth, "{case}");
+                let said = format!("{e:?} {e}");
+                assert!(!said.contains(TOKEN) && !said.contains(NEW), "{case}");
+            }
+            assert_eq!(read.calls_async().await, 0, "{case}: sent with it");
+            assert_eq!(asks.load(Ordering::SeqCst), 1, "{case}: no loop");
+        }
+    }
+
+    /// A write is never sent again: the caller says that nothing was
+    /// sent, and the user asks again.
+    #[tokio::test]
+    async fn a_write_is_not_sent_again() {
+        let server = MockServer::start_async().await;
+        let (renew, asks) = gives(NEW);
+        let gh = GitHub::new(client(&server, renew));
+        expired(&server, &gh, 7, "repo").await;
+        let write = server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .header("authorization", format!("Bearer {NEW}"))
+                    .body_excludes("viewer");
+                then.status(200).json_body(json!({ "data": { "n": 1 } }));
+            })
+            .await;
+        let c = &gh.client;
+        let e = c.mutate::<Value>("mutation { hello }", json!({})).await;
+        assert_eq!(e.err().map(|e| e.code()), Some(ErrorCode::Auth));
+        let e = c.rest_post_once("/repos/o/r/x", &json!({})).await;
+        assert_eq!(e.err().map(|e| e.code()), Some(ErrorCode::Auth));
+        assert_eq!(write.calls_async().await, 0);
+        assert_eq!(asks.load(Ordering::SeqCst), 0);
     }
 }

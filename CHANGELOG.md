@@ -3058,6 +3058,11 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- ngt goes on when gh's token expires (#1020). Since gh 2.108 a new
+  sign-in's token lasts 8 hours. Every read now asks gh for the new token
+  once and goes out again; before, a diff, `:landed`, Activity and the
+  issue tabs failed until the next sync. A write is still never sent
+  again.
 - ngt no longer says "ready to merge" when a newer read of the list says
   that the PR conflicts (#1016).
 - "Not released" and "N commits wait since v1.2" are not said when a plain
