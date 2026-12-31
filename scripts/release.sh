@@ -26,12 +26,13 @@ text = open("Cargo.toml").read()
 text, n = re.subn(r'(\[workspace\.package\]\nversion = ")[^"]+', rf"\g<1>{version}", text)
 assert n == 1, "no [workspace.package] version in Cargo.toml"
 open("Cargo.toml", "w").write(text)
-# The Claude Code plugin takes the skill of this release, not of main.
-plugin = ".claude-plugin/marketplace.json"
-text = open(plugin).read()
-text, n = re.subn(r'("ref": "v)[^"]+', rf"\g<1>{version}", text)
-assert n == 1, f"no ref in {plugin}"
-open(plugin, "w").write(text)
+# The Claude Code and herdr plugins come from this release, not from main.
+for plugin, ref in ((".claude-plugin/marketplace.json", r'("ref": "v)[^"]+'),
+                    ("integrations/herdr/README.md", r"(--ref v)\S+")):
+    text = open(plugin).read()
+    text, n = re.subn(ref, rf"\g<1>{version}", text)
+    assert n == 1, f"no ref in {plugin}"
+    open(plugin, "w").write(text)
 log = open("CHANGELOG.md").read()
 assert log.count("\n## Unreleased\n") == 1, "CHANGELOG.md needs one `## Unreleased`"
 open("CHANGELOG.md", "w").write(
@@ -43,6 +44,7 @@ fi
 grep -q "^version = \"$version\"" Cargo.toml || die "Cargo.toml does not say $version"
 
 grep -q "\"ref\": \"v$version\"" .claude-plugin/marketplace.json || die ".claude-plugin/marketplace.json does not take the skill of v$version"
+grep -q -- "--ref v$version\$" integrations/herdr/README.md || die "integrations/herdr/README.md does not install v$version"
 
 # dist copies this section into the GitHub release. GitHub refuses a body
 # over 125,000 characters, and that is the last step, after every build.

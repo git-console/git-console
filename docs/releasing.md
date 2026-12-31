@@ -8,7 +8,7 @@ the build provenance and publishes the archives, the installers and the notes.
 1. `main` is green: CI, the speed gates, and the last weekly Windows run
    (`gh workflow run Scheduled` starts one).
 2. On a branch, run `scripts/release.sh 0.2.0`. It sets the version, points the
-   Claude Code plugin at the new tag, and gives the changelog's `Unreleased` part
+   Claude Code and herdr plugins at the new tag, and gives the changelog's `Unreleased` part
    its heading. It stops when the notes are
    missing or too long for GitHub, when the update check would ask another
    repository, or when git's `user.email` is not a GitHub noreply address: a
@@ -17,8 +17,8 @@ the build provenance and publishes the archives, the installers and the notes.
    them, what was fixed. No internal numbers.
 4. Merge it as `chore(release): 0.2.0`.
 5. On `main`: `git tag v0.2.0 && git push origin v0.2.0`.
-   Push the tag soon after the merge: until then the plugin names a tag that
-   does not exist, and a new install of it fails.
+   Push the tag soon after the merge: until then the plugins name a tag that
+   does not exist, and a new install of them fails.
 6. When the workflow is green, download the files of the release and run
    `scripts/test-install.sh <folder> <version>`, then again with `docker`: the
    shell installer must check its checksum and refuse a changed archive.
