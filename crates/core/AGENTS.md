@@ -574,6 +574,10 @@ actionable.
   `waiting: Some(0)` and merge facts (`watched` in the session tests);
   `detail_of` alone never ends `--until checks`. Two reads with the
   same reasons still print two lines when the verdict differs.
+- The world sync reads a repo's landings only after its new events. When
+  those fail, `new_events_failed` stores the failure for both feeds (#934):
+  a step that is skipped because an earlier one failed must say so too, or
+  its view shows a calm age.
 - `backoff_until_ms` holds waits of two kinds. Only the wait of a failed
   sync (`failed_sync`) ends at a newer good sync of the section by any
   process (`allowed`, #760); a rate limit never does. Ask `allowed_ms`

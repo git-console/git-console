@@ -59,6 +59,10 @@ pub struct Pacing {
     pub connect_timeout: Duration,
     pub read_timeout: Duration,
     pub request_timeout: Duration,
+    /// An open HTTP/2 connection that sent nothing for this long while a
+    /// request waits is asked if it lives; no answer for as long again
+    /// ends it (#934). Twice this must be under `read_timeout`.
+    pub ping_after: Duration,
     /// A 502 or 504 that took this long is GitHub stopping a slow query
     /// (at 10 s): `TIMED_OUT`, never sent again (NEX-99).
     pub query_limit: Duration,
@@ -84,6 +88,7 @@ impl Default for Pacing {
             connect_timeout: Duration::from_secs(5),
             read_timeout: Duration::from_secs(15),
             request_timeout: Duration::from_secs(30),
+            ping_after: Duration::from_secs(5),
             query_limit: Duration::from_secs(8),
             body_cap: BODY_CAP,
             log_window: LOG_WINDOW,
@@ -91,6 +96,24 @@ impl Default for Pacing {
             renew_gap: Duration::from_secs(60),
         }
     }
+}
+
+/// What every client of gic has: no redirects, the timeouts, and a check
+/// that an open connection still lives (#934). All requests to a host share
+/// one HTTP/2 connection, and a request that timed out does not end it. A
+/// laptop that woke up, or changed its network, holds a dead one: every
+/// read then timed out for as long as the system kept it (Go's client had
+/// the same fault, golang/go#39750). A ping goes out only while a request
+/// waits.
+fn transport(pacing: &Pacing, https_only: bool) -> reqwest::ClientBuilder {
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .https_only(https_only)
+        .connect_timeout(pacing.connect_timeout)
+        .read_timeout(pacing.read_timeout)
+        .timeout(pacing.request_timeout)
+        .http2_keep_alive_interval(pacing.ping_after)
+        .http2_keep_alive_timeout(pacing.ping_after)
 }
 
 /// Asks for the token again (`gh auth token`). It blocks: the client runs
@@ -299,13 +322,8 @@ impl Client {
         );
         // Stable node IDs in the new format (ADR 0006).
         headers.insert("X-Github-Next-Global-ID", HeaderValue::from_static("1"));
-        let http = reqwest::Client::builder()
+        let http = transport(&pacing, https_only)
             .default_headers(headers)
-            .redirect(reqwest::redirect::Policy::none())
-            .https_only(https_only)
-            .connect_timeout(pacing.connect_timeout)
-            .read_timeout(pacing.read_timeout)
-            .timeout(pacing.request_timeout)
             .build()
             .map_err(|e| cannot_build(&host.to_string(), &e))?;
         let rest_base = endpoint
@@ -965,12 +983,7 @@ impl Client {
                 if self.https_only {
                     check_proxy(&self.host.to_string(), link.host_str().unwrap_or_default())?;
                 }
-                let client = reqwest::Client::builder()
-                    .redirect(reqwest::redirect::Policy::none())
-                    .https_only(self.https_only)
-                    .connect_timeout(self.pacing.connect_timeout)
-                    .read_timeout(self.pacing.read_timeout)
-                    .timeout(self.pacing.request_timeout)
+                let client = transport(&self.pacing, self.https_only)
                     .build()
                     .map_err(|e| cannot_build(&self.host.to_string(), &e))?;
                 self.blob.get_or_init(|| client)
@@ -1769,12 +1782,7 @@ impl Releases {
             check_proxy("github.com", "api.github.com")?;
         }
         install_crypto_provider();
-        let http = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .https_only(https)
-            .connect_timeout(pacing.connect_timeout)
-            .read_timeout(pacing.read_timeout)
-            .timeout(pacing.request_timeout)
+        let http = transport(pacing, https)
             .build()
             .map_err(|e| cannot_build("github.com", &e))?;
         Ok(Self {
@@ -2023,6 +2031,88 @@ mod tests {
         let wrapped = std::io::Error::other(std::io::Error::other(untrusted.clone()));
         assert_eq!(tls_error(&wrapped), Some(&untrusted));
         assert_eq!(tls_error(&std::io::Error::other("reset")), None);
+    }
+
+    /// An HTTP/2 host on a local port. Its first connection answers one
+    /// request and is silent for ever after that, as a connection is after
+    /// the network under it changed; each later one answers all. Returns
+    /// the address and the connections made.
+    fn host_with_a_dead_connection() -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+        use std::io::{Read, Write};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        const HEADERS: u8 = 1;
+        const SETTINGS: u8 = 4;
+        const PING: u8 = 6;
+        const ACK: u8 = 1;
+        let frame = |kind: u8, flags: u8, stream: u32, body: &[u8]| {
+            let mut f = vec![0, 0, u8::try_from(body.len()).unwrap(), kind, flags];
+            f.extend(stream.to_be_bytes());
+            f.extend(body);
+            f
+        };
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let made = Arc::new(AtomicUsize::new(0));
+        let count = made.clone();
+        std::thread::spawn(move || {
+            for conn in listener.incoming() {
+                let first = count.fetch_add(1, Ordering::SeqCst) == 0;
+                std::thread::spawn(move || {
+                    let mut conn = conn.unwrap();
+                    let mut preface = [0; 24];
+                    conn.read_exact(&mut preface).unwrap();
+                    conn.write_all(&frame(SETTINGS, 0, 0, &[])).unwrap();
+                    let mut dead = false;
+                    let mut head = [0; 9];
+                    while conn.read_exact(&mut head).is_ok() {
+                        let len = u32::from_be_bytes([0, head[0], head[1], head[2]]);
+                        let mut body = vec![0; len as usize];
+                        conn.read_exact(&mut body).unwrap();
+                        let stream = u32::from_be_bytes([head[5], head[6], head[7], head[8]]);
+                        let answer = match (head[3], head[4] & ACK) {
+                            _ if dead => continue,
+                            (SETTINGS, 0) => frame(SETTINGS, ACK, 0, &[]),
+                            (PING, 0) => frame(PING, ACK, 0, &body),
+                            (HEADERS, _) => {
+                                dead = first;
+                                // END_STREAM and END_HEADERS; `:status 200`.
+                                frame(HEADERS, 0x5, stream, &[0x88])
+                            }
+                            _ => continue,
+                        };
+                        conn.write_all(&answer).unwrap();
+                    }
+                });
+            }
+        });
+        (address, made)
+    }
+
+    /// #934: a connection that died with no word is left within twice
+    /// `ping_after`, and the next request gets a new one. Without the
+    /// ping every later request waited on it and timed out.
+    #[tokio::test]
+    async fn a_dead_connection_is_left_for_a_new_one() {
+        install_crypto_provider();
+        let pacing = Pacing {
+            ping_after: Duration::from_millis(200),
+            read_timeout: Duration::from_secs(3),
+            ..Pacing::default()
+        };
+        assert!(Pacing::default().ping_after * 2 < Pacing::default().read_timeout);
+        let (address, made) = host_with_a_dead_connection();
+        let http = transport(&pacing, false)
+            .http2_prior_knowledge()
+            .build()
+            .unwrap();
+        let connections = || made.load(std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(http.get(&address).send().await.unwrap().status(), 200);
+        assert_eq!(connections(), 1);
+        let began = Instant::now();
+        assert!(http.get(&address).send().await.is_err(), "it was lost");
+        assert!(began.elapsed() < pacing.read_timeout, "before the timeout");
+        assert_eq!(http.get(&address).send().await.unwrap().status(), 200);
+        assert_eq!(connections(), 2);
     }
 
     /// GitHub takes X25519 and no post-quantum group: a first

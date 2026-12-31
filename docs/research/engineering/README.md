@@ -67,6 +67,7 @@ the founder are tracked in Linear, not here.
 | `73-one-ui.md` | Why views drift, the interaction contract, shared rows, key paths, one word per fact | Founder request 2026-11-24; #671 |
 | `76-follow-soak.md` | 7 days of Follow events compared with GitHub: 467 events, none false; two gaps fixed; the claim | NEX-438 |
 | `77-calm-screens.md` | A fresh reader of the demo and a study of peers: too many keys and repeated facts, places nobody finds; ranked changes | NEX-447 |
+| `78-slow-and-lost-host.md` | `gic` with a slow, silent or lost host: keys stay fast; four faults in the recovery, three fixed, the wait after an outage is open | #934 |
 
 ## Corrections to the handoff brief found by this research
 - Synchronized output is not automatic in ratatui 0.30. We wrap every draw in

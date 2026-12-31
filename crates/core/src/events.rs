@@ -899,7 +899,7 @@ async fn world<P: crate::provider::Provider>(
                         }
                         Err(e) => {
                             out.new_events += t.early_added;
-                            events_failed(cache, repo, t.started, e, &mut out).await?;
+                            new_events_failed(cache, repo, t.started, e, &mut out).await?;
                             told.note(true);
                             false
                         }
@@ -929,7 +929,7 @@ async fn world<P: crate::provider::Provider>(
                             }
                             Err(e) => {
                                 out.new_events += t.early_added;
-                                events_failed(cache, t.repo, t.started, e, &mut out).await?;
+                                new_events_failed(cache, t.repo, t.started, e, &mut out).await?;
                                 told.note(true);
                                 read = false;
                             }
@@ -1668,6 +1668,22 @@ async fn events_failed(
     }
     out.failed.push((repo, e.to_string()));
     Ok(())
+}
+
+/// A repo's new events were not read, so its landings are not read either:
+/// both feeds say that the repo failed to sync (#934). Before, only the
+/// events did, and offline the landed feed said a calm "synced 29m ago".
+async fn new_events_failed(
+    cache: &crate::cache::Cache,
+    repo: u64,
+    started: i64,
+    e: crate::Error,
+    out: &mut WorldSync,
+) -> crate::Result<()> {
+    cache
+        .record_landed_failure(repo, started, e.to_string())
+        .await?;
+    events_failed(cache, repo, started, e, out).await
 }
 
 /// What one repo's resync stored (NEX-92).

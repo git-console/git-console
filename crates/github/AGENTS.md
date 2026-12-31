@@ -6,6 +6,12 @@ this part that the next agent needs. Keep it short, factual and
 actionable.
 
 ## Learned so far
+- Every `reqwest` client comes from `client::transport`: no redirects, the
+  timeouts, and the ping that finds a dead HTTP/2 connection (#934). A
+  timed-out request does not end its connection, so without the ping one
+  dead connection fails every later read. `HTTPS_PROXY` and `proxy.py` of
+  `docs/research/engineering/78-slow-and-lost-host.md` put a release build
+  on a slow, silent, dead or cut host.
 - `Paging.pages` caps successful search pages, not timeout retries.
   A cap with a next cursor keeps `complete` and `read_all` false.
 - Detail batches have the same fragments and completion reads as a single

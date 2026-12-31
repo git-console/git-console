@@ -8271,7 +8271,13 @@ impl<P: Provider + Send + Sync> Session<P> {
             return None; // paused while away
         }
         let next = self.detail_next_ms?;
-        Some(next.max(self.backoff_until_ms.unwrap_or(next)))
+        // The wait of a failed sync is its section's (#934): it holds the
+        // read that repeats, not one the user asks for, as with a diff.
+        let failed = self.failed_sync.map(|(end, _)| end);
+        let wait = self
+            .backoff_until_ms
+            .filter(|until| self.detail_user.is_none() || failed != Some(*until));
+        Some(next.max(wait.unwrap_or(next)))
     }
 
     /// When the next prefetch may start (NEX-94): only with PRs wanted, a

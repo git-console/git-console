@@ -66,6 +66,13 @@ waits. Quitting gives back a claim whose write still waits.
 Amended 2026-12-10 (#670, NEX-438): a headless loop on this schedule, `ngt
 watch mine`. See "The headless loop" at the end.
 
+Amended 2026-12-31 (#934): the wait after a failed section sync holds the
+section, and the reads that repeat by themselves. It no longer holds the
+detail of a PR that the user opens or asks for with `r`: that read goes out
+at once, as a diff or a job log does. A rate limit still holds them all.
+Before, the PR view said "Reading…" until the wait ended (up to 15 min),
+while nothing was sent.
+
 ## Context
 ADR 0007 planned four pollers (review queue, pending CI, PR on screen,
 review and merge state), a cap of 10 search requests per minute across

@@ -14541,6 +14541,66 @@ mod landed {
         assert_eq!(quiet.total, first.total, "the rows stay");
     }
 
+    /// #934: offline, a repo's new events fail first, and its landings are
+    /// not read. The landed feed and a landing's runs say so, as the
+    /// events do, also when a later page fails; a good sync ends it.
+    #[tokio::test(start_paused = true)]
+    async fn landings_not_read_after_failed_events_say_so() {
+        let offline = || {
+            Err(Error::Network {
+                host: "github.com".into(),
+                message: "connection failed".into(),
+            })
+        };
+        let first_page = || {
+            Ok(ActivityPage::Page {
+                events: vec![ev(4, "push", "refs/heads/feature", 'y', 'z', MIN)],
+                next: Some("c1".into()),
+                etag: Some("E".into()),
+            })
+        };
+        for name in ["first", "later"] {
+            fresh_clock();
+            let dir = Dir::new(&format!("landings-offline-{name}"));
+            let cache = Cache::open(&dir.0, &owner()).unwrap();
+            seed(&cache, vec![pr(1)], MIN).await;
+            let state = Arc::new(State::default());
+            *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+            first_sync(&state);
+            let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+            let mut run = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+            run.sync_done().await;
+            let good = landed_after_sync(&mut run).await;
+            assert_eq!(good.failing, 0, "{name}");
+            let failed_runs = || async {
+                let runs = cache.landing_runs("org/app".into(), o('c')).await;
+                runs.unwrap().sync_failed
+            };
+            assert!(!failed_runs().await, "{name}");
+            let mut answers = vec![offline()];
+            if name == "later" {
+                answers.insert(0, first_page());
+            }
+            state.activity.lock().unwrap().extend(answers);
+            tokio::time::sleep(6 * SEC).await;
+            run.send(Command::SyncEvents).await;
+            let failed = landed_after_sync(&mut run).await;
+            assert_eq!(failed.failing, 1, "{name}");
+            assert_eq!(failed.synced_at_ms, good.synced_at_ms, "{name}");
+            assert_eq!(failed.total, good.total, "{name}: the rows stay");
+            assert!(failed_runs().await, "{name}");
+            let quiet = Ok(ActivityPage::NotModified);
+            state.activity.lock().unwrap().push_back(quiet);
+            let runs = [Ok(RunsPage::NotModified), Ok(RunsPage::NotModified)];
+            state.runs.lock().unwrap().extend(runs);
+            tokio::time::sleep(6 * SEC).await;
+            run.send(Command::SyncEvents).await;
+            let back = landed_after_sync(&mut run).await;
+            assert_eq!(back.failing, 0, "{name}");
+            assert!(!failed_runs().await, "{name}");
+        }
+    }
+
     /// NEX-290, AGENTS.md's failure paths: a sync whose runs read answers
     /// 403, 429, a timeout or malformed JSON stores the failure. A
     /// landing's stored runs stay as they were, and its answer says the
@@ -32911,6 +32971,46 @@ async fn opening_a_pr_says_the_rate_limit_this_process_met() {
     }
     assert!(state.lanes_of("pr_detail").is_empty());
     assert_eq!(state.lanes.lock().unwrap().len(), asked, "nothing is sent");
+}
+
+/// #934: the section's sync failed, and its wait runs. That wait is the
+/// section's: a PR the user opens, and `r` in it, are read at once, as a
+/// diff is. Before, the view said "Reading…" until the wait ended, and
+/// nothing was sent. The read that repeats by itself still waits.
+#[tokio::test(start_paused = true)]
+async fn opening_a_pr_does_not_wait_for_a_failed_sync() {
+    fresh_clock();
+    let (mut run, state, _dir) = open_session("open-failed-sync").await;
+    let failed = || {
+        Err(Error::Host {
+            host: "github.com".into(),
+            message: "HTTP 502".into(),
+        })
+    };
+    state.answers.lock().unwrap().push_back(failed());
+    tokio::time::sleep(10 * SEC).await;
+    run.send(Command::Refresh).await;
+    run.sync_done().await;
+    for (asked, command) in [(1, Command::Open(pr_id(1))), (2, Command::Refresh)] {
+        state.details.lock().unwrap().push_back(failed_detail());
+        let at = clock();
+        run.send(command).await;
+        run.until(|u| matches!(u, Update::DetailFailed { .. }))
+            .await;
+        let calls = state.detail_calls.lock().unwrap().clone();
+        assert_eq!(calls.len(), asked);
+        assert!(calls[asked - 1] - at < 1_000, "read at once");
+        // The automatic read, due 15 s after a failure, waits.
+        tokio::time::sleep(20 * SEC).await;
+        assert_eq!(state.detail_calls.lock().unwrap().len(), asked);
+    }
+}
+
+fn failed_detail() -> Result<PrDetailRecord> {
+    Err(Error::Network {
+        host: "github.com".into(),
+        message: "offline".into(),
+    })
 }
 
 /// NEX-438, slice 5: a real session sends what is followed when it

@@ -1,7 +1,7 @@
 # 0008. Own GitHub client on reqwest, with aws-lc-rs
 
 Date: 2026-09-24
-Status: Accepted. M1 uses GraphQL only (0013); ETag and Link handling wait for a REST endpoint. Amended 2026-09-27 (NEX-57), as built: REST now serves activity, PR files, Actions runs and compares (ETag and Link in use); one 16 MiB body cap for every answer, counted by chunk; no `X-GitHub-Api-Version` header yet (pinning it is NEX-63); a refused token stops automatic tries until `r` (ADR 0015) instead of re-reading it once. Amended 2026-09-29 (NEX-31): job logs, see the note at the end. Amended 2026-10-04 (NEX-154): two lanes, the user first. Amended 2026-10-09 (NEX-169): one request in flight per lane. Amended 2026-10-24 (NEX-220): the walk on screen first in the background lane. Amended 2026-10-26: rustls uses aws-lc-rs instead of ring, with post-quantum key exchange first. Amended 2026-11-08 (#419): tests mock GitHub with httpmock, not wiremock (ADR 0032). Amended 2026-11-08 (#459): the client keeps the GraphQL budget each answer names; prefetch leaves a tenth of it, see the note at the end. Amended 2026-11-24 (NEX-310): the first approval checks go first too. Amended 2026-12-30: ngt sets the order of the key exchange groups. Amended 2026-12-30 (#1009): up to three background requests at once, see the note at the end.
+Status: Accepted. M1 uses GraphQL only (0013); ETag and Link handling wait for a REST endpoint. Amended 2026-09-27 (NEX-57), as built: REST now serves activity, PR files, Actions runs and compares (ETag and Link in use); one 16 MiB body cap for every answer, counted by chunk; no `X-GitHub-Api-Version` header yet (pinning it is NEX-63); a refused token stops automatic tries until `r` (ADR 0015) instead of re-reading it once. Amended 2026-09-29 (NEX-31): job logs, see the note at the end. Amended 2026-10-04 (NEX-154): two lanes, the user first. Amended 2026-10-09 (NEX-169): one request in flight per lane. Amended 2026-10-24 (NEX-220): the walk on screen first in the background lane. Amended 2026-10-26: rustls uses aws-lc-rs instead of ring, with post-quantum key exchange first. Amended 2026-11-08 (#419): tests mock GitHub with httpmock, not wiremock (ADR 0032). Amended 2026-11-08 (#459): the client keeps the GraphQL budget each answer names; prefetch leaves a tenth of it, see the note at the end. Amended 2026-11-24 (NEX-310): the first approval checks go first too. Amended 2026-12-30: ngt sets the order of the key exchange groups. Amended 2026-12-30 (#1009): up to three background requests at once, see the note at the end. Amended 2026-12-31 (#934): a ping finds a dead connection.
 
 ## Context
 The sync design depends on raw response headers: ETags, rate-limit headers,
@@ -26,7 +26,9 @@ calls and a few GraphQL queries.
   3. `If-None-Match` when the cache has an ETag for the exact URL.
   4. Wait for the per-host token bucket (serial, one in flight; one per
      lane since NEX-169, see the amendment) and `next_allowed_at`.
-  5. Timeouts: 5 s connect, 15 s read, 30 s total.
+  5. Timeouts: 5 s connect, 15 s read, 30 s total. An open connection
+     that is silent for 5 s while a request waits gets a ping, and is
+     closed after 5 s with no answer (see the last amendment).
   6. Read the body with a cap (8 MiB REST, 1 MiB GraphQL); parse only the
      fields we need.
   7. Classify: 304 fresh; 401 re-read token once (reads only, #1020);
@@ -287,3 +289,20 @@ the network and does not count.
 
 The world sync uses the room: it reads three repos at a time, and stores
 the landings of every new repo before their runs, releases and sizes.
+
+## Amended 2026-12-31 (#934): a ping finds a dead connection
+
+All requests to a host share one HTTP/2 connection. A request that times
+out does not end that connection, so the next one waits on it too. When a
+laptop wakes up or changes its network, the open connection can be dead
+with no word, while a new one would work. In a live check `gic` stayed on
+such a connection for 15 minutes, until the check ended; every read and
+every `r` timed out.
+reqwest limits this on Linux only (`TCP_USER_TIMEOUT`, 30 s).
+
+Every client now sends an HTTP/2 ping when a request waits and nothing came
+for 5 s, and closes the connection when no answer comes in 5 s more. The
+read then gets a new connection by its normal retry; a write is not sent
+again, as before. No ping goes out while no request waits. Go's client and
+Kubernetes had the same fault and the same fix (golang/go#39750,
+kubernetes/kubernetes#87615).
