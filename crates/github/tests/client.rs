@@ -850,6 +850,7 @@ mod access {
 
     const SAML: &str = "Resource protected by organization SAML enforcement. You must grant your OAuth token access to this organization.";
     const OAUTH: &str = "Although you appear to have the correct authorization credentials, the `acme` organization has enabled OAuth App access restrictions, meaning that data access to third-parties is limited. For more information on these restrictions, including how to enable this app, visit https://docs.github.com/articles/restricting-access-to-your-organization-s-data/";
+    const ALLOW_LIST: &str = "Although you appear to have the correct authorization credentials, the `acme` organization has an IP allow list enabled, and your IP address is not permitted to access this resource.";
     const LINK: &str = "https://github.com/orgs/acme/sso?authorization_request=A1B2C3";
 
     /// A search where SAML hides one PR: the other PR stays, the result is
@@ -938,6 +939,43 @@ mod access {
             assert!(!err.log_text().contains("acme"), "{}", err.log_text());
             assert!(err.remediation().unwrap().contains("`acme`"));
         }
+    }
+
+    /// An organization that lets only some IP addresses in, for a user who
+    /// is not on its network: a search keeps its other rows, and a read of
+    /// that organization alone names the cause and what to do.
+    #[tokio::test]
+    async fn an_ip_allow_list_hides_only_its_own_rows() {
+        let (server, gh) = setup().await;
+        let mut answer = page(2, vec![pr_node(7, json!({})), Value::Null], None);
+        answer["errors"] = json!([{
+            "type": "FORBIDDEN", "path": ["search", "nodes", 1],
+            "extensions": { "saml_failure": false, "ip_allow_list_failure": true },
+            "locations": [{ "line": 4, "column": 5 }], "message": ALLOW_LIST
+        }]);
+        server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.status(200).json_body(answer);
+            })
+            .await;
+        server
+            .mock_async(|when, then| {
+                when.method("GET");
+                then.status(403).json_body(json!({ "message": ALLOW_LIST }));
+            })
+            .await;
+        let r = gh.search_prs("is:pr").await.unwrap();
+        assert_eq!((r.prs.len(), r.complete, r.read_all), (1, false, true));
+        let h = r.hidden.unwrap();
+        assert_eq!(h.count, 1);
+        assert!(h.why.contains("IP addresses"), "{}", h.why);
+        assert!(!h.why.contains("acme"), "no host text in the log");
+        assert!(h.hint.contains("`acme`"), "{}", h.hint);
+
+        let err = gh.repo("acme/app").await.unwrap_err();
+        assert!(err.is_org_denial(), "{err}");
+        assert!(err.remediation().unwrap().contains("VPN"));
     }
 
     /// Every REST call asks for the API version whose shapes gic reads.
@@ -16372,6 +16410,70 @@ async fn a_text_that_is_no_object_id_fails_the_read() {
     for e in [list, events] {
         assert_eq!(e.code(), ErrorCode::Host, "{e}");
         assert!(!e.to_string().contains(BAD), "{e}");
+    }
+}
+
+/// GitHub's answer when the organization that owns a check's app lets only
+/// some addresses in: the check is there, its app is `null` with an error
+/// of its own. Seen live on 2026-12-31 on grafana/grafana#137900, whose
+/// "Cursor Bugbot" app belongs to `cursor`, with the workflow token of a
+/// repo in an organization; a person's token got the app.
+fn app_refused(mut answer: Value) -> (Value, usize) {
+    let mut errors = Vec::new();
+    let contexts = "/data/repository/pullRequest/commits/nodes/0/commit/ci/contexts/nodes";
+    for (i, node) in (answer.pointer_mut(contexts).unwrap())
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .enumerate()
+    {
+        let Some(suite) = node.get_mut("checkSuite") else {
+            continue;
+        };
+        suite["app"] = Value::Null;
+        errors.push(json!({
+            "type": "FORBIDDEN",
+            "path": ["repository", "pullRequest", "commits", "nodes", 0, "commit", "ci",
+                     "contexts", "nodes", i, "checkSuite", "app"],
+            "extensions": { "saml_failure": false, "ip_allow_list_failure": true },
+            "message": "Although you appear to have the correct authorization credentials, the \
+                `cursor` organization has an IP allow list enabled, and your IP address is not \
+                permitted to access this resource."
+        }));
+    }
+    let refused = errors.len();
+    answer["errors"] = errors.into();
+    (answer, refused)
+}
+
+/// The PR and its checks load all the same: the refusal is about another
+/// organization's app, not about the PR's repo. Also when that
+/// organization asks for SAML single sign-on.
+#[tokio::test]
+async fn an_app_that_its_organization_hides_fails_no_pr() {
+    let path = format!(
+        "{}/tests/fixtures/pr_detail_cli_14781.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let whole: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let (by_address, refused) = app_refused(whole);
+    assert_eq!(refused, 18, "every check run's app");
+    let mut by_sso = by_address.clone();
+    for e in by_sso["errors"].as_array_mut().unwrap() {
+        e["extensions"] = json!({ "saml_failure": true });
+        e["message"] = "Resource protected by organization SAML enforcement.".into();
+    }
+    for answer in [by_address, by_sso] {
+        let (server, gh) = setup().await;
+        server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.status(200).json_body(answer);
+            })
+            .await;
+        let d = gh.pr_by_number("cli/cli", 14781).await.unwrap();
+        assert_eq!((d.checks.len(), d.checks_total), (18, 18));
+        assert!(d.checks.iter().all(|c| c.app_id.is_none()), "not known");
     }
 }
 

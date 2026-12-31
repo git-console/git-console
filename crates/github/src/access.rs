@@ -1,7 +1,7 @@
 //! Answers where an organization keeps its data from this token (NEX-63):
-//! SAML single sign-on, and OAuth-app access restrictions. The `gh` token
-//! is an OAuth app's, so both happen to real users. Each gets its cause
-//! and what to do, not a bare "HTTP 403".
+//! SAML single sign-on, OAuth-app access restrictions, and an IP allow
+//! list. The `gh` token is an OAuth app's, so all happen to real users.
+//! Each gets its cause and what to do, not a bare "HTTP 403".
 //!
 //! GitHub's shapes (docs, cli/cli#5587, cli/cli#507):
 //! - SSO: header `X-GitHub-SSO: required; url=<authorize URL>` (the link
@@ -10,6 +10,11 @@
 //! - OAuth restriction: no header; REST 403 or GraphQL FORBIDDEN, message
 //!   "Although you appear to have the correct authorization credentials,
 //!   the `<org>` organization has enabled OAuth App access restrictions…".
+//! - IP allow list: GraphQL FORBIDDEN, `extensions.ip_allow_list_failure`,
+//!   message "Although you appear to have the correct authorization
+//!   credentials, the `<org>` organization has an IP allow list enabled,
+//!   and your IP address is not permitted to access this resource." (live,
+//!   2026-12-31).
 
 use gic_core::Error;
 use gic_core::error::ORG_DENIAL;
@@ -22,11 +27,13 @@ use reqwest::header::HeaderMap;
 pub enum Denied {
     Sso { url: Option<String> },
     OAuthApp { org: Option<String> },
+    IpAllowList { org: Option<String> },
 }
 
 const OAUTH_MARK: &str = "OAuth App access restrictions";
+const IP_MARK: &str = "has an IP allow list enabled";
 
-/// A GraphQL error, or a REST 403 message, that is one of the two.
+/// A GraphQL error, or a REST 403 message, that is one of the three.
 pub fn denied(
     kind: Option<&str>,
     saml_failure: bool,
@@ -36,7 +43,12 @@ pub fn denied(
 ) -> Option<Denied> {
     if message.contains(OAUTH_MARK) {
         return Some(Denied::OAuthApp {
-            org: oauth_org(message),
+            org: org_named(message),
+        });
+    }
+    if message.contains(IP_MARK) {
+        return Some(Denied::IpAllowList {
+            org: org_named(message),
         });
     }
     let sso = saml_failure
@@ -63,9 +75,9 @@ fn sso_url(headers: &HeaderMap, host: &Host) -> Option<String> {
     ok.then(|| url.to_owned())
 }
 
-/// The organization in "the `<org>` organization has enabled OAuth App
-/// access restrictions", if it is a valid organization name.
-fn oauth_org(message: &str) -> Option<String> {
+/// The organization in "the `<org>` organization has …", if it is a valid
+/// organization name.
+fn org_named(message: &str) -> Option<String> {
     let (_, rest) = message.split_once('`')?;
     let (org, _) = rest.split_once('`')?;
     let ok = !org.is_empty()
@@ -100,6 +112,14 @@ impl Denied {
                         .map_or("the organization".into(), |o| format!("`{o}`"))
                 ),
             ),
+            Self::IpAllowList { org } => (
+                format!("{ORG_DENIAL}lets only some IP addresses in, and not yours"),
+                format!(
+                    "Connect to the network or VPN that {} allows, then sync again.",
+                    org.as_ref()
+                        .map_or("the organization".into(), |o| format!("`{o}`"))
+                ),
+            ),
         }
     }
 
@@ -128,13 +148,14 @@ mod tests {
     /// token by `Error::is_org_denial`, which reads these words. A
     /// refused token is no such denial: it still stops every read.
     #[test]
-    fn both_denials_are_org_denials_and_a_refused_token_is_not() {
+    fn every_denial_is_an_org_denial_and_a_refused_token_is_not() {
         let host = Host::parse("github.com").unwrap();
         for denied in [
             Denied::Sso { url: None },
             Denied::OAuthApp {
                 org: Some("acme".into()),
             },
+            Denied::IpAllowList { org: None },
         ] {
             assert!(denied.error(&host).is_org_denial(), "{denied:?}");
         }

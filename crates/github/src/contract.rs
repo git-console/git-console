@@ -1621,12 +1621,22 @@ impl Differences {
     }
 }
 
+///
+/// An app of a check that its owner keeps from this token does not count:
+/// `Client` passes over it (`withholds_app`), and it depends on the token
+/// and on the runner's address, not on GitHub's schema.
 fn error_types(answer: &Value) -> Vec<String> {
+    let hidden_app = |e: &Value| {
+        let path = e.get("path").and_then(Value::as_array);
+        e["type"] == "FORBIDDEN"
+            && path.is_some_and(|p| p.ends_with(&["checkSuite".into(), "app".into()]))
+    };
     let mut types: Vec<String> = answer
         .get("errors")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
+        .filter(|e| !hidden_app(e))
         .map(|e| {
             e.get("type")
                 .and_then(Value::as_str)
@@ -1887,6 +1897,16 @@ mod tests {
             differences(&fixture, &gone).errors,
             Some((vec!["NOT_FOUND".into()], vec![]))
         );
+        let app = json!({ "data": { "nodes": [null] }, "errors": [
+            { "type": "NOT_FOUND", "message": "Could not resolve 'a'" },
+            { "type": "FORBIDDEN", "path": ["node", "nodes", 6, "checkSuite", "app"] },
+        ] });
+        assert!(differences(&fixture, &app).is_empty(), "a hidden app");
+        let suite = json!({ "data": { "nodes": [null] }, "errors": [
+            { "type": "NOT_FOUND", "message": "Could not resolve 'a'" },
+            { "type": "FORBIDDEN", "path": ["node", "nodes", 6, "checkSuite"] },
+        ] });
+        assert!(!differences(&fixture, &suite).is_empty(), "any other field");
     }
 
     /// The weekly job. It fails only when it cannot run; differences go to

@@ -657,7 +657,7 @@ in the cache with its own freshness; a waiting-read error stays separate
 from the list error. In `sync`, that section's record keeps the list's
 `complete` and `total` and names the stop in `stopped`; `error` stays
 `null`. A PR that an organization hides from the token (SAML
-SSO, OAuth-app rules) is not a refusal: its waiting state stays as
+SSO, OAuth-app rules, an IP allow list) is not a refusal: its waiting state stays as
 stored, the rest of its batch is read, and nothing stops.
 
 Snooze compares CI at its stored read time, including waiting workflows.

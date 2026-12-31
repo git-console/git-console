@@ -1255,8 +1255,8 @@ only when the stored field of its own direction is 0.
     the stored landings and the chain (rule 90).
 
 24. PRs an organization keeps from the token (schema step 15).
-    SAML single sign-on and OAuth-app access restrictions hide some PRs
-    from a search: GitHub sends the rest, a `null` per hidden PR and a
+    SAML single sign-on, OAuth-app access restrictions and an IP allow
+    list hide some PRs from a search: GitHub sends the rest, a `null` per hidden PR and a
     FORBIDDEN error for each. The fetch keeps the rest, is incomplete (it
     prunes nothing), and stores `hidden_count`, `hidden_why` (our words
     only; it reaches the log) and `hidden_hint` (what to do, with the org
@@ -3323,7 +3323,7 @@ not HTTP batches. Dwell, presence, account scope, rate reserve and backoff
 still apply, including stored account holds from other processes. A failed
 refresh keeps the detail and its read time. A missing PR, one the host
 refuses with HTTP 4xx, or one its organization keeps from the token
-(SAML SSO, OAuth app restrictions) is read once: it is not read again
+(SAML SSO, OAuth app restrictions, an IP allow list) is read once: it is not read again
 while the view's wishes name it, in any case of its repository name,
 and other wanted PRs read meanwhile. A denied PR in a batch
 fails only its row; the other PRs of the batch are read one by one. A

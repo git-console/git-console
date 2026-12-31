@@ -753,6 +753,13 @@ actionable.
   (`write_every_document`) with its token; print types, paths and counts
   only. A null node in a list of checks is unknown: count only what is
   there (`checks::waiting`, `rollups`).
+- A check's `checkSuite.app` can be refused alone (live 2026-12-31): the
+  organization that owns the app (Cursor's Bugbot) has an IP allow list,
+  and an Actions token of a repo in an organization got `app: null` with a
+  `FORBIDDEN` error. A person's token, and an Actions token of a personal
+  repo, got the app. It is no refusal of the PR: `withholds_app` passes
+  over it. An organization's IP allow list on its own repos is a denial as
+  SAML is (`access::Denied::IpAllowList`).
 - A gh token can expire while gic runs (#1020, gh 2.108 from
   2026-12-16). `Client::renewed` asks gh for the new one after a 401 on
   any read, so no caller needs its own code for it. It takes only a

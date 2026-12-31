@@ -707,7 +707,7 @@ as it waits the sections. Each kind is judged by its own search: a
 search that is never complete (an SSO org hides some PRs) still alerts
 on new PRs, and a PR one read left out does not alert again when it is
 back. A search that read every page and missed only the PRs that an
-organization hides (SAML SSO, OAuth-app rules) counts as complete here:
+organization hides (SAML SSO, OAuth-app rules, an IP allow list) counts as complete here:
 a PR asked again after it left alerts. `r` in `:next` while such a round runs syncs with details right
 after it, and an open `:next` refreshes its searches at the focused
 30-second target, with the details that can have changed (ADR 0015).

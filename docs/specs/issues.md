@@ -487,7 +487,7 @@ fixed: `── v2.103.3 · released Mon 26 Oct 20:20 · fixes #1190 #1204 +2
   token's GraphQL budget is under its reserve, the read waits. A failed
   read stores nothing and keeps the links not known; a rate limit holds
   the account as any landed read does. An organization that keeps an
-  issue from the token (SAML, OAuth app restrictions) marks only that
+  issue from the token (SAML, OAuth app restrictions, an IP allow list) marks only that
   PR's list as more than read, and fails no sync. A PR GitHub has no
   merged PR for (gone, or not merged) is not read again, and keeps its
   release not known. A read that fails for a reason the same query meets

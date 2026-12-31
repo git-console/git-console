@@ -1370,6 +1370,16 @@ impl GqlError {
             .is_some_and(|names| matches!(names[..], [.., "contexts" | "checkSuites", "nodes"]))
     }
 
+    /// The app that made a check, which another organization owns and keeps
+    /// from this token: by an IP allow list (live, 2026-12-31: Cursor's
+    /// Bugbot on grafana/grafana#137900), or by its other rules. It says
+    /// nothing about the PR's own repo. The check is there with `app: null`,
+    /// as GitHub sends it for a private app without an error.
+    fn withholds_app(&self) -> bool {
+        self.forbidden()
+            .is_some_and(|names| matches!(names[..], [.., "checkSuite", "app"]))
+    }
+
     /// The whole rollup refused: the token lacks "Commit statuses". Its
     /// `null` would read as "no checks", so the read fails.
     fn withholds_rollup(&self) -> bool {
@@ -1629,6 +1639,7 @@ fn decode<T: DeserializeOwned>(
     // so the reader sees that the list is not whole.
     if asked != Asked::Mutation {
         (env.errors).retain(|e| !e.withholds_check() || deny(e).is_some());
+        (env.errors).retain(|e| !e.withholds_app());
     }
     if asked != Asked::Mutation
         && let Some(refused) = fields_refusal(&env.errors, headers, host, asks_status)
