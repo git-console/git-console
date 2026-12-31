@@ -43,8 +43,9 @@ This changes an accepted ADR, so it waits for the founder's decision.
 ## Keys
 
 20 rows of a public section, 200×50, three rounds with the order of the
-states moved each round. The rules are those of
-[report 74](74-gh-dash-benchmark.md). Median and second slowest of 60, in ms:
+states moved each round. A sample runs from the key to the last piece of the
+frame that shows the right PR, read from tmux. It counts only when the
+replayed screen equals tmux's own. Median and second slowest of 60, in ms:
 
 | Task | Well | 1 s late | Silent | Cable out |
 |---|---|---|---|---|
@@ -91,7 +92,8 @@ cannot read them. The cache held public repos only.
 - `dead.py`: the time to leave a dead connection, read from the cache.
 - `keys.py`: the key times per host state.
 
-The work folder comes from `setup.sh` of report 74. The samples are in
+The work folder and the timing code of `keys.py` are those of our tmux
+benchmark. The samples are in
 `78-slow-and-lost-host/2026-12-31/`. In the files, `old` is `0495c80a5`.
 In `outage.csv`, `new` is the trial build, and the columns are: build,
 minutes offline, `r` used, times pressed, seconds to fresh rows, void. In
