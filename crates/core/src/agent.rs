@@ -3001,6 +3001,13 @@ impl From<&Error> for Failed {
     }
 }
 
+impl Failed {
+    /// Every next read would fail too, as [`Error::stops_all`] says.
+    pub(crate) fn stops_all(&self) -> bool {
+        self.code.stops_all() && !self.message.starts_with(crate::error::ORG_DENIAL)
+    }
+}
+
 /// What `gic sync` did (NEX-92): each section, then my world.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyncReport {
@@ -3119,7 +3126,7 @@ pub async fn sync_all_with<P: crate::provider::Provider>(
         // A stop after the list wins over a later cache error.
         if stop.is_none()
             && let Some(f) = stopped.as_ref().or(result.as_ref().err())
-            && f.code.stops_all()
+            && f.stops_all()
         {
             stop = Some(f.clone());
         }
@@ -3147,7 +3154,7 @@ pub async fn sync_all_with<P: crate::provider::Provider>(
     };
     if stop.is_none()
         && let Err(f) = &world
-        && f.code.stops_all()
+        && f.stops_all()
     {
         stop = Some(f.clone());
     }

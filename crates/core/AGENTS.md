@@ -564,6 +564,12 @@ actionable.
   turn (NEX-129). The connect closure gets a `cache::Rebuild` policy.
 - `Error::stops_all()` (a rate limit or a refused token) is the rule for
   any loop over host requests: stop there, every next request fails too.
+  An organization's denial (SAML, OAuth app, IP allow list) has the same
+  error code and is not one: `stops_all()` says so itself since #1088.
+  Never compare `ErrorCode::Auth` in a loop.
+- In `events::world`, stop the run before you store why: while the
+  failure was stored first, the reads next to it asked for more repos
+  after a rate limit (82 of 100 runs of a sharper test, one CI run).
 - `watch pr --until checks` (#692) is reached only when
   `watch::State::not_done` is empty: the checks GitHub lists can all be
   finished while workflows wait for approval or a required check never
@@ -1436,12 +1442,10 @@ actionable.
   The due list (`LandedWork::closes_due`) puts released landings first,
   by the stored tags: on a repo's first sync no tag is stored yet, so
   that sync reads the newest PRs.
-  Every landed read stops the repo's sync on `stops_all`, and an org
-  denial is `Error::Auth`: a read that can meet one (it names data of
-  other repos, as closing links do) must not stop on it
-  (`e.stops_all() && !e.is_org_denial()`), or one SAML-hidden issue
-  throws away the sync's landings and ends the world sync (review of
-  #613). A PR the read can never store gets a row or a strike, or it
+  Every landed read stops the repo's sync on `stops_all`, never on an
+  org denial: closing links name data of other repos, and one SAML-hidden
+  issue once threw away the sync's landings and ended the world sync
+  (review of #613). A PR the read can never store gets a row or a strike, or it
   stays first in the due list and costs a query each sync.
 
 - dist 0.33's shell and PowerShell installers write a receipt

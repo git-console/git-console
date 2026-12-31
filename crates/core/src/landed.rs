@@ -4792,7 +4792,7 @@ async fn closes<P: crate::provider::Provider>(
     }
     match provider.merged_pr_closes(&work.node_id, &numbers).await {
         Ok(read) => Ok(read),
-        Err(e) if e.stops_all() && !e.is_org_denial() => Err(e),
+        Err(e) if e.stops_all() => Err(e),
         Err(e) => {
             tracing::warn!(
                 code = e.code().as_str(),

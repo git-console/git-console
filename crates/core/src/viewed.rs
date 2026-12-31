@@ -189,7 +189,7 @@ fn stops(e: &Error) -> bool {
 fn outcome_of(e: &Error) -> Outcome {
     if e.may_have_applied() {
         Outcome::Unknown(format!("the answer was lost ({e})"))
-    } else if e.stops_all() || e.code() == crate::ErrorCode::ReadOnly {
+    } else if e.stops_all() || e.is_org_denial() || e.code() == crate::ErrorCode::ReadOnly {
         Outcome::NotSent(e.to_string())
     } else {
         Outcome::Failed(e.to_string())

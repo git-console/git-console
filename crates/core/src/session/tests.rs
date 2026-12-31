@@ -13167,11 +13167,15 @@ mod events {
         prs.extend((8..=14).map(|repo| pr_in(repo, repo)));
         seed(&cache, prs, MIN).await;
         let state = Arc::new(State::default());
-        state
-            .activity
-            .lock()
-            .unwrap()
-            .extend([rate_limited(30).map(|_| ActivityPage::NotModified)]);
+        // The reads next to it end at once and are ready for the next repo.
+        for repo in 7..=14 {
+            let answer = match repo {
+                7 => rate_limited(30).map(|_| ActivityPage::NotModified),
+                _ => Ok(ActivityPage::NotModified),
+            };
+            let mut own = state.activity_of.lock().unwrap();
+            own.insert(repo, VecDeque::from([answer]));
+        }
         let err = crate::events::sync_world(
             &Fake(state.clone()),
             &cache,
@@ -13182,11 +13186,19 @@ mod events {
         .await
         .unwrap_err();
         assert_eq!(err.code(), ErrorCode::RateLimited);
-        // The slower answers of the reads next to it do not come.
-        assert!(
-            state.activity_calls.lock().unwrap().len() <= 3,
-            "no repo after the first three is asked"
-        );
+        // Those next to it are asked already, or not at all.
+        let asked: Vec<u64> = (state.activity_calls.lock().unwrap().iter().map(|c| c.0)).collect();
+        assert!(asked.contains(&7), "{asked:?}");
+        assert!(asked.iter().all(|repo| *repo <= 9), "asked: {asked:?}");
+        // The feeds say why, although the run stopped before it was stored.
+        let conn = rusqlite::Connection::open(cache.path()).unwrap();
+        for feed in ["event_sync", "landed_sync"] {
+            let sql = format!("SELECT last_error IS NOT NULL FROM {feed} WHERE repo_db_id = 7");
+            assert!(
+                conn.query_row(&sql, [], |r| r.get::<_, bool>(0)).unwrap(),
+                "{feed}"
+            );
+        }
         assert!(
             cache
                 .event_state(7)
@@ -13195,6 +13207,45 @@ mod events {
                 .last_success_ms
                 .is_none()
         );
+    }
+
+    /// One organization keeps its repo from a working token (SAML single
+    /// sign-on, an IP allow list): the other repos still sync, and only its
+    /// repo says that it failed. As the denial has the code of a refused
+    /// token, it stopped the whole run.
+    #[tokio::test(start_paused = true)]
+    async fn an_org_denial_fails_only_its_own_repo() {
+        fresh_clock();
+        let dir = Dir::new("events-org-denial");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let mut prs = vec![pr(1)];
+        prs.extend((8..=14).map(|repo| pr_in(repo, repo)));
+        seed(&cache, prs, MIN).await;
+        let state = Arc::new(State::default());
+        for repo in 7..=14 {
+            let answer = match repo {
+                7 => Err(Error::org_denial("lets no one in", "Use its VPN.".into())),
+                _ => Ok(ActivityPage::NotModified),
+            };
+            let mut own = state.activity_of.lock().unwrap();
+            own.insert(repo, VecDeque::from([answer]));
+        }
+        let out = crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &[],
+            &crate::follows::Choices::new(),
+            clock,
+        )
+        .await
+        .unwrap();
+        let asked: std::collections::BTreeSet<u64> =
+            (state.activity_calls.lock().unwrap().iter().map(|c| c.0)).collect();
+        assert_eq!(asked, (7..=14).collect(), "every repo is asked");
+        assert!(out.failed.iter().any(|(repo, _)| *repo == 7));
+        let of = async |repo| cache.event_state(repo).await.unwrap();
+        assert!(of(7).await.last_success_ms.is_none());
+        assert!(of(14).await.last_success_ms.is_some());
     }
 
     const DAY: i64 = 24 * 3600 * 1000;

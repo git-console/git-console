@@ -1164,7 +1164,7 @@ pub async fn merged_pr_closes(
                 out.unreadable.push((batch[0], None));
                 continue;
             }
-            Err(e) if e.stops_all() && !e.is_org_denial() => return Err(e),
+            Err(e) if e.stops_all() => return Err(e),
             Err(e) if e.is_transient() || e.is_org_denial() => {
                 tracing::warn!(
                     code = e.code().as_str(),
@@ -1318,7 +1318,8 @@ pub async fn push_prs(
                 out.error = Some(gone());
                 break;
             }
-            Err(e) if e.stops_all() => {
+            // Its organization keeps the whole repo: no batch can read.
+            Err(e) if e.stops_all() || e.is_org_denial() => {
                 out.error = Some(e);
                 break;
             }

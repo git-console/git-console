@@ -18,7 +18,7 @@ pub const DETAIL_BATCH: usize = 3;
 /// that keeps one PR from a working token (`Error::org_denial`) stops
 /// only that row (NEX-400): the other PRs of the batch still read.
 pub fn stops_batch(e: &Error) -> bool {
-    (e.stops_all() && !e.is_org_denial()) || e.is_transient()
+    e.stops_all() || e.is_transient()
 }
 
 /// Who waits for a host request (NEX-154). A provider keeps the lanes

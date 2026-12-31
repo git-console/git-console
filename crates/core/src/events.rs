@@ -865,7 +865,15 @@ async fn world<P: crate::provider::Provider>(
         progress,
     };
     let began = std::time::Instant::now();
-    abreast(|| async {
+    // The failure that stops the run: its repo, the read's start, and if
+    // its events were not read. It is stored after the run stopped: while
+    // it was stored first, the reads next to it asked for more repos.
+    let stopped_at = std::sync::Mutex::new(None);
+    let stop = |e: crate::Error, repo: u64, started: i64, events: bool| {
+        *lock(&stopped_at) = Some((repo, started, events));
+        Err(e)
+    };
+    let all_read = abreast(|| async {
         loop {
             let mut out = WorldSync::default();
             let task = steps.lock().await.next(cache, focus).await?;
@@ -897,6 +905,7 @@ async fn world<P: crate::provider::Provider>(
                             t.walk = Some(walk);
                             true
                         }
+                        Err(e) if e.stops_all() => return stop(e, repo, t.started, true),
                         Err(e) => {
                             out.new_events += t.early_added;
                             new_events_failed(cache, repo, t.started, e, &mut out).await?;
@@ -927,6 +936,7 @@ async fn world<P: crate::provider::Provider>(
                                 told.note(store_new(cache, r, &t, &mut out).await?);
                                 told.tell();
                             }
+                            Err(e) if e.stops_all() => return stop(e, t.repo, t.started, true),
                             Err(e) => {
                                 out.new_events += t.early_added;
                                 new_events_failed(cache, t.repo, t.started, e, &mut out).await?;
@@ -956,6 +966,10 @@ async fn world<P: crate::provider::Provider>(
                             Err(e) => Some(Err(e)),
                         };
                         if let Some(read) = whole {
+                            let read = match read {
+                                Err(e) if e.stops_all() => return stop(e, t.repo, started, false),
+                                read => read,
+                            };
                             let landed =
                                 store_landed(cache, t.repo, started, read, clock, &mut out).await?;
                             told.note(landed > 0);
@@ -976,7 +990,10 @@ async fn world<P: crate::provider::Provider>(
                 }
                 Some(Task::Facts(repo, landings)) => {
                     let started = landings.now_ms;
-                    let read = read_facts(provider, *landings).await;
+                    let read = match read_facts(provider, *landings).await {
+                        Err(e) if e.stops_all() => return stop(e, repo, started, false),
+                        read => read,
+                    };
                     let landed = store_landed(cache, repo, started, read, clock, &mut out).await?;
                     told.note(landed > 0);
                     told.tell();
@@ -986,7 +1003,21 @@ async fn world<P: crate::provider::Provider>(
             lock(&done).add(out);
         }
     })
-    .await?;
+    .await;
+    if let Err(e) = all_read {
+        let at = lock(&stopped_at).take();
+        if let Some((repo, started, events)) = at {
+            let mut out = WorldSync::default();
+            if events {
+                new_events_failed(cache, repo, started, e, &mut out).await?;
+            } else {
+                store_landed(cache, repo, started, Err(e), clock, &mut out).await?;
+            }
+            // Both give the error of a stop back.
+            return Err(crate::Error::Internal("a stopped sync went on".into()));
+        }
+        return Err(e);
+    }
     let Steps {
         mut read,
         mut asked,
@@ -1158,7 +1189,7 @@ async fn follow_issues<P: crate::provider::Provider>(
                 stored += 1;
                 tracing::debug!("a followed issue read again");
             }
-            Err(e) if e.stops_all() && !e.is_org_denial() => return Err(e),
+            Err(e) if e.stops_all() => return Err(e),
             // The store failed: a data path error, as in `follow_details`.
             Err(e @ crate::Error::Cache { .. }) => return Err(e),
             Err(e) => tracing::warn!(
@@ -1260,7 +1291,7 @@ pub(crate) async fn read_details<P: crate::provider::Provider>(
             }
             Ok(_) => tracing::warn!("a followed PR's detail read gave another PR"),
             // An organization's denial is of this PR alone (NEX-400).
-            Err(e) if e.stops_all() && !e.is_org_denial() => return Err(e),
+            Err(e) if e.stops_all() => return Err(e),
             Err(e) => {
                 tracing::warn!(
                     code = e.code().as_str(),
@@ -1312,7 +1343,7 @@ async fn look_up<P: crate::provider::Provider>(
         while let Some(name) = take(&unknown) {
             let started = clock();
             match provider.repo(&name).await {
-                Err(e) if e.stops_all() && !e.is_org_denial() => {
+                Err(e) if e.stops_all() => {
                     lock(&unknown).clear();
                     lock(&found).1 = Some(e);
                 }

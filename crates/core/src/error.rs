@@ -107,8 +107,9 @@ impl ErrorCode {
     }
 
     /// Every next request to the host fails too (a rate limit, a refused
-    /// token): a loop over many requests stops here.
-    pub fn stops_all(self) -> bool {
+    /// token): a loop over many requests stops here. The code alone cannot
+    /// tell an organization's denial: ask [`Error::stops_all`].
+    pub(crate) fn stops_all(self) -> bool {
         matches!(self, Self::RateLimited | Self::Auth)
     }
 
@@ -310,7 +311,8 @@ impl Error {
     }
 
     /// An organization keeps this data from a working token: SAML single
-    /// sign-on or OAuth app access restrictions (NEX-63), built with
+    /// sign-on, OAuth app access restrictions (NEX-63) or an IP allow
+    /// list, built with
     /// [`Error::org_denial`]. A refused or revoked token is no such
     /// denial. Other data of the account still reads.
     pub fn is_org_denial(&self) -> bool {
@@ -583,9 +585,11 @@ impl Error {
     }
 
     /// Every next request to the host fails too (a rate limit, a refused
-    /// token): a loop over many requests stops here.
+    /// token): a loop over many requests stops here. An organization that
+    /// keeps its data from a working token has the code of a refused one,
+    /// and stops nothing: the other organizations' data still reads.
     pub fn stops_all(&self) -> bool {
-        self.code().stops_all()
+        self.code().stops_all() && !self.is_org_denial()
     }
 
     /// SQLite says the cache file is damaged (corrupt, or not a database):
@@ -837,6 +841,23 @@ mod write_outcome_tests {
         Error::Host {
             host: "github.com".into(),
             message: message.into(),
+        }
+    }
+
+    /// One organization's denial has the code of a refused token, and a loop
+    /// over many repos goes on after it. Text for a report keeps the rule.
+    #[test]
+    fn one_organizations_denial_stops_no_loop() {
+        let denied = Error::org_denial("lets no one in", "Use its VPN.".into());
+        let refused = Error::Auth {
+            message: "GitHub refused the token".into(),
+            remediation: String::new(),
+        };
+        assert_eq!(denied.code(), refused.code());
+        for (error, stops) in [(denied, false), (refused, true)] {
+            assert_eq!(error.stops_all(), stops, "{error}");
+            let failed = crate::agent::Failed::from(&error);
+            assert_eq!(failed.stops_all(), stops, "{error}");
         }
     }
 
